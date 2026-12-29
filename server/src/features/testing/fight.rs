@@ -161,9 +161,10 @@ pub(crate) const DIVIDE: &str = "8527 543 1 2 0 500 2000 75 17 \
     lnks 0 1500 2 1 dura 300000 lkdd 35 reqi 6 2";
 
 /// Puts the skill rows `skills` into `refdata` ([`learn_one`]); their ids. An
-/// attack of its own (Activity 2 with `'att'` or `'tant'`) is cast at a target.
+/// attack of its own (Activity 2 with `'att'`, `'tant'` or `'tnt2'`) is cast at a target.
 pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
-    let strikes = |line: &str| line.contains(" att ") || line.contains(" tant ");
+    let keys = [" att ", " tant ", " tnt2 "];
+    let strikes = |line: &str| keys.iter().any(|key| line.contains(key));
     let attacks = |line: &str| line.split(' ').nth(3) == Some("2") && strikes(line);
     let ids = skills
         .lines()

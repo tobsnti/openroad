@@ -14,6 +14,7 @@ use crate::features::testing::transport::{add_transport, transport_is_out, SUITS
 use crate::features::testing::{
     arrive, character, frames, model_row, opcodes, row, send, shard, steps,
 };
+use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
@@ -38,6 +39,15 @@ const SLOT: u8 = 14;
 const DEN_SCROLL: u32 = 2128;
 const DEN_SLOT: u8 = 15;
 
+/// `ITEM_MALL_REVERSE_RETURN_SCROLL`, three of them in the bag: TypeID 3/3/3/3, `Param1`
+/// 1000 and `Param2` 1.
+const REVERSE: u32 = 3795;
+const REVERSE_SLOT: u8 = 16;
+
+/// Where Hero last returned from and where it last died, in regions of their own.
+const RETURNED_FROM: Position = Position::at(24490, 514.0, -20.0, 90.0);
+const DIED_AT: Position = Position::at(23712, 771.0, 1390.0, 966.0);
+
 /// A return scroll's itemdata row as far as the server reads it: TypeID 3/3/3/1,
 /// `Param1` 30000 (300000 for the den's in the user's data), and what stands
 /// beside `Param3` and `Param4`.
@@ -45,6 +55,14 @@ fn scroll_row(ref_id: u32, leads: [&str; 2]) -> String {
     let ref_id = ref_id.to_string();
     let type_ids = [(9, "3"), (10, "3"), (11, "3"), (12, "1")];
     let params = [(118, "30000"), (123, leads[0]), (125, leads[1])];
+    row(161, &[&[(1, &*ref_id)][..], &type_ids, &params].concat())
+}
+
+/// The row of [`REVERSE`].
+fn reverse_row() -> String {
+    let ref_id = REVERSE.to_string();
+    let type_ids = [(9, "3"), (10, "3"), (11, "3"), (12, "3")];
+    let params = [(118, "1000"), (120, "1")];
     row(161, &[&[(1, &*ref_id)][..], &type_ids, &params].concat())
 }
 
@@ -64,11 +82,16 @@ fn entered() -> (World, SessionId, u32) {
     ] {
         refdata.add_items(&scroll_row(scroll, leads)).unwrap();
     }
+    refdata.add_items(&reverse_row()).unwrap();
     add_transport(&mut refdata, "1");
     let hero = Character {
         position: Position::at(25000, 976.0, -6.0, 1834.0).facing(0x4000),
         return_point: 2095,
-        bag: vec![Item::new(SLOT, SCROLL, 5), Item::one(DEN_SLOT, DEN_SCROLL)],
+        bag: vec![
+            Item::new(SLOT, SCROLL, 5),
+            Item::one(DEN_SLOT, DEN_SCROLL),
+            Item::new(REVERSE_SLOT, REVERSE, 3),
+        ],
         ..character("Hero", 976.0, 1834.0)
     };
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
@@ -89,6 +112,16 @@ fn use_scroll(world: &mut World, session: SessionId) {
 fn read(world: &mut World, session: SessionId, slot: u8) {
     let type_id = 0x09EC;
     let request = ItemUseRequest::Simple { slot, type_id };
+    send(world, session, Packet::ItemUseRequest(request));
+}
+
+/// Hero reads the reverse scroll and names `place` behind it, as its client does.
+fn read_reverse(world: &mut World, session: SessionId, place: u8) {
+    let request = ItemUseRequest::WithSlot {
+        slot: REVERSE_SLOT,
+        type_id: 0x19EC,
+        target_slot: place,
+    };
     send(world, session, Packet::ItemUseRequest(request));
 }
 
@@ -298,4 +331,73 @@ fn the_dead_use_no_scroll() {
     frames(&mut world, s);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x89, 0x18])]);
+}
+
+/// The reverse scroll works its 1000 ms, 30 steps, and takes its user to the place that its
+/// client names: where it last returned from, or where it last died. It keeps no place for
+/// the way [F OpenVSRO, e404152d5].
+#[test]
+fn a_reverse_scroll_takes_its_user_back_to_where_it_returned_from_or_died() {
+    for (named, place) in [(2, RETURNED_FROM), (3, DIED_AT)] {
+        let (mut world, s, uid) = entered();
+        let character = &mut world.player_mut(uid).unwrap().character;
+        character.returned_from = Some(RETURNED_FROM);
+        character.died_at = Some(DIED_AT);
+        read_reverse(&mut world, s, named);
+        let used = [
+            (0x30BF, of(uid, &[11, 1])),
+            (0xB04C, vec![1, REVERSE_SLOT, 2, 0, 0xEC, 0x19]),
+            (0x305C, of(uid, &REVERSE.to_le_bytes())),
+        ];
+        assert_eq!(frames(&mut world, s), used);
+        steps(&mut world, 29);
+        assert!(!opcodes(&frames(&mut world, s)).contains(&0x34B5));
+        world.step();
+        let left = frames(&mut world, s);
+        assert_eq!(left.last().unwrap().1, place.region.to_le_bytes());
+        let uid = arrive(&mut world, s);
+        let character = &world.player(uid).unwrap().character;
+        let there = (place.region, place.x, place.y, place.z);
+        let at = character.position;
+        assert_eq!((at.region, at.x, at.y, at.z), there);
+        let kept = (character.returned_from, character.died_at);
+        assert_eq!(kept, (Some(RETURNED_FROM), Some(DIED_AT)));
+    }
+}
+
+/// A character that kept no such place is told so, and so is who is in a copy of a world or
+/// has a transport out, or whose client names a place that the server does not know. The
+/// scroll stays [F OpenVSRO, e404152d5].
+#[test]
+fn a_reverse_scroll_is_refused_without_a_place_to_go_back_to() {
+    let (mut world, s, uid) = entered();
+    let refused = |code: [u8; 2]| [(0xB04C, [&[2][..], &code[..]].concat())];
+    read_reverse(&mut world, s, 2);
+    assert_eq!(frames(&mut world, s), refused([0x85, 0x18]));
+    read_reverse(&mut world, s, 3);
+    assert_eq!(frames(&mut world, s), refused([0x86, 0x18]));
+
+    let character = &mut world.player_mut(uid).unwrap().character;
+    character.returned_from = Some(RETURNED_FROM);
+    read_reverse(&mut world, s, 7);
+    assert_eq!(frames(&mut world, s), refused([2, 0]));
+    let nothing_named = ItemUseRequest::Simple {
+        slot: REVERSE_SLOT,
+        type_id: 0x19EC,
+    };
+    send(&mut world, s, Packet::ItemUseRequest(nothing_named));
+    assert_eq!(frames(&mut world, s), refused([2, 0]));
+
+    put_on(&mut world, uid, SUITS[0]);
+    transport_is_out(&mut world, (s, uid), vec![]);
+    read_reverse(&mut world, s, 2);
+    assert_eq!(frames(&mut world, s), refused([0x5E, 0x18]));
+
+    let character = &mut world.player_mut(uid).unwrap().character;
+    character.position.layer = Layer::copy(2, 1);
+    read_reverse(&mut world, s, 2);
+    assert_eq!(frames(&mut world, s), refused([0xF5, 0x18]));
+    let bag = &world.player(uid).unwrap().character.bag;
+    let left = bag.iter().find(|item| item.slot == REVERSE_SLOT);
+    assert_eq!(left.map(|item| item.count), Some(3));
 }

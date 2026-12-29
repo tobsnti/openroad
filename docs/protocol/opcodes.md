@@ -284,6 +284,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
+| `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
 
@@ -299,7 +300,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
-| `0x7005` | LogoutRequest | C→S | wired |  |
+| `0x7005` | LogoutRequest | C→S | wired | Refused with `0x0801` in a fight as a murderer, in a cape or in the suit of a job, and with `0x0802` while a return scroll works. Who loses its connection in the game stands there for 5 beats, for 20 in such a fight as a murderer or in a suit, and for 60 with trade goods [F OpenVSRO, e404152d5]. |
 | `0xB005` | LogoutResponse | S→C | wired |  |
 | `0x7006` | LogoutCancelRequest | C→S | wired |  |
 | `0xB006` | LogoutCancelResponse | S→C | wired |  |
@@ -635,9 +636,9 @@ has `0x30CA` for its companions. Only its own client is sent the three:
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
-(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`) and the giving up (`0x70D9`, `0xB0D9`) are
-as the original client reads and builds them [F OpenVSRO, e404152d5]; no frame of them is
-captured. `0x30D0`, `0x30D2`, `0x30D3`
+(`0x30EC`), the reward (`0x3514`, `0x7515`, `0xB515`), the giving up (`0x70D9`, `0xB0D9`) and the
+gathering (`0x30DA`, `0x70DB`, `0xB0DB`) are as the original client reads and builds them
+[F OpenVSRO, e404152d5]; no frame of them is captured. `0x30D0`, `0x30D2`, `0x30D3`
 and `0x30DF` are not quest opcodes at all.
 
 | opcode | type | dir | status | notes |
@@ -653,6 +654,9 @@ and `0x30DF` are not quest opcodes at all.
 | `0xB515` | QuestRewardResponse | S→C | wired | `01`, or `02` and a `u8`: 1 for a quest there is not, 2 for a wrong number of items, the only one the original client shows |
 | `0x70D9` | QuestAbandonRequest | C→S | wired | the player gives up a quest it has taken: `u32` quest |
 | `0xB0D9` | QuestAbandonResponse | S→C | wired | `01` and the `u32` quest, which leaves the journal with the `0x30D5` of kind 4 behind it; or `02` and a `u8`: 5 while the character talks to an NPC. The original client has a text for 4, too: this quest cannot be given up |
+| `0x30DA` | QuestGatheringBegin | S→C | wired | the character gathers something for a quest: `u32` quest, `u8` seconds for the gauge `[F OpenVSRO, e404152d5]` |
+| `0x70DB` | QuestGatheringCancelRequest | C→S | wired | the button of that gauge: `u32` quest |
+| `0xB0DB` | QuestGatheringCancelResponse | S→C | wired | `01` and the `u32` quest: it is off; or `02` and a `u8`: 1 for a quest there is not, 2 for one that does not run |
 
 ## Player stall / private shop
 

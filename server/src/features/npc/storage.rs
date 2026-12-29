@@ -22,10 +22,11 @@ use packets::agent::storage::{
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
 
+use super::room;
 use crate::features::inventory::api::{operation, stored_items, Stored};
 use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
-use crate::store::{Storage, STORAGE_SIZE};
+use crate::store::Storage;
 use crate::talk::near;
 use crate::world::{Reason, SessionId, World};
 
@@ -54,8 +55,8 @@ impl Stored for OfAccount {
         world.storage_mut(uid)
     }
 
-    fn size(_: &World, _: u32) -> u8 {
-        STORAGE_SIZE
+    fn size(world: &World, uid: u32) -> u8 {
+        room::slots(world, uid)
     }
 
     /// The KeepingFee of each piece.
@@ -98,7 +99,8 @@ fn open(world: &mut World, session: SessionId, request: StorageDataRequest) -> R
             return Ok(());
         }
     };
-    let Some(raw) = stored_items(world, session, "storage", &storage, STORAGE_SIZE) else {
+    let slots = room::slots(world, uid);
+    let Some(raw) = stored_items(world, session, "storage", &storage, slots) else {
         return Ok(());
     };
     let begin = StorageDataBegin {

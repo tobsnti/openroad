@@ -50,11 +50,16 @@ impl World {
         self.mount(uid).is_some()
     }
 
+    /// Who rides the mount `uid`, and the mount.
+    pub(crate) fn ridden(&self, uid: u32) -> Option<(u32, Mount)> {
+        let mut mounts = self.state::<Mounts>().0.iter();
+        let ridden = mounts.find(|(_, mount)| mount.uid == uid);
+        ridden.map(|(rider, mount)| (*rider, *mount))
+    }
+
     /// Whom the entity `uid` stands for: the rider of a mount, or itself.
     pub(crate) fn rider(&self, uid: u32) -> u32 {
-        let mut mounts = self.state::<Mounts>().0.iter();
-        let mount = mounts.find(|(_, mount)| mount.uid == uid);
-        mount.map_or(uid, |(rider, _)| *rider)
+        self.ridden(uid).map_or(uid, |(rider, _)| rider)
     }
 
     /// The entity that walks when the character `uid` gets about: its mount, or

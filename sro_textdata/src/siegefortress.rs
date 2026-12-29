@@ -38,11 +38,13 @@ pub struct Fortress {
     pub small: u32,
     /// So many characters fit into it in a war [F OpenVSRO, e404152d5].
     pub places: u32,
-    /// Columns 8..=10, in file order. No header names them and no other table
-    /// references them, so they are carried rather than christened. In this
-    /// drop they read `30 25 63` for Jangan and Hotan and `15 20 96` for
-    /// Bijeokdan.
-    pub unk: [u32; 3],
+    /// So many guards can be in it [F OpenVSRO, e404152d5].
+    pub guards: u32,
+    /// So many barricades can stand in it at a time [F OpenVSRO, e404152d5].
+    pub barricades: u32,
+    /// The kinds of shops whose taxes go to its holder, a bit for each
+    /// [F OpenVSRO, e404152d5].
+    pub taxes: u32,
     /// The gold that a guild pays to attack it [F OpenVSRO, e404152d5].
     pub fee: u64,
     /// `etc\fort_jangan.ddj`.
@@ -126,17 +128,15 @@ mod tests {
         assert_eq!(jangan.official_codename, "NPC_CH_FORTRESS_OFFICIAL");
     }
 
-    /// The five unnamed columns are carried verbatim, not interpreted. Bijeokdan
-    /// differs from the other two in every one of them, which is why guessing a
-    /// meaning from a single row would have been easy and wrong.
     #[test]
-    fn a_fortress_has_places_and_a_fee_and_three_unnamed_columns() {
+    fn a_fortress_says_what_fits_into_it_and_what_it_costs_and_brings() {
         let table = Table::<Fortress>::parse(FORTRESS_ROWS).unwrap();
         let [jangan, bandits] = [1, 6].map(|id| table.get(id).unwrap());
         assert_eq!((jangan.places, jangan.fee), (300, 1_000_000));
-        assert_eq!(jangan.unk, [30, 25, 63]);
+        let rest = |row: &Fortress| [row.guards, row.barricades, row.taxes];
+        assert_eq!(rest(jangan), [30, 25, 63]);
         assert_eq!((bandits.places, bandits.fee), (200, 500_000));
-        assert_eq!(bandits.unk, [15, 20, 96]);
+        assert_eq!(rest(bandits), [15, 20, 96]);
     }
 
     fn ids(table: &Table<Fortress>) -> Vec<u32> {

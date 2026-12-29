@@ -2,19 +2,22 @@
 //!
 //! The server says when: 0x30BF kind 1 sits it down with a 4 and gets it up with a 0, and one that
 //! sits when it comes into view has the 4 in its spawn record [F OpenVSRO, e404152d5]. The body
-//! goes through three clips, which every playable one has: `SIT_DOWN` (13), `SIT` (14) for as long
-//! as it sits, `STAND_UP` (15).
+//! goes through three clips, which every playable one has: [`Act::SitDown`], [`Act::Sit`] for as
+//! long as it sits, [`Act::StandUp`].
 //!
 //! Who sits takes no step and starts no attack. A click that would send it off gets it up, and does
 //! no more than that [F OpenVSRO, e404152d5].
 //!
-//! Who keeps a stall is at a clip of its own (80) until the stall closes [F OpenVSRO, e404152d5].
+//! Who keeps a stall is at a clip of its own ([`Act::KeepStall`]) until the stall closes
+//! [F OpenVSRO, e404152d5].
 //! That is no [`Posture`]: the [`StallOwner`] on it says so, whatever the server tells of it besides.
+//! A pet whose owner keeps one is at the same clip, if its body has it: its [`Posture::AtStall`]
+//! says so (`plugins::cos::stall`).
 //!
-//! **Ours** are two things. The original plays `SIT_DOWN` over a `SIT` that runs already; a body
-//! here plays one clip at a time, so they follow each other. And here the character stays where it
-//! is until it is up. In the original it asks for a step while it still gets up, which the server
-//! refuses.
+//! **Ours** are two things. The original plays [`Act::SitDown`] over an [`Act::Sit`] that runs
+//! already; a body here plays one clip at a time, so they follow each other. And here the character
+//! stays where it is until it is up. In the original it asks for a step while it still gets up,
+//! which the server refuses.
 
 use std::collections::HashMap;
 
@@ -24,17 +27,15 @@ use packets::agent::prelude::{CharacterActionRequest, EntityStateUpdate};
 use super::{
     BodyAnim, DeadWrapper, KnockedDown, MovementAnims, OneShotAttack, Player, PlayerMoveOrder,
 };
+use crate::commands::AnimationLibrary;
+use crate::core::animation::Act;
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::stall::StallOwner;
 
-const SIT_DOWN: u32 = 13;
-const SIT: u32 = 14;
-const STAND_UP: u32 = 15;
-const KEEP_STALL: u32 = 80;
-/// The clips it takes to sit and to keep a stall, by their type.
-pub(super) const CLIPS: [u32; 4] = [SIT_DOWN, SIT, STAND_UP, KEEP_STALL];
+/// The clips it takes to sit and to keep a stall.
+pub(super) const CLIPS: [Act; 4] = [Act::SitDown, Act::Sit, Act::StandUp, Act::KeepStall];
 
 /// How long it takes to sit down and to get up, in seconds. The server takes no step of the
 /// character for as long, while the clips last from 0.9 to 1.8 s.
@@ -52,6 +53,8 @@ pub enum Posture {
     GetsUp {
         left: f32,
     },
+    /// A pet at the stall of its owner, until it closes.
+    AtStall,
 }
 
 impl Posture {
@@ -73,16 +76,30 @@ impl Posture {
             Self::SitsDown { .. } | Self::Sits => Some(Self::Sits),
             Self::GetsUp { left } if left > secs => Some(Self::GetsUp { left: left - secs }),
             Self::GetsUp { .. } => None,
+            Self::AtStall => Some(Self::AtStall),
         }
     }
 
-    fn clip(self) -> u32 {
+    fn act(self) -> Act {
         match self {
-            Self::SitsDown { .. } => SIT_DOWN,
-            Self::Sits => SIT,
-            Self::GetsUp { .. } => STAND_UP,
+            Self::SitsDown { .. } => Act::SitDown,
+            Self::Sits => Act::Sit,
+            Self::GetsUp { .. } => Act::StandUp,
+            Self::AtStall => Act::KeepStall,
         }
     }
+}
+
+/// Whether the body of `library` has the clip of a stall. A pet has it or not by its model, and
+/// the original has it sit only if it does [F OpenVSRO, e404152d5: `CICCos::OnTimer`].
+pub fn has_stall_clip(library: &AnimationLibrary) -> bool {
+    let mut clips = library.entries.iter();
+    clips.any(|clip| {
+        clip.group == "default"
+            && Act::KeepStall
+                .anim_types()
+                .any(|kind| kind == clip.anim_type)
+    })
 }
 
 /// Whether the player sits, sits down or gets up.
@@ -156,24 +173,24 @@ pub(super) fn play_postures(
             }
             after
         });
-        let clip = match posture {
-            _ if keeps_stall => KEEP_STALL,
-            Some(posture) => posture.clip(),
+        let act = match posture {
+            _ if keeps_stall => Act::KeepStall,
+            Some(posture) => posture.act(),
             None => continue,
         };
         for child in children.iter() {
             let Ok((mut player, mut anims)) = bodies.get_mut(child) else {
                 continue;
             };
+            let clip_of = |typ: u32| anims.sit.iter().copied().find(|&(of, _)| of == typ);
+            let Some((clip, node)) = act.anim_types().find_map(clip_of) else {
+                continue;
+            };
             if anims.current == clip {
                 continue;
             }
-            let mut clips = anims.sit.iter();
-            let Some(&(_, node)) = clips.find(|(of, _)| *of == clip) else {
-                continue;
-            };
             let playing = player.switch_to(node);
-            if matches!(clip, SIT | KEEP_STALL) {
+            if matches!(act, Act::Sit | Act::KeepStall) {
                 playing.repeat();
             }
             anims.current = clip;
@@ -193,7 +210,10 @@ mod tests {
     use super::*;
     use crate::assets::ban::BanAsset;
     use crate::assets::bsk::BskAsset;
-    use crate::assets::bsr::resource::SroResource;
+    use crate::assets::bsr::resource::{
+        SroResource, ANIM_TYPE_SIT as SIT, ANIM_TYPE_SIT_DOWN as SIT_DOWN,
+        ANIM_TYPE_STAND_UP as STAND_UP, ANIM_TYPE_VENDOR as KEEP_STALL,
+    };
     use crate::commands::SpawnedFromResource;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
@@ -208,7 +228,11 @@ mod tests {
     fn body() -> impl Bundle {
         let node = |clip: u32| AnimationNodeIndex::new(clip as usize);
         let anims = MovementAnims {
-            sit: CLIPS.map(|clip| (clip, node(clip))).to_vec(),
+            sit: CLIPS
+                .iter()
+                .flat_map(|act| act.anim_types())
+                .map(|clip| (clip, node(clip)))
+                .collect(),
             ..MovementAnims::standing(node(0), node(0))
         };
         (anims, AnimationPlayer::default())
@@ -296,6 +320,22 @@ mod tests {
         app.update();
         let closed = app.world().entity(body);
         assert_eq!(closed.get::<MovementAnims>().unwrap().current, 0);
+    }
+
+    #[test]
+    fn a_pet_at_the_stall_of_its_owner_is_at_the_clip_of_a_stall() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, play_postures);
+        let body = app.world_mut().spawn(body()).id();
+        app.world_mut().spawn(Posture::AtStall).add_child(body);
+        app.update();
+        let kept = app.world().entity(body);
+        assert_eq!(kept.get::<MovementAnims>().unwrap().current, KEEP_STALL);
+        let player = kept.get::<AnimationPlayer>().unwrap();
+        let playing = player.animation(AnimationNodeIndex::new(KEEP_STALL as usize));
+        let repeats = playing.map(|clip| clip.repeat_mode());
+        assert_eq!(repeats, Some(RepeatAnimation::Forever));
     }
 
     #[test]

@@ -10,6 +10,7 @@
 mod creation;
 mod deletion;
 mod join;
+mod looks;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.persist::<Lobby>("lobby", &[include_str!("migrations/0001_deletions.sql")]);
     r.handle(manage, Phases::LOBBY);
     r.handle(join::join, Phases::LOBBY);
+    looks::register(r);
     r.timer(Stage::Timers, deletion::erase_due);
     r.on_erase(|world, erased| {
         world.state_mut::<Lobby>().deletions.remove(erased.id);

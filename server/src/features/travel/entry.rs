@@ -1,0 +1,130 @@
+//! Who may go into a copy of a world: what the data says of that ([`GameWorld::entry`]), and
+//! how long who was in one is kept out of the others.
+//!
+//! Idea: the wait is that of a group of worlds, such as all parts of the Forgotten World, and
+//! runs from the arrival in the first copy. Into that one the character may go back as long as
+//! it is open. The wait outlives a logout and a restart of the server, the copy does not.
+//!
+//! [`GameWorld::entry`]: crate::gameworld::GameWorld::entry
+
+use packets::agent::wait::WaitUpdate;
+use packets::Packet;
+
+use super::copies::room;
+use super::teleport::HAS_TRANSPORT;
+use crate::clock::unix_now;
+use crate::gameworld::Lock;
+use crate::layer::Layer;
+use crate::outfit::{in_suit, wears_cape};
+use crate::persist::Kept;
+use crate::registrar::Registrar;
+use crate::store::Character;
+use crate::world::World;
+
+const GONE: u16 = 3;
+const FULL: u16 = 0x1C25;
+/// It wears the suit of a job or a cape.
+const DRESSED: u16 = 0x1C2B;
+const LEVEL: u16 = 0x1C2C;
+const RIDES: u16 = 0x1C30;
+const HAS_TO_WAIT: u16 = 0x1C32;
+
+pub(super) fn register(r: &mut Registrar) {
+    let steps = &[include_str!("migrations/0001_world_visits.sql")];
+    r.persist::<Visits>("world_visits", steps);
+    r.on_enter(arrives);
+    r.on_close(closes);
+    r.on_erase(erased);
+}
+
+/// By the characters' ids in the store and the groups of the worlds.
+pub(super) struct Visits(pub(super) Kept<Visit, (u32, u16)>);
+
+#[derive(Clone)]
+pub(super) struct Visit {
+    /// When the wait is over, in Unix time.
+    pub(super) ends: u64,
+    /// The copy, while it is open. The store does not have it.
+    pub(super) copy: Option<Layer>,
+}
+
+/// Whether the character `uid` may go into the copy `layer`, or the code for what is in its
+/// way, which is looked for in the original's order [F OpenVSRO, e404152d5]. The shared world
+/// takes everybody.
+pub(crate) fn may_enter(world: &World, uid: u32, layer: Layer) -> Result<(), u16> {
+    let Some(of) = world.refdata().world_of(layer) else {
+        return Ok(());
+    };
+    let room = room(world, layer).ok_or(GONE)?;
+    let player = world.player(uid);
+    let c = &player.expect("who wants to go is in the game").character;
+    let entry = &of.entry;
+    let levels = entry.least_level..=entry.most_level.unwrap_or(u8::MAX);
+    let visits = &world.state::<Visits>().0;
+    let last = of.lock.and_then(|lock| visits.get((c.id, lock.group)));
+    let waits = last.is_some_and(|last| last.ends > unix_now() && last.copy != Some(layer));
+    let obstacles = [
+        (room == 0, FULL),
+        (entry.no_suit && in_suit(c), DRESSED),
+        (!levels.contains(&c.level), LEVEL),
+        (entry.no_mount && world.rides(uid), RIDES),
+        (
+            entry.no_transport && world.cargo(uid).is_some(),
+            HAS_TRANSPORT,
+        ),
+        (entry.no_cape && wears_cape(world, uid), DRESSED),
+        (waits, HAS_TO_WAIT),
+    ];
+    let first = obstacles.iter().find(|(there, _)| *there);
+    first.map_or(Ok(()), |(_, code)| Err(*code))
+}
+
+/// The character `uid` arrived. In a copy of a world with a lock its wait begins, unless it
+/// has one. Wherever it is, its client is told how long it still waits.
+fn arrives(world: &mut World, uid: u32) {
+    let player = world.player(uid).expect("it is in the game now");
+    let (session, id) = (player.session, player.character.id);
+    let layer = player.character.position.layer;
+    let lock = world.refdata().world_of(layer).and_then(|of| of.lock);
+    let now = unix_now();
+    let visits = &mut world.state_mut::<Visits>().0;
+    if let Some(Lock { group, seconds }) = lock {
+        let last = visits.get((id, group));
+        if last.is_none_or(|last| last.ends <= now) {
+            let visit = Visit {
+                ends: now + seconds,
+                copy: Some(layer),
+            };
+            visits.insert((id, group), visit);
+        }
+    }
+    let its = visits.iter().filter(|((of, _), _)| *of == id);
+    let left = its.map(|((_, group), visit)| (group, visit.ends.saturating_sub(now)));
+    let left: Vec<(u16, u64)> = left.filter(|(_, seconds)| *seconds > 0).collect();
+    for (group, seconds) in left {
+        let wait = WaitUpdate::Worlds {
+            group: group.into(),
+            seconds: seconds as i32,
+        };
+        world.send(session, Packet::WaitUpdate(wait));
+    }
+}
+
+/// The copy `layer` closes. The next one gets its number, but is another.
+fn closes(world: &mut World, layer: Layer) {
+    let visits = &mut world.state_mut::<Visits>().0;
+    let its = visits.iter().filter(|(_, visit)| visit.copy == Some(layer));
+    let its: Vec<(u32, u16)> = its.map(|(id, _)| id).collect();
+    for id in its {
+        visits.get_mut(id).expect("it was just found").copy = None;
+    }
+}
+
+fn erased(world: &mut World, character: &Character) {
+    let visits = &mut world.state_mut::<Visits>().0;
+    let its = visits.iter().map(|(id, _)| id);
+    let its: Vec<(u32, u16)> = its.filter(|(of, _)| *of == character.id).collect();
+    for id in its {
+        visits.remove(id);
+    }
+}

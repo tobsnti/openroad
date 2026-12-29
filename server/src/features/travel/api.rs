@@ -1,5 +1,6 @@
 //! What the other modules may use of this feature (ADR 0016).
 
+pub(crate) use super::entry::may_enter;
 pub(crate) use super::loading::{around, load};
 pub(crate) use super::recall::{call, may_call};
 pub(crate) use super::scroll::{scroll_holds, scroll_works, start as start_scroll, Destination};

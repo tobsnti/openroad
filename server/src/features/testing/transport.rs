@@ -31,12 +31,7 @@ pub(crate) fn add_suits(refdata: &mut RefData) {
 /// Adds these all to `refdata`, with a bag of `slots` slots for an owner of level 10 or 20.
 pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
     add_suits(refdata);
-    let is = [(1, "3915"), (2, "COS_T_COW1"), (15, "2")];
-    let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
-    let sells = [(17, "1"), (31, "1080")];
-    let has = [(46, "24"), (47, "36"), (59, "1000"), (61, slots), (66, "1")];
-    let cow = [&is[..], &type_ids, &sells, &has].concat();
-    refdata.add_characters(&row(105, &cow)).unwrap();
+    add_cow(refdata, slots, "0");
     let type_ids = [(9, "3"), (10, "3"), (11, "3"), (12, "2")];
     let scroll = [
         &[(1, "3906"), (119, "COS_T_COW1"), (121, "xxx")][..],
@@ -45,6 +40,18 @@ pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
     .concat();
     refdata.add_items(&row(161, &scroll)).unwrap();
     refdata.add_level_gold("10\t60\t124\n20\t95\t197");
+}
+
+/// Adds the transport to `refdata`, with a bag of `slots` slots. It strikes with `attack`, as
+/// two of the user's do; 0 is none.
+pub(crate) fn add_cow(refdata: &mut RefData, slots: &str, attack: &str) {
+    let is = [(1, "3915"), (2, "COS_T_COW1"), (15, "2")];
+    let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
+    let sells = [(17, "1"), (31, "1080")];
+    let has = [(46, "24"), (47, "36"), (59, "1000"), (61, slots), (66, "1")];
+    let fights = [(81, "3"), (82, "3000"), (83, attack)];
+    let cow = [&is[..], &type_ids, &sells, &has, &fights].concat();
+    refdata.add_characters(&row(105, &cow)).unwrap();
 }
 
 /// Adds the [`TRADE_GOOD`] that a transport carries.

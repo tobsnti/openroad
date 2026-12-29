@@ -59,7 +59,7 @@ pub(super) fn takes(
     );
     buff::take(world, target, taken);
     parts[0].1.falls = None;
-    if skill.harmless.is_some() || parts.iter().all(|(h, _)| covers(h)) {
+    if skill.harmless || parts.iter().all(|(h, _)| covers(h)) {
         parts[0].1.walled = true;
         *dice = rolled;
         for hit in &mut hits {

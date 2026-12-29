@@ -32,8 +32,8 @@ use crate::plugins::options_camera::{refresh_sight_radios, spawn_camera_pane};
 use crate::plugins::options_game::{refresh_game_toggles, spawn_game_pane};
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
 use crate::plugins::options_video::{
-    apply_bloom_option, apply_config_rows, apply_profile_tab, refresh_config_rows,
-    refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
+    apply_bloom_option, apply_brightness_option, apply_config_rows, apply_profile_tab,
+    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
 };
 use crate::plugins::settings::edit_session::OptionsEditSession;
 use crate::plugins::settings::options::{
@@ -249,14 +249,19 @@ impl Plugin for OptionsWindowPlugin {
                 // (`hud/character_info/mod.rs` reads the same pair). Nothing
                 // here touches the world; the systems only repaint the window
                 // a scene spawned, so in a scene that spawns none they are
-                // empty queries.
-                .run_if(in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting))),
+                // empty queries. `IntroV2`: the launcher's Option button opens
+                // it on the login screen (`intro_v2::open_options`).
+                .run_if(
+                    in_state(SceneState::GameWorld)
+                        .or_else(in_state(SceneState::UiTesting))
+                        .or_else(in_state(SceneState::IntroV2)),
+                ),
         )
         // The applied options must survive the window being closed, so this
         // runs regardless of whether it is open. The window mode is not here:
         // it is resolved from `config.yaml` plus the session-only override by
         // `config::window::apply_window_settings`, the single writer.
-        .add_systems(Update, apply_bloom_option)
+        .add_systems(Update, (apply_bloom_option, apply_brightness_option))
         // saved config-backed rows outrank config.yaml from the first frame
         .add_systems(
             PreUpdate,

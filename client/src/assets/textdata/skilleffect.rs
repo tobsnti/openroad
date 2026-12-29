@@ -88,6 +88,17 @@ pub enum EffectPhase {
     Other,
 }
 
+/// How an effect goes along with the body it starts on, by the first letter of its `StartBone`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// It moves and turns with its bone, or with the body.
+    Along,
+    /// `@`, `#`: it is where its bone is, but does not turn with it.
+    Level,
+    /// `*`: it is over the head.
+    OverHead,
+}
+
 /// One `skilleffectset` row: a single `.efp` emission.
 #[derive(Debug, Clone)]
 pub struct SkillEmission {
@@ -100,6 +111,7 @@ pub struct SkillEmission {
     pub efp_path: String,
     /// Attach bone (`Bip01 Spine`); `None` = character root.
     pub start_bone: Option<String>,
+    pub hold: Hold,
     /// Offset relative to the attach bone, in SRO resource units.
     pub start_offset: Vec3,
     /// Second effect object (`ObjName2`, col 23): what a flying object bursts
@@ -108,6 +120,8 @@ pub struct SkillEmission {
     /// Where at the target a flying object lands and a standing one stands
     /// (`TargetOffset`, col 22), in SRO resource units.
     pub target_offset: Vec3,
+    /// That is from its top, not from its feet: `*` as its `TargetBone`, col 21.
+    pub over_target: bool,
     /// `MOV_UPR` rows (col 14 `MovTypeSpeed`) fly a parabolic arc instead of
     /// a straight line (Berserker Arrow, the base bow shot, catapults);
     /// the value is col 15 `Param`'s first number = the arc's peak height in
@@ -196,6 +210,8 @@ pub struct CharacterEffects {
     pub hit_height: f32,
     /// How far from its middle towards who strikes, in units.
     pub hit_reach: f32,
+    /// Its rows of what it gives off all the time, as if they were a skill.
+    pub keep: String,
 }
 
 /// What a character comes riding on.
@@ -369,6 +385,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
             hit_height: hit.y,
             hit_reach: -hit.z,
+            keep: format!("EFFECT_AM_{}", row.codename),
         };
         let names = row.codenames().into_iter();
         let characters = names.map(|name| (name, effects.clone()));
@@ -467,6 +484,12 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             "\\"
         };
         let start_bone = field(&row, 19);
+        let hold = match start_bone.chars().next() {
+            Some('*') => Hold::OverHead,
+            Some('@' | '#') => Hold::Level,
+            _ => Hold::Along,
+        };
+        let start_bone = start_bone.trim_start_matches(['*', '@', '#']);
         let obj_name2 = field(&row, 23);
         let arced = mov_type.contains("UPR");
         let arc = arced.then(|| {
@@ -482,10 +505,12 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             act_type: field(&row, 13).to_string(),
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
+            hold,
             start_offset: parse_vec3(field(&row, 20)),
             impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
+            over_target: field(&row, 21).starts_with('*'),
             arc,
             mov_delay_ms,
             mov_speed: mov_num(2),
@@ -742,6 +767,7 @@ mod tests {
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
             hit_height: 14.0,
             hit_reach: 3.6,
+            keep: "EFFECT_AM_WOLF_09~10".to_string(),
         };
         assert_eq!(table.characters["WOLF_10"], wolf);
         let skill = &table.skills[0];
@@ -802,6 +828,49 @@ mod tests {
         let falcon = &table.skills[0].emissions[0];
         assert!(falcon.mover);
         assert_eq!(falcon.efp_path, "res/npc/animal/blackhawk.bsr");
+    }
+
+    #[test]
+    fn the_sign_of_a_bone_is_not_a_part_of_its_name() {
+        let skill = "SKILL_EU_BARD_DANCEA_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let bones = [
+            ("*", "none"),
+            ("@Bip01", "*"),
+            ("#Bip01 Head", "Bip01"),
+            ("Bip01", "none"),
+            ("none", "none"),
+        ];
+        let effects = bones.map(|(start, target)| {
+            let effect = [
+                (1, skill),
+                (2, "ACT_L"),
+                (18, "a.efp"),
+                (19, start),
+                (21, target),
+            ];
+            row(&effect, 28)
+        });
+        let effects = effects.join("\n");
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{effects}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let read = table.skills[0].emissions.iter();
+        let read = read.map(|effect| {
+            (
+                effect.hold,
+                effect.start_bone.as_deref(),
+                effect.over_target,
+            )
+        });
+        let expected = [
+            (Hold::OverHead, None, false),
+            (Hold::Level, Some("Bip01"), true),
+            (Hold::Level, Some("Bip01 Head"), false),
+            (Hold::Along, Some("Bip01"), false),
+            (Hold::Along, None, false),
+        ];
+        assert_eq!(read.collect::<Vec<_>>(), expected);
     }
 
     /// End-to-end check of the skill table load path against the real

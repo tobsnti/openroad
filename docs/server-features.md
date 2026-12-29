@@ -266,7 +266,11 @@ the character's unique id while `world.player(uid)` still has the character, and
 | `world.session_of(uid)` | The character | Its client |
 |---|---|---|
 | its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
-| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+| `None` | is gone: its session has ended | gets nothing any more |
+
+Who loses its client in the game has its session for a while longer. It stands there like
+anybody else, and what is sent to it goes nowhere. The one module that says how long registers a
+function with `on_hang_up` and closes the session (`server/src/features/login/logout.rs`).
 
 What the function changes of the character is stored with it. A session can also end on
 the way into the game, so the function has to take a unique id it does not know. A party
@@ -351,7 +355,7 @@ Whether two enemies may fight where they stand is a matter of the regions of bot
 trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
+code its logout is refused with, as the capes do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
 with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
@@ -369,8 +373,20 @@ state says that it is destroyed. The module that has the structures says so with
   it may. It is asked before every basic attack.
 - `struck` is called when a hit has taken HP of the structure, with how many.
 
-Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
-fortresses, and `war end` ends it before its time.
+Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
+fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
+free again.
+
+Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
+(`server/data/fortress_plan.tsv`, or the file that `OPENROAD_FORTRESS_PLAN` names), for the guilds
+that have applied for it (0x705E). The admin command `war <minutes>` begins one at once, and
+`war end` ends it before its time. `applications <on|off>` lets guilds apply, and
+`apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
+
+Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
+it and its union by the gates in it, an attacker around the command post of its guild or else before
+the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
+lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
 
 ## What the operator can do
 
@@ -459,10 +475,12 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ### Its guild
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
-guild and `world.known_guild(number)` for what others know of one: its name, its master and its
-union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
-each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
-the guild of a character in the game, and all clients are told (0x385F).
+guild and `world.known_guild(number)` for what others know of one: its name, its master, its
+union and its members (`Registrar::guilds`). The fortresses do, which keep the number of the guild
+that holds each (`server/src/features/siege/`). The post that a member has in the war for one is
+kept by the guild, and `world.set_siege_post(guild, character, post)` changes it. The admin
+command `fortress <id> <uid>` gives a fortress to the guild of a character in the game, and all
+clients are told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -638,6 +656,12 @@ clients see it as they see a monster.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
+- The soldiers of a guild are companions of the kind `Fellow`
+  (`server/src/features/cos/mercenary.rs`). The master reads a scroll, and `r.mercenaries(allowed)`
+  is how its guild says how many may come (`server/src/features/guild/soldiers.rs`). They stay as
+  long as the scroll says, and no more may be called for 20 minutes after the call. Both outlast
+  a restart, in the table `cos_squads`. They strike the foe in their sight by the rules of the
+  pets, and `world.is_mercenary(uid)` is the one question by which a monster leaves them alone.
 
 ## The ground and its walls
 
@@ -709,13 +733,19 @@ these functions through `travel/api.rs`:
 - `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
   if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
   row, `refdata().worlds[&id]`; an arena or a quest brings its own.
-- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
-  where it comes in.
+- `may_enter(world, uid, layer)` says whether the character may go in, or gives the code for its
+  client, and `way_in(world, layer)` where it comes in.
 - `close(world, layer)` ends a copy before its time is up.
 
 When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
+Who may go in is in the world's data too (`entry` and `lock` in `server/src/gameworld.rs`), and
+`server/src/features/travel/entry.rs` holds everybody to it. Who came into a copy of a world with a
+`lock` waits for so long before it may go into another copy of the worlds of that group. Its
+client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
+restart of the server nobody can go back into its old one.
 
 ### A gate that a character opens
 
@@ -756,7 +786,8 @@ r.item_use((3, 3, 1, 1), may, used);
   the pet itself.
 - An item for which the player also chooses or writes something is registered with
   `r.item_with`. Both functions get the whole request then: the words for all players are in it
-  (`server/src/features/chat/global.rs`).
+  (`server/src/features/chat/global.rs`), or the looks that the character gets
+  (`server/src/features/lobby/looks.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has

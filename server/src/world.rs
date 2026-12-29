@@ -154,7 +154,8 @@ pub enum NotAdmitted {
 
 struct Session {
     phase: Phase,
-    outbox: Outbox,
+    /// What its client is sent next; none once that is gone or does not read any more.
+    outbox: Option<Outbox>,
     log: WireLog,
     /// The step the session connected in.
     since: u64,
@@ -600,7 +601,7 @@ impl World {
         let id = SessionId(self.last_session);
         let session = Session {
             phase: Phase::Title,
-            outbox: Outbox::default(),
+            outbox: Some(Outbox::default()),
             log: WireLog::open("agent"),
             since: self.step,
             storage_sent: false,
@@ -610,11 +611,26 @@ impl World {
         id
     }
 
+    /// The client of `session` is gone. The session ends ([`World::disconnect`]), but not
+    /// yet if its character is in the game and a module keeps it there
+    /// ([`Registrar::on_hang_up`]).
+    pub fn hang_up(&mut self, session: SessionId) {
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.outbox = None;
+        }
+        if self.uid(session).is_ok_and(|uid| self.keep(uid)) {
+            self.settle();
+        } else {
+            self.disconnect(session);
+        }
+    }
+
     /// The session ends. The modules hear that its character leaves, it is
     /// written with what they did, whoever was shown it is told it left, and
     /// only then the account is free again.
     pub fn disconnect(&mut self, session: SessionId) {
-        self.cut_off(session);
+        self.sessions.remove(&session);
+        self.shown.forget(session);
         let gone: Vec<u32> = self
             .players
             .iter()
@@ -699,7 +715,7 @@ impl World {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
         };
-        if s.phase == Phase::Closed {
+        if s.phase == Phase::Closed || s.outbox.is_none() {
             return;
         }
         s.log.record(Dir::C2s, opcode, &body);
@@ -738,17 +754,14 @@ impl World {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
         };
+        let Some(outbox) = &mut s.outbox else {
+            return;
+        };
         s.log.record(Dir::S2c, opcode, &body);
-        if s.outbox.push(Frame { opcode, body }).is_err() {
-            self.cut_off(session);
+        if outbox.push(Frame { opcode, body }).is_err() {
+            s.outbox = None;
             self.events.push(Event::Overflowed(session));
         }
-    }
-
-    /// Nothing more is sent to `session`.
-    fn cut_off(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
-        self.shown.forget(session);
     }
 
     /// Shows the character `uid` to `session` with `spawn`, unless its client
@@ -909,13 +922,26 @@ impl World {
         self.run_timers(Stage::Deadlines);
         self.saving.snapshot(self.step, &self.players);
         self.settle();
+        self.end_sessions();
+    }
+
+    /// The sessions without a client end whose character is not in the game any more: its
+    /// time there was up, or it went to a place that no client loads for it.
+    fn end_sessions(&mut self) {
+        let in_game = |s: &Session| matches!(s.phase, Phase::Game { .. });
+        let over = |s: &Session| s.outbox.is_none() && !in_game(s);
+        let sessions = self.sessions.iter().filter(|(_, s)| over(s));
+        let sessions: Vec<SessionId> = sessions.map(|(id, _)| *id).collect();
+        for session in sessions {
+            self.disconnect(session);
+        }
     }
 
     /// The frames `session` has to send, oldest first.
     pub fn take_frames(&mut self, session: SessionId) -> Vec<Frame> {
         self.sessions
             .get_mut(&session)
-            .map(|s| s.outbox.take())
+            .and_then(|s| Some(s.outbox.as_mut()?.take()))
             .unwrap_or_default()
     }
 
@@ -1151,8 +1177,8 @@ impl World {
     }
 
     /// Whether `account` is in the world: from its login on until its session
-    /// has ended and its character is written. A session that was cut off or
-    /// has logged out still has its character here until then.
+    /// has ended and its character is written. A session that lost its client
+    /// or has logged out still has its character here until then.
     pub(crate) fn connected(&self, account: AccountId) -> bool {
         let loading = |s: &Session| s.phase == Phase::Loading(account);
         self.session_on(account).is_some() || self.sessions.values().any(loading)

@@ -52,6 +52,9 @@ pub(crate) enum Destination {
     /// The teleport point with this number, to which only a thief's scroll leads.
     Point(u32),
     Place(Position),
+    /// A place that the character kept, where the reverse return scroll takes it back to:
+    /// it keeps no place for the way [F OpenVSRO, e404152d5].
+    Kept(Position),
 }
 
 /// The state kind a working return scroll sets (`packet_dump/0x30bf.log:292`);
@@ -64,7 +67,7 @@ fn held(world: &World, uid: u32) -> u8 {
     match world.state::<Scrolls>().0.get(&uid) {
         None => 0,
         Some(scroll) => match scroll.to {
-            Destination::ReturnPoint | Destination::Place(_) => 1,
+            Destination::ReturnPoint | Destination::Place(_) | Destination::Kept(_) => 1,
             Destination::Point(_) => 2,
         },
     }
@@ -93,15 +96,17 @@ fn state(uid: u32, value: u8) -> Packet {
 /// Player `uid` used a return scroll that works `ms` and leads `to` somewhere, or
 /// goes to who calls it ([`super::recall`]): the character keeps where it stands as
 /// the point it returned from (kind 5 of 0x705A), as the original does after the
-/// checks of the scroll [F OpenVSRO, e404152d5]. Whoever sees the character is
-/// told its scroll state.
+/// checks of the scroll, unless it goes to a [`Destination::Kept`] place
+/// [F OpenVSRO, e404152d5]. Whoever sees the character is told its scroll state.
 pub(crate) fn start(world: &mut World, uid: u32, ms: u64, to: Destination) {
     let due = world.steps() + (ms * STEPS_PER_SECOND).div_ceil(1000);
     let scrolls = &mut world.state_mut::<Scrolls>().0;
     scrolls.insert(uid, Scroll { due, to });
-    let player = world.player_mut(uid).expect("a user is a player");
-    let at = player.character.lasting_place();
-    player.character.returned_from = Some(at.facing(0));
+    if !matches!(to, Destination::Kept(_)) {
+        let player = world.player_mut(uid).expect("a user is a player");
+        let at = player.character.lasting_place();
+        player.character.returned_from = Some(at.facing(0));
+    }
     let observers = world.observers(uid);
     let held = held(world, uid);
     world.broadcast(&observers, state(uid, held));
@@ -122,7 +127,7 @@ fn tend(world: &mut World) {
         let place = match to {
             Destination::ReturnPoint => teleport::return_point(table, &player.character),
             Destination::Point(point) => teleport::arrival(table, point),
-            Destination::Place(place) => Some(place),
+            Destination::Place(place) | Destination::Kept(place) => Some(place),
         };
         if let Some(place) = place {
             teleport::start(world, uid, place);

@@ -20,7 +20,8 @@ use crate::plugins::camera::{spawn_player_camera, DebugCamera, PlayerCamera};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dynamic_resource_loader::{
-    MirroredResource, PendingItemAttachment, PreferredAnimationGroup, UnloadedResource,
+    load_creature, MirroredResource, PendingItemAttachment, PreferredAnimationGroup,
+    UnloadedResource,
 };
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::target_window::spawn_target_window;
@@ -559,7 +560,7 @@ fn spawn_dummy(
         Visibility::default(),
     ));
     if let Some(path) = char_data.model_path(row) {
-        cmd.insert(UnloadedResource(asset_server.load(path)));
+        load_creature(&mut cmd, asset_server, path);
     }
     state.spawned_dummy = Some(cmd.id());
 }

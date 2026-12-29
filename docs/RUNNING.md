@@ -249,6 +249,7 @@ blocks openroad adopts, is in
 The resolution you pick in the Video pane is restored on the next launch, with
 one exception: exactly 1920x1080 reads as "never chosen" and leaves the window
 to `config.yaml` (same doc, "Known limitation of the resolution restore").
+Until a size is chosen, the pane shows the size the window has.
 
 ## Troubleshooting
 

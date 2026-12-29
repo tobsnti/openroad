@@ -44,10 +44,16 @@ pub(super) fn join(
         return Ok(());
     };
     // A stored HP or MP above the maximum, as the bench's 1000 at level 10,
-    // enters as the maximum (decision 0025 E2). No buff runs yet.
+    // enters as the maximum (decision 0025 E2), and none, as of who left dead,
+    // as 40 % of it [F OpenVSRO, e404152d5]. No buff runs yet.
     let boosts = blue::boosts(&character.equipment, world.refdata());
     let (max_hp, max_mp) = values::maxima(&character, &boosts);
-    (character.hp, character.mp) = (character.hp.min(max_hp), character.mp.min(max_mp));
+    let enters_with = |stored: u32, max: u32| match stored {
+        0 => max * 40 / 100,
+        _ => max.min(stored),
+    };
+    character.hp = enters_with(character.hp, max_hp);
+    character.mp = enters_with(character.mp, max_mp);
     let worn = character.equipment.iter().map(|item| item.ref_id);
     let avatar = character.avatar.iter().map(|item| item.ref_id);
     let carried = character.bag.iter().map(|item| item.ref_id);
