@@ -230,7 +230,10 @@ What you change in the in-game options window lands in `user_settings.yaml`,
 written next to the client in the directory you start it from. It holds the
 Video / Audio / Setting / KeyMap / Camera options, the window positions and the
 names whose chat you have blocked; `config.yaml` stays the authority for
-everything the player cannot change in game.
+everything the player cannot change in game. A few rows step a value of
+`config.yaml` itself (the HP and MP warning level in Setting): your choice is
+saved here and wins over the file, and Default on that tab gives the file's
+value back.
 
 Two environment variables belong to it:
 
