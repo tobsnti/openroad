@@ -4739,6 +4739,8 @@ mod test {
     }
 
     /// The numbers stand in front of the count of the options and the options themselves.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The captured answers of
+    /// gates are those of Jangan's, which has no numbers.
     #[test]
     fn a_selected_gate_tells_how_many_are_in_the_temples() {
         fn with_options(mut tail: BytesMut) -> Bytes {
