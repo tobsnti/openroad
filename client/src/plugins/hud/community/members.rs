@@ -325,6 +325,18 @@ pub fn update_guild_members(
                 commands.entity(*cell).insert((Text::new(text), color));
             }
         }
+        if view.column == NameColumn::Post {
+            if let Some(cell) = cells.by_id.get(&ROW_NAME) {
+                let mut cell = commands.entity(*cell);
+                cell.entry::<Node>().and_modify(|mut node| {
+                    node.justify_content = JustifyContent::FlexStart;
+                    node.overflow = Overflow::clip_x();
+                });
+            }
+            if let Some(post) = post_name(member) {
+                commands.entity(row).insert(tip(ui_strings, post));
+            }
+        }
         let online = match member.is_offline {
             true => OFFLINE_DDJ,
             false => ONLINE_DDJ,
@@ -397,7 +409,9 @@ fn on_member_button(
 
 #[cfg(test)]
 mod test {
+    use bevy::ecs::system::RunSystemOnce;
     use packets::agent::guild::GuildPermissions;
+    use sro_ui::tooltip::TooltipSource;
 
     use super::*;
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
@@ -414,7 +428,8 @@ mod test {
             MemberButton::Invite => (COMMAND, id),
             _ => ("BUTTON", id),
         });
-        let page: Vec<_> = buttons.into_iter().chain([(LIST, 82)]).collect();
+        let others = [(LIST, 82), ("NAME_HEAD", NAME_HEAD)];
+        let page: Vec<_> = buttons.into_iter().chain(others).collect();
         plant_tree(&mut app, PAGE_FILE, &page);
         plant_tree(&mut app, ROW_FILE, &[("NAME", ROW_NAME)]);
         let people = [
@@ -464,6 +479,47 @@ mod test {
         rows.iter().filter_map(row).collect()
     }
 
+    /// What stands on the controls of this name in `parent`. The planted page has each control
+    /// once for each of its sections, and the text is on one of them.
+    fn text_in(app: &mut App, parent: Entity, name: &'static str) -> String {
+        let on_them = move |children: Query<&Children>,
+                            names: Query<&Name>,
+                            texts: Query<&Text>| {
+            let parts = children.iter_descendants(parent);
+            let named = parts.filter(|part| names.get(*part).is_ok_and(|it| it.as_str() == name));
+            let on_them = named.flat_map(|control| children.iter_descendants(control));
+            let texts = on_them.filter_map(|part| texts.get(part).ok());
+            texts.map(|text| text.0.as_str()).collect::<String>()
+        };
+        app.world_mut().run_system_once(on_them).unwrap()
+    }
+
+    #[test]
+    fn a_button_goes_on_from_the_names_to_the_nicknames_and_the_posts() {
+        let mut app = members_page("Wolf");
+        let mut roster = app.world_mut().resource_mut::<GuildRoster>();
+        let wolf = &mut roster.data.as_mut().unwrap().members[0];
+        wolf.nickname = "Smith".into();
+        wolf.fortress_position = 32;
+        app.update();
+        for (head, name, has_tip) in [
+            ("Member", "Wolf", false),
+            ("Name", "Smith", false),
+            ("Position", "Military engineer", true),
+            ("Member", "Wolf", false),
+        ] {
+            let (row, _) = rows(&mut app)[1];
+            assert_eq!(text_in(&mut app, row, "NAME"), name);
+            assert_eq!(app.world().get::<TooltipSource>(row).is_some(), has_tip);
+            let mut windows = app
+                .world_mut()
+                .query_filtered::<Entity, With<MembersHost>>();
+            let window = windows.single(app.world()).unwrap();
+            assert_eq!(text_in(&mut app, window, "NAME_HEAD"), head);
+            press(&mut app, MemberButton::NextColumn);
+        }
+    }
+
     #[test]
     fn the_head_sorts_the_members() {
         let mut app = members_page("Wolf");
@@ -486,15 +542,16 @@ mod test {
                 MemberButton::Invite,
                 MemberButton::Rights,
                 MemberButton::Expel,
+                MemberButton::Post,
             ];
             buttons.map(|which| {
                 let button = button(&mut app, which);
                 app.world().get::<InteractionDisabled>(button).is_some()
             })
         };
-        assert_eq!(locked("Master"), [false; 3]);
-        assert_eq!(locked("Bear"), [false, false, true]);
-        assert_eq!(locked("Wolf"), [true, false, true]);
+        assert_eq!(locked("Master"), [false; 4]);
+        assert_eq!(locked("Bear"), [false, false, true, true]);
+        assert_eq!(locked("Wolf"), [true, false, true, true]);
     }
 
     #[test]
@@ -525,6 +582,21 @@ mod test {
         click(&mut app, bear);
         press(&mut app, MemberButton::Expel);
         assert_eq!(asked(&app), Some(GuildAction::Kick("Bear".into())));
+    }
+
+    #[test]
+    fn who_was_pressed_is_given_a_post() {
+        let mut app = members_page("Master");
+        let opens = |app: &mut App| {
+            press(app, MemberButton::Post);
+            let mut boxes = app.world_mut().query::<&PostsBox>();
+            boxes.iter(app.world()).count()
+        };
+        assert_eq!(opens(&mut app), 0);
+        let (bear, _) = rows(&mut app)[2];
+        click(&mut app, bear);
+        assert_eq!(opens(&mut app), 1);
+        assert_eq!(opens(&mut app), 1, "a second box over the first");
     }
 
     /// A player who is selected is asked, and what else is selected is not.

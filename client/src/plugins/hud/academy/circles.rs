@@ -31,24 +31,37 @@ pub fn spawn_circle<'a>(
     circle
 }
 
-/// One box is open at a time.
-fn on_circle(press: On<Activate>, circles: Query<&Circle>, mut boxes: Query<&mut Picked>) {
-    if let (Ok(circle), Ok(mut picked)) = (circles.get(press.entity), boxes.single_mut()) {
+/// The circle counts for the box that it is in: another can be open beside it.
+fn on_circle(
+    press: On<Activate>,
+    circles: Query<&Circle>,
+    parents: Query<&ChildOf>,
+    mut boxes: Query<&mut Picked>,
+) {
+    let Ok(circle) = circles.get(press.entity) else {
+        return;
+    };
+    let mut above = parents.iter_ancestors(press.entity);
+    let own = above.find(|above| boxes.contains(*above));
+    if let Some(mut picked) = own.and_then(|own| boxes.get_mut(own).ok()) {
         picked.0 = circle.0;
     }
 }
 
 /// Fills the circle that the player has picked.
 pub fn mark_circle(
-    boxes: Query<&Picked, Changed<Picked>>,
+    boxes: Query<(Entity, &Picked), Changed<Picked>>,
+    children: Query<&Children>,
     mut circles: Query<(&Circle, &mut ImageNode)>,
     asset_server: Res<AssetServer>,
 ) {
-    let Ok(picked) = boxes.single() else {
-        return;
-    };
-    for (circle, mut art) in &mut circles {
-        let is_picked = circle.0 == picked.0;
-        art.image = asset_server.load(if is_picked { FILLED_DDJ } else { EMPTY_DDJ });
+    for (own, picked) in &boxes {
+        for part in children.iter_descendants(own) {
+            let Ok((circle, mut art)) = circles.get_mut(part) else {
+                continue;
+            };
+            let is_picked = circle.0 == picked.0;
+            art.image = asset_server.load(if is_picked { FILLED_DDJ } else { EMPTY_DDJ });
+        }
     }
 }
