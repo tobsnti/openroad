@@ -1,5 +1,6 @@
 //! What the guild lets its master call of mercenaries, and what a store may take of its points.
 
+use packets::agent::guild_leadership::GP_FOR_GOODS;
 use sro_textdata::shops::ShopCurrency;
 
 use super::*;
@@ -52,4 +53,7 @@ fn a_store_takes_the_points_of_the_guild_of_its_master_alone() {
     pay(&mut world, hero, 5000);
     assert_eq!(roster::guild(&world, 1).points, 1000);
     assert_eq!(told(&mut world, hero_session).len(), 1, "the guild is told");
+    let spent = &roster::guild(&world, 1).spent;
+    let spent: Vec<_> = spent.iter().map(|s| (s.points, s.reason)).collect();
+    assert_eq!(spent, [(5000, GP_FOR_GOODS)]);
 }
