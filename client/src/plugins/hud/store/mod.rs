@@ -1,3 +1,4 @@
+pub mod closing;
 pub mod for_good;
 pub mod goods;
 pub mod model;
@@ -5,6 +6,8 @@ pub mod stable;
 pub mod ui;
 
 use bevy::prelude::*;
+
+use super::npc_dialog::model::on_talk_response;
 
 /// Self-registration for the NPC store + repair window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
@@ -26,6 +29,7 @@ impl Plugin for StorePlugin {
             .init_resource::<goods::GoodsPrices>()
             .init_resource::<goods::DealPrompt>()
             .init_resource::<goods::Trading>()
+            .init_resource::<closing::BargainSale>()
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
             .add_systems(
@@ -54,7 +58,7 @@ impl Plugin for StorePlugin {
             .add_systems(
                 Update,
                 (
-                    goods::on_goods_prices,
+                    goods::on_goods_prices.after(on_talk_response),
                     goods::buy_drop_on_bag.before(ui::finish_store_carry),
                     goods::sell_drop_on_store,
                     goods::end_deal_with_store.after(model::close_store_with_dialog),
@@ -64,6 +68,15 @@ impl Plugin for StorePlugin {
                     goods::draw_progress,
                 )
                     .chain()
+                    .run_if(super::hud_scenes),
+            )
+            .add_systems(
+                Update,
+                (
+                    closing::forget_with_store,
+                    closing::close_after_sale,
+                    closing::draw_question,
+                )
                     .run_if(super::hud_scenes),
             );
     }

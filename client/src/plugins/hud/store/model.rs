@@ -22,6 +22,7 @@ use packets::agent::inventory::{
     BUYBACK_SLOT_NONE,
 };
 
+use super::closing::BargainSale;
 use super::goods::is_for_a_sale;
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::Refusal;
@@ -220,10 +221,11 @@ pub fn open_store(
     tables: Res<Tables>,
     mut state: ResMut<StoreState>,
     mut inventory: ResMut<crate::plugins::hud::inventory::model::InventoryState>,
+    mut sale: ResMut<BargainSale>,
 ) {
     let char_data = &tables.character_data;
     let shops = &tables.shops;
-    for OpenStore { npc } in requests.read() {
+    for OpenStore { npc, bargains } in requests.read() {
         let Ok((char_ref, network_id, display_name)) = npcs.get(*npc) else {
             warn!("store: OpenStore for an entity without NPC identity");
             continue;
@@ -240,12 +242,15 @@ pub fn open_store(
             continue;
         };
         let mut layout = layout.clone();
-        for tab in layout.pages.iter_mut().flat_map(|page| &mut page.tabs) {
-            tab.goods.retain(|good| {
-                let ref_id = tables.item_index.id(&good.item_codename);
-                !ref_id.is_some_and(|ref_id| is_for_a_sale(&tables.item_data, ref_id as u32))
-            });
+        if !bargains {
+            for tab in layout.pages.iter_mut().flat_map(|page| &mut page.tabs) {
+                tab.goods.retain(|good| {
+                    let ref_id = tables.item_index.id(&good.item_codename);
+                    !ref_id.is_some_and(|ref_id| is_for_a_sale(&tables.item_data, ref_id as u32))
+                });
+            }
         }
+        *sale = BargainSale::of_store(*bargains);
         state.session = Some(StoreSession {
             npc: *npc,
             npc_id: network_id.0,

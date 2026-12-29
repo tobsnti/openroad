@@ -25,6 +25,7 @@ use packets::agent::inventory::{
 use packets::agent::market::GoodsPricesUpdate;
 use packets::agent::pet::CosKind;
 
+use super::closing::BargainSale;
 use super::model::{record_buyback, StoreState};
 use super::ui::{QuantityPrompt, StoreCarry, StoreCarryData, StoreWindowRoot, Trade};
 use crate::assets::resinfo::interface_text::Value;
@@ -539,6 +540,7 @@ pub fn on_goods_traded(
     mut pets: ResMut<CosState>,
     mut store: ResMut<StoreState>,
     mut trading: ResMut<Trading>,
+    mut sale: ResMut<BargainSale>,
     out: NetOut,
 ) {
     for answer in answers.read() {
@@ -559,6 +561,9 @@ pub fn on_goods_traded(
                     warn!("store: goods nobody asked for, of tab {tab} and slot {slot}");
                     continue;
                 };
+                if is_for_a_sale(&tables.item_data, deal.good) {
+                    sale.bought = true;
+                }
                 let class = tables.item_data.item_class(deal.good);
                 let data = ItemTypeData::new_item(class, *quantity, 0);
                 if let (Some(data), Some(&slot)) = (data, destinations.first()) {

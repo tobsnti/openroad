@@ -6,7 +6,7 @@
 //! captures (the reference server answers `02 0500` when too far and
 //! `02 0b1c` when it thinks a session is already open, while a stale session
 //! it never closed would otherwise lock the dialog shut). Only the storage of a
-//! guild and the consigned goods wait for the ack. Deselecting the NPC (Esc,
+//! guild, the consigned goods and the store of a trader wait for the ack. Deselecting the NPC (Esc,
 //! clicking another target) or walking away ends the session with a 0x704B close.
 //! The options for the store and the storages only emit messages like
 //! [`OpenStore`] — their windows consume them, keeping the dialog decoupled from
@@ -99,9 +99,11 @@ impl NpcDialogState {
 }
 
 /// "Open this NPC's store window" — consumed by `hud::store`.
-#[derive(Message)]
+#[derive(Message, Debug, PartialEq)]
 pub struct OpenStore {
     pub npc: Entity,
+    /// Whether a trader sells its bargain goods now, which it does only at times.
+    pub bargains: bool,
 }
 
 /// "Open this NPC's storage window" — consumed by `hud::storage`.
@@ -172,14 +174,16 @@ pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDia
 
 /// 0xB046: whether the NPC agrees. The vSRO server answers `01 01` (the echoed option),
 /// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
-/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods and the
-/// magic options of costumes wait for it [F OpenVSRO, e404152d5].
+/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods, the magic
+/// options of costumes and the store of a trader wait for it. A trader says with it whether its
+/// bargain goods are on sale [F OpenVSRO, e404152d5].
 pub fn on_talk_response(
     mut acks: MessageReader<TalkResponse>,
     state: Res<NpcDialogState>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
     mut consignment: MessageWriter<OpenConsignment>,
     mut grant: MessageWriter<OpenGrant>,
+    mut store: MessageWriter<OpenStore>,
 ) {
     for ack in acks.read() {
         match ack {
@@ -194,6 +198,10 @@ pub fn on_talk_response(
                     }
                     (Some(npc), MAGIC_OPTION) => {
                         grant.write(OpenGrant { npc });
+                    }
+                    (Some(npc), TRADE) => {
+                        let bargains = *extra == Some(1);
+                        store.write(OpenStore { npc, bargains });
                     }
                     _ => {}
                 }
@@ -351,7 +359,8 @@ mod test {
         assert_eq!(*state, NpcDialogState::Closed);
     }
 
-    /// The NPC agrees to every option, and three of them wait for that.
+    /// The NPC agrees to every option, and four of them wait for that. A trader says with it
+    /// whether its bargain goods are on sale.
     #[test]
     fn what_the_npc_keeps_opens_once_it_agrees() {
         let mut app = app();
@@ -359,10 +368,17 @@ mod test {
             .add_message::<OpenGuildStorage>()
             .add_message::<OpenConsignment>()
             .add_message::<OpenGrant>()
+            .add_message::<OpenStore>()
             .add_systems(Update, on_talk_response);
         let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
-        for talk_id in [TALK, GUILD, CONSIGNMENT, MAGIC_OPTION] {
-            let extra = None;
+        for (talk_id, extra) in [
+            (TALK, None),
+            (GUILD, None),
+            (CONSIGNMENT, None),
+            (MAGIC_OPTION, None),
+            (TRADE, Some(0)),
+            (TRADE, Some(1)),
+        ] {
             app.world_mut()
                 .write_message(TalkResponse::Success { talk_id, extra });
         }
@@ -376,5 +392,8 @@ mod test {
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenConsignment { npc }]);
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGrant>>();
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenGrant { npc }]);
+        let mut asked = app.world_mut().resource_mut::<Messages<OpenStore>>();
+        let stores = [false, true].map(|bargains| OpenStore { npc, bargains });
+        assert_eq!(asked.drain().collect::<Vec<_>>(), stores);
     }
 }

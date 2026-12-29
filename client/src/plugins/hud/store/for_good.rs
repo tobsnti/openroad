@@ -13,7 +13,8 @@ use crate::scenes::SceneState;
 
 const SECTION: &str = "MsgBoxSimple";
 /// The original makes the box wider for longer words. Here they take a second line.
-const SIZE: (f32, f32) = (360.0, 151.0);
+const WIDTH: i32 = 360;
+const HEIGHT: f32 = 151.0;
 
 // Its controls, by their `ID`.
 const WORDS: i32 = 251;
@@ -43,33 +44,48 @@ pub fn draw_question(
     if sale.0.is_none() {
         return;
     }
-    let Some(mut controls) = boxes.controls(SECTION, &SHOWN) else {
-        return;
-    };
-    place(&mut controls, WORDS, [30, 65, 300, 29]);
-    place(&mut controls, YES, [99, 114, 76, 24]);
-    place(&mut controls, NO, [185, 114, 76, 24]);
-
     let gone_with = DespawnOnExit(SceneState::GameWorld);
     let root = (ForGoodBox, gone_with, Name::from("Sale For Good"));
-    let title = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
-    let Some(asked) = boxes.open(root, SIZE, title) else {
-        return;
-    };
-    let drawn = boxes.draw(&asked, 0.0, &controls, |id| SHOWN.contains(&id));
-    let words = boxes.word((
+    let words = (
         "UIIT_MSG_CANNOT_BUYBACK_ITEM_SELL",
         "This item is not available for repurchase. Are you sure you want to sell the item?",
-    ));
+    );
+    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, words) else {
+        return;
+    };
+    boxes.commands.entity(yes).observe(on_yes);
+    boxes.commands.entity(no).observe(on_no);
+}
+
+/// The box of `root` with these `words` on two lines, a yes and a no: the two buttons, or `None`
+/// until its file has come.
+pub(super) fn ask(
+    boxes: &mut MessageBoxes,
+    root: impl Bundle,
+    width: i32,
+    words: (&str, &str),
+) -> Option<[Entity; 2]> {
+    let mut controls = boxes.controls(SECTION, &SHOWN)?;
+    let middle = width / 2;
+    place(&mut controls, WORDS, [30, 65, width - 60, 29]);
+    place(&mut controls, YES, [middle - 81, 114, 76, 24]);
+    place(&mut controls, NO, [middle + 5, 114, 76, 24]);
+
+    let title = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
+    let asked = boxes.open(root, (width as f32, HEIGHT), title)?;
+    let drawn = boxes.draw(&asked, 0.0, &controls, |id| SHOWN.contains(&id));
+    let words = boxes.word(words);
     boxes.write(&drawn, WORDS, words);
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {
         let lines = (TextLayout::justify(Justify::Center), LineHeight::default());
         boxes.commands.entity(text).insert(lines);
     }
     let [yes, no] = [YES, NO].map(|id| drawn.by_id[&id]);
-    boxes.button(yes, "ifcommon/com_button").observe(on_yes);
-    boxes.button(no, "ifcommon/com_button").observe(on_no);
+    for button in [yes, no] {
+        boxes.button(button, "ifcommon/com_button");
+    }
     boxes.answers(&asked, yes, no);
+    Some([yes, no])
 }
 
 fn on_yes(_: On<Activate>, mut sale: ResMut<SaleForGood>, mut modal: ResMut<QuantityModal>) {
