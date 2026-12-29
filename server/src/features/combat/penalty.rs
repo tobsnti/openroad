@@ -42,14 +42,16 @@ struct Price {
     points: u32,
 }
 
-/// The price of a death by a monster, by an enemy in a guild war or for a fortress, or by a
-/// character that is no foe [F OpenVSRO, e404152d5].
-fn price(cause: u8, murderer: bool) -> Option<Price> {
+/// The price of a death by a monster, by an enemy in a guild war or for a fortress, where a
+/// structure takes more than a character, or by a character that is no foe [F OpenVSRO,
+/// e404152d5].
+fn price(cause: u8, murderer: bool, by_monster: bool) -> Option<Price> {
     let (monsters, most, points) = match (cause, murderer) {
         (CharacterDied::MONSTER, false) => (100, 0.02, 0),
         (CharacterDied::MONSTER, true) => (300, 0.06, 60),
         (CharacterDied::CHARACTER, true) => (100, 0.02, 20),
         (CharacterDied::CHARACTER | CharacterDied::GUILD_WAR, _) => (20, 0.004, 0),
+        (CharacterDied::FORTRESS_WAR, _) if by_monster => (20, 0.02, 0),
         (CharacterDied::FORTRESS_WAR, _) => (4, 0.004, 0),
         _ => return None,
     };
@@ -91,8 +93,10 @@ pub(super) fn lose(world: &mut World, uid: u32, by: u32, cause: u8) {
     };
     let level = player.character.level;
     let levels = world.refdata().levels();
-    let mut price = price(cause, world.is_murderer(uid)).filter(|_| level > SPARED_LEVEL);
-    let side = world.monster(by).and_then(|monster| monster.data.side);
+    let monster = world.monster(by);
+    let price = price(cause, world.is_murderer(uid), monster.is_some());
+    let mut price = price.filter(|_| level > SPARED_LEVEL);
+    let side = monster.and_then(|monster| monster.data.side);
     if let (Some(price), Some(Job::Thief)) = (&mut price, side) {
         price.monsters /= 2;
     }
@@ -170,14 +174,15 @@ mod test {
     /// EXP, which is less than 2 %. From a murderer it takes three times as much at both, and
     /// another character takes a fifth of what a monster does, but from a murderer as much
     /// outside of a guild war. In a war for a fortress it is a fifth of that, and no
-    /// greater share.
+    /// greater share, and by a structure a fifth of what a monster takes elsewhere.
     #[test]
     fn a_death_costs_exp_and_at_worst_a_level() {
         let rows = "16\t127840\t1\t0\t0\t376\r\n17\t161798\t1\t0\t0\t400";
         let more = "60\t23760997\t1\t0\t0\t2863";
         let levels = LevelData::parse(&[rows, more].join("\r\n")).unwrap();
         let exp = |cause, murderer| {
-            [17, 60].map(|level| price(cause, murderer).unwrap().exp(&levels, level).unwrap())
+            let price = price(cause, murderer, false).unwrap();
+            [17, 60].map(|level| price.exp(&levels, level).unwrap())
         };
         assert_eq!(exp(CharacterDied::MONSTER, false), [3_235, 286_300]);
         assert_eq!(exp(CharacterDied::MONSTER, true), [9_707, 858_900]);
@@ -185,7 +190,10 @@ mod test {
         assert_eq!(exp(CharacterDied::CHARACTER, true), [3_235, 286_300]);
         assert_eq!(exp(CharacterDied::GUILD_WAR, true), [647, 57_260]);
         assert_eq!(exp(CharacterDied::FORTRESS_WAR, true), [647, 11_452]);
-        assert!(price(CharacterDied::FREE_BATTLE, true).is_none());
+        let by_tower = price(CharacterDied::FORTRESS_WAR, false, true).unwrap();
+        assert_eq!(by_tower.exp(&levels, 17), Some(3_235));
+        assert_eq!(by_tower.exp(&levels, 60), Some(57_260));
+        assert!(price(CharacterDied::FREE_BATTLE, true, false).is_none());
         assert_eq!(after(&levels, 3_235, 17, 3_235), (17, 0));
         assert_eq!(after(&levels, 3_235, 17, 35), (16, 124_640));
     }

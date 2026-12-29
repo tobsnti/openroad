@@ -1,15 +1,16 @@
 //! Where whoever dies in the war for the fortress of Jangan comes back to. Hero's guild holds
 //! it, Kiro's is of its union, and Zoe's attacks.
 
-use packets::agent::ingame::GetUpRequest;
+use packets::agent::ingame::{CharacterDied, GetUpRequest};
 
 use super::applications::{allies, crowd_in, rises};
 use super::build::{builds, with_items, CAMP, CAMP_PLACE};
-use super::structures::{fortress, inside, structure, BUILT_POST, INSIDE, OUTSIDE, REVIVAL};
+use super::structures::{fortress, inside, structure, BUILT_POST, INSIDE, OUTSIDE, REVIVAL, TOWER};
 use super::*;
-use crate::features::combat::api::kill;
+use crate::features::combat::api::{kill, strike};
 use crate::features::siege::war::{begin, end};
 use crate::features::testing::{of, steps, REGION};
+use crate::refdata::AttackSkill;
 use crate::tick::STEPS_PER_SECOND;
 use crate::values;
 use crate::walk::distance;
@@ -90,6 +91,22 @@ fn the_dead_of_a_war_lie_for_fifteen_seconds_and_for_three_minutes_at_most() {
     let kiro = &world.player(uid).unwrap().character;
     let (max_hp, _) = values::maxima(kiro, &world.boosts(uid));
     assert_eq!((kiro.position.region, kiro.hp), (INSIDE, max_hp));
+}
+
+/// In peace the tower would be a monster.
+#[test]
+fn who_a_tower_kills_in_a_war_dies_of_the_war() {
+    let (mut world, [_, _, zoe]) = sides();
+    let tower = structure(&world, TOWER);
+    let blow = AttackSkill {
+        hits: 1,
+        percent: 100,
+        adds: (1e6, 1e6),
+        ..AttackSkill::default()
+    };
+    strike(&mut world, tower, zoe.1, blow);
+    let died = (0x3011, vec![CharacterDied::FORTRESS_WAR]);
+    assert!(frames(&mut world, zoe.0).contains(&died));
 }
 
 #[test]

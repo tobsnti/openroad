@@ -155,25 +155,29 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     die(world, uid, CharacterDied::MONSTER)
 }
 
-/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a robber that
+/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of nobody if `by` is
+/// gone, whose state goes on; of the war for a fortress in one, whoever strikes; of a robber that
 /// is a foe of its job, or of any other monster; of a character by what makes the two foes, or
-/// just of a character if nothing does; of nobody if `by` is gone, whose state goes on
-/// [F OpenVSRO, e404152d5].
+/// just of a character if nothing does [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
-    if let Some(monster) = world.monster(by) {
-        let own = world.player(uid).expect("who dies is a character");
-        let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
-        return if monster.data.side.is_some_and(is_foe) {
-            CharacterDied::JOB
-        } else {
-            CharacterDied::MONSTER
-        };
-    }
-    if world.player(by).is_none() {
+    let monster = world.monster(by);
+    if monster.is_none() && world.player(by).is_none() {
         return CharacterDied::NOBODY;
     }
-    let foes_by = world.foes_by(uid, by);
-    foes_by.unwrap_or(CharacterDied::CHARACTER)
+    if world.in_war(uid) {
+        return CharacterDied::FORTRESS_WAR;
+    }
+    let Some(monster) = monster else {
+        let foes_by = world.foes_by(uid, by);
+        return foes_by.unwrap_or(CharacterDied::CHARACTER);
+    };
+    let own = world.player(uid).expect("who dies is a character");
+    let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
+    if monster.data.side.is_some_and(is_foe) {
+        CharacterDied::JOB
+    } else {
+        CharacterDied::MONSTER
+    }
 }
 
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
