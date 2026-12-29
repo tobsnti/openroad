@@ -17,6 +17,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
+use crate::features::travel::api::scroll_works;
 use crate::registrar::{Phases, Registrar};
 use crate::tick::Stage;
 use crate::world::{Phase, Reason, SessionId, World};
@@ -53,7 +54,7 @@ struct Countdowns(BTreeMap<u32, u64>);
 /// `2b18` first) [V capture, peer vSRO].
 fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let teleports = world.scroll_works(uid).then_some(LOGOUT_ERROR_IN_TELEPORT);
+    let teleports = scroll_works(world, uid).then_some(LOGOUT_ERROR_IN_TELEPORT);
     let error = world.logout_barred(uid).or(teleports);
     let answer = if error.is_some() {
         LogoutResponse {

@@ -24,7 +24,7 @@ use super::{ground, music, scroll, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
-use crate::refdata::{Buff, Heal, Shape};
+use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -45,6 +45,7 @@ pub(crate) fn register(r: &mut Registrar) {
             state.buffs = on(world, uid).map(shown).collect();
         }
     });
+    r.on_kill(|world, _, uid| end(world, uid, |_| true));
     r.on_leave(|world, uid| {
         let running = world.state_mut::<Running>().0.remove(&uid);
         scroll::note(world, uid, &running.unwrap_or_default());
@@ -60,10 +61,10 @@ const HEAL_WORD: u16 = 0x3002;
 const SOURCE_HEAL: u16 = 0x40;
 
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
-const HELD: u16 = 0x300C;
+pub(super) const HELD: u16 = 0x300C;
 
 /// Why a link is refused to who holds as many as they may [F OpenVSRO, e404152d5].
-const TOO_MANY: u16 = 0x3029;
+pub(super) const TOO_MANY: u16 = 0x3029;
 
 /// Why who is of too high a level is not raised [F OpenVSRO, e404152d5].
 const TOO_HIGH: u16 = 0x3012;
@@ -90,7 +91,7 @@ pub(super) struct Active {
     /// Whom its caster tied to them with it. This end of a link only says that it runs:
     /// it holds no place, adds nothing, and is shown to nobody who comes later
     /// [F OpenVSRO, e404152d5].
-    to: Option<u32>,
+    pub to: Option<u32>,
     /// What it still takes, if it is a wall ([`wall`]).
     pub left: Option<u32>,
 }
@@ -131,11 +132,10 @@ pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
     running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
-/// The buff `id`, if `uid` learned it.
+/// The buff `id` as `uid` casts it, if they learned it.
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
-    let c = &world.player(uid)?.character;
-    let learned = c.skills.contains(&id);
-    learned.then(|| world.refdata().buff(id)).flatten()
+    let learned = &world.player(uid)?.character.skills;
+    world.refdata().learned_buff(learned, id)
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
@@ -277,24 +277,10 @@ pub(super) fn give(
     }
     let heal = buff.heal.filter(|_| aura.is_none());
     let gives = heal.map(|heal| amounts(world, by, &heal, share));
+    let buff = &fitted(world, uid, *buff);
     if runs {
-        let mut buff = *buff;
-        // With the one it replaces, which ends after this [F OpenVSRO, e404152d5].
-        if let Some(percent) = buff.most_defense {
-            let v = values::now(world, uid);
-            let values = [Value::PhyDefense, Value::MagDefense];
-            let has = [v.phy_defense, v.mag_defense];
-            buff.boosts.limit(values, percent, has);
-        }
-        if let Some(percent) = buff.most_stat {
-            let c = &world.player(uid).expect("it gets it").character;
-            let (strength, intellect) = values::stats(c, &world.boosts(uid));
-            let values = [Value::Strength, Value::Intellect];
-            let has = [strength, intellect].map(f32::from);
-            buff.boosts.limit(values, percent, has);
-        }
         let active = Active {
-            buff,
+            buff: *buff,
             instance,
             since: world.steps(),
             gives: gives.filter(|_| !buff.aura),
@@ -326,6 +312,30 @@ pub(super) fn give(
     }
 }
 
+/// `buff` with what it adds to the values of `uid`, where that goes by what `uid` has as it
+/// begins: with the one it replaces, which ends after this [F OpenVSRO, e404152d5].
+fn fitted(world: &World, uid: u32, mut buff: Buff) -> Buff {
+    if let Some(percent) = buff.most_defense {
+        let v = values::now(world, uid);
+        let values = [Value::PhyDefense, Value::MagDefense];
+        let has = [v.phy_defense, v.mag_defense];
+        buff.boosts.limit(values, percent, has);
+    }
+    if let Some(percent) = buff.most_stat {
+        let c = &world.player(uid).expect("it gets it").character;
+        let (strength, intellect) = values::stats(c, &world.boosts(uid));
+        let values = [Value::Strength, Value::Intellect];
+        let has = [strength, intellect].map(f32::from);
+        buff.boosts.limit(values, percent, has);
+    }
+    if let Some(percents) = buff.of_shield {
+        let defense = values::shield_defense(world, uid);
+        let part = |percent| (defense * percent as f32 / 100.0).trunc();
+        buff.boosts.trade(percents.map(part));
+    }
+    buff
+}
+
 /// `uid` holds its end of the link `buff` to `partner` from here, and is told so alone
 /// (0xB0BE) [F OpenVSRO, e404152d5].
 fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
@@ -340,14 +350,16 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     };
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
-    let of = |uid| world.player(uid).expect("it is in the game");
+    // A monster is told without a name.
+    let name = world.player(partner).map(|p| p.character.name.clone());
     let told = LinkAdd {
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
         partner,
-        partner_name: of(partner).character.name.clone(),
+        partner_name: name.unwrap_or_default(),
     };
-    world.send(of(uid).session, Packet::LinkAdd(told));
+    let session = world.player(uid).expect("it is in the game").session;
+    world.send(session, Packet::LinkAdd(told));
 }
 
 /// What tells of an aura whether it runs on its caster (1) or is `of` another (2), behind
@@ -378,11 +390,12 @@ fn restore(world: &mut World, by: u32, heal: &Heal, uid: u32, (hp, mp): (u32, u3
 }
 
 /// Whether `buff` may join the buffs on `uid` [V original server]: one of its
-/// GroupID that is not [`Buff::kept`] refuses it if of a higher level, or else
-/// gives way to it; any other must leave it its places. The instance of the
-/// buff it takes the place of, or the refusal.
+/// GroupID, unless that is 0, that is not [`Buff::kept`] refuses it if of a higher
+/// level, or else gives way to it; any other must leave it its places. The instance of
+/// the buff it takes the place of, or the refusal.
 pub(super) fn place(world: &World, uid: u32, buff: &Buff) -> Result<Option<u32>, u16> {
-    let same = |b: &&Active| b.buff.group_id == buff.group_id && !b.buff.kept;
+    let group = Some(buff.group_id).filter(|group| *group != 0);
+    let same = |b: &&Active| Some(b.buff.group_id) == group && !b.buff.kept;
     let held = on(world, uid).flat_map(|b| b.buff.places);
     match on(world, uid).find(same) {
         Some(b) if b.buff.level > buff.level => Err(HELD),
@@ -453,6 +466,11 @@ fn part(world: &mut World) {
 /// The percent of each hit on `uid` that its party takes for it ([`Buff::divides`]).
 pub(crate) fn divides(world: &World, uid: u32) -> Option<u32> {
     on(world, uid).find_map(|b| b.buff.divides)
+}
+
+/// The falcon of `uid`, if it has one, and the instance of the buff that called it.
+pub(crate) fn falcon(world: &World, uid: u32) -> Option<(Falcon, u32)> {
+    on(world, uid).find_map(|b| Some((b.buff.falcon?, b.instance)))
 }
 
 /// Who takes a part of each hit on `uid`, a `magical` or a physical one, for a link to it
@@ -563,7 +581,7 @@ pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
 /// nothing the packet shows, but not when that buff goes
 /// [F OpenVSRO, e404152d5]; here one rule holds for both (ADR-0009).
 fn changed(world: &mut World, uid: u32, boosts: &Boosts) {
-    if !boosts.changes_any() {
+    if !boosts.changes_any() || world.player(uid).is_none() {
         return;
     }
     if boosts.changes(Value::Speed) {

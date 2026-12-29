@@ -1,0 +1,76 @@
+//! Curses: attacks that hit nobody themselves, but are on each of their targets for a time
+//! ([`Curse`]).
+//!
+//! Idea: a curse is a buff like any other ([`give`]), so it is shown, runs out and takes from
+//! the values of who has it as these do. One with turns ties its caster to its target like a
+//! link, and what a turn deals is a hit like any other, which is the combat's.
+//!
+//! [`Curse`]: crate::refdata::Curse
+
+use super::cast::{all, give, place, running, Active, HELD, TOO_MANY};
+use crate::boosts::Boosts;
+use crate::refdata::{AttackSkill, Buff, Link};
+use crate::tick::STEPS_PER_SECOND;
+use crate::world::World;
+
+/// The curse `skill` as it is on its targets. One with turns belongs to no group, for it
+/// takes the place of none [F OpenVSRO, e404152d5].
+fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
+    let curse = skill.curse?;
+    let row = world.refdata().skill(skill.cast.skill)?;
+    let link = Link {
+        range: 0.0,
+        most: 0,
+    };
+    let tied = curse.turns.is_some();
+    Some(Buff {
+        cast: skill.cast,
+        group_id: if tied { 0 } else { row.group_id() },
+        level: row.basic_level(),
+        dura_ms: Some(curse.lasts_ms),
+        link: tied.then_some(link),
+        curse: Some(curse),
+        boosts: Boosts::of(row),
+        ..Buff::default()
+    })
+}
+
+/// Why `uid` may not put the curse `skill` on `target`, if it may not: that has a stronger one
+/// of its group, or for one with turns, has it from `uid` or as many others as it may have
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn refused(world: &World, uid: u32, skill: &AttackSkill, target: u32) -> Option<u16> {
+    let buff = on_targets(world, skill)?;
+    let Some(turns) = skill.curse?.turns else {
+        return place(world, target, &buff).err();
+    };
+    let there = |b: &&Active| b.to == Some(target) && b.buff.curse.is_some();
+    let there = running(world, uid).iter().filter(there);
+    let there: Vec<u32> = there.map(|b| b.buff.cast.skill).collect();
+    if there.contains(&skill.cast.skill) {
+        return Some(HELD);
+    }
+    (there.len() >= turns.most).then_some(TOO_MANY)
+}
+
+/// The curse `skill` of `uid` is on `target` from here, unless it may not be ([`refused`]).
+pub(crate) fn curse(world: &mut World, uid: u32, skill: &AttackSkill, target: u32) {
+    let free = refused(world, uid, skill, target).is_none();
+    if let Some(buff) = on_targets(world, skill).filter(|_| free) {
+        give(world, uid, &buff, (target, 0), None);
+    }
+}
+
+/// The curses whose turn is in this step, the first as soon as they run: whose it is, on
+/// whom, and the skill.
+pub(crate) fn turns(world: &World) -> Vec<(u32, u32, u32)> {
+    let now = world.steps();
+    let steps = |ms: u32| u64::from(ms) * STEPS_PER_SECOND / 1000;
+    let turn = |uid, b: &Active| {
+        let curse = b.buff.curse?;
+        let (every, lasts) = (steps(curse.turns?.every_ms), steps(curse.lasts_ms));
+        let ran = now - b.since;
+        let due = ran < lasts && ran.is_multiple_of(every);
+        due.then_some((uid, b.to?, b.buff.cast.skill))
+    };
+    all(world).filter_map(|(uid, b)| turn(uid, b)).collect()
+}

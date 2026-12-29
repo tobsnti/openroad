@@ -1,9 +1,9 @@
 //! The states a hit brings ([`Ailment`]) onto a monster or a character on foot. Each
 //! landed hit draws for each state in the imbue's row, then for each in the
 //! attack's own; [`KINDS`] says what a state does. A monster keeps off its share
-//! of the strength; a character will by what it wears, whose options are not read
-//! yet. A state runs until its strength is used up, and only a stronger one of its
-//! kind takes its place [F OpenVSRO, e404152d5].
+//! of the strength by its row, a character by what it wears. A state runs until its
+//! strength is used up, and only a stronger one of its kind takes its place
+//! [F OpenVSRO, e404152d5].
 //!
 //! What a state takes off the values of a character is a part of its [`Boosts`], so
 //! whoever reckons with them has it already.
@@ -16,6 +16,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
+use sro_textdata::skilldata::SkillDataRow;
 
 use super::attack::{break_off, lost, tell_hp};
 use super::damage::comes_up;
@@ -23,7 +24,8 @@ use super::{blow, target};
 use crate::boosts::{Boosts, Value};
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{halt, update_speeds};
-use crate::refdata::RefData;
+use crate::monster::Pace;
+use crate::refdata::{AttackSkill, RefData};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
@@ -42,13 +44,14 @@ pub(super) fn register(r: &mut Registrar) {
         if let Some(motion) = motion(world, uid) {
             state.motion_state = motion;
         }
-        if slowed(world, uid) {
-            state.hwan_speed = 100.0 / SLOWED;
+        let pace = pace(world, uid);
+        if pace != Pace::FULL {
+            state.hwan_speed = 100.0 * pace.lasts;
         }
     });
     r.on_leave(|world, uid| {
+        forget(world, uid);
         let ailments = world.state_mut::<Ailments>();
-        ailments.counters.retain(|(by, _), _| *by != uid);
         ailments.of.remove(&uid);
         ailments.still.remove(&uid);
     });
@@ -77,32 +80,39 @@ enum Runs {
     /// are against it ([`cure`]).
     Strength { ms: u32, pill: usize },
     /// How long it lasts in ms, its chance in percent, and its level: a tenth of that of
-    /// who brings it, if it is 0 ([`fades`]) [F OpenVSRO, e404152d5].
+    /// who brings it, if it is 0 ([`fades`]) [F OpenVSRO, e404152d5]. Then two for what the
+    /// state does.
     Level,
 }
 
 /// What a state does to who has it.
 enum Effect {
-    /// It takes HP off it every [`TICK`]: by its third argument, and the MAR and the HP
-    /// of who has it.
+    /// It takes HP off it every [`TICK`]: by its value, and the MAR and the HP of who has it.
     Takes(fn(u32, f32, u32) -> u32),
     /// It stands still, also while it thaws ([`THAW`]).
     Freezes,
-    /// It goes at the [`SLOWED`] pace, and what it does lasts that much longer.
-    Slows,
-    /// It has less of its parry, by the third argument in percent.
+    /// It goes and acts at this pace, but of two such states only the slower one counts.
+    Slows(Pace),
+    /// It has less of its parry, by its value in percent.
     Shocks,
+    /// It takes its value every [`TICK`], the last HP too, and who has it has less of both
+    /// its defenses, by its second value in percent.
+    Bleeds,
     /// It stands still, until a hit wakes it ([`rouse`]).
     Stuns,
+    /// It has less of this defense, by its value, but at most by [`spare`].
+    Lowers(Value),
+    /// Its hits deal less, by its value in percent.
+    Dulls,
+    /// Hits on it deal more, by its value in percent.
+    Bares,
 }
-
-const SLOWED: f32 = 0.5;
 
 /// The captured fires, of strength 30 and 54 on a monster whose row keeps 40
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
-/// argument, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 6] = [
+/// value, but never the last HP. Only fires were captured.
+static KINDS: [Kind; 12] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -115,7 +125,10 @@ static KINDS: [Kind; 6] = [
         ailment: Ailment::Frostbite,
         resist: |monster| monster.frostbite,
         runs: Runs::Strength { ms: 250, pill: 1 },
-        effect: Effect::Slows,
+        effect: Effect::Slows(Pace {
+            goes: 0.5,
+            lasts: 2.0,
+        }),
     },
     Kind {
         key: "es",
@@ -139,11 +152,56 @@ static KINDS: [Kind; 6] = [
         effect: Effect::Takes(|damage, _, hp| damage.min(hp - 1)),
     },
     Kind {
+        key: "sl",
+        ailment: Ailment::Dull,
+        resist: |monster| monster.slow,
+        runs: Runs::Level,
+        effect: Effect::Slows(Pace {
+            goes: 0.75,
+            lasts: 1.25,
+        }),
+    },
+    Kind {
+        key: "bl",
+        ailment: Ailment::Bleed,
+        resist: |monster| monster.bleeding,
+        runs: Runs::Level,
+        effect: Effect::Bleeds,
+    },
+    Kind {
         key: "st",
         ailment: Ailment::Stun,
         resist: |monster| monster.stun,
         runs: Runs::Level,
         effect: Effect::Stuns,
+    },
+    Kind {
+        key: "cspd",
+        ailment: Ailment::Decay,
+        resist: |monster| monster.decay,
+        runs: Runs::Level,
+        effect: Effect::Lowers(Value::PhyDefense),
+    },
+    Kind {
+        key: "csmd",
+        ailment: Ailment::Weaken,
+        resist: |monster| monster.weaken,
+        runs: Runs::Level,
+        effect: Effect::Lowers(Value::MagDefense),
+    },
+    Kind {
+        key: "cssr",
+        ailment: Ailment::Impotent,
+        resist: |monster| monster.impotent,
+        runs: Runs::Level,
+        effect: Effect::Dulls,
+    },
+    Kind {
+        key: "csit",
+        ailment: Ailment::Division,
+        resist: |monster| monster.division,
+        runs: Runs::Level,
+        effect: Effect::Bares,
     },
 ];
 
@@ -181,10 +239,10 @@ struct Ailments {
     of: BTreeMap<u32, Sufferer>,
     /// The step until which each character stands that was frozen.
     still: BTreeMap<u32, u64>,
-    /// The counters of the draws ([`comes_up`]) by the character and the state:
+    /// The counters of the draws ([`comes_up`]) by who brings the states, and the state:
     /// one for all its skills [F OpenVSRO, e404152d5]. Who is stunned has one for its
     /// waking ([`rouse`]).
-    counters: BTreeMap<(u32, &'static str), i32>,
+    counters: BTreeMap<u32, BTreeMap<&'static str, i32>>,
 }
 
 #[derive(Default)]
@@ -200,9 +258,9 @@ struct Running {
     /// Its strength or its level.
     strength: u32,
     lasts_ms: u32,
-    /// The third argument of its parameter.
-    argument: u32,
-    /// The character whose hit brought it.
+    /// What the last arguments of its parameter say of its effect.
+    values: [u32; 2],
+    /// Whose hit brought it.
     by: u32,
     ends: u64,
     /// The step it takes HP next.
@@ -220,8 +278,8 @@ pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
     })
 }
 
-/// `struck` hits of the character `by` landed on `uid`, with the states of `skill`. A
-/// mount gets none.
+/// `struck` hits of `by` landed on `uid`, with the states of `skill`. A mount and a companion
+/// get none.
 pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
     let (there, resists) = match world.monster(uid) {
         Some(monster) => (monster.hp > 0, monster.data.resists),
@@ -230,7 +288,8 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             RefObjChar::default(),
         ),
     };
-    if !there {
+    let names = |row: &SkillDataRow| KINDS.iter().any(|kind| row.param(kind.key).is_some());
+    if !there || !world.refdata().skill(skill).is_some_and(names) {
         return;
     }
     let now = world.steps();
@@ -241,24 +300,24 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         let arguments = row?.param(kind.key)?;
         let at = |n: usize| arguments.get(n).map_or(0, |argument| *argument as u32);
         let left = 100 - (kind.resist)(&resists).min(100);
-        let (strength, lasts_ms, chance) = match kind.runs {
+        let (strength, lasts_ms, chance, values) = match kind.runs {
             Runs::Strength { ms, .. } => {
                 let strength = boosts.weakened(at(0) * left / 100, kind.ailment);
-                (strength, strength * ms, at(1))
+                (strength, strength * ms, at(1), [at(2), 0])
             }
             Runs::Level => {
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
                 let chance = boosts.weakened(chance * left / 100, kind.ailment);
-                (own, lasts_ms, chance)
+                (own, lasts_ms, chance, [at(3), at(4)])
             }
         };
         let state = Running {
             kind,
             strength,
             lasts_ms,
-            argument: at(2),
+            values,
             by,
             ends: now + steps(lasts_ms),
             takes_at: now + 1,
@@ -267,7 +326,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     };
     let states: Vec<_> = KINDS.iter().filter_map(arguments).collect();
     let mut brought = false;
-    for (state, chance) in states {
+    for (mut state, chance) in states {
         let kind = state.kind;
         if !draws(world, (by, kind.key), chance, struck) || state.strength == 0 {
             continue;
@@ -280,10 +339,17 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             continue;
         }
         running.retain(|r| !same(r));
+        if let Effect::Lowers(defense) = kind.effect {
+            state.values[0] = state.values[0].min(spare(world, uid, defense));
+        }
+        let ailments = world.state_mut::<Ailments>();
+        let running = &mut ailments.of.entry(uid).or_default().running;
         running.push(state);
+        // The order of all that tells of them.
+        running.sort_by_key(|r| r.kind.ailment.bit());
         brought = true;
         match kind.effect {
-            Effect::Takes(_) => {}
+            Effect::Takes(_) | Effect::Dulls | Effect::Bares => {}
             Effect::Freezes => {
                 let until = state.ends + THAW;
                 hold(world, uid, until);
@@ -292,8 +358,8 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                 }
             }
             Effect::Stuns => hold(world, uid, state.ends),
-            Effect::Slows => set_pace(world, uid, SLOWED),
-            Effect::Shocks => shocked(world, uid),
+            Effect::Slows(_) => set_pace(world, uid),
+            Effect::Shocks | Effect::Bleeds | Effect::Lowers(_) => tell_values(world, uid),
         }
     }
     if brought {
@@ -301,17 +367,33 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
     }
 }
 
+/// How much a state may take off this `defense` of `uid`: 70 percent of what it has now, with
+/// all that is added to it [F OpenVSRO, e404152d5].
+fn spare(world: &World, uid: u32, defense: Value) -> u32 {
+    let hit = AttackSkill {
+        magical: defense == Value::MagDefense,
+        ..AttackSkill::default()
+    };
+    let has = f64::from(target::guard(world, uid, &hit).defense.trunc());
+    (has - 0.3 * has) as u32
+}
+
 /// Whether the counter `of` comes up in one of so many draws as `struck` ([`comes_up`]).
-fn draws(world: &mut World, of: (u32, &'static str), chance: i32, struck: u32) -> bool {
-    let counter = world.state::<Ailments>().counters.get(&of);
-    let mut counter = counter.copied().unwrap_or(chance);
+fn draws(world: &mut World, (by, of): (u32, &'static str), chance: i32, struck: u32) -> bool {
+    let own = world.state::<Ailments>().counters.get(&by);
+    let mut counter = own.and_then(|own| own.get(of).copied()).unwrap_or(chance);
     let mut up = false;
     for _ in 0..struck {
         up |= comes_up(&mut counter, chance, world.chance());
     }
     let counters = &mut world.state_mut::<Ailments>().counters;
-    counters.insert(of, counter);
+    counters.entry(by).or_default().insert(of, counter);
     up
+}
+
+/// `uid` is gone and brings no more states.
+pub(super) fn forget(world: &mut World, uid: u32) {
+    world.state_mut::<Ailments>().counters.remove(&uid);
 }
 
 /// `struck` hits took HP off `uid`: if it is stunned, each may wake it.
@@ -387,14 +469,27 @@ pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
     halt(world, uid);
 }
 
-/// `uid` goes and acts at `pace` of its usual speed, also on the way it is on, and who
-/// sees it is told (0x30D0, 0x3200) [F OpenVSRO, e404152d5].
-fn set_pace(world: &mut World, uid: u32, pace: f32) {
+/// At what pace `uid` goes and acts.
+fn pace(world: &World, uid: u32) -> Pace {
+    let slows = |r: &Running| match r.kind.effect {
+        Effect::Slows(pace) => Some(pace),
+        _ => None,
+    };
+    let slower = |a: Pace, b: Pace| if b.goes < a.goes { b } else { a };
+    running(world, uid)
+        .filter_map(slows)
+        .fold(Pace::FULL, slower)
+}
+
+/// `uid` goes and acts at its [`pace`] from here, also on the way it is on, and who sees it
+/// is told (0x30D0, 0x3200) [F OpenVSRO, e404152d5].
+fn set_pace(world: &mut World, uid: u32) {
+    let pace = pace(world, uid);
     let observers = world.observers(uid);
     if let Some(monster) = world.monster_mut(uid) {
         if let Some(walk) = &mut monster.walk {
             walk.from = in_world(monster.position);
-            walk.speed *= pace / monster.pace;
+            walk.speed *= pace.goes / monster.pace.goes;
             walk.steps = 0;
         }
         monster.pace = pace;
@@ -410,13 +505,13 @@ fn set_pace(world: &mut World, uid: u32, pace: f32) {
     }
     let acts = EntityHwanSpeedUpdate {
         unique_id: uid,
-        hwan_speed: 100.0 / pace,
+        hwan_speed: 100.0 * pace.lasts,
     };
     world.broadcast(&observers, Packet::EntityHwanSpeedUpdate(acts));
 }
 
-/// A shock on `uid` came or went: a character is told its values.
-fn shocked(world: &mut World, uid: u32) {
+/// What weakens `uid` came or went: a character is told its values.
+fn tell_values(world: &mut World, uid: u32) {
     if world.player(uid).is_some() {
         values::tell(world, uid);
     }
@@ -449,31 +544,35 @@ pub(super) fn still(world: &World, uid: u32) -> bool {
     motion(world, uid).is_some()
 }
 
-fn slowed(world: &World, uid: u32) -> bool {
-    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Slows))
-}
-
 /// How many steps the character `uid` needs for what takes `ms`.
 pub(super) fn steps_of(world: &World, uid: u32, ms: u32) -> u64 {
-    let pace = if slowed(world, uid) { SLOWED } else { 1.0 };
-    steps((ms as f32 / pace) as u32)
+    steps((ms as f32 * pace(world, uid).lasts) as u32)
 }
 
-/// What the states of the character `uid` take off its values [F OpenVSRO, e404152d5].
+/// What the states of `uid` take off its values [F OpenVSRO, e404152d5].
 fn weakened(world: &World, uid: u32) -> Boosts {
+    let slowest = pace(world, uid);
     let loses = |r: &Running| match r.kind.effect {
-        Effect::Slows => Boosts::losing(Value::Speed, ((1.0 - SLOWED) * 100.0) as u32),
-        Effect::Shocks => Boosts::losing(Value::Parry, r.argument),
-        Effect::Takes(_) | Effect::Freezes | Effect::Stuns => Boosts::default(),
+        Effect::Slows(pace) if pace == slowest => {
+            Boosts::losing(Value::Speed, ((1.0 - pace.goes) * 100.0) as u32)
+        }
+        Effect::Shocks => Boosts::losing(Value::Parry, r.values[0]),
+        Effect::Bleeds => {
+            let defenses = [Value::PhyDefense, Value::MagDefense];
+            let less = -(r.values[1] as f32);
+            let less = defenses.map(|v| Boosts::percent(v, less));
+            less.into_iter().sum()
+        }
+        Effect::Lowers(defense) => {
+            let mut boosts = Boosts::default();
+            boosts.more(defense, -(r.values[0] as f32));
+            boosts
+        }
+        Effect::Dulls => Boosts::percent(Value::Dealt, -(r.values[0] as f32)),
+        Effect::Bares => Boosts::percent(Value::Suffered, r.values[0] as f32),
+        Effect::Takes(_) | Effect::Freezes | Effect::Slows(_) | Effect::Stuns => Boosts::default(),
     };
     running(world, uid).map(loses).sum()
-}
-
-/// The part of its parry that monster `uid` has: under a shock, less the
-/// shock's third argument, in percent [F OpenVSRO, e404152d5].
-pub(super) fn parry_left(world: &World, uid: u32) -> f32 {
-    let shock = running(world, uid).find(|r| matches!(r.kind.effect, Effect::Shocks));
-    shock.map_or(1.0, |r| 1.0 - r.argument.min(100) as f32 / 100.0)
 }
 
 /// The mask of the states of `uid` and the level of each that has one, for who is told
@@ -537,9 +636,13 @@ fn step(world: &mut World) {
         }
         for r in &ended {
             match r.kind.effect {
-                Effect::Slows => set_pace(world, uid, 1.0),
-                Effect::Shocks => shocked(world, uid),
-                Effect::Takes(_) | Effect::Freezes | Effect::Stuns => {}
+                Effect::Slows(_) => set_pace(world, uid),
+                Effect::Shocks | Effect::Bleeds | Effect::Lowers(_) => tell_values(world, uid),
+                Effect::Takes(_)
+                | Effect::Freezes
+                | Effect::Stuns
+                | Effect::Dulls
+                | Effect::Bares => {}
             }
         }
         if !ended.is_empty() {
@@ -561,8 +664,10 @@ fn step(world: &mut World) {
 /// brought it as a hit does, and is told to it and to a character that loses it (0x3058).
 /// While that one is dead or gone, only the kill counts for it [F OpenVSRO, e404152d5].
 fn take(world: &mut World, uid: u32, state: &Running) {
-    let Effect::Takes(takes) = state.kind.effect else {
-        return;
+    let takes: fn(u32, f32, u32) -> u32 = match state.kind.effect {
+        Effect::Takes(takes) => takes,
+        Effect::Bleeds => |damage, _, _| damage,
+        _ => return,
     };
     let on_character = world.player(uid).is_some();
     let absorption = match world.monster(uid) {
@@ -573,7 +678,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     if *hp == 0 {
         return;
     }
-    let damage = takes(state.argument, absorption, *hp);
+    let damage = takes(state.values[0], absorption, *hp);
     if damage == 0 {
         return;
     }

@@ -6,6 +6,7 @@ use packets::agent::academy::{
 };
 use packets::Packet;
 
+use super::board;
 use super::codes::*;
 use super::penalty::{self, Barred, DAY};
 use super::roster::{self, academy, academy_of};
@@ -74,6 +75,9 @@ fn throw_out(world: &mut World, uid: u32, name: &str) -> Result<(), u16> {
     }
     if members[target].is_new() {
         return Err(TOO_NEW_TO_EXPEL);
+    }
+    if board::entry_of(world, number).is_some() {
+        return Err(ENTRY_IS_UP);
     }
     let (leader, role) = (leader.character, members[target].role);
     roster::leave(world, number, target, ACADEMY_EXPELLED);

@@ -220,13 +220,14 @@ pub(crate) fn is_other(variant: &Variant) -> bool {
         .other
 }
 
-/// The type of the count ahead of a list: one byte, or two with
-/// `#[sro_packet(size = 2)]`.
+/// The type of the count ahead of a list: one byte, or two or four with
+/// `#[sro_packet(size = 2)]` or `4`.
 fn count_type(field: &Field, args: &PacketFieldArgs) -> proc_macro2::TokenStream {
     match args.size.unwrap_or(1) {
         1 => quote!(u8),
         2 => quote!(u16),
-        _ => abort!(field, "the count of a list takes one byte or two"),
+        4 => quote!(u32),
+        _ => abort!(field, "the count of a list takes one byte, two or four"),
     }
 }
 

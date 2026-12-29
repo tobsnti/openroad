@@ -6,7 +6,9 @@ character), `skillaniset2` (one row per skill: animations + the aniset effect
 slots) and `skilleffectset` (zero or more emission rows per skill, joined by
 codename).
 Parser: `parse_skilleffect` in `client/src/assets/textdata/skilleffect.rs`;
-consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`).
+consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`), by what a hit
+shows and sounds like (`client/src/plugins/combat/hit_{effects,sounds}.rs`) and by what
+is left of who dies (`client/src/plugins/player/death_model.rs`).
 
 Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 
@@ -15,8 +17,14 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | col | field | notes |
 |-----|-------|-------|
 | 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
-| 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4) |
-| 2–12 | Size, Ride Type, ride, Die Bsr, Die Effect, DamageBone, DamagePos, BloodType, Dead Effect, … | |
+| 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4), and one with neither the first of the file, a player's |
+| 2–4 | Size, Ride Type, ride | |
+| 5 | Die Bsr | ✔ the model that takes the place of its body when it dies on its feet, such as the shards of a tomb stone: a `.bsr` inside Data.pk2 with a fall (animation type 4) and what follows it (36) and no stand. 20 models on 50 rows, `none` on the others |
+| 6 | Die Effect | |
+| 7 | DamageBone | `none` in all rows |
+| 8 | DamagePos | ✔ where a hit on it shows, `x,height,-reach`: above its feet, and from its middle towards who strikes (`0,13,-2` for players) |
+| 9 | BloodType | ✔ what it gives off, an `.efp` in `hiteffect` by its bare name: blood on 805 rows, stone 114, wood 63, ice 26, metal 25; `none` on 256 |
+| 10–15 | Dead Effect, … | |
 
 ## #section skillaniset2 (27 cols)
 
@@ -24,17 +32,17 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 |-----|-------|-------|
 | 0 | Service | ✔ 1 = active row |
 | 1 | (korean name) | e.g. `005__항마궁술 탄` |
-| 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A` |
-| 3 | Priority | ✔ which of the skills that run at an attacker its hits sound like: the highest with a `DamageEfp`. 0, 2 on the powers that lie on a weapon (`…_GIGONGTA_…`), 10 on the berserk |
+| 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A`. A skill without a group is here under its codename, a copy (skilldata col 6) as its original: it has no row of its own |
+| 3 | Priority | ✔ which of the skills that run at an attacker its hits look and sound like: the highest with a `DamageEfp`. 0, 2 on the powers that lie on a weapon (`…_GIGONGTA_…`), 10 on the berserk |
 | 4 | AniTRUE | |
 | 5 | Hide Weapon | |
 | 6 | AniGroup | ✔ lowercased to match `.bsr` animation group names (`BOW`, …) |
 | 7 | AniReady | ✔ charge/wind-up clip slot (`ANI_READY01`) |
 | 8 | AniWait | ✔ |
-| 9 | AniShot | ✔ shot clip slot (`ANI_SKILL_40`, mapped by `slot_to_anim_type`) |
+| 9 | AniShot | ✔ shot clip slot (`ANI_SKILL_40`, mapped by `slot_to_anim_type`). Where 7 and 8 are `none` the wind-up is in this clip, which starts at once: most have a hit on the casting time (skilldata col 12) |
 | 10–12 | Ani play Timing, Act W, Act S | |
-| 13 | DefenseEfp | played on the defender (unparsed) |
-| 14 | DamageEfp | ✔ on-hit `.efp` at the target (`hiteffect\hit_3_critical.efp`) |
+| 13 | DefenseEfp | ✔ of a skill that guards: its `.efp` at who is hit, instead of the `DamageEfp`. 71 rows |
+| 14 | DamageEfp | ✔ `.efp` of every hit on every target (`hiteffect\hit_3_critical.efp`), 1,250 rows |
 | 15 | Length | |
 | 16 | Color | `0,0,0,0` |
 | 17 | Op. | blend op (`ONE`) |
@@ -46,7 +54,17 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 23 | Skill Object | |
 | 24 | 허리 돌리기 (waist turn) | `none`/`Roll`/`Yaw`/`Pitch` — torso aim mode (unparsed) |
 | 25 | 공격스킬여부 (is attack) | |
-| 26 | 피 나올래? (show blood) | |
+| 26 | 피 나올래? (show blood) | 0 on 68 rows; counts for what flies alone (unparsed) |
+
+### What a hit shows
+
+At who is hit, in the place of `DamagePos`, turned like who strikes [F OpenVSRO, e404152d5]:
+
+1. the `DefenseEfp` of the strongest guard that runs at who is hit, else the `DamageEfp` of
+   the strongest skill that runs at who strikes, which can be the blow itself;
+2. with either, the `BloodType` of who is hit, unless a wall took the whole hit.
+
+The rows of `skilleffectset` play besides, once per cast.
 
 ## #section skilleffectset (28 cols)
 
@@ -138,9 +156,8 @@ with `pitched_shot_rotation` (`cast.rs`).
   as the fallback when a row authors no `MovTypeSpeed`.
   Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
   speed, and the `MovTypeSpeed` delay arg is unused outside the AT_TARGET
-  stagger and the sound of a row. Flight time is still not added to the damage schedule.
-- Effectset col 24 `Rotate` (static extra rotation) and col 13 `DefenseEfp`
-  (played on the defender) are parsed-but-unused / unparsed.
+  stagger and the sound of a row.
+- Effectset col 24 `Rotate` (static extra rotation) is unparsed.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35
   unverified tags; top truncators by CH row count: `fz` 210, `bl` 133,
   `kb` 126, `bu` 123, `ko` 87, `sl` 86, `da` 85, `br` 72, `onff` 65, `es` 61.

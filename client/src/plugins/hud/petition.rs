@@ -14,10 +14,11 @@
 //! `docs/re/systems/gameinvite-0x3080-assembly.md` §8.3), the **exchange arm**
 //! (`type` 1), whose continuation now exists: accepting it makes the server
 //! send 0x3085 and `hud::exchange` takes over from there (#99/#36), the
-//! **resurrection arm** (`type` 4), the **guild arm** (`type` 5) and the **union
-//! arm** (`type` 6). All answer yes with `01 01`, and no with `01 00`, both `[V]`
-//! (§2), but for the party arms, the guild arm and the union arm, which decline
-//! with a code of their own.
+//! **resurrection arm** (`type` 4), the **guild arm** (`type` 5), the **union
+//! arm** (`type` 6) and the **academy arm** (`type` 9). All answer yes with
+//! `01 01`, and no with `01 00`, both `[V]` (§2), but for the party arms, the
+//! guild arm, the union arm and the academy arm, which decline with a code of
+//! their own.
 //!
 //! The resurrection arm hosted itself as soon as its *text* was found, which
 //! is also the correction of an earlier reading here ("resurrection belongs to
@@ -29,10 +30,9 @@
 //! asking whether to accept somebody's resurrection — three lines, no `%s`,
 //! named for the box this file builds (`MSGBOX_ASK`). That is this petition.
 //!
-//! The academy stays decoded, logged and named to the player as a system message
-//! without a box: its response encoding is [U] and xBot never builds one, so
-//! sending an unverified decline would be the guess this file is built to avoid
-//! (§9.1/9.2).
+//! A type that has no arm is logged and told to the player as a system message
+//! without a box: sending an unverified decline would be the guess this file is
+//! built to avoid (§9.1/9.2).
 //!
 //! Two questions about friends share the slot and the box: whether to become
 //! one (0x7302) and whether to part with one (0x7304). The first carries its own
@@ -40,8 +40,9 @@
 //! has a box of its own for it; one question at a time is ours. One that a newer
 //! one replaces ends at the server without an answer. Whether to delete a letter
 //! (0x730A) is asked here too, as in the original [F OpenVSRO, e404152d5], and
-//! what the player wants of an NPC for guilds (`hud::npc_dialog::guild`). The
-//! original's boxes have a title, these have none.
+//! what the player wants of an NPC for guilds (`hud::npc_dialog::guild`) and of an
+//! academy (`hud::academy::questions`). The original's boxes have a title, these
+//! have none.
 //!
 //! **Chrome and geometry** come from the user's own PK2, not from this file's
 //! judgement: `resinfo/ifmessagebox.txt` `Section = MsgBoxSimple` authors Yes
@@ -84,6 +85,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
+use crate::plugins::hud::academy::questions as academy;
 use crate::plugins::hud::chat::blocked::BlockOrder;
 use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
@@ -97,6 +99,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::{format_template, SystemMessageLog};
 use crate::plugins::hud::unavailable::Unavailable;
+use crate::plugins::net::academy::AcademyAction;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::plugins::net::job::JobAction;
@@ -127,9 +130,12 @@ const FOUNDING_WIDER: f32 = 132.0;
 const UNION_WIDER: f32 = 154.0;
 /// And the one about a job. **Ours**: the original's is as wide as its text.
 const JOB_WIDER: f32 = 100.0;
+/// And the ones about an academy. **Ours**, for the longest of their lines.
+const ACADEMY_WIDER: f32 = 120.0;
 /// Nothing says that the question into a union ran out, so its box goes by itself
-/// after this many seconds [F OpenVSRO, e404152d5].
-const UNION_QUESTION_SECS: f32 = 30.0;
+/// after this many seconds, and so does that of the question into an academy
+/// [F OpenVSRO, e404152d5].
+const RUNS_OUT_SECS: f32 = 30.0;
 
 /// `UIIT_CTL_YES` / `UIIT_CTL_NO`, textuisystem L434/L435.
 const YES_LABEL: (&str, &str) = ("UIIT_CTL_YES", "Yes");
@@ -246,6 +252,8 @@ pub enum Question {
         action: JobAction,
         lines: Vec<String>,
     },
+    /// The player's own wish about an academy, before it goes out.
+    Academy(AcademyAction),
 }
 
 impl Question {
@@ -254,9 +262,20 @@ impl Question {
         match self {
             Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
             Question::Job { .. } => JOB_WIDER,
-            Question::Invite(petition) if petition.petition == PETITION_UNION => UNION_WIDER,
+            Question::Academy(_) => ACADEMY_WIDER,
+            Question::Invite(petition) => match petition.petition {
+                PETITION_UNION => UNION_WIDER,
+                PETITION_ACADEMY => ACADEMY_WIDER,
+                _ => 0.0,
+            },
             _ => 0.0,
         }
+    }
+
+    /// Whether its box goes by itself.
+    fn runs_out(&self) -> bool {
+        let kinds = [PETITION_UNION, PETITION_ACADEMY];
+        matches!(self, Question::Invite(petition) if kinds.contains(&petition.petition))
     }
 }
 
@@ -288,17 +307,8 @@ fn opens_a_box(petition: u8) -> bool {
             | PETITION_RESURRECTION
             | PETITION_GUILD
             | PETITION_UNION
+            | PETITION_ACADEMY
     )
-}
-
-/// The name of an arm we decode but do not host, so an unanswered invite is
-/// visible instead of silent. **Ours**: `textuisystem.txt` has a noun for the
-/// party arm alone (`UIIT_STT_INVITE_PARTY_SIGN`), none for these.
-fn unhosted_arm_label(petition: u8) -> &'static str {
-    match petition {
-        PETITION_ACADEMY => "Academy invitation",
-        _ => "Invitation",
-    }
 }
 
 /// The `SROptionSet` `Setting` id that governs an arm, or `None` when no
@@ -380,7 +390,8 @@ pub fn on_petition(
             continue;
         }
         if !opens_a_box(petition.petition) {
-            unavailable.write(Unavailable(unhosted_arm_label(petition.petition).into()));
+            // **Ours**: an invite that no box answers is visible instead of silent.
+            unavailable.write(Unavailable("Invitation".into()));
             continue;
         }
         let asker = entities.get(petition.unique_id);
@@ -494,6 +505,10 @@ pub fn sync_petition_dialog(
         Question::Invite(petition) => match petition.petition {
             PETITION_EXCHANGE => vec![ui_strings.get_or(DEAL_ASK.0, DEAL_ASK.1).to_string()],
             PETITION_RESURRECTION => rows(&RESURRECTION_LINES, &ui_strings),
+            PETITION_ACADEMY => {
+                let leader = petition.academy_text.as_deref();
+                academy::invitation(leader.unwrap_or(UNKNOWN_INVITER), ui_strings)
+            }
             _ => {
                 // The inviter is named by spawn id; the original resolves the
                 // same way (entity lookup on uniqueID). A stranger off-screen
@@ -530,6 +545,7 @@ pub fn sync_petition_dialog(
         Question::GuildName { name, .. } => name_question(name, ui_strings),
         Question::Guild(action) => question(action, &roster, ui_strings),
         Question::Job { lines, .. } => lines.clone(),
+        Question::Academy(action) => academy::question(action, ui_strings),
     };
     let wider = asked.wider();
     let width = PLATE.0 + wider;
@@ -614,8 +630,8 @@ pub fn sync_petition_dialog(
             .entity(root)
             .insert((HudDialog { confirm_button }, HudWindow { close_button }));
     }
-    if matches!(asked, Question::Invite(petition) if petition.petition == PETITION_UNION) {
-        let timer = Timer::from_seconds(UNION_QUESTION_SECS, TimerMode::Once);
+    if asked.runs_out() {
+        let timer = Timer::from_seconds(RUNS_OUT_SECS, TimerMode::Once);
         commands.entity(root).insert(RunsOut(timer));
     }
 }
@@ -646,6 +662,7 @@ fn on_petition_answer(
     mut picked: ResMut<PickedLetter>,
     mut guild: MessageWriter<GuildAction>,
     (mut jobs, mut blocks): (MessageWriter<JobAction>, MessageWriter<BlockOrder>),
+    mut academy: MessageWriter<AcademyAction>,
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
         return;
@@ -703,6 +720,11 @@ fn on_petition_answer(
                 jobs.write(action);
             }
         }
+        Question::Academy(action) => {
+            if yes {
+                academy.write(action);
+            }
+        }
     }
 }
 
@@ -716,8 +738,8 @@ fn friend_answer(question: &FriendQuestion, yes: bool) -> FriendAnswerRequest {
 }
 
 /// Accept is `01 01` for every arm; decline branches on the arm, and each
-/// party arm, the guild arm and the union arm [F OpenVSRO, e404152d5] has its own
-/// code.
+/// party arm, the guild arm, the union arm and the academy arm
+/// [F OpenVSRO, e404152d5] has its own code.
 pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
     match (accept, petition) {
         (true, _) => InviteResponse::ACCEPT,
@@ -728,7 +750,9 @@ pub fn petition_response(petition: u8, accept: bool) -> InviteResponse {
             code: GUILD_JOIN_REFUSED,
         },
         // It gives no reason.
-        (false, PETITION_UNION) => InviteResponse::Refusal { result: 2, code: 0 },
+        (false, PETITION_UNION | PETITION_ACADEMY) => {
+            InviteResponse::Refusal { result: 2, code: 0 }
+        }
         (false, _) => InviteResponse::DECLINE,
     }
 }
@@ -764,8 +788,8 @@ pub fn close_guild_petition(
     }
 }
 
-/// The question into a union ran out.
-pub fn close_union_petition(
+/// The question of a box that goes by itself ran out.
+pub fn close_run_out(
     time: Res<Time>,
     mut boxes: Query<&mut RunsOut>,
     mut pending: ResMut<PendingPetition>,
@@ -822,7 +846,7 @@ impl Plugin for PetitionPlugin {
                     on_petition,
                     close_exchange_petition,
                     close_guild_petition,
-                    close_union_petition,
+                    close_run_out,
                     close_friend_question,
                     on_friend_question,
                     sync_petition_dialog,
@@ -923,10 +947,12 @@ mod test {
             bytes(petition_response(PETITION_GUILD, false)),
             (0x3080, vec![0x02, 0x16, 0x4C])
         );
-        assert_eq!(
-            bytes(petition_response(PETITION_UNION, false)),
-            (0x3080, vec![0x02, 0x00, 0x00])
-        );
+        for arm in [PETITION_UNION, PETITION_ACADEMY] {
+            assert_eq!(
+                bytes(petition_response(arm, false)),
+                (0x3080, vec![0x02, 0x00, 0x00])
+            );
+        }
         for arm in [
             PETITION_PARTY_CREATION,
             PETITION_PARTY_INVITATION,
@@ -1056,11 +1082,10 @@ mod test {
         }
     }
 
-    /// The hosted arms are the two party ones, exchange and resurrection;
-    /// every other arm is named, not silently dropped and not answered with an
-    /// unverified encoding.
+    /// Any other arm is told to the player, not silently dropped and not answered
+    /// with an unverified encoding.
     #[test]
-    fn the_hosted_arms_open_a_box_and_the_rest_are_named() {
+    fn the_hosted_arms_open_a_box_and_the_rest_do_not() {
         assert!(opens_a_box(PETITION_PARTY_CREATION));
         assert!(opens_a_box(PETITION_PARTY_INVITATION));
         assert!(
@@ -1073,10 +1098,8 @@ mod test {
         );
         assert!(opens_a_box(PETITION_GUILD));
         assert!(opens_a_box(PETITION_UNION));
-        for arm in [PETITION_ACADEMY, 0x7F] {
-            assert!(!opens_a_box(arm), "arm {arm} must not open a box yet");
-            assert!(!unhosted_arm_label(arm).is_empty());
-        }
+        assert!(opens_a_box(PETITION_ACADEMY));
+        assert!(!opens_a_box(0x7F), "a type we do not know opens no box");
     }
 
     /// The exchange arm is deliberately ONE line and names nobody: its string
@@ -1158,6 +1181,7 @@ mod test {
         .add_message::<GuildAction>()
         .add_message::<JobAction>()
         .add_message::<BlockOrder>()
+        .add_message::<AcademyAction>()
         .add_systems(
             Update,
             (

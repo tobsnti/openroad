@@ -6,8 +6,10 @@ use packets::agent::stall::{
     StallCreateResponse, StallDestroyRequest, StallDestroyResponse, StallUpdateAck,
     StallUpdateRequest, StallUpdateResponse,
 };
+use packets::agent::stall_network::stall_network_entry;
 use packets::Packet;
 
+use super::network::in_town;
 use super::state::{NewWare, Stall, Stalls, NOT_TRADABLE};
 use super::{is_busy, listing, tell_everyone_at, BUSY, DECORATION};
 use crate::features::combat::api::break_off;
@@ -115,7 +117,8 @@ fn change(
 }
 
 /// Does what `request` asks for with the stall of the character `uid`; what is
-/// told of it. The 0 behind most kinds is what the original always sends.
+/// told of it. The 0 behind most kinds is what the original always sends. A stall that is in
+/// no town goes on sale all the same, but not into the network [F OpenVSRO, e404152d5].
 fn changed(
     world: &mut World,
     uid: u32,
@@ -126,6 +129,7 @@ fn changed(
         _ => None,
     };
     let sells = held.map_or(Ok(()), |item| sells(world, item));
+    let in_town = in_town(world, uid);
     let stall = world.state_mut::<Stalls>().of_mut(uid).ok_or(NO_STALL)?;
     Ok(match request {
         StallUpdateRequest::ItemUpdate {
@@ -173,11 +177,16 @@ fn changed(
             stall.set_mode(mode)?;
             StallUpdateAck::FleaMarketMode { mode }
         }
-        StallUpdateRequest::State { is_open, .. } => {
-            stall.put_on_sale(is_open)?;
+        StallUpdateRequest::State { is_open, network } => {
+            let asks = is_open == 1 && network == stall_network_entry::JOIN;
+            stall.put_on_sale(is_open, asks && in_town)?;
             StallUpdateAck::State {
                 is_open,
-                stall_network_result: 0,
+                stall_network_result: match (asks, in_town) {
+                    (false, _) => stall_network_entry::NONE,
+                    (true, true) => stall_network_entry::JOINED,
+                    (true, false) => stall_network_entry::NOT_IN_A_TOWN,
+                },
             }
         }
         StallUpdateRequest::Note { note } => {

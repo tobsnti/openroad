@@ -32,9 +32,12 @@ use crate::assets::textdata::questreward::{
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
-use crate::assets::textdata::skilleffect::{parse_skilleffect, SkillEffectTable, SkillEntry};
+use crate::assets::textdata::skilleffect::{
+    parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
+};
 use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
+use crate::assets::textdata::tradescale::TradeScale;
 use crate::assets::textdata::uisystem::UiSystemText;
 use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
@@ -192,12 +195,13 @@ impl ClientSkillData {
         }
     }
 
-    /// The row that says what a skill looks and sounds like: that of the skill it
-    /// is a copy of, else its own.
-    pub fn original(&self, id: u32) -> Option<&SkillDataRow> {
+    /// The code name that `skilleffect.txt` has the look and the sound of a skill under:
+    /// that of the skill it is a copy of, else its own [F OpenVSRO, e404152d5].
+    pub fn look(&self, id: u32) -> Option<&str> {
         let row = self.get(&(id as i32))?;
         let original = row.original().and_then(|id| self.get(&(id as i32)));
-        Some(original.unwrap_or(row))
+        let row = original.unwrap_or(row);
+        Some(row.basic_group().unwrap_or(row.code_name()))
     }
 
     /// Whether the table has arrived (distinguishes "unknown skill id" from
@@ -262,13 +266,15 @@ impl ClientSkillEffects {
             .map(|&idx| &table.skills[idx])
     }
 
-    /// The object of a character's rows in `effectsound.txt`. Most copies of a
-    /// monster have none of their own, but that of the monster they are copies of.
-    pub fn sound_class(&self, character: &CharacterDataRow) -> Option<&str> {
-        let classes = &self.0.as_ref()?.sound_classes;
-        let own = classes.get(character.code_name());
-        own.or_else(|| classes.get(character.org_obj_code()?))
-            .map(String::as_str)
+    /// The row of a character. Most copies of a monster have that of the monster they are
+    /// copies of. Who has neither, such as a robber, has the first of the sheet, a
+    /// player's [F OpenVSRO, e404152d5].
+    pub fn character(&self, character: Option<&CharacterDataRow>) -> Option<&CharacterEffects> {
+        let characters = &self.0.as_ref()?.characters;
+        let own = character.and_then(|row| characters.get(row.code_name()));
+        let original = || characters.get(character?.org_obj_code()?);
+        own.or_else(original)
+            .or_else(|| characters.get("CHAR_CH_MAN_ADVENTURER"))
     }
 
     /// The unique `.bsr` MODEL paths referenced by skill emissions (bow
@@ -363,6 +369,16 @@ impl ClientLevelData {
     /// SP cost of raising a mastery from `level` to `level + 1` (leveldata col 2).
     pub fn mastery_sp_cost(&self, level: u8) -> Option<u32> {
         self.0.as_ref().and_then(|data| data.mastery_sp_cost(level))
+    }
+}
+
+#[derive(Default)]
+pub struct ClientTradeScale(Option<TradeScale>);
+
+impl ClientTradeScale {
+    /// The most pieces that have this many stars ([`TradeScale::pieces`]).
+    pub fn pieces(&self, stars: usize, level: u8, is_rare: bool) -> Option<u64> {
+        self.0.as_ref()?.pieces(stars, level, is_rare)
     }
 }
 
@@ -595,6 +611,11 @@ impl ClientMallMenu {
 pub struct ClientCollectionBook(Option<CollectionBookTable>);
 
 impl ClientCollectionBook {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: CollectionBookTable) -> Self {
+        Self(Some(table))
+    }
+
     pub fn table(&self) -> Option<&CollectionBookTable> {
         self.0.as_ref()
     }
@@ -825,7 +846,7 @@ impl ClientWorldMap {
 /// `regioninfo.txt` x `effectenvsnd.txt` — which zone a region id belongs to
 /// and what that zone sounds like (EP-22.1). Playback lives elsewhere.
 #[derive(Default)]
-pub struct ClientZoneSounds(Option<ZoneSoundTable>);
+pub struct ClientZoneSounds(pub(crate) Option<ZoneSoundTable>);
 
 // Consumed by the playback half (#771).
 #[allow(dead_code)]
@@ -1155,6 +1176,7 @@ pub struct Tables {
     pub speech_text: ClientSpeechText,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
+    pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
@@ -1264,6 +1286,10 @@ impl Tables {
         });
         let level_data = table("leveldata", || {
             Ok(LevelData::parse(&textdata("leveldata.txt")?)?)
+        });
+        let trade_scale = table("maxtradescaledata", || {
+            let steps = textdata("maxtradescaledata.txt")?;
+            Ok(TradeScale::parse(&steps, &textdata("levelgold.txt")?)?)
         });
         let magic_option_assign = table("magicoptionassign", || {
             Ok(MagicOptionAssign::parse(&textdata(
@@ -1437,6 +1463,7 @@ impl Tables {
             speech_text: ClientSpeechText(speech_text),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
+            trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),
