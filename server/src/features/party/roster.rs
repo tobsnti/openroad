@@ -10,7 +10,6 @@ use packets::Packet;
 
 use super::codes::{FULL, FULL_SHARED};
 use super::member::Member;
-use crate::features::guild::api as guild;
 use crate::registrar::Registrar;
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
@@ -137,10 +136,7 @@ pub(super) fn join(world: &mut World, number: u32, uid: u32) {
 
 /// The character `uid` as a member, with its session.
 pub(super) fn coming(world: &World, uid: u32) -> Option<(SessionId, Member)> {
-    let (player, jid) = (world.player(uid)?, world.jid(uid)?);
-    let guild = guild::name_of(world, player.character.id);
-    let member = Member::new(player, &world.boosts(uid), jid, guild);
-    Some((player.session, member))
+    Some((world.player(uid)?.session, Member::new(world, uid)?))
 }
 
 /// The member at `place` goes out of the party `number`, and all members hear
@@ -163,7 +159,7 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, why: Why) {
     party.members.remove(place);
     if place == 0 {
         let leads = PartyUpdate {
-            type9_tail: Some(party.leader().jid),
+            leader_id: Some(party.leader().jid),
             ..update(NEW_LEADER)
         };
         tell(world, number, leads);
@@ -271,7 +267,7 @@ fn update(kind: u8) -> PartyUpdate {
         member_id: None,
         removal_code: None,
         member_update: None,
-        type9_tail: None,
+        leader_id: None,
     }
 }
 
@@ -329,7 +325,7 @@ impl Party {
             let Some(&(uid, player)) = players.get(&member.character) else {
                 continue;
             };
-            let guild = guild::name_of(world, member.character);
+            let guild = world.guild_name(member.character);
             for part in member.catch_up(player, &world.boosts(uid), guild) {
                 let others = present.iter().filter(|(jid, _)| *jid != member.jid);
                 let change = PartyUpdate {

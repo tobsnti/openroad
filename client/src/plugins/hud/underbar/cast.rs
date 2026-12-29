@@ -18,6 +18,7 @@ use std::time::Duration;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use packets::agent::character_data::InventoryItem;
 use packets::agent::pet::CosKind;
 use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
@@ -29,7 +30,9 @@ use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
+use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::EntityAilments;
@@ -51,7 +54,7 @@ pub const ITEM_USE_DISABLED_NOTICE: &str =
 /// Use an item, identified by its ref id. Emitted by the underbar and by
 /// right-clicking an inventory slot; resolved to a 0x704C send by
 /// [`dispatch_item_use`].
-#[derive(Message)]
+#[derive(Message, Clone, Copy)]
 pub struct UseItemRequest {
     pub ref_id: u32,
     /// The exact slot to use, when the caller knows it (an inventory click
@@ -64,6 +67,17 @@ pub struct UseItemRequest {
     /// and its siblings). Its presence is what selects the `WithSlot` body
     /// over `Simple`.
     pub target_slot: Option<u8>,
+}
+
+impl UseItemRequest {
+    /// The item it means: the one in the caller's slot when it knows one (an inventory
+    /// right-click), else the stack a quickslot counts.
+    pub fn item<'a>(&self, inventory: &'a Inventory) -> Option<&'a InventoryItem> {
+        self.slot
+            .and_then(|slot| inventory.get(slot))
+            .filter(|item| item.ref_id == self.ref_id)
+            .or_else(|| inventory.get(inventory.slot_of(self.ref_id)?))
+    }
 }
 
 /// Does what lies on a quickslot, each by the plugin it belongs to: a skill goes
@@ -168,7 +182,7 @@ fn potion_wait(row: &ItemDataRow, race: SkillTreeRace, ailments: BadStatus) -> O
 /// Layout per `docs/net-item-use-0x704c.md` (SPEC-correct, Hyperbot/SilkroadDoc):
 /// `| TID4(5b@11) | TID3(4b@7) | TID2(2b@5) | TID1(3b@2) | 00 |`, the low 2 bits
 /// (item BindItem/CashItem) zero.
-fn pack_type_id(tid1: u32, tid2: u32, tid3: u32, tid4: u32) -> u16 {
+pub(crate) fn pack_type_id(tid1: u32, tid2: u32, tid3: u32, tid4: u32) -> u16 {
     ((tid1 << 2) | (tid2 << 5) | (tid3 << 7) | (tid4 << 11)) as u16
 }
 
@@ -196,25 +210,57 @@ fn cos_to_use_on(out: &ActiveCosList, food: bool) -> Result<u32, &'static str> {
     }
 }
 
+/// Sends the use of an item (0x704C).
+///
+/// A go-sro server without 0x704C resets the connection on receipt, in any body
+/// form (#215). For it, `network_settings.item_use_enabled` turns the send off.
+#[derive(SystemParam)]
+pub struct ItemUses<'w, 's> {
+    config: Res<'w, ClientConfig>,
+    gate: ResMut<'w, ItemUseGate>,
+    out: NetOut<'w, 's>,
+    pub log: ResMut<'w, SystemMessageLog>,
+}
+
+impl ItemUses<'_, '_> {
+    /// Whether `request` went out. It uses an item of the model `ref_id`.
+    pub fn send(&mut self, ref_id: u32, request: ItemUseRequest) -> bool {
+        let (slot, type_id) = (request.slot(), request.type_id());
+        if !self.config.network_settings.item_use_enabled {
+            info!(
+                "underbar: item-use not sent — 0x704C unsupported on this server (#215); ref {ref_id} slot {slot}"
+            );
+            // A gate the player cannot see is indistinguishable from a broken
+            // client: the same "I pressed it and nothing happened" report the
+            // death window earned (#236/#143). Say it, once per press.
+            self.log.tell(ITEM_USE_DISABLED_NOTICE);
+            return false;
+        }
+        info!("underbar: using item ref {ref_id} (slot {slot}, type_id {type_id:#06x}) (0x704C)");
+        let sent = self.out.send(request);
+        // Recorded only for a use that was sent; otherwise the next
+        // unrelated 0xB04C error would be attributed to an item that never
+        // reached the wire.
+        if sent {
+            self.gate.in_flight = Some(ref_id);
+        }
+        sent
+    }
+}
+
 /// Resolve a [`UseItemRequest`] to the 0x704C ItemUseRequest and send it: find
 /// the item's current slot in the live [`Inventory`] (which tracks
 /// server-confirmed moves/consumption, so the slot stays correct after the
 /// login snapshot) and pack its TypeInfo word from itemdata. Fire-and-forget —
 /// the authoritative stack decrement rides the 0xB04C ack's inventory update.
-///
-/// A go-sro server without 0x704C resets the connection on receipt, in any body
-/// form (#215). For it, `network_settings.item_use_enabled` turns the send off.
 pub fn dispatch_item_use(
     mut requests: MessageReader<UseItemRequest>,
     players: Query<(&Inventory, Option<&EntityAilments>), With<Player>>,
     race: Res<SkillTreeRace>,
     time: Res<Time>,
     tables: Res<Tables>,
-    config: Res<ClientConfig>,
-    mut gate: ResMut<ItemUseGate>,
     summoned: Res<ActiveCosList>,
-    out: NetOut,
-    mut log: ResMut<SystemMessageLog>,
+    mut uses: ItemUses,
 ) {
     let item_data = &tables.item_data;
     for request in requests.read() {
@@ -225,14 +271,7 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        // The caller's slot when it knows one (an inventory right-click),
-        // else the stack a quickslot counts.
-        let Some(item) = request
-            .slot
-            .and_then(|slot| inventory.get(slot))
-            .filter(|item| item.ref_id == request.ref_id)
-            .or_else(|| inventory.get(inventory.slot_of(request.ref_id)?))
-        else {
+        let Some(item) = request.item(inventory) else {
             debug!("underbar: item ref {} not in inventory", request.ref_id);
             continue;
         };
@@ -246,14 +285,17 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        let wait = gate.waits.get(&type_ids);
+        if is_used_here(row.code_name()) || type_ids == GLOBAL_CHAT {
+            continue;
+        }
+        let wait = uses.gate.waits.get(&type_ids);
         if wait.is_some_and(|wait| time.elapsed() < wait.over) {
             continue;
         }
         // (A refused item used to be blocked here for 30s; see `ItemUseGate`
         // for why that is gone. Every other click now reaches the server, which
         // is the only thing that actually knows whether the use is legal.)
-        if !out.connected(Service::Agent) {
+        if !uses.out.connected(Service::Agent) {
             warn!("underbar: not using item, no agent connection");
             continue;
         }
@@ -265,8 +307,8 @@ pub fn dispatch_item_use(
         //
         // `WithTarget` for what a COS gets, `WithSlot` when the caller named a
         // target item (the revival flow), else `Simple` — the no-tail class the
-        // underbar can drive (potions, pills, plain scrolls). `WithName` still
-        // needs a destination name no caller carries yet (#454).
+        // underbar can drive (potions, pills, plain scrolls). `WithName` is sent
+        // by the box in which the player writes it (`hud::global_chat`).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
         let slot = item.slot;
@@ -278,7 +320,7 @@ pub fn dispatch_item_use(
                     target,
                 },
                 Err(key) => {
-                    log.tell(tables.ui_strings.get_or(key, key));
+                    uses.log.tell(tables.ui_strings.get_or(key, key));
                     continue;
                 }
             },
@@ -289,32 +331,11 @@ pub fn dispatch_item_use(
             },
             (_, None) => ItemUseRequest::Simple { slot, type_id },
         };
-        if config.network_settings.item_use_enabled {
-            info!(
-                "underbar: using item ref {} (slot {}, type_id {:#06x}) (0x704C)",
-                request.ref_id,
-                req.slot(),
-                req.type_id()
-            );
-            // Recorded only for a use that was sent; otherwise the next
-            // unrelated 0xB04C error would be attributed to an item that never
-            // reached the wire.
-            if out.send(req) {
-                gate.in_flight = Some(request.ref_id);
-                let ailments = ailments.map(|ailments| ailments.0).unwrap_or_default();
-                if let Some(length) = potion_wait(row, *race, ailments) {
-                    gate.waits.entry(type_ids).or_default().length = length;
-                }
+        if uses.send(request.ref_id, req) {
+            let ailments = ailments.map(|ailments| ailments.0).unwrap_or_default();
+            if let Some(length) = potion_wait(row, *race, ailments) {
+                uses.gate.waits.entry(type_ids).or_default().length = length;
             }
-        } else {
-            info!(
-                "underbar: item-use not sent — 0x704C unsupported on this server (#215); ref {} slot {}",
-                request.ref_id, req.slot()
-            );
-            // A gate the player cannot see is indistinguishable from a broken
-            // client: the same "I pressed it and nothing happened" report the
-            // death window earned (#236/#143). Say it, once per press.
-            log.tell(ITEM_USE_DISABLED_NOTICE);
         }
     }
 }
@@ -364,7 +385,7 @@ pub fn log_item_use_response(
 
 #[cfg(test)]
 mod tests {
-    use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
+    use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;

@@ -9,13 +9,14 @@ use packets::agent::character_data::JobInfo;
 use packets::agent::job::{
     safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
-    JobProgressUpdate, JobRankingRequest, JobRankingResponse, SafeTradeUpdate, TradeStageUpdate,
-    JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_LEVEL,
+    JobProgressUpdate, JobRankingRequest, JobRankingResponse, JobRewardRequest, JobRewardResponse,
+    SafeTradeUpdate, TradeStageUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_REWARD_TAKE,
 };
 
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::system_message::model::{
     format_template, SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
@@ -36,8 +37,10 @@ pub enum JobAction {
     CheckAlias { npc: u32, alias: String },
     /// 0x70E3.
     TakeAlias { npc: u32, alias: String },
-    /// 0x70E4.
-    AskRanking { npc: u32, job: Job },
+    /// 0x70E4, with the `kind` of list.
+    AskRanking { npc: u32, job: Job, kind: u8 },
+    /// 0x70E5, with the `kind` of request.
+    AskReward { npc: u32, kind: u8 },
     /// 0x70E6.
     AskFormerJobs { npc: u32 },
 }
@@ -58,6 +61,10 @@ const JOINED: (&str, &str) = ("UIIT_MSG_JOBGUILD_JOIN_COMPELET", "Joined the job
 const LEFT: (&str, &str) = ("UIIT_MSG_JOBGUILD_WITHD_COMPELET", "Left the job league.");
 const FIRST_ALIAS: (&str, &str) = ("UIIT_MSG_ALIAS_CREATE_COMPLETE", "Alias has been created.");
 const NEW_ALIAS: (&str, &str) = ("UIIT_MSG_ALIAS_MODIFY_COMPLETE", "Alias has been changed.");
+const REWARDED: (&str, &str) = (
+    "UIIT_MSG_OUTCOM_COMPLETE",
+    "A reward of [%s]gold has been received.",
+);
 const SAFE_TRADE: (&str, &str) = (
     "UIIT_MSG_SAFETRADE_PROGRESS",
     "Safe trade will begin.[%d]/[%d]",
@@ -103,10 +110,14 @@ fn send_actions(mut actions: MessageReader<JobAction>, out: NetOut) {
                 kind: JOB_ALIAS_TAKE,
                 alias,
             }),
-            JobAction::AskRanking { npc, job } => out.send(JobRankingRequest {
+            JobAction::AskRanking { npc, job, kind } => out.send(JobRankingRequest {
                 npc_unique_id: npc,
                 job: job as u8,
-                kind: JOB_RANKING_LEVEL,
+                kind,
+            }),
+            JobAction::AskReward { npc, kind } => out.send(JobRewardRequest {
+                npc_unique_id: npc,
+                kind,
             }),
             JobAction::AskFormerJobs { npc } => out.send(JobHistoryRequest { npc_unique_id: npc }),
         };
@@ -114,8 +125,8 @@ fn send_actions(mut actions: MessageReader<JobAction>, out: NetOut) {
 }
 
 /// The answers change what the client knows of the player's job, and the player reads
-/// what became of it. That an alias is free, who the best of a job are, and what the
-/// player was before, the boxes read themselves.
+/// what became of it. That an alias is free, who the best of a job are, what a guild owes the
+/// player, and what it was before, the boxes read themselves.
 ///
 /// The message log and the texts are the HUD's, without which this plugin runs too.
 #[allow(clippy::too_many_arguments)]
@@ -125,14 +136,16 @@ fn on_answers(
     mut aliases: MessageReader<JobAliasResponse>,
     mut histories: MessageReader<JobHistoryResponse>,
     mut rankings: MessageReader<JobRankingResponse>,
+    mut rewards: MessageReader<JobRewardResponse>,
     mut player: Query<&mut CharacterInfo, With<Player>>,
     tables: Option<Res<Tables>>,
     mut log: Option<ResMut<SystemMessageLog>>,
     mut refusals: MessageWriter<Refusal>,
 ) {
-    let mut say = |(key, english): (&'static str, &'static str)| {
+    let mut say = |(key, english): (&'static str, &'static str), args: &[&str]| {
         let strings = tables.as_ref().map(|tables| &tables.ui_strings);
         let text = strings.map_or(english, |strings| strings.get_or(key, english));
+        let text = format_template(text, args);
         match &mut log {
             Some(log) => log.tell(text),
             None => info!("job (headless): {text}"),
@@ -148,7 +161,7 @@ fn on_answers(
                 if let Some(own) = own_job(&mut player) {
                     (own.job_type, own.job_level, own.job_exp) = (job, level, experience);
                 }
-                say(JOINED);
+                say(JOINED, &[]);
             }
             JobJoinResponse::Refused { code } => {
                 refusals.write(Refusal::Job(code));
@@ -161,8 +174,9 @@ fn on_answers(
                 if let Some(own) = own_job(&mut player) {
                     own.job_name.clear();
                     (own.job_type, own.job_level, own.job_exp) = (0, 0, 0);
+                    own.job_contribution = 0;
                 }
-                say(LEFT);
+                say(LEFT, &[]);
             }
             JobLeaveResponse::Refused { code } => {
                 refusals.write(Refusal::Job(code));
@@ -182,11 +196,23 @@ fn on_answers(
                     }
                     own.job_name.clone_from(alias);
                 }
-                say(done);
+                say(done, &[]);
             }
             JobAliasResponse::Granted { .. } => {}
             JobAliasResponse::Refused { code, .. } => {
                 refusals.write(Refusal::Job(*code));
+            }
+        }
+    }
+    for answer in rewards.read() {
+        match *answer {
+            JobRewardResponse::Known {
+                kind: JOB_REWARD_TAKE,
+                gold,
+            } => say(REWARDED, &[&format_thousands(gold.into())]),
+            JobRewardResponse::Known { .. } => {}
+            JobRewardResponse::Refused { code, .. } => {
+                refusals.write(Refusal::Job(code));
             }
         }
     }
@@ -301,7 +327,7 @@ fn own_job<'a>(player: &'a mut Query<&mut CharacterInfo, With<Player>>) -> Optio
 
 #[cfg(test)]
 mod tests {
-    use packets::agent::job::job_error;
+    use packets::agent::job::{job_error, JOB_REWARD_ASK};
     use sro_textdata::leveldata::LevelData;
 
     use super::*;
@@ -317,6 +343,7 @@ mod tests {
             .add_message::<JobLeaveResponse>()
             .add_message::<JobAliasResponse>()
             .add_message::<JobRankingResponse>()
+            .add_message::<JobRewardResponse>()
             .add_message::<JobHistoryResponse>()
             .add_message::<JobProgressUpdate>()
             .add_message::<TradeStageUpdate>()
@@ -418,6 +445,17 @@ mod tests {
             assert_eq!((own.job_level, own.job_exp), (level, experience));
             assert_eq!(told(&app), line);
             assert_eq!(toasts(&mut app), Vec::from_iter(toast));
+        }
+    }
+
+    #[test]
+    fn the_player_reads_what_its_guild_paid_and_not_what_it_owes() {
+        let mut app = app(3, 1, 0);
+        for (kind, gold) in [(JOB_REWARD_TAKE, 1_234), (JOB_REWARD_ASK, 5_678)] {
+            app.world_mut()
+                .write_message(JobRewardResponse::Known { kind, gold });
+            app.update();
+            assert_eq!(told(&app), "A reward of [1,234]gold has been received.");
         }
     }
 

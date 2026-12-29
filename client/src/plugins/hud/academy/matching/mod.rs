@@ -29,7 +29,7 @@ impl Plugin for MatchingPlugin {
                         model::withdraw_entry,
                     )
                         .chain(),
-                    (boxes::ask_leader, boxes::close_join_box, boxes::mark_circle),
+                    (boxes::ask_leader, boxes::close_join_box),
                     (
                         ui::show_window,
                         ui::show_pages,

@@ -17,6 +17,7 @@ use byteorder::ReadBytesExt;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{InventoryItem, ItemClassResolver};
+use crate::agent::mall::MallBuyRequest;
 use crate::SubKind;
 
 use sro_macro::ByteSize;
@@ -78,6 +79,8 @@ pub enum InventoryOperationRequest {
     BuyIntoPet(CargoBuyRequest),
     #[sro_packet(value = 20)]
     SellFromPet(CargoSellRequest),
+    #[sro_packet(value = 24)]
+    BuyFromMall(MallBuyRequest),
     #[sro_packet(value = 26)]
     PetToInventory(PetBagTakeRequest),
     #[sro_packet(value = 27)]
@@ -625,8 +628,8 @@ pub struct StoreBuyBackResponse {
 /// The wire carries no discriminator: the class lives in the sender's item data.
 /// [`TryFrom`] therefore decides by length — 3 bytes `Simple`, 4 bytes `WithSlot`,
 /// 7 bytes `WithTarget`, otherwise a `WithName` whose `u16` length must account for
-/// exactly the rest of the body. A 7-byte body is genuinely ambiguous (it could
-/// be a 2-character name); `WithTarget` wins because that is the common class.
+/// exactly the rest of the body. Two letters make a name as long as a target: 7 bytes
+/// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others.
 /// UNVERIFIED by capture — group C still has no `0x704C`/`0xB04C` line.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseRequest {
@@ -652,13 +655,17 @@ pub enum ItemUseRequest {
         target_slot: u8,
     },
     /// The `0xf800 == 0x2800` class (return scroll with a destination name,
-    /// megaphone, …): a length-prefixed ASCII string.
+    /// [`GLOBAL_CHAT`], …): a length-prefixed ASCII string.
     WithName {
         slot: u8,
         type_id: u16,
         name: String,
     },
 }
+
+/// The TypeInfo word of the item that says something to all players (TID `3,3,3,5`), but for its
+/// two lowest bits, which tell the goods of the mall apart.
+const GLOBAL_CHAT: u16 = 0x29EC;
 
 impl ItemUseRequest {
     /// The wire slot (already `+0x0D`-biased — see the type docs).
@@ -718,7 +725,7 @@ impl TryFrom<Bytes> for ItemUseRequest {
                 type_id,
                 target_slot: value[3],
             }),
-            7 => Ok(ItemUseRequest::WithTarget {
+            7 if type_id & !3 != GLOBAL_CHAT => Ok(ItemUseRequest::WithTarget {
                 slot,
                 type_id,
                 target: u32::from_le_bytes(value[3..7].try_into().unwrap()),
@@ -1045,6 +1052,17 @@ pub enum InventoryOperationResult {
         destinations: Vec<u8>,
         quantity: u16,
     },
+    /// Op 24 — `quantity` of the good that a [`MallBuyRequest`] names landed in the
+    /// `destinations` of the bag. The rent of the goods behind it is always none here
+    /// `[F OpenVSRO, e404152d5]`.
+    BuyFromMall {
+        group: u16,
+        shop: u8,
+        tab: u8,
+        slot: u8,
+        destinations: Vec<u8>,
+        quantity: u16,
+    },
     /// Op 20 — what op 9 has, after the pet's unique id: `number` is as in
     /// [`Self::sold_buyback`] `[F OpenVSRO, e404152d5]`.
     SellFromPet {
@@ -1276,7 +1294,11 @@ impl InventoryOperationResult {
 }
 
 /// An item from its slot and the rest of its record, as [`record`] splits it.
-fn read_record(slot: u8, tail: &Bytes, resolver: &impl ItemClassResolver) -> Option<InventoryItem> {
+pub(super) fn read_record(
+    slot: u8,
+    tail: &Bytes,
+    resolver: &impl ItemClassResolver,
+) -> Option<InventoryItem> {
     let mut buf = Vec::with_capacity(tail.len() + 1);
     buf.push(slot);
     buf.extend_from_slice(tail);
@@ -1285,7 +1307,10 @@ fn read_record(slot: u8, tail: &Bytes, resolver: &impl ItemClassResolver) -> Opt
 
 /// The slot of `item` and the rest of its record. `None` when its data does not
 /// fit its class.
-fn record(item: &InventoryItem, resolver: &impl ItemClassResolver) -> Option<(u8, Bytes)> {
+pub(super) fn record(
+    item: &InventoryItem,
+    resolver: &impl ItemClassResolver,
+) -> Option<(u8, Bytes)> {
     let mut record = BytesMut::new();
     item.write_with(&mut record, resolver)?;
     let slot = record.get_u8();
@@ -1452,6 +1477,17 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                     tab: value[6],
                     slot: value[7],
                     destinations: value[9..quantity].to_vec(),
+                    quantity: u16::from_le_bytes([value[quantity], value[quantity + 1]]),
+                }
+            }
+            24 if value.len() >= 8 && value.len() >= 10 + usize::from(value[7]) => {
+                let quantity = 8 + usize::from(value[7]);
+                InventoryOperationResult::BuyFromMall {
+                    group: u16::from_le_bytes([value[2], value[3]]),
+                    shop: value[4],
+                    tab: value[5],
+                    slot: value[6],
+                    destinations: value[8..quantity].to_vec(),
                     quantity: u16::from_le_bytes([value[quantity], value[quantity + 1]]),
                 }
             }
@@ -1662,6 +1698,21 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_u8(destinations.len() as u8);
                 buf.put_slice(&destinations);
                 buf.put_u16_le(quantity);
+            }
+            Some(InventoryOperationResult::BuyFromMall {
+                group,
+                shop,
+                tab,
+                slot,
+                destinations,
+                quantity,
+            }) => {
+                buf.put_u8(24);
+                buf.put_u16_le(group);
+                buf.put_slice(&[shop, tab, slot, destinations.len() as u8]);
+                buf.put_slice(&destinations);
+                buf.put_u16_le(quantity);
+                buf.put_bytes(0, 4 * destinations.len());
             }
             Some(InventoryOperationResult::SellFromPet {
                 cos_unique_id,
@@ -2728,6 +2779,20 @@ mod tests {
             &[15, 0xEC, 0x09, 0x06, 0x00, b'J', b'a', b'n', b'g', b'a', b'n']
         );
         assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), named);
+    }
+
+    /// Two letters are as long as a target. The lowest bit is set for the goods of the mall.
+    #[test]
+    fn two_letters_to_all_players_are_no_target() {
+        for type_id in [GLOBAL_CHAT, GLOBAL_CHAT | 1] {
+            let said = ItemUseRequest::WithName {
+                slot: 15,
+                type_id,
+                name: "Hi".to_string(),
+            };
+            let bytes = Bytes::from(said.clone());
+            assert_eq!(ItemUseRequest::try_from(bytes).unwrap(), said);
+        }
     }
 
     /// A truncated or over-long name must not silently become a short packet —

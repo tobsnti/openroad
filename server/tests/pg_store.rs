@@ -106,21 +106,10 @@ fn hero() -> Character {
         inventory_size: 45,
         masteries: vec![(257, 1), (258, 0), (273, 4)],
         skills: vec![3, 291],
-        position: Position {
-            region: 25000,
-            x: 969.25,
-            y: -0.5,
-            z: 1419.75,
-            heading: 0x4000,
-        },
+        position: Position::at(25000, 969.25, -0.5, 1419.75).facing(0x4000),
+        outside: None,
         return_point: 2095,
-        returned_from: Some(Position {
-            region: 25000,
-            x: 1100.0,
-            y: 0.0,
-            z: 1500.0,
-            heading: 0,
-        }),
+        returned_from: Some(Position::at(25000, 1100.0, 0.0, 1500.0)),
         died_at: None,
         equipment: vec![item(1, 1, 3637, 1), item(2, 6, 3632, 1)],
         avatar: vec![item(3, 0, 5893, 1)],
@@ -243,13 +232,7 @@ fn it_writes_a_change_set_whole_or_not_at_all(store: AnyStore) {
     let mut moved = hero();
     moved.position.x = 1119.0;
     moved.returned_from = None;
-    moved.died_at = Some(Position {
-        region: 24993,
-        x: 500.0,
-        y: 72.0,
-        z: 1700.0,
-        heading: 0,
-    });
+    moved.died_at = Some(Position::at(24993, 500.0, 72.0, 1700.0));
     moved.gold = u32::MAX as u64 + 1;
     moved.masteries = vec![(257, 2), (259, 2)];
     moved.equipment.clear();

@@ -29,6 +29,7 @@ use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::Packet;
 use sro_formats::nvm::REGION_SIZE;
 
+use crate::layer::Layer;
 use crate::mount::Mount;
 use crate::store::Position;
 use crate::walk::{in_region, in_world, Walk};
@@ -236,9 +237,9 @@ fn show_alone(
     }
 }
 
-/// The monster, the companion or what a skill left on the ground `uid` alone, as a single
-/// spawn (0x3015). Its last
-/// byte follows its movement, 1 standing and 4 walking, as behind every monster
+/// The monster, the companion, the gate or what a skill left on the ground `uid` alone, as
+/// a single spawn (0x3015). Its last byte follows its movement, 1 standing and 4 walking, as
+/// behind every monster
 /// the vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
 /// [V capture, peer vSRO]; what the byte means is [U].
 fn alone(world: &World, uid: u32) -> Bytes {
@@ -246,6 +247,8 @@ fn alone(world: &World, uid: u32) -> Bytes {
         (companion::entity(uid, c, world), c.walk.is_some())
     } else if let Some(object) = world.skill_object(uid) {
         (skill_object::entity(uid, object), false)
+    } else if let Some(gate) = world.gate(uid) {
+        (placed::gate_entity(uid, gate), false)
     } else {
         let m = world.monster(uid).expect("a placed monster");
         let entity = monster::entity(uid, m, &world.refdata().ground);
@@ -291,8 +294,8 @@ const RING: u16 = 1;
 /// The side of a [`Square`].
 const SIDE: f32 = 320.0;
 
-/// A square of the land or of a dungeon. The floors of a dungeon do not count
-/// [F OpenVSRO, e404152d5]. In their order those of a region follow each other.
+/// A square of the land or of a dungeon in one layer. The floors of a dungeon do not
+/// count [F OpenVSRO, e404152d5]. In their order those of a region follow each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Square {
     pub(crate) region: Region,
@@ -300,14 +303,20 @@ pub(crate) struct Square {
     x: u16,
 }
 
-/// The row and the column of a region, or of a part of a dungeon as large as one.
-pub(crate) type Region = (u16, u16);
+/// The layer, the row and the column of a region, or of a part of a dungeon as large
+/// as one.
+pub(crate) type Region = (Layer, u16, u16);
 
 impl Square {
-    fn new((z, x): (u16, u16)) -> Square {
+    /// The one in row `z` and column `x` of its layer.
+    fn new((layer, z, x): (Layer, u16, u16)) -> Square {
         const IN_A_ROW: u16 = (REGION_SIZE / SIDE) as u16;
-        let region = (z / IN_A_ROW, x / IN_A_ROW);
+        let region = (layer, z / IN_A_ROW, x / IN_A_ROW);
         Square { region, z, x }
+    }
+
+    pub(crate) fn layer(self) -> Layer {
+        self.region.0
     }
 }
 
@@ -323,19 +332,22 @@ pub(crate) fn squares(region: Region) -> RangeInclusive<Square> {
 
 /// The square that `at` is in.
 pub(crate) fn square(at: Position) -> Square {
-    let at = in_world(at);
-    Square::new(((at.z / SIDE) as u16, (at.x / SIDE) as u16))
+    let there = in_world(at);
+    Square::new((at.layer, (there.z / SIDE) as u16, (there.x / SIDE) as u16))
 }
 
-/// The rows and columns at most `reach` from these.
-pub(crate) fn within((z, x): (u16, u16), reach: u16) -> impl Iterator<Item = (u16, u16)> {
+/// The rows and columns at most `reach` from these, in the same layer.
+pub(crate) fn within(
+    (layer, z, x): (Layer, u16, u16),
+    reach: u16,
+) -> impl Iterator<Item = (Layer, u16, u16)> {
     let near = move |at: u16| at.saturating_sub(reach)..=at + reach;
-    near(z).flat_map(move |z| near(x).map(move |x| (z, x)))
+    near(z).flat_map(move |z| near(x).map(move |x| (layer, z, x)))
 }
 
 /// The squares that who is in `square` sees.
 fn seen_from(square: Square) -> impl Iterator<Item = Square> {
-    within((square.z, square.x), RING).map(Square::new)
+    within((square.layer(), square.z, square.x), RING).map(Square::new)
 }
 
 /// The squares with a place at most `reach` units from `at`.
@@ -349,12 +361,12 @@ pub(crate) fn around(at: Position, reach: f32) -> impl Iterator<Item = Square> {
     };
     let (low, high) = (corner(-reach), corner(reach));
     let rows = low.z..=high.z;
-    rows.flat_map(move |z| (low.x..=high.x).map(move |x| Square::new((z, x))))
+    rows.flat_map(move |z| (low.x..=high.x).map(move |x| Square::new((at.layer, z, x))))
 }
 
 /// Whether who is in square `a` sees who is in square `b`.
 pub(crate) fn in_sight(a: Square, b: Square) -> bool {
-    a.z.abs_diff(b.z) <= RING && a.x.abs_diff(b.x) <= RING
+    a.layer() == b.layer() && a.z.abs_diff(b.z) <= RING && a.x.abs_diff(b.x) <= RING
 }
 
 /// The movement block of a character standing, facing `heading`, as the vSRO
@@ -383,6 +395,14 @@ pub(crate) fn walking(walk: Walk, move_type: u8) -> EntityMovement {
         dest_z: Some(to.z as i32),
         ..Default::default()
     }
+}
+
+/// What the others read over the head of the character `uid`, which is in the game: its
+/// alias in the suit of a job.
+pub(crate) fn shown_name(world: &World, uid: u32) -> String {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    character(world, uid, player).name.unwrap_or_default()
 }
 
 /// The record of a character, with the items it wears as
@@ -447,7 +467,7 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
                 between_lists: 5,
                 job: 0,
                 job_level: 1,
-                after_job: 0,
+                mark: 0,
                 fighting: 0,
                 before_mode: 0,
                 trade_stage: 0,
@@ -526,13 +546,7 @@ mod tests {
     use super::*;
 
     fn at(region: u16, x: f32, z: f32) -> Square {
-        square(Position {
-            region,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        })
+        square(Position::at(region, x, 0.0, z))
     }
 
     /// Who is in one of the squares around is in sight, wherever in it, on the land
@@ -556,16 +570,23 @@ mod tests {
         }
     }
 
+    /// Nobody sees out of a layer, or finds anything there, however near it is.
+    #[test]
+    fn a_layer_has_squares_of_its_own() {
+        let here = Position::at(0x61A8, 10.0, 0.0, 10.0);
+        let copies = [1, 2].map(|copy| here.in_layer(Layer::copy(63, copy)));
+        for (a, b) in [(here, copies[0]), (copies[0], copies[1])] {
+            assert!(!in_sight(square(a), square(b)));
+            assert!(seen_from(square(a)).all(|near| near.layer() == a.layer));
+            assert!(around(a, 400.0).all(|near| near.layer() == a.layer));
+        }
+        assert!(in_sight(square(copies[0]), square(copies[0])));
+    }
+
     /// A search goes over the border of its square as far as it reaches.
     #[test]
     fn a_search_goes_through_the_squares_in_its_reach() {
-        let here = Position {
-            region: 0x8001,
-            x: 10.0,
-            y: 0.0,
-            z: 100.0,
-            heading: 0,
-        };
+        let here = Position::at(0x8001, 10.0, 0.0, 100.0);
         for (reach, squares) in [(5.0, 1), (15.0, 2), (105.0, 4), (400.0, 12)] {
             assert_eq!(around(here, reach).count(), squares, "{reach}");
         }

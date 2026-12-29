@@ -29,6 +29,7 @@ pub mod auto_screenshot;
 /// Registered from `main.rs` with the measurement tier.
 pub mod build_info;
 mod cos_spawner;
+pub mod environment_keys;
 mod fps_graph;
 mod gm_commands;
 mod player_config;
@@ -76,8 +77,8 @@ pub fn dev_windows_visible(visible: Res<DevWindowsVisible>) -> bool {
 /// | `U` | nav snapshot / light adjust | Community |
 /// | `I` | light adjust | Inventory (bound already) |
 /// | `Z` | light adjust (`dev::lighting::directional_adjusting_system`) | View Drop Item (3012, bound) |
-/// | `N` | vanilla/PBR switch (`environment::environment_hotkeys`) | Sit/Stand (3014) |
-/// | `L` | time-of-day scrub (`environment::environment_hotkeys`) | Academy (3033) |
+/// | `N` | vanilla/PBR switch (`dev::environment_keys`) | Sit/Stand (3014) |
+/// | `L` | time-of-day scrub (`dev::environment_keys`) | Academy (3033) |
 ///
 /// The `I` row is the reason this is not theoretical: the inventory toggle
 /// ships today and `dev/lighting.rs` reads the same key in `Update`. `Z`, `N`

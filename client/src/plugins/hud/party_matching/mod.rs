@@ -1,3 +1,4 @@
+pub mod auto;
 pub mod dialogs;
 pub mod model;
 pub mod ui;
@@ -15,7 +16,10 @@ pub struct PartyMatchingPlugin;
 
 impl Plugin for PartyMatchingPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
+
+        app.add_key_action(model::PARTY_MATCH_KEY);
 
         app.init_resource::<model::PartyMatchState>()
             .add_message::<model::ReloadMatchList>()
@@ -32,18 +36,16 @@ impl Plugin for PartyMatchingPlugin {
                         model::on_join_ack,
                         model::on_form_acks,
                         model::on_delete_ack,
-                        // After the roster has folded 0x3065, so the wait
-                        // dialog closes on the push that actually resolved it.
-                        model::close_join_progress_on_party,
                         model::sync_own_party_master,
                     ),
                     (
-                        model::toggle_party_match
-                            .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                        model::toggle_party_match,
                         ui::open_from_party_window,
                         ui::request_page_on_open,
                         ui::tick_join_progress,
+                        ui::let_request_pass,
                         ui::reload_match_list,
+                        ui::rest_buttons_during_search,
                     ),
                     (
                         ui::apply_match_visibility,
@@ -51,7 +53,11 @@ impl Plugin for PartyMatchingPlugin {
                         dialogs::sync_match_dialogs,
                         // After the builder, so what it spawned this frame is
                         // painted this frame rather than one frame late.
-                        (dialogs::refresh_join_progress, dialogs::show_sharing_mode),
+                        (
+                            dialogs::refresh_join_progress,
+                            dialogs::show_sharing_mode,
+                            dialogs::show_form_choices,
+                        ),
                     )
                         .chain(),
                 )

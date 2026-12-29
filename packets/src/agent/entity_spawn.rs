@@ -37,6 +37,20 @@ use crate::agent::spawn_reader::{GuildTag, Reader};
 
 pub use crate::agent::character_data::SpawnPosition;
 
+/// Who may go through a gate, as its record says [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pass {
+    /// The one character of this name.
+    Character(String),
+    /// Everybody (kind 1, of 0), or a group by its number, as a party (7) and a guild (8).
+    Other { kind: u8, of: u32 },
+}
+
+impl Pass {
+    pub const EVERYBODY: Self = Self::Other { kind: 1, of: 0 };
+    pub(crate) const CHARACTER: u8 = 6;
+}
+
 /// The kind of a spawned entity, with the per-kind extras the spawn system uses.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpawnKind {
@@ -99,10 +113,26 @@ pub enum SpawnKind {
         opt_level: Option<u8>,
         owner: Option<u32>,
     },
-    /// A world structure (teleport gate building) — spawns as an invisible
-    /// click anchor. `tail` is the record's last 12 bytes [U].
+    /// A gate: a building one teleports from, or what an item opened. Behind its
+    /// place come its life and motion states and who may go through
+    /// [F OpenVSRO, e404152d5].
     Structure {
-        tail: [u8; 12],
+        state: [u8; 2],
+        /// A parameter of the item that opened it [U], 0 with a building.
+        unknown: u8,
+        pass: Pass,
+        /// The item that opened it, 0 with a building.
+        opened_with: u32,
+    },
+    /// A gate, a tower or another structure of a fortress [F OpenVSRO, e404152d5].
+    /// `place` is the number of its place in `eventzonedata`, `state` its bits
+    /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post it is,
+    /// by number and name.
+    SiegeStructure {
+        hp: u32,
+        place: u32,
+        state: u16,
+        guild: Option<(u32, String)>,
     },
     /// What a skill leaves on the ground, a trap or a circle; its `ref_id` is
     /// [`NO_MODEL`]. The original writes 0x54 as `unknown` [F OpenVSRO, e404152d5],
@@ -116,9 +146,15 @@ pub enum SpawnKind {
 /// The `ref_id` of what has no model [F OpenVSRO, e404152d5].
 pub const NO_MODEL: u32 = u32::MAX;
 
+/// The bits of a fortress structure's state; only a gate can be open
+/// [F OpenVSRO, e404152d5].
+pub const STRUCTURE_DESTROYED: u16 = 1;
+pub const STRUCTURE_OPEN: u16 = 2;
+
 /// The bytes of a player record that the original client reads
 /// [V original handler]. The first five stand before the equipment, with the
-/// names they have in the original [F OpenVSRO, e404152d5]. But for the job,
+/// names they have in the original [F OpenVSRO, e404152d5]. But for the marks by the
+/// name ([`name_flags`](crate::agent::name_flags)), the job, [`Self::mark`],
 /// [`Self::fighting`], [`Self::trade_stage`] and [`Self::outfit_seconds`] the meanings of
 /// the others are [U], so each is named by its place in the record.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -136,7 +172,8 @@ pub struct PlayerBytes {
     /// came in it, 1 without one [F OpenVSRO, e404152d5].
     pub job: u8,
     pub job_level: u8,
-    pub after_job: u8,
+    /// The byte of its [`Mark`](crate::agent::murder::Mark) [F OpenVSRO, e404152d5].
+    pub mark: u8,
     /// After the riding flag: 1 while the player is in a fight, as in the state
     /// kind 8 of 0x30BF (14 of 14 records with such a frame within 25 s)
     /// [V capture, peer vSRO].
@@ -339,6 +376,11 @@ pub enum RefType {
     /// A gate building (teleportbuilding.txt ref) — a fixed structure record,
     /// not a character body.
     Structure,
+    /// A structure of a fortress (characterdata `1/2/5/tid4`). A command post, TypeID4 5,
+    /// has its guild at the end.
+    SiegeStructure {
+        command_post: bool,
+    },
     /// Not found in any table — record layout unknown, so the batch must stop.
     Unknown,
 }
@@ -546,15 +588,13 @@ impl<'a, R: RefResolver> BatchFit<'a, R> {
 /// What a single spawn (0x3015) carries behind its record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SingleTail {
-    /// One byte behind a character record, its meaning [U]. The original
-    /// reads it behind a player, an NPC and a monster [V original handler];
-    /// behind a COS the captures show the same byte.
+    /// One byte behind everything but an item, for how it came into sight
+    /// [F OpenVSRO, e404152d5]: 1 with who stands there and 4 with who walks
+    /// in [V capture, peer vSRO].
     Figure(u8),
     /// The drop source and, for a source of 5 or 6, the dropper's unique id
     /// [V original handler].
     Item { source: u8, dropper: Option<u32> },
-    /// Behind a gate building: not known [U], kept as it came.
-    Rest(Vec<u8>),
 }
 
 /// Decode a single-spawn payload (0x3015): one record as in a group payload,
@@ -578,7 +618,6 @@ pub fn parse_single_spawn(
             };
             SingleTail::Item { source, dropper }
         }
-        RefType::Structure => SingleTail::Rest(r.take(raw.len() - r.pos())?.to_vec()),
         RefType::Character if raw.len() - r.pos() == 2 => {
             entity.spawn_rarity = Some(r.u8()?);
             entity.kind = SpawnKind::Monster { extra: None };
@@ -637,22 +676,28 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
             named,
         } => parse_item(r, ref_id, equipment, gold, named),
         RefType::Structure => parse_structure(r, ref_id),
+        RefType::SiegeStructure { command_post } => {
+            parse_siege_structure(r, ref_id, command_post, resolver)
+        }
         RefType::Unknown => None,
     }
 }
 
 /// Gate-building record — 36 bytes, captured 40× in `packet_dump/0x3019.log`
 /// (Jangan dimensional gate, always its own count-1 batch):
-/// `2e080000 0c000000 a861 00c09c44 0000c0c0 00c0ab44 0000` + 12-byte tail
+/// `2e080000 0c000000 a861 00c09c44 0000c0c0 00c0ab44 0000` and
 /// `01 00 00 01 00 00 00 00 00 00 00 00` = ref 2094, uid 12, region 25000,
 /// (1254, -6, 1374), heading 0 — exactly the teleportbuilding.txt row's
-/// position. The tail's layout is unknown (no movement/state block fits in
-/// 12 bytes) and is kept whole; the constant `01 00 00 01` prefix will
-/// flag any variant via the batch-abort diagnostics if other gates differ.
+/// position — alive, and open to everybody.
 fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
     let unique_id = r.u32()?;
     let position = r.position()?;
-    let tail = r.array()?;
+    let (state, unknown) = (r.array()?, r.u8()?);
+    let pass = match r.u8()? {
+        Pass::CHARACTER => Pass::Character(r.string()?),
+        kind => Pass::Other { kind, of: r.u32()? },
+    };
+    let opened_with = r.u32()?;
     Some(SpawnedEntity {
         ref_id,
         unique_id,
@@ -664,8 +709,38 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: None,
-        kind: SpawnKind::Structure { tail },
+        kind: SpawnKind::Structure {
+            state,
+            unknown,
+            pass,
+            opened_with,
+        },
     })
+}
+
+/// The record of a fortress structure: that of an NPC, with three values before it and the
+/// guild of a command post behind it [F OpenVSRO, e404152d5].
+fn parse_siege_structure(
+    r: &mut Reader,
+    ref_id: u32,
+    command_post: bool,
+    resolver: &impl RefResolver,
+) -> Option<SpawnedEntity> {
+    let (hp, place, state) = (r.u32()?, r.u32()?, r.u16()?);
+    let npc = parse_character(r, ref_id, None, resolver)?;
+    let number = if command_post { r.u32()? } else { 0 };
+    let guild = if number != 0 {
+        Some((number, r.string()?))
+    } else {
+        None
+    };
+    let kind = SpawnKind::SiegeStructure {
+        hp,
+        place,
+        state,
+        guild,
+    };
+    Some(SpawnedEntity { kind, ..npc })
 }
 
 /// The record of what a skill leaves on the ground [F OpenVSRO, e404152d5].
@@ -712,7 +787,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
     let movement = r.movement()?;
     let state = r.character_state(resolver)?;
     let name = r.string()?;
-    [bytes.job, bytes.job_level, bytes.after_job] = r.array()?;
+    [bytes.job, bytes.job_level, bytes.mark] = r.array()?;
     // A mounted player inserts its COS's unique id between the riding and
     // scroll flags ([S] xBot PacketParser.cs:744-747; the old flat skip(8)
     // desynced the batch by 4 bytes whenever a rider was in view).
@@ -1830,8 +1905,9 @@ mod test {
             0x00, 0x00, 0xc0, 0xc0, // y -6.0
             0x00, 0xc0, 0xab, 0x44, // z 1374.0
             0x00, 0x00, // heading 0
-            0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // 12-byte unknown tail
+            0x01, 0x00, // alive, standing
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, // for everybody
+            0x00, 0x00, 0x00, 0x00, // no item opened it
         ];
         let res = resolver(&[(GATE_REF, RefType::Structure)]);
         let parsed = parse_group_spawn(body, true, 1, &res);
@@ -1847,9 +1923,47 @@ mod test {
         assert_eq!(
             gate.kind,
             SpawnKind::Structure {
-                tail: [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+                state: [1, 0],
+                unknown: 0,
+                pass: Pass::EVERYBODY,
+                opened_with: 0,
             }
         );
+    }
+
+    /// The gate that a Dimension Hole (item 35883) opens for who used it, alone.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn reads_and_writes_a_gate_for_one_character() {
+        const HOLE: u32 = 19556;
+        let raw = [
+            0x64, 0x4c, 0x00, 0x00, // ref 19556, INS_QUEST_TELEPORT
+            0x07, 0x00, 0x00, 0x00, // uid 7
+            0xa8, 0x61, // region 25000
+            0x00, 0x00, 0x80, 0x3f, // x 1.0
+            0x00, 0x00, 0x00, 0x40, // y 2.0
+            0x00, 0x00, 0x40, 0x40, // z 3.0
+            0x00, 0x40, // heading
+            0x01, 0x00, // alive, standing
+            0x01, 0x06, // a character's
+            0x03, 0x00, b'A', b'd', b'a', // its name
+            0x2b, 0x8c, 0x00, 0x00, // opened with 35883
+            0x01, // the byte of a single spawn
+        ];
+        let res = resolver(&[(HOLE, RefType::Structure)]);
+
+        let (gate, tail) = parse_single_spawn(&raw, &res).unwrap();
+
+        let opened = SpawnKind::Structure {
+            state: [1, 0],
+            unknown: 1,
+            pass: Pass::Character("Ada".into()),
+            opened_with: 35883,
+        };
+        assert_eq!((gate.unique_id, &gate.kind), (7, &opened));
+        assert_eq!(tail, SingleTail::Figure(1));
+        let written = write_single_spawn(&gate, &tail, &res);
+        assert_eq!(written.as_deref(), Some(&raw[..]));
     }
 
     /// Harmony Therapy (skill 155) on the ground.
@@ -1880,6 +1994,40 @@ mod test {
         assert_eq!(tail, SingleTail::Figure(1));
         let written = write_single_spawn(&circle, &tail, &res);
         assert_eq!(written.as_deref(), Some(&raw[..]));
+    }
+
+    /// An open gate of Jangan at its place 88, then the command post of guild 7.
+    /// Witness: OpenVSRO alone, server and client, `[F OpenVSRO, e404152d5]`; no capture
+    /// has a structure.
+    #[test]
+    fn reads_and_writes_the_structures_of_a_fortress() {
+        const GATE: u32 = 19504;
+        const POST: u32 = 19544;
+        // the rest of an NPC, without a text or talk options
+        let npc = |body: Body, uid| body.u32(uid).pos_move_state(0x60A8, 1.0, 2.0, 3.0, 0).u8(0);
+        let gate = Body::default().u32(GATE).u32(936_000).u32(88).u16(2);
+        let post = npc(gate, 11).u32(POST).u32(300_000).u32(127).u16(0);
+        let raw = npc(post, 12).u32(7).string("Khan").0;
+        let siege = |command_post| RefType::SiegeStructure { command_post };
+        let res = resolver(&[(GATE, siege(false)), (POST, siege(true))]);
+        let parsed = parse_group_spawn(&raw, true, 2, &res);
+        assert_eq!(parsed.end, raw.len());
+        let told = |s: &SpawnedEntity| (s.unique_id, s.kind.clone());
+        let kinds: Vec<_> = parsed.spawns.iter().map(told).collect();
+        let gate = SpawnKind::SiegeStructure {
+            hp: 936_000,
+            place: 88,
+            state: STRUCTURE_OPEN,
+            guild: None,
+        };
+        let post = SpawnKind::SiegeStructure {
+            hp: 300_000,
+            place: 127,
+            state: 0,
+            guild: Some((7, "Khan".into())),
+        };
+        assert_eq!(kinds, [(11, gate), (12, post)]);
+        assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(raw));
     }
 
     /// The shared NPC head of a COS record (uid + position/movement/state +
@@ -2186,7 +2334,7 @@ mod test {
             between_lists: 6,
             job: 7,
             job_level: 8,
-            after_job: 9,
+            mark: 9,
             fighting: 10,
             before_mode: 11,
             trade_stage: 12,

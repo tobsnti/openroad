@@ -244,8 +244,8 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         world.state_mut::<Fights>().set(uid, Some(fight));
         return;
     };
-    let here = world.monster(uid).map(|m| in_world(m.position));
-    let gap = |foe: u32| Some(span(here?, in_world(combat::stands(world, foe)?.0)));
+    let here = world.monster(uid).map(|m| m.position);
+    let gap = |foe: u32| Some(distance(here?, combat::stands(world, foe)?.0));
     let target = fight.target.uid;
     let (old, new) = (gap(target), gap(by));
     if by == target {
@@ -339,8 +339,8 @@ fn preys(world: &World, side: Job, foe: u32) -> bool {
 
 /// Whom a robber at `here` goes for that is after `foe`: another of an owner and its pets,
 /// if that is [`NEARER`] or `foe` cannot be struck [F OpenVSRO, e404152d5].
-pub(super) fn nearer(world: &World, here: Point, foe: u32) -> u32 {
-    let gap = |uid: u32| Some(span(here, in_world(combat::stands(world, uid)?.0)));
+pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
+    let gap = |uid: u32| Some(distance(here, combat::stands(world, uid)?.0));
     let owner = world.master(foe);
     let pets = world.companions_of(owner).map(|(pet, _)| pet);
     let all = std::iter::once(owner).chain(pets);
@@ -364,7 +364,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     };
     if monster.data.side.is_some() {
-        fight.target.uid = nearer(world, in_world(monster.position), fight.target.uid);
+        fight.target.uid = nearer(world, monster.position, fight.target.uid);
     }
     let (moving, pace) = (monster.walk.is_some(), monster.pace);
     let region = monster.position.region;
@@ -372,7 +372,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
     let target = combat::stands(world, fight.target.uid);
-    let target = target.filter(|(at, _)| span(here, in_world(*at)) <= leash);
+    let target = target.filter(|(at, _)| distance(monster.position, *at) <= leash);
     let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
     let Some((target, walks)) = target else {
         return let_go(world, uid);

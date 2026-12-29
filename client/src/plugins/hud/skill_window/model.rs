@@ -1,13 +1,12 @@
-//! Skill window state: open/close toggle, tab selection, the practice
+//! Skill window state: open/close toggle, what its page shows, the practice
 //! (level-up confirmation) prompt, and quickslot synchronization.
 
 use bevy::prelude::*;
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::character_info::model::PlayerStats;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotAction};
 use crate::plugins::settings::keymap::KEY_SKILL;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::skills::book::{SkillBook, SkillGroupIndex};
 use crate::plugins::textdata::Tables;
 
@@ -29,6 +28,15 @@ impl SkillTreeRace {
         match self {
             SkillTreeRace::Chinese => &["Weapon", "Force"],
             SkillTreeRace::European => &["Physical", "Magical", "Assist"],
+        }
+    }
+
+    /// The most that all masteries of a character of `level` may add up to
+    /// [F OpenVSRO, e404152d5].
+    pub fn mastery_limit(self, level: u8) -> u32 {
+        match self {
+            SkillTreeRace::Chinese => 330,
+            SkillTreeRace::European => (2 * u32::from(level)).min(240),
         }
     }
 
@@ -96,33 +104,39 @@ pub enum PracticeAction {
     RaiseMastery { mastery: u32 },
 }
 
-/// Open/close + tab state of the skill window (the S key).
+/// The skill window (the S key) and what its box asks.
 #[derive(Resource, Default)]
 pub struct SkillWindowState {
     pub open: bool,
+    /// An open practice (confirmation) box, if any.
+    pub prompt: Option<PracticeAction>,
+}
+
+/// A page with the masteries and their skills, and what it shows of them. The skill window
+/// has one, and so has the window of a potion that takes skills back
+/// (`super::withdrawal`).
+#[derive(Component, Default)]
+pub struct SkillPage {
+    /// Its buttons take levels back instead of teaching them.
+    pub withdraws: bool,
     /// Selected top-level tab (mastery table col 6).
     pub top_tab: u8,
     /// Selected mastery within the top tab; `None` picks the first.
     pub mastery: Option<u32>,
-    /// An open practice (confirmation) box, if any.
-    pub prompt: Option<PracticeAction>,
     /// Preserved scroll offset of the branch-row list, so a learn/level-up
     /// rebuild keeps the view where it was (reset on tab/mastery change).
     pub scroll_y: f32,
 }
 
-/// The `KeySkill` shortcut toggles the window (unless the chat input is capturing
-/// keys). Rebindable via the Key Map tab; S by default.
+/// The `KeySkill` shortcut, `S` unless the player rebound it.
+pub(crate) const SKILL_KEY: KeyAction = KeyAction { option: KEY_SKILL };
+
+/// The skill shortcut toggles the window.
 pub fn toggle_skill_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<SkillWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_SKILL) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(SKILL_KEY)) {
         state.open = !state.open;
         if !state.open {
             state.prompt = None;
@@ -130,25 +144,23 @@ pub fn toggle_skill_window(
     }
 }
 
-/// Repaint when the book/SP/stat/tab state feeding the window changes.
+/// Repaint when the book/SP/stat/tab state feeding the pages changes.
 pub fn skill_window_needs_refresh(
-    state: Res<SkillWindowState>,
     race: Res<SkillTreeRace>,
     book: Res<SkillBook>,
     index: Res<SkillGroupIndex>,
     progress: Res<PlayerProgress>,
     stats: Res<PlayerStats>,
-    fresh: Query<(), Added<super::ui::SkillWindowRoot>>,
-    // the board is laid out from resinfo after the window, once the files load
+    pages: Query<(), Changed<SkillPage>>,
+    // the board is laid out from resinfo after the page, once the files load
     fresh_layout: Query<(), Added<super::ui::SkillBoardArea>>,
 ) -> bool {
-    state.is_changed()
-        || race.is_changed()
+    race.is_changed()
         || book.is_changed()
         || index.is_changed()
         || progress.is_changed()
         || stats.is_changed()
-        || !fresh.is_empty()
+        || !pages.is_empty()
         || !fresh_layout.is_empty()
 }
 

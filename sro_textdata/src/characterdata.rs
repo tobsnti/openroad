@@ -162,6 +162,8 @@ pub struct CharacterDataRow {
     /// row, without a gap from the first on: MOB_CH_MANGNYANG 160 and 161,
     /// MSKILL_CH_MANGNYANG_ATTACK01 and 02.
     default_skills: [u32; 10],
+    /// RefObjChar TextureType (93), see [`Self::material_set`].
+    texture_type: u32,
 }
 
 impl Deref for CharacterData {
@@ -191,6 +193,19 @@ pub fn hp_factor(rarity: u8) -> u32 {
     } else {
         class
     }
+}
+
+/// What a structure of a fortress is. The rows without HP are places where a defence or a command
+/// post can be built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StructureKind {
+    /// `STRUCTURE_FORT_STONE_*`: the guild that destroys it takes the fortress.
+    Heart,
+    Tower,
+    Gate,
+    Defence,
+    CommandPost,
+    Barricade,
 }
 
 impl CharacterDataRow {
@@ -238,19 +253,12 @@ impl CharacterDataRow {
 
     /// The object's own UI icon as an asset path (`media://icon/...`), or
     /// `None` when the column is blank or a placeholder.
-    ///
-    /// Same shape as the client's `ItemDataRow::icon_path`
-    /// — both columns hold a backslashed, mixed-case path under `icon/`, and
-    /// `bevy_pk2` is case-insensitive, so lowercasing is only for consistency.
     pub fn icon_path(&self) -> Option<String> {
         let path = self.assoc_file_icon.trim();
         if path.is_empty() || path == "xxx" {
             return None;
         }
-        Some(format!(
-            "media://icon/{}",
-            path.replace('\\', "/").to_lowercase()
-        ))
+        Some(crate::media_path(&format!("icon/{path}")))
     }
 
     /// Code name of the base object this row reuses the model of (a summon
@@ -369,6 +377,16 @@ impl CharacterDataRow {
         self.default_skills.iter().copied().filter(|id| *id != 0)
     }
 
+    /// The number of the material set of its model that this body wears: 0 the model's own,
+    /// 1, 3 and 4 those of its clones [F OpenVSRO, e404152d5]. A champion's is 2, which
+    /// no row asks for: the three that carry a 2 wear their own.
+    pub fn material_set(&self) -> u32 {
+        match self.texture_type {
+            clone @ (1 | 3 | 4) => clone,
+            _ => 0,
+        }
+    }
+
     /// How long this body lies once a hit knocked it down (`KO_RecoverTime`, col 82), in ms,
     /// or `None` if none does (`Knockdown`, col 81).
     pub fn knockdown_recover_ms(&self) -> Option<u32> {
@@ -411,6 +429,19 @@ impl CharacterDataRow {
     pub fn cos_kind(&self) -> Option<CosKind> {
         match self.type_ids() {
             Some((1, 2, 3, tid4)) => CosKind::from_type_id4(tid4 as u8),
+            _ => None,
+        }
+    }
+
+    /// What structure of a fortress the row is (`TID1/2/3 == 1/2/5`).
+    pub fn structure_kind(&self) -> Option<StructureKind> {
+        match self.type_ids()? {
+            (1, 2, 5, 1) => Some(StructureKind::Heart),
+            (1, 2, 5, 2) => Some(StructureKind::Tower),
+            (1, 2, 5, 3) => Some(StructureKind::Gate),
+            (1, 2, 5, 4) => Some(StructureKind::Defence),
+            (1, 2, 5, 5) => Some(StructureKind::CommandPost),
+            (1, 2, 5, 6) => Some(StructureKind::Barricade),
             _ => None,
         }
     }
@@ -612,6 +643,16 @@ mod test {
             how,
             [(stays, false), (lies, false), (stays, true), (lies, true)]
         );
+    }
+
+    #[test]
+    fn only_a_clones_number_picks_another_material_set() {
+        let set = |texture_type: usize| {
+            let mut fields = zeros();
+            fields[93] = texture_type.to_string();
+            parse_row(fields).material_set()
+        };
+        assert_eq!([0, 1, 2, 3, 4, 5].map(set), [0, 1, 0, 3, 4, 0]);
     }
 
     #[test]

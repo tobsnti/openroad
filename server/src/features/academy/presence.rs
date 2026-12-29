@@ -6,9 +6,10 @@ use packets::agent::chat::chat_type;
 use packets::Packet;
 
 use super::codes::NO_ACADEMY_TO_TALK_TO;
-use super::roster::{self, academy, academy_mut, academy_of, place, player, shown_name, tell};
+use super::roster::{self, academy, academy_mut, academy_of, place, player, tell};
+use super::savings;
 use crate::registrar::Registrar;
-use crate::sight::square;
+use crate::sight::{shown_name, square};
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
 
@@ -116,6 +117,7 @@ fn tell_levels(world: &mut World, uid: u32) {
     for change in level.into_iter().chain(highest) {
         tell(world, number, AcademyUpdate::Member { member_id, change });
     }
+    savings::has_risen(world, uid);
 }
 
 /// Tells the others where the member `uid` is ([`is_at`]).

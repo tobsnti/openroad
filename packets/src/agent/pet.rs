@@ -53,6 +53,7 @@ use crate::Message;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{write_item_section, InventoryItem, ItemClassResolver};
+use crate::agent::ingame::empty_packet;
 use crate::region::is_dungeon;
 
 use sro_macro::ByteSize;
@@ -121,8 +122,6 @@ impl CosKind {
         }
     }
 
-    /// `kind in {2, 3}` — the two kinds the original treats as *pets*: they
-    /// carry a name and the trailing `u8`.
     /// Whether the local player can board this COS. The two transport kinds
     /// are the rideable ones — pets and the mercenary follow on foot
     /// (`docs/re/systems/mount.md`).
@@ -130,6 +129,8 @@ impl CosKind {
         matches!(self, CosKind::Vehicle | CosKind::Transport)
     }
 
+    /// `kind in {2, 3}` — the two kinds the original treats as *pets*: they
+    /// carry a name and the trailing `u8`.
     pub fn is_pet(self) -> bool {
         matches!(self, CosKind::GrabPet | CosKind::GrowthPet)
     }
@@ -175,6 +176,10 @@ pub const PET_ACTION_TURN: u8 = 4;
 pub const PET_ACTION_ITEM_PICKUP: u8 = 8;
 pub const PET_ACTION_FOLLOW: u8 = 9;
 pub const PET_ACTION_CHARM: u8 = 11;
+
+/// The [`emote`](crate::agent::ingame::EmoteUpdate::emote) that a pet's trick
+/// ([`PET_ACTION_CHARM`]) is shown with [F OpenVSRO, e404152d5].
+pub const EMOTE_CHARM: u8 = 1;
 
 /// The only movement sub-type the original builds: move to a position
 /// (`PacketBuilder.cs:194`).
@@ -496,12 +501,11 @@ impl From<PetData> for Bytes {
 pub enum PetUpdatePayload {
     /// Arm 1 — the COS is gone. Empty body.
     Unsummoned,
-    /// Arm 2 — a whole-bag refresh. The item records need the itemdata
-    /// resolver, exactly like 0x30C8's, so they stay raw here and are read
+    /// Arm 2 — the bag has more slots, as a transport's when its owner rises: how many
+    /// now, and what lies in the new ones [F OpenVSRO, e404152d5]. The item records need
+    /// the itemdata resolver, exactly like 0x30C8's, so they stay raw here and are read
     /// through [`PetUpdate::bag_items`].
     Bag {
-        /// [U] — stored at `pet+0x18`, i.e. the same slot capacity 0x30C8's
-        /// `inventory_size` carries.
         slot_capacity: u8,
         item_count: u8,
         items: Bytes,
@@ -744,6 +748,14 @@ pub struct PetUnsummonRequest {
     pub unique_id: u32,
 }
 
+/// 0x725A — client → server, no body: the guild's mercenaries of the player are let go, all
+/// of them, as the button of their window asks [F OpenVSRO, e404152d5:
+/// CIFCOSCommand::ExecuteCommand, CGObjPC::OnReleaseMercenariesReq].
+#[derive(Message, Clone, Debug, Default, PartialEq)]
+pub struct MercenariesReleaseRequest;
+
+empty_packet!(MercenariesReleaseRequest);
+
 /// 0xB116 — the unsummon ack `[V original handler]`. Success is **empty**: the COS
 /// itself goes away via 0x30C9 arm 1, not through this packet. As with
 /// [`PetTerminateResponse`], every `result` other than 1 carries a code.
@@ -901,6 +913,9 @@ pub enum PetActionRequest {
     /// `action = 9`: the pet comes back to its owner. The original's client sends it
     /// from the pet's command bar, and gets no answer [F OpenVSRO, e404152d5].
     Follow { pet_unique_id: u32 },
+    /// `action = 11`: the pet does its trick, which everybody around sees as an
+    /// [`EmoteUpdate`](crate::agent::ingame::EmoteUpdate) [F OpenVSRO, e404152d5].
+    Charm { pet_unique_id: u32 },
     /// Any other action code, or a movement sub-type the original never builds.
     Unknown {
         pet_unique_id: u32,
@@ -972,6 +987,7 @@ impl TryFrom<Bytes> for PetActionRequest {
                 item_unique_id: u32::read_from(&mut cursor)?,
             }),
             PET_ACTION_FOLLOW => Ok(PetActionRequest::Follow { pet_unique_id }),
+            PET_ACTION_CHARM => Ok(PetActionRequest::Charm { pet_unique_id }),
             _ => Ok(unknown(action)),
         }
     }
@@ -1033,6 +1049,10 @@ impl From<PetActionRequest> for Bytes {
             PetActionRequest::Follow { pet_unique_id } => {
                 buf.put_u32_le(pet_unique_id);
                 buf.put_u8(PET_ACTION_FOLLOW);
+            }
+            PetActionRequest::Charm { pet_unique_id } => {
+                buf.put_u32_le(pet_unique_id);
+                buf.put_u8(PET_ACTION_CHARM);
             }
             PetActionRequest::Unknown {
                 pet_unique_id,
@@ -1695,7 +1715,8 @@ mod tests {
         assert_eq!(PetMountRequest::try_from(wire).unwrap(), req);
     }
 
-    /// The three 9-byte `{uid, action, u32}` commands and the bare follow.
+    /// The three 9-byte `{uid, action, u32}` commands, and those that name nothing but
+    /// the pet. Witness: [F OpenVSRO, e404152d5], whose client writes the uid and the byte.
     #[test]
     fn pet_action_commands_roundtrip() {
         let attack = PetActionRequest::Attack {
@@ -1715,10 +1736,15 @@ mod tests {
         assert_eq!(wire.len(), 7);
         assert_eq!(PetActionRequest::try_from(wire).unwrap(), turn);
 
-        let follow = PetActionRequest::Follow { pet_unique_id: 55 };
-        let wire: Bytes = follow.clone().into();
-        assert_eq!(wire.len(), 5);
-        assert_eq!(PetActionRequest::try_from(wire).unwrap(), follow);
+        let pet_unique_id = 55;
+        for (bare, action) in [
+            (PetActionRequest::Follow { pet_unique_id }, 9),
+            (PetActionRequest::Charm { pet_unique_id }, 11),
+        ] {
+            let wire: Bytes = bare.clone().into();
+            assert_eq!(wire[..], [55, 0, 0, 0, action]);
+            assert_eq!(PetActionRequest::try_from(wire).unwrap(), bare);
+        }
     }
 
     /// Overworld regions use 2-byte coordinates.

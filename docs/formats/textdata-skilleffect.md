@@ -7,8 +7,9 @@ slots) and `skilleffectset` (zero or more emission rows per skill, joined by
 codename).
 Parser: `parse_skilleffect` in `client/src/assets/textdata/skilleffect.rs`;
 consumed by the cast pipeline (`client/src/plugins/skills/cast.rs`), by what a hit
-shows and sounds like (`client/src/plugins/combat/hit_{effects,sounds}.rs`) and by what
-is left of who dies (`client/src/plugins/player/death_model.rs`).
+shows and sounds like (`client/src/plugins/combat/hit_{effects,sounds}.rs`), by what a
+unique rides on (`client/src/plugins/player/ride.rs`) and by what is left of who dies
+(`client/src/plugins/player/death_model.rs`).
 
 Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 
@@ -18,7 +19,9 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 |-----|-------|-------|
 | 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
 | 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4), and one with neither the first of the file, a player's |
-| 2–4 | Size, Ride Type, ride | |
+| 2 | Size | |
+| 3 | Ride Type | ✔ how the character and its ride go together. `none`: the character sits on the bone `saddle` of its ride (Tiger Girl, Uruchi). `RT_FIXED`: the ride does not turn with it (Ishade's ice). `RT_DUMMY`: the ride turns with it (Demon Shaitan's devil) |
+| 4 | ride | ✔ the model of the ride, a `.bsr` inside Data.pk2, on 10 rows; `none` on the others. It has clips under the animation types of its rider, and plays them along with it |
 | 5 | Die Bsr | ✔ the model that takes the place of its body when it dies on its feet, such as the shards of a tomb stone: a `.bsr` inside Data.pk2 with a fall (animation type 4) and what follows it (36) and no stand. 20 models on 50 rows, `none` on the others |
 | 6 | Die Effect | |
 | 7 | DamageBone | `none` in all rows |
@@ -35,7 +38,7 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 2 | SkillID | ✔ codename join key = skilldata `basic_group`, e.g. `SKILL_CH_BOW_CRITICAL_A`. A skill without a group is here under its codename, a copy (skilldata col 6) as its original: it has no row of its own |
 | 3 | Priority | ✔ which of the skills that run at an attacker its hits look and sound like: the highest with a `DamageEfp`. 0, 2 on the powers that lie on a weapon (`…_GIGONGTA_…`), 10 on the berserk |
 | 4 | AniTRUE | |
-| 5 | Hide Weapon | |
+| 5 | Hide Weapon | ✔ not 0: the weapon is out of sight while the skill runs, and leaves no streak |
 | 6 | AniGroup | ✔ lowercased to match `.bsr` animation group names (`BOW`, …) |
 | 7 | AniReady | ✔ charge/wind-up clip slot (`ANI_READY01`) |
 | 8 | AniWait | ✔ |
@@ -43,11 +46,11 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 10–12 | Ani play Timing, Act W, Act S | |
 | 13 | DefenseEfp | ✔ of a skill that guards: its `.efp` at who is hit, instead of the `DamageEfp`. 71 rows |
 | 14 | DamageEfp | ✔ `.efp` of every hit on every target (`hiteffect\hit_3_critical.efp`), 1,250 rows |
-| 15 | Length | |
-| 16 | Color | `0,0,0,0` |
-| 17 | Op. | blend op (`ONE`) |
-| 18 | Texture | |
-| 19 | start timing | |
+| 15 | Length | ✔ of the streak behind the blade: milliseconds a point of it lasts, 0 to 240; with 0 (29 rows) there is nothing to see |
+| 16 | Color | ✔ of the streak, `a,r,g,b` |
+| 17 | Op. | how the streak is laid over the picture: `ONE` (added) in every row that has one |
+| 18 | Texture | ✔ of the streak, in `textures\` of Particles.pk2: one of eight `mirage_texture_*.ddj`, 221 rows |
+| 19 | start timing | `none` in every row with a streak |
 | 20 | 화살 꼬리 (arrow tail) | ✔ trail `.efp` riding the projectile (`skill\china\mirage_bow_critical.efp`) |
 | 21 | 화살 포스 (arrow force) | ✔ force aura `.efp`: draw phase + riding the projectile |
 | 22 | Light Effect | `LIGHT_4` (unparsed) |
@@ -65,6 +68,21 @@ At who is hit, in the place of `DamagePos`, turned like who strikes [F OpenVSRO,
 2. with either, the `BloodType` of who is hit, unless a wall took the whole hit.
 
 The rows of `skilleffectset` play besides, once per cast.
+
+### The streak behind a blade
+
+While a skill runs, from the wind-up to the end of its clip [F OpenVSRO, e404152d5]:
+
+1. whose: the one of the strongest skill that runs at who strikes and has a `Texture`, the
+   blow itself last among equals. So a power on the weapon (2) colours every blow, also
+   the blows of a weapon that leaves none of its own, and the berserk (10) all of them;
+2. where: between the bones `ai_start` (grip, v = 1) and `ai_end` (tip, v = 0) of what is
+   worn, or of the body itself, which 18 monsters have. At most the 20 youngest pairs, on
+   a Catmull-Rom spline with four steps each, u = 0 now and 1 at the oldest;
+3. how: `Texture` × `Color` × 2, times its alpha, added to the picture, over everything
+   that stands before it.
+
+The one row with a `Length` of 800 lasts 32 there, as the number is kept in a byte.
 
 ## #section skilleffectset (28 cols)
 
@@ -85,10 +103,10 @@ The rows of `skilleffectset` play besides, once per cast.
 | 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`) |
 | 20 | StartOffset | ✔ `x,y,z` in SRO units |
 | 21 | TargetBone | (unparsed) |
-| 22 | TargetOffset | ✔ |
-| 23 | ObjName2 | ✔ impact `.efp` at the target/arrival |
+| 22 | TargetOffset | ✔ where at the target something lands or stands |
+| 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |
-| 25 | Script | `SCT_ARROW` on the nocked arrow (unparsed) |
+| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon. Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees), `SCT_EFFECT_SCALE`, `SCT_CHAR_SCALE`, `SCT_MAT` |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
 
@@ -112,17 +130,26 @@ nocked arrow (`Rotate=90`, `SCT_ARROW`) and the SHOT flying arrow
 `Bip01 R Hand`. Pinned by the `--ignored` test `parses_real_skilleffect` in
 `client/src/assets/textdata/skilleffect.rs`.
 
-## AT_TARGET rows can carry motion too (Snow Storm's icicle rain)
+## What an `AT_TARGET` row shows falls or stands
 
-`SKILL_CH_COLD_GIGONGSUL_B/_D` author 20 `AT_TARGET` rows each with
-`MOV_STRAIGHT,<stagger_ms>,200,300` and `StartOffset (x,100,z)` →
-`TargetOffset (x,0,z)`: each icicle is a mini-projectile falling straight
-down from 100 units above the target, spawn-staggered 0..900 ms in 100 ms
-steps. The icicle `.efp` itself contains **no** rotation/velocity/gravity
-commands — the travel frame comes entirely from the offset pair (+Z = travel
-axis like every directional `.efp`; the mesh is elongated along local Z, the
-trail sits behind on −Z). The client flies such rows as `SkillProjectile`s
-with `pitched_shot_rotation` (`cast.rs`).
+With a speed (the third value of `MovTypeSpeed`) the object of an `AT_TARGET` row flies
+from `StartOffset` to `TargetOffset`. Both count from the target, in the directions of the
+world. Without a speed it stands at `TargetOffset`, and that offset turns with the target.
+Either way it begins after the delay, the second value of `MovTypeSpeed`
+[F OpenVSRO, e404152d5: `CIDecoSkill`, `CIDecoMoveObj`, `CIDecoStopObj`]. 207 rows fly and
+138 stand.
+
+- 106 of the rows that fly have a `.bsr` model, such as the rocks of Blindmon, Kerberos and
+  Tahomet. A model that falls straight down stays upright and looks along the x axis.
+- The others have an effect, such as the 20 icicles of Snow Storm
+  (`SKILL_CH_COLD_GIGONGSUL_B` and `_D`): `MOV_STRAIGHT,<0 to 900>,200,300` from
+  `(x,100,z)` to `(x,0,z)`. The `.efp` itself has no rotation, velocity or gravity. Its mesh
+  is long along the z axis, and the trail is at −Z.
+- `ObjName2` shows where a flying object lands. An object that stands never shows it.
+
+The client lets them fall in `client/src/plugins/skills/falling.rs`. Two things are
+simplified. The original picks a speed between the third and the fourth value, we always
+take the third. And it makes the offset of what stands larger for a taller target.
 
 ## Known gaps (audited 2026-08-05)
 
@@ -155,8 +182,8 @@ with `pitched_shot_rotation` (`cast.rs`).
   0.40, a bow arrow (authored 500) in 0.375 s instead of 0.30. Col 16 is kept
   as the fallback when a row authors no `MovTypeSpeed`.
   Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
-  speed, and the `MovTypeSpeed` delay arg is unused outside the AT_TARGET
-  stagger and the sound of a row.
+  speed, and the `MovTypeSpeed` delay arg is used only for `AT_TARGET`,
+  `AT_TARGET_F` and `AT_DMG_POS` rows and for the sound of a row.
 - Effectset col 24 `Rotate` (static extra rotation) is unparsed.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35
   unverified tags; top truncators by CH row count: `fz` 210, `bl` 133,

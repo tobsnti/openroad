@@ -13,8 +13,15 @@ pub(super) const INVALID_TARGET: u16 = 3;
 pub(super) const MASTER_ALREADY: u16 = 3;
 /// A gift of no points.
 pub(super) const NOTHING_GIVEN: u16 = 2;
+/// A war on terms the client does not offer.
+pub(super) const NO_SUCH_TERMS: u16 = 2;
+/// The guild fights no such war.
+pub(super) const NO_SUCH_WAR: u16 = 2;
+pub(super) const WAR_ON_ONESELF: u16 = 3;
 /// The guild, or who gives, would have more points than the original counts.
 pub(super) const TOO_MANY_POINTS: u16 = 2;
+/// Only the master of a guild uses the item, and only if the guild's level is high enough.
+pub(super) const NOT_QUALIFIED: u16 = 0x18BC;
 /// The target has an occupation: a trade, a stall, an NPC.
 pub(super) const TARGET_BUSY: u16 = 0x4C06;
 pub(super) const TOO_LOW_CREATOR_LEVEL: u16 = 0x4C0A;
@@ -27,6 +34,7 @@ pub(super) const TIMEOUT: u16 = 0x4C10;
 pub(super) const EXISTING_MEMBER: u16 = 0x4C12;
 pub(super) const MEMBER_FULL: u16 = 0x4C13;
 pub(super) const JOIN_GUILD_REFUSED: u16 = 0x4C16;
+pub(super) const WAR_REFUSED: u16 = 0x4C16;
 /// The target, or who founds a guild, is in one already.
 pub(super) const MEMBER_OF_ANOTHER_GUILD: u16 = 0x4C17;
 pub(super) const INVALID_NAME_LENGTH: u16 = 0x4C18;
@@ -57,9 +65,25 @@ pub(super) const NOT_IN_THE_UNION: u16 = 0x4C30;
 pub(super) const NOT_ENOUGH_GOLD_TO_RISE: u16 = 0x4C31;
 /// The guild has too few for the next level, or a member for its gift.
 pub(super) const NOT_ENOUGH_POINTS: u16 = 0x4C32;
+/// The master was in the game in the last 45 days, or is.
+pub(super) use packets::agent::guild_leadership::GUILD_ELECTION_NOT_VOTE_TIME as MASTER_WAS_THERE;
 pub(super) const CANT_EXPEL_ONESELF: u16 = 0x4C36;
+/// The client has no text for it.
+pub(super) const ELECTION_RUNS: u16 = 0x4C37;
+/// Who is on the list of an election stays in the guild until it is over.
+pub(super) const CANT_LEAVE_ELECTION: u16 = 0x4C38;
+pub(super) const CANT_EXPEL_FROM_ELECTION: u16 = 0x4C39;
+pub(super) const AT_WAR_ALREADY: u16 = 0x4C3A;
 /// The target left a guild less than three days ago.
 pub(super) const PENALTY: u16 = 0x4C3D;
+pub(super) const TOO_MANY_WARS: u16 = 0x4C3E;
+pub(super) const TARGET_HAS_TOO_MANY_WARS: u16 = 0x4C3F;
+pub(super) const WAR_IN_THE_UNION: u16 = 0x4C41;
+pub(super) const CANT_ALLY_TO_ENEMY: u16 = 0x4C42;
+/// Who declares the war has less than that. Who shall take it on is told of any gold
+/// ([`NOT_ENOUGH_GOLD`]).
+pub(super) const CANT_LAY_DOWN_STAKE: u16 = 0x4C43;
+pub(super) const CANT_DISBAND_AT_WAR: u16 = 0x4C46;
 /// Who asks for the storage has it open. The client has no text for it.
 pub(super) const STORAGE_OPEN_ALREADY: u16 = 0x4C47;
 /// A member has the storage open.
@@ -72,6 +96,21 @@ pub(super) const TOO_LOW_FOR_STORAGE: u16 = 0x4C4A;
 pub(super) const UNION_CHAT_FULL: u16 = 0x4C4B;
 /// Who has the storage open would lose the right for it.
 pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;
+pub(super) const NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
+/// The client has no text for it.
+pub(super) const TOO_LOW_FOR_NICKNAMES: u16 = 0x4C51;
+/// The target wears the suit of a job.
+pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
+pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
+pub(super) const STAKE_TOO_HIGH: u16 = 0x4C5E;
+/// The master of the other guild is not in the game, or too far away.
+pub(super) const MASTER_NOT_NEAR: u16 = 0x4C60;
+
+// Those of 0xB106 and 0xB107.
+/// The client has no text for it.
+pub(super) const NO_SUCH_ELECTION: u16 = 0x5006;
+/// Who votes, or whom it votes for.
+pub(super) const NOT_ON_THE_LIST: u16 = 0x5008;
 
 /// A line to the union of who is in no guild, in 0xB025.
 pub(super) const NO_GUILD_TO_TALK_TO: u16 = 0x200B;

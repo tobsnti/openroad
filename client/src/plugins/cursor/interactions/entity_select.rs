@@ -27,6 +27,7 @@ use packets::agent::prelude::SelectEntityRequest;
 use crate::assets::bmt::material::glow;
 use crate::assets::bmt::rim::{rim_settings, RimExtension, SroRimMaterial};
 use crate::assets::bmt::sheen::SroSheenMaterial;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{AttackOrder, Dying, Fallen, PickupOrder};
@@ -386,7 +387,7 @@ fn untarget_dying_entities(
 /// none: it is in the way of every step it is told to take.
 /// Nothing while the chat input is focused. [F OpenVSRO, e404152d5]
 fn update_hover_target(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FixedKeys,
     chat: Res<ChatState>,
     entities: Query<(Entity, &Hovered), With<RemoteEntity>>,
     riders: Query<(Entity, &RiderOf)>,
@@ -394,7 +395,7 @@ fn update_hover_target(
     fallen: Query<(), With<Fallen>>,
     mut hovered: ResMut<HoveredEntity>,
 ) {
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let shift = keys.held(FixedKey::Shift);
     let under = entities.iter().find(|(_, hover)| hover.0);
     let target = under
         .filter(|_| !chat.input_open)
@@ -415,6 +416,8 @@ fn update_hover_target(
 /// A click on the *already selected* monster or foe orders an attack: because the
 /// selection persists, this single rule covers both "double-click" (first
 /// press selects, second attacks) and "click again later" without any timer.
+/// With Alt held the first click on a character does, as it is meant for one that
+/// did nothing, and with Ctrl held the first on a monster [F OpenVSRO, e404152d5].
 fn update_selection(
     buttons: Res<ButtonInput<MouseButton>>,
     chat: Res<ChatState>,
@@ -454,9 +457,11 @@ fn update_selection(
                 talks.write(super::npcs::TalkOrder(target));
             }
         }
-        if selected.0 != Some(target) {
+        let selects = selected.0 != Some(target);
+        if selects {
             selected.0 = Some(target);
-        } else if matches!(kinds.get(target), Ok(RemoteEntity::Monster)) || foes.contains(target) {
+        }
+        if (!selects || foes.at_once(target)) && foes.contains(target) {
             attacks.write(AttackOrder(target));
         }
     }
@@ -772,6 +777,7 @@ mod tests {
     use crate::plugins::capes::WornCape;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::Player;
     use packets::agent::cape::Cape;
 
@@ -843,15 +849,25 @@ mod tests {
     }
 
     /// The first click on another player selects it, and the second attacks it if it
-    /// wears another cape, or yellow like the player, and lives.
+    /// wears another cape, or yellow like the player, and lives. With Alt held both
+    /// attack one that wears none, and with Ctrl both attack a monster.
     #[test]
     fn a_second_click_attacks_a_foe() {
-        for (own, other, dead, attacks) in [
-            (Cape::Red, Some(Cape::Blue), false, 1),
-            (Cape::Yellow, Some(Cape::Yellow), false, 1),
-            (Cape::Red, Some(Cape::Blue), true, 0),
-            (Cape::Red, Some(Cape::Red), false, 0),
-            (Cape::Red, None, false, 0),
+        use RemoteEntity::{Monster, Player as Other};
+        const ALT: Option<KeyCode> = Some(KeyCode::AltLeft);
+        const CTRL: Option<KeyCode> = Some(KeyCode::ControlLeft);
+        for (kind, own, other, dead, held, attacks) in [
+            (Other, Cape::Red, Some(Cape::Blue), false, None, [0, 1]),
+            (Other, Cape::Yellow, Some(Cape::Yellow), false, None, [0, 1]),
+            (Other, Cape::Red, Some(Cape::Blue), true, None, [0, 0]),
+            (Other, Cape::Red, Some(Cape::Red), false, ALT, [0, 0]),
+            (Other, Cape::Red, None, false, None, [0, 0]),
+            (Other, Cape::Red, None, false, ALT, [1, 1]),
+            (Other, Cape::Red, Some(Cape::Blue), false, CTRL, [0, 1]),
+            (Monster, Cape::Red, None, false, None, [0, 1]),
+            (Monster, Cape::Red, None, false, ALT, [0, 1]),
+            (Monster, Cape::Red, None, false, CTRL, [1, 1]),
+            (Monster, Cape::Red, None, true, CTRL, [0, 0]),
         ] {
             let mut app = App::new();
             app.add_message::<AttackOrder>()
@@ -860,10 +876,16 @@ mod tests {
                 .init_resource::<ChatState>()
                 .init_resource::<SelectedEntity>()
                 .init_resource::<NetworkEntities>()
+                .init_resource::<GuildRoster>()
                 .add_systems(Update, update_selection);
             let world = app.world_mut();
+            let mut keys = ButtonInput::default();
+            if let Some(key) = held {
+                keys.press(key);
+            }
+            world.insert_resource(keys);
             world.spawn((Player, WornCape(own)));
-            let mut who = world.spawn(RemoteEntity::Player);
+            let mut who = world.spawn(kind);
             if let Some(cape) = other {
                 who.insert(WornCape(cape));
             }
@@ -876,12 +898,13 @@ mod tests {
             buttons.press(MouseButton::Left);
             world.insert_resource(buttons);
 
-            app.update();
-            assert_eq!(app.world().resource::<SelectedEntity>().0, Some(who));
-            assert!(app.world().resource::<Messages<AttackOrder>>().is_empty());
-            app.update();
-            let ordered = app.world().resource::<Messages<AttackOrder>>().len();
-            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead}");
+            let ordered = attacks.map(|_| {
+                app.update();
+                assert_eq!(app.world().resource::<SelectedEntity>().0, Some(who));
+                let mut orders = app.world_mut().resource_mut::<Messages<AttackOrder>>();
+                orders.drain().count()
+            });
+            assert_eq!(ordered, attacks, "{own:?} {other:?} {dead} {held:?}");
         }
     }
 }

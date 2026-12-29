@@ -5,15 +5,6 @@ use packets::agent::academy::AcademyLeaveRequest;
 use super::*;
 use crate::features::testing::{arrive, depart, enter};
 
-/// [`two`] with Rin as a guardian. The first day of both members is over.
-fn three() -> (World, [(SessionId, u32); 3]) {
-    let (mut world, cast, _) = two();
-    comes(&mut world, cast[0].0, cast[2]);
-    days_go_by(&mut world, 1);
-    drop_frames(&mut world, &cast);
-    (world, cast)
-}
-
 /// 0x7474 from `session`: leave the academy.
 fn leave(world: &mut World, session: SessionId) {
     send(world, session, AcademyLeaveRequest);

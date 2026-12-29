@@ -21,7 +21,6 @@
 //! together).
 
 pub mod academy;
-pub mod academy_appraisal;
 pub mod action;
 pub mod alchemy;
 pub mod appearance_change;
@@ -43,23 +42,28 @@ pub mod cos;
 pub mod cos_command;
 pub mod cos_status;
 pub mod death;
+pub mod edge_marks;
 pub mod exchange;
+pub mod file_window;
 pub mod flipbook;
 pub mod focus;
 pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
 pub mod gauge;
+pub mod global_chat;
 pub mod gold_amount;
 pub mod guild_storage;
 pub mod head;
 pub mod hide_all;
+pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
+pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod market_search;
@@ -83,6 +87,7 @@ pub mod quick_party;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
+pub mod siege;
 pub mod skill_window;
 pub mod slot;
 pub mod stall;
@@ -92,6 +97,7 @@ pub mod store;
 pub mod system_message;
 pub mod target_menu;
 pub mod target_window;
+pub mod tips;
 pub mod toast;
 pub mod tooltip_look;
 pub mod ui_parking;
@@ -138,7 +144,6 @@ impl Plugin for HudPlugin {
         // the next one rather than growing.
         app.add_plugins((
             (
-                academy_appraisal::AcademyAppraisalPlugin,
                 action::ActionPlugin,
                 alchemy::AlchemyPlugin,
                 appearance_change::AppearanceChangePlugin,
@@ -219,9 +224,15 @@ impl Plugin for HudPlugin {
                 academy::AcademyPlugin,
                 combo_box::ComboBoxPlugin,
                 consignment::ConsignmentPlugin,
+                global_chat::GlobalChatPlugin,
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
                 worn_gear::WornGearPlugin,
+            ),
+            (
+                // What the war for the fortresses tells the player. A group of its own: the
+                // others are full.
+                siege::SiegeHudPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -232,6 +243,12 @@ impl Plugin for HudPlugin {
                 slot::SlotPlugin,
                 // How tall every character is, for what hangs over it.
                 head::HeadPlugin,
+                // The row of marks under the minimap.
+                edge_marks::EdgeMarksPlugin,
+                // What a new player reads of the help book, when it matters.
+                hints::HintsPlugin,
+                // A tip in the system window every minute.
+                tips::TipsPlugin,
                 // Which windows are open, and in which order.
                 window_order::WindowOrderPlugin,
                 // The one reader that tells the player a control does nothing
@@ -380,7 +397,9 @@ mod test {
         // `gold_amount` writes an amount of gold and picks its color: two functions.
         // `market_search` is what the consignment and the stall network search goods with: each
         // of the two windows has a state of its own and runs its one system.
-        const HELPERS: [&str; 13] = [
+        // `file_window` and `layout_window` build a window from a file of the player for the module
+        // that owns it: a parameter for its systems and functions.
+        const HELPERS: [&str; 15] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -394,6 +413,8 @@ mod test {
             "message_box",
             "gold_amount",
             "market_search",
+            "file_window",
+            "layout_window",
         ];
 
         let registry = registry();

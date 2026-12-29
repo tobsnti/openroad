@@ -17,11 +17,12 @@ use packets::agent::prelude::{
     MovementResponse, SingleEntityDespawn,
 };
 use packets::judge::Verdict;
+use packets::login::BanInfo;
 use packets::Packet;
 use rand_core::{OsRng, RngCore};
 
-use crate::monster::{self, Monster, Pace};
-use crate::nest::Tactics;
+use crate::layer::Layer;
+use crate::monster::{self, Monster};
 use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
@@ -52,6 +53,9 @@ pub enum Reason {
     NotHandled,
     /// The state of the session's character forbids it ([`crate::filter`]).
     Forbidden,
+    /// A module keeps the character from it, and its client was told
+    /// ([`Registrar::bars_request`]).
+    Barred,
 }
 
 /// What happened that the wire does not show.
@@ -139,6 +143,15 @@ pub(crate) struct Ticket {
     pub username: String,
 }
 
+/// Why an account is not let in ([`World::admit`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotAdmitted {
+    /// It is in the world ([`World::connected`]).
+    Connected,
+    /// Why and until when a module keeps it out ([`Registrar::bars_login`]).
+    Banned(BanInfo),
+}
+
 struct Session {
     phase: Phase,
     outbox: Outbox,
@@ -155,11 +168,6 @@ struct Session {
 /// to 0.4 s after its gateway login [V capture, original client]. A session
 /// that has not logged in after 30 s is gone, and its connection is closed.
 const LOGIN_STEPS: u64 = 30 * STEPS_PER_SECOND;
-
-/// The u32 behind the position of a party's or an academy's member: 0x00010001 in every
-/// captured record of a party [V capture, peer vSRO], the world and the layer the member is
-/// in [F OpenVSRO, 3fd41c714]. This server has one of each.
-pub(crate) const WORLD_AND_LAYER: u32 = 0x0001_0001;
 
 pub struct World {
     registrar: Arc<Registrar>,
@@ -188,8 +196,6 @@ pub struct World {
     /// The NPCs, monsters, companions, gate buildings and items on the ground of
     /// each square, for sight.
     placed_in: BTreeMap<Square, Vec<u32>>,
-    /// Rows of `npcpos.txt` that name neither an NPC nor a monster model.
-    skipped_npc_rows: usize,
     tickets: HashMap<u32, Ticket>,
     last_session: u32,
     last_uid: u32,
@@ -216,7 +222,6 @@ impl World {
         refdata: RefData,
         seed: u64,
     ) -> World {
-        let nests = refdata.nests.clone();
         let mut world = World {
             states: registrar.states(&*store).expect("the store can be read"),
             registrar: Arc::new(registrar),
@@ -231,7 +236,6 @@ impl World {
             walking: BTreeSet::new(),
             ground: BTreeMap::new(),
             placed_in: BTreeMap::new(),
-            skipped_npc_rows: 0,
             tickets: HashMap::new(),
             last_session: 0,
             last_uid: 0,
@@ -242,20 +246,38 @@ impl World {
             gold_drop: None,
             group_part: MAX_BODY,
         };
-        for nest in nests {
-            let (ref_id, position) = (nest.ref_id, nest.position);
-            if world.refdata.is_npc(ref_id) {
-                let uid = world.next_uid();
-                let placed = world.placed_in.entry(sight::square(position)).or_default();
-                placed.push(uid);
-                world.npcs.insert(uid, Npc { ref_id, position });
-            } else if world.refdata.monster(ref_id).is_none() {
-                world.skipped_npc_rows += 1;
-            }
-        }
+        world.place_npcs(Layer::SHARED);
         world.place_gates();
         world.started();
         world
+    }
+
+    /// The copy `layer` of a world, which is not there yet, gets its NPCs and what the
+    /// modules put in it ([`Registrar::on_open`]).
+    pub(crate) fn open(&mut self, layer: Layer) {
+        self.place_npcs(layer);
+        self.opened(layer);
+    }
+
+    /// The copy `layer` of a world, which nobody is in any more, goes with everything in
+    /// it ([`Registrar::on_close`]).
+    pub(crate) fn close(&mut self, layer: Layer) {
+        self.closed(layer);
+        self.npcs.retain(|_, npc| npc.position.layer != layer);
+        self.gates.retain(|_, gate| gate.position.layer != layer);
+        self.ground.retain(|_, item| item.position.layer != layer);
+        self.placed_in.retain(|square, _| square.layer() != layer);
+    }
+
+    /// Places the NPCs of the nests in `layer` that are awake.
+    fn place_npcs(&mut self, layer: Layer) {
+        for nest in self.refdata.nests_in(layer).to_vec() {
+            if !nest.asleep && self.refdata.is_npc(nest.ref_id) {
+                let (ref_id, position) = (nest.ref_id, nest.position.in_layer(layer));
+                let uid = self.place(sight::square(position));
+                self.npcs.insert(uid, Npc { ref_id, position });
+            }
+        }
     }
 
     /// Places the gate buildings that `teleportbuilding.txt` places, in the
@@ -269,24 +291,37 @@ impl World {
             .iter()
             .filter_map(|(owner, building)| {
                 let (region, at) = building.place?;
-                let position = Position {
-                    region,
-                    x: at.x,
-                    y: at.y,
-                    z: at.z,
-                    heading: 0,
-                };
+                let position = Position::at(region, at.x, at.y, at.z);
                 Some((u32::try_from(*owner).ok()?, position))
             })
             .collect();
         placed.sort_by_key(|(ref_id, _)| *ref_id);
         for (ref_id, position) in placed {
-            let uid = self.next_uid();
-            self.placed_in
-                .entry(sight::square(position))
-                .or_default()
-                .push(uid);
-            self.gates.insert(uid, Gate { ref_id, position });
+            self.add_gate(Gate {
+                ref_id,
+                position,
+                opened: None,
+            });
+        }
+    }
+
+    /// `gate` stands where it says it does, and whoever sees that place is shown it;
+    /// its unique id.
+    pub(crate) fn add_gate(&mut self, gate: Gate) -> u32 {
+        let position = gate.position;
+        let uid = self.place(sight::square(position));
+        self.gates.insert(uid, gate);
+        sight::came_up(self, uid, position);
+        uid
+    }
+
+    /// It is gone for everyone who saw it.
+    pub(crate) fn remove_gate(&mut self, uid: u32) {
+        if let Some(gate) = self.gates.remove(&uid) {
+            self.unplace(uid, sight::square(gate.position));
+        }
+        for session in self.observers(uid) {
+            self.hide(session, uid);
         }
     }
 
@@ -294,27 +329,17 @@ impl World {
     /// row's times its rarity's factor), as the original does; its unique id,
     /// or `None` when `ref_id` is no monster model.
     pub fn place_monster(&mut self, ref_id: u32, position: Position) -> Option<u32> {
-        let data = self.refdata.monster(ref_id)?;
-        let new_until = self.step + monster::NEW_STEPS;
-        let uid = self.place(sight::square(position));
-        let monster = Monster {
-            ref_id,
-            data,
-            position,
-            hp: data.max_hp,
-            walk: None,
-            home: position,
-            nest: None,
-            tactics: Tactics::default(),
-            running: false,
-            pace: Pace::FULL,
-            still_until: 0,
-            new_until,
-            rest_until: new_until + monster::rest(&mut self.chance),
-            hurt_by: Vec::new(),
-        };
+        let mut monster = Monster::new(ref_id, self.refdata.monster(ref_id)?, position);
+        monster.new_until = self.step + monster::NEW_STEPS;
+        monster.rest_until = monster.new_until + monster::rest(&mut self.chance);
+        Some(self.put_monster(monster))
+    }
+
+    /// Puts `monster` where it says that it stands; its unique id.
+    pub(crate) fn put_monster(&mut self, monster: Monster) -> u32 {
+        let uid = self.place(sight::square(monster.position));
         self.monsters.insert(uid, monster);
-        Some(uid)
+        uid
     }
 
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
@@ -415,9 +440,11 @@ impl World {
         self.stand_in(to, uid);
     }
 
-    /// Rows of `npcpos.txt` that were not placed ([`crate::placed`]).
+    /// How many rows of `npcpos.txt` name neither an NPC nor a monster.
     pub fn skipped_npc_rows(&self) -> usize {
-        self.skipped_npc_rows
+        let known = |id| self.refdata.is_npc(id) || self.refdata.monster(id).is_some();
+        let nests = self.refdata.nests.iter();
+        nests.filter(|nest| !known(nest.ref_id)).count()
     }
 
     pub fn monster(&self, uid: u32) -> Option<&Monster> {
@@ -547,11 +574,13 @@ impl World {
     }
 
     /// Let `account` in after the gateway checked its password: the returned
-    /// token is good for one login as `username`. `None` while the account is
-    /// in the world ([`World::connected`]).
-    pub fn admit(&mut self, account: AccountId, username: &str) -> Option<u32> {
+    /// token is good for one login as `username`.
+    pub fn admit(&mut self, account: AccountId, username: &str) -> Result<u32, NotAdmitted> {
+        if let Some(ban) = self.login_barred(account) {
+            return Err(NotAdmitted::Banned(ban));
+        }
         if self.connected(account) {
-            return None;
+            return Err(NotAdmitted::Connected);
         }
         let ticket = Ticket {
             account,
@@ -561,7 +590,7 @@ impl World {
             let token = OsRng.next_u32();
             if let Entry::Vacant(slot) = self.tickets.entry(token) {
                 slot.insert(ticket);
-                return Some(token);
+                return Ok(token);
             }
         }
     }
@@ -1010,6 +1039,13 @@ impl World {
         self.players.get(&uid)
     }
 
+    /// The characters in `layer`, by unique id, those too whose clients still load it.
+    pub(crate) fn characters_in(&self, layer: Layer) -> Vec<u32> {
+        let all = self.players.iter();
+        let here = all.filter(|(_, p)| p.character.position.layer == layer);
+        here.map(|(uid, _)| *uid).collect()
+    }
+
     /// The one way to change a character: it is written when the action ends,
     /// if it changed ([`crate::persist`]).
     pub(crate) fn player_mut(&mut self, uid: u32) -> Option<&mut Player> {
@@ -1119,11 +1155,22 @@ impl World {
     /// has logged out still has its character here until then.
     pub(crate) fn connected(&self, account: AccountId) -> bool {
         let loading = |s: &Session| s.phase == Phase::Loading(account);
-        self.saving.holds(account) || self.sessions.values().any(loading)
+        self.session_on(account).is_some() || self.sessions.values().any(loading)
+    }
+
+    /// The session that is logged in to `account`. For the penalties.
+    pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
+        self.saving.holder(account)
     }
 
     pub(crate) fn refdata(&self) -> &RefData {
         &self.refdata
+    }
+
+    /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
+    /// does again.
+    pub(crate) fn shut_structure(&mut self, id: u32, is_shut: bool) {
+        self.refdata.shut_structure(id, is_shut);
     }
 
     /// Steps since the world started.

@@ -2,7 +2,7 @@
 
 use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{
-    ActionKind, GetUpRequest, ObjectActionRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
+    ActionKind, GetUpRequest, ObjectActionUpdate, BODY_STATE_UNTOUCHABLE,
 };
 use packets::Packet;
 
@@ -10,6 +10,7 @@ use super::kill::levels;
 use super::skill::cast as cast_on;
 use crate::features::combat::api::kill;
 use crate::features::movement::api::mount;
+pub(super) use crate::features::testing::fight::refused;
 use crate::features::testing::fight::{
     armed, attack, cast as cast_around, learn_aid, learn_one, over,
 };
@@ -163,35 +164,18 @@ fn refusal(capes: [u8; 2], change: impl FnOnce(&mut World, &[(SessionId, u32)]))
     refused(&mut world, cast[0].0, attack(cast[1].1))
 }
 
-/// The code that what the client of `session` asks for is refused with when it starts.
-pub(super) fn refused(
-    world: &mut World,
-    session: SessionId,
-    asked: ObjectActionRequest,
-) -> Option<u16> {
-    frames(world, session);
-    send(world, session, asked);
-    let seen = over(world, session, 2).into_iter();
-    let mut starts = seen.filter_map(|(_, packet)| match packet {
-        Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }) => Some(Some(error)),
-        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { .. }) => Some(None),
-        _ => None,
-    });
-    starts.next().expect("it starts or is refused")
-}
-
-/// Two in different capes may attack each other, and two in yellow. Who wears none or the
-/// same is no target, nor is a foe who is untouchable or dead, one of the party, or one
-/// where one of the two is in a town [F OpenVSRO, e404152d5].
+/// Two in different capes may attack each other, and two in yellow. Who wears the same is no
+/// target, nor is a foe who is untouchable or dead, one of the party, or one where one of the
+/// two is in a town, and who wears none only from level 20 on [F OpenVSRO, e404152d5].
 #[test]
 fn only_a_foe_is_attacked() {
     let as_they_are = |_: &mut World, _: &[(SessionId, u32)]| {};
     for (capes, refused) in [
         ([RED, BLUE], None),
         ([YELLOW, YELLOW], None),
-        ([RED, RED], Some(0x3006)),
-        ([RED, 0], Some(0x3006)),
-        ([0, 0], Some(0x3006)),
+        ([RED, RED], Some(0x3020)),
+        ([RED, 0], Some(0x3016)),
+        ([0, 0], Some(0x3016)),
     ] {
         assert_eq!(refusal(capes, as_they_are), refused, "{capes:?}");
     }

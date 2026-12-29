@@ -15,15 +15,14 @@
 use bevy::prelude::*;
 
 use packets::agent::alchemy::{
-    AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_MIN_FUSE_SLOTS,
+    Alchemy7155Request, AlchemyReinforceRequest, AlchemyStoneRequest, ALCHEMY_MIN_FUSE_SLOTS,
 };
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::net::out::NetOut;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ALCHEMY;
-use crate::plugins::settings::options::GameOptions;
 
 /// `GDR_AB_ENCHANT_SLOT_01..04` / `GDR_AB_REINFORCE_SLOT_01..04` — the four
 /// stone slots next to the equipment slot (`ifalchemyenchant.txt` ids 38..41 at
@@ -33,6 +32,8 @@ pub const STONE_SLOTS: usize = 4;
 /// Page-slot index of `GDR_AB_ENCHANT_SLOT_EQUIP` / `_REINFORCE_SLOT_EQUIP`
 /// (id 30 at `59,56,32,32`, `CommandID` 0).
 pub const EQUIP_SLOT: usize = 0;
+/// The most places that a page has next to that one: the eight of the third page.
+pub const PLACES: usize = 8;
 
 /// The three pages the shell hosts, one control each at `0,150,376,h`, in
 /// `resinfo/ifnewalchemybox.txt` — the description this client loads:
@@ -54,7 +55,8 @@ pub enum AlchemyPage {
     EquipEnhance,
     /// `GDR_ALCHEMYBOX_ENCHANT_MAGIC_PARAM` — equipment plus stone.
     AttGrant,
-    /// `GDR_ALCHEMYBOX_ELEMENT_MANUFACTURING` — equipment to take apart.
+    /// `GDR_ALCHEMYBOX_ELEMENT_MANUFACTURING` — equipment or material to take apart,
+    /// or a tablet to make a stone of.
     Elementation,
 }
 
@@ -96,17 +98,18 @@ pub struct AlchemyState {
     pub open: bool,
     /// The page host that is in front.
     pub page: AlchemyPage,
-    /// A fuse is out, sent from [`Self::page`]. Until its answer comes the page
-    /// stays as it is, and its button cancels.
+    /// A fuse is out, sent from [`Self::page`], or stacks of material wait to be taken
+    /// apart. Until its answer comes, or that to the last of them, the page stays as it
+    /// is, and its button cancels.
     pub pending: bool,
     /// Inventory wire slots per page, indexed like the vanilla `CommandID`s:
     /// 0 = equipment, 1..=4 = the stone slots.
-    slots: [[Option<u8>; STONE_SLOTS + 1]; AlchemyPage::ALL.len()],
+    slots: [[Option<u8>; PLACES + 1]; AlchemyPage::ALL.len()],
 }
 
 impl AlchemyState {
     /// The slot set of the page that is in front.
-    fn current(&self) -> &[Option<u8>; STONE_SLOTS + 1] {
+    fn current(&self) -> &[Option<u8>; PLACES + 1] {
         &self.slots[self.page.index()]
     }
 
@@ -145,10 +148,36 @@ impl AlchemyState {
         self.slots[page].get_mut(index).and_then(Option::take)
     }
 
+    /// What lies next to the place of the equipment on the front page: the place of
+    /// each and its inventory wire slot.
+    pub fn laid(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        let places = self.current().iter().enumerate().skip(1);
+        places.filter_map(|(place, slot)| Some((place, (*slot)?)))
+    }
+
+    /// Puts an inventory item into the first free place of the front page next to that
+    /// of the equipment, if there is one: `beside` what lies there, or instead of it.
+    pub fn lay(&mut self, inventory_slot: u8, beside: bool) {
+        if !beside {
+            self.slots[self.page.index()] = [None; PLACES + 1];
+        }
+        let takes_it = |place: &usize| self.slot(*place).is_none_or(|own| own == inventory_slot);
+        if let Some(place) = (1..=PLACES).find(takes_it) {
+            self.place(place, inventory_slot);
+        }
+    }
+
+    /// Takes an inventory item off the front page, wherever it lies there.
+    pub fn release(&mut self, inventory_slot: u8) {
+        for slot in &mut self.slots[self.page.index()] {
+            slot.take_if(|slot| *slot == inventory_slot);
+        }
+    }
+
     /// Drop every placement on *every* page (closing the window releases the
     /// references, and it closes both pages at once).
     pub fn clear(&mut self) {
-        self.slots = [[None; STONE_SLOTS + 1]; AlchemyPage::ALL.len()];
+        self.slots = [[None; PLACES + 1]; AlchemyPage::ALL.len()];
     }
 
     /// Asks the server to drop the fuse that is out. It answers for one that it
@@ -157,8 +186,7 @@ impl AlchemyState {
         match self.page {
             AlchemyPage::EquipEnhance => out.send(AlchemyReinforceRequest::Cancel),
             AlchemyPage::AttGrant => out.send(AlchemyStoneRequest::Cancel),
-            // What it asks for is done at once.
-            AlchemyPage::Elementation => false,
+            AlchemyPage::Elementation => out.send(Alchemy7155Request::Close),
         };
     }
 
@@ -201,22 +229,18 @@ pub fn cancel_when_closed(out: NetOut, mut state: ResMut<AlchemyState>) {
     }
 }
 
-/// Toggle with the `KeyAlchemy` shortcut (unless the chat input is capturing
-/// keys). Its vanilla default **is** known: `textuisystem.txt` L2273
-/// `UIIT_STT_TOGGLE_ENCHANT` reads `Alchemy ( Y )`, so `keymap.rs` binds `Y`
-/// (#657 — this comment previously claimed vanilla ships no default, which is
-/// what kept the action unbound). A stored `SROptionSet.dat` binding and the
-/// options window's Key Map tab both still override it.
+/// The `KeyAlchemy` shortcut, `Y` unless the player rebound it: `textuisystem.txt`
+/// L2273 `UIIT_STT_TOGGLE_ENCHANT` reads `Alchemy ( Y )` (#657).
+pub(crate) const ALCHEMY_KEY: KeyAction = KeyAction {
+    option: KEY_ALCHEMY,
+};
+
+/// The alchemy shortcut toggles the window.
 pub fn toggle_alchemy_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<AlchemyState>,
 ) {
-    let Some(key) = options.key_for(KEY_ALCHEMY) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(ALCHEMY_KEY)) {
         state.open = !state.open;
         if !state.open {
             state.clear();
@@ -314,8 +338,28 @@ mod test {
     #[test]
     fn alchemy_out_of_range_slot_is_ignored() {
         let mut state = AlchemyState::default();
-        state.place(STONE_SLOTS + 1, 7);
-        assert_eq!(state.slot(STONE_SLOTS + 1), None);
-        assert_eq!(state.take(STONE_SLOTS + 1), None);
+        state.place(PLACES + 1, 7);
+        assert_eq!(state.slot(PLACES + 1), None);
+        assert_eq!(state.take(PLACES + 1), None);
+    }
+
+    /// What is laid beside the rest fills the first gap, and each stack lies there once.
+    /// What is laid instead of it lies alone.
+    #[test]
+    fn what_is_laid_on_a_page_finds_its_place() {
+        let mut state = AlchemyState::default();
+        let laid = |state: &AlchemyState| state.laid().collect::<Vec<_>>();
+        for slot in 20..30 {
+            state.lay(slot, true);
+        }
+        let all: Vec<_> = (1..=PLACES).zip(20..).collect();
+        assert_eq!(laid(&state), all);
+
+        state.release(21);
+        state.lay(20, true);
+        state.lay(27, true);
+        assert_eq!(laid(&state)[..3], [(1, 20), (2, 27), (3, 22)]);
+        state.lay(40, false);
+        assert_eq!(laid(&state), [(1, 40)]);
     }
 }

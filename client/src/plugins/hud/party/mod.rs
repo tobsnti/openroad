@@ -10,6 +10,7 @@ pub struct PartyWindowPlugin;
 
 impl Plugin for PartyWindowPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
 
         // The mode modal is registered from here rather than from the HUD
@@ -17,6 +18,7 @@ impl Plugin for PartyWindowPlugin {
         // "Set" button is the only thing that opens it, and it writes the
         // `PartyCreateSetup` the page's "Invite" then sends. Splitting them
         // across two registry lines would make that ordering implicit.
+        app.add_key_action(model::PARTY_KEY);
         app.add_plugins(mode_modal::PartyModeModalPlugin)
             .init_resource::<model::PartyWindowState>()
             .init_resource::<ui::PartyRowViews>()
@@ -30,8 +32,7 @@ impl Plugin for PartyWindowPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_party
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_party,
                     model::send_party_invite_request,
                     model::on_party_distribution,
                     ui::apply_party_visibility,

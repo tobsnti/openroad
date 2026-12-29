@@ -12,7 +12,10 @@ pub struct QuestWindowPlugin;
 
 impl Plugin for QuestWindowPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
+
+        app.add_key_action(model::QUEST_KEY);
 
         app.init_resource::<model::QuestWindowState>()
             .init_resource::<model::QuestJournal>()
@@ -24,11 +27,11 @@ impl Plugin for QuestWindowPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_quest
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_quest,
                     model::seed_journal,
                     model::apply_quest_updates,
                     model::tell_quest_notices,
+                    model::tell_quest_refusals,
                     // Chained so a toggle or a click is painted the same frame.
                     (
                         ui::apply_quest_visibility,

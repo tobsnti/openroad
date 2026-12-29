@@ -25,8 +25,6 @@
 //! job, rank, points, prices, transport). This module is what can be decided
 //! from data alone.
 
-use crate::assets::textdata::uisystem::UiSystemText;
-
 /// The three jobs, numbered as the wire numbers them.
 ///
 /// `[V]` `0x30E6`/`JobInfo.job_type` and the client's own token table
@@ -88,15 +86,10 @@ pub fn rank_name_key(job: JobType, rank: u8, set: RankNameSet) -> Option<String>
     Some(format!("{prefix}{}_{rank}", job.ui_token()))
 }
 
-/// The display name of a job rank, resolved through the loaded UI strings.
-/// `None` when the rank is out of range or the table lacks the key.
-pub fn rank_name(strings: &UiSystemText, job: JobType, rank: u8, set: RankNameSet) -> Option<&str> {
-    strings.get(&rank_name_key(job, rank, set)?)
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::uisystem::UiSystemText;
 
     /// All 43 `UIIT_STT_CLASS_*` rows of
     /// `Media/server_dep/silkroad/textdata/textuisystem.txt` (English = last
@@ -156,6 +149,10 @@ mod test {
         UiSystemText::parse(&content).unwrap()
     }
 
+    fn rank_name(strings: &UiSystemText, job: JobType, rank: u8, set: RankNameSet) -> Option<&str> {
+        strings.get(&rank_name_key(job, rank, set)?)
+    }
+
     #[test]
     fn all_43_class_rows_are_reachable_through_the_key_builder() {
         let strings = strings();
@@ -196,9 +193,8 @@ mod test {
     }
 
     /// `UIIT_STT_CLASS_MERCHANT_6_NEW` = "Elite Merchant" exists next to
-    /// `_MERCHANT_6` = "Silkroad Merchant". Which one the client actually
-    /// shows is unresolved (order 063 / 061), so the key builder deliberately
-    /// produces only the numbered form — no guess baked in.
+    /// `_MERCHANT_6` = "Silkroad Merchant". The original names a rank by its number
+    /// alone, wherever it does [F OpenVSRO, e404152d5].
     #[test]
     fn merchant_6_new_is_not_synthesized() {
         assert_eq!(
@@ -222,10 +218,6 @@ mod test {
             assert_eq!(rank_name_key(JobType::Trader, 8, set), None);
             assert_eq!(rank_name_key(JobType::Trader, 255, set), None);
         }
-        assert_eq!(
-            rank_name(&strings(), JobType::Hunter, 0, RankNameSet::Chinese),
-            None
-        );
     }
 
     #[test]

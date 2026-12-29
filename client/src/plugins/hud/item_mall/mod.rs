@@ -1,44 +1,77 @@
-pub mod shop;
-pub mod ui;
+//! The item mall: what the user's own data sell for silk ([`model`]), the window that shows it
+//! ([`window`]), what the player can do with a good ([`menu`]), what it is ([`about`]), the buying of
+//! one ([`buy`]) and of all that is reserved ([`basket`]), and the list of the silk that came
+//! ([`history`]).
+
+pub mod about;
+pub mod basket;
+pub mod buy;
+mod draw;
+pub mod history;
+pub mod menu;
+pub mod model;
+pub mod window;
 
 use bevy::prelude::*;
 
-/// Self-registration for the Item Mall's My-Info pane (stage (b) of
-/// `SILK-ANZEIGE.md`): the one surface the original shows the silk balance on.
-pub struct ItemMallPlugin;
+pub use model::ItemMallState;
 
-/// Whether the My-Info pane is open. Toggled by the underbar's mall button,
-/// which until now only logged "not implemented yet".
-#[derive(Resource, Default)]
-pub struct ItemMallState {
-    pub open: bool,
-}
+use crate::scenes::SceneState;
+
+pub struct ItemMallPlugin;
 
 impl Plugin for ItemMallPlugin {
     fn build(&self, app: &mut App) {
-        use crate::scenes::SceneState;
-
+        let shows = in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting));
         app.init_resource::<ItemMallState>()
-            .init_resource::<shop::MallShopState>()
-            .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_my_info_window)
+            .init_resource::<buy::Purchase>()
+            .init_resource::<basket::Basket>()
+            .init_resource::<history::Inquiry>()
+            .init_resource::<about::Reading>()
             .add_systems(
-                OnExit(SceneState::GameWorld),
-                (ui::cleanup_my_info_window, shop::cleanup_mall_shop_window),
+                OnEnter(SceneState::GameWorld),
+                (
+                    window::request_layouts,
+                    menu::request_layouts,
+                    buy::request_layouts,
+                ),
             )
+            .add_systems(OnExit(SceneState::GameWorld), forget)
             .add_systems(
                 Update,
                 (
-                    ui::apply_my_info_visibility,
-                    ui::update_my_info_values,
-                    ui::update_my_info_identity,
-                    ui::update_my_info_portrait,
-                    // The article page builds and rebuilds itself from the
-                    // selection, so it has no spawn-on-enter system.
-                    shop::sync_mall_shop_window,
+                    (
+                        window::show_window,
+                        window::fill_window,
+                        window::search,
+                        window::show_page,
+                        window::show_info,
+                        menu::spawn_menu,
+                        menu::place_menu,
+                    )
+                        .chain(),
+                    (buy::drop_question, buy::ask, buy::show_due).chain(),
+                    buy::on_bought,
+                    (basket::on_answer, basket::ask).chain(),
+                    (history::sync_window, history::write_list).chain(),
+                    about::show,
                 )
-                    .run_if(
-                        in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
-                    ),
+                    .run_if(shows),
             );
     }
+}
+
+/// The next character has reserved nothing.
+fn forget(
+    mut state: ResMut<ItemMallState>,
+    mut purchase: ResMut<buy::Purchase>,
+    mut basket: ResMut<basket::Basket>,
+    mut inquiry: ResMut<history::Inquiry>,
+    mut reading: ResMut<about::Reading>,
+) {
+    *state = default();
+    *purchase = default();
+    *basket = default();
+    *inquiry = default();
+    *reading = default();
 }

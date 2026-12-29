@@ -116,7 +116,8 @@ fn raise_mastery(
 
 /// 0x70A1: a skill, or the next level of one the character knows, which then
 /// replaces it ([`check`]). On success the client hears its SP left (0x304E
-/// 2), then `01` with the skill.
+/// 2), then `01` with the skill, and then its values (0x303D), which a passive skill
+/// changes [F OpenVSRO, e404152d5].
 fn learn_skill(
     world: &mut World,
     session: SessionId,
@@ -150,7 +151,11 @@ fn learn_skill(
         }
         Err(code) => SkillLearnResponse::Failure(code),
     };
+    let ok = matches!(answer, SkillLearnResponse::Success { .. });
     world.send(session, Packet::SkillLearnResponse(answer));
+    if ok {
+        values::tell(world, uid);
+    }
     Ok(())
 }
 

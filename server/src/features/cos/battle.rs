@@ -11,7 +11,7 @@ use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ATTACK};
 use packets::Packet;
 
 use super::follow::{away, run, LOOK_STEPS, TOO_FAR};
-use super::{growth, own, pets, transport};
+use super::{growth, mercenary, own, pets, transport};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
 use crate::monster::Pace;
@@ -27,21 +27,24 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// Why a pet does not attack (0xB0C5): it has only just come up, and nobody can strike it
-/// yet either, or its owner may not attack the target [F OpenVSRO, e404152d5].
-const NOT_THIS: u16 = 0x3009;
+/// yet either. The original's client has no words for this code [F OpenVSRO, e404152d5].
+const TOO_NEW: u16 = 0x3009;
 
-/// The character `uid` sends its pet `pet` at `target`, which it may attack itself.
+/// The character `uid` sends its pet `pet` at `target`, which it may attack itself. If it
+/// may not, it is told why. The original's server sends [`TOO_NEW`] before that, which its
+/// client is silent about [F OpenVSRO, e404152d5].
 pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
     let fights = own(world, uid, pet).filter(|pet| pet.kind == CosKind::GrowthPet);
     let Some(companion) = fights.filter(|_| combat::stands(world, target).is_some()) else {
         return;
     };
     let is_new = companion.spared_until > world.steps();
-    if is_new || combat::barred(world, uid, Some(target)).is_some() {
+    let too_new = is_new.then_some(TOO_NEW);
+    if let Some(code) = too_new.or_else(|| combat::barred(world, uid, Some(target))) {
         let refused = PetActionResponse {
             result: 2,
             action: PET_ACTION_ATTACK,
-            error_code: Some(NOT_THIS),
+            error_code: Some(code),
             unique_id: pet,
             item_gid: None,
         };
@@ -60,6 +63,7 @@ fn fall(world: &mut World) {
             Task::Lies(until) if until <= now => pets::vanish(world, uid),
             Task::Lies(_) => {}
             _ if kind == CosKind::Transport => transport::dies(world, uid),
+            _ if kind == CosKind::Fellow => mercenary::dies(world, uid),
             _ => {
                 growth::lose(world, uid);
                 pets::dies(world, uid);

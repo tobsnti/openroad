@@ -11,6 +11,7 @@ use super::{against, hero, until_dead, MANGNYANG};
 use crate::features::testing::fight::{arena, armed, attack, over};
 use crate::features::testing::{character, frames, send, shard, steps, wire};
 use crate::refdata::RefData;
+use crate::registrar::{KillBonus, Registrar};
 use crate::store::Character;
 
 /// The killed Mangnyang's body lies 150 steps (5 s); then Hero is told it is
@@ -122,6 +123,33 @@ fn whoever_hurt_a_monster_gains_for_its_share() {
         assert!((1..23).contains(&gained.experience), "{gained:?}");
         assert!((1..119).contains(&gained.sp_exp), "{gained:?}");
     }
+}
+
+/// The kill of [`a_kill_gives_exp_and_sp_exp_and_400_sp_exp_make_a_skill_point`], with ten
+/// percent more from a module, cut off: 2 of 23 and 11 of 119. The frame ends with what the
+/// module has to say.
+#[test]
+fn a_module_adds_to_what_a_kill_gives() {
+    let bonus = |r: &mut Registrar| {
+        r.kill_bonus(|_, _, part| KillBonus {
+            percent: (part * 10.0) as u32,
+            cumulated: Some(30),
+            accumulated: Some((7, 80)),
+        });
+    };
+    let (mut world, cast) = shard(levels(), bonus, vec![armed(novice())]);
+    let mob = world.monsters().next().expect("it is placed").0;
+    let seen = until_dead(&mut world, cast[0].0, mob);
+    let gained = ReceiveExperience {
+        exp_origin: mob,
+        experience: 25,
+        sp_exp: 130,
+        flags: 0x11,
+        cumulated: Some(30),
+        accumulated: Some((7, 80)),
+        stat_points: None,
+    };
+    assert!(seen.contains(&wire(gained)), "{seen:?}");
 }
 
 /// The values follow from level, STR and INT (decision 0025 E2). A kill that

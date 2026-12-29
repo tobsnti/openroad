@@ -1,8 +1,9 @@
 //! What the other modules may use of this feature (ADR 0016).
 
 pub(crate) use super::loading::{around, load};
-pub(crate) use super::scroll::{scroll_holds, scroll_works, start as start_scroll};
+pub(crate) use super::recall::{call, may_call};
+pub(crate) use super::scroll::{scroll_holds, scroll_works, start as start_scroll, Destination};
 pub use super::teleport::start as start_teleport;
 pub(crate) use super::teleport::{
-    gate_named, link, return_point, HAS_TRANSPORT, NEWBIE_LEVEL, NO_TARGET,
+    arrival, gate_named, link, return_point, HAS_TRANSPORT, NO_TARGET,
 };

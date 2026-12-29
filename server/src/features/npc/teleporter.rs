@@ -5,11 +5,11 @@ use packets::agent::ingame::{
     TeleportRecallRequest, TeleportRecallResponse, TeleportRequest, TeleportResponse,
 };
 use packets::Packet;
-use sro_textdata::teleport::TeleportTable;
+use sro_textdata::teleport::{LinkRestriction, TeleportTable};
 
-use crate::features::inventory::api::tell_gold;
+use crate::features::inventory::api::{take, tell_gold, tell_left};
 use crate::features::travel::api::{self as travel, HAS_TRANSPORT, NO_TARGET};
-use crate::placed::{options, point, services};
+use crate::placed::{options, point, Opened};
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
 use crate::walk::distance;
@@ -27,9 +27,24 @@ const ACCEPTED: u16 = 1;
 const NO_OBJECT: u16 = 0;
 const NO_TELEPORTER: u16 = 3;
 const TOO_FAR: u16 = 4;
+const SHORT_OF_GOLD: u16 = 0x1C07;
 const UNKNOWN_KIND: u16 = 0x1C0F;
+/// Its transport is out, and out of reach [F OpenVSRO, e404152d5].
+const TRANSPORT_TOO_FAR: u16 = 0x1C13;
 const SCROLL_WORKS: u16 = 0x1C14;
 const OVER_LEVEL_20: u16 = 0x1C20;
+/// No gate building sends a murderer to another [F OpenVSRO, e404152d5].
+const MURDERER: u16 = 0x1C16;
+
+/// Up to this level a character is new to the original: a link costs it
+/// nothing, and it may go back to a saved point. Both compare the highest
+/// level the character has reached (MaxLevel), not its level now, with 20
+/// [V original server].
+const NEWBIE_LEVEL: u8 = 20;
+
+/// The `kind` that an item goes by which the server takes for something, as the fee of a link
+/// (0xB034, op 15) [F OpenVSRO, e404152d5].
+const FOR_THE_WAY: u8 = 3;
 
 /// How far a character may stand from an NPC teleporter [V original server].
 const NPC_TELEPORTER_REACH: f32 = 300.0;
@@ -38,9 +53,8 @@ const GATE_REACH: f32 = 320.0;
 
 /// An NPC or a gate building takes 0x705A only with one of these services,
 /// the original's one check for both [V original server]. The user's data
-/// gives 8 and 9 ([`services`]) and the two guides 0x1E ([`options`]);
-/// 0x1C, which the original gives some teleporters [U], comes from nothing
-/// here.
+/// gives 8 and 9 and the two guides 0x1E ([`options`]), and a gate that a
+/// character opened has 0x1C ([`crate::placed::Gate::services`]).
 const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
 
 /// A gate building becomes a return point (0x7059) only with this service
@@ -53,22 +67,22 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// anything but an NPC or a gate building is 3, one out of reach 4, one without
 /// a teleport service ([`TELEPORT_SERVICES`]) 3. Then the kind:
 /// - 1 goes to the character's return point ([`designate`]), for nothing.
-/// - 2 goes to a teleporter linked from this one (else 2), unless a module
-///   minds ([`World::gate_barred`]), for the link's fee above level 20 (0x1C07
-///   when the gold is short), within the link's level floor (0x1C15). The table
-///   carries no ceiling, and every type-1 link of the user's data allows up to
-///   999. A fortress tax would add to the fee; no fortress has an owner here. A
-///   transport goes along if it stands in reach (else 0x1C13) and the link lets
-///   one through (else 0x1C10) [F OpenVSRO, e404152d5].
-/// - 3 needs a portal opened at the teleporter, which this server has none of
-///   (2).
+/// - 2 goes to a teleporter linked from this one (else 2), with a transport that
+///   is out if it stands in reach (else 0x1C13), unless a module minds
+///   ([`World::gate_barred`]) or the link does ([`travel::link`]), for the
+///   link's fee above level 20 (0x1C07 when the gold is short) and the items it
+///   takes. A fortress tax would add to the fee; no fortress has an owner here
+///   [F OpenVSRO, e404152d5].
+/// - 3 goes where a gate leads that the character opened, for nothing. It is 2 at
+///   another character's gate, and for any place but the one that the gate lists
+///   [F OpenVSRO, e404152d5].
 /// - 5 goes back to a saved point [V original server], for nothing [U]:
 ///   choice 2 to the point a return scroll keeps, 3 to the place of death.
 ///   An empty point or any other choice is 2; the original never sends
 ///   0x1C21, though its client has a text for it.
 /// - Any other kind is 0x1C0F.
 ///
-/// Kinds 1 and 5 are not for who has a transport out (0x1C10)
+/// Kinds 1, 3 and 5 are not for who has a transport out (0x1C10)
 /// [F OpenVSRO, e404152d5].
 ///
 /// A point that the user's data does not place is 2, as a missing target is
@@ -81,11 +95,12 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// shard manager [S]. Neither frame shows anything in the client. A fee is
 /// taken with the `01`, its new gold (0x304E) before it [U].
 ///
-/// When the job comes back the original checks kind 5 once more
-/// [V original server]: past level 20 ([`travel::NEWBIE_LEVEL`]) 0x1C20 takes the
-/// place of the `01` and the teleport. Of its other checks there, a service
+/// When the job comes back the original checks once more, and a refusal takes
+/// the place of the `01` and the teleport: kind 5 past level 20
+/// ([`NEWBIE_LEVEL`]) with 0x1C20 [V original server], and kind 3 with a
+/// transport out [F OpenVSRO, e404152d5]. Of its other checks there, a service
 /// of the character's own (3) and a quest's flag (0x1C17) have nothing to meet
-/// here, and a transport is refused with the rest.
+/// here, and the transport of the other kinds is refused with the rest.
 fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let Some(teleporter) = teleporter(world, request.npc_unique_id) else {
@@ -95,10 +110,13 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         .player(uid)
         .expect("a character in the game has a player")
         .character;
-    let newbie = c.max_level <= travel::NEWBIE_LEVEL;
+    let newbie = c.max_level <= NEWBIE_LEVEL;
     let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
     let to = request.destination_id;
     let barred = to.and_then(|to| world.gate_barred(uid, to));
+    let gate = world.gate(request.npc_unique_id);
+    let barred = barred.or((gate.is_some() && world.is_murderer(uid)).then_some(MURDERER));
+    let opened = gate.and_then(|gate| gate.opened.as_ref());
     let table = world.refdata().teleports();
     let found = match teleporter {
         _ if travel::scroll_works(world, uid) => Err(SCROLL_WORKS),
@@ -109,10 +127,15 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         }
         Some((ref_id, ..)) => {
             let from = point(table, ref_id);
-            route(table, from, c, transport, barred, &request)
+            route(table, from, c, transport, barred, opened, &request)
         }
     };
-    let (to, fee) = match found {
+    let late = match request.kind {
+        3 if transport.is_some() => Some(HAS_TRANSPORT),
+        5 if !newbie => Some(OVER_LEVEL_20),
+        _ => None,
+    };
+    let (to, price) = match found {
         Ok(found) => found,
         Err(code) => {
             let refused = TeleportResponse::Status { code };
@@ -122,20 +145,23 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     };
     let accepted = TeleportResponse::Status { code: ACCEPTED };
     world.send(session, Packet::TeleportResponse(accepted));
-    if request.kind == 5 && !newbie {
-        let refused = TeleportResponse::Status {
-            code: OVER_LEVEL_20,
-        };
+    if let Some(code) = late {
+        let refused = TeleportResponse::Status { code };
         world.send(session, Packet::TeleportResponse(refused));
         return Ok(());
     }
-    if fee > 0 {
+    if price.gold > 0 {
         let c = &mut world
             .player_mut(uid)
             .expect("a character in the game has a player")
             .character;
-        c.gold -= fee;
+        c.gold -= price.gold;
         tell_gold(world, uid, 0);
+    }
+    for item in price.items {
+        for left in take(world, uid, item, 1) {
+            tell_left(world, session, &left, FOR_THE_WAY);
+        }
     }
     world.send(session, Packet::TeleportResponse(TeleportResponse::Success));
     travel::start_teleport(world, uid, to);
@@ -147,7 +173,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
 /// refuses with `02` and a code, checked in this order [V original server]:
 /// 0 for an id that names nothing, 3 for anything but a gate building (an
 /// NPC teleporter too), 4 beyond the building's reach, and 3 for a building
-/// without service 7 ([`services`]), all but the seven town gates in the
+/// without service 7, all but the seven town gates in the
 /// user's data. Between the last two the original checks the building's
 /// type ids (Bionic 0, 4/1), which every building placed here has.
 fn designate(
@@ -167,7 +193,7 @@ fn designate(
         (_, None) => Err(NO_OBJECT),
         (None, _) => Err(NO_TELEPORTER),
         (Some(gate), _) if distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
-        (Some(gate), _) if !services(table, gate.ref_id).contains(&RETURN_POINT_SERVICE) => {
+        (Some(gate), _) if !gate.services(table).contains(&RETURN_POINT_SERVICE) => {
             Err(NO_TELEPORTER)
         }
         (Some(gate), _) => Ok(gate.ref_id),
@@ -199,7 +225,7 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec
         )));
     }
     if let Some(gate) = world.gate(uid) {
-        let services = services(refdata.teleports(), gate.ref_id);
+        let services = gate.services(refdata.teleports());
         return Some(Some((gate.ref_id, gate.position, GATE_REACH, services)));
     }
     let named = world.monster(uid).is_some()
@@ -208,36 +234,61 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec
     named.then_some(None)
 }
 
+/// What a teleport costs: gold, and one piece of each of the items.
+#[derive(Default)]
+struct Price {
+    gold: u64,
+    items: Vec<u32>,
+}
+
 /// Where the teleporter that owns point `id` sends character `c` for `request`,
-/// and for how much gold; or the original's refusal. If the character has a
+/// and for what; or the original's refusal. If the character has a
 /// transport out, `transport` says whether that is in reach; `barred` is why the
-/// character may not go to the destination it asks for, if a module minds.
+/// character may not go to the destination it asks for, if a module minds; the
+/// teleporter is `opened` if it is a gate that a character opened.
 fn route(
     table: &TeleportTable,
     id: Option<u32>,
     c: &Character,
     transport: Option<bool>,
     barred: Option<u16>,
+    opened: Option<&Opened>,
     request: &TeleportRequest,
-) -> Result<(Position, u64), u16> {
+) -> Result<(Position, Price), u16> {
+    let for_nothing = |to: Option<Position>| {
+        let to = to.ok_or(NO_TARGET);
+        to.map(|to| (to, Price::default()))
+    };
     match request.kind {
         1 | 5 if transport.is_some() => Err(HAS_TRANSPORT),
-        1 => Ok((travel::return_point(table, c).ok_or(NO_TARGET)?, 0)),
+        1 => for_nothing(travel::return_point(table, c)),
+        2 if transport == Some(false) => Err(TRANSPORT_TOO_FAR),
         2 => {
             let from = id.ok_or(NO_TARGET)?;
             let to = request.destination_id;
             let to = to.expect("kind 2 carries its destination");
-            travel::link(table, from, to, c, transport, barred)
-        }
-        3 => Err(NO_TARGET),
-        5 => {
-            let saved = match request.extra {
-                Some(2) => c.returned_from,
-                Some(3) => c.died_at,
+            let (to, link) = travel::link(table, from, to, c, transport.is_some(), barred)?;
+            let is_new = c.max_level <= NEWBIE_LEVEL;
+            let gold = if is_new { 0 } else { link.fee };
+            if c.gold < gold {
+                return Err(SHORT_OF_GOLD);
+            }
+            let taken = link.restrictions.iter().filter_map(|it| match it {
+                LinkRestriction::Takes(item) => Some(*item),
                 _ => None,
-            };
-            Ok((saved.ok_or(NO_TARGET)?, 0))
+            });
+            let items = taken.collect();
+            Ok((to, Price { gold, items }))
         }
+        3 => {
+            let own = opened.filter(|gate| gate.by == c.name && request.extra == Some(0));
+            for_nothing(own.map(|gate| gate.to))
+        }
+        5 => for_nothing(match request.extra {
+            Some(2) => c.returned_from,
+            Some(3) => c.died_at,
+            _ => None,
+        }),
         _ => Err(UNKNOWN_KIND),
     }
 }

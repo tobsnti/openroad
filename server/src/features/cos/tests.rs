@@ -1,10 +1,12 @@
 mod bag;
 mod battle;
+mod border;
 mod cure;
 mod fetch;
 mod follow;
 mod growth;
 mod hunger;
+mod mercenary;
 mod name;
 mod pets;
 mod rent;
@@ -14,17 +16,19 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
+use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT};
 
 use super::scroll::may_call;
 use crate::features::combat::api::{engage, kill};
 use crate::features::movement::api::sit;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::scene::{itemdata, Scene};
 use crate::features::testing::transport::add_transport;
 use crate::features::testing::{
-    character, depart, enter, frames, horse_row, opcodes, row, shard, steps, teleport, HORSE,
+    character, depart, enter, frames, horse_row, opcodes, row, send, shard, steps, teleport, HORSE,
     REGION,
 };
-use crate::features::travel::api::start_scroll;
+use crate::features::travel::api::{start_scroll, Destination};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -199,7 +203,7 @@ fn a_rider_and_its_horse_come_and_go_together() {
     scene.told(&named(horse, gone), "a ride two regions on");
 }
 
-/// The scroll is not used up. In turn: a fight, a job missing, a dungeon, a
+/// The scroll is not used up. In turn: a fight, a murder, a job missing, a dungeon, a
 /// character that sits, a working return scroll and a level too low; each is
 /// asked before those that hold already. Then the saddle.
 #[test]
@@ -217,12 +221,17 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     scene.character_mut(0).level = 20;
     engage(&mut scene.world, uid);
     refused(&mut scene, HORSE_SCROLL, "7818");
+    guilty(&mut scene.world, uid, 1);
+    refused(&mut scene, HORSE_SCROLL, "7618");
     refused(&mut scene, TRANSPORT_SCROLL, "4918");
     scene.character_mut(0).position.region = 0x8001;
     refused(&mut scene, TRANSPORT_SCROLL, "7918");
     sit(&mut scene.world, uid);
     refused(&mut scene, TRANSPORT_SCROLL, "0500");
-    for (to, code) in [(Some(8), "0500"), (None, "6918")] {
+    for (to, code) in [
+        (Destination::Point(8), "0500"),
+        (Destination::ReturnPoint, "6918"),
+    ] {
         start_scroll(&mut scene.world, uid, 60_000, to);
         refused(&mut scene, TRANSPORT_SCROLL, code);
     }
@@ -232,6 +241,16 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     let (mut scene, _) = riding();
     scene.character_mut(0).level = 20;
     refused(&mut scene, TRANSPORT_SCROLL, "5C18");
+}
+
+#[test]
+fn who_logs_out_calls_nothing() {
+    let mut scene = scene();
+    let hero = scene.who[0].0;
+    let mode = LOGOUT_MODE_EXIT;
+    send(&mut scene.world, hero, LogoutRequest { mode });
+    frames(&mut scene.world, hero);
+    scene.play("A> 704C 17 EC11\nA< B04C 02 6B18");
 }
 
 /// Hero is of level 10, and 20 is not reached.

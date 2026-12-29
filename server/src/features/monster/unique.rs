@@ -7,6 +7,7 @@ use packets::Packet;
 use crate::features::combat::api as combat;
 use crate::monster::Monster;
 use crate::registrar::Registrar;
+use crate::sight::shown_name;
 use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -22,8 +23,9 @@ fn appeared(world: &mut World, uid: u32) {
 }
 
 /// Monster `uid` died. The name is that of the character its loot falls for,
-/// who need not have struck last; without one nobody is told, nor if that is a
-/// game master's.
+/// who need not have struck last, as the others read it over its head: in the suit
+/// of a job its alias [F OpenVSRO, e404152d5]. Nobody is told if there is no such
+/// character, or if it is a game master.
 pub(super) fn killed(world: &mut World, uid: u32) {
     let Some(monster) = unique(world, uid) else {
         return;
@@ -32,14 +34,17 @@ pub(super) fn killed(world: &mut World, uid: u32) {
     let groups = combat::groups(world, &monster.hurt_by);
     let best = groups.first().map(|group| group.best);
     let named = best.filter(|best| !world.is_gm(*best));
-    if let Some(killer) = named.and_then(|named| world.player(named)) {
-        let player = killer.character.name.clone();
+    if let Some(killer) = named {
+        let player = shown_name(world, killer);
         tell(world, NoticeUpdate::UniqueKilled { ref_id, player });
     }
 }
 
+/// Monster `uid`, if it is a unique one and not in a world that is quiet about them.
 fn unique(world: &World, uid: u32) -> Option<&Monster> {
-    world.monster(uid).filter(|m| m.data.is_unique())
+    let monster = world.monster(uid).filter(|m| m.data.is_unique())?;
+    let of = world.refdata().world_of(monster.position.layer);
+    (!of.is_some_and(|of| of.quiet)).then_some(monster)
 }
 
 fn tell(world: &mut World, notice: NoticeUpdate) {

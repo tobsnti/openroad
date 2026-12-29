@@ -11,6 +11,8 @@ use thiserror::Error;
 use sro_layout::preprocess::{Defines, PreprocessError};
 use sro_layout::resinfo::{InterfaceText, DEFINE_FILE};
 
+use crate::layout::OWN_LAYOUT_DIR;
+
 /// A resinfo file as a Bevy asset; the parsed file is in `sro_layout`.
 #[derive(Asset, TypePath, Deref, DerefMut)]
 pub struct InterfaceTextAsset(pub InterfaceText);
@@ -60,12 +62,17 @@ impl AssetLoader for InterfaceTextLoader {
         }
         let define_path =
             AssetPath::from(DEFINE_FILE).with_source(load_context.path().source().clone_owned());
-        let defines = match load_context.read_asset_bytes(define_path).await {
-            Ok(bytes) => Defines::parse(&decode_textdata(&bytes)),
-            Err(e) => {
-                warn!("resinfo: no {DEFINE_FILE} ({e}); every #ifdef symbol counts as unset");
-                Defines::default()
-            }
+        // a layout of our own has no `#ifdef` (KONZEPT/06 §6.1.6)
+        let own = load_context.path().path().starts_with(OWN_LAYOUT_DIR);
+        let defines = match own {
+            true => Defines::default(),
+            false => match load_context.read_asset_bytes(define_path).await {
+                Ok(bytes) => Defines::parse(&decode_textdata(&bytes)),
+                Err(e) => {
+                    warn!("resinfo: no {DEFINE_FILE} ({e}); every #ifdef symbol counts as unset");
+                    Defines::default()
+                }
+            },
         };
         match read_resinfo_text(bytes, &defines) {
             Ok(text) => Ok(text.into()),

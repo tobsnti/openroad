@@ -10,9 +10,10 @@
 //! the `icon/StateOdd/` status set. The board rebuilds when the buff/debuff
 //! set changes and the gauge widths track their timers every frame.
 //!
-//! Sources today are the player's [`ActiveBuffs`] component and the
-//! [`Stunned`]/[`Frozen`] status components — item-granted buffs have no
-//! item-use pipeline yet.
+//! Sources today are the player's [`ActiveBuffs`] component, the
+//! [`Stunned`]/[`Frozen`] status components, its [`AcademyPoints`] and what its
+//! items set for a time ([`ItemEffects`]) — item-granted buffs have no item-use
+//! pipeline yet.
 //!
 //! Two visuals here are openroad conventions with no counterpart in the data:
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
@@ -25,13 +26,20 @@ use bevy::ui::UiTargetCamera;
 use packets::agent::prelude::{
     ActionCommand, Ailment, BadStatus, LinkInstance, ObjectActionRequest,
 };
+use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
+use crate::plugins::hud::academy::points as academy;
+use crate::plugins::hud::consignment::model::Consignment;
+use crate::plugins::hud::consignment::ui::icon;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::academy::savings::{AcademyPoints, PointsFrom};
 use crate::plugins::net::entities::EntityAilments;
+use crate::plugins::net::item_effects::ItemEffects;
 use crate::plugins::net::job::OwnTrade;
+use crate::plugins::net::own_ailments::OwnAilments;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
 use crate::plugins::textdata::{ClientSkillData, Tables};
@@ -68,11 +76,16 @@ pub enum GaugeSource {
     Buff(String),
     Stunned,
     Frozen,
-    /// A server-reported ailment (0x3057). Has no gauge: the wire carries the
-    /// set bits, never a remaining duration.
+    /// A server-reported ailment (0x3057), with its time from 0x30D2.
     Ailment(Ailment),
     /// The safe trade of the player (0x34D5), which has no end of its own.
     SafeTrade,
+    /// The ticket for better terms of the consignment (0x3530).
+    ConsignmentTicket,
+    /// Points of the player's academy.
+    Academy(PointsFrom),
+    /// What an item sets for a time (0x325F), by the item.
+    ItemEffect(u32),
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -90,6 +103,11 @@ pub struct BoardSignature {
     /// ailment source, as against the two skilldata-inferred flags above.
     ailments: u32,
     safe_trade: bool,
+    /// By its item.
+    consignment_ticket: Option<u32>,
+    academy: Vec<PointsFrom>,
+    /// By their items, those that run.
+    item_effects: Vec<u32>,
 }
 
 pub fn cleanup_magic_state_board(
@@ -101,13 +119,25 @@ pub fn cleanup_magic_state_board(
     }
 }
 
+/// The icon of a server-owned ailment, on this board and in the target window.
+pub fn ailment_icon(ailment: Ailment) -> String {
+    media_path(&format!("icon/stateodd/{}.ddj", ailment.icon_name()))
+}
+
 /// Spawn/rebuild the board when the player's buff/debuff set changes.
 pub fn update_magic_state_board(
     buffs: Query<&ActiveBuffs, With<Player>>,
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
-    trade: Res<OwnTrade>,
+    (trade, consignment, points, tables, effects, time): (
+        Res<OwnTrade>,
+        Res<Consignment>,
+        Res<AcademyPoints>,
+        Res<Tables>,
+        Res<ItemEffects>,
+        Res<Time>,
+    ),
     roots: Query<Entity, With<MagicStateBoardRoot>>,
     cam_query: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
@@ -130,6 +160,9 @@ pub fn update_magic_state_board(
         frozen: !frozen.is_empty(),
         ailments: ailing.single().map(|a| a.0 .0).unwrap_or(0),
         safe_trade: trade.is_safe,
+        consignment_ticket: consignment.ticket.map(|ticket| ticket.ref_id),
+        academy: points.0.iter().map(|points| points.from).collect(),
+        item_effects: effects.running(time.elapsed()).take(SLOTS).collect(),
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
@@ -169,6 +202,18 @@ pub fn update_magic_state_board(
         let icon = Some(SAFE_TRADE_ICON.into());
         slots.push((slots.len(), 0.0, icon, GaugeSource::SafeTrade));
     }
+    if let Some(ref_id) = current.consignment_ticket.filter(|_| slots.len() < SLOTS) {
+        let icon = icon(&tables, ref_id);
+        slots.push((slots.len(), 0.0, icon, GaugeSource::ConsignmentTicket));
+    }
+    for &from in current.academy.iter().take(SLOTS - slots.len()) {
+        let icon = Some(academy::icon(from).into());
+        slots.push((slots.len(), 0.0, icon, GaugeSource::Academy(from)));
+    }
+    for &item in current.item_effects.iter().take(SLOTS - slots.len()) {
+        let icon = icon(&tables, item);
+        slots.push((slots.len(), 0.0, icon, GaugeSource::ItemEffect(item)));
+    }
     let mut curse = 0;
     if current.stunned {
         slots.push((curse, CURSE_Y, Some(STUN_ICON.into()), GaugeSource::Stunned));
@@ -183,10 +228,8 @@ pub fn update_magic_state_board(
         ));
         curse += 1;
     }
-    // The server-owned ailments (0x3057). They carry no client-side timer —
-    // the wire says which bits are set, never for how long — so they get an
-    // icon with no gauge, unlike the two skilldata-inferred flags above.
-    // Truncated at the authored nine slots like the bless row.
+    // The server-owned ailments (0x3057), truncated at the authored nine
+    // slots like the bless row.
     for ailment in BadStatus(current.ailments).ailments() {
         if curse >= SLOTS {
             break;
@@ -194,7 +237,7 @@ pub fn update_magic_state_board(
         slots.push((
             curse,
             CURSE_Y,
-            Some(ailment.icon_path()),
+            Some(ailment_icon(ailment)),
             GaugeSource::Ailment(ailment),
         ));
         curse += 1;
@@ -222,6 +265,9 @@ pub fn update_magic_state_board(
                     BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
                 ));
                 slot.observe(on_buff_press);
+                if source == GaugeSource::Academy(PointsFrom::Savings) {
+                    slot.observe(academy::on_savings_press);
+                }
                 if let Some(icon) = icon {
                     slot.insert(ImageNode {
                         image: asset_server.load(icon),
@@ -327,6 +373,11 @@ pub fn update_state_gauges(
     buffs: Query<&ActiveBuffs, With<Player>>,
     stunned: Query<&Stunned, With<Player>>,
     frozen: Query<&Frozen, With<Player>>,
+    consignment: Res<Consignment>,
+    points: Res<AcademyPoints>,
+    ailments: Res<OwnAilments>,
+    effects: Res<ItemEffects>,
+    time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
 ) {
     for (source, mut node) in gauges.iter_mut() {
@@ -338,10 +389,19 @@ pub fn update_state_gauges(
                 .map(|buff| buff.timer.fraction_remaining()),
             GaugeSource::Stunned => stunned.single().ok().map(|s| s.0.fraction_remaining()),
             GaugeSource::Frozen => frozen.single().ok().map(|f| f.0.fraction_remaining()),
-            // The wire reports which ailments are set, never for how long, so
-            // there is no fraction to draw. Empty rather than full: a
-            // permanently-full bar would read as "just applied, forever".
-            GaugeSource::Ailment(_) | GaugeSource::SafeTrade => None,
+            GaugeSource::ConsignmentTicket => consignment.ticket.map(|ticket| ticket.fraction()),
+            GaugeSource::Academy(from) => points
+                .get(*from)
+                .map(|points| points.part_left(time.elapsed())),
+            GaugeSource::Ailment(ailment) => ailments
+                .get(*ailment)
+                .map(|ailment| ailment.part_left(time.elapsed())),
+            GaugeSource::ItemEffect(item) => effects
+                .get(*item)
+                .map(|effect| effect.part_left(time.elapsed())),
+            // Empty rather than full: a permanently-full bar would read as
+            // "just applied, forever".
+            GaugeSource::SafeTrade => None,
         }
         .unwrap_or(0.0);
         // Drives the crop node (`gauge_crop_node`), never the art node.
@@ -355,9 +415,12 @@ pub fn update_state_gauges(
 #[cfg(test)]
 mod test {
     use bytes::Bytes;
+    use packets::agent::consignment::consignment_terms::COMMON;
 
     use super::*;
     use crate::assets::textdata::test_row;
+    use crate::plugins::hud::consignment::model::Ticket;
+    use crate::plugins::hud::window_smoke::hud_app;
 
     /// The registry entry is the only anchor this board has: it is absent from
     /// the 10-entry `wndpos` list (`docs/formats/wndpos.md:16-25`), so the
@@ -385,6 +448,54 @@ mod test {
         assert_eq!(CURSE_Y + SLOT, 47.0);
     }
 
+    /// Through the whole HUD.
+    #[test]
+    fn a_ticket_for_the_consignment_has_a_place_on_the_board() {
+        let mut app = hud_app();
+        let mut on_the_board = |ticket: Option<Ticket>| {
+            app.world_mut().resource_mut::<Consignment>().ticket = ticket;
+            app.update();
+            app.update();
+            let mut icons = app.world_mut().query::<&BuffIcon>();
+            let mut icons = icons.iter(app.world());
+            icons.any(|icon| icon.0 == GaugeSource::ConsignmentTicket)
+        };
+        let ticket = Ticket {
+            ref_id: 35582,
+            ends: u32::MAX,
+            runs: 1,
+            terms: COMMON,
+        };
+        assert!(!on_the_board(None));
+        assert!(on_the_board(Some(ticket)));
+        assert!(!on_the_board(None));
+    }
+
+    /// Through the whole HUD: a scroll of experience that runs for an hour.
+    #[test]
+    fn what_an_item_sets_for_a_time_has_a_place_on_the_board() {
+        use std::time::Duration;
+
+        const SCROLL: u32 = 24169;
+        let mut app = hud_app();
+        let mut on_the_board = |running: bool| {
+            let mut effects = ItemEffects::default();
+            if running {
+                let hour = Duration::from_secs(3600);
+                effects.begin(SCROLL, hour, hour, Duration::ZERO);
+            }
+            *app.world_mut().resource_mut::<ItemEffects>() = effects;
+            app.update();
+            app.update();
+            let mut icons = app.world_mut().query::<&BuffIcon>();
+            let mut icons = icons.iter(app.world());
+            icons.any(|icon| icon.0 == GaugeSource::ItemEffect(SCROLL))
+        };
+        assert!(!on_the_board(false));
+        assert!(on_the_board(true));
+        assert!(!on_the_board(false));
+    }
+
     /// 0x7074 `01 05 <skill> 00` ends a buff, `01 05 <skill> <instance> 00` a link.
     #[test]
     fn a_click_ends_a_buff_and_a_link_by_its_instance() {
@@ -409,6 +520,10 @@ impl Plugin for MagicStateBoardPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<OwnTrade>()
+            .init_resource::<Consignment>()
+            .init_resource::<AcademyPoints>()
+            .init_resource::<OwnAilments>()
+            .init_resource::<ItemEffects>()
             .add_systems(OnExit(SceneState::GameWorld), cleanup_magic_state_board)
             .add_systems(OnExit(SceneState::Skills), cleanup_magic_state_board)
             // buff/debuff board: only where the skills sim runs (GameWorld +

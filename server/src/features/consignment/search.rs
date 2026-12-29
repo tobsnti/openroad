@@ -1,12 +1,12 @@
 //! A character searches the goods of all accounts (0x750C) and looks at one of them
-//! closer (0x7506).
+//! closer (0x7506), until it closes its window (0x7507).
 
 use std::collections::HashMap;
 
 use packets::agent::consignment::{
-    consignment_page, consignment_search, consignment_state, ConsignmentItemRequest,
-    ConsignmentItemResponse, ConsignmentSearchRequest, ConsignmentSearchResponse, FoundGood,
-    GoodItem,
+    consignment_page, consignment_search, consignment_state, ConsignmentCloseRequest,
+    ConsignmentCloseResponse, ConsignmentItemRequest, ConsignmentItemResponse,
+    ConsignmentSearchRequest, ConsignmentSearchResponse, FoundGood, GoodItem,
 };
 use packets::Packet;
 use sro_textdata::itemdata::ItemDataRow;
@@ -34,9 +34,23 @@ impl Found {
     }
 }
 
-/// The character `uid` left the world.
+/// The character `uid` closed the window, or left the world.
 pub(super) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Found>().0.remove(&uid);
+}
+
+/// To the original a character is busy until it closes the window: it neither walks nor
+/// opens a stall [F OpenVSRO, e404152d5]. Here only what it found is forgotten.
+pub(super) fn close(
+    world: &mut World,
+    session: SessionId,
+    _: ConsignmentCloseRequest,
+) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    forget(world, uid);
+    let answer = ConsignmentCloseResponse::Closed;
+    world.send(session, Packet::ConsignmentCloseResponse(answer));
+    Ok(())
 }
 
 pub(super) fn search(

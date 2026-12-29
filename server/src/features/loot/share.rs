@@ -6,7 +6,7 @@ use packets::Packet;
 
 use crate::registrar::Registrar;
 use crate::store::{Item, Position};
-use crate::walk::distance;
+use crate::walk::air_distance;
 use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -35,7 +35,7 @@ const REACH: f32 = 1000.0;
 fn is_near(world: &World, at: Position, other: u32) -> bool {
     let player = world.player(other).expect("who shares is in the game");
     let there = player.character.position;
-    distance(at, there).hypot(there.y - at.y) <= REACH
+    air_distance(at, there) <= REACH
 }
 
 /// Who gets what is picked up at `at` by the character `uid` or for it: itself, or

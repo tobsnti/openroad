@@ -111,9 +111,9 @@ fn play_ui_sounds(
         // Before the table is loaded there is no sourced path, so only a button
         // that brought its own handle can sound; anything else stays silent
         // rather than loading an invented filename.
-        let fallback = fallbacks.get(sound.source);
-        if let (Some(playback), Ok(fallback)) = (options.audio.fx_playback(), fallback) {
-            commands.spawn((AudioPlayer::new(fallback.0.clone()), playback));
+        if let Ok(fallback) = fallbacks.get(sound.source) {
+            let click = audio_events::Sound::new(fallback.0.clone(), audio_events::Channel::Effect);
+            audio_events::spawn_sound(&mut commands, &options.audio, click);
         }
     }
 }

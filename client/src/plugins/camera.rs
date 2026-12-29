@@ -17,6 +17,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::transform::TransformSystems;
 
 pub mod obstacle;
+pub mod shake;
 use obstacle::Obstacles;
 
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
@@ -37,6 +38,7 @@ use crate::scenes::{in_playable_world, SceneState};
 
 /// Tags an entity as capable of panning and orbiting.
 #[derive(Component)]
+#[require(shake::Shaking)]
 pub struct PlayerCamera;
 
 /// Closest / farthest the follow camera may sit from the character (world units).
@@ -321,7 +323,8 @@ impl Plugin for CameraPlugin {
             // player position every frame (avoids one-frame follow stutter).
             .add_systems(
                 PostUpdate,
-                follow_player_camera
+                (shake::rest, follow_player_camera, shake::shake)
+                    .chain()
                     .before(TransformSystems::Propagate)
                     .run_if(in_playable_world),
             );
@@ -1380,14 +1383,18 @@ fn follow_player_camera(
     // The height follows like the camera itself: a saddle lifts the character by
     // about his own height within one frame.
     let height = player.translation.y + CAMERA_TARGET_HEIGHT;
-    let height = aimed_at.map_or(height, |last| last.lerp(height, t));
+    let last = aimed_at.unwrap_or(height);
+    let height = last.lerp(height, t);
     *aimed_at = Some(height);
     let target = player.translation.with_y(height);
     // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.
     let offset = Quat::from_rotation_y(rig.yaw) * Vec3::new(0.0, rig.pitch.sin(), rig.pitch.cos());
     let desired = target + offset * rig.distance;
 
-    let seat = camera.translation.lerp(desired, t);
+    // It rises and sinks with what it looks at: if it came after, the picture
+    // would nod.
+    let lifted = camera.translation + Vec3::Y * (height - last);
+    let seat = lifted.lerp(desired, t);
     // Closer at once when something comes between, out again at the follow speed.
     camera.translation = target + obstacles.free(target, seat - target);
     camera.look_at(target, Vec3::Y);
@@ -1643,7 +1650,7 @@ mod test {
     }
 
     /// Who gets into a saddle, or out of it, is there from one frame to the next.
-    /// The view gets there in a third of a second.
+    /// The view gets there in a third of a second and looks as far down as before.
     #[test]
     fn the_view_glides_into_the_saddle_and_out_of_it() {
         use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
@@ -1667,7 +1674,8 @@ mod test {
         let world = app.world_mut();
         let player = world.spawn((Player, Transform::default())).id();
         let camera = world.spawn((PlayerCamera, Transform::default())).id();
-        // Where the middle of the picture meets the line he stands on.
+        // Where the middle of the picture meets the line he stands on, and how
+        // far down it looks.
         let mut aim = |feet: f32| {
             let world = app.world_mut();
             world.resource_mut::<Time>().advance_by(frame);
@@ -1675,18 +1683,21 @@ mod test {
             app.update();
             let view = app.world().get::<Transform>(camera).unwrap();
             let ahead = view.forward();
-            view.translation.y + ahead.y * view.translation.xz().length() / ahead.xz().length()
+            let slope = ahead.y / ahead.xz().length();
+            let height = view.translation.y + slope * view.translation.xz().length();
+            (height, slope)
         };
 
-        let mut last = 0.0;
+        let (mut last, mut level) = (0.0, 0.0);
         for _ in 0..60 {
-            last = aim(0.0);
+            (last, level) = aim(0.0);
         }
         assert!((last - CAMERA_TARGET_HEIGHT).abs() < 0.1, "{last}");
         for feet in [SADDLE, 0.0] {
             for _ in 0..20 {
-                let now = aim(feet);
+                let (now, slope) = aim(feet);
                 assert!((now - last).abs() < 0.2 * SADDLE, "from {last} to {now}");
+                assert!((slope - level).abs() < 0.001, "{slope} for {level}");
                 last = now;
             }
             let there = feet + CAMERA_TARGET_HEIGHT;
