@@ -401,8 +401,8 @@ fn spawn_contents(plate: &mut ChildSpawnerCommands, text: &str, font: &TextFont,
         });
 }
 
-/// One editable field of the write window.
-fn spawn_input(
+/// One editable field of a window in which something is written.
+pub(super) fn spawn_input(
     plate: &mut ChildSpawnerCommands,
     marker: impl Component,
     rect: (f32, f32, f32, f32),
