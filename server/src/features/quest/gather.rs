@@ -4,9 +4,7 @@
 
 use packets::agent::inventory::InventoryOperationResult;
 
-use super::journal::{open, Journals};
-use super::marks::look_again;
-use super::news::news;
+use super::journal::{changed, open};
 use super::{quest, turns};
 use crate::features::inventory::api::{answer, TAKEN};
 use crate::quests::{Goal, Task};
@@ -65,30 +63,10 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
 /// The character `uid` has `more` of the item `ref_id` in its bag, or fewer. Its
 /// client is told how far its quests are now.
 fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
-    let Some(player) = world.player(uid) else {
-        return;
-    };
-    let session = player.session;
-    let Some(journal) = world.state::<Journals>().0.get(player.character.id) else {
-        return;
-    };
-    let mut told = Vec::new();
-    for quest in world.refdata().quests() {
-        let Some(after) = journal.counts(quest, &player.character.bag) else {
-            continue;
-        };
-        let mut before = after.clone();
-        for (goal, count) in quest.goals.iter().zip(&mut before) {
-            if goal.item() == Some(ref_id) {
-                *count = count.saturating_add_signed(-more);
-            }
-        }
-        told.extend(news(quest, journal.times(quest.id), &before, &after));
-    }
-    for packet in told {
-        world.send(session, packet);
-    }
-    look_again(world, uid);
+    changed(world, uid, |goal, now| match goal.item() == Some(ref_id) {
+        true => now.saturating_add_signed(-more),
+        false => now,
+    });
 }
 
 /// Takes every piece of `items` out of the bag of the character `uid`, which gives

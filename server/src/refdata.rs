@@ -803,7 +803,7 @@ impl RefData {
     /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]).
-    pub fn add_quests(&mut self, lists: [&str; 5], tables: [&str; 8]) -> Result<(), String> {
+    pub fn add_quests(&mut self, lists: [&str; 6], tables: [&str; 8]) -> Result<(), String> {
         self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
         Ok(())
     }
