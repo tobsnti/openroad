@@ -13,7 +13,7 @@ use packets::agent::siege_request::{
 use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
-use super::{calendar, holder, holds, kin, leads};
+use super::{calendar, holder, holds, kin, leads, winch};
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -110,6 +110,16 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
                 let gone = SiegeUpdate::Withdrawn { fortress_id, side };
                 tell_guild(world, guild, gone);
             }
+        }
+        SiegeAsk::Gate { fortress_id, state } => {
+            let done = winch::move_gate(world, uid, npc, fortress_id, state);
+            if let Some(done) = done.transpose() {
+                answer(world, session, 21, done);
+            }
+        }
+        SiegeAsk::RemoveBarricade { fortress_id } => {
+            let done = winch::take_down(world, uid, npc, fortress_id);
+            answer(world, session, 23, done);
         }
         _ => return Err(Reason::NotHandled),
     }

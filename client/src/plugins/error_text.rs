@@ -978,7 +978,8 @@ const INTERACTION: &[ErrorRow] = &[
 ];
 
 /// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
-/// the application for the war and of the tax; the codes of the other requests come with them.
+/// the application for the war, of the tax, of the gates and of what is taken down; the codes of
+/// the other requests come with them.
 /// The original's server refuses a request that went to the wrong official with 0x283A, which
 /// the original's client has no text for [F OpenVSRO, e404152d5].
 const FORTRESS: &[ErrorRow] = &[
@@ -1065,6 +1066,66 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_01",
         fallback: "There is no data of application for fortress war.",
+    },
+    ErrorRow {
+        code: 0x2827,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x2828,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x283C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x2829,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_03",
+        fallback: "The structure is not available of targeting.",
+    },
+    ErrorRow {
+        code: 0x282A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_04",
+        fallback: "The behaviors are allowed to the fortress flags and the guards only.",
+    },
+    ErrorRow {
+        code: 0x282B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_05",
+        fallback: "The behaviors are allowed to the command post and the obstacles.",
+    },
+    ErrorRow {
+        code: 0x282C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
     },
 ];
 

@@ -45,6 +45,7 @@ use crate::plugins::hud::npc_dialog::model::{
     GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
+use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -57,6 +58,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
+use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
@@ -117,7 +119,7 @@ pub struct NpcDialogRoot;
 pub struct NpcSpeechScroll;
 
 /// What clicking a dialog line does.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, PartialEq)]
 enum DialogAction {
     Option(TalkOption),
     /// Takes the character to the teleporter with this id.
@@ -127,8 +129,8 @@ enum DialogAction {
     Academy,
     HonorRanking,
     TradeInfo,
-    /// Asks the official of a fortress for the plan and for the application of the guild.
-    FortressApplication,
+    /// Asks an NPC of a fortress for something.
+    Siege(SiegeAsk),
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -162,6 +164,8 @@ pub fn sync_dialog_window(
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
     trade: Res<OwnTrade>,
+    gate: Res<WinchGate>,
+    holders: Res<FortressHolders>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -412,8 +416,14 @@ pub fn sync_dialog_window(
                         }
                         if offers.contains(&FORTRESS_OFFICIAL) {
                             let (key, fallback) = FORTRESS_APPLICATION;
-                            let action = DialogAction::FortressApplication;
+                            let action = DialogAction::Siege(SiegeAsk::Application);
                             lines.push((ui(key, fallback), action, true));
+                        }
+                        let moved = row.and_then(|npc| tables.fortress_places.of_winch(npc));
+                        let member = (&*roster, &*vitals.name);
+                        let line = moved.and_then(|id| winch::line(&gate, (id, &holders), member));
+                        if let Some(((key, fallback), ask, may)) = line {
+                            lines.push((ui(key, fallback), DialogAction::Siege(ask), may));
                         }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
@@ -585,8 +595,7 @@ fn on_dialog_line(
     let Some(npc) = state.npc() else {
         return;
     };
-    let action = *action;
-    match action {
+    match action.clone() {
         DialogAction::Option(TalkOption::Talk) => {
             if let Ok(id) = ids.get(npc) {
                 request_talk(&out, id.0, TALK);
@@ -651,9 +660,8 @@ fn on_dialog_line(
         DialogAction::TradeInfo => {
             trade_info.write(OpenTradeInfo);
         }
-        DialogAction::FortressApplication => {
+        DialogAction::Siege(ask) => {
             if let Ok(id) = ids.get(npc) {
-                let ask = SiegeAsk::Application;
                 out.send(SiegeRequest { target: id.0, ask });
             }
         }
