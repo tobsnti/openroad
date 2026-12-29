@@ -160,7 +160,7 @@ struct NewsIndexItem {
 fn update(state: &mut Launcher, message: Message) -> Task<Message> {
     let _ = state;
     match message {
-        Message::Start => start_client(),
+        Message::Start => start_client(None),
         Message::Exit => exit(),
         Message::OpenSite => {
             match utils::get_env_url("SITE_URL") {
@@ -238,14 +238,17 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
                 state.pressed_button = None;
                 match kind {
                     LauncherButtonKind::Option => {
-                        utils::show_error("Option is not implemented yet.");
+                        return start_client(Some(("OPENROAD_OPEN", "options")));
                     }
-                    LauncherButtonKind::Guide => {
-                        utils::show_error("Guide is not implemented yet.");
-                    }
-                    LauncherButtonKind::Movie => {
-                        utils::show_error("Movie is not implemented yet.");
-                    }
+                    // links, as in the original launcher (a wiki and a video page)
+                    LauncherButtonKind::Guide => match utils::get_env_url("GUIDE_URL") {
+                        Some(url) => utils::open_url(url.as_str()),
+                        None => utils::show_error("GUIDE_URL is not set."),
+                    },
+                    LauncherButtonKind::Movie => match utils::get_env_url("YOUTUBE_URL") {
+                        Some(url) => utils::open_url(url.as_str()),
+                        None => utils::show_error("YOUTUBE_URL is not set."),
+                    },
                     LauncherButtonKind::Exit => {
                         return exit();
                     }
@@ -254,7 +257,7 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
                     LauncherButtonKind::Start if state.film.is_some() => {
                         return exit();
                     }
-                    LauncherButtonKind::Start => return start_client(),
+                    LauncherButtonKind::Start => return start_client(None),
                 }
             }
             Task::none()
@@ -294,8 +297,11 @@ fn update(state: &mut Launcher, message: Message) -> Task<Message> {
 
 /// Starts the game and closes the launcher, as the original's does. The client
 /// is `OPENROAD_CLIENT`, or else the `client` program next to the launcher;
-/// it inherits the launcher's working directory and environment.
-fn start_client() -> Task<Message> {
+/// it inherits the launcher's working directory and environment, plus `var`.
+/// The Option button passes `OPENROAD_OPEN=options`: the original launcher
+/// shows a settings page of its own, ours opens the client's options window,
+/// so there is one way to all options.
+fn start_client(var: Option<(&str, &str)>) -> Task<Message> {
     let client = env::var_os("OPENROAD_CLIENT")
         .map(PathBuf::from)
         .or_else(|| {
@@ -306,7 +312,9 @@ fn start_client() -> Task<Message> {
         utils::show_error("Cannot find the client: set OPENROAD_CLIENT.");
         return Task::none();
     };
-    match Command::new(&client).spawn() {
+    let mut command = Command::new(&client);
+    command.envs(var);
+    match command.spawn() {
         Ok(_) => exit(),
         Err(e) => {
             utils::show_error(&format!("Cannot start {}: {e}", client.display()));
