@@ -160,15 +160,25 @@ impl MessageBoxes<'_, '_> {
         controls: &[Element],
         wanted: impl Fn(i32) -> bool,
     ) -> LayoutEntities {
-        let s = hud_scale();
         let part = self
             .commands
             .spawn((
-                abs_node((0.0, down, on.size.0, on.size.1), s),
+                plate_node((0.0, down, on.size.0, on.size.1)),
                 Pickable::IGNORE,
                 ChildOf(on.plate),
             ))
             .id();
+        self.draw_on(part, controls, wanted)
+    }
+
+    /// Draw them on a node that is no box, where the file has them.
+    pub fn draw_on(
+        &mut self,
+        part: Entity,
+        controls: &[Element],
+        wanted: impl Fn(i32) -> bool,
+    ) -> LayoutEntities {
+        let s = hud_scale();
         let shown = controls
             .iter()
             .filter(|control| id_of(control).is_some_and(&wanted));
@@ -417,18 +427,30 @@ pub(crate) mod testing {
         section: &str,
         ids: impl IntoIterator<Item = i32>,
     ) {
-        let mut file = vec![format!("Section = {section},\"0,0,0,0\",\"0\"")];
-        file.push(String::from("{"));
-        for id in ids {
-            let control = [
-                format!("CONTROL_{id}:CIFStatic"),
-                String::from("{"),
-                format!("ID=INTEGER,\"{id}\""),
-                String::from("}"),
-            ];
-            file.extend(control);
+        sections_come_in(app, path, [(section, ids.into_iter().collect())]);
+    }
+
+    /// The same with more than one section.
+    pub(crate) fn sections_come_in<'a>(
+        app: &mut App,
+        path: &str,
+        sections: impl IntoIterator<Item = (&'a str, Vec<i32>)>,
+    ) {
+        let mut file = Vec::new();
+        for (section, ids) in sections {
+            file.push(format!("Section = {section},\"0,0,0,0\",\"0\""));
+            file.push(String::from("{"));
+            for id in ids {
+                let control = [
+                    format!("CONTROL_{id}:CIFStatic"),
+                    String::from("{"),
+                    format!("ID=INTEGER,\"{id}\""),
+                    String::from("}"),
+                ];
+                file.extend(control);
+            }
+            file.push(String::from("}"));
         }
-        file.push(String::from("}"));
         let handle = app
             .world()
             .resource::<AssetServer>()

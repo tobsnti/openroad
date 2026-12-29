@@ -28,6 +28,7 @@ at HEAD, still absent from the table below. A doc gap on a live path.
 | 9–12 | TypeID1–4 | `3/1/tid3/tid4` = equipment. tid3: 1/2/3 armor, 4 shield, 5 accessory, 6 weapon. `3/3/tid3/tid4` = expendable, of which `3/3/4/*` is **ammunition** (tid4 1 = arrow, 2 = bolt) — the one expendable that is also equipped, wearing the same secondary slot as the shield. Corpus-verified: the `3/3/4/*` bucket is exactly 8 rows across all 10 `itemdata*.txt`, all ammo |
 | 14 | Country | 0 = Chinese, 1 = European |
 | 17 | CanSell | 1 = sellable to NPCs (0 on mall/quest items) — gates the sell modal |
+| 24 | CanUse | 0 = nobody can use the item (0x704C); set on 695 of 12,061 rows, and not on two of the ten fireworks |
 | 26 | Price | NPC **buy** price; `refpricepolicyofitem` mirrors it for shop packages (sword 890) |
 | 27/28 | CostRepair / CostRevive | documented, not parsed (revive = 1.5× repair on every sampled row) |
 | 31 | SellPrice | authored per-unit NPC **sell** value (sword 890→427, HP potion 60→21; ratio floors at 0.35 by degree) |

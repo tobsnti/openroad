@@ -777,12 +777,11 @@ pub struct PlayerExtras {
     /// The game world it is in, in the low half, and which copy of it that is
     /// [F OpenVSRO, e404152d5]: 0x00010001 in all 243 captured records.
     pub world: u32,
-    /// A count-prefixed list of `u32`: the original reads a `u8` count and that
-    /// many four-byte values here `[V original handler]`; what they are is
-    /// `[U]`. Read as one byte, a count of 0 — all 243 captured records — is
-    /// right, and any other left the values unread.
+    /// The server events that run, by the ids of
+    /// [`ServerEventUpdate`](crate::agent::ingame::ServerEventUpdate) [F OpenVSRO, e404152d5].
+    /// None did in all 243 captured records.
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
-    pub unk_list: Vec<u32>,
+    pub events: Vec<u32>,
 }
 
 /// The spawn essentials extracted from a CHARACTER_DATA body: the unique id
@@ -3075,7 +3074,7 @@ mod test {
             auto_potion_delay: 0,
             blocked_whispers: vec!["Spammer".to_string()],
             world: 0x00010001,
-            unk_list: vec![5, 6],
+            events: vec![5, 6],
         };
         let bytes: bytes::Bytes = extras.clone().into();
         // the list is a u8 count and that many u32, last in the record

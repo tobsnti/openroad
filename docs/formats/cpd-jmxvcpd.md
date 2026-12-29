@@ -75,6 +75,12 @@ offsets match their computed positions in 377/377, **EOF-exact 377/377**.
 - 41 of 2,506 referenced paths are dangling (all dev-showroom compounds), so
   missing sub-resources must be tolerated.
 
+**Creatures.** Seven rows of `characterdata` have a `.cpd` as their model, two different
+ones: the Flame Master (`char\china\shinmu.cpd`) and a thief (`mob\qinshi\thief_01.cpd`).
+Their first resource is the body, with its skeleton and its clips. The others are what a
+player would wear: armour, a weapon, hair. The client hangs them on the body the same way
+(`dress_compounds` in `client/src/plugins/dynamic_resource_loader.rs`).
+
 **Loader state (#290).** `sro_formats/src/cpd.rs` now models `Type` and
 `Category` as the two `i16`s they are, validates the 12-byte signature, and has
 a real error type: the file's own offsets and its resource count are checked

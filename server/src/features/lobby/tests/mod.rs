@@ -3,6 +3,7 @@
 mod creating;
 mod deleting;
 mod join;
+mod looks;
 
 use bytes::Bytes;
 use packets::agent::prelude::{CharacterCreate, CharacterSelectionActionRequest, LobbyCharacter};

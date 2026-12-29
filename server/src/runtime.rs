@@ -435,7 +435,7 @@ fn apply(world: &mut World, connections: &mut HashMap<SessionId, Connection>, co
             drop(waiting);
         }
         Command::Disconnect(session) => {
-            world.disconnect(session);
+            world.hang_up(session);
             connections.remove(&session);
         }
         Command::Online(reply) => {

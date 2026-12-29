@@ -75,6 +75,21 @@ pub struct SiegeAuthorityUpdateAck {
     pub error_code: Option<u16>,
 }
 
+impl SiegeAuthorityUpdateAck {
+    /// The answer that tells `outcome`: 1 and the post, or 2 and the code.
+    pub fn of(outcome: Result<SiegePost, u16>) -> Self {
+        let (post, error_code) = match outcome {
+            Ok(post) => (Some(post), None),
+            Err(code) => (None, Some(code)),
+        };
+        Self {
+            result: if post.is_some() { 1 } else { 2 },
+            post,
+            error_code,
+        }
+    }
+}
+
 /// A post in the war of a guild.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct SiegePost {

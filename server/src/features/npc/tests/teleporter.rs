@@ -10,6 +10,8 @@ use packets::agent::prelude::SelectEntityRequest;
 use super::{building, npc, npc_row, opened_gate, OPENED_GATE};
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{character, frames, opcodes, send, shard, wire};
+use crate::gameworld::GameWorld;
+use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item, Position};
@@ -97,6 +99,7 @@ fn entered_by(links: &str, hero: Character) -> (World, SessionId, u32) {
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     let hole = building(OPENED_GATE, "INS_QUEST_TELEPORT", ["0"; 4], "xxx");
+    refdata.worlds.insert(63, GameWorld::default());
     refdata.add_teleports([TELEPORTERS, links, &hole]).unwrap();
     add_transport(&mut refdata, "1");
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
@@ -442,6 +445,21 @@ fn no_transport_goes_through_an_opened_gate() {
     let told = ask(&mut world, s, gate, 3, None, Some(0));
     let [first, _] = accepted();
     assert_eq!(told, [vec![first], refused(0x1C10)].concat());
+    let at = world.player(uid).unwrap().character.position;
+    assert_eq!(at, by_the_soldier());
+}
+
+/// Who may not go into the copy behind it does not go through either: here that is not
+/// open (3).
+#[test]
+fn an_opened_gate_leads_into_no_closed_copy() {
+    let (mut world, s, uid) = entered(hero(30, 100, by_the_soldier()));
+    let behind = by_the_ferry().in_layer(Layer::copy(63, 1));
+    let gate = opened_gate(&mut world, "Hero", by_the_soldier(), behind);
+    frames(&mut world, s);
+    let told = ask(&mut world, s, gate, 3, None, Some(0));
+    let [first, _] = accepted();
+    assert_eq!(told, [vec![first], refused(3)].concat());
     let at = world.player(uid).unwrap().character.position;
     assert_eq!(at, by_the_soldier());
 }

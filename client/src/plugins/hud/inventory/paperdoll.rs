@@ -20,6 +20,7 @@ use bevy::light::AmbientLight;
 use bevy::math::Vec3A;
 use bevy::prelude::*;
 use bevy::ui::Pressed;
+use packets::agent::prelude::CharacterStats;
 
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;
@@ -77,10 +78,33 @@ pub fn turn_paperdoll(
 #[derive(Component)]
 pub struct PaperDollView;
 
-/// The display-only character clone; carries the equipment ref ids it was
-/// built with so equipment changes trigger a rebuild.
+/// What a character looks like below its equipment: the characterdata row of its model, and its
+/// body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Looks {
+    pub model: u32,
+    pub shape: BodyShape,
+}
+
+impl Looks {
+    pub fn of(character: &CharacterStats) -> Self {
+        Self {
+            model: character.ref_id,
+            shape: BodyShape(character.scale),
+        }
+    }
+}
+
+/// The looks that the player tries on (`hud::appearance_change`). The clone has them instead of
+/// the character's own.
+#[derive(Resource, Default, PartialEq)]
+pub struct TriedLooks(pub Option<Looks>);
+
+/// The display-only character clone; carries the model and the equipment ref ids it was
+/// built with so changes of these trigger a rebuild.
 #[derive(Component)]
 pub struct PaperDollClone {
+    model: u32,
     equipment: Vec<u32>,
 }
 
@@ -111,11 +135,15 @@ fn equipment_refs(inventory: &Inventory) -> Vec<u32> {
 /// assembly recipe as `game_scene::spawn_selected_player`, minus the gameplay
 /// markers — body resource from the player's characterdata ref, one pending
 /// attachment per equipped item, stand animation by default.
+///
+/// One of the other sex wears nothing of the character's [F OpenVSRO, e404152d5:
+/// `CIFChangePlayerModel::SelectPlayerModel`].
 #[allow(clippy::too_many_arguments)]
 pub fn maintain_paperdoll_clone(
     target: Option<Res<PaperDollTarget>>,
     players: Query<(&CharacterInfo, &Inventory, &Transform), With<Player>>,
-    clones: Query<(Entity, &PaperDollClone)>,
+    mut clones: Query<(Entity, &PaperDollClone, &mut BodyShape)>,
+    tried: Res<TriedLooks>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
@@ -131,14 +159,22 @@ pub fn maintain_paperdoll_clone(
     let Some(stats) = &info.stats else {
         return;
     };
-    let equipment = equipment_refs(inventory);
-    match clones.single() {
-        Ok((_, clone)) if clone.equipment == equipment => return,
-        Ok((entity, _)) => commands.entity(entity).despawn(),
-        Err(_) => {}
+    let looks = tried.0.unwrap_or(Looks::of(stats));
+    let sex = |model: u32| char_data.get(&(model as i32)).and_then(|row| row.gender());
+    let equipment = if sex(looks.model) == sex(stats.ref_id) {
+        equipment_refs(inventory)
+    } else {
+        Vec::new()
+    };
+    if let Ok((entity, clone, mut shape)) = clones.single_mut() {
+        if clone.model == looks.model && clone.equipment == equipment {
+            shape.set_if_neq(looks.shape);
+            return;
+        }
+        commands.entity(entity).despawn();
     }
 
-    let Some(char_row) = char_data.get(&(stats.ref_id as i32)) else {
+    let Some(char_row) = char_data.get(&(looks.model as i32)) else {
         return;
     };
     // Mirrored like the body it echoes (`util::mesh`). Without this the doll
@@ -150,13 +186,14 @@ pub fn maintain_paperdoll_clone(
     ));
     let mut clone_cmd = commands.spawn((
         PaperDollClone {
+            model: looks.model,
             equipment: equipment.clone(),
         },
         Name::from("Paper Doll Clone"),
         // stand stance fallback; the equipped weapon overrides it below
         PreferredAnimationGroup("sword".to_string()),
         transform,
-        BodyShape(stats.scale),
+        looks.shape,
         Visibility::default(),
     ));
     if needs_winding_reversal(&transform.to_matrix()) {
@@ -280,18 +317,19 @@ pub fn tag_paperdoll_meshes(
     }
 }
 
-/// Frame the clone's full body whenever its mesh set changes, and re-pose on
-/// yaw changes. Mesh-set signature instead of measured height because skinned
-/// meshes sway with the stand animation.
+/// Frame the clone's full body whenever its mesh set changes, and pose the camera by
+/// that, by the yaw and by the clone's height. Mesh-set signature instead of measured
+/// height because skinned meshes sway with the stand animation.
 pub fn aim_paperdoll_camera(
     state: Res<InventoryState>,
+    tried: Res<TriedLooks>,
     yaw: Res<PaperDollYaw>,
     clones: Query<&GlobalTransform, With<PaperDollClone>>,
     children: Query<&Children>,
     meshes: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<Mesh3d>>,
     mut cameras: Query<(&ChildOf, &mut Transform, &mut PaperDollAim), With<PaperDollCamera>>,
 ) {
-    if !state.open {
+    if !state.open && tried.0.is_none() {
         return;
     }
     for (child_of, mut transform, mut aim) in cameras.iter_mut() {
@@ -308,7 +346,7 @@ pub fn aim_paperdoll_camera(
                 }
             }
         }
-        if signature == 0 || (signature == aim.signature && !yaw.is_changed()) {
+        if signature == 0 {
             continue;
         }
 
@@ -352,31 +390,34 @@ pub fn aim_paperdoll_camera(
         // scales its camera too, which would hide its height.
         let height = clone_gt.scale().y;
         let offset = Quat::from_rotation_y(yaw.0) * Vec3::new(0.0, 0.0, -aim.distance);
-        *transform = camera_on_mirrored((aim.focus + offset) / height, aim.focus / height);
+        let pose = camera_on_mirrored((aim.focus + offset) / height, aim.focus / height);
+        transform.set_if_neq(pose);
     }
 }
 
-/// Render and animate the paper-doll only while the inventory window is open.
-/// Compared every frame rather than on `InventoryState` changes, so a clone
-/// rebuilt while the window is closed (an equipment change) starts out held.
+/// Render and animate the paper-doll only while the inventory window is open or the
+/// player tries looks on. Compared every frame rather than on changes of these, so a
+/// clone rebuilt while the window is closed (an equipment change) starts out held.
 ///
 /// The camera of a new clone waits until it is [`Dressed`], and the window shows the
 /// clone before until then: an image that no camera draws into stays as it is.
 pub fn update_paperdoll_activity(
     state: Res<InventoryState>,
+    tried: Res<TriedLooks>,
     mut cameras: Query<(&ChildOf, &mut Camera), With<PaperDollCamera>>,
     clones: Query<(Entity, Has<AnimationHeld>), With<PaperDollClone>>,
     dressed: Query<(), With<Dressed>>,
     mut commands: Commands,
 ) {
+    let is_shown = state.open || tried.0.is_some();
     for (clone, mut camera) in cameras.iter_mut() {
-        let is_active = state.open && dressed.contains(clone.parent());
+        let is_active = is_shown && dressed.contains(clone.parent());
         if camera.is_active != is_active {
             camera.is_active = is_active;
         }
     }
     for (clone, held) in &clones {
-        match (state.open, held) {
+        match (is_shown, held) {
             (true, true) => {
                 commands.entity(clone).remove::<AnimationHeld>();
             }
@@ -393,7 +434,12 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::hud::store::ui::testing::stack;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::textdata::ClientCharacterData;
 
     #[test]
     fn the_character_turns_as_long_as_an_arrow_is_held() {
@@ -420,7 +466,10 @@ mod tests {
     fn a_clone_is_shown_when_it_wears_everything() {
         let mut app = hud_app();
         app.world_mut().resource_mut::<InventoryState>().open = true;
-        let clone = PaperDollClone { equipment: vec![] };
+        let clone = PaperDollClone {
+            model: 0,
+            equipment: vec![],
+        };
         let clone = app.world_mut().spawn(clone).id();
         let resting = Camera {
             is_active: false,
@@ -439,5 +488,58 @@ mod tests {
         app.world_mut().despawn(armour);
         let after = [shown(&mut app), shown(&mut app)];
         assert_eq!(after, [false, true]);
+    }
+
+    /// Those of the other sex are without the things of the character, whose model is 1907.
+    #[test]
+    fn the_clone_has_the_looks_that_are_tried_on() {
+        let bodies = [(1907, "1"), (1908, "1"), (1920, "0")].map(|(model, sex)| {
+            let mut row = vec![String::from("0"); 105];
+            row[58] = sex.into();
+            (model, test_row(row))
+        });
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_asset::<SroResource>()
+        .insert_resource(PaperDollTarget(Handle::default()))
+        .insert_resource(Tables {
+            character_data: ClientCharacterData::from_table(CharacterData(bodies.into())),
+            ..default()
+        })
+        .add_systems(Update, maintain_paperdoll_clone);
+        let empty = bytes::Bytes::from_static(&[0; 60]);
+        let mut stats = CharacterStats::try_from(empty).unwrap();
+        stats.ref_id = 1907;
+        let info = CharacterInfo {
+            stats: Some(stats),
+            ..default()
+        };
+        let mut worn = Inventory {
+            slots: vec![None; 45],
+            ..default()
+        };
+        worn.slots[1] = Some(stack(99, 1));
+        let player = (Player, info, worn, Transform::default());
+        app.world_mut().spawn(player);
+
+        let mut shown = |tried: Option<(u32, u8)>| {
+            let looks = tried.map(|(model, shape)| Looks {
+                model,
+                shape: BodyShape(shape),
+            });
+            app.insert_resource(TriedLooks(looks));
+            app.update();
+            let mut clones = app.world_mut().query::<(&PaperDollClone, &BodyShape)>();
+            let (clone, shape) = clones.single(app.world()).expect("one clone");
+            (clone.model, clone.equipment.len(), shape.0)
+        };
+        assert_eq!(shown(Some((1908, 0x40))), (1908, 1, 0x40));
+        assert_eq!(shown(Some((1908, 0x44))), (1908, 1, 0x44));
+        assert_eq!(shown(Some((1920, 0x44))), (1920, 0, 0x44));
+        assert_eq!(shown(None), (1907, 1, 0));
     }
 }

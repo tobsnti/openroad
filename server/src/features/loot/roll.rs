@@ -122,6 +122,9 @@ pub(super) fn roll(
     monster: &MonsterRef,
     killer: u8,
 ) -> Vec<Dropped> {
+    if world.is_guest(ref_id) {
+        return Vec::new();
+    }
     let mut chance = world.chance().fork();
     let fixed = world.gold_drop();
     let data = world.refdata();

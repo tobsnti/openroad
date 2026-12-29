@@ -14,6 +14,11 @@ pub(super) struct Dress<'a> {
 /// From which level on a robber has things of each degree.
 const DEGREES: [u32; 14] = [1, 8, 16, 24, 32, 42, 52, 64, 76, 90, 104, 120, 141, 164];
 
+/// The degree of the things that go with `level`: those of the highest it has reached.
+pub(super) fn degree(level: u32) -> usize {
+    DEGREES.iter().filter(|from| **from <= level).count()
+}
+
 /// The kinds of weapons that skills ask for, as the codes of China's have them. The robbers
 /// of Europe have skills for others, of which China has none, and nothing in their hands.
 const WEAPONS: [(u8, &str); 5] = [
@@ -72,7 +77,7 @@ pub(super) fn dress<'a>(
     codes.push(format!("ITEM_CH_{sex}_TRADE_{side}_0{}", 2 + drawn % 2));
 
     let level = row.level()?;
-    let degree = DEGREES.iter().filter(|from| **from <= level).count();
+    let degree = degree(level);
     // Where there is none of its degree, it is of the next lower one that there is.
     let find = |code: String| {
         let mut degrees = (1..=degree).rev();
