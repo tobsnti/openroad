@@ -245,8 +245,13 @@ impl Plugin for OptionsWindowPlugin {
                 // (`hud/character_info/mod.rs` reads the same pair). Nothing
                 // here touches the world; the systems only repaint the window
                 // a scene spawned, so in a scene that spawns none they are
-                // empty queries.
-                .run_if(in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting))),
+                // empty queries. `IntroV2`: the launcher's Option button opens
+                // it on the login screen (`intro_v2::open_options`).
+                .run_if(
+                    in_state(SceneState::GameWorld)
+                        .or_else(in_state(SceneState::UiTesting))
+                        .or_else(in_state(SceneState::IntroV2)),
+                ),
         )
         // The applied options must survive the window being closed, so this
         // runs regardless of whether it is open. The window mode is not here:
