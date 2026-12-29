@@ -281,3 +281,84 @@ fn hear(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::hud::system_message::model::SystemMessageLog;
+    use crate::plugins::hud::window_smoke::hud_app;
+
+    const HUNT: u32 = 30002;
+
+    /// Through the whole HUD, without the texts of the player's own files.
+    #[test]
+    fn a_line_tells_how_a_mission_goes() {
+        let mut app = hud_app();
+        let done = |whom, what| ServerMission::Done {
+            mission: HUNT,
+            whom,
+            stand: MissionStand::Same,
+            reward: HUNT,
+            what,
+        };
+        let more = MissionReward::Exp {
+            seconds: 1800,
+            exp: 0.5,
+            skill_exp: 0.25,
+        };
+        let knight = MissionReward::Monster { ref_id: 28812 };
+        let devi = MissionWhom::One {
+            name: String::from("Devi"),
+        };
+        let begins = ServerMission::Begins {
+            mission: HUNT,
+            shown: 0,
+            goal: None,
+        };
+        for (news, line) in [
+            (begins, "Mission begins."),
+            (
+                done(MissionWhom::All, more),
+                "Mission is done. For 30 minutes there is more: \
+                 Experience 50 Skill Experience Point 25%.",
+            ),
+            (
+                done(devi, more),
+                "Devi has done Mission. For 30 minutes there is more: \
+                 Experience 50 Skill Experience Point 25%.",
+            ),
+            (
+                done(MissionWhom::All, knight),
+                "Mission is done. A monster comes.",
+            ),
+            (ServerMission::Ends { mission: HUNT }, "Mission ends."),
+        ] {
+            let seen = app.world().resource::<SystemMessageLog>().pushed();
+            app.world_mut().write_message(news);
+            app.update();
+            let log = app.world().resource::<SystemMessageLog>();
+            let lines = log.after(seen).map(|line| line.text.as_str());
+            assert_eq!(lines.collect::<Vec<_>>(), [line]);
+        }
+    }
+
+    #[test]
+    fn a_reward_runs_out() {
+        let [now, left] = [100, 600].map(Duration::from_secs);
+        let more = MoreExp {
+            mission: HUNT,
+            exp: 0.5,
+            skill_exp: 0.0,
+            lasts: 4 * left,
+            ends: now + left,
+        };
+        assert_eq!(more.words(|_, english| english), ["Experience 50"]);
+        assert_eq!(more.part_left(now), 0.25);
+        let missions = Missions {
+            rewards: [(7, more)].into(),
+            ..default()
+        };
+        assert_eq!(missions.running(now).collect::<Vec<_>>(), [7]);
+        assert_eq!(missions.running(now + left).count(), 0);
+    }
+}

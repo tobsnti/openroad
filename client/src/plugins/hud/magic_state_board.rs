@@ -584,6 +584,42 @@ mod test {
         assert!(!on_the_board(false));
     }
 
+    /// Through the whole HUD: more experience for half an hour, of which ten minutes are left.
+    #[test]
+    fn what_a_mission_gives_for_a_time_has_a_place_on_the_board() {
+        use packets::agent::prelude::{Running, RunningReward, ServerMission};
+
+        const MISSION: u32 = 30001;
+        let mut app = hud_app();
+        let mut on_the_board = |news: ServerMission| {
+            app.world_mut().write_message(news);
+            app.update();
+            app.update();
+            let mut icons = app.world_mut().query::<&BuffIcon>();
+            let mut icons = icons.iter(app.world());
+            icons.any(|icon| icon.0 == GaugeSource::MissionReward(MISSION))
+        };
+        let more = RunningReward {
+            mission: MISSION,
+            reward: MISSION,
+            what: Running::Exp {
+                seconds: 1800,
+                exp: 0.5,
+                skill_exp: 0.5,
+                left: 600,
+            },
+        };
+        let over = ServerMission::RewardEnds {
+            mission: MISSION,
+            reward: MISSION,
+        };
+        assert!(!on_the_board(ServerMission::Rewards { rewards: vec![] }));
+        assert!(on_the_board(ServerMission::Rewards {
+            rewards: vec![more]
+        }));
+        assert!(!on_the_board(over));
+    }
+
     /// 0x7074 `01 05 <skill> 00` ends a buff, `01 05 <skill> <instance> 00` a link.
     #[test]
     fn the_request_for_a_link_names_its_instance() {

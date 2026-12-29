@@ -204,3 +204,110 @@ pub fn set_mark(
             missions.closed = !missions.closed;
         });
 }
+
+#[cfg(test)]
+mod tests {
+    use packets::agent::prelude::{MissionOfGoal, MissionStands, ServerMission};
+
+    use super::*;
+    use crate::assets::twodt::testing::{record, window};
+    use crate::assets::twodt::Jmxv2dtType;
+    use crate::plugins::hud::window_smoke::hud_app;
+
+    const SNOWMEN: u32 = 30002;
+
+    fn tell(app: &mut App, news: ServerMission) {
+        app.world_mut().write_message(news);
+        app.update();
+        app.update();
+    }
+
+    /// The window, and the mark at the edge.
+    fn shown(app: &mut App) -> (Option<Entity>, Option<Entity>) {
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<Entity, With<MissionWindow>>();
+        let mut marks = world.query_filtered::<Entity, With<MissionMark>>();
+        (windows.iter(world).next(), marks.iter(world).next())
+    }
+
+    /// What the window says, and what part of its gauge is full.
+    fn counted(app: &App, window: Entity) -> (String, f32) {
+        let parts = app.world().get::<MissionWindow>(window).expect("a window");
+        let text = app.world().get::<Text>(parts.count).expect("a text");
+        let gauge = app.world().get::<Gauge>(parts.gauge).expect("a gauge");
+        (text.0.clone(), gauge.0)
+    }
+
+    /// Through the whole HUD, with controls as those of the player's own file.
+    #[test]
+    fn the_window_counts_along_until_the_mission_ends() {
+        let mut app = hud_app();
+        let handle = app.world().resource::<Layout>().0.clone();
+        let file = window(&[
+            record(Jmxv2dtType::CNIFWnd, 180, 0, [780, 56, 120, 24], "wind.ddj"),
+            record(
+                Jmxv2dtType::CNIFGauge,
+                464,
+                180,
+                [803, 59, 80, 4],
+                "gage.ddj",
+            ),
+            record(Jmxv2dtType::CNIFTextBox, 586, 180, [802, 67, 80, 13], ""),
+            record(
+                Jmxv2dtType::CNIFStatic,
+                8,
+                180,
+                [779, 56, 24, 24],
+                "snow.ddj",
+            ),
+            record(
+                Jmxv2dtType::CNIFButton,
+                9,
+                180,
+                [885, 61, 16, 16],
+                "close.ddj",
+            ),
+        ]);
+        app.world_mut()
+            .resource_mut::<Assets<TwoDtAsset>>()
+            .insert(&handle, file)
+            .expect("the handle is alive");
+        assert_eq!(shown(&mut app), (None, None));
+
+        let begins = ServerMission::Begins {
+            mission: SNOWMEN,
+            shown: 1,
+            goal: Some(20),
+        };
+        tell(&mut app, begins);
+        let (Some(window), Some(mark)) = shown(&mut app) else {
+            panic!("it begins without its window or its mark");
+        };
+        assert_eq!(counted(&app, window), (String::from("0/20"), 0.0));
+
+        let missions = vec![MissionOfGoal {
+            mission: SNOWMEN,
+            count: 5,
+            goal: 20,
+        }];
+        let stands = MissionStands::Goals { missions };
+        tell(&mut app, ServerMission::Stands { stands });
+        assert_eq!(shown(&mut app), (Some(window), Some(mark)));
+        assert_eq!(counted(&app, window), (String::from("5/20"), 0.25));
+
+        // the mark closes it and opens it again
+        app.world_mut().trigger(Activate { entity: mark });
+        app.update();
+        assert_eq!(shown(&mut app), (None, Some(mark)));
+        app.world_mut().trigger(Activate { entity: mark });
+        app.update();
+        let (window, _) = shown(&mut app);
+        let window = window.expect("it is open again");
+        assert_eq!(counted(&app, window), (String::from("5/20"), 0.25));
+
+        tell(&mut app, ServerMission::Ends { mission: 30001 });
+        assert_eq!(shown(&mut app), (Some(window), Some(mark)));
+        tell(&mut app, ServerMission::Ends { mission: SNOWMEN });
+        assert_eq!(shown(&mut app), (None, None));
+    }
+}
