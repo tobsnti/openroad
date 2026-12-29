@@ -514,6 +514,11 @@ fn the_users_quests_can_be_given() {
                     assert!(there || data.worlds.is_empty(), "{code} has no world");
                     continue;
                 }
+                Task::Tool(tool) if tool.monsters.is_empty() => {
+                    assert!(!tool.given.is_empty(), "{code} has no tool");
+                    continue;
+                }
+                Task::Tool(tool) => (&tool.monsters, 0),
             };
             assert!(monsters.iter().any(placed), "{code} has no monsters");
             let nests = data.nests.iter();

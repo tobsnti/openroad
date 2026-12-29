@@ -1,8 +1,8 @@
 //! When the wars are, and which guilds apply for them.
 
-use packets::agent::guild::{GuildDonateRequest, GuildInviteRequest, GuildPromoteRequest};
+use packets::agent::guild::{GuildDonateRequest, GuildPromoteRequest};
 use packets::agent::guild_union::UnionInviteRequest;
-use packets::agent::ingame::CharacterPointsUpdate;
+use packets::agent::ingame::{CharacterPointsUpdate, GuildInviteRequest};
 use packets::agent::inventory::LastByte;
 use packets::agent::siege_request::{
     OwnApplication, PlanDate, PlanTime, SiegeAsk, SiegeDone, SiegeRequest, SiegeResponse,
