@@ -1,515 +1,563 @@
-//! Floating combat damage numbers (hitcount digits).
+//! The numbers that rise from whoever is hit.
 //!
-//! Idea: the same pooled absolute-node + `world_to_viewport` structure as
-//! [`super::nameplates`], but each slot is a row of digit `ImageNode`s with a
-//! per-popup lifetime: a [`DamagePopup`] claims a free slot, the amount's
-//! decimal digits pick the images, then the slot floats up over ~1.2s with an
-//! alpha fade, following its anchor entity while it lives (the last position
-//! is cached so killing-blow numbers survive the despawn frame). Art is
-//! `media://interface/hitcount/` — 36x60 digit canvases with the wavy
-//! per-digit vertical offset baked in, so adjacent native-size layout matches
-//! the original look. Color sets, pixel-verified: neutral = white = the local
-//! player's own damage, `_enemy` = red = damage received from monsters,
-//! `_player` = gray = other players' damage. What an ailment takes is the
-//! neutral set in a colour of its own ([`tint`]).
+//! Size, way and time are the original's [F OpenVSRO, e404152d5]. It gives them for a screen of
+//! 1600 by 1200 and stretches them with the window, each side by itself. A number stays where
+//! the blow landed; who was hit walks on without it.
+//!
+//! The pictures are the `_player` ones, white with a black shadow: a tint colours the white and
+//! leaves the shadow, so they serve for every colour. The `_enemy` ones are the same in red, and
+//! those without a suffix lack the shadow.
 
 use bevy::prelude::*;
-use bevy::ui::{UiTransform, Val2};
+use bevy::ui::{UiTargetCamera, UiTransform};
+use bevy::window::PrimaryWindow;
 
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
-use crate::plugins::hud::head::{Head, MAN};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::nameplates::NAME_GAP;
-use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
+use crate::plugins::hud::world_anchor::{move_ui_node, WorldAnchorRoot};
+use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::player::Player;
+use crate::scenes::SceneState;
 
-/// Concurrent popups; further hits while all slots are busy are dropped.
-const POOL_SIZE: usize = 32;
-/// Digits per popup (999,999 damage caps the era's numbers comfortably).
-const MAX_DIGITS: usize = 6;
-/// Seconds a popup lives.
-const LIFETIME: f32 = 1.2;
-/// Total upward drift over the lifetime, in logical px.
-const RISE_PX: f32 = 40.0;
-/// How far over the top of a character its numbers start, just over its name.
-const HIT_GAP: f32 = NAME_GAP + 3.0;
-/// Popups farther than this from the camera are not shown.
-const MAX_DISTANCE: f32 = 600.0;
-/// Lifetime fraction after which the fade-out starts.
-const FADE_START: f32 = 0.5;
+/// The screen the original measures its numbers on.
+const SCREEN: Vec2 = Vec2::new(1600.0, 1200.0);
+/// A number starts this far over the feet of who was hit, however tall.
+const OVER_FEET: f32 = 20.0;
+/// It rises so far in the second it lives.
+const RISE: f32 = 50.0;
+/// The blows of others show this near to the own figure.
+const NEAR: f32 = 200.0;
+/// So many numbers from the fights of others at once. Ours: the original draws them all.
+const MOST_OF_OTHERS: usize = 64;
 
-/// One slot root of the popup pool.
-#[derive(Component)]
-pub struct HitcountSlot;
-
-/// A digit or the critical-word image inside a slot.
-#[derive(Component)]
-pub struct HitcountGlyph;
-
-/// Live state of a claimed slot.
-#[derive(Component)]
-pub struct ActivePopup {
-    age: f32,
-    anchor: Entity,
-    /// Last known anchor head point (kept when the anchor despawns).
-    world: Vec3,
-    /// What this popup shows, for the stacking gap a newer one opens above it.
-    kind: PopupKind,
-    /// Extra height above the normal rise, opened by newer numbers on the same
-    /// anchor ([`stack_gap`]), in reference px.
-    lift: f32,
-    /// What `lift` eases toward.
-    lift_target: f32,
-}
-
-/// The three shapes a popup takes, which set how much room it needs above.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum PopupKind {
+enum Kind {
     Normal,
     Critical,
     Blocked,
 }
 
-impl PopupKind {
+impl Kind {
     fn of(popup: &DamagePopup) -> Self {
-        if popup.blocked {
-            PopupKind::Blocked
-        } else if popup.critical {
-            PopupKind::Critical
-        } else {
-            PopupKind::Normal
+        match (popup.blocked, popup.critical) {
+            (true, _) => Kind::Blocked,
+            (false, true) => Kind::Critical,
+            (false, false) => Kind::Normal,
+        }
+    }
+
+    /// How far the next number over the same victim pushes this one up, and all before it.
+    fn room(self) -> f32 {
+        match self {
+            Kind::Normal => 40.0,
+            Kind::Critical => 80.0,
+            Kind::Blocked => 50.0,
         }
     }
 }
 
-/// How far a new number pushes the numbers already floating over the same
-/// target, keyed by the NEWEST existing one's kind (the one nearest the
-/// spawn point), in the original's 1600x1200 reference pixels.
-///
-/// Origin: the original client's behaviour — every live number on that target
-/// moves up by this gap when another spawns, so a multi-hit chain reads as a
-/// column instead of digits printed over each other. Before this all popups
-/// rose from the same point and a 4-hit skill stacked its numbers into one
-/// smudge. A critical carries its word under the digits, hence the double gap.
-fn stack_gap(newest: PopupKind) -> f32 {
-    match newest {
-        PopupKind::Normal => 40.0,
-        PopupKind::Critical => 80.0,
-        PopupKind::Blocked => 50.0,
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Picture {
+    Digit(u32),
+    Critical,
+    Blocking,
+}
+
+/// What a number shows around its middle, from the back to the front. A blow that took nothing
+/// shows no digit.
+fn pictures(kind: Kind, amount: u32) -> Vec<(Picture, Rect)> {
+    let at = |x, y, size| Rect::from_center_size(Vec2::new(x, y), size);
+    let (digit, step) = match kind {
+        Kind::Normal => (Vec2::new(24.0, 40.0), 22.0),
+        Kind::Critical => (Vec2::new(36.0, 60.0), 33.0),
+        Kind::Blocked => return vec![(Picture::Blocking, at(0.0, 0.0, Vec2::new(120.0, 56.0)))],
+    };
+    let word =
+        (kind == Kind::Critical).then(|| (Picture::Critical, at(0.0, 45.0, Vec2::new(96.0, 24.0))));
+    let last = amount.checked_ilog10();
+    let right = last.map_or(0.0, |last| step * last as f32 / 2.0);
+    let digits = last.into_iter().flat_map(|last| 0..=last).map(|place| {
+        let value = amount / 10_u32.pow(place) % 10;
+        let x = right - step * place as f32;
+        (Picture::Digit(value), at(x, 0.0, digit))
+    });
+    word.into_iter().chain(digits).collect()
+}
+
+/// Whether somebody struck, or it only took health: a fire, a poison, a part of a hit on another.
+fn is_blow(set: HitcountSet) -> bool {
+    match set {
+        HitcountSet::Dealt | HitcountSet::Received | HitcountSet::Other => true,
+        HitcountSet::Ailment { .. } | HitcountSet::Part { .. } => false,
     }
 }
 
-/// Height of the reference screen [`stack_gap`] is measured in.
-const STACK_REFERENCE_HEIGHT: f32 = 1200.0;
-/// How quickly a pushed number eases to its new height (per second); fast
-/// enough to read as "making room", not as a second rise.
-const STACK_EASE_PER_SEC: f32 = 12.0;
+/// Red and white are blows, on a player and on anybody else, whoever strikes. Yellow and orange
+/// are what nobody struck.
+fn colour(set: HitcountSet, on_player: bool) -> Color {
+    match (is_blow(set), on_player) {
+        (true, true) => Color::srgb_u8(0xFF, 0x3A, 0x3A),
+        (true, false) => Color::WHITE,
+        (false, true) => Color::srgb_u8(0xFF, 0xD3, 0x3A),
+        (false, false) => Color::srgb_u8(0xFF, 0x71, 0x3A),
+    }
+}
 
-/// The digit/critical image handles per [`HitcountSet`].
+/// A number over the world, on its [`WorldAnchorRoot`].
+#[derive(Component, Debug)]
+struct HitNumber {
+    victim: Entity,
+    at: Vec3,
+    kind: Kind,
+    /// The own figure struck or was struck.
+    mine: bool,
+    age: f32,
+    /// It rises from here, since that age, up to there.
+    from: f32,
+    since: f32,
+    to: f32,
+}
+
+impl HitNumber {
+    fn height(&self) -> f32 {
+        self.from + (self.to - self.from) * (self.age - self.since).min(1.0)
+    }
+
+    fn opacity(&self) -> f32 {
+        (2.0 - 2.0 * self.age).clamp(0.0, 1.0)
+    }
+
+    /// Up at once, and on from there for another second.
+    fn push(&mut self, room: f32) {
+        self.from = self.height() + room;
+        self.since = self.age;
+        self.to += room;
+    }
+}
+
 #[derive(Resource)]
-pub struct HitcountAssets {
-    digits: [[Handle<Image>; 10]; 3],
-    critical: [Handle<Image>; 3],
-    /// The `blocking` word, shown *instead of* a number when the defender
-    /// avoided the hit (wire hit arm 2). Same three-suffix set as `critical`,
-    /// and like it pre-composited — no `_shadow` layer underneath.
-    blocking: [Handle<Image>; 3],
+struct NumberArt {
+    digits: [Handle<Image>; 10],
+    critical: Handle<Image>,
+    blocking: Handle<Image>,
 }
 
-/// The digit glyphs a popup shows, most significant first.
-///
-/// Empty for an avoided hit: wire arm 2 carries no damage word at all, so its
-/// `amount` is 0 and a plain decimal decomposition would render a literal "0"
-/// under the BLOCK word.
-fn digits_of(amount: u32, blocked: bool) -> Vec<usize> {
-    if blocked {
-        return Vec::new();
-    }
-    let mut n = amount as usize;
-    let mut ds = Vec::new();
-    loop {
-        ds.push(n % 10);
-        n /= 10;
-        if n == 0 || ds.len() == MAX_DIGITS {
-            break;
-        }
-    }
-    ds.reverse();
-    ds
-}
-
-fn set_index(set: HitcountSet) -> usize {
-    match set {
-        HitcountSet::Dealt | HitcountSet::Ailment { .. } => 0,
-        HitcountSet::Received | HitcountSet::Part { own: true } => 1,
-        HitcountSet::Other | HitcountSet::Part { own: false } => 2,
+impl NumberArt {
+    fn of(&self, picture: Picture) -> Handle<Image> {
+        let image = match picture {
+            Picture::Digit(value) => &self.digits[value as usize],
+            Picture::Critical => &self.critical,
+            Picture::Blocking => &self.blocking,
+        };
+        image.clone()
     }
 }
 
-/// The colour over a set's digits: the original draws what an ailment takes off
-/// a monster in this orange, and off a character in this yellow
-/// [F OpenVSRO, e404152d5].
-fn tint(set: HitcountSet) -> Color {
-    match set {
-        HitcountSet::Ailment { on_monster: true } => Color::srgb_u8(0xFF, 0x71, 0x3A),
-        HitcountSet::Ailment { on_monster: false } => Color::srgb_u8(0xFF, 0xD3, 0x3A),
-        _ => Color::WHITE,
-    }
+fn load_art(assets: Res<AssetServer>, mut commands: Commands) {
+    let load = |name: String| assets.load(format!("media://interface/hitcount/{name}.ddj"));
+    commands.insert_resource(NumberArt {
+        digits: std::array::from_fn(|value| load(format!("hitcount_player_{value}"))),
+        critical: load("critical_player".into()),
+        blocking: load("blocking_player".into()),
+    });
 }
 
-pub fn spawn_hitcount_pool(
+fn drop_art(mut commands: Commands) {
+    commands.remove_resource::<NumberArt>();
+}
+
+/// Raises a number for every blow that lands now.
+#[allow(clippy::too_many_arguments)]
+fn raise_numbers(
+    time: Res<Time>,
+    art: Res<NumberArt>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    hud: Query<Entity, With<Camera2d>>,
+    me: Query<(Entity, &GlobalTransform), With<Player>>,
+    figures: Query<(&GlobalTransform, Option<&RemoteEntity>)>,
+    mut popups: MessageReader<DamagePopup>,
+    mut coming: Local<Vec<(f32, DamagePopup)>>,
+    mut numbers: Query<&mut HitNumber>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    cam_query: Query<Entity, With<Camera2d>>,
 ) {
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found for hitcount popups");
+    if art.is_added() {
+        // Left over from the last stay in the world.
+        coming.clear();
+    }
+    coming.extend(popups.read().map(|popup| (popup.delay, popup.clone())));
+    let mut landed = Vec::new();
+    coming.retain_mut(|(left, popup)| {
+        *left -= time.delta_secs();
+        let lands = *left <= 0.0;
+        if lands {
+            landed.push(popup.clone());
+        }
+        !lands
+    });
+    let Some(hud) = hud.iter().next() else {
         return;
     };
 
-    // Suffix order matches `set_index`: own damage, from-monster, from-player.
-    let load_set = |suffix: &str| {
-        std::array::from_fn(|d| {
-            asset_server.load(format!(
-                "media://interface/hitcount/hitcount_{suffix}{d}.ddj"
-            ))
-        })
-    };
-    commands.insert_resource(HitcountAssets {
-        digits: [load_set(""), load_set("enemy_"), load_set("player_")],
-        critical: ["", "_enemy", "_player"].map(|suffix| {
-            asset_server.load(format!("media://interface/hitcount/critical{suffix}.ddj"))
-        }),
-        blocking: ["", "_enemy", "_player"].map(|suffix| {
-            asset_server.load(format!("media://interface/hitcount/blocking{suffix}.ddj"))
-        }),
-    });
+    let me = me.single().ok();
+    let mut of_others = numbers.iter().filter(|number| !number.mine).count();
+    let mut raised: Vec<(HitNumber, Vec<(Picture, Rect)>, Color)> = Vec::new();
+    for popup in landed {
+        let victim = popup.anchor;
+        let (feet, figure) = figures
+            .get(victim)
+            .map_or((popup.world, None), |(feet, figure)| {
+                (feet.translation(), figure)
+            });
+        let on_me = me.is_some_and(|(me, _)| me == victim);
+        let mine = on_me || popup.set == HitcountSet::Dealt;
+        let near = me.is_some_and(|(_, me)| me.translation().distance(feet) < NEAR);
+        let in_reach = near || !is_blow(popup.set);
+        let kind = Kind::of(&popup);
+        let shown = pictures(kind, popup.amount);
+        if shown.is_empty() || !mine && (!in_reach || of_others >= MOST_OF_OTHERS) {
+            continue;
+        }
+        of_others += usize::from(!mine);
 
-    for _ in 0..POOL_SIZE {
-        // moved by its root's UiTransform, never by its own Node (world_anchor)
-        let root = spawn_world_anchor_root(&mut commands, camera);
-        commands
-            .spawn((
-                HitcountSlot,
-                ChildOf(root),
-                Node {
-                    position_type: PositionType::Absolute,
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                // anchor the number's bottom-centre on the projected point
-                UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
-                layer::DAMAGE,
-                Visibility::Hidden,
-                Pickable::IGNORE,
-            ))
-            .with_children(|slot| {
-                // child 0: the digit row (digits claimed left-to-right)
-                slot.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Row,
+        let raised_now = raised.iter_mut().rev().map(|(number, ..)| number);
+        let mut earlier: Vec<&mut HitNumber> = raised_now
+            .chain(numbers.iter_mut().map(Mut::into_inner))
+            .filter(|number| number.victim == victim)
+            .collect();
+        let newest = earlier.iter().min_by(|a, b| a.age.total_cmp(&b.age));
+        if let Some(room) = newest.map(|newest| newest.kind.room()) {
+            earlier.iter_mut().for_each(|number| number.push(room));
+        }
+
+        let number = HitNumber {
+            victim,
+            at: feet + Vec3::Y * OVER_FEET,
+            kind,
+            mine,
+            age: 0.0,
+            from: 0.0,
+            since: 0.0,
+            to: RISE,
+        };
+        let on_player = on_me || figure == Some(&RemoteEntity::Player);
+        raised.push((number, shown, colour(popup.set, on_player)));
+    }
+
+    let stretch = window.size() / SCREEN;
+    for (number, shown, colour) in raised {
+        let root = (
+            number,
+            WorldAnchorRoot,
+            UiTargetCamera(hud),
+            layer::DAMAGE,
+            Visibility::Hidden,
+            DespawnOnExit(SceneState::GameWorld),
+        );
+        commands.spawn(root).with_children(|root| {
+            for (picture, place) in shown {
+                let (corner, size) = (place.min * stretch, place.size() * stretch);
+                root.spawn((
+                    ImageNode {
+                        image: art.of(picture),
+                        color: colour,
+                        image_mode: NodeImageMode::Stretch,
                         ..default()
                     },
-                    Pickable::IGNORE,
-                ))
-                .with_children(|row| {
-                    for _ in 0..MAX_DIGITS {
-                        row.spawn((
-                            HitcountGlyph,
-                            ImageNode::default(),
-                            Node {
-                                display: Display::None,
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ));
-                    }
-                });
-                // child 1: the "critical" word below the number
-                slot.spawn((
-                    HitcountGlyph,
-                    ImageNode::default(),
                     Node {
-                        display: Display::None,
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(corner.x),
+                        top: Val::Px(corner.y),
+                        width: Val::Px(size.x),
+                        height: Val::Px(size.y),
                         ..default()
                     },
                     Pickable::IGNORE,
                 ));
-            });
+            }
+        });
     }
 }
 
-pub fn cleanup_hitcounts(mut commands: Commands, slots: Query<&ChildOf, With<HitcountSlot>>) {
-    // each slot's anchor root, and the slot with it
-    for root in slots.iter() {
-        commands.entity(root.parent()).despawn();
-    }
-    commands.remove_resource::<HitcountAssets>();
-}
-
-/// The glyph image nodes of all slots (`Without` keeps it disjoint from the
-/// slot-root query despite both touching `Node`).
-type GlyphQuery<'w, 's> = Query<
-    'w,
-    's,
-    (&'static mut ImageNode, &'static mut Node),
-    (With<HitcountGlyph>, Without<HitcountSlot>),
->;
-
-/// A popup waiting out its hit-moment delay before claiming a slot.
-pub struct PendingPopup {
-    remaining: f32,
-    popup: DamagePopup,
-}
-
-/// Collect new popups, release each when its hit-moment delay elapses, then
-/// age/float/fade every active slot.
-#[allow(clippy::too_many_arguments)]
-pub fn update_hitcounts(
-    mut commands: Commands,
+/// Lets the numbers rise and fade, and ends them.
+fn move_numbers(
     time: Res<Time>,
-    assets: Option<Res<HitcountAssets>>,
-    mut popups: MessageReader<DamagePopup>,
-    camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
-    anchors: Query<Head>,
-    mut slots: Query<
-        (Entity, &ChildOf, &mut Visibility, Option<&mut ActivePopup>),
-        With<HitcountSlot>,
-    >,
-    mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
-    children: Query<&Children>,
-    mut glyphs: GlyphQuery,
-    mut pending: Local<Vec<PendingPopup>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    mut numbers: Query<(
+        Entity,
+        &mut HitNumber,
+        &mut UiTransform,
+        &mut Visibility,
+        &Children,
+    )>,
+    mut images: Query<&mut ImageNode>,
+    mut commands: Commands,
 ) {
-    let stack_scale = windows
-        .single()
-        .map_or(1.0, |w| w.height() / STACK_REFERENCE_HEIGHT);
-    // Popups released this frame, newest last: their `ActivePopup` is still a
-    // queued insert, invisible to the slot query, so stacking among them is
-    // tracked here.
-    let mut released: Vec<(Entity, Entity, PopupKind, f32)> = Vec::new();
-    let Some(assets) = assets else {
-        popups.clear();
-        pending.clear();
-        return;
-    };
-    for popup in popups.read() {
-        pending.push(PendingPopup {
-            remaining: popup.delay,
-            popup: popup.clone(),
-        });
-    }
-
-    // --- release due popups into free slots ---
-    let mut free = slots
-        .iter()
-        .filter_map(|(entity, _, _, active)| active.is_none().then_some(entity))
-        .collect::<Vec<_>>()
-        .into_iter();
-    let dt = time.delta_secs();
-    let mut i = 0;
-    while i < pending.len() {
-        pending[i].remaining -= dt;
-        if pending[i].remaining > 0.0 {
-            i += 1;
+    let stretch = window.size().y / SCREEN.y;
+    let camera = cameras.iter().find(|(camera, _)| camera.is_active);
+    for (root, mut number, mut place, mut visibility, pictures) in &mut numbers {
+        number.age += time.delta_secs();
+        let opacity = number.opacity();
+        if opacity <= 0.0 {
+            commands.entity(root).despawn();
             continue;
         }
-        let popup = pending.swap_remove(i).popup;
-        let Some(slot) = free.next() else {
-            continue; // all slots busy — drop the number
-        };
-        // Follow the anchor while it lives; a despawned anchor (killing
-        // blows land after the corpse cleanup) falls back to the snapshot.
-        let world = anchors
-            .get(popup.anchor)
-            .map(|head| head.over(HIT_GAP))
-            .unwrap_or(popup.world + Vec3::Y * (MAN + HIT_GAP));
-        let set = set_index(popup.set);
-        let digits = digits_of(popup.amount, popup.blocked);
-        let Ok(slot_children) = children.get(slot) else {
-            continue;
-        };
-        // child 0 = digit row, child 1 = the word glyph (see the pool spawn)
-        if let Ok(row_children) = children.get(slot_children[0]) {
-            for (i, child) in row_children.iter().enumerate() {
-                let Ok((mut image, mut node)) = glyphs.get_mut(child) else {
-                    continue;
-                };
-                match digits.get(i) {
-                    Some(&d) => {
-                        image.image = assets.digits[set][d].clone();
-                        image.color = tint(popup.set);
-                        node.display = Display::Flex;
-                    }
-                    None => node.display = Display::None,
+        let point = camera.and_then(|(camera, eye)| camera.world_to_viewport(eye, number.at).ok());
+        let shown = point.map_or(Visibility::Hidden, |_| Visibility::Inherited);
+        visibility.set_if_neq(shown);
+        if let Some(point) = point {
+            move_ui_node(&mut place, point - Vec2::Y * number.height() * stretch);
+        }
+        for &picture in pictures {
+            // Bevy lays an image out again whenever it is written.
+            if let Ok(mut image) = images.get_mut(picture) {
+                if image.color.alpha() != opacity {
+                    image.color.set_alpha(opacity);
                 }
             }
-        }
-        // One word slot, two mutually exclusive words: a critical needs a
-        // number and an avoided hit has none, so the two can never coincide.
-        if let Ok((mut image, mut node)) = glyphs.get_mut(slot_children[1]) {
-            let word = if popup.blocked {
-                Some(&assets.blocking[set])
-            } else if popup.critical {
-                Some(&assets.critical[set])
-            } else {
-                None
-            };
-            match word {
-                Some(handle) => {
-                    image.image = handle.clone();
-                    image.color = Color::WHITE;
-                    node.display = Display::Flex;
-                }
-                None => node.display = Display::None,
-            }
-        }
-        // Make room: push every live number over this anchor up by the gap
-        // its newest one needs.
-        let kind = PopupKind::of(&popup);
-        let newest = slots
-            .iter()
-            .filter_map(|(_, _, _, active)| active)
-            .filter(|active| active.anchor == popup.anchor)
-            .min_by(|a, b| a.age.total_cmp(&b.age))
-            .map(|active| active.kind);
-        let newest = released
-            .iter()
-            .rev()
-            .find(|(_, anchor, _, _)| *anchor == popup.anchor)
-            .map(|(_, _, kind, _)| *kind)
-            .or(newest);
-        if let Some(newest) = newest {
-            let gap = stack_gap(newest);
-            for (_, _, _, active) in slots.iter_mut() {
-                if let Some(mut active) = active.filter(|a| a.anchor == popup.anchor) {
-                    active.lift_target += gap;
-                }
-            }
-            for entry in released.iter_mut().filter(|e| e.1 == popup.anchor) {
-                entry.3 += gap;
-            }
-        }
-        released.push((slot, popup.anchor, kind, 0.0));
-        commands.entity(slot).insert(ActivePopup {
-            age: 0.0,
-            anchor: popup.anchor,
-            world,
-            kind,
-            lift: 0.0,
-            lift_target: 0.0,
-        });
-    }
-    // Same-frame releases start already pushed by the ones after them.
-    for (slot, _, _, lift) in released {
-        if lift > 0.0 {
-            commands
-                .entity(slot)
-                .entry::<ActivePopup>()
-                .and_modify(move |mut a| {
-                    a.lift = lift;
-                    a.lift_target = lift;
-                });
-        }
-    }
-
-    // --- age, follow, project, fade ---
-    let cam = camera.iter().find(|(c, _)| c.is_active);
-    for (entity, root, mut visibility, active) in slots.iter_mut() {
-        let Some(mut active) = active else {
-            continue;
-        };
-        active.age += time.delta_secs();
-        if active.age >= LIFETIME {
-            *visibility = Visibility::Hidden;
-            commands.entity(entity).remove::<ActivePopup>();
-            continue;
-        }
-        if let Ok(head) = anchors.get(active.anchor) {
-            active.world = head.over(HIT_GAP);
-        }
-        let projected = cam.and_then(|(camera, cam_gt)| {
-            if active.world.distance(cam_gt.translation()) > MAX_DISTANCE {
-                return None;
-            }
-            camera.world_to_viewport(cam_gt, active.world).ok()
-        });
-        let Some(px) = projected else {
-            if *visibility != Visibility::Hidden {
-                *visibility = Visibility::Hidden;
-            }
-            continue;
-        };
-        let t = active.age / LIFETIME;
-        let ease = (STACK_EASE_PER_SEC * time.delta_secs()).min(1.0);
-        active.lift += (active.lift_target - active.lift) * ease;
-        // ease-out rise: fast at spawn, settling near the top
-        let rise = RISE_PX * t * (2.0 - t) + active.lift * stack_scale;
-        if let Ok(mut transform) = roots.get_mut(root.parent()) {
-            move_ui_node(&mut transform, Vec2::new(px.x, px.y - rise));
-        }
-        let alpha = ((1.0 - t) / (1.0 - FADE_START)).min(1.0);
-        for child in children.iter_descendants(entity) {
-            if let Ok((mut image, _)) = glyphs.get_mut(child) {
-                image.color.set_alpha(alpha);
-            }
-        }
-        if *visibility != Visibility::Inherited {
-            *visibility = Visibility::Inherited;
         }
     }
 }
 
-/// Self-registration shim for the floating damage numbers.
-///
-/// The systems above are this module's pre-#506 form, deliberately restored.
-/// Only this wrapper is new: the HUD registry stopped taking loose systems in
-/// #589 and now names one `Plugin` per window, a contract ~40 windows share,
-/// so the three systems are registered here instead of in `hud/mod.rs`.
-///
-/// The schedules and the run condition are the ones this module had before
-/// that refactor — `GameWorld` for the pool's lifetime and
-/// `GameWorld | UiTesting` for the per-frame update. Notably NOT
-/// `super::hud_scenes`, which is a later helper and would additionally run the
-/// numbers in the offline `Skills` sandbox.
 pub struct HitcountPlugin;
 
 impl Plugin for HitcountPlugin {
     fn build(&self, app: &mut App) {
-        use crate::scenes::SceneState;
-
-        app.add_systems(OnEnter(SceneState::GameWorld), spawn_hitcount_pool)
-            .add_systems(OnExit(SceneState::GameWorld), cleanup_hitcounts)
-            .add_systems(
-                Update,
-                update_hitcounts.run_if(
-                    in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
-                ),
-            );
+        let numbers = (raise_numbers, move_numbers).chain();
+        app.add_systems(OnEnter(SceneState::GameWorld), load_art)
+            .add_systems(OnExit(SceneState::GameWorld), drop_art)
+            .add_systems(Update, numbers.run_if(in_state(SceneState::GameWorld)));
     }
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
+    use std::time::Duration;
+
     use super::*;
 
-    /// An avoided hit shows the BLOCK word alone. Its `amount` is 0 — the wire
-    /// record carries no damage word — so the digit row must stay empty rather
-    /// than print a "0" the server never sent.
     #[test]
-    fn a_blocked_popup_renders_no_digits() {
-        assert_eq!(digits_of(0, true), Vec::<usize>::new());
-        // ...even if something ever hands it an amount.
-        assert_eq!(digits_of(123, true), Vec::<usize>::new());
+    fn the_pictures_stand_around_the_middle() {
+        let places = |kind, amount| {
+            let shown = pictures(kind, amount).into_iter();
+            Vec::from_iter(shown.map(|(picture, place)| (picture, place.center(), place.size())))
+        };
+        let digit = |value, x| (Picture::Digit(value), Vec2::new(x, 0.0));
+
+        let normal = places(Kind::Normal, 1803);
+        assert!(normal
+            .iter()
+            .all(|(.., size)| *size == Vec2::new(24.0, 40.0)));
+        let normal = Vec::from_iter(normal.into_iter().map(|(what, at, _)| (what, at)));
+        let digits = [
+            digit(3, 33.0),
+            digit(0, 11.0),
+            digit(8, -11.0),
+            digit(1, -33.0),
+        ];
+        assert_eq!(normal, digits);
+
+        let critical = places(Kind::Critical, 25);
+        let word = (
+            Picture::Critical,
+            Vec2::new(0.0, 45.0),
+            Vec2::new(96.0, 24.0),
+        );
+        assert_eq!(critical[0], word);
+        assert!(critical[1..]
+            .iter()
+            .all(|(.., size)| *size == Vec2::new(36.0, 60.0)));
+        let critical = Vec::from_iter(critical[1..].iter().map(|&(what, at, _)| (what, at)));
+        assert_eq!(critical, [digit(5, 16.5), digit(2, -16.5)]);
+
+        let block = (Picture::Blocking, Vec2::ZERO, Vec2::new(120.0, 56.0));
+        assert_eq!(places(Kind::Blocked, 0), [block]);
     }
 
-    /// An ordinary amount still decomposes most-significant-first, and a
-    /// genuine zero still prints one glyph.
     #[test]
-    fn an_ordinary_amount_still_renders_its_digits() {
-        assert_eq!(digits_of(0, false), vec![0]);
-        assert_eq!(digits_of(1803, false), vec![1, 8, 0, 3]);
+    fn a_blow_that_took_nothing_shows_no_digit() {
+        assert!(pictures(Kind::Normal, 0).is_empty());
+        let critical = pictures(Kind::Critical, 0);
+        assert_eq!(critical.len(), 1);
+        assert_eq!(critical[0].0, Picture::Critical);
+    }
+
+    fn number(age: f32) -> HitNumber {
+        HitNumber {
+            victim: Entity::PLACEHOLDER,
+            at: Vec3::ZERO,
+            kind: Kind::Normal,
+            mine: true,
+            age,
+            from: 0.0,
+            since: 0.0,
+            to: RISE,
+        }
+    }
+
+    #[test]
+    fn a_number_rises_for_a_second_and_fades_in_its_second_half() {
+        let seen = |age| (number(age).height(), number(age).opacity());
+        assert_eq!(seen(0.0), (0.0, 1.0));
+        assert_eq!(seen(0.5), (25.0, 1.0));
+        assert_eq!(seen(0.75), (37.5, 0.5));
+        assert_eq!(seen(1.0), (50.0, 0.0));
+    }
+
+    #[test]
+    fn a_pushed_number_jumps_up_and_rises_on() {
+        let mut number = number(0.5);
+        number.push(40.0);
+        assert_eq!(number.height(), 65.0);
+        number.age = 1.0;
+        assert_eq!(number.height(), 77.5, "from 65 to 90, half the way");
+        assert_eq!(number.opacity(), 0.0, "it lives no longer for that");
+    }
+
+    #[test]
+    fn who_was_hit_gives_the_colour() {
+        let shade = |set, on_player| {
+            let Srgba {
+                red, green, blue, ..
+            } = colour(set, on_player).to_srgba();
+            [red, green, blue].map(|part| (part * 255.0).round() as u8)
+        };
+        for set in [HitcountSet::Dealt, HitcountSet::Other] {
+            assert_eq!(shade(set, false), [0xFF, 0xFF, 0xFF]);
+            assert_eq!(shade(set, true), [0xFF, 0x3A, 0x3A]);
+        }
+        let burns = HitcountSet::Ailment { on_monster: true };
+        for set in [burns, HitcountSet::Part { own: false }] {
+            assert_eq!(shade(set, false), [0xFF, 0x71, 0x3A]);
+            assert_eq!(shade(set, true), [0xFF, 0xD3, 0x3A]);
+        }
+    }
+
+    /// The own figure in the middle of the world, on a screen of 800 by 600.
+    fn arena() -> (App, Entity) {
+        let mut app = App::new();
+        let image = Handle::<Image>::default;
+        app.add_plugins(TaskPoolPlugin::default())
+            .init_resource::<Time>()
+            .insert_resource(NumberArt {
+                digits: std::array::from_fn(|_| image()),
+                critical: image(),
+                blocking: image(),
+            })
+            .add_message::<DamagePopup>()
+            .add_systems(Update, raise_numbers);
+        let window = Window {
+            resolution: (800, 600).into(),
+            ..default()
+        };
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.world_mut().spawn(Camera2d);
+        let me = (Player, GlobalTransform::default());
+        let me = app.world_mut().spawn(me).id();
+        (app, me)
+    }
+
+    fn victim(app: &mut App, x: f32) -> Entity {
+        let monster = (
+            RemoteEntity::Monster,
+            GlobalTransform::from_xyz(x, 5.0, 0.0),
+        );
+        app.world_mut().spawn(monster).id()
+    }
+
+    fn strike(app: &mut App, anchor: Entity, set: HitcountSet, delay: f32) {
+        app.world_mut().write_message(DamagePopup {
+            anchor,
+            world: Vec3::ZERO,
+            delay,
+            amount: 7,
+            critical: false,
+            blocked: false,
+            killing_blow: false,
+            set,
+            knockdown: None,
+            blow: None,
+        });
+    }
+
+    /// Whose numbers there are after so many seconds more.
+    fn hit_after(app: &mut App, seconds: f32) -> Vec<Entity> {
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs_f32(seconds));
+        app.update();
+        let mut numbers = app.world_mut().query::<&HitNumber>();
+        numbers
+            .iter(app.world())
+            .map(|number| number.victim)
+            .collect()
+    }
+
+    #[test]
+    fn a_number_comes_when_the_blow_lands_and_as_large_as_the_window_makes_it() {
+        let (mut app, _) = arena();
+        let foe = victim(&mut app, 50.0);
+        strike(&mut app, foe, HitcountSet::Dealt, 0.3);
+        assert!(hit_after(&mut app, 0.2).is_empty());
+        assert_eq!(hit_after(&mut app, 0.2), [foe]);
+
+        let mut numbers = app.world_mut().query::<(&HitNumber, &Children)>();
+        let (number, digits) = numbers.single(app.world()).expect("one number");
+        assert_eq!(number.at, Vec3::new(50.0, 25.0, 0.0));
+        let digit = app.world().get::<Node>(digits[0]).expect("a digit");
+        assert_eq!((digit.width, digit.height), (px(12.0), px(20.0)));
+        assert_eq!((digit.left, digit.top), (px(-6.0), px(-10.0)));
+    }
+
+    #[test]
+    fn far_from_the_own_figure_only_its_own_blows_show() {
+        let (mut app, _) = arena();
+        let [near, far] = [199.0, 201.0].map(|x| victim(&mut app, x));
+        for foe in [near, far] {
+            strike(&mut app, foe, HitcountSet::Other, 0.0);
+        }
+        assert_eq!(hit_after(&mut app, 0.0), [near]);
+        strike(&mut app, far, HitcountSet::Dealt, 0.0);
+        assert_eq!(hit_after(&mut app, 0.0), [near, far]);
+        let burns = HitcountSet::Ailment { on_monster: true };
+        strike(&mut app, far, burns, 0.0);
+        assert_eq!(hit_after(&mut app, 0.0), [near, far, far]);
+    }
+
+    #[test]
+    fn the_fights_of_others_leave_room_for_the_own_numbers() {
+        let (mut app, me) = arena();
+        let foe = victim(&mut app, 10.0);
+        for _ in 0..MOST_OF_OTHERS + 5 {
+            strike(&mut app, foe, HitcountSet::Other, 0.0);
+        }
+        strike(&mut app, me, HitcountSet::Received, 0.0);
+        strike(&mut app, foe, HitcountSet::Dealt, 0.0);
+        assert_eq!(hit_after(&mut app, 0.0).len(), MOST_OF_OTHERS + 2);
+        strike(&mut app, foe, HitcountSet::Other, 0.0);
+        assert_eq!(hit_after(&mut app, 0.0).len(), MOST_OF_OTHERS + 2);
+    }
+
+    #[test]
+    fn a_new_number_pushes_those_before_it_over_the_same_victim() {
+        let (mut app, _) = arena();
+        let [foe, other] = [10.0, 20.0].map(|x| victim(&mut app, x));
+        for anchor in [foe, other, foe, foe] {
+            strike(&mut app, anchor, HitcountSet::Dealt, 0.0);
+        }
+        hit_after(&mut app, 0.0);
+        strike(&mut app, foe, HitcountSet::Dealt, 0.0);
+        hit_after(&mut app, 0.0);
+        let mut numbers = app.world_mut().query::<&HitNumber>();
+        let numbers = numbers.iter(app.world());
+        let heights = numbers.map(|number| (number.victim, number.height()));
+        let expected = [
+            (foe, 120.0),
+            (other, 0.0),
+            (foe, 80.0),
+            (foe, 40.0),
+            (foe, 0.0),
+        ];
+        assert_eq!(Vec::from_iter(heights), expected);
     }
 }

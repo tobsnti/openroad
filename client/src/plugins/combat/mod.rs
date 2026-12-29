@@ -110,26 +110,24 @@ pub struct QueuedPopup {
     pub popup: DamagePopup,
 }
 
-/// Which hitcount art color-set a damage popup uses (pixel-verified:
-/// neutral = white, `_enemy` = red, `_player` = gray).
+/// Who deals out what a damage popup tells, and who takes it. `hud::hitcount`
+/// gives it its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitcountSet {
-    /// Damage dealt by the local player (neutral white digits).
+    /// Damage dealt by the local player.
     Dealt,
-    /// Damage the local player received (red `_enemy` digits — "from the
-    /// enemy", matching vanilla's red numbers when you get hit).
+    /// Damage the local player received.
     Received,
-    /// Damage between third parties (gray `_player` digits).
+    /// Damage between third parties.
     Other,
-    /// What an ailment took off a monster or a character (the neutral digits, tinted).
+    /// What an ailment took off a monster or a character.
     Ailment { on_monster: bool },
-    /// The part somebody takes of a hit on another: the red digits for the local
-    /// player's `own`, the gray ones for the rest.
+    /// The part somebody takes of a hit on another; the local player is `own`.
     Part { own: bool },
 }
 
 impl HitcountSet {
-    /// The digits of a hit by the local player or by another, on the local player or not.
+    /// Of a hit by the local player or by another, on the local player or not.
     pub(crate) fn of(by_local: bool, on_local: bool) -> Self {
         if by_local {
             HitcountSet::Dealt
