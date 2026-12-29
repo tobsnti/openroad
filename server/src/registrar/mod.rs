@@ -118,6 +118,7 @@ pub struct Registrar {
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
     festivals: Vec<Festival>,
+    guests: Vec<Guest>,
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
@@ -184,6 +185,13 @@ pub struct Festival {
     pub days: [(u32, u32); 2],
     /// Begins it, or ends it.
     pub turn: fn(&mut World, bool),
+}
+
+/// A monster that comes up in place of others ([`Registrar::guest`]).
+pub struct Guest {
+    pub ref_id: u32,
+    /// Whether it comes at the moment.
+    pub comes: fn(&World) -> bool,
 }
 
 /// What others know of a guild ([`Registrar::guilds`]).
@@ -770,6 +778,16 @@ impl Registrar {
         self.festivals.push(festival);
     }
 
+    /// `guest` comes up in place of every other champion. Any hit takes one HP off it, and it has
+    /// no loot but what [`Self::drops`] gives [F OpenVSRO, e404152d5].
+    pub fn guest(&mut self, guest: Guest) {
+        self.guests.push(guest);
+    }
+
+    pub(crate) fn guests(&self) -> &[Guest] {
+        &self.guests
+    }
+
     pub(crate) fn festivals(&self) -> &[Festival] {
         &self.festivals
     }
@@ -1229,6 +1247,13 @@ impl World {
         for hook in &self.registrar().zones {
             hook(self, uid, zone);
         }
+    }
+
+    /// Whether the monsters `ref_id` are guests ([`Registrar::guest`]).
+    pub(crate) fn is_guest(&self, ref_id: u32) -> bool {
+        let registrar = self.registrar();
+        let mut guests = registrar.guests.iter();
+        guests.any(|guest| guest.ref_id == ref_id)
     }
 
     /// What the character `uid` can talk about with the NPC `npc`
