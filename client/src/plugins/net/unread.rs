@@ -25,9 +25,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3405, "PenaltyNotice"),
     (0xB05B, "TransitionCastingCancelResponse"),
     (0xB059, "TeleportRecallResponse"),
-    (0x7030, "RecallQuestion"),
     (0xB030, "RecallFailure"),
-    (0xB031, "RecallAnswerAck"),
     // Nothing that a player sees follows from it in the original: who is an enemy
     // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),
