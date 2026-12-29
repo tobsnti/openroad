@@ -26,6 +26,7 @@ use packets::agent::quest::TalkMenu;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
@@ -102,8 +103,8 @@ impl NpcDialogState {
 #[derive(Message, Debug, PartialEq)]
 pub struct OpenStore {
     pub npc: Entity,
-    /// Whether a trader sells its bargain goods now, which it does only at times.
-    pub bargains: bool,
+    /// Of a trader, whether it sells its bargain goods now, which it does only at times.
+    pub bargains: Option<bool>,
 }
 
 /// "Open this NPC's storage window" — consumed by `hud::storage`.
@@ -184,6 +185,7 @@ pub fn on_talk_response(
     mut consignment: MessageWriter<OpenConsignment>,
     mut grant: MessageWriter<OpenGrant>,
     mut store: MessageWriter<OpenStore>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for ack in acks.read() {
         match ack {
@@ -200,7 +202,7 @@ pub fn on_talk_response(
                         grant.write(OpenGrant { npc });
                     }
                     (Some(npc), TRADE) => {
-                        let bargains = *extra == Some(1);
+                        let bargains = Some(*extra == Some(1));
                         store.write(OpenStore { npc, bargains });
                     }
                     _ => {}
@@ -208,6 +210,7 @@ pub fn on_talk_response(
             }
             TalkResponse::Failure(code) => {
                 debug!("npc talk: 0xB046 rejection (code {code:#06x})");
+                refusals.write(Refusal::Interaction(*code));
             }
             TalkResponse::Other(result) => {
                 warn!("npc talk: 0xB046 with result {result:#04x}, which the original reads as nothing more");
@@ -294,6 +297,7 @@ pub fn close_on_walk_away(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use bytes::Bytes;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
@@ -359,8 +363,8 @@ mod test {
         assert_eq!(*state, NpcDialogState::Closed);
     }
 
-    /// The NPC agrees to every option, and four of them wait for that. A trader says with it
-    /// whether its bargain goods are on sale.
+    /// Four of its options wait for that. A trader says with it whether its bargain goods are on
+    /// sale. An NPC that does not agree says why.
     #[test]
     fn what_the_npc_keeps_opens_once_it_agrees() {
         let mut app = app();
@@ -369,6 +373,7 @@ mod test {
             .add_message::<OpenConsignment>()
             .add_message::<OpenGrant>()
             .add_message::<OpenStore>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_talk_response);
         let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
         for (talk_id, extra) in [
@@ -382,6 +387,8 @@ mod test {
             app.world_mut()
                 .write_message(TalkResponse::Success { talk_id, extra });
         }
+        let too_far = TalkResponse::Failure(0x1C07);
+        app.world_mut().write_message(too_far);
         app.update();
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGuildStorage>>();
         assert_eq!(
@@ -393,7 +400,8 @@ mod test {
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGrant>>();
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenGrant { npc }]);
         let mut asked = app.world_mut().resource_mut::<Messages<OpenStore>>();
-        let stores = [false, true].map(|bargains| OpenStore { npc, bargains });
+        let stores = [Some(false), Some(true)].map(|bargains| OpenStore { npc, bargains });
         assert_eq!(asked.drain().collect::<Vec<_>>(), stores);
+        assert_eq!(refusals_told(&mut app), [Refusal::Interaction(0x1C07)]);
     }
 }

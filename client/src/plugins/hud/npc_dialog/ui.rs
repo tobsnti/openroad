@@ -572,7 +572,7 @@ fn on_dialog_line(
                     request_talk(&out, id.0, TRADE);
                 }
             } else {
-                let bargains = false;
+                let bargains = None;
                 store.write(OpenStore { npc, bargains });
             }
         }

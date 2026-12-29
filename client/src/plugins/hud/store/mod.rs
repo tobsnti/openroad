@@ -59,6 +59,7 @@ impl Plugin for StorePlugin {
                 Update,
                 (
                     goods::on_goods_prices.after(on_talk_response),
+                    goods::open_transport_bag,
                     goods::buy_drop_on_bag.before(ui::finish_store_carry),
                     goods::sell_drop_on_store,
                     goods::end_deal_with_store.after(model::close_store_with_dialog),

@@ -11,16 +11,16 @@ use super::ui::{QuantityModal, QuantityPrompt};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
 use crate::scenes::SceneState;
 
-const SECTION: &str = "MsgBoxSimple";
+pub(super) const SECTION: &str = "MsgBoxSimple";
 /// The original makes the box wider for longer words. Here they take a second line.
 const WIDTH: i32 = 360;
 const HEIGHT: f32 = 151.0;
 
 // Its controls, by their `ID`.
-const WORDS: i32 = 251;
-const YES: i32 = 252;
-const NO: i32 = 253;
-const SHOWN: [i32; 3] = [WORDS, YES, NO];
+pub(super) const WORDS: i32 = 251;
+pub(super) const YES: i32 = 252;
+pub(super) const NO: i32 = 253;
+pub(super) const SHOWN: [i32; 3] = [WORDS, YES, NO];
 
 /// The sale that waits for a yes.
 #[derive(Resource, Default)]

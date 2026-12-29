@@ -1,7 +1,7 @@
-//! The bargain goods of a trader, which it sells only at times.
+//! How the store of a trader closes that sells its bargain goods, which it does only at times.
 //!
-//! Its store closes with the sale. Who bought some buys no more for ten minutes once the talk is
-//! over, and so is asked before it closes the store `[F OpenVSRO, e404152d5: CGInterface]`.
+//! It closes with that sale. Who bought some buys no more for ten minutes once the talk is over,
+//! and so is asked before the store closes `[F OpenVSRO, e404152d5: CGInterface]`.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -60,17 +60,9 @@ pub fn close_after_sale(
     ids: Query<&NetworkId>,
     mut dialog: ResMut<NpcDialogState>,
 ) {
-    let is_over = |notice: &NoticeUpdate| {
-        matches!(
-            notice,
-            NoticeUpdate::Raw {
-                code: SALE_OVER,
-                ..
-            }
-        )
-    };
-    if notices.read().filter(|notice| is_over(notice)).count() > 0 && sale.is_on && sale.may_leave()
-    {
+    let mut notices = notices.read();
+    let is_over = notices.any(|notice| notice.code() == SALE_OVER);
+    if is_over && sale.is_on && sale.may_leave() {
         end_talk(&out, &ids, &mut dialog);
     }
 }
@@ -117,4 +109,86 @@ fn on_yes(
 
 fn on_no(_: On<Activate>, mut sale: ResMut<BargainSale>) {
     sale.is_leaving = false;
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+
+    use super::super::for_good::{NO, SECTION, SHOWN, WORDS, YES};
+    use super::super::model::close_store_with_dialog;
+    use super::super::ui::testing::store_of;
+    use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
+    use crate::plugins::hud::npc_dialog::model::{DialogPage, TRADE};
+
+    const TRADER: u32 = 3;
+
+    /// Who has bought some of the goods is asked first.
+    #[test]
+    fn the_store_closes_with_the_sale() {
+        for (bought, answer, closes) in [
+            (false, None, true),
+            (true, None, false),
+            (true, Some(YES), true),
+            (true, Some(NO), false),
+        ] {
+            let mut app = box_app();
+            let (connection, _peer) = SilkroadConnection::loopback();
+            app.world_mut().spawn((connection, AgentConnection));
+            let npc = app.world_mut().spawn(NetworkId(TRADER)).id();
+            let mut store = store_of(TRADER);
+            store.session.as_mut().expect("the store").npc = npc;
+            let mut sale = BargainSale::of_store(true);
+            sale.bought = bought;
+            app.insert_resource(store)
+                .insert_resource(sale)
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers: vec![TRADE],
+                })
+                .add_message::<NoticeUpdate>()
+                .add_systems(
+                    Update,
+                    (
+                        close_store_with_dialog,
+                        forget_with_store,
+                        close_after_sale,
+                        draw_question,
+                    )
+                        .chain(),
+                );
+            let (code, tail) = (SALE_OVER, Bytes::new());
+            app.world_mut()
+                .write_message(NoticeUpdate::Raw { code, tail });
+            app.update();
+            if bought {
+                file_comes(&mut app, SECTION, SHOWN);
+                let words = text_on(app.world_mut(), WORDS).expect("the question");
+                assert!(words.starts_with("You cannot purchase bargain priced special goods"));
+            }
+            if let Some(answer) = answer {
+                let entity = control(app.world_mut(), answer).expect("the box is drawn");
+                app.world_mut().trigger(Activate { entity });
+            }
+            app.update();
+
+            let case = format!("bought: {bought}, answer: {answer:?}");
+            let world = app.world_mut();
+            let asks = control(world, YES).is_some();
+            assert_eq!(asks, bought && answer.is_none(), "{case}");
+            let is_closed = world.resource::<StoreState>().session.is_none();
+            assert_eq!(is_closed, closes, "{case}");
+            let mut connections = world.query::<&SilkroadConnection>();
+            let told = connections.single(world).expect("the connection").queued();
+            let end_of_talk = (0x704B, vec![3, 0, 0, 0]);
+            assert_eq!(
+                told,
+                Vec::from_iter(closes.then_some(end_of_talk)),
+                "{case}"
+            );
+        }
+    }
 }
