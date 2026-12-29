@@ -8,7 +8,9 @@
 //! engine, a type the preferred group (the class of the weapon) lacks comes
 //! from the group "default", the rule of `SroResource::find_animation`.
 
-use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK};
+use crate::assets::bsr::resource::{
+    ANIM_TYPE_ATTACKS, ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK,
+};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 
 /// What a body does, as far as the choice of its clip goes.
@@ -16,6 +18,12 @@ use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 pub enum Act {
     /// Standing still: the loop a body starts with.
     Stand,
+    /// On its way: the run loop. Nothing stands in for it; a falcon flies with
+    /// it (`plugins/skills/falcon.rs`).
+    Run,
+    /// A blow of its own: the first swing of a basic attack. Nothing stands in
+    /// for it either; a falcon strikes with it.
+    Strike,
     /// What its wearer plays, by the type of the wearer's clip: wings beat
     /// with the one who wears them. A piece stands for what it has no clip
     /// for (ours, `plugins/player/wings.rs`).
@@ -48,6 +56,8 @@ pub fn resolve_clip<'l>(
     let of = |anim_type| first_clip(library, input.group, anim_type);
     match input.act {
         Act::Stand => of(ANIM_TYPE_STAND),
+        Act::Run => of(ANIM_TYPE_RUN),
+        Act::Strike => of(ANIM_TYPE_ATTACKS[0]),
         Act::Follow(theirs) => of(theirs).or_else(|| of(ANIM_TYPE_STAND)),
     }
 }
