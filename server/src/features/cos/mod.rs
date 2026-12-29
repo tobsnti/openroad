@@ -6,7 +6,8 @@
 //! comes along to another place, but a client that leaves loses it
 //! [F OpenVSRO, 3fd41c714]. A pet is on its own legs ([`Companion`]), and belongs to
 //! the item that calls it (`pets`). A transport is both in turn, and belongs to its
-//! owner (`transport`).
+//! owner (`transport`). A guild's mercenaries are on their own legs too, but belong to nothing
+//! of their owner's, and go when their time is up (`mercenary`).
 //!
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
@@ -19,6 +20,7 @@ mod fetch;
 mod follow;
 mod growth;
 mod hunger;
+mod mercenary;
 mod name;
 mod pets;
 mod rent;
@@ -32,7 +34,7 @@ mod tests;
 mod transport;
 
 use packets::agent::ingame::EmoteUpdate;
-use packets::agent::pet::{CosKind, PetActionRequest, EMOTE_CHARM};
+use packets::agent::pet::{PetActionRequest, EMOTE_CHARM};
 use packets::Packet;
 
 use crate::companion::Companion;
@@ -47,6 +49,7 @@ pub(crate) fn register(r: &mut Registrar) {
     follow::register(r);
     growth::register(r);
     hunger::register(r);
+    mercenary::register(r);
     name::register(r);
     pets::register(r);
     rent::register(r);
@@ -102,9 +105,9 @@ fn beside(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
     (pet.owner == uid && pet.hp > 0).then_some(pet)
 }
 
-/// The same, if an item called it: a pet, and no transport.
+/// The same, if an item called it: a pet, and no transport or mercenary.
 fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
-    beside(world, uid, pet).filter(|pet| pet.kind != CosKind::Transport)
+    beside(world, uid, pet).filter(|pet| pet.kind.is_pet())
 }
 
 /// The code of the first of `refusals` that applies.

@@ -17,8 +17,11 @@ use bevy::prelude::*;
 use packets::agent::prelude::CharacterFinished;
 
 use crate::assets::textdata::skilldata::SkillDataRow;
-use crate::assets::textdata::skilleffect::{slot_to_anim_type, EffectPhase, SkillAniSet};
+use crate::assets::textdata::skilleffect::{
+    slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission,
+};
 use crate::commands::SkeletonBinding;
+use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
     ActiveAttack, AttackOrder, AttackSwing, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
@@ -33,6 +36,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
+use crate::plugins::skills::falling::Fall;
 use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
@@ -139,6 +143,8 @@ pub struct SkillSwingStarted {
     /// is free again. `0.0` when no clip played (an imbue, or a group missing
     /// the shot animation).
     pub duration_secs: f32,
+    /// Whether the skill has a loop to wait in before it goes off.
+    pub waits: bool,
     /// The offensive cast's victim (target-anchored and projectile
     /// emissions need it).
     pub target: Option<Entity>,
@@ -1741,7 +1747,7 @@ pub(super) fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
 /// about world Y, then pitch about local X, no roll) — holds an arcing
 /// projectile's nose on its flight tangent, where the yaw-only helpers
 /// would fly it level through the parabola.
-fn pitched_shot_rotation(dir: Vec3) -> Quat {
+pub(super) fn pitched_shot_rotation(dir: Vec3) -> Quat {
     let horizontal = (dir.x * dir.x + dir.z * dir.z).sqrt();
     if horizontal < f32::EPSILON && dir.y.abs() < f32::EPSILON {
         return Quat::IDENTITY;
@@ -1896,6 +1902,7 @@ pub fn spawn_cast_effects(
     tables: Res<Tables>,
     skeletons: Query<&SkeletonBinding>,
     transforms: Query<&GlobalTransform>,
+    others: Query<&RemoteEntity>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
@@ -1912,10 +1919,11 @@ pub fn spawn_cast_effects(
             .get(swing.owner)
             .map(|gt| gt.translation())
             .unwrap_or_default();
-        let target_pos = swing
-            .target
-            .and_then(|target| transforms.get(target).ok())
-            .map(|gt| gt.translation());
+        let target = swing.target.and_then(|target| transforms.get(target).ok());
+        let target_pos = target.map(|gt| gt.translation());
+        // What stands at the target is off it in the directions of the target.
+        let turn = target.map(|gt| gt.rotation()).unwrap_or_default();
+        let off_target = |emission: &SkillEmission| turn * (emission.target_offset * SRO_MIRROR);
         let caster_bone = |bone: &Option<String>| {
             skeletons
                 .get(swing.wrapper)
@@ -1942,11 +1950,40 @@ pub fn spawn_cast_effects(
             }
         }
 
+        // The skills of other players do not shake the view.
+        let shakes_view = others.get(swing.owner) != Ok(&RemoteEntity::Player);
+        for shake in entry.shakes.iter().filter(|_| shakes_view) {
+            if let Some(delay) = begins_at(swing, shake.phase, shake.start_event) {
+                shake_in(delay, swing.wrapper, shake.shake, &mut commands);
+            }
+        }
+
+        // What a flying object does where it lands: its sound, its shake, and what it
+        // bursts into.
+        let land = |emission: &SkillEmission, secs: f32, at: Vec3, commands: &mut Commands| {
+            if let Some(sound) = &emission.arrival_sound {
+                sound_in(secs, swing.wrapper, sound, commands);
+            }
+            if let Some(shake) = emission.arrival_shake.filter(|_| shakes_view) {
+                shake_in(secs, swing.wrapper, shake, commands);
+            }
+            if let Some(impact) = &emission.impact_efp {
+                spawn_impact_effect(commands, &asset_server, impact, caster_pos, at, secs);
+            }
+        };
+
         for emission in &entry.emissions {
             let Some(delay) = begins_at(swing, emission.phase, emission.start_event) else {
                 continue;
             };
             let name = Name::new(format!("skill effect: {}", emission.efp_path));
+
+            let fall = target_pos.and_then(|target| Fall::of(emission, target, delay));
+            if let Some(fall) = fall {
+                fall.begin(emission, name, &asset_server, &mut commands);
+                land(emission, fall.lands, fall.to, &mut commands);
+                continue;
+            }
 
             // READY loops through the whole wind-up, then vanishes as the
             // shot lands; SHOT one-shots are trimmed to one program cycle.
@@ -1984,9 +2021,9 @@ pub fn spawn_cast_effects(
                 let model = crate::plugins::dynamic_resource_loader::UnloadedResource(
                     asset_server.load(format!("data://{}", emission.efp_path)),
                 );
-                if let (true, Some(to)) = (is_mov, target_pos) {
+                if let (true, Some(target)) = (is_mov, target_pos) {
                     let from = caster_pos + Vec3::Y * EFFECT_MID_HEIGHT;
-                    let to = to + Vec3::Y * EFFECT_MID_HEIGHT;
+                    let to = target + Vec3::Y * EFFECT_MID_HEIGHT;
                     let speed =
                         projectile_speed(emission.mov_speed, swing.flying_speed, from.distance(to));
                     let flight_secs = from.distance(to) / speed;
@@ -2068,21 +2105,8 @@ pub fn spawn_cast_effects(
                             scale: Vec3::splat(1.0 / ARROW_SCALE),
                         },
                     );
-                    let arrival = delay + flight_secs;
-                    if let Some(sound) = &emission.arrival_sound {
-                        sound_in(arrival, swing.wrapper, sound, &mut commands);
-                    }
-                    // ObjName2: the arrow's impact explosion at the target.
-                    if let Some(impact) = &emission.impact_efp {
-                        spawn_impact_effect(
-                            &mut commands,
-                            &asset_server,
-                            impact,
-                            caster_pos,
-                            to + emission.target_offset - Vec3::Y * EFFECT_MID_HEIGHT,
-                            arrival,
-                        );
-                    }
+                    let at = target + emission.target_offset;
+                    land(emission, delay + flight_secs, at, &mut commands);
                 } else if is_target_directed {
                     // A target-directed MODEL. The `.bsr` test above runs
                     // BEFORE act-type routing, so these used to fall into the
@@ -2103,8 +2127,9 @@ pub fn spawn_cast_effects(
                         model,
                         crate::plugins::dynamic_resource_loader::MirroredResource,
                         TimedEffect::new(delay + lifetime),
-                        Transform::from_translation(to + emission.target_offset)
-                            .with_rotation(model_shot_rotation(caster_pos, to)),
+                        Transform::from_translation(to + off_target(emission))
+                            .with_rotation(model_shot_rotation(caster_pos, to))
+                            .with_scale(SRO_MIRROR),
                         Visibility::Inherited,
                         name,
                     ));
@@ -2210,20 +2235,8 @@ pub fn spawn_cast_effects(
                         sample: Timer::from_seconds(0.0, TimerMode::Once),
                     });
                 }
-                if let Some(sound) = &emission.arrival_sound {
-                    sound_in(delay + flight_secs, swing.wrapper, sound, &mut commands);
-                }
-                // ObjName2: impact explosion where the projectile lands.
-                if let Some(impact) = &emission.impact_efp {
-                    spawn_impact_effect(
-                        &mut commands,
-                        &asset_server,
-                        impact,
-                        caster_pos,
-                        target + emission.target_offset,
-                        delay + flight_secs,
-                    );
-                }
+                let at = target + emission.target_offset;
+                land(emission, delay + flight_secs, at, &mut commands);
                 continue;
             }
 
@@ -2243,79 +2256,19 @@ pub fn spawn_cast_effects(
                     );
                     continue;
                 };
-                // A MOV type on an AT_TARGET row flies the object from
-                // StartOffset to TargetOffset around the target itself —
-                // Snow Storm's icicle rain authors (x,100,z) → (x,0,z) with
-                // MOV_STRAIGHT,<stagger_ms>,200,300: 20 mini-projectiles
-                // falling straight down, spread over ~a second. The travel
-                // frame comes entirely from those offsets (the icicle .efp
-                // has no rotation/gravity content; +Z = travel like every
-                // directional .efp).
-                let travel = emission.target_offset - emission.start_offset;
-                if emission.mov && travel.length_squared() > f32::EPSILON {
-                    let delay = delay + emission.mov_delay_ms as f32 / 1000.0;
-                    let from = to + emission.start_offset;
-                    let speed = if emission.mov_speed > 0.0 {
-                        emission.mov_speed
-                    } else {
-                        (travel.length() / PROJECTILE_FLIGHT_SECS).max(1.0)
-                    };
-                    let dir = travel.normalize();
-                    // Half-turn like model_shot_rotation: the flyer's body is
-                    // a .bms MESH node inside the .efp (ice-atteck-piece), and
-                    // meshes follow the model convention (nose at −Z) rather
-                    // than the particle +Z frame — without it the icicles
-                    // fell base-first, pointing up (playtest-calibrated on
-                    // Ice Rain, the only corpus users of AT_TARGET+MOV).
-                    let rotation =
-                        pitched_shot_rotation(dir) * Quat::from_rotation_y(std::f32::consts::PI);
-                    commands.spawn((
-                        DelayedEffect {
-                            handle: handle.clone(),
-                            timer: Timer::from_seconds(delay, TimerMode::Once),
-                        },
-                        SkillProjectile {
-                            to: to + emission.target_offset,
-                            speed,
-                            arc: emission.arc,
-                            model_frame: true,
-                            from: None,
-                            progress: 0.0,
-                        },
-                        TimedEffect::new(delay + travel.length() / speed + 1.0),
-                        Transform::from_translation(from)
-                            .with_rotation(rotation)
-                            .with_scale(SRO_MIRROR),
-                        Visibility::Visible,
-                        name,
-                    ));
-                    if let Some(sound) = &emission.arrival_sound {
-                        let arrival = delay + travel.length() / speed;
-                        sound_in(arrival, swing.wrapper, sound, &mut commands);
-                    }
-                    // ObjName2: the landing burst, when the flyer arrives.
-                    if let Some(impact) = &emission.impact_efp {
-                        spawn_impact_effect(
-                            &mut commands,
-                            &asset_server,
-                            impact,
-                            caster_pos,
-                            to + emission.target_offset,
-                            delay + travel.length() / speed,
-                        );
-                    }
-                    continue;
-                }
+                // Its row can let it wait.
+                let delay = delay + emission.mov_delay_ms as f32 / 1000.0;
+                let offset = match emission.act_type.as_str() {
+                    "AT_DMG_POS" => emission.start_offset,
+                    _ => off_target(emission),
+                };
                 commands.spawn((
                     DelayedEffect {
                         handle: handle.clone(),
                         timer: Timer::from_seconds(delay, TimerMode::Once),
                     },
                     TimedEffect::new(delay + lifetime),
-                    // TODO: authored start/target offsets are applied in world
-                    // axes; the corpus is predominantly (0, y, 0) where the
-                    // shot yaw + mirror are a no-op.
-                    Transform::from_translation(to + emission.start_offset)
+                    Transform::from_translation(to + offset)
                         .with_rotation(shot_rotation(caster_pos, to))
                         .with_scale(SRO_MIRROR),
                     Visibility::Visible,
@@ -2326,17 +2279,6 @@ pub fn spawn_cast_effects(
                         start_delay: delay,
                     },
                 ));
-                // ObjName2: an AT_TARGET row's secondary burst at the target.
-                if let Some(impact) = &emission.impact_efp {
-                    spawn_impact_effect(
-                        &mut commands,
-                        &asset_server,
-                        impact,
-                        caster_pos,
-                        to + emission.target_offset,
-                        delay,
-                    );
-                }
                 continue;
             }
 
@@ -2541,11 +2483,17 @@ pub fn apply_pending_hits(
 // unparented effect spawn.
 #[cfg(test)]
 mod tests {
+    use bevy::app::TaskPoolPlugin;
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::assets::efp::JMXVEFF;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::net::guild::GuildRoster;
+    use crate::plugins::skills::sounds::DelayedSound;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
@@ -2600,6 +2548,85 @@ mod tests {
         // ...and forgetting a cast that was never predicted says so, which is
         // what stops its refusal from retracting somebody else's clip.
         assert!(!predicted.forget(7185), "nothing left to retract");
+    }
+
+    /// One thing falls beside the target and bursts where it lands. Another stands there, at
+    /// an offset that turns with the target. Each waits as long as its row says.
+    #[test]
+    fn a_skill_sets_things_on_its_target() {
+        let row = |cells: &[(usize, &str)]| {
+            let mut row = vec![""; 28];
+            let common = [(1, "SKILL_A"), (2, "SHOT"), (3, "1"), (13, "AT_TARGET")];
+            for (at, cell) in common.iter().chain(cells) {
+                row[*at] = cell;
+            }
+            row.join("\t")
+        };
+        let rock = row(&[
+            (14, "MOV_STRAIGHT,300,200,200"),
+            (18, "rock.bsr"),
+            (20, "10,100,0"),
+            (22, "10,0,0"),
+            (23, "burst.efp"),
+            (27, "thud.wav"),
+        ]);
+        let dust = row(&[
+            (14, "MOV_NONE,200,0,0"),
+            (18, "dust.efp"),
+            (20, "0,50,0"),
+            (22, "0,5,8"),
+        ]);
+        let sheet = format!(
+            "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{rock}\n{dust}",
+            "\t".repeat(24)
+        );
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<SroResource>()
+            .init_asset::<JMXVEFF>()
+            .add_message::<SkillSwingStarted>()
+            .insert_resource(Tables {
+                skill_effects: ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap()),
+                ..default()
+            });
+        let world = app.world_mut();
+        let caster = world.spawn(GlobalTransform::IDENTITY).id();
+        let place = Transform::from_xyz(0.0, 0.0, 50.0)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        let target = world.spawn(GlobalTransform::from(place)).id();
+        world.write_message(SkillSwingStarted {
+            owner: caster,
+            wrapper: caster,
+            skill_id: None,
+            codename: "SKILL_A".into(),
+            charge_secs: 0.0,
+            hit_times: vec![0.5],
+            duration_secs: 1.0,
+            waits: false,
+            target: Some(target),
+            flying_speed: None,
+            instance: None,
+            flight_secs: 0.0,
+        });
+        world.run_system_once(spawn_cast_effects).unwrap();
+
+        let mut rocks = world.query::<(&Transform, &SkillProjectile, &ProjectileLaunch)>();
+        let (from, rock, begins) = rocks.single(world).unwrap();
+        assert_eq!(from.translation, Vec3::new(-10.0, 100.0, 50.0));
+        assert_eq!(rock.to, Vec3::new(-10.0, 0.0, 50.0));
+        assert_eq!(begins.0.duration().as_millis(), 800);
+
+        let mut effects = world.query::<(&Transform, &DelayedEffect)>();
+        let effects = effects.iter(world).map(|(at, effect)| {
+            let begins = effect.timer.duration().as_millis();
+            (begins, at.translation.round())
+        });
+        let dust = (700, Vec3::new(8.0, 5.0, 50.0));
+        let burst = (1300, Vec3::new(-10.0, 0.0, 50.0));
+        let mut effects: Vec<_> = effects.collect();
+        effects.sort_by_key(|(begins, _)| *begins);
+        assert_eq!(effects, [dust, burst]);
+        assert_eq!(world.query::<&DelayedSound>().iter(world).count(), 1);
     }
 
     /// The emission's own authored speed wins over skilldata's, which is a

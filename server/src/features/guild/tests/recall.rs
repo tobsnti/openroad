@@ -17,13 +17,14 @@ pub(super) fn add_scroll(refdata: &mut RefData) {
     refdata.add_items(&scroll).unwrap();
 }
 
-/// [`two`] with a guild of level 5. Each of the three has two scrolls.
+/// [`two`] with a guild of level 5, off the battlefield. Each of the three has two scrolls.
 fn with_scrolls() -> (World, [(SessionId, u32); 3]) {
     let (mut world, cast, _) = two();
     roster::guild_mut(&mut world, 1).level = 5;
     for (_, uid) in cast {
-        let bag = &mut world.player_mut(uid).unwrap().character.bag;
-        bag.push(item(SLOT, RECALL, 2));
+        let character = &mut world.player_mut(uid).unwrap().character;
+        character.position.region = REGION + 1;
+        character.bag.push(item(SLOT, RECALL, 2));
     }
     (world, cast)
 }
@@ -71,4 +72,12 @@ fn only_the_master_of_a_high_guild_calls_it() {
     assert_eq!(use_scroll(&mut world, kiro), refusal(0x18BC));
     roster::guild_mut(&mut world, 1).level = 4;
     assert_eq!(use_scroll(&mut world, hero), refusal(0x18BC));
+}
+
+#[test]
+fn nobody_is_called_to_a_battlefield() {
+    let (mut world, [(hero, uid), ..]) = with_scrolls();
+    let character = &mut world.player_mut(uid).unwrap().character;
+    character.position.region = REGION;
+    assert_eq!(use_scroll(&mut world, hero), refusal(0x18C2));
 }

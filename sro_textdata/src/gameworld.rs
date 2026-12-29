@@ -86,6 +86,26 @@ pub struct RefStartPos {
     pub z: f32,
 }
 
+/// `_RefGameWorldBindGameWorldGroup`, from there too: which worlds belong together. Who was in
+/// a copy of one is kept out of all their other copies for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Row)]
+#[row(files = ["refgameworldbindgameworldgroup.tsv"], columns = 4, service)]
+pub struct RefWorldGroup {
+    #[row(skip = 1)]
+    pub world: u16,
+    pub group: u16,
+}
+
+/// One row of `groupworld_config_forclient.txt`: a setting of such worlds.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["groupworld_config_forclient.txt"], columns = 3)]
+pub struct WorldGroupSetting {
+    pub group: u16,
+    /// `TIMEDJOB_COOL_TIME_FORCLIENT`, for how many minutes, and others.
+    pub key: String,
+    pub value: String,
+}
+
 /// The fortress that the world `world` is, by the code name of `siegefortress.txt`.
 pub fn fortress_of_world<'a>(
     worlds: &'a Table<GameWorld>,

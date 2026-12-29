@@ -18,8 +18,8 @@ pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::core::keys::KeyAppExt;
 use crate::plugins::cursor::pointer_over_ui;
-use crate::plugins::settings::keymap::text_field_focused;
 
 /// Self-registration for the underbar (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
@@ -30,6 +30,7 @@ impl Plugin for UnderbarPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::QuickSlots>()
+            .add_key_action(keys::MOUSE_SLOT_KEY)
             .init_resource::<carry::SlotDrag>()
             .init_resource::<kept::Kept>()
             .init_resource::<model::PlayerProgress>()
@@ -52,13 +53,11 @@ impl Plugin for UnderbarPlugin {
                         .chain(),
                     model::on_experience_gain,
                     model::on_sp_update,
-                    text_field_focused
-                        .pipe(keys::hold_space)
-                        .before(keys::handle_slot_keys),
-                    (keys::handle_slot_keys, keys::turn_page).run_if(not(text_field_focused)),
+                    keys::hold_space.before(keys::handle_slot_keys),
+                    keys::handle_slot_keys,
+                    keys::turn_page,
                     keys::use_mouse_slot.run_if(
                         keys::mouse_slot_key
-                            .and_then(not(text_field_focused))
                             .or_else(keys::mouse_slot_button.and_then(not(pointer_over_ui))),
                     ),
                     carry::cancel_slot_drag,

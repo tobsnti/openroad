@@ -285,11 +285,15 @@ fn wait_for(world: &mut World, (layer, at): At, steps: u64) {
 
 /// Whether the next monster of nest `at` is to be a party monster. After a party
 /// killed there each has a chance of 50 in 101, until one was. A quest's own
-/// monsters never are [F OpenVSRO, e404152d5].
+/// monsters never are, nor those of a world that wants none [F OpenVSRO, e404152d5].
 fn party_comes(world: &mut World, (layer, at): At) -> bool {
     let of = nest(world, (layer, at)).ref_id;
-    let quest = world.refdata().is_quest_monster(of);
-    let hunted = !quest && brood(world, layer).hunted.contains(&at);
+    let refdata = world.refdata();
+    let never = refdata.is_quest_monster(of)
+        || refdata
+            .world_of(layer)
+            .is_some_and(|it| it.no_party_monsters);
+    let hunted = !never && brood(world, layer).hunted.contains(&at);
     let comes = hunted && world.chance().u32(..101) < 50;
     if comes {
         brood(world, layer).hunted.remove(&at);
@@ -352,6 +356,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::features::testing::shard;
+    use crate::gameworld::GameWorld;
+    use crate::refdata::RefData;
 
     /// A nest at the western edge of its region.
     fn nest() -> Nest {
@@ -445,5 +452,26 @@ mod tests {
         assert_eq!(come(101, 0, 29), [4, 0x11]);
         assert_eq!(come(101, 0, 30), [0x11, 0x14]);
         assert_eq!(come(101, 6, 60), [6]);
+    }
+
+    /// Where a party killed one comes up in the end, but in a world that wants none
+    /// never does [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_world_may_want_no_party_monsters() {
+        let copy = Layer::copy(63, 1);
+        for no_party_monsters in [true, false] {
+            let mut refdata = RefData::default();
+            let of = GameWorld {
+                no_party_monsters,
+                nests: vec![nest()],
+                ..GameWorld::default()
+            };
+            refdata.worlds.insert(63, of);
+            let (mut world, _) = shard(refdata, |_| {}, vec![]);
+            world.open(copy);
+            brood(&mut world, copy).hunted.insert(0);
+            let comes = (0..100).any(|_| party_comes(&mut world, (copy, 0)));
+            assert_eq!(comes, !no_party_monsters);
+        }
     }
 }

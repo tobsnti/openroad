@@ -14,12 +14,13 @@ use packets::agent::inventory::{
 };
 
 use super::buy::{free_slots, NOT_ENOUGH_SILK, NO_ROOM};
-use super::model::{offers, reserved, ItemMallState, Place};
+use super::model::{offers, reserved, ItemMallState, Offer, Place};
 use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::message_box::{change, MessageBoxes};
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::server_clock::ServerClock;
 use crate::plugins::net::silk::SilkBalance;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -61,11 +62,9 @@ impl Basket {
         }
     }
 
-    /// Asks the server for the first good that is still reserved.
-    fn buy_next(&mut self, state: &ItemMallState, tables: &Tables, out: &NetOut) {
-        let offers = offers(tables);
-        let next = reserved(state, &offers).first().copied();
-        self.buying = next.and_then(|offer| {
+    /// Asks the server for the first of `goods`.
+    fn buy_next(&mut self, goods: &[&Offer], tables: &Tables, out: &NetOut) {
+        self.buying = goods.first().and_then(|offer| {
             info!("item mall: buying {}, which was reserved", offer.name);
             let buy = InventoryOperationRequest::BuyFromMall(offer.buy(tables, 1));
             out.send(buy).then_some(offer.place)
@@ -104,6 +103,7 @@ pub fn ask(
     state: Res<ItemMallState>,
     existing: Query<Entity, With<BasketBox>>,
     inventories: Query<&Inventory, With<Player>>,
+    clock: Res<ServerClock>,
     mut boxes: MessageBoxes,
 ) {
     if basket.asks && !state.open {
@@ -121,7 +121,7 @@ pub fn ask(
     let Some(mut controls) = boxes.controls_in(FILE, SECTION, &NEEDED) else {
         return;
     };
-    let offers = offers(&boxes.tables);
+    let offers = offers(&boxes.tables, clock.now());
     let goods = reserved(&state, &offers);
     for (id, number) in [
         (COUNT, goods.len() as u64),
@@ -150,12 +150,12 @@ fn on_buy(
     _: On<Activate>,
     state: Res<ItemMallState>,
     inventories: Query<&Inventory, With<Player>>,
-    (balance, tables): (Res<SilkBalance>, Res<Tables>),
+    (balance, tables, clock): (Res<SilkBalance>, Res<Tables>, Res<ServerClock>),
     mut basket: ResMut<Basket>,
     mut refusals: MessageWriter<Refusal>,
     out: NetOut,
 ) {
-    let offers = offers(&tables);
+    let offers = offers(&tables, clock.now());
     let goods = reserved(&state, &offers);
     let due: u64 = goods.iter().map(|offer| offer.price).sum();
     let silk = balance.0.as_ref().map_or(0, |silk| silk.own);
@@ -165,7 +165,7 @@ fn on_buy(
         refusals.write(Refusal::ItemOperation(NO_ROOM));
     } else {
         basket.asks = false;
-        basket.buy_next(&state, &tables, &out);
+        basket.buy_next(&goods, &tables, &out);
     }
 }
 
@@ -175,11 +175,13 @@ pub fn on_answer(
     mut basket: ResMut<Basket>,
     mut state: ResMut<ItemMallState>,
     tables: Res<Tables>,
+    clock: Res<ServerClock>,
     out: NetOut,
 ) {
     for response in reader.read() {
         if basket.buying.is_some() && basket.take(response, &mut state) {
-            basket.buy_next(&state, &tables, &out);
+            let offers = offers(&tables, clock.now());
+            basket.buy_next(&reserved(&state, &offers), &tables, &out);
         }
     }
 }

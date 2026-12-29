@@ -37,6 +37,7 @@ use bevy::ui::{ComputedNode, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::CharacterStatsUpdate;
+use sro_textdata::media_path;
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
@@ -67,6 +68,7 @@ use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotActio
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::net::academy::savings::AcademyPoints;
 use crate::plugins::net::academy::AcademyRoster;
+use crate::plugins::net::item_effects::ItemEffects;
 use crate::plugins::net::own_ailments::{self, OwnAilments};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
@@ -1029,7 +1031,8 @@ fn branch_icon(
     }
     for candidate in candidates {
         if GROUP_ICON_PACKS.contains(&candidate.as_str()) {
-            return (format!("media://icon/skillgroup/{candidate}.ddj"), true);
+            let path = media_path(&format!("icon/skillgroup/{candidate}.ddj"));
+            return (path, true);
         }
     }
     (root_icon.to_string(), false)
@@ -1954,6 +1957,7 @@ pub fn update_skill_tooltip(
         consignment,
         (points, roster),
         ailments,
+        effects,
         time,
     ): (
         Query<Entity, With<SkillTooltipReqs>>,
@@ -1968,6 +1972,7 @@ pub fn update_skill_tooltip(
         Res<Consignment>,
         (Res<AcademyPoints>, Res<AcademyRoster>),
         Res<OwnAilments>,
+        Res<ItemEffects>,
         Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
@@ -2205,6 +2210,11 @@ pub fn update_skill_tooltip(
                     let left = points.get(*from).map(|points| points.left(time.elapsed()));
                     let left = left.unwrap_or_default().as_secs_f32();
                     (academy_points::title(*from, ui_strings), left, None)
+                }
+                GaugeSource::ItemEffect(item) => {
+                    let left = effects.get(*item).map(|one| one.left(time.elapsed()));
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (item_name(&tables.item_data, names, *item), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than

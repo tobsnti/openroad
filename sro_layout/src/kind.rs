@@ -23,6 +23,8 @@ pub enum Kind {
     Radio,
     /// A bar that shows how full something is, by cropping its art.
     Gauge,
+    /// A line of text the player types.
+    Edit,
 }
 
 /// Class name -> building block.
@@ -33,6 +35,7 @@ pub const CLASS_KIND: &[(&str, Kind)] = &[
     ("CIFCheckBox", Kind::Check),
     ("CIFRadioButton", Kind::Radio),
     ("CIFGauge", Kind::Gauge),
+    ("CIFEdit", Kind::Edit),
 ];
 
 /// The building block of `class`, if a widget group has given it one. A

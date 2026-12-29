@@ -103,10 +103,10 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`) |
 | 20 | StartOffset | ✔ `x,y,z` in SRO units |
 | 21 | TargetBone | (unparsed) |
-| 22 | TargetOffset | ✔ |
-| 23 | ObjName2 | ✔ impact `.efp` at the target/arrival |
+| 22 | TargetOffset | ✔ where at the target something lands or stands |
+| 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |
-| 25 | Script | `SCT_ARROW` on the nocked arrow (unparsed) |
+| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon. Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees), `SCT_EFFECT_SCALE`, `SCT_CHAR_SCALE`, `SCT_MAT` |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
 
@@ -130,17 +130,26 @@ nocked arrow (`Rotate=90`, `SCT_ARROW`) and the SHOT flying arrow
 `Bip01 R Hand`. Pinned by the `--ignored` test `parses_real_skilleffect` in
 `client/src/assets/textdata/skilleffect.rs`.
 
-## AT_TARGET rows can carry motion too (Snow Storm's icicle rain)
+## What an `AT_TARGET` row shows falls or stands
 
-`SKILL_CH_COLD_GIGONGSUL_B/_D` author 20 `AT_TARGET` rows each with
-`MOV_STRAIGHT,<stagger_ms>,200,300` and `StartOffset (x,100,z)` →
-`TargetOffset (x,0,z)`: each icicle is a mini-projectile falling straight
-down from 100 units above the target, spawn-staggered 0..900 ms in 100 ms
-steps. The icicle `.efp` itself contains **no** rotation/velocity/gravity
-commands — the travel frame comes entirely from the offset pair (+Z = travel
-axis like every directional `.efp`; the mesh is elongated along local Z, the
-trail sits behind on −Z). The client flies such rows as `SkillProjectile`s
-with `pitched_shot_rotation` (`cast.rs`).
+With a speed (the third value of `MovTypeSpeed`) the object of an `AT_TARGET` row flies
+from `StartOffset` to `TargetOffset`. Both count from the target, in the directions of the
+world. Without a speed it stands at `TargetOffset`, and that offset turns with the target.
+Either way it begins after the delay, the second value of `MovTypeSpeed`
+[F OpenVSRO, e404152d5: `CIDecoSkill`, `CIDecoMoveObj`, `CIDecoStopObj`]. 207 rows fly and
+138 stand.
+
+- 106 of the rows that fly have a `.bsr` model, such as the rocks of Blindmon, Kerberos and
+  Tahomet. A model that falls straight down stays upright and looks along the x axis.
+- The others have an effect, such as the 20 icicles of Snow Storm
+  (`SKILL_CH_COLD_GIGONGSUL_B` and `_D`): `MOV_STRAIGHT,<0 to 900>,200,300` from
+  `(x,100,z)` to `(x,0,z)`. The `.efp` itself has no rotation, velocity or gravity. Its mesh
+  is long along the z axis, and the trail is at −Z.
+- `ObjName2` shows where a flying object lands. An object that stands never shows it.
+
+The client lets them fall in `client/src/plugins/skills/falling.rs`. Two things are
+simplified. The original picks a speed between the third and the fourth value, we always
+take the third. And it makes the offset of what stands larger for a taller target.
 
 ## Known gaps (audited 2026-08-05)
 
@@ -173,8 +182,8 @@ with `pitched_shot_rotation` (`cast.rs`).
   0.40, a bow arrow (authored 500) in 0.375 s instead of 0.30. Col 16 is kept
   as the fallback when a row authors no `MovTypeSpeed`.
   Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
-  speed, and the `MovTypeSpeed` delay arg is unused outside the AT_TARGET
-  stagger and the sound of a row.
+  speed, and the `MovTypeSpeed` delay arg is used only for `AT_TARGET`,
+  `AT_TARGET_F` and `AT_DMG_POS` rows and for the sound of a row.
 - Effectset col 24 `Rotate` (static extra rotation) is unparsed.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35
   unverified tags; top truncators by CH row count: `fz` 210, `bl` 133,

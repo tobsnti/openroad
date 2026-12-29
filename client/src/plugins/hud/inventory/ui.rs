@@ -37,6 +37,7 @@ use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::collection;
@@ -2094,12 +2095,8 @@ pub fn on_slot_press(
     // orphaned on the cursor with `drag` already cleared.
     if was_idle {
         commands.queue(move |world: &mut World| {
-            let shift = world
-                .get_resource::<ButtonInput<KeyCode>>()
-                .is_some_and(|keys| {
-                    keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight)
-                });
-            if !shift {
+            let shift = world.run_system_cached(|keys: FixedKeys| keys.held(FixedKey::Shift));
+            if !shift.unwrap_or(false) {
                 return;
             }
             // The carry is undone here rather than prevented: the shift state
