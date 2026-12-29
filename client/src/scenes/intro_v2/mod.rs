@@ -34,6 +34,7 @@ pub mod captcha;
 pub mod char_buttons_window;
 pub mod char_create_confirm_window;
 pub mod char_create_screen_window;
+pub mod char_custom_window;
 pub mod char_delete_window;
 pub mod char_explain_window;
 pub mod char_info_window;
@@ -166,6 +167,11 @@ impl Plugin for IntroV2ScenePlugin {
             .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::China>>()
             .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::Europe>>()
             .add_observer(char_create_screen_window::wire_char_create_screen)
+            // the customize panel, one window per people (`char_custom_window`)
+            .init_resource::<char_custom_window::CharCustom>()
+            .add_window::<char_custom_window::CharCustomWindow<people::China>>()
+            .add_window::<char_custom_window::CharCustomWindow<people::Europe>>()
+            .add_observer(char_custom_window::wire_char_custom)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
@@ -322,9 +328,8 @@ impl Plugin for IntroV2ScenePlugin {
                     // a focus change.
                     character_create::update_explain_panel
                         .run_if(resource_exists::<character_create::CharCreateFocus>),
-                    character_create::update_slider_thumbs.run_if(
-                        resource_exists_and_changed::<character_create::CharCreateSelection>,
-                    ),
+                    character_create::update_slider_thumbs
+                        .run_if(resource_exists::<character_create::CharCreateSelection>),
                     // `Section = Rotate`: yaw + zoom are applied whenever the
                     // view state changes (and once on enter, via the added
                     // resource), so the preview keeps them across re-spawns.

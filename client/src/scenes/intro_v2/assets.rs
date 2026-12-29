@@ -81,14 +81,8 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/server_select.ddj")]
     pub server_list_item_select: Handle<Image>,
 
-    // Character create chrome — the panels and buttons the screen's own
-    // resinfo trees name. Both race trees are read: `pscharactercreatechina`
-    // and `pscharactercreate_europe` diverge on exactly five assets, and
-    // `customize_window` is one of them (:139-157 in either file).
-    #[asset(path = "media://interface/outer/customize_window.ddj")]
-    pub customize_window: Handle<Image>,
-    #[asset(path = "media://interface/outer/customize_window_europe.ddj")]
-    pub customize_window_europe: Handle<Image>,
+    // Character create chrome — the buttons the screen's own resinfo trees
+    // name.
     // `GDR_BTN_MALE` / `GDR_BTN_FEMALE` (:390-408 / :371-389): the selected
     // state is a TEXTURE swap (`man_on` <-> `man_off`), not a text colour —
     // the data gives both captions the same `255,249,212`.
@@ -116,14 +110,6 @@ pub struct IntroV2Assets {
     pub woman_off_focus: Handle<Image>,
     #[asset(path = "media://interface/outer/woman_off_press.ddj")]
     pub woman_off_press: Handle<Image>,
-    // `GDR_BTN_CHECK` (:409-427) — an exact-fit 75x25 texture, so the screen
-    // stops borrowing the 91x30 generic login button for it.
-    #[asset(path = "media://interface/outer/overlap.ddj")]
-    pub overlap: Handle<Image>,
-    #[asset(path = "media://interface/outer/overlap_focus.ddj")]
-    pub overlap_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/overlap_press.ddj")]
-    pub overlap_press: Handle<Image>,
 
     // `Section = Slider` (`:685-744`) — ONE reusable template that serves all
     // five option rows: the thumb and the two arrows, each with its

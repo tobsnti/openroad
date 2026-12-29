@@ -11,7 +11,6 @@
 
 use std::f32::consts::PI;
 
-use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::{InteractionDisabled, Pressed};
@@ -26,7 +25,7 @@ use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
-use crate::plugins::ui_v2::widgets::{image_button, label, text_input};
+use crate::plugins::ui_v2::widgets::image_button;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::mesh::mirrored;
 
@@ -39,8 +38,7 @@ use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::people::{all_windows, windows_of};
 use super::scene_data::ActiveCharSelectSceneV2;
-use super::{IntroV2State, IntroV2Ui};
-use crate::assets::FontAssets;
+use super::IntroV2State;
 
 /// Marker resource set by the char-select Create button so the char-list exit
 /// keeps the agent connection alive for the switch into creation.
@@ -86,10 +84,6 @@ impl CharCreateSelection {
         }
     }
 }
-
-/// Root marker of the creation UI (left panel + bottom button row).
-#[derive(Component, Default, Clone)]
-pub struct CharCreateRoot;
 
 /// The 3d body preview reflecting the current selection, with what it was built of.
 #[derive(Component)]
@@ -145,54 +139,6 @@ pub struct SliderThumb(pub SliderRow);
 #[derive(Resource, Default)]
 pub struct CharCreateFocus(pub SliderRow);
 
-/// Dimmed caption of a data-blocked option.
-
-// --- `GDR_STA_CUSTOM` and its `Section = Custom` children --------------------
-//
-// Idea: the customize panel is a fixed-size baked sprite
-// (`customize_window[_europe].ddj`, 264x316) whose slots — the name field, the
-// two sex buttons, the five option rows — are painted INTO the art. So the
-// children are absolutely placed at the resinfo rects in the panel's own pixel
-// space and nothing here is flex, padding or spacing that we get to choose.
-// Line numbers below are from `resinfo/pscharactercreatechina.txt`; the
-// European file is line-for-line identical except where noted.
-
-/// `GDR_STA_CUSTOM` (`:139-157`), `customize_window[_europe].ddj` — both race
-/// variants are 264x316.
-const CUSTOM_W: f32 = 264.0;
-const CUSTOM_H: f32 = 316.0;
-/// `GDR_STATIC1` (`:561-579`) `UIO_NEWCHAR_STT_NAME` and `GDR_EDIT_NAME`
-/// (`:428-446`). The edit has no DDJ: its slot is baked into the panel art.
-const NAME_LABEL_RECT: (f32, f32, f32, f32) = (32.0, 35.0, 45.0, 15.0);
-const NAME_EDIT_RECT: (f32, f32, f32, f32) = (92.0, 32.0, 135.0, 20.0);
-/// `GDR_BTN_CHECK` (`:409-427`) on `overlap.ddj` (75x25, exact fit).
-const CHECK_RECT: (f32, f32, f32, f32) = (156.0, 57.0, 75.0, 25.0);
-/// `GDR_STATIC2` (`:542-560`) `UIO_NEWCHAR_STT_SEX`, then `GDR_BTN_MALE`
-/// (`:390-408`) and `GDR_BTN_FEMALE` (`:371-389`).
-const SEX_LABEL_RECT: (f32, f32, f32, f32) = (32.0, 100.0, 45.0, 15.0);
-const MALE_RECT: (f32, f32, f32, f32) = (87.0, 95.0, 70.0, 25.0);
-const FEMALE_RECT: (f32, f32, f32, f32) = (166.0, 95.0, 70.0, 25.0);
-/// The `ClientRect` of the two keeps the caption off the jewel, which sits on the
-/// left of "Male" and on the right of "Female".
-const JEWEL_W: f32 = 20.0;
-/// The five `CIFSliderCtrl` rows all share `x=88, h=24` and step by 31:
-/// `GDR_SLI_FIGURE :352-370`, `_HEIGHT :333-351`, `_VOLUME :314-332`, and the
-/// two gear rows (see [`gear_row_tops`]).
-const ROW_X: f32 = 88.0;
-const ROW_H: f32 = 24.0;
-const ROW_FIGURE_TOP: f32 = 131.0;
-const ROW_HEIGHT_TOP: f32 = 162.0;
-const ROW_VOLUME_TOP: f32 = 193.0;
-/// The two gear rows, in the order the *Chinese* tree authors them.
-const ROW_GEAR_TOPS: (f32, f32) = (224.0, 255.0);
-/// Row captions `GDR_STATIC3..7` (`:447-541`), all `x=32, w=45, h=15`.
-const LABEL_X: f32 = 32.0;
-const LABEL_W: f32 = 45.0;
-const LABEL_H: f32 = 15.0;
-const LABEL_FIGURE_TOP: f32 = 137.0;
-const LABEL_HEIGHT_TOP: f32 = 167.0;
-const LABEL_VOLUME_TOP: f32 = 198.0;
-const LABEL_GEAR_TOPS: (f32, f32) = (229.0, 260.0);
 // --- `Section = Slider` (`:685-744`) — one template, every row ---------------
 //
 // Idea: the tree authors the slider ONCE and each `CIFSliderCtrl` row
@@ -226,19 +172,6 @@ fn slider_thumb_left(index: usize, count: usize) -> f32 {
     }
     let travel = SLIDER_NEXT_RECT.0 - start - SLIDER_THUMB_RECT.2;
     start + travel * index.min(count - 1) as f32 / (count - 1) as f32
-}
-
-/// The gear rows swap between the race trees — this is behavioural fidelity,
-/// not decoration. Chinese authors `GDR_SLI_PROTECTOR` at y=224 and
-/// `GDR_SLI_WEAPON` at y=255 (`china :295-313` / `:276-294`); European swaps
-/// them (`_europe :276-294` / `:295-313`), and its captions swap with them
-/// (`GDR_STATIC6`/`7` texts, `:459` / `:478` in both files). Returns
-/// `(protector_row_top, weapon_row_top)`.
-fn gear_row_tops(race: Race, tops: (f32, f32)) -> (f32, f32) {
-    match race {
-        Race::Chinese => tops,
-        Race::European => (tops.1, tops.0),
-    }
 }
 
 /// Yaw applied per rotate click. **Deviation / openroad choice:** the resinfo
@@ -493,166 +426,10 @@ fn resolve_starter(
     })
 }
 
-/// `GDR_STA_CUSTOM`: the customize panel, drawn as the baked
-/// `customize_window[_europe].ddj` sprite with every child absolutely placed
-/// at its `Section = Custom` rect.
-///
-/// Idea: the panel art already paints the frames the children sit in, so the
-/// only correct layout is the authored one — no flex, no padding, nothing to
-/// tune. Two things vary by race and are read from the race's own tree rather
-/// than blended: the panel texture, and the order of the two gear rows.
-///
-/// The five option rows keep our existing prev/value/next cycler *inside* the
-/// authored 120x24 row rect. Replacing that cycler with the `Section = Slider`
-/// template (`:685-745`) is the next build step and a separate change; this
-/// one is the texture/rect pass.
-fn create_panel(
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-    race: Race,
-) -> impl Scene {
-    let panel_art = match race {
-        Race::Chinese => assets.customize_window.clone(),
-        Race::European => assets.customize_window_europe.clone(),
-    };
-    let male_style = gender_button_style(assets, Gender::Male, true);
-    let female_style = gender_button_style(assets, Gender::Female, false);
-    let check_style = ImageButtonStyle {
-        normal: assets.overlap.clone(),
-        hover: assets.overlap_focus.clone(),
-        press: assets.overlap_press.clone(),
-        ..Default::default()
-    };
-    let male_font = fonts.nine.clone();
-    let female_font = fonts.nine.clone();
-    let name_font = fonts.nine.clone();
-    let sex_font = fonts.nine.clone();
-    let input_font = fonts.nine.clone();
-    let check_font = fonts.nine.clone();
-    let male_sound = assets.sound_button_sound_a.clone();
-    let female_sound = assets.sound_button_sound_a.clone();
-    let check_sound = assets.sound_button_sound_a.clone();
-    let male_text = ui_strings.get_or("UIO_NEWCHAR_CTL_MALE", "Male");
-    let female_text = ui_strings.get_or("UIO_NEWCHAR_CTL_FEMALE", "Female");
-    let name_text = ui_strings.get_or("UIO_NEWCHAR_STT_NAME", "Name");
-    let sex_text = ui_strings.get_or("UIO_NEWCHAR_STT_SEX", "Sex");
-    let check_text = ui_strings.get_or("UIO_NEWCHAR_CTL_CHECK_OVERLAP", "Unique check");
-    let figure_text = ui_strings.get_or("UIO_NEWCHAR_STT_FIGURE", "Figure");
-    let weapon_text = ui_strings.get_or("UIO_NEWCHAR_STT_WEAPON", "Weapon");
-    let protector_text = ui_strings.get_or("UIO_NEWCHAR_STT_PROTECTOR", "Cloth");
-    let height_text = ui_strings.get_or("UIO_NEWCHAR_STT_HEIGHT", "Height");
-    let volume_text = ui_strings.get_or("UIO_NEWCHAR_STT_VOLUME", "Volume");
-    let figure_caption_font = fonts.nine.clone();
-    let weapon_caption_font = fonts.nine.clone();
-    let garment_caption_font = fonts.nine.clone();
-    let height_font = fonts.nine.clone();
-    let volume_font = fonts.nine.clone();
-
-    let (nlx, nly, nlw, nlh) = NAME_LABEL_RECT;
-    let (nex, ney, new_, neh) = NAME_EDIT_RECT;
-    let (cbx, cby, cbw, cbh) = CHECK_RECT;
-    let (slx, sly, slw, slh) = SEX_LABEL_RECT;
-    let (mx, my, mw, mh) = MALE_RECT;
-    let (fx, fy, fw, fh) = FEMALE_RECT;
-    let (protector_row, weapon_row) = gear_row_tops(race, ROW_GEAR_TOPS);
-    let (protector_label, weapon_label) = gear_row_tops(race, LABEL_GEAR_TOPS);
-
-    bsn! {
-        CharCreateRoot
-        Name("Character Create Panel V2")
-        Node {
-            position_type: PositionType::Absolute,
-            left: percent(3),
-            top: percent(22),
-            width: px(CUSTOM_W),
-            height: px(CUSTOM_H),
-        }
-        ImageNode { image: {panel_art} }
-        TabGroup::new(0)
-        Children [
-            @label(name_text, name_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(nlx), top: px(nly), width: px(nlw), height: px(nlh) }
-        --
-            // `GDR_EDIT_NAME` has no DDJ of its own: the slot is painted into
-            // the panel art, so there is no background node here any more.
-            Node { position_type: PositionType::Absolute, left: px(nex), top: px(ney), width: px(new_), height: px(neh) }
-            Children [ @text_input(input_font, 0) NameInput ]
-        --
-            @image_button(check_style, cbw, cbh)
-            ButtonSound({check_sound})
-            Node { position_type: PositionType::Absolute, left: px(cbx), top: px(cby), width: px(cbw), height: px(cbh) }
-            // The frame of the button leaves 65 px for its caption.
-            Children [ @label(check_text, check_font, 10.0) TextColor(Color::WHITE) ]
-            on(on_check_name_activate)
-        --
-            @label(sex_text, sex_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(slx), top: px(sly), width: px(slw), height: px(slh) }
-        --
-            @image_button(male_style, mw, mh)
-            GenderOption(Gender::Male)
-            ButtonSound({male_sound})
-            Node { position_type: PositionType::Absolute, left: px(mx), top: px(my), width: px(mw), height: px(mh) }
-            Children [
-                @label(male_text, male_font, 11.0) TextColor(Color::WHITE)
-                Node { margin: {UiRect::left(px(JEWEL_W))} }
-            ]
-            on(|_a: On<Activate>, mut sel: ResMut<CharCreateSelection>| {
-                if sel.gender != Gender::Male {
-                    sel.gender = Gender::Male;
-                    sel.figure = 0;
-                }
-            })
-        --
-            @image_button(female_style, fw, fh)
-            GenderOption(Gender::Female)
-            ButtonSound({female_sound})
-            Node { position_type: PositionType::Absolute, left: px(fx), top: px(fy), width: px(fw), height: px(fh) }
-            Children [
-                @label(female_text, female_font, 11.0) TextColor(Color::WHITE)
-                Node { margin: {UiRect::right(px(JEWEL_W))} }
-            ]
-            on(|_a: On<Activate>, mut sel: ResMut<CharCreateSelection>| {
-                if sel.gender != Gender::Female {
-                    sel.gender = Gender::Female;
-                    sel.figure = 0;
-                }
-            })
-        --
-            // The five rows, all on the one `Section = Slider` template.
-            // Row 1 — `GDR_SLI_FIGURE` (`:352-370`).
-            @label(figure_text, figure_caption_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(LABEL_FIGURE_TOP), width: px(LABEL_W), height: px(LABEL_H) }
-        --
-             @slider_row(assets, SliderRow::Figure, ROW_FIGURE_TOP) --
-            // Rows 2 and 3 — `GDR_SLI_HEIGHT` / `_VOLUME`.
-            @label(height_text, height_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(LABEL_HEIGHT_TOP), width: px(LABEL_W), height: px(LABEL_H) }
-        --
-             @slider_row(assets, SliderRow::Height, ROW_HEIGHT_TOP) --
-            @label(volume_text, volume_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(LABEL_VOLUME_TOP), width: px(LABEL_W), height: px(LABEL_H) }
-        --
-             @slider_row(assets, SliderRow::Volume, ROW_VOLUME_TOP) --
-            // The two gear rows: `protector_row`/`weapon_row` carry the race's
-            // authored order, so CH reads Protector-then-Weapon and EU reads
-            // Weapon-then-Protector without a second layout.
-            @label(protector_text, garment_caption_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(protector_label), width: px(LABEL_W), height: px(LABEL_H) }
-        --
-             @slider_row(assets, SliderRow::Protector, protector_row) --
-            @label(weapon_text, weapon_caption_font, 12.0) TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(LABEL_X), top: px(weapon_label), width: px(LABEL_W), height: px(LABEL_H) }
-        --
-             @slider_row(assets, SliderRow::Weapon, weapon_row)
-    ]
-    }
-}
-
-/// One `CIFSliderCtrl` instance at `top`, built from the `Section = Slider`
-/// template. Every child rect is the authored one; only which row it drives is
-/// ours to say.
-fn slider_row(assets: &IntroV2Assets, row: SliderRow, top: f32) -> impl Scene {
+/// One `CIFSliderCtrl` instance, in its control's rect, built from the
+/// `Section = Slider` template. Every child rect is the authored one; only
+/// which row it drives is ours to say.
+pub(super) fn slider_row(assets: &IntroV2Assets, row: SliderRow) -> impl Scene {
     let prev_style = ImageButtonStyle {
         normal: assets.slider_arrow_left.clone(),
         hover: assets.slider_arrow_left_focus.clone(),
@@ -681,10 +458,8 @@ fn slider_row(assets: &IntroV2Assets, row: SliderRow, top: f32) -> impl Scene {
         Name("Character Create Slider Row")
         Node {
             position_type: PositionType::Absolute,
-            left: px(ROW_X),
-            top: px(top),
             width: px(SLIDER_TEMPLATE_W),
-            height: px(ROW_H),
+            height: percent(100),
         }
         Children [
             @image_button(prev_style, pw, ph)
@@ -766,15 +541,19 @@ pub fn on_slider_step(
     }
 }
 
-/// Moves each thumb to its row's current index.
+/// Moves each thumb to its row's current index, and a new one at once: the
+/// panel is built after the selection exists.
 pub fn update_slider_thumbs(
     selection: Res<CharCreateSelection>,
     tables: Res<Tables>,
-    mut thumbs: Query<(&SliderThumb, &mut Node)>,
+    mut thumbs: Query<(Ref<SliderThumb>, &mut Node)>,
 ) {
     let item_index = &tables.item_index;
     let char_data = &tables.character_data;
     for (thumb, mut node) in thumbs.iter_mut() {
+        if !selection.is_changed() && !thumb.is_added() {
+            continue;
+        }
         let (index, count) = slider_row_state(thumb.0, &selection, &char_data, &item_index);
         node.left = Val::Px(slider_thumb_left(index, count));
     }
@@ -813,19 +592,14 @@ fn gender_button_style(assets: &IntroV2Assets, gender: Gender, selected: bool) -
     }
 }
 
-/// `OnEnter(CharacterCreate)`: clears the keep-alive marker and spawns the
-/// creation UI; the preview is spawned by [`update_preview`] on the first
+/// `OnEnter(CharacterCreate)`: clears the keep-alive marker and opens the
+/// creation's windows; the preview is spawned by [`update_preview`] on the first
 /// change of the freshly-inserted [`CharCreateSelection`].
 pub fn enter_character_create(
     mut commands: Commands,
-    assets: Res<IntroV2Assets>,
-    fonts: Res<FontAssets>,
-    tables: Res<Tables>,
     selection: Option<Res<CharCreateSelection>>,
-    cam_query: Query<Entity, With<Camera2d>>,
     mut windows: Windows,
 ) {
-    let ui_strings = &tables.ui_strings;
     commands.remove_resource::<EnteringCharacterCreate>();
     // The race is picked on the region-select board, which inserts the
     // resource before the state switch; `init_resource` keeps that choice and
@@ -834,14 +608,6 @@ pub fn enter_character_create(
     commands.init_resource::<CharCreateSelection>();
     commands.init_resource::<CharCreatePreviewView>();
     commands.init_resource::<CharCreateFocus>();
-
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found");
-        return;
-    };
-    commands
-        .spawn_scene(create_panel(&assets, &fonts, &ui_strings, race))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
     windows.open(CharRotateWindow::ID);
     for id in windows_of(race) {
         windows.open(id);
@@ -1263,15 +1029,15 @@ pub fn on_character_create_response(
     }
 }
 
-/// `OnExit(CharacterCreate)`: tears the UI + preview down and drops the
-/// selection (the camera is despawned by the shared `despawn_cinematic_camera`).
+/// `OnExit(CharacterCreate)`: closes the windows, tears the preview down and
+/// drops the selection (the camera is despawned by the shared
+/// `despawn_cinematic_camera`).
 pub fn despawn_character_create(
-    ui: Query<Entity, With<CharCreateRoot>>,
     preview: Query<Entity, With<CharCreatePreview>>,
     mut windows: Windows,
     mut commands: Commands,
 ) {
-    for entity in ui.iter().chain(preview.iter()) {
+    for entity in preview.iter() {
         commands.entity(entity).despawn();
     }
     windows.close(CharCreateConfirmWindow::ID);
@@ -1318,17 +1084,13 @@ mod tests {
 
     /// `Section = Slider` is ONE authored template, transcribed verbatim, and
     /// its drawn width is the next arrow's right edge — 140, not the row
-    /// `Rect`'s 120. The panel is what makes that credible: the rows start at
-    /// x=88 and 88+140 still fits inside the 264-wide window.
+    /// `Rect`'s 120.
     #[test]
     fn the_slider_template_is_the_authored_one_and_fits_the_panel() {
         assert_eq!(SLIDER_PREV_RECT, (0.0, 2.0, 20.0, 20.0));
         assert_eq!(SLIDER_THUMB_RECT, (20.0, 0.0, 16.0, 24.0));
         assert_eq!(SLIDER_NEXT_RECT, (120.0, 2.0, 20.0, 20.0));
         assert_eq!(SLIDER_TEMPLATE_W, 140.0);
-        assert!(ROW_X + SLIDER_TEMPLATE_W <= CUSTOM_W);
-        // the template is taller than the arrows: the thumb defines the height
-        assert_eq!(SLIDER_THUMB_RECT.3, ROW_H);
     }
 
     /// The thumb's travel is derived from the authored rects, not chosen: it
@@ -1403,66 +1165,6 @@ mod tests {
         assert_eq!(explanation(&ui, "UIO_NEWCHAR_STT_EU_HARP"), "A harp.");
         assert_eq!(explanation(&ui, "UIO_NEWCHAR_STT_EU_ROBE"), "A robe.");
         assert_eq!(explanation(&ui, "UIO_NEWCHAR_STT_EU_DAGGER"), "");
-    }
-
-    /// The customize panel and every `Section = Custom` child are transcribed
-    /// from the resinfo tree, not laid out by flex/padding. If any of these
-    /// drift, the panel art and its slots stop lining up.
-    #[test]
-    fn the_customize_panel_children_are_the_authored_resinfo_rects() {
-        assert_eq!((CUSTOM_W, CUSTOM_H), (264.0, 316.0));
-        assert_eq!(NAME_LABEL_RECT, (32.0, 35.0, 45.0, 15.0));
-        assert_eq!(NAME_EDIT_RECT, (92.0, 32.0, 135.0, 20.0));
-        assert_eq!(CHECK_RECT, (156.0, 57.0, 75.0, 25.0));
-        assert_eq!(SEX_LABEL_RECT, (32.0, 100.0, 45.0, 15.0));
-        assert_eq!(MALE_RECT, (87.0, 95.0, 70.0, 25.0));
-        assert_eq!(FEMALE_RECT, (166.0, 95.0, 70.0, 25.0));
-        // Five rows, one pitch: 131/162/193/224/255, step 31.
-        let rows = [
-            ROW_FIGURE_TOP,
-            ROW_HEIGHT_TOP,
-            ROW_VOLUME_TOP,
-            ROW_GEAR_TOPS.0,
-            ROW_GEAR_TOPS.1,
-        ];
-        assert_eq!(rows, [131.0, 162.0, 193.0, 224.0, 255.0]);
-        for pair in rows.windows(2) {
-            assert_eq!(pair[1] - pair[0], 31.0);
-        }
-        assert_eq!((ROW_X, ROW_H), (88.0, 24.0));
-        assert_eq!((LABEL_X, LABEL_W, LABEL_H), (32.0, 45.0, 15.0));
-        assert_eq!(
-            [
-                LABEL_FIGURE_TOP,
-                LABEL_HEIGHT_TOP,
-                LABEL_VOLUME_TOP,
-                LABEL_GEAR_TOPS.0,
-                LABEL_GEAR_TOPS.1
-            ],
-            [137.0, 167.0, 198.0, 229.0, 260.0]
-        );
-    }
-
-    /// The CH/EU gear-row swap is behavioural, not decoration: Chinese reads
-    /// Protector-then-Weapon (`china :295-313` / `:276-294`), European reads
-    /// Weapon-then-Protector. Two layouts, never an average of them.
-    #[test]
-    fn the_gear_rows_swap_between_the_race_trees() {
-        assert_eq!(gear_row_tops(Race::Chinese, ROW_GEAR_TOPS), (224.0, 255.0));
-        assert_eq!(gear_row_tops(Race::European, ROW_GEAR_TOPS), (255.0, 224.0));
-        assert_eq!(
-            gear_row_tops(Race::Chinese, LABEL_GEAR_TOPS),
-            (229.0, 260.0)
-        );
-        assert_eq!(
-            gear_row_tops(Race::European, LABEL_GEAR_TOPS),
-            (260.0, 229.0)
-        );
-        // and the swap is a swap, not a shift: the pair of occupied rows is
-        // the same set for both races.
-        let (cp, cw) = gear_row_tops(Race::Chinese, ROW_GEAR_TOPS);
-        let (ep, ew) = gear_row_tops(Race::European, ROW_GEAR_TOPS);
-        assert_eq!((cp.min(cw), cp.max(cw)), (ep.min(ew), ep.max(ew)));
     }
 
     /// Both sliders of the body are in one byte, and each leaves the other alone.
