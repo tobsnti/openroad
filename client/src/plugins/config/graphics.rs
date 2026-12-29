@@ -1330,12 +1330,14 @@ impl Default for PackFoliageSettings {
 }
 
 /// Dynamic sun shadows via Bevy's cascaded shadow maps, **PBR mode only**
-/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — the
-/// original has none beyond the baked terrain lightmap — gap #9 in
+/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
-/// EP-28.10 is a measured `make perf` budget). The render-debug panel's
-/// `enable_shadows` toggles them live on top of this master switch, still
-/// PBR-mode only.
+/// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
+/// lightmap, the original has a shadow row with three steps where this switch
+/// has two: no shadow, shadows simplified to circles, and detailed ones
+/// (`UIIT_STT_NONE`, `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). The
+/// render-debug panel's `enable_shadows` toggles them live on top of this
+/// master switch, still PBR-mode only.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ShadowSettings {
