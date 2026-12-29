@@ -582,6 +582,7 @@ mod test {
     #[test]
     fn the_pet_warns_at_a_third_of_its_hp_or_less_but_not_with_none_left() {
         let mut app = hud_app();
+        app.update();
         app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrowthPet, Some(7))];
         let hurt = |app: &mut App, hp: u32| {
             let status = CosStatus {
@@ -624,6 +625,7 @@ mod test {
     #[test]
     fn the_viewer_shows_what_the_body_of_the_pet_wears_in_two_rows_of_seven_at_most() {
         let mut app = hud_app();
+        app.update();
         app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrowthPet, Some(7))];
         let held = (0..9).map(|n| a_buff(&format!("media://icon/buff{n}.ddj")));
         let ailing = EntityAilments(BadStatus(Ailment::Stun.bit() | Ailment::Burn.bit()));
