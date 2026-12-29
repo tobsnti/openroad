@@ -45,13 +45,14 @@ const HP_ID: i32 = 1;
 const MP_ID: i32 = 2;
 
 /// What the gauges are filled with. The files leave the art out and the original sets it in code
-/// [F OpenVSRO, e404152d5]; that the player's PK2 has the two images is [U].
+/// [F OpenVSRO, e404152d5]; both images are in the player's unpacked PK2 (`interface\ifcommon\`).
 const HP_ART: &str = r"interface\ifcommon\quick_hp.ddj";
 const MP_ART: &str = r"interface\ifcommon\quick_mp.ddj";
 
 /// How far the top of a bar stands over the point its name hangs from. The original puts it 25 px
-/// over the middle of the name [F OpenVSRO, e404152d5]; ours hangs from the lower edge of the name,
-/// so half a name more (8 px at 13 px of text) [U].
+/// over the middle of the name [F OpenVSRO, e404152d5]. Our name hangs by its bottom centre
+/// (`nameplates.rs`), so its middle is half a line higher: a line of the 13 px font is 13 * 1.2 =
+/// 15.6 px in Bevy, half of it rounds to 8. The 8 is our estimate, not data [U].
 const RAISE: f32 = 25.0 + 8.0;
 
 /// The checkboxes of the options window that switch the four kinds of bar on

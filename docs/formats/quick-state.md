@@ -24,8 +24,8 @@ both over the frame. Two things the files do not say:
 - Every control has `Text` "0" (32 of the 3,742 `Text` entries of resinfo are a literal "0"). It
   is a leftover, not a label, and is not drawn.
 - The gauges have no `DDJ`. The original sets their art in code: `quick_hp.ddj` for HP in both
-  windows, `quick_mp.ddj` for MP, in `interface\ifcommon\` `[F OpenVSRO, e404152d5]`. Whether the
-  two images are in the player's PK2 is not checked `[U]`.
+  windows, `quick_mp.ddj` for MP, in `interface\ifcommon\` `[F OpenVSRO, e404152d5]`. Both images are in
+  the player's unpacked PK2 (`Media/interface/ifcommon/`).
 
 The frames are cut at 0.973684 of their width: of the 76 px of the register size, 74 are drawn.
 
@@ -51,8 +51,8 @@ labels off, not past 300 units from the player, and not for a hidden character.
 
 ## Differences, each `[U]`
 
-- The name here hangs from its lower edge, so the top edge is `25 + 8` px over its point (8 is half
-  a name at 13 px).
+- The name here hangs from its lower edge, so the top edge is `25 + 8` px over its point. The 8 is
+  half a line of the 13 px name font (13 * 1.2 = 15.6 px in Bevy, rounded); our estimate, not data.
 - Centred on the 74 px drawn, not on 76.
 - The lines over the name are not counted: with a guild line the bar covers it. Reading them is the
   nameplate's to give.
