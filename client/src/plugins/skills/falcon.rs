@@ -12,8 +12,8 @@ use packets::agent::ingame::FalconStrike;
 
 use super::cast::{model_shot_rotation, spawn_impact_effect, EFFECT_MID_HEIGHT, SRO_MIRROR};
 use super::status::ActiveBuffs;
-use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
+use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
 use crate::plugins::combat::{DamagePopup, Dying, Fallen, HitcountSet};
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::head::Head;
@@ -32,8 +32,6 @@ const TURNS: f32 = 5.0;
 const FAR: f32 = 500.0;
 /// The seconds from an order until it turns back.
 const STAYS: f32 = 5.0;
-/// The kind of the clip in which it strikes.
-const ANIM_TYPE_STRIKE: u32 = 2;
 
 /// A child of the body of its master.
 #[derive(Component)]
@@ -149,7 +147,7 @@ pub(super) fn fly(
         let animated = children.find(|child| bodies.contains(**child));
         let clips = animated.and_then(|child| bodies.get_mut(*child).ok());
         let strikes = clips.as_ref().is_some_and(|(anim, library)| {
-            let strike = clip(library, ANIM_TYPE_STRIKE).and_then(|clip| anim.animation(clip.node));
+            let strike = clip(library, Act::Strike).and_then(|clip| anim.animation(clip.node));
             strike.is_some_and(|strike| !strike.is_finished())
         });
 
@@ -194,17 +192,13 @@ pub(super) fn fly(
         let order = falcon.order.as_mut().filter(|_| there);
         let mut blow = order.and_then(|order| order.blow.take());
         if let Some((mut anim, library)) = clips {
-            if let (Some(blow), Some(strike)) = (&mut blow, clip(library, ANIM_TYPE_STRIKE)) {
+            if let (Some(blow), Some(strike)) = (&mut blow, clip(library, Act::Strike)) {
                 let hit = strike.hit_events().first().copied().unwrap_or_default();
                 blow.delay = hit as f32 / 1000.0;
                 anim.switch_to(strike.node);
             } else if !strikes {
-                let kind = if there {
-                    ANIM_TYPE_STAND
-                } else {
-                    ANIM_TYPE_RUN
-                };
-                let next = clip(library, kind).map(|clip| clip.node);
+                let act = if there { Act::Stand } else { Act::Run };
+                let next = clip(library, act).map(|clip| clip.node);
                 if let Some(next) = next.filter(|next| !anim.is_playing_animation(*next)) {
                     anim.switch_to(next).repeat();
                 }
@@ -221,9 +215,14 @@ pub(super) fn fly(
     }
 }
 
-/// The clip of this `kind`.
-fn clip(library: &AnimationLibrary, kind: u32) -> Option<&AnimationLibraryEntry> {
-    library.entries.iter().find(|entry| entry.anim_type == kind)
+/// The clip in which it does `act`. A falcon brings clips of its own and has no weapon
+/// class to prefer.
+fn clip(library: &AnimationLibrary, act: Act) -> Option<&AnimationLibraryEntry> {
+    let input = AnimInput {
+        group: GroupSel::Any,
+        act,
+    };
+    resolve_clip(library, &input)
 }
 
 #[cfg(test)]
@@ -234,6 +233,7 @@ mod tests {
     use bevy::asset::AssetPlugin;
 
     use super::*;
+    use crate::assets::bsr::resource::ANIM_TYPE_ATTACKS;
     use crate::commands::{AnimEvent, ANIM_EVENT_HIT};
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::skills::status::BuffInstance;
@@ -278,7 +278,7 @@ mod tests {
         let falcon = world.spawn(falcon).id();
         let strike = AnimationLibraryEntry {
             group: "default".into(),
-            anim_type: ANIM_TYPE_STRIKE,
+            anim_type: ANIM_TYPE_ATTACKS[0],
             label: String::new(),
             node: AnimationNodeIndex::new(1),
             events: vec![AnimEvent {
