@@ -94,7 +94,12 @@ impl Posture {
 /// the original has it sit only if it does [F OpenVSRO, e404152d5: `CICCos::OnTimer`].
 pub fn has_stall_clip(library: &AnimationLibrary) -> bool {
     let mut clips = library.entries.iter();
-    clips.any(|clip| clip.group == "default" && Act::KeepStall.anim_types().any(|kind| kind == clip.anim_type))
+    clips.any(|clip| {
+        clip.group == "default"
+            && Act::KeepStall
+                .anim_types()
+                .any(|kind| kind == clip.anim_type)
+    })
 }
 
 /// Whether the player sits, sits down or gets up.
