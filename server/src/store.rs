@@ -125,8 +125,8 @@ pub struct Storage {
     pub items: Vec<Item>,
 }
 
-/// The storage's slots, as the vSRO server announced them in both captured
-/// openings (0x3049 starting `96`) [V capture, peer vSRO].
+/// The slots of a storage to which none were added, as the vSRO server announced them in
+/// both captured openings (0x3049 starting `96`) [V capture, peer vSRO].
 pub const STORAGE_SIZE: u8 = 150;
 
 impl Item {

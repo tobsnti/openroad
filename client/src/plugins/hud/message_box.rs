@@ -427,18 +427,30 @@ pub(crate) mod testing {
         section: &str,
         ids: impl IntoIterator<Item = i32>,
     ) {
-        let mut file = vec![format!("Section = {section},\"0,0,0,0\",\"0\"")];
-        file.push(String::from("{"));
-        for id in ids {
-            let control = [
-                format!("CONTROL_{id}:CIFStatic"),
-                String::from("{"),
-                format!("ID=INTEGER,\"{id}\""),
-                String::from("}"),
-            ];
-            file.extend(control);
+        sections_come_in(app, path, [(section, ids.into_iter().collect())]);
+    }
+
+    /// The same with more than one section.
+    pub(crate) fn sections_come_in<'a>(
+        app: &mut App,
+        path: &str,
+        sections: impl IntoIterator<Item = (&'a str, Vec<i32>)>,
+    ) {
+        let mut file = Vec::new();
+        for (section, ids) in sections {
+            file.push(format!("Section = {section},\"0,0,0,0\",\"0\""));
+            file.push(String::from("{"));
+            for id in ids {
+                let control = [
+                    format!("CONTROL_{id}:CIFStatic"),
+                    String::from("{"),
+                    format!("ID=INTEGER,\"{id}\""),
+                    String::from("}"),
+                ];
+                file.extend(control);
+            }
+            file.push(String::from("}"));
         }
-        file.push(String::from("}"));
         let handle = app
             .world()
             .resource::<AssetServer>()

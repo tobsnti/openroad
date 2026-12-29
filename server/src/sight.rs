@@ -160,12 +160,16 @@ pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
     }
 }
 
-/// The character on foot or the monster `uid`, which stands, is at `place` at once, and who
-/// sees it comes in line with that. It tells nobody where that is.
+/// The character on foot, the monster or the companion `uid`, which stands, is at `place` at
+/// once, and who sees it comes in line with that. It tells nobody where that is.
 pub(crate) fn put(world: &mut World, uid: u32, place: Position) {
     if let Some(monster) = world.monster_mut(uid) {
         let from = square(monster.position);
         monster.position = place;
+        walkers_crossed(world, vec![(uid, from)]);
+    } else if let Some(companion) = world.companion_mut(uid) {
+        let from = square(companion.position);
+        companion.position = place;
         walkers_crossed(world, vec![(uid, from)]);
     } else if let Some(player) = world.player_mut(uid) {
         player.character.position = place;
@@ -251,7 +255,7 @@ fn alone(world: &World, uid: u32) -> Bytes {
         (placed::gate_entity(uid, gate), false)
     } else {
         let m = world.monster(uid).expect("a placed monster");
-        let entity = monster::entity(uid, m, &world.refdata().ground);
+        let entity = monster::entity(uid, m, world);
         (entity, m.walk.is_some())
     };
     let last = if walks { 4 } else { 1 };
@@ -270,7 +274,7 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
     let entity = if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
-        monster::entity(uid, m, &world.refdata().ground)
+        monster::entity(uid, m, world)
     } else if let Some(c) = world.companion(uid) {
         companion::entity(uid, c, world)
     } else if let Some(gate) = world.gate(uid) {
@@ -487,8 +491,6 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
 /// alive, Hwan speed 100, no interaction [V capture, peer vSRO]. A transport's says whose
 /// it is, a horse's does not.
 fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntity {
-    let model = world.refdata().mount(mount.ref_id);
-    let model = model.expect("what is ridden has a mount's model");
     let kind = match world.refdata().companion(mount.ref_id) {
         Some((kind, _)) => companion::owned(world, kind, rider.unique_id, Some(rider)),
         None => SpawnKind::Cos {
@@ -520,8 +522,6 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
             life_state: LIFE_STATE_ALIVE,
             motion_state: std::mem::take(&mut state.motion_state),
             body_state,
-            walk_speed: model.walk_speed,
-            run_speed: model.run_speed,
             buffs: Vec::new(),
             ..*state
         }),

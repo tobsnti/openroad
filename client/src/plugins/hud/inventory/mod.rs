@@ -34,6 +34,7 @@ impl Plugin for InventoryPlugin {
         app.init_resource::<model::InventoryState>()
             .add_key_action(model::INVENTORY_KEY)
             .init_resource::<paperdoll::PaperDollYaw>()
+            .init_resource::<paperdoll::TriedLooks>()
             .init_resource::<use_on_item::PendingItemUse>()
             .init_resource::<use_on_item::UseOnItemConfirm>()
             .init_resource::<drop_item::DropConfirm>()

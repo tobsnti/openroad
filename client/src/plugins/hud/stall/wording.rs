@@ -210,6 +210,8 @@ fn on_cancel(_: On<Activate>, mut wording: ResMut<StallWording>) {
 mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::error_text::Refusal;
+    use crate::plugins::hud::alchemy::model::AlchemyState;
     use crate::plugins::hud::focus::HudDialog;
     use crate::plugins::hud::message_box::testing::{box_app, file_comes};
     use crate::plugins::hud::stall::owner::{on_open_stall_command, RequestedStallTitle};
@@ -246,11 +248,13 @@ mod test {
             app.init_resource::<StallWording>()
                 .init_resource::<StallState>()
                 .init_resource::<RequestedStallTitle>()
+                .init_resource::<AlchemyState>()
                 .insert_resource(PlayerVitals {
                     name: "Bo".into(),
                     ..default()
                 })
                 .add_message::<OpenStallCommand>()
+                .add_message::<Refusal>()
                 .add_message::<ShowToast>()
                 .add_systems(Update, (on_open_stall_command, sync_wording_box).chain());
             let world = app.world_mut();

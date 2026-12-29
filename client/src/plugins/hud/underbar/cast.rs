@@ -24,12 +24,15 @@ use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::reverse_return::REVERSE_RETURN;
+use crate::features::storage_room::MORE_ROOM;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::appearance_change::OTHER_LOOKS;
 use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
@@ -39,6 +42,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::textdata::Tables;
@@ -173,7 +177,7 @@ fn potion_wait(row: &ItemDataRow, race: SkillTreeRace, ailments: BadStatus) -> O
             usual + if slowed { 4_000 } else { 0 }
         }
         (3, 3, 2, 1) => 20_000,
-        (3, 3, 2, 6) => 1_000,
+        (3, 3, 2, 6 | 7) => 1_000,
         _ => return None,
     };
     Some(Duration::from_millis(millis))
@@ -199,9 +203,9 @@ pub(crate) fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
     )
 }
 
-/// The COS that an item for one is for: the pet that grows, or else the horse, which does
-/// not get hungry. A grab pet never loses HP. The original says why there is none
-/// [F OpenVSRO, e404152d5].
+/// The COS that a potion, a pill or `food` for one is for: the pet that grows, or else the
+/// horse, which does not get hungry. A grab pet never loses HP. The original says why there
+/// is none [F OpenVSRO, e404152d5].
 fn cos_to_use_on(out: &ActiveCosList, food: bool) -> Result<u32, &'static str> {
     let of = |kind| out.0.iter().find(|cos| cos.kind == kind);
     let horse = || of(CosKind::Vehicle).filter(|_| !food);
@@ -263,6 +267,8 @@ pub fn dispatch_item_use(
     tables: Res<Tables>,
     summoned: Res<ActiveCosList>,
     casts: Query<&Cast>,
+    places: FreePlaces,
+    mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
     let held = casts.iter().any(Cast::holds_items);
@@ -289,10 +295,19 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        if is_used_here(row.code_name()) || [GLOBAL_CHAT, RECALL, CREST].contains(&type_ids) {
+        if is_used_here(row.code_name())
+            || matches!(
+                type_ids,
+                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM
+            )
+        {
             continue;
         }
         if held && !matches!(type_ids, (3, 3, 1 | 2, _)) {
+            continue;
+        }
+        // The box that asks where the reverse return scroll leads uses it, with the answer.
+        if type_ids == REVERSE_RETURN && request.target_slot.is_none() {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);
@@ -312,15 +327,17 @@ pub fn dispatch_item_use(
         // Adding the bias here would land 13 slots past the item, and the same
         // holds for `target_slot`.
         //
-        // `WithTarget` for what a COS gets, `WithSlot` when the caller named a
-        // target item (the revival flow), else `Simple` — the no-tail class the
-        // underbar can drive (potions, pills, plain scrolls). `WithName` is sent
-        // by the box in which the player writes it (`hud::global_chat`).
+        // `WithTarget` for what a COS gets, `WithPlace` for what builds in a
+        // fortress, `WithSlot` when the caller named a target item (the revival
+        // flow), else `Simple` — the no-tail class the underbar can drive
+        // (potions, pills, plain scrolls). `WithName` is sent by the box in which
+        // the player writes it (`hud::global_chat`).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
         let slot = item.slot;
         let req = match (type_ids, request.target_slot) {
-            ((3, 3, 1, 4 | 5 | 7 | 9), _) => match cos_to_use_on(&summoned, t4 == 9) {
+            ((3, 3, 1, 4 | 5 | 7 | 9) | (3, 3, 2, 7), _) => match cos_to_use_on(&summoned, t4 == 9)
+            {
                 Ok(target) => ItemUseRequest::WithTarget {
                     slot,
                     type_id,
@@ -328,6 +345,18 @@ pub fn dispatch_item_use(
                 },
                 Err(key) => {
                     uses.log.tell(tables.ui_strings.get_or(key, key));
+                    continue;
+                }
+            },
+            ((3, 3, 3, 8), _) => match places.for_item(&tables, row) {
+                Some((fortress, place)) => ItemUseRequest::WithPlace {
+                    slot,
+                    type_id,
+                    fortress,
+                    place,
+                },
+                None => {
+                    refusals.write(NO_PLACE);
                     continue;
                 }
             },
@@ -402,6 +431,7 @@ mod tests {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cast_gauge::tests::gathering;
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     const HP: u32 = 5;
     const MP: u32 = 12;
@@ -424,7 +454,8 @@ mod tests {
         use SkillTreeRace::{Chinese, European};
         let [herb, mana, vigor] = [1, 2, 3].map(|kind| potion(1, kind, [120, 0, 120, 0]));
         let [grain, share] = [[0, 25, 0, 0], [0, 0, 0, 25]].map(|of| potion(1, 1, of));
-        let [pill, cure, grass] = [(2, 6), (2, 1), (1, 6)].map(|(a, b)| potion(a, b, [0; 4]));
+        let kinds = [(2, 6), (2, 7), (2, 1), (1, 6)];
+        let [pill, for_pets, cure, grass] = kinds.map(|(a, b)| potion(a, b, [0; 4]));
         for (row, race, ailments, seconds) in [
             (&herb, Chinese, 0, Some(1)),
             (&herb, European, 0, Some(15)),
@@ -436,6 +467,7 @@ mod tests {
             (&grain, European, 0, Some(4)),
             (&share, Chinese, PANIC, Some(8)),
             (&pill, European, 0, Some(1)),
+            (&for_pets, European, 0, Some(1)),
             (&cure, Chinese, 0, Some(20)),
             (&grass, Chinese, 0, None),
         ] {
@@ -486,6 +518,7 @@ mod tests {
             .init_resource::<ItemUseGate>()
             .init_resource::<ActiveCosList>()
             .init_resource::<SystemMessageLog>()
+            .init_resource::<WorldOrigin>()
             .add_message::<UseItemRequest>()
             .add_message::<ItemUseResponse>()
             .add_message::<Refusal>()

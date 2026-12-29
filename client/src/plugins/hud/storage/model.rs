@@ -21,7 +21,10 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::character_data::{InventoryItem, ItemSection};
-use packets::agent::inventory::{InventoryOperationResponse, InventoryOperationResult};
+use packets::agent::inventory::{
+    InventoryCapacityUpdate, InventoryOperationResponse, InventoryOperationResult,
+    CAPACITY_BAG_STORAGE,
+};
 use packets::agent::storage::{
     parse_storage_items, StorageDataBegin, StorageDataChunk, StorageDataEnd, StorageDataRequest,
     StorageDataResponse,
@@ -280,6 +283,18 @@ pub fn on_storage_end(
     }
 }
 
+/// 0x3092: the storage has more slots. One that was not read yet comes with all it has.
+pub fn on_storage_room(
+    mut reader: MessageReader<InventoryCapacityUpdate>,
+    mut state: ResMut<StorageState>,
+) {
+    for grown in reader.read() {
+        if grown.bag == CAPACITY_BAG_STORAGE && state.synced {
+            state.items.set_capacity(grown.new_capacity);
+        }
+    }
+}
+
 /// Apply the 0xB034 storage acks. The ack carries the authoritative slots
 /// (xBot's `InventoryItemMovement_*` handlers read exactly these fields): item
 /// records move between the player [`Inventory`] and [`StorageState::items`],
@@ -404,6 +419,26 @@ mod test {
         assert_eq!(state.first_free_slot(), Some(1));
         state.items.slots = vec![Some(item(0, 5))];
         assert_eq!(state.first_free_slot(), None);
+    }
+
+    #[test]
+    fn a_storage_that_was_read_gets_more_slots() {
+        for (synced, slots) in [(true, 180), (false, 0)] {
+            let mut app = App::new();
+            app.add_message::<InventoryCapacityUpdate>()
+                .init_resource::<StorageState>()
+                .add_systems(Update, on_storage_room);
+            let mut state = app.world_mut().resource_mut::<StorageState>();
+            state.synced = synced;
+            state.items.slots = vec![None; if synced { 150 } else { 0 }];
+            app.world_mut().write_message(InventoryCapacityUpdate {
+                bag: CAPACITY_BAG_STORAGE,
+                new_capacity: 180,
+            });
+            app.update();
+            let state = app.world().resource::<StorageState>();
+            assert_eq!(state.items.size(), slots);
+        }
     }
 
     #[test]

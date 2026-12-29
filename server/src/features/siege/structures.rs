@@ -8,11 +8,13 @@
 
 use std::collections::BTreeMap;
 
+use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
 use packets::agent::siege::{LastName, SiegeUpdate, StructureStatus};
 use sro_textdata::characterdata::StructureKind;
 
 use super::tell_those_in;
 use crate::monster::{Monster, Structure};
+use crate::refdata::SiegePlace;
 use crate::registrar::Registrar;
 use crate::world::World;
 
@@ -21,37 +23,74 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_start(settle);
 }
 
-/// The unique ids of the structures of each fortress, in the order of their places.
+/// The unique ids of the structures, by their fortresses and the places in them.
 #[derive(Default)]
-struct Standing(BTreeMap<u32, Vec<u32>>);
+struct Standing(BTreeMap<(u32, u32), u32>);
 
-/// The world starts: at each place stands the structure that the data names. Only the places for
-/// barricades are empty, as players build those [F OpenVSRO, e404152d5].
+/// The world starts.
 fn settle(world: &mut World) {
-    let refdata = world.refdata();
-    let first = refdata.siege_places.iter().filter_map(|place| {
-        let (kind, data) = refdata.structure(place.structure)?;
-        let position = refdata.ground.named(&place.name)?;
-        let structure = Structure {
-            kind,
-            fortress: place.fortress_id,
-            place: place.id,
-            state: 0,
-        };
-        let monster = Monster {
-            still_until: u64::MAX,
-            structure: Some(structure),
-            ..Monster::new(place.structure, data, position)
-        };
-        (kind != StructureKind::Barricade).then_some((structure, monster))
-    });
-    let first: Vec<(Structure, Monster)> = first.collect();
-    for (structure, monster) in first {
-        let uid = world.put_monster(monster);
-        let standing = &mut world.state_mut::<Standing>().0;
-        standing.entry(structure.fortress).or_default().push(uid);
-        world.shut_structure(structure.place, is_shut(structure));
+    for place in world.refdata().siege_places.clone() {
+        settle_at(world, &place);
     }
+}
+
+/// At the place stands what the data names, and it is whole. Only the places for barricades are
+/// empty, as players build those [F OpenVSRO, e404152d5].
+fn settle_at(world: &mut World, place: &SiegePlace) {
+    match kind_of(world, place) {
+        Some(StructureKind::Barricade) => clear(world, place),
+        _ => put(world, place, place.structure, 0),
+    }
+}
+
+/// What kind of structure the place is for.
+pub(super) fn kind_of(world: &World, place: &SiegePlace) -> Option<StructureKind> {
+    Some(world.refdata().structure(place.structure)?.0)
+}
+
+/// Nothing stands at the place any more.
+fn clear(world: &mut World, place: &SiegePlace) {
+    let standing = &mut world.state_mut::<Standing>().0;
+    if let Some(uid) = standing.remove(&(place.fortress_id, place.id)) {
+        world.remove_monster(uid);
+        world.shut_structure(place.id, false);
+    }
+}
+
+/// The structure `model` stands at the place instead of what does, a command post for `guild`.
+fn put(world: &mut World, place: &SiegePlace, model: u32, guild: u32) {
+    clear(world, place);
+    let refdata = world.refdata();
+    let position = refdata.ground.named(&place.name);
+    let Some(((kind, data), position)) = refdata.structure(model).zip(position) else {
+        return;
+    };
+    let structure = Structure {
+        kind,
+        fortress: place.fortress_id,
+        place: place.id,
+        state: 0,
+        guild,
+    };
+    let uid = world.put_monster(Monster {
+        still_until: u64::MAX,
+        structure: Some(structure),
+        ..Monster::new(model, data, position)
+    });
+    let standing = &mut world.state_mut::<Standing>().0;
+    standing.insert((place.fortress_id, place.id), uid);
+    world.shut_structure(place.id, is_shut(structure));
+}
+
+/// A player of the guild has built up the place: a barricade, or the command post of the guild.
+pub(super) fn build(world: &mut World, place: &SiegePlace, guild: u32) {
+    match kind_of(world, place) {
+        Some(StructureKind::CommandPost) => {
+            put(world, place, place.next.unwrap_or(place.structure), guild);
+        }
+        _ => put(world, place, place.structure, 0),
+    }
+    tell(world, place.fortress_id);
 }
 
 /// Whether nobody comes onto `structure` from beside it. Only a gate that is open or destroyed
@@ -66,10 +105,10 @@ fn is_shut(structure: Structure) -> bool {
 }
 
 /// The structures of the fortress, with their unique ids.
-fn of(world: &World, fortress: u32) -> impl Iterator<Item = (u32, &Monster, Structure)> {
-    let standing = world.state::<Standing>().0.get(&fortress);
-    let standing = standing.into_iter().flatten();
-    standing.filter_map(|uid| {
+pub(super) fn of(world: &World, fortress: u32) -> impl Iterator<Item = (u32, &Monster, Structure)> {
+    let standing = &world.state::<Standing>().0;
+    let standing = standing.range((fortress, 0)..=(fortress, u32::MAX));
+    standing.filter_map(|(_, uid)| {
         let monster = world.monster(*uid)?;
         Some((*uid, monster, monster.structure?))
     })
@@ -88,40 +127,57 @@ pub(super) fn turn(world: &mut World, uid: u32, state: u16) {
     structure.state = state;
     let structure = *structure;
     world.shut_structure(structure.place, is_shut(structure));
+    let guild = world.known_guild(structure.guild);
     let changed = SiegeUpdate::StructureChanged {
         fortress_id: structure.fortress,
         uid,
         place: structure.place,
         state,
-        guild: LastName(None),
+        guild: LastName(guild.map(|guild| guild.name.to_owned())),
     };
     tell_those_in(world, structure.fortress, changed);
 }
 
-/// All structures of the fortress stand whole again, its gates shut.
+/// The structure `uid` has lost its last HP. What players have built is gone then, and another
+/// can be built there; the others lie in ruins [F OpenVSRO, e404152d5].
+pub(super) fn destroy(world: &mut World, uid: u32) {
+    let Some(structure) = world.monster(uid).and_then(|m| m.structure) else {
+        return;
+    };
+    let is_post = structure.kind == StructureKind::CommandPost;
+    // Of a command post it is told with the state that it has had [F OpenVSRO, e404152d5].
+    turn(world, uid, if is_post { 0 } else { STRUCTURE_DESTROYED });
+    let is_built = is_post || structure.kind == StructureKind::Barricade;
+    let mut places = world.refdata().siege_places.iter();
+    let place = places.find(|place| is_built && place.id == structure.place);
+    if let Some(place) = place.cloned() {
+        settle_at(world, &place);
+    }
+}
+
+/// The structures of the fortress stand as at first, whole and its gates shut. Ours for what
+/// players have built, which is gone: what becomes of it when a war ends or a guild takes the
+/// fortress is in the database of the original [U].
 pub(super) fn renew(world: &mut World, fortress: u32) {
-    let all: Vec<(u32, u16)> = of(world, fortress)
-        .map(|(uid, _, s)| (uid, s.state))
-        .collect();
-    for (uid, state) in all {
-        let monster = world.monster_mut(uid).expect("just seen");
-        monster.hp = monster.data.max_hp;
-        monster.hurt_by.clear();
-        if state != 0 {
-            turn(world, uid, 0);
-        }
+    let places = world.refdata().siege_places.iter();
+    let places = places.filter(|place| place.fortress_id == fortress);
+    for place in places.cloned().collect::<Vec<_>>() {
+        settle_at(world, &place);
     }
     tell(world, fortress);
 }
 
 /// Everybody in the fortress is told how its structures are.
 pub(super) fn tell(world: &mut World, fortress: u32) {
-    let structures = of(world, fortress).map(|(_, monster, structure)| StructureStatus {
-        place: structure.place,
-        ref_id: monster.ref_id,
-        hp: monster.hp,
-        state: structure.state,
-        guild: None,
+    let structures = of(world, fortress).map(|(_, monster, structure)| {
+        let guild = world.known_guild(structure.guild);
+        StructureStatus {
+            place: structure.place,
+            ref_id: monster.ref_id,
+            hp: monster.hp,
+            state: structure.state,
+            guild: guild.map(|guild| guild.name.to_owned()),
+        }
     });
     let list = SiegeUpdate::Structures {
         fortress_id: fortress,

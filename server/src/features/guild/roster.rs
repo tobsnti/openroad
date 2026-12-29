@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use packets::agent::guild::{
-    EntityGuildRemove, GuildData, GuildMember, GuildPermissions, GuildUpdate, GUILD_CLASS_MASTER,
-    GUILD_CLASS_MEMBER,
+    EntityGuildRemove, GuildData, GuildMember, GuildMemberChange, GuildPermissions, GuildUpdate,
+    GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER,
 };
 use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
@@ -35,11 +35,12 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0008_wars.sql"),
         include_str!("migrations/0009_war_records.sql"),
         include_str!("migrations/0010_last_seen.sql"),
-        include_str!("migrations/0011_crests.sql"),
-        include_str!("migrations/0012_mercenaries.sql"),
+        include_str!("migrations/0011_siege_posts.sql"),
+        include_str!("migrations/0012_crests.sql"),
+        include_str!("migrations/0013_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
-    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
+    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown, set_post);
     r.guild_name(name_of);
 }
 
@@ -128,11 +129,25 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     let master = guild.members.iter().find(|member| member.is_master())?;
     Some(KnownGuild {
         name: &guild.name,
+        level: guild.level,
         master: &master.name,
         crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),
         union_crest: crest::of_union(world, number),
+        members: &guild.members,
     })
+}
+
+/// For [`Registrar::guilds`]. The members in the game hear of it.
+fn set_post(world: &mut World, number: u32, character: u32, post: u8) {
+    let members = &mut guild_mut(world, number).members;
+    let Some(member) = members.iter_mut().find(|m| m.member_id == character) else {
+        return;
+    };
+    member.fortress_position = post;
+    let change = GuildMemberChange::post(post);
+    let member_id = character;
+    tell(world, number, GuildUpdate::Member { member_id, change });
 }
 
 /// For [`Registrar::guild_name`]. `character` is its id in the store.

@@ -167,8 +167,11 @@ const TURNED: f32 = 0.996_194_7;
 
 /// The character or pet `by` took `damage` off monster `uid`. The hit that opens its
 /// fight counts more, and others join in ([`called`]), each half as much as the one
-/// before.
+/// before. A mercenary's hits stir nothing: it is no foe of a monster.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
+    if world.is_mercenary(by) {
+        return;
+    }
     let (threat, now) = (damage as f32, world.steps());
     if let Some(fight) = world.state_mut::<Fights>().of.get_mut(&uid) {
         if fight.target.uid == by {
@@ -343,6 +346,7 @@ pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
     let gap = |uid: u32| Some(distance(here, combat::stands(world, uid)?.0));
     let owner = world.master(foe);
     let pets = world.companions_of(owner).map(|(pet, _)| pet);
+    let pets = pets.filter(|pet| !world.is_mercenary(*pet));
     let all = std::iter::once(owner).chain(pets);
     let gaps = all.filter_map(|uid| Some((gap(uid)?, uid)));
     let nearest = gaps.min_by(|a, b| a.0.total_cmp(&b.0));

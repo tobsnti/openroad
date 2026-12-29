@@ -482,6 +482,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1885,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_TELEPOS",
+        fallback: "Cannot find the place where you selected as recall point.",
+    },
+    ErrorRow {
+        code: 0x1886,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_DIEDPOS",
+        fallback: "Cannot find the place where you died.",
+    },
+    ErrorRow {
         code: 0x1887,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_THE_DEAD_CAN_USE_RESURRECT_SCROLL",
@@ -498,6 +510,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_CHAR_DEAD",
         fallback: "Cannot the use selected item while dead.",
+    },
+    ErrorRow {
+        code: 0x1892,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CHAR_SKIN_ERR_ARMOR",
+        fallback: "To transgend your character, you must first unarm and empty your equipment and extended equipment slots(avatar slots).",
     },
     ErrorRow {
         code: 0x1894,
@@ -572,6 +590,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
+        code: 0x18B0,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_QUEST_NOTCOMPLETE",
+        fallback: "Have not completed trade related quest.",
+    },
+    ErrorRow {
         code: 0x18B1,
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_MOVETO_SUMITEM",
@@ -626,6 +650,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The command cannot be carried out because you are not under union state.",
     },
     ErrorRow {
+        code: 0x18BF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
+        fallback: "Still have time to reuse the item.",
+    },
+    ErrorRow {
         code: 0x18C1,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_RECALL_ERROR",
@@ -658,10 +688,34 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Guild member recall scroll can only be used at towns.",
     },
     ErrorRow {
+        code: 0x18C9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_SAME_SUMMON_LIMIT",
+        fallback: "A different mercenary cannot be summoned at the moment because a guild mercenary has already been summoned.",
+    },
+    ErrorRow {
         code: 0x18CA,
         shown: Shown::Line,
         key: "UIIT_MSG_JOBITEM_WEAR_ERR_RIDE",
         fallback: "When using transport/movement methods you cannot equip/unequip job items.",
+    },
+    ErrorRow {
+        code: 0x18CB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_NOT_RIGHT",
+        fallback: "You do not have the authority to purchase or use.",
+    },
+    ErrorRow {
+        code: 0x18D1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_TRADESHOP",
+        fallback: "You cannot purchase bargain priced special goods because 10 minutes have not passed since the purchase of bargain priced special goods.",
+    },
+    ErrorRow {
+        code: 0x18D2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_RACE_DIFFERENT",
+        fallback: "Only guild mercenaries the same race as guild master can be summoned.",
     },
     ErrorRow {
         code: 0x18D3,
@@ -676,10 +730,88 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Selected item cannot be purchased due to insufficient amount of honor points.",
     },
     ErrorRow {
+        code: 0x18D6,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18D7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18D8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
         code: 0x18DA,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+    ErrorRow {
+        code: 0x18E2,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_FORTPERIOD",
+        fallback: "The items can be used only during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18E3,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_ONLY_ATTGUILD",
+        fallback: "Defending guild is not allowed to use this item.",
+    },
+    ErrorRow {
+        code: 0x18E5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
+    },
+    ErrorRow {
+        code: 0x18E6,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x18E8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTBUILD",
+        fallback: "You are not allowed to install more structures.",
+    },
+    ErrorRow {
+        code: 0x18EF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NUMLIMIT",
+        fallback: "You are not allowed to assign the guards and the obstacles exceeding the defined quota.",
+    },
+    ErrorRow {
+        code: 0x18F1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_ALREADY_BUILD",
+        fallback: "The structure has already been installed.",
+    },
+    ErrorRow {
+        code: 0x18F4,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18F5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ITEM_USE_REVERSE_PORTAL_RETRUN_TO_INS",
+        fallback: "Unable to use that item at this area.",
+    },
+    ErrorRow {
+        code: 0x18FE,
+        shown: Shown::Line,
+        key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
+        fallback: "Limit is reached, unable to use it.",
     },
 ];
 
@@ -897,6 +1029,12 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_03",
         fallback: "You are not allowed to change the tax rate to an identical rate.",
+    },
+    ErrorRow {
+        code: 0x2813,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_01",
+        fallback: "There is no data of application for fortress war.",
     },
 ];
 
@@ -1360,6 +1498,14 @@ const STALL: &[ErrorRow] = &[
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
     },
+    // The client's own refusal of a stall while the box of alchemy is open, which no server sends
+    // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].
+    ErrorRow {
+        code: 0x5416,
+        shown: Shown::Line,
+        key: "UIIT_MSG_REINFORCERR_CANNOT_OPEN_FLEAMARKET",
+        fallback: "Cannot open a shop while conducting alchemy.",
+    },
 ];
 
 /// Category 15 — a logout, or the end of its countdown, refused by 0xB005 or
@@ -1637,6 +1783,12 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_SELECT_ERROR",
         fallback: "The ability has already been added. Choose another ability.",
+    },
+    ErrorRow {
+        code: 0x4C55,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_LEAVE_MASTER_ERROR",
+        fallback: "When guild mercenary is summoned, guild master cannot pass its authority.",
     },
     ErrorRow {
         code: 0x4C56,

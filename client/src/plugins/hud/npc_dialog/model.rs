@@ -6,7 +6,7 @@
 //! captures (the reference server answers `02 0500` when too far and
 //! `02 0b1c` when it thinks a session is already open, while a stale session
 //! it never closed would otherwise lock the dialog shut). Only the storage of a
-//! guild and the consigned goods wait for the ack. Deselecting the NPC (Esc,
+//! guild, the consigned goods and the store of a trader wait for the ack. Deselecting the NPC (Esc,
 //! clicking another target) or walking away ends the session with a 0x704B close.
 //! The options for the store and the storages only emit messages like
 //! [`OpenStore`] — their windows consume them, keeping the dialog decoupled from
@@ -26,6 +26,7 @@ use packets::agent::quest::TalkMenu;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
@@ -101,9 +102,11 @@ impl NpcDialogState {
 }
 
 /// "Open this NPC's store window" — consumed by `hud::store`.
-#[derive(Message)]
+#[derive(Message, Debug, PartialEq)]
 pub struct OpenStore {
     pub npc: Entity,
+    /// Of a trader, whether it sells its bargain goods now, which it does only at times.
+    pub bargains: Option<bool>,
 }
 
 /// "Open this NPC's storage window" — consumed by `hud::storage`.
@@ -174,14 +177,17 @@ pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDia
 
 /// 0xB046: whether the NPC agrees. The vSRO server answers `01 01` (the echoed option),
 /// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
-/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods and the
-/// magic options of costumes wait for it [F OpenVSRO, e404152d5].
+/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods, the magic
+/// options of costumes and the store of a trader wait for it. A trader says with it whether its
+/// bargain goods are on sale [F OpenVSRO, e404152d5].
 pub fn on_talk_response(
     mut acks: MessageReader<TalkResponse>,
     state: Res<NpcDialogState>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
     mut consignment: MessageWriter<OpenConsignment>,
     mut grant: MessageWriter<OpenGrant>,
+    mut store: MessageWriter<OpenStore>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for ack in acks.read() {
         match ack {
@@ -197,11 +203,16 @@ pub fn on_talk_response(
                     (Some(npc), MAGIC_OPTION) => {
                         grant.write(OpenGrant { npc });
                     }
+                    (Some(npc), TRADE) => {
+                        let bargains = Some(*extra == Some(1));
+                        store.write(OpenStore { npc, bargains });
+                    }
                     _ => {}
                 }
             }
             TalkResponse::Failure(code) => {
                 debug!("npc talk: 0xB046 rejection (code {code:#06x})");
+                refusals.write(Refusal::Interaction(*code));
             }
             TalkResponse::Other(result) => {
                 warn!("npc talk: 0xB046 with result {result:#04x}, which the original reads as nothing more");
@@ -288,6 +299,7 @@ pub fn close_on_walk_away(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use bytes::Bytes;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
@@ -353,7 +365,8 @@ mod test {
         assert_eq!(*state, NpcDialogState::Closed);
     }
 
-    /// The NPC agrees to every option, and three of them wait for that.
+    /// Four of its options wait for that. A trader says with it whether its bargain goods are on
+    /// sale. An NPC that does not agree says why.
     #[test]
     fn what_the_npc_keeps_opens_once_it_agrees() {
         let mut app = app();
@@ -361,13 +374,23 @@ mod test {
             .add_message::<OpenGuildStorage>()
             .add_message::<OpenConsignment>()
             .add_message::<OpenGrant>()
+            .add_message::<OpenStore>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_talk_response);
         let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
-        for talk_id in [TALK, GUILD, CONSIGNMENT, MAGIC_OPTION] {
-            let extra = None;
+        for (talk_id, extra) in [
+            (TALK, None),
+            (GUILD, None),
+            (CONSIGNMENT, None),
+            (MAGIC_OPTION, None),
+            (TRADE, Some(0)),
+            (TRADE, Some(1)),
+        ] {
             app.world_mut()
                 .write_message(TalkResponse::Success { talk_id, extra });
         }
+        let too_far = TalkResponse::Failure(0x1C07);
+        app.world_mut().write_message(too_far);
         app.update();
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGuildStorage>>();
         assert_eq!(
@@ -378,5 +401,9 @@ mod test {
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenConsignment { npc }]);
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGrant>>();
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenGrant { npc }]);
+        let mut asked = app.world_mut().resource_mut::<Messages<OpenStore>>();
+        let stores = [Some(false), Some(true)].map(|bargains| OpenStore { npc, bargains });
+        assert_eq!(asked.drain().collect::<Vec<_>>(), stores);
+        assert_eq!(refusals_told(&mut app), [Refusal::Interaction(0x1C07)]);
     }
 }
