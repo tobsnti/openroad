@@ -121,6 +121,7 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     let master = guild.members.iter().find(|member| member.is_master())?;
     Some(KnownGuild {
         name: &guild.name,
+        level: guild.level,
         master: &master.name,
         union: guild.union.unwrap_or(0),
         members: &guild.members,

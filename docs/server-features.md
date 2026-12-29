@@ -373,8 +373,11 @@ Players build two of them with an item while there is war (`siege/build.rs`): a 
 fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
 free again.
 
-Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
-fortresses, and `war end` ends it before its time.
+Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
+(`server/data/fortress_plan.tsv`, or the file that `OPENROAD_FORTRESS_PLAN` names), for the guilds
+that have applied for it (0x705E). The admin command `war <minutes>` begins one at once, and
+`war end` ends it before its time. `applications <on|off>` lets guilds apply, and
+`apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
 
 ## What the operator can do
 

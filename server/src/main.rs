@@ -32,6 +32,9 @@
 //! - `SRO_PK2_PATH`: the folder of the user's `Data.pk2`, with the key in
 //!   `SRO_PK2_KEY` and `SRO_PK2_SALT` as for the client: the ground and the
 //!   walls of the regions in `refregion.txt`. Unset, the monsters know neither.
+//! - `OPENROAD_FORTRESS_PLAN`: a file that says when the wars for the fortresses are and when
+//!   guilds apply for them, as `server/data/fortress_plan.tsv` does, which holds unless it is
+//!   set; `off` for wars by the admin commands alone.
 //! - `BENCH_GATEWAY`, `BENCH_AGENT`: where to listen; the bench's ports
 //!   127.0.0.1:4011 and 4012 unless set.
 //! - `BENCH_AGENT_ADVERTISE`: the agent address the gateway tells clients
@@ -78,7 +81,7 @@ use server::store::{
 };
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
-use server::Penalty;
+use server::{Penalty, WarPlan};
 use sro_textdata::manifest;
 
 fn main() -> ExitCode {
@@ -180,6 +183,9 @@ fn run() -> Result<(), String> {
         step_times: step_times()?,
     };
     let mut world = World::seeded(store, refdata, world_seed()?);
+    if let Some(plan) = war_plan()? {
+        server::set_war_plan(&mut world, plan);
+    }
     if let Some(bytes) = group_part()? {
         world.limit_group_parts(bytes);
     }
@@ -219,6 +225,19 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// When the wars for the fortresses are, as `OPENROAD_FORTRESS_PLAN` has it.
+fn war_plan() -> Result<Option<WarPlan>, String> {
+    let path = match std::env::var("OPENROAD_FORTRESS_PLAN") {
+        Ok(off) if off == "off" => return Ok(None),
+        Ok(path) => path,
+        Err(_) => return Ok(Some(WarPlan::default())),
+    };
+    let table = fs::read_to_string(&path).map_err(|e| e.to_string());
+    let plan = table.and_then(|table| table.parse());
+    let plan = plan.map_err(|e| format!("OPENROAD_FORTRESS_PLAN {path}: {e}"))?;
+    Ok(Some(plan))
 }
 
 /// What keeps the accounts, as `DATABASE_URL` has it. The log says which it is,
@@ -425,6 +444,30 @@ fn answer(command: &str, running: &Running) -> Value {
             match turned {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
+        Some("applications") => {
+            let open = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
+                ["on"] => true,
+                ["off"] => false,
+                _ => return json!({"ok": false, "error": "usage: applications <on|off>"}),
+            };
+            match running.act(move |world| server::take_applications(world, open)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already"}),
+            }
+        }
+        Some("apply") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: apply <fortress> <uid>"});
+            };
+            match running.act(move |world| server::apply_for_war(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or no guild that has not applied"})
+                }
             }
         }
         Some("notice") => {

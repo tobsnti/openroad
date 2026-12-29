@@ -180,6 +180,7 @@ pub(crate) const COUNTS_DOWN: u8 = 4;
 /// What others know of a guild ([`Registrar::guilds`]).
 pub struct KnownGuild<'a> {
     pub name: &'a str,
+    pub level: u8,
     pub master: &'a str,
     /// The number of its union, 0 without one.
     pub union: u32,
