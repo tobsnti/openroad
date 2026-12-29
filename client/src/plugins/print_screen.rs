@@ -28,6 +28,9 @@ impl Plugin for PrintScreenPlugin {
     }
 }
 
+/// Reads the key itself, because a picture is taken while the player types too and Windows
+/// reports Print Screen only when it is let go, while the fixed keys wait out typing and
+/// answer only for keys going down.
 fn take_picture(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
     if keys.just_released(KeyCode::PrintScreen) {
         commands
