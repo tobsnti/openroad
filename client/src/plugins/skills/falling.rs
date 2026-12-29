@@ -108,6 +108,7 @@ mod tests {
             start_bone: None,
             hold: Hold::Along,
             start_offset: Vec3::new(20.0, 200.0, 15.0),
+            turn: Quat::IDENTITY,
             impact_efp: None,
             target_offset: Vec3::new(20.0, 0.0, 15.0),
             over_target: false,
