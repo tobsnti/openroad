@@ -8,9 +8,10 @@
 //! window or a lattice's cells were just built. It compares the operations
 //! with the ones it wrote last (`LastBind` on the root) and writes only those
 //! that differ: the text of a label, an image, shown or hidden, enabled,
-//! ticked, a gauge's share, a cell's icon with its count and plus level, the
-//! number a lattice's cells count from. What a later building block brings
-//! (rows, a choice, a text key) waits for that block and says so once.
+//! ticked, a gauge's share, a tooltip, a cell's icon with its count and plus
+//! level, the number a lattice's cells count from. What a later building
+//! block brings (rows, a choice, a text key) waits for that block and says so
+//! once.
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,6 +26,7 @@ use crate::command::{CellsFrom, UiCells, UiCtl};
 use crate::gauge::Gauge;
 use crate::lattice::{write_icon, CellFace};
 use crate::layout::media_path;
+use crate::tooltip::TooltipSource;
 use crate::windows::{WindowLook, WindowRoot};
 
 /// What the binding system last wrote onto a window. A window built anew has
@@ -207,6 +209,14 @@ impl Controls<'_, '_> {
             Op::Progress(share) => {
                 self.commands.entity(entity).insert(Gauge(*share));
             }
+            Op::Tooltip(Some(tooltip)) => {
+                // a control is spawned ignoring the pointer; a tooltip needs `PointerOver`
+                let tip = (TooltipSource(tooltip.clone()), Pickable::default());
+                self.commands.entity(entity).insert(tip);
+            }
+            Op::Tooltip(None) => {
+                self.commands.entity(entity).remove::<TooltipSource>();
+            }
             Op::Icon { path, count, plus } => match self.faces.get(entity) {
                 Ok(face) => {
                     let (font, path) = (&self.look.font, path.as_deref());
@@ -231,6 +241,7 @@ mod test {
     use super::*;
     use crate::bind::LayoutRef;
     use crate::command::{UiRef, WindowId};
+    use crate::tooltip::Tooltip;
 
     fn ctl(key: &str) -> Target {
         Target::Ctl(CtlKey(key.to_string()))
@@ -268,6 +279,7 @@ mod test {
         type Zustand = Login;
         fn bind(z: &Login, b: &mut Bind) {
             b.text("GDR_STA_SERVER", z.shard.clone());
+            b.tooltip("GDR_STA_SERVER", Some(Tooltip::plain("Shard")));
             b.enabled("GDR_BTN_OK", !z.busy);
             b.visible("GDR_BTN_CHANNEL", false);
             b.cell("GDR_LATTICE", 1).enabled(!z.busy);
@@ -305,6 +317,7 @@ mod test {
         let mut app = app_for::<LoginWindow>();
         let world = app.world_mut();
         let server = control(world, "GDR_STA_SERVER");
+        world.entity_mut(server).insert(Pickable::IGNORE);
         let label = world.spawn((Text::new(""), ChildOf(server))).id();
         let ok = control(world, "GDR_BTN_OK");
         let channel = control(world, "GDR_BTN_CHANNEL");
@@ -323,6 +336,8 @@ mod test {
 
         let world = app.world();
         assert_eq!(world.get::<Text>(label).unwrap().0, "Xian");
+        assert!(world.get::<TooltipSource>(server).is_some());
+        assert_eq!(world.get::<Pickable>(server), Some(&Pickable::default()));
         assert!(world.get::<InteractionDisabled>(ok).is_none());
         assert_eq!(world.get::<Visibility>(channel), Some(&Visibility::Hidden));
         assert!(world.get::<InteractionDisabled>(cells[1]).is_none());
@@ -352,14 +367,20 @@ mod test {
                 Some((count, plus)) => (Some("media://icon/item/bag.ddj"), Some(count), plus),
                 None => (None, None, 0),
             };
-            b.cell("GDR_LATTICE", 0).icon(icon, count).plus(plus);
+            let tooltip =
+                z.0.map(|(count, _)| Tooltip::plain(format!("{count} bags")));
+            b.cell("GDR_LATTICE", 0)
+                .icon(icon, count)
+                .plus(plus)
+                .tooltip(tooltip);
         }
     }
 
     /// A cell's icon is loaded as its path comes, its count and plus level
-    /// lie over it, and no icon takes all three away.
+    /// lie over it, its tooltip is its `TooltipSource`, and an empty cell
+    /// takes all of them away.
     #[test]
-    fn a_cell_shows_its_icon_count_and_plus_level() {
+    fn a_cell_shows_its_icon_count_plus_level_and_tooltip() {
         let mut app = app_for::<BagWindow>();
         let world = app.world_mut();
         let ui = UiRef {
@@ -391,6 +412,8 @@ mod test {
         assert_eq!(over.len(), 3);
         let plus = over.iter().find_map(|kid| world.get::<Text>(kid));
         assert_eq!(plus.unwrap().0, "+3");
+        let tip = TooltipSource(Tooltip::plain("12 bags"));
+        assert_eq!(world.get::<TooltipSource>(cell), Some(&tip));
 
         app.world_mut().resource_mut::<Bag>().0 = None;
         app.update();
@@ -399,6 +422,7 @@ mod test {
         assert!(world
             .get::<Children>(overlay)
             .is_none_or(|kids| kids.is_empty()));
+        assert!(world.get::<TooltipSource>(cell).is_none());
     }
 
     #[derive(Resource)]

@@ -53,7 +53,7 @@ app.init_resource::<Trade>().add_window::<TradeWindow>();
 
 `bind` reads only the state and writes only into `Bind`, so it is tested without
 an app. `Bind` has text, text keys, images, visibility, enabled, checked,
-progress, selection, list rows and lattice cells. It has no operation for a
+progress, selection, tooltips, list rows and lattice cells. It has no operation for a
 position, a size, a colour or a cut-out: those come from the layout alone. A
 window that needs one is missing a building block.
 
@@ -160,6 +160,10 @@ control, one bubble shows the lines:
 - It shows at once: the original's delay is not known.
 - It follows the tooltip: one that the control gets, changes or loses while
   the pointer rests on it shows, changes or goes at once.
+
+A window binds a tooltip as it binds a text: `Bind::tooltip(key, ..)` for a
+control, `.tooltip(..)` on a cell. `None` takes it away; give it for an empty
+cell too, as `bind` writes the same targets for every state.
 
 The options window is the first user. The item and skill tooltips still have
 their own way and move to this one in later steps.

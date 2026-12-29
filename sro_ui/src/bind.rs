@@ -12,6 +12,7 @@ use bevy::prelude::Resource;
 use sro_layout::tree::{CtlKey, LayoutNode, LayoutWindow};
 
 use crate::command::WindowId;
+use crate::tooltip::Tooltip;
 
 /// A window: its name, its layout and how its state is shown.
 pub trait WindowSpec: Send + Sync + 'static {
@@ -84,6 +85,8 @@ pub enum Op {
     Rows(u16),
     /// Combo, radio group, list, tab.
     Selected(Option<u16>),
+    /// `None` = no tooltip.
+    Tooltip(Option<Tooltip>),
     /// A slot or cell: its icon (a loadable path, `media://…`, as
     /// `ItemDataRow::icon_path` gives it), stack count and plus level.
     Icon {
@@ -137,6 +140,9 @@ impl Bind {
     }
     pub fn selected(&mut self, k: &str, i: Option<u16>) {
         self.ctl(k, Op::Selected(i));
+    }
+    pub fn tooltip(&mut self, k: &str, t: Option<Tooltip>) {
+        self.ctl(k, Op::Tooltip(t));
     }
     pub fn rows(&mut self, list: &str, n: u16) {
         self.ctl(list, Op::Rows(n));
@@ -193,6 +199,9 @@ impl CellBind<'_> {
     }
     pub fn enabled(self, on: bool) -> Self {
         self.op(Op::Enabled(on))
+    }
+    pub fn tooltip(self, t: Option<Tooltip>) -> Self {
+        self.op(Op::Tooltip(t))
     }
     fn op(self, op: Op) -> Self {
         self.b.ops.push((self.at.clone(), op));
