@@ -2030,8 +2030,7 @@ pub fn on_slot_press(
             &mut modes.pending_use,
             &mut modes.use_confirm,
             &inventories,
-            &item_data,
-            &names,
+            &tables,
             &mut modes.log,
         )
     {
@@ -2429,7 +2428,7 @@ mod test {
                 cos_ref_id: None,
                 name: None,
                 rent_seconds: None,
-                unk: None,
+                extras: None,
             },
         };
         let mut rare_row = criteria_fields((3, 2, 1, 1), 0, None);

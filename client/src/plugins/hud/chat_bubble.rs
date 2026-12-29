@@ -23,6 +23,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::hud::chat::blocked::Unheard;
+use crate::plugins::hud::chat::net::npc_speech;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::nameplates::NAME_GAP;
@@ -31,6 +32,7 @@ use crate::plugins::hud::world_anchor::{
 };
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::stall::StallOwner;
+use crate::plugins::textdata::Tables;
 
 /// Concurrent bubbles; further speakers while all slots are busy are dropped.
 const POOL_SIZE: usize = 16;
@@ -287,7 +289,7 @@ pub fn update_chat_bubbles(
     mut commands: Commands,
     time: Res<Time>,
     assets: Option<Res<ChatBubbleAssets>>,
-    entities: Res<NetworkEntities>,
+    (entities, tables): (Res<NetworkEntities>, Res<Tables>),
     (mut updates, unheard): (MessageReader<ChatUpdate>, Unheard),
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
@@ -321,16 +323,17 @@ pub fn update_chat_bubbles(
         // All/AllGm (`docs/re/net/wired-opcode-audit.md:251`).
         // Own speech arrives here too — the log drops it as a duplicate of the
         // 0xB025 ack, but for a bubble it is the only source.
-        let (ChatUpdate::All { sender_id, message }
-        | ChatUpdate::AllGm { sender_id, message }
-        | ChatUpdate::Npc { sender_id, message }) = update
-        else {
-            continue;
+        let (speaker, said) = match update {
+            ChatUpdate::All { sender_id, message } | ChatUpdate::AllGm { sender_id, message } => {
+                (*sender_id, message.as_str())
+            }
+            ChatUpdate::Npc { sender_id, message } => (*sender_id, npc_speech(message, &tables)),
+            _ => continue,
         };
         if unheard.says(update) {
             continue;
         }
-        let Some(anchor) = entities.get(*sender_id) else {
+        let Some(anchor) = entities.get(speaker) else {
             continue;
         };
         // A speaker has one bubble: talking again replaces it rather than
@@ -350,7 +353,7 @@ pub fn update_chat_bubbles(
         };
         for child in children.iter_descendants(slot) {
             if let Ok((mut text, _)) = labels.get_mut(child) {
-                text.0 = message.clone();
+                text.0 = said.to_owned();
             }
         }
         commands

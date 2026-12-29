@@ -1,16 +1,13 @@
 //! A trial sends the hero into a world of its own, against the clock.
 
-use packets::agent::ingame::ServerTime;
-
 use super::*;
 use crate::features::testing::arrive;
-use crate::features::testing::transport::{add_suits, SUITS};
+use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::quests::tests::given_trial;
 use crate::store::{Item, Position};
-use crate::tick::STEPS_PER_SECOND;
 
 /// The foe of the hero, and who comes to help it.
 const WOLF: u32 = 5854;
@@ -53,24 +50,6 @@ fn inside() -> (World, SessionId, u32) {
     let uid = arrive(&mut world, s);
     frames(&mut world, s);
     (world, s, uid)
-}
-
-/// What the client of `session` is told of its quests in the next `seconds`.
-fn told(world: &mut World, session: SessionId, seconds: u64) -> Vec<(u16, Vec<u8>)> {
-    steps(world, seconds * STEPS_PER_SECOND);
-    let mut told = frames(world, session);
-    told.retain(|(opcode, _)| [0x30D5, 0x30EC].contains(opcode));
-    told
-}
-
-/// The client shows that so many `minutes` are left.
-fn time_left(minutes: u32) -> (u16, Vec<u8>) {
-    let packed = minutes << 20;
-    let blocks = ActiveQuest {
-        time_remain: Some(ServerTime { packed }),
-        ..Default::default()
-    };
-    change(5, 0x04, blocks)
 }
 
 /// The trial is passed, and the soldier pays for it.
@@ -146,13 +125,19 @@ fn who_dies_has_another_try() {
 }
 
 #[test]
-fn nobody_goes_into_a_trial_in_a_job_suit() {
+fn nobody_goes_into_a_trial_in_a_job_suit_or_with_a_transport() {
     let mut refdata = with_world();
-    add_suits(&mut refdata);
+    add_transport(&mut refdata, "99");
     let (mut world, s, uid) = candidate(refdata);
+    let stays = [(0xB04B, vec![1]), notice("09")];
     let worn = &mut world.player_mut(uid).unwrap().character.equipment;
     worn.push(Item::one(SUIT_SLOT, SUITS[0]));
-    assert_eq!(go(&mut world, s), [(0xB04B, vec![1]), notice("09")]);
+    assert_eq!(go(&mut world, s), stays);
+
+    let worn = &mut world.player_mut(uid).unwrap().character.equipment;
+    worn.clear();
+    transport_is_out(&mut world, (s, uid), Vec::new());
+    assert_eq!(go(&mut world, s), stays);
 }
 
 #[test]

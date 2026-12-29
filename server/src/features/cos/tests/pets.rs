@@ -9,6 +9,7 @@ use packets::agent::pet::PetStateUpdate;
 use packets::Packet;
 
 use super::super::pets::{may_call, stored_mut, Pet, Pets};
+use super::potion::add_potion;
 use crate::clock::unix_now;
 use crate::features::combat::api::engage;
 use crate::features::movement::api::sit;
@@ -65,6 +66,7 @@ pub(super) fn with_pets(mut refdata: RefData) -> RefData {
         row(161, &[&type_ids[..], &rest[..]].concat())
     });
     refdata.add_items(&used_on_one.join("\n")).unwrap();
+    add_potion(&mut refdata);
     refdata.add_characters(&pet_rows()).unwrap();
     let grown = [
         (1, "6116"),

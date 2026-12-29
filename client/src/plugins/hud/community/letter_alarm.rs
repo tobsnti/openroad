@@ -47,8 +47,7 @@ pub fn apply_letter_alarm(
             ChildOf(row),
         ))
         .observe(|_: On<Activate>, mut state: ResMut<CommunityState>| {
-            state.open = true;
-            state.page = CommunityPage::Letter;
+            state.open_on(CommunityPage::Letter);
         });
 }
 

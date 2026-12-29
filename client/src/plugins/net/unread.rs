@@ -33,6 +33,7 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x7110, "GuildWarStartRequest"),
     (0xB0FF, "SiegeAuthorityUpdateAck"),
     (0x3103, "SiegeAuthorityUpdate"),
+    // The window of the winter missions, which comes next.
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

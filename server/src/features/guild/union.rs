@@ -54,6 +54,9 @@ fn invite(
 
 fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     world.session_of(target).ok_or(INVALID_TARGET)?;
+    if in_siege(world, uid) || in_siege(world, target) {
+        return Err(CANT_ALLY_IN_SIEGE);
+    }
     let number = may_ask(world, uid)?;
     if player(world, target).dead {
         return Err(INVALID_TARGET);
@@ -61,6 +64,12 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     may_join(world, number, target)?;
     let petition = InvitePetition::new(PETITION_UNION, uid);
     question::ask(world, target, petition, answered).map_err(|_| INVALID_TARGET)
+}
+
+/// Whether the guild of the character `uid` is in the war for a fortress. Until the end of it
+/// nothing changes its union, whoever wants that.
+fn in_siege(world: &World, uid: u32) -> bool {
+    guild_of(world, uid).is_some_and(|(number, _)| world.guild_in_war(number))
 }
 
 /// The guild of the character `uid`, if that is its master and may ask others
@@ -145,9 +154,13 @@ fn join(world: &mut World, question: &Question) -> Result<(), u16> {
 /// 0x70FC. The master guild takes the whole union with it.
 fn leave(world: &mut World, session: SessionId, _: UnionLeaveRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let outcome = own_union(world, uid).map(|(number, _)| {
-        part(world, number, UnionLoss::Left { guild_id: number });
-    });
+    let outcome = if in_siege(world, uid) {
+        Err(CANT_LEAVE_UNION_IN_SIEGE)
+    } else {
+        own_union(world, uid).map(|(number, _)| {
+            part(world, number, UnionLoss::Left { guild_id: number });
+        })
+    };
     let answer = UnionLeaveAck::of(outcome);
     world.send(session, Packet::UnionLeaveAck(answer));
     Ok(())
@@ -157,18 +170,25 @@ fn leave(world: &mut World, session: SessionId, _: UnionLeaveRequest) -> Result<
 fn expel(world: &mut World, session: SessionId, request: UnionExpelRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let guild_id = request.guild_id;
-    let outcome = own_union(world, uid).and_then(|(number, union)| {
-        if number != union {
-            return Err(PERMISSION_DENIED);
-        }
-        if !guilds(world, union).contains(&guild_id) {
-            return Err(NOT_IN_THE_UNION);
-        }
-        part(world, guild_id, UnionLoss::Expelled { guild_id });
-        Ok(())
-    });
+    let outcome = if in_siege(world, uid) || world.guild_in_war(guild_id) {
+        Err(CANT_EXPEL_GUILD_IN_SIEGE)
+    } else {
+        throw_out(world, uid, guild_id)
+    };
     let answer = UnionExpelAck::of(outcome);
     world.send(session, Packet::UnionExpelAck(answer));
+    Ok(())
+}
+
+fn throw_out(world: &mut World, uid: u32, guild_id: u32) -> Result<(), u16> {
+    let (number, union) = own_union(world, uid)?;
+    if number != union {
+        return Err(PERMISSION_DENIED);
+    }
+    if !guilds(world, union).contains(&guild_id) {
+        return Err(NOT_IN_THE_UNION);
+    }
+    part(world, guild_id, UnionLoss::Expelled { guild_id });
     Ok(())
 }
 

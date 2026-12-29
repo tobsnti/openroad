@@ -105,7 +105,7 @@ fn a_server_that_starts_in_a_war_goes_on_with_the_rest_of_it() {
 }
 
 /// Eight characters in the town without a guild, Hero, Kiro and Zoe in front.
-fn crowd() -> (World, Vec<(SessionId, u32)>) {
+pub(super) fn crowd() -> (World, Vec<(SessionId, u32)>) {
     crowd_in(refdata())
 }
 
@@ -116,7 +116,7 @@ pub(super) fn crowd_in(refdata: RefData) -> (World, Vec<(SessionId, u32)>) {
 }
 
 /// The character of `who` comes into the guild of `master`.
-fn joins(world: &mut World, master: SessionId, (session, unique_id): (SessionId, u32)) {
+pub(super) fn joins(world: &mut World, master: SessionId, (session, unique_id): (SessionId, u32)) {
     send(world, master, GuildInviteRequest { unique_id });
     answer(world, session, &[1, 1]);
 }

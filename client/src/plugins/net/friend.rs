@@ -206,13 +206,13 @@ fn refusal(response: &FriendAddResponse) -> Option<Row> {
             "UIIT_MSG_FRIENDERR_TARGETLISTFULL",
             "The other player is unable to add anymore friends.",
         ),
-        FRIEND_DECLINED if response.answer == Some(FRIEND_EXPIRED) => (
-            "UIIT_MSG_FRIEND_SYSCANCEL",
-            "The friend registration canceled because the other player didn't respond.",
-        ),
-        FRIEND_DECLINED => (
+        FRIEND_DECLINED if response.answer != Some(FRIEND_EXPIRED) => (
             "UIIT_MSG_FRIENDERR_REFUSAL",
             "The other player has refused your proposal to make friends.",
+        ),
+        0x640A | FRIEND_DECLINED => (
+            "UIIT_MSG_FRIEND_SYSCANCEL",
+            "The friend registration canceled because the other player didn't respond.",
         ),
         _ => return None,
     };
@@ -365,6 +365,12 @@ mod tests {
         world.write_message(ended(FRIEND_REFUSED, "Cho"));
         world.write_message(ended(FRIEND_EXPIRED, "Cho"));
         world.write_message(ended(FRIEND_REFUSED, "Me"));
+        world.write_message(FriendAddResponse {
+            code: 0x640A,
+            answer: None,
+            asked: None,
+            ..ended(FRIEND_EXPIRED, "Cho")
+        });
         app.update();
 
         let lines: Vec<String> = app
@@ -387,11 +393,14 @@ mod tests {
             .drain()
             .map(|toast| toast.text)
             .collect();
+        let unanswered =
+            "The friend registration canceled because the other player didn't respond.";
         assert_eq!(
             notices,
             [
                 "The other player has refused your proposal to make friends.",
-                "The friend registration canceled because the other player didn't respond.",
+                unanswered,
+                unanswered,
             ]
         );
     }

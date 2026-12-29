@@ -126,8 +126,8 @@ pub enum SpawnKind {
     },
     /// A gate, a tower or another structure of a fortress [F OpenVSRO, e404152d5].
     /// `place` is the number of its place in `eventzonedata`, `state` its bits
-    /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post it is,
-    /// by number and name.
+    /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post or
+    /// barricade it is, by number and name.
     SiegeStructure {
         hp: u32,
         place: u32,
@@ -234,8 +234,10 @@ pub struct SpawnedEntity {
 /// The interaction block as the original client reads it
 /// [V original handler]: a flag byte, then a text for bit 1, the talk options
 /// for bit 2 (kept in [`SpawnedEntity::talk_options`], the one place of that
-/// list) and for bit 4 a type byte (1 or 2) and a u32. The meanings of the
-/// text and of the typed value are [U].
+/// list) and for bit 4 a type byte and a u32: 1 is the share of its HP that a
+/// box of Pandora has left, in thousandths, and 2 the shape of a monster, the
+/// `'msch'` of the skill that gave it (5 or 6) [F OpenVSRO, e404152d5]. The
+/// meaning of the text is [U].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Interaction {
     pub flags: u8,

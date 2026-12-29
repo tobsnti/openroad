@@ -19,7 +19,7 @@ use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::eventguide::HintRow;
 use sro_textdata::gameguide::GuideRow;
-use sro_textdata::gameworld::{EventZone, GameWorld, WorldSetting};
+use sro_textdata::gameworld::{EventZone, GameWorld, RefGameWorldNpc, WorldSetting};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
@@ -30,7 +30,9 @@ use sro_textdata::mall::{Package, SalePeriod};
 use sro_textdata::mallmenu::{MallDivision, MallTab};
 use sro_textdata::masterydata::MasteryRow;
 use sro_textdata::messagetip::TipRow;
-use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
+use sro_textdata::nest::{
+    RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCharExtraSkill, RefObjCommon, RefTactics,
+};
 use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optionalteleport::OptionalTeleport;
@@ -156,6 +158,9 @@ fn every_textdata_file_reads() {
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
         tables.push(check::<RefAiSkill>);
+    }
+    if dir.join(RefObjCharExtraSkill::FILES[0]).exists() {
+        tables.extend([check::<RefObjCharExtraSkill>, check::<RefGameWorldNpc>]);
     }
     if dir.join(RefObjChar::FILES[0]).exists() {
         tables.extend([check::<RefObjChar>, check::<RefObjCommon>]);

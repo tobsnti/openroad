@@ -10,6 +10,7 @@ pub mod model;
 pub mod ranking;
 pub mod trade_info;
 pub mod ui;
+pub mod winch;
 
 use bevy::prelude::*;
 
@@ -23,6 +24,7 @@ impl Plugin for NpcDialogPlugin {
         app.init_resource::<model::NpcDialogState>()
             .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
+            .init_resource::<winch::WinchGate>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
@@ -64,6 +66,7 @@ impl Plugin for NpcDialogPlugin {
                         former_jobs::show_former_jobs,
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
+                        winch::end_with_the_gate,
                     )
                         .chain(),
                     (

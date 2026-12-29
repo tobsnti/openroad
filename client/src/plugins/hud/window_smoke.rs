@@ -39,7 +39,7 @@ use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
 use super::academy::AcademyWindowState;
 use super::community::letter_sub::LetterSubRoot;
-use super::community::model::{CommunityState, LetterSubWindow, Receivers};
+use super::community::model::{CommunityPage, CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
@@ -710,6 +710,7 @@ fn letter() {
     open_and_close_over::<LetterSubRoot>("letter", |world, open| {
         let mut community = world.resource_mut::<CommunityState>();
         community.open = open;
+        community.page = CommunityPage::Letter;
         community.letter_sub = if open {
             LetterSubWindow::Write {
                 to: Receivers::One(String::new()),

@@ -9,6 +9,7 @@
 
 pub mod exchange;
 mod honor_ranking;
+pub mod missions;
 pub mod reverse_return;
 pub mod storage_room;
 
@@ -19,6 +20,7 @@ plugin_group! {
     pub struct FeaturePlugins {
         exchange:::ExchangePlugin,
         honor_ranking:::HonorRankingPlugin,
+        missions:::MissionsPlugin,
         reverse_return:::ReverseReturnPlugin,
         storage_room:::StorageRoomPlugin,
     }

@@ -6,7 +6,7 @@
 //! function and nothing has to be kept between them.
 
 use super::journal::{self, Journals};
-use super::{quest, reward, text, tools, trial, turns, visit};
+use super::{quest, reward, text, trial, turns, visit};
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
@@ -25,9 +25,11 @@ pub(super) enum Matter {
     Alone,
     /// It gave the quest, which is not done.
     Running,
-    /// It hands over the tool for the goal of this number once more: the character has none
-    /// left.
+    /// It hands over once more what it does for the goal of this number: the character has
+    /// none left.
     Refill(u8),
+    /// It did so today, and says that the character has to come again tomorrow.
+    Tomorrow(u8),
     /// It pays for the quest, which is done but for the way to it.
     Reward,
     /// The quest sends the character to it, for the goal of this number. It is the last
@@ -46,7 +48,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let journal = world.state::<Journals>().0.get(character.id);
     let bag = &character.bag;
     let alone = !turns::suits(world, uid, quest);
-    let Some(counts) = journal.and_then(|journal| journal.counts(quest, bag)) else {
+    let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
         let times = |id| journal.map_or(0, |journal| journal.times(id));
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
         let next = quest.after.iter().all(|before| times(*before) > 0);
@@ -92,14 +94,22 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let open = here
         .iter()
         .find(|matter| matches!(matter, Matter::Visit { .. }));
-    let none_left = |((_, goal), &count): &((u8, &Goal), &u32)| {
-        let tool = goal.tool().filter(|tool| !tool.again.is_empty());
-        count < goal.count && tool.is_some_and(|tool| journal::pieces(bag, tool.item) == 0)
+    let today = |goal| {
+        let last = journal.and_then(|journal| journal.taken.get(&quest.id)?.get(goal));
+        last == Some(&journal::today(world))
     };
-    let refill = goals()
-        .find(none_left)
-        .map(|((goal, _), _)| Matter::Refill(goal));
-    let running = (npc == quest.npc).then(|| refill.unwrap_or(Matter::Running));
+    let refill = |((number, goal), &count): ((u8, &Goal), &u32)| {
+        let supply = goal.supply().filter(|supply| !supply.again.is_empty())?;
+        let mut things = supply.things.iter();
+        let left = things.any(|(item, _)| journal::pieces(bag, *item) > 0);
+        let waits = !supply.tomorrow.is_empty() && today(&number);
+        (count < goal.count && !left).then_some(match waits {
+            true => Matter::Tomorrow(number),
+            false => Matter::Refill(number),
+        })
+    };
+    let refill = || goals().find_map(refill).unwrap_or(Matter::Running);
+    let running = (npc == quest.npc).then(refill);
     open.or(here.first()).copied().or(running)
 }
 
@@ -154,7 +164,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
         Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
         Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
-        Matter::Refill(_) => vec![Entry::new("SN_TALK_COMMON_OK", tools::refill, id)],
+        Matter::Refill(_) => vec![Entry::new("SN_TALK_COMMON_OK", visit::refill, id)],
         Matter::Running => match enter {
             Some(enter) => vec![Entry::new(enter, trial::enter, id)],
             None => return last_word(world, uid, words),
@@ -173,7 +183,8 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
         Matter::Offer { again: true } => quest.text(Text::Again),
         Matter::Alone => quest.text(Text::Alone),
         Matter::Running => quest.text(Text::Running),
-        Matter::Refill(goal) => tools::of(quest, goal).map_or(NOTHING, |tool| &tool.again),
+        Matter::Refill(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.again),
+        Matter::Tomorrow(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.tomorrow),
         Matter::Reward if room => quest.text(Text::Reward),
         Matter::Reward => quest.text(Text::NoRoom),
         Matter::Visit { goal, last } => match visit::of(quest, goal) {
@@ -192,13 +203,23 @@ fn accept(world: &mut World, uid: u32, id: u32) {
     if taken {
         journal::take(world, uid, id);
     }
-    let words = if taken { Text::Taken } else { Text::NoRoom };
-    let words = quest(world, id).and_then(|quest| text(quest, words));
+    let words = quest(world, id).and_then(|quest| match taken {
+        true => text(quest, Text::Taken),
+        false => full(quest),
+    });
     if let Some((_, Matter::Reward)) = matter_with(world, uid, id) {
         let on = vec![Entry::new("SN_TALK_COMMON_NEXT", open, id)];
         return say(world, uid, words, on);
     }
     last_word(world, uid, words);
+}
+
+/// The key of what the NPC says when the bag is too full for what it hands over with `quest`.
+/// It can have other words for that than for the reward.
+fn full(quest: &Quest) -> Option<String> {
+    let mut supplies = quest.goals.iter().filter_map(Goal::supply);
+    let own = supplies.find_map(|supply| supply.full.last().cloned());
+    own.or_else(|| text(quest, Text::NoRoom))
 }
 
 fn deny(world: &mut World, uid: u32, id: u32) {

@@ -1,11 +1,11 @@
 //! A monster that a quest has a character catch: from then on it is a companion that goes after
 //! its owner at a pace of its own, and does nothing else.
 //!
-//! Idea: which monster, with what and for how long is the quest's, which calls [`catch`] and
-//! [`part_with`], and is told when it lost one otherwise ([`Registrar::on_captive_lost`]). A
-//! captive is a companion in the world and nothing else keeps it, so who goes to another place
-//! or leaves loses it without a word, and may catch another [F OpenVSRO, e404152d5:
-//! CGObjPC_COSManager::RemoveAll].
+//! Idea: which monster, with what and for how long is the quest's, which reaches this through
+//! [`Registrar::captives`] and is told when it lost one otherwise
+//! ([`Registrar::on_captive_lost`]). A captive is a companion in the world and nothing else keeps
+//! it, so who goes to another place or leaves loses it without a word, and may catch another
+//! [F OpenVSRO, e404152d5: CGObjPC_COSManager::RemoveAll].
 
 use packets::agent::pet::MonsterCaught;
 use packets::Packet;
@@ -13,38 +13,22 @@ use packets::Packet;
 use super::pets::{tell_gone, vanish};
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
-use crate::registrar::{CaptiveLost, Registrar};
+use crate::registrar::{CaptiveLost, Catch, Registrar};
 use crate::store::Position;
 use crate::walk::distance;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
+    r.captives(catch, leads, part_with);
     r.on_death(|world, death| lose_all(world, death.uid));
     r.on_leave(leaves);
-}
-
-/// What became of a throw at a monster ([`catch`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Catch {
-    /// The monster is gone, and its captive goes after the character.
-    Caught,
-    /// The throw missed, and the monster is as it was.
-    Escaped,
-    /// The character has nothing selected.
-    NoTarget,
-    /// What it has selected is out of reach.
-    TooFar,
-    /// It is not the monster that was asked for.
-    OtherMonster,
-    /// The character leads such a captive already.
-    HasOne,
 }
 
 /// The character `uid` throws something at what it has selected, to catch a monster of the
 /// model `monster`, which becomes a companion of the model `captive` where it stands. That is
 /// no death: nobody gains by it, and it leaves nothing. One whose captive the user's data lack
 /// escapes [F OpenVSRO, e404152d5: CQNO_EU_EASTEU_5::CheckRaise, CGObjMob::REH_OnTrapped].
-pub(crate) fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> Catch {
+fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> Catch {
     const REACH: f32 = 300.0;
 
     if leads(world, uid, captive) {
@@ -111,12 +95,12 @@ fn holds(dice: i32, level: u8, prey: u8) -> bool {
 }
 
 /// Whether the character `uid` leads a captive of the model `captive`.
-pub(crate) fn leads(world: &World, uid: u32, captive: u32) -> bool {
+fn leads(world: &World, uid: u32, captive: u32) -> bool {
     led(world, uid).iter().any(|(_, model)| *model == captive)
 }
 
 /// The character `uid` lets the captive of the model `captive` go, if it leads one.
-pub(crate) fn part_with(world: &mut World, uid: u32, captive: u32) {
+fn part_with(world: &mut World, uid: u32, captive: u32) {
     let all = led(world, uid).into_iter();
     for (led, _) in all.filter(|(_, model)| *model == captive) {
         go(world, uid, led);

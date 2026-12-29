@@ -57,6 +57,17 @@ pub struct SkillAniSet {
     pub afterimage: Option<Afterimage>,
     /// Whether the weapon is out of sight while the skill runs (aniset col 5).
     pub hides_weapon: bool,
+    /// Whether a monster turns into its next shape with the skill (aniset col 10).
+    pub turn: Option<Turn>,
+}
+
+/// When a monster turns into its next shape [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// As the skill begins, which it casts in its new shape.
+    First,
+    /// When the skill is over.
+    Last,
 }
 
 /// The streak behind a blade (aniset cols 15, 16 and 18). Col 17 names how it is laid
@@ -429,6 +440,11 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
                 afterimage: parse_afterimage(&row),
                 hides_weapon: !matches!(field(&row, 5), "" | "0"),
+                turn: match field(&row, 10) {
+                    "after" => Some(Turn::First),
+                    "before" => Some(Turn::Last),
+                    _ => None,
+                },
             },
             emissions: Vec::new(),
             sounds: Vec::new(),

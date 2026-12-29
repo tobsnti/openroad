@@ -1191,6 +1191,20 @@ impl SelectEntityResponse {
         }
     }
 
+    /// The option of a winch that moves a gate of a fortress [F OpenVSRO, e404152d5].
+    pub const WINCH: u8 = 0x1F;
+
+    /// The state of the gate that a winch moves, as in the spawn of the gate. It comes right
+    /// behind the options [F OpenVSRO, e404152d5].
+    pub fn gate_state(&self) -> Option<u16> {
+        let options = self.talk_options();
+        let behind = self.tail.get(2 + options.len()..)?;
+        let state = behind
+            .first_chunk()
+            .filter(|_| options.contains(&Self::WINCH))?;
+        Some(u16::from_le_bytes(*state))
+    }
+
     /// How many safe trades a trader began today, and how many it may have on a day. An NPC
     /// that trades between the towns tells a trader so last, behind the two bytes of one in a
     /// fortress's town [F OpenVSRO, e404152d5].
@@ -3582,8 +3596,8 @@ pub enum BuffRemainTime {
         /// that shows it must say so.
         remaining_play_ms: u32,
     },
-    /// The same refresh for a named entity. [U] — no body of this sub-type has
-    /// been seen; the field order is the one the client's handler reads.
+    /// The same for a buff on a pet, which its owner alone is told: as the potion of growth
+    /// starts, and as the pet comes up with one [F OpenVSRO, e404152d5]. No capture shows it.
     Entity {
         unique_id: u32,
         buff_instance_id: u32,
@@ -4716,6 +4730,21 @@ mod test {
             };
             assert_eq!(to_trader.safe_trades(), Some((3, 8)));
         }
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_selected_winch_says_how_its_gate_is() {
+        let answer = |tail: &'static [u8]| SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(tail),
+        };
+        let winch = answer(&[0, 1, 0x1F, 2, 0, 0]);
+        assert_eq!(winch.talk_options(), [SelectEntityResponse::WINCH]);
+        assert_eq!(winch.gate_state(), Some(2));
+        assert_eq!(answer(&[0, 1, 0x18, 0, 0, 0]).gate_state(), None);
+        assert_eq!(answer(&[0, 1, 0x1F, 2]).gate_state(), None);
     }
 
     /// Witness: the answer of a vSRO server to a click on a player without a suit

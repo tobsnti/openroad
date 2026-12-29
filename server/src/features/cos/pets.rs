@@ -21,7 +21,7 @@ use packets::agent::pet::{
 };
 use packets::Packet;
 
-use super::{bag, first_of, hunger, own, rent, settings};
+use super::{bag, first_of, hunger, own, potion, rent, settings};
 use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
@@ -42,6 +42,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0002_bag_and_settings.sql"),
         include_str!("migrations/0003_hp.sql"),
         include_str!("migrations/0004_growth.sql"),
+        include_str!("migrations/0005_potion.sql"),
     ];
     r.persist::<Pets>("cos", MIGRATIONS);
     r.item_stays((3, 2, 1, 1), may_call, call);
@@ -77,6 +78,7 @@ pub(super) struct Pet {
     pub exp: u64,
     /// How full it was when it was last in the world ([`hunger`]).
     pub hgp: u16,
+    pub potion: Option<potion::Potion>,
     /// What its owner's client does with it ([`settings`]).
     pub settings: u32,
     /// What it carries ([`bag`]).
@@ -111,7 +113,7 @@ impl Pet {
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
 const FIGHTS: u16 = 0x1878;
-const LEVEL_TOO_LOW: u16 = 0x186C;
+pub(super) const LEVEL_TOO_LOW: u16 = 0x186C;
 const PET_LEVEL_TOO_HIGH: u16 = 0x18A5;
 /// It is dead, or its rent is over.
 const GONE: u16 = 0x18A4;
@@ -206,6 +208,7 @@ fn new(world: &mut World, item: Item) -> Pet {
         hp: data.max_hp,
         exp: 0,
         hgp: COS_HGP_FULL,
+        potion: None,
         settings: settings::at_first(kind),
         bag: Vec::new(),
     }
@@ -238,6 +241,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
     let Some((ref_id, kind, data)) = model(world, item) else {
         return;
     };
+    potion::renew(world, item.serial);
     let pet = stored(world, item.serial).clone();
     let player = world.player(uid).expect("a pet has an owner");
     let at = player.character.position;
@@ -292,6 +296,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         Some(data) => world.send(session, Packet::PetData(data)),
         None => report_unwritable(world, session, "pet's bag", body.items.iter()),
     }
+    potion::tell_left(world, companion);
 }
 
 /// Fills in the pet behind `item` where a client is sent the item.
@@ -304,7 +309,7 @@ fn describe(world: &World, item: &Item, record: &mut InventoryItem) {
         cos_ref_id: Some(pet.ref_id),
         name: Some(pet.name.clone()),
         rent_seconds: pet.rent_left(),
-        unk: Some(0),
+        extras: Some(potion::extras(pet)),
     };
 }
 

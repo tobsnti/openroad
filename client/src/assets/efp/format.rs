@@ -227,7 +227,7 @@ pub fn argb_channels(argb: Argb) -> [u8; 4] {
 /// Static emitter parameters. 20 bytes in real files (wiki claims 16).
 /// Exe-RE confirmed: ints = [start_frame, window_frames, period_frames,
 /// max_alive], spawn_rate = particles per emission tick (accumulator with
-/// death refund). See docs/formats/efp-jmxveff.md § EFStaticEmit.
+/// death refund). See docs/formats/efp-jmxveff.md § Emission.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EfStaticEmit {
     pub ints: [u32; 4],
@@ -716,36 +716,40 @@ fn parse_controller(rd: &mut Rd, name: &str) -> Result<EfController, ParseError>
     })
 }
 
-/// Timeline/attachment metadata of a node. The byte layout between the
-/// program source list and the view-mode source is ambiguous in the wiki;
-/// `pad` holds the disambiguated slack bytes verbatim.
+/// Which of the particles before it a node's particles follow. Every depth
+/// counts steps up the line of emission: 0 follows nothing, 1 the particle
+/// that emitted this one, 2 the one that emitted that, and past the first
+/// particle it is the effect itself.
+///
+/// [F OpenVSRO, e404152d5]
 #[derive(Debug, Clone, Default)]
 pub struct NodeTimeline {
+    /// Another node follows this one's turning.
     pub byte0: u8,
+    /// Another node follows this one's place.
     pub byte1: u8,
-    /// start / end / third int (frame window per wiki).
+    /// The depths of the particle whose turning swings this one's place around
+    /// it, of the one whose turning its orientation follows (-1: it starts
+    /// without any), and of the one that turns its flight.
     pub ints: [u32; 3],
-    /// Remaining bytes before the view-mode source (contains the
-    /// AttachToParent int per wiki; layout resolved by marker validation).
+    /// Turns by itself (byte 0), the depth of the particle whose place it
+    /// follows (bytes 1 to 4), its shape turns by itself (byte 5).
     pub pad: Vec<u8>,
 }
 
 impl NodeTimeline {
-    pub fn start_frame(&self) -> u32 {
-        self.ints[0]
+    /// How far up the line of emission the particle stands that carries this
+    /// node's particles along; 0 leaves them where they were emitted.
+    pub fn anchor_depth(&self) -> u32 {
+        self.pad
+            .get(1..5)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0, u32::from_le_bytes)
     }
 
-    pub fn end_frame(&self) -> u32 {
-        self.ints[1]
-    }
-
-    /// Best-effort AttachToParent flag: the u32 that sits mid-pad per wiki.
-    pub fn attach_to_parent(&self) -> bool {
-        match self.pad.len() {
-            6 => u32::from_le_bytes([self.pad[1], self.pad[2], self.pad[3], self.pad[4]]) != 0,
-            7 => u32::from_le_bytes([self.pad[2], self.pad[3], self.pad[4], self.pad[5]]) != 0,
-            _ => self.pad.iter().any(|&b| b != 0),
-        }
+    /// Whether a new particle starts without the turning of its source.
+    pub fn starts_upright(&self) -> bool {
+        (self.ints[1] as i32) < 0
     }
 }
 

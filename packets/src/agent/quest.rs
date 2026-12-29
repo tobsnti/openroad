@@ -316,6 +316,19 @@ pub struct QuestGatheringBegin {
     pub seconds: u8,
 }
 
+/// 0x30DC — server → client: what became of a trap that the character threw at a monster for
+/// `quest`. When it holds, the original client shows an effect on what is selected.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestCatchResult {
+    pub quest: u32,
+    pub result: u8,
+}
+
+/// The trap holds the monster.
+pub const CATCH_HELD: u8 = 1;
+/// The monster got away.
+pub const CATCH_ESCAPED: u8 = 2;
+
 /// 0x70DB — client → server: the player stops gathering for `quest`.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct QuestGatheringCancelRequest {
@@ -336,6 +349,16 @@ pub enum QuestGatheringCancelResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn a_trap_holds_its_monster() {
+        let caught = QuestCatchResult {
+            quest: 5,
+            result: CATCH_HELD,
+        };
+        assert_eq!(&Bytes::from(caught)[..], [5, 0, 0, 0, 1]);
+    }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
     #[test]

@@ -3,8 +3,8 @@
 //! Idea: a few item classes do not act on the user or on a world entity but on
 //! a second *inventory item*, and their `0x704C` body carries that item's slot
 //! (`ItemUseRequest::WithSlot`). A dead pet has no entity to click, so "revive
-//! the pet" means "use the Grass of life on the pet's summon scroll", and the
-//! rent of a grab pet gets longer the same way.
+//! the pet" means "use the Grass of life on the pet's summon scroll". The rent of
+//! a grab pet gets longer the same way, and a growth pet gets its potion of growth so.
 //!
 //! Vanilla's interaction for this is a cursor mode — right-click the item, the
 //! cursor changes, the next click picks the target. This repo already has that
@@ -13,13 +13,14 @@
 //! module is the same pattern with the cursor half added, and the two live
 //! side by side in `on_slot_press`.
 //!
-//! Everything here is arranged so that a mis-click cannot reach the wire: only
-//! the scroll of a dead or of a rented pet is an accepted target, each for its
-//! own item, and the confirm is a second gate.
+//! Everything here is arranged so that a mis-click cannot reach the wire: each of
+//! these items takes only the scroll of a pet it is for, and the confirm is a second
+//! gate.
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::ItemTypeData;
+use packets::agent::character_data::{ItemTypeData, COS_STATE_DEAD};
+use packets::agent::pet::CosKind;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::layer;
@@ -28,7 +29,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::cast::UseItemRequest;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientItemData, ClientTextNames, Tables};
+use crate::plugins::textdata::Tables;
 
 /// An item is armed and waiting for its target slot.
 ///
@@ -65,40 +66,54 @@ pub struct UseOnItemPrompt {
     pub message: String,
 }
 
-/// Whether `slot` is a legal target for the armed item.
-///
-/// The COS revive is for a summon scroll **whose pet is dead**, the state the
-/// inventory already tints and labels, and what makes the rent longer for one
-/// whose pet is rented.
-pub fn is_valid_target(
+// Why a target is refused, as a row of textuisystem and its English text.
+const WRONG_OBJECT: (&str, &str) = (
+    "UIIT_MSG_COSPETERR_CANT_USE_WRONGOBJECT",
+    "The item cannot be used on wrong object.",
+);
+const NOT_NOW: (&str, &str) = (
+    "UIIT_MSG_COSPETERR_CANT_USEITEM",
+    "The item cannot be used at the moment.",
+);
+
+/// Why the armed item is not for what lies in `target_slot`, if it is not: each is for the
+/// summon scroll of a pet of its kind [F OpenVSRO, e404152d5: CGInterface::SendUseItemPacket].
+fn refusal(
     armed: &ArmedItem,
     target_slot: u8,
     inventory: &Inventory,
-    item_data: &ClientItemData,
-) -> bool {
-    let Some(target) = inventory.get(target_slot) else {
-        return false;
+    tables: &Tables,
+) -> Option<(&'static str, &'static str)> {
+    let target = inventory.get(target_slot).map(|item| &item.data);
+    let Some(ItemTypeData::CosPet {
+        state, cos_ref_id, ..
+    }) = target
+    else {
+        return Some(WRONG_OBJECT);
     };
-    // Using an item on itself is never meaningful.
-    if target_slot == armed.source_slot {
-        return false;
-    }
-    let row = item_data.get(&(armed.ref_id as i32));
-    match row.and_then(|row| row.type_ids()) {
-        Some((3, 3, 1, 6)) => target.data.cos_is_dead(),
-        // What makes the rent of a pet longer.
-        Some((3, 3, 13, 12)) => {
-            matches!(
-                target.data,
-                ItemTypeData::CosPet {
-                    rent_seconds: Some(_),
-                    ..
-                }
-            )
+    let pet = cos_ref_id.and_then(|id| tables.character_data.get(&(id as i32)));
+    let pet = pet.and_then(|row| row.cos_kind());
+    let row = tables.item_data.get(&(armed.ref_id as i32));
+    // Which pets what works for a time is for: bit 1 growth pets, bit 2 grab pets.
+    let takes = |bit| {
+        let kinds = row.and_then(|row| row.param(6));
+        kinds.is_some_and(|kinds| kinds & bit != 0)
+    };
+    let is_for_it = match (row.and_then(|row| row.type_ids()), pet) {
+        // Grass of life.
+        (Some((3, 3, 1, 6)), Some(CosKind::GrowthPet)) => {
+            return (*state != COS_STATE_DEAD).then_some(NOT_NOW);
         }
+        // What makes the rent longer.
+        (Some((3, 3, 13, 12)), Some(CosKind::GrabPet)) => true,
+        (Some((3, 3, 13, 15)), Some(CosKind::GrowthPet)) => takes(1),
+        (Some((3, 3, 13, 15)), Some(CosKind::GrabPet)) => takes(2),
+        // The scroll has called no pet yet, which the server refuses.
+        (Some((3, 3, 13, 15)), None) => true,
         // The other `needs_target_slot` classes (reinforce, …) are not built yet.
         _ => false,
-    }
+    };
+    (!is_for_it).then_some(WRONG_OBJECT)
 }
 
 /// Consume a click on `target_slot` while an item is armed.
@@ -106,14 +121,12 @@ pub fn is_valid_target(
 /// Returns `true` when the click was consumed — the caller must then not treat
 /// it as the start of a drag. Always disarms: an armed cursor that survives a
 /// bad click is worse than one that makes you right-click again.
-#[allow(clippy::too_many_arguments)]
 pub fn take_armed_click(
     target_slot: u8,
     pending: &mut PendingItemUse,
     confirm: &mut UseOnItemConfirm,
     inventories: &Query<&Inventory, With<Player>>,
-    item_data: &ClientItemData,
-    names: &ClientTextNames,
+    tables: &Tables,
     log: &mut SystemMessageLog,
 ) -> bool {
     let Some(armed) = pending.0.take() else {
@@ -125,20 +138,14 @@ pub fn take_armed_click(
     let name_of = |slot: u8| -> String {
         inventory
             .get(slot)
-            .and_then(|item| item_data.get(&(item.ref_id as i32)))
+            .and_then(|item| tables.item_data.get(&(item.ref_id as i32)))
             .and_then(|row| row.name_key())
-            .and_then(|key| names.name(key))
+            .and_then(|key| tables.text_names.name(key))
             .unwrap_or("that item")
             .to_string()
     };
-    if !is_valid_target(&armed, target_slot, inventory, item_data) {
-        // Say why rather than swallowing the click: an armed cursor that does
-        // nothing is the "I clicked and nothing happened" report again.
-        log.tell(format!(
-            "{} cannot be used on {}.",
-            name_of(armed.source_slot),
-            name_of(target_slot),
-        ));
+    if let Some((key, english)) = refusal(&armed, target_slot, inventory, tables) {
+        log.tell(tables.ui_strings.get_or(key, english));
         return true;
     }
     confirm.prompt = Some(UseOnItemPrompt {
@@ -336,100 +343,88 @@ pub fn cancel_armed_item(
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
-    use packets::agent::character_data::InventoryItem;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::textdata::{ClientCharacterData, ClientItemData};
     use packets::agent::character_data::{
-        ItemTypeData, RentInfo, COS_STATE_DEAD, COS_STATE_SUMMONED,
+        InventoryItem, RentInfo, COS_STATE_NEVER_SUMMONED, COS_STATE_SUMMONED,
     };
-    use std::collections::HashMap;
+    use sro_textdata::characterdata::CharacterData;
 
-    const GRASS_REF: i32 = 7552;
-    const SCROLL_REF: i32 = 100;
+    const GRASS: u32 = 7552;
     /// ITEM_COS_P_EXTENSION.
-    const EXTENSION_REF: i32 = 8985;
+    const EXTENSION: u32 = 8985;
+    /// ITEM_MALL_PET_GROWTH_POTION.
+    const GROWTH_POTION: u32 = 22712;
+    const WOLF: u32 = 6106;
+    const PIG: u32 = 2137;
 
-    fn row(type_ids: (u32, u32, u32, u32)) -> ItemDataRow {
-        let mut fields = vec![String::from("0"); 161];
-        fields[9] = type_ids.0.to_string();
-        fields[10] = type_ids.1.to_string();
-        fields[11] = type_ids.2.to_string();
-        fields[12] = type_ids.3.to_string();
-        crate::assets::textdata::test_row(fields)
+    /// A row of `columns` fields with its type ids from field 9 on.
+    fn fields(columns: usize, type_ids: [&str; 4]) -> Vec<String> {
+        let mut fields = vec![String::from("0"); columns];
+        fields[9..13].clone_from_slice(&type_ids.map(String::from));
+        fields
     }
 
-    fn item_data() -> ClientItemData {
-        ClientItemData::from_data(ItemData(HashMap::from([
-            // Grass of life — the COS revive class.
-            (GRASS_REF, row((3, 3, 1, 6))),
-            (SCROLL_REF, row((3, 2, 1, 1))),
-            (EXTENSION_REF, row((3, 3, 13, 12))),
-        ])))
-    }
-
-    fn pet_scroll(slot: u8, state: u8) -> InventoryItem {
-        InventoryItem {
-            slot,
-            rent: RentInfo::default(),
-            ref_id: SCROLL_REF as u32,
-            data: ItemTypeData::CosPet {
-                state,
-                cos_ref_id: None,
-                name: None,
-                rent_seconds: None,
-                unk: None,
-            },
+    fn tables() -> Tables {
+        let mut potion = fields(161, ["3", "3", "13", "15"]);
+        potion[128] = String::from("1"); // Param6: for growth pets
+        let items = [
+            (GRASS, fields(161, ["3", "3", "1", "6"])),
+            (EXTENSION, fields(161, ["3", "3", "13", "12"])),
+            (GROWTH_POTION, potion),
+        ];
+        let items = items.map(|(id, row)| (id as i32, test_row(row)));
+        let pets = [(WOLF, "3"), (PIG, "4")];
+        let pets = pets.map(|(id, kind)| (id as i32, test_row(fields(105, ["1", "2", "3", kind]))));
+        Tables {
+            item_data: ClientItemData::from_data(ItemData(items.into())),
+            character_data: ClientCharacterData::from_table(CharacterData(pets.into())),
+            ..default()
         }
     }
 
-    fn inventory_with(items: Vec<InventoryItem>) -> Inventory {
-        let mut slots = vec![None; 45];
-        for item in items {
-            let slot = item.slot as usize;
-            slots[slot] = Some(item);
-        }
-        Inventory {
-            slots,
-            ..Default::default()
-        }
-    }
-
+    /// Each item is for the scroll of a pet of its kind, and grass of life only wakes one that
+    /// is dead. What is on no pet yet, the server refuses.
     #[test]
-    fn the_rent_gets_longer_for_a_rented_pet() {
-        let armed = ArmedItem {
-            source_slot: 13,
-            ref_id: EXTENSION_REF as u32,
+    fn each_item_takes_the_scroll_of_its_pets() {
+        let tables = tables();
+        let refused = |ref_id, target: Option<(Option<u32>, u8)>| {
+            let mut inventory = Inventory {
+                slots: vec![None; 45],
+                ..default()
+            };
+            inventory.slots[14] = target.map(|(cos_ref_id, state)| InventoryItem {
+                slot: 14,
+                rent: RentInfo::default(),
+                ref_id: 100,
+                data: ItemTypeData::CosPet {
+                    state,
+                    cos_ref_id,
+                    name: None,
+                    rent_seconds: None,
+                    extras: None,
+                },
+            });
+            let armed = ArmedItem {
+                source_slot: 13,
+                ref_id,
+            };
+            refusal(&armed, 14, &inventory, &tables)
         };
-        let scroll = |left| {
-            let mut scroll = pet_scroll(14, COS_STATE_DEAD);
-            if let ItemTypeData::CosPet { rent_seconds, .. } = &mut scroll.data {
-                *rent_seconds = left;
-            }
-            inventory_with(vec![scroll])
-        };
-        let data = item_data();
-        assert!(is_valid_target(&armed, 14, &scroll(Some(0)), &data));
-        assert!(!is_valid_target(&armed, 14, &scroll(None), &data));
-    }
+        let wolf = Some((Some(WOLF), COS_STATE_SUMMONED));
+        let dead_wolf = Some((Some(WOLF), COS_STATE_DEAD));
+        let pig = Some((Some(PIG), COS_STATE_SUMMONED));
+        let unused = Some((None, COS_STATE_NEVER_SUMMONED));
 
-    /// The guard that keeps a mis-click off the wire: only a **dead** pet's scroll is
-    /// a legal revive target.
-    #[test]
-    fn only_a_dead_pets_scroll_is_a_revive_target() {
-        let armed = ArmedItem {
-            source_slot: 13,
-            ref_id: GRASS_REF as u32,
-        };
-        let data = item_data();
-
-        let dead = inventory_with(vec![pet_scroll(14, COS_STATE_DEAD)]);
-        assert!(is_valid_target(&armed, 14, &dead, &data));
-
-        // A living pet's scroll is not a revive target.
-        let alive = inventory_with(vec![pet_scroll(14, COS_STATE_SUMMONED)]);
-        assert!(!is_valid_target(&armed, 14, &alive, &data));
-
-        // Nor is an empty slot, nor the grass itself.
-        assert!(!is_valid_target(&armed, 20, &dead, &data));
-        assert!(!is_valid_target(&armed, 13, &dead, &data));
+        assert_eq!(refused(GRASS, dead_wolf), None);
+        assert_eq!(refused(GRASS, wolf), Some(NOT_NOW));
+        assert_eq!(refused(GRASS, pig), Some(WRONG_OBJECT));
+        assert_eq!(refused(EXTENSION, pig), None);
+        assert_eq!(refused(EXTENSION, wolf), Some(WRONG_OBJECT));
+        assert_eq!(refused(GROWTH_POTION, wolf), None);
+        assert_eq!(refused(GROWTH_POTION, unused), None);
+        assert_eq!(refused(GROWTH_POTION, pig), Some(WRONG_OBJECT));
+        assert_eq!(refused(GROWTH_POTION, None), Some(WRONG_OBJECT));
     }
 }

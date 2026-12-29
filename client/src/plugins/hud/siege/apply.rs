@@ -5,14 +5,13 @@
 //! player's own `iffortresswarapplywnd.txt`: two lines of times, and a row for each fortress that
 //! the official looks after, which `iffortresswarapplywndslot.txt` lays out. The button of a row
 //! is one of four, by the application of the guild and the holder of the fortress
-//! [F OpenVSRO, e404152d5]. A press asks first, and a yes sends the request
-//! ([`Question::Fortress`]). The window goes with the talk to the official.
+//! [F OpenVSRO, e404152d5]. A press asks first, and a yes sends the request ([`on_press`]). The
+//! window goes with the talk to the official.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Activate;
 
 use packets::agent::inventory::LastByte;
 use packets::agent::siege_request::{OwnApplication, PlanTime, SiegeAsk, SiegeRequest};
@@ -23,12 +22,13 @@ use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{control_by_id, control_rect, spawn_controls, HudLayouts};
 use crate::plugins::hud::layout_window::{open_layout_window, LayoutWindow};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
-use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::{FortressApplication, FortressHolders};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
+
+use super::{on_press, Ask, UiText};
 
 const WINDOW_FILE: &str = "iffortresswarapplywnd.txt";
 const ROW_FILE: &str = "iffortresswarapplywndslot.txt";
@@ -50,9 +50,6 @@ const ROWS: usize = 8;
 const ROW_HEIGHT: i32 = 33;
 const ROW_STEP: i32 = 32;
 const ROW_ART: &str = "interface\\guild\\gil_bar02_deselect.ddj";
-
-/// The key of a row of `textuisystem.txt`, and the English text of it for where none is loaded.
-type UiText = (&'static str, &'static str);
 
 const TITLE: UiText = (
     "UIIT_PAG_FORT_OFFICIAL_WARAPPLY",
@@ -127,13 +124,6 @@ pub struct ApplyWindow(Entity);
 #[derive(Component)]
 pub struct ApplyList {
     width: i32,
-}
-
-/// On the button of a row that can be pressed: what a press asks, and the request that a yes sends.
-#[derive(Component)]
-pub struct Ask {
-    request: SiegeRequest,
-    lines: Vec<String>,
 }
 
 /// What the button of a row does. A guild that holds a fortress cannot apply, and one that applied
@@ -409,16 +399,9 @@ pub fn show_contents(
     }
 }
 
-/// A press asks first: the request goes out when the box is answered with yes.
-fn on_press(press: On<Activate>, asks: Query<&Ask>, mut pending: ResMut<PendingPetition>) {
-    if let Ok(Ask { request, lines }) = asks.get(press.entity) {
-        let (request, lines) = (request.clone(), lines.clone());
-        pending.0 = Some(Question::Fortress { request, lines });
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use bevy::ui_widgets::Activate;
     use packets::agent::guild_union::UnionData;
     use packets::agent::siege_request::{SiegeDone, SiegeResponse};
     use sro_textdata::names::TextdataNames;
@@ -430,6 +413,7 @@ mod tests {
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::petition::{PendingPetition, Question};
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::textdata::{ClientCharacterData, ClientTextNames};
