@@ -16,6 +16,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
 
+pub mod arrival;
 pub mod obstacle;
 pub mod shake;
 use obstacle::Obstacles;
@@ -44,16 +45,17 @@ pub struct PlayerCamera;
 /// Closest / farthest the follow camera may sit from the character (world units).
 const CAMERA_MIN_DISTANCE: f32 = 40.0;
 const CAMERA_MAX_DISTANCE: f32 = 400.0;
-/// Distance the follow camera starts at.
-const CAMERA_START_DISTANCE: f32 = 150.0;
+/// Distance the follow camera starts at [F OpenVSRO, e404152d5: CCharacterDependentData].
+const CAMERA_START_DISTANCE: f32 = 40.0;
 /// World units the camera moves per mouse-wheel notch.
 const CAMERA_ZOOM_SPEED: f32 = 20.0;
 /// Radians of rotation per pixel of mouse movement while orbiting (right button held).
 const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
 /// Height above the character's feet the camera aims at (bodies are ~18 units tall).
 const CAMERA_TARGET_HEIGHT: f32 = 20.0;
-/// Pitch (angle above the horizontal plane, radians) the camera starts at.
-const CAMERA_START_PITCH: f32 = 0.5;
+/// Pitch (angle above the horizontal plane, radians) the camera starts at [F OpenVSRO,
+/// e404152d5: CCharacterDependentData].
+const CAMERA_START_PITCH: f32 = 0.19;
 /// Pitch limits: just above horizontal up to nearly top-down (stays below PI/2 so
 /// the up vector never degenerates in `look_at`).
 const CAMERA_MIN_PITCH: f32 = 0.1;
@@ -66,8 +68,8 @@ const CAMERA_FOLLOW_SPEED: f32 = 8.0;
 ///
 /// **Ours, and the only number in the sight modes that is** (#379): the string
 /// table says the quarter view's "height is fixed to this perspective" but no
-/// file gives the angle. 0.9 rad ≈ 52° sits between the start pitch (0.5) and
-/// the top-down clamp (1.45), which is the shallow-isometric look the mode's
+/// file gives the angle. 0.9 rad ≈ 52° sits between the start pitch and the
+/// top-down clamp (1.45), which is the shallow-isometric look the mode's
 /// own description promises ("provided for those inconvenienced by 3D motion").
 const QUARTER_VIEW_PITCH: f32 = 0.9;
 
@@ -273,6 +275,8 @@ impl Plugin for CameraPlugin {
             // The 2d UI camera, moved here with `setup_ui_camera` (#56-C).
             .add_systems(OnEnter(GameState::Loading), setup_ui_camera)
             .init_resource::<CameraRig>()
+            .add_systems(OnEnter(SceneState::GameWorld), arrival::start)
+            .add_observer(arrival::look)
             // reflected so a perf capture can set the view over BRP
             // (`world.mutate_resources`, docs/perf-remote.md)
             .register_type::<CameraRig>()

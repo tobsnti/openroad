@@ -40,6 +40,7 @@ use crate::assets::bmt::sheen::ShineColor;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
+use crate::plugins::camera::arrival::Arrived;
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
 };
@@ -1309,6 +1310,10 @@ fn apply_pending_character_data(
     }
     local.region = Some(spawn.region);
     local.pending_character_data = None;
+    commands.trigger(Arrived {
+        region: spawn.region,
+        at: Vec3::new(spawn.x, spawn.y, spawn.z),
+    });
 }
 
 /// `TeleportResponse` (0xB05A). Success needs no action here — the world reset
