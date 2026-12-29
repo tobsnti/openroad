@@ -288,6 +288,12 @@ mod tests {
         let mut app = hud_app();
         let controls = [("GDR_PMI_FORTRESS_INFO", ICON_ID)];
         plant_tree(&mut app, WINDOW_FILE, &controls);
+        // Nobody finds the file in a test, so the window may have given up on it by now.
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<Entity, With<PlayerMiniInfoRoot>>();
+        let root = roots.single(app.world()).expect("the window");
+        app.world_mut().entity_mut(root).remove::<IconMade>();
         app.update();
         let mut icons = app
             .world_mut()
@@ -296,10 +302,6 @@ mod tests {
             .iter(app.world())
             .map(|(parent, visibility)| (parent.parent(), *visibility))
             .collect();
-        let mut roots = app
-            .world_mut()
-            .query_filtered::<Entity, With<PlayerMiniInfoRoot>>();
-        let root = roots.iter(app.world()).next().expect("the window");
         assert_eq!(icons, [(root, Visibility::Hidden)]);
     }
 

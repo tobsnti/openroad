@@ -10,40 +10,54 @@
 //! CGObjPC_COSManager::SpawnLoaded]. Whoever calls the soldiers is the guild's master, how many
 //! the guild says ([`Registrar::mercenaries`]).
 
-use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::mem;
 
+use packets::agent::guild_mercenary::{
+    MERCENARY_ATTACK, MERCENARY_DEFENCE, MERCENARY_HEALTH, MERCENARY_HIT,
+};
 use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
+use packets::agent::prelude::{GuildMasterTransferAck, GuildMasterTransferRequest};
 use packets::Packet;
 
 use super::first_of;
 use super::pets::{falls, tell, updated, vanish};
+use crate::boosts::{Boosts, Value};
 use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::scroll_holds;
+use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
+use crate::sight;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::walk::{distance, on_one_floor};
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.state::<Squads>();
+    const MIGRATIONS: &[&str] = &[include_str!("migrations/mercenaries/0001_squads.sql")];
+    r.persist::<Squads>("cos_mercenaries", MIGRATIONS);
     r.item_use((3, 3, 12, 1), may_call, call);
     r.handle(release, Phases::GAME);
+    r.bars_request::<GuildMasterTransferRequest>(keeps_the_guild);
+    r.timer(Stage::Ai, look);
     r.timer(Stage::Timers, tend);
     r.on_enter(arrives);
     r.on_leave(leaves);
+    r.boosts(abilities);
+    r.on_erase(|world, character| {
+        world.state_mut::<Squads>().0.remove(character.id);
+    });
 }
 
 /// What the characters have called, by their ids in the store.
-#[derive(Default)]
-struct Squads(BTreeMap<u32, Squad>);
+pub(super) struct Squads(pub Kept<Squad, u32>);
 
+#[derive(Clone)]
 pub(super) struct Squad {
     /// The model of each of the soldiers.
     pub ref_id: u32,
@@ -65,6 +79,10 @@ const NO_SUCH_SOLDIER: u16 = 0x1811;
 /// Who has soldiers out calls none more [F OpenVSRO, e404152d5: CGObjPC_COSManager::CanSummon].
 const ONE_IS_OUT: u16 = 0x18C9;
 
+/// What a master is told that hands its guild over while the lock holds, as its soldiers are its
+/// own [F OpenVSRO, e404152d5: CGuildManager::RequestB103].
+const HANDS_OVER_WITH_SOLDIERS: u16 = 0x4C55;
+
 /// How long after a call the next is refused, in seconds [F OpenVSRO, e404152d5:
 /// CGObjPC_COSManager::OnCOSJob, CTimedJobManager::AddJob].
 const LOCKED_FOR: u64 = 1200;
@@ -72,6 +90,12 @@ const LOCKED_FOR: u64 = 1200;
 /// How far ahead of its owner a soldier comes up [F OpenVSRO, e404152d5:
 /// CGObjPC_COSManager::SpawnCOS].
 const AHEAD: f32 = 20.0;
+
+/// How far a soldier sees past its own body, and how far from its owner a foe may draw it: the
+/// 15 rows of `reftactics` of the soldiers have 130 and 500, the latter as the length of a chase
+/// [V PK2]. From where it is measured they leave open; its owner is where it comes back to [U].
+const SIGHT: f32 = 130.0;
+const PURSUIT: f32 = 500.0;
 
 /// Whether the scroll `scroll` calls the mercenaries of the guild of the character `uid` now.
 /// The questions stand in the original's order, but for those about a quest and about the
@@ -88,7 +112,7 @@ fn may_call(world: &World, uid: u32, scroll: u32) -> Result<(), u16> {
     ])?;
     let soldier = soldier(world, scroll, character.level);
     let people = world.refdata().country(character.ref_id).map(u32::from);
-    let squad = world.state::<Squads>().0.get(&character.id);
+    let squad = world.state::<Squads>().0.get(character.id);
     first_of([
         (is_out(world, uid), ONE_IS_OUT),
         (
@@ -101,6 +125,15 @@ fn may_call(world: &World, uid: u32, scroll: u32) -> Result<(), u16> {
         ),
         (soldier.is_none(), NO_SUCH_SOLDIER),
     ])
+}
+
+/// Who called soldiers does not hand its guild over until the lock on calling more is over.
+fn keeps_the_guild(world: &World, uid: u32, _: &GuildMasterTransferRequest) -> Option<Vec<Packet>> {
+    let owner = world.player(uid)?.character.id;
+    let squad = world.state::<Squads>().0.get(owner)?;
+    let refusal = GuildMasterTransferAck::of(Err(HANDS_OVER_WITH_SOLDIERS));
+    let locked = squad.locked_until > unix_now();
+    locked.then(|| vec![Packet::GuildMasterTransferAck(refusal)])
 }
 
 /// Whether the character `uid` has soldiers in the world.
@@ -129,7 +162,7 @@ fn call(world: &mut World, uid: u32, scroll: u32) {
         away: Vec::new(),
     };
     world.state_mut::<Squads>().0.insert(id, squad);
-    let hp = model_of(world, ref_id).map_or(0, |model| model.max_hp);
+    let hp = trained(world, uid, ref_id).map_or(0, |data| data.max_hp);
     for _ in 0..count {
         come_up(world, uid, ref_id, hp);
     }
@@ -175,11 +208,65 @@ fn model_of(world: &World, ref_id: u32) -> Option<MonsterRef> {
     })
 }
 
+/// How much better each ability of a guild's mercenaries makes them, in percent [F OpenVSRO,
+/// e404152d5: CGObjCOS_Mercenary::ApplyOwnerGuildBonus].
+const BETTER: f32 = 35.0;
+
+/// What its guild has made better at the companion `uid`, if it is a soldier, but for its HP
+/// ([`trained`]).
+///
+/// The original's server keeps parameters for the defence and reads them nowhere, so a guild
+/// pays there for nothing. Here each hit on the soldier loses that much of its damage [U].
+fn abilities(world: &World, uid: u32) -> Boosts {
+    let soldier = world.companion(uid);
+    let soldier = soldier.filter(|companion| companion.kind == CosKind::Fellow);
+    let has = soldier.map_or(0, |soldier| world.mercenary_abilities(soldier.owner));
+    if has == 0 {
+        return Boosts::default();
+    }
+    let mut attack = Boosts::default();
+    attack.more(Value::PhyDamage, BETTER);
+    attack.more(Value::MagDamage, BETTER);
+    let all = [
+        (MERCENARY_DEFENCE, Boosts::sparing(BETTER)),
+        (MERCENARY_ATTACK, attack),
+        (MERCENARY_HIT, Boosts::percent(Value::Hit, BETTER)),
+        (MERCENARY_HIT, Boosts::percent(Value::Parry, BETTER)),
+    ];
+    let given = all.into_iter().filter(|(ability, _)| has & ability != 0);
+    given.map(|(_, boosts)| boosts).sum()
+}
+
+/// The soldier `ref_id` with the HP that the guild of the character `uid` has given all of them.
+fn trained(world: &World, uid: u32, ref_id: u32) -> Option<MonsterRef> {
+    let mut data = model_of(world, ref_id)?;
+    if world.mercenary_abilities(uid) & MERCENARY_HEALTH != 0 {
+        let more = Boosts::percent(Value::MaxHp, BETTER);
+        data.max_hp = more.on(Value::MaxHp, data.max_hp as f32) as u32;
+    }
+    Some(data)
+}
+
+/// Every second the soldiers that are out may have as many HP as their guild lets them by then.
+/// Those they have stay, if they are not too many.
+fn train(world: &mut World) {
+    let all = world.companions();
+    let soldiers = all.filter(|(_, companion)| companion.kind == CosKind::Fellow);
+    let soldiers =
+        soldiers.map(|(soldier, companion)| (soldier, companion.owner, companion.ref_id));
+    for (soldier, owner, ref_id) in soldiers.collect::<Vec<_>>() {
+        let data = trained(world, owner, ref_id).expect("it came up with them");
+        let companion = world.companion_mut(soldier).expect("just listed");
+        companion.data = data;
+        companion.hp = companion.hp.min(data.max_hp);
+    }
+}
+
 /// A soldier of the model `ref_id` with `hp` HP comes up ahead of the character `uid`, or before
 /// the first wall there. Whoever sees it is shown it (0x3015), and its owner alone is told what
 /// it has (0x30C8).
 fn come_up(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
-    let Some(data) = model_of(world, ref_id) else {
+    let Some(data) = trained(world, uid, ref_id) else {
         return;
     };
     let player = world.player(uid).expect("a soldier has an owner");
@@ -269,24 +356,90 @@ pub(super) fn dies(world: &mut World, soldier: u32) {
     tell_gone(world, owner, soldier);
 }
 
-/// Every second the soldiers whose time is over go, and a squad that has nothing left to say
-/// is forgotten [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::OnTick30s].
+/// Once a second, as the monsters that attack of themselves look around, a soldier that follows
+/// its owner goes for the foe it sees, and one that fights lets go of a foe that draws it too
+/// far from its owner [F OpenVSRO, e404152d5: AI::CTactics::Handler_546CA0]. How it fights is
+/// that of the pets (`battle`).
+fn look(world: &mut World) {
+    if !fires(world.steps(), STEPS_PER_SECOND) {
+        return;
+    }
+    let all = world.companions();
+    let living = all.filter(|(_, soldier)| soldier.kind == CosKind::Fellow && soldier.hp > 0);
+    let tasks: Vec<(u32, Task)> = living.map(|(uid, soldier)| (uid, soldier.task)).collect();
+    for (soldier, task) in tasks {
+        match task {
+            Task::Follows => {
+                if let Some(foe) = foe_in_sight(world, soldier) {
+                    world.companion_mut(soldier).expect("just listed").task = Task::Fights(foe);
+                }
+            }
+            Task::Fights(foe) if strays(world, soldier, foe) => {
+                world.companion_mut(soldier).expect("just listed").task = Task::Follows;
+                world.halt_companion(soldier);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The nearest of those in sight of the soldier `uid` that its owner may attack: monsters, and
+/// characters and companions that are its foes [F OpenVSRO, e404152d5:
+/// CGObjCOS_Mercenary::IsEnemyDefault].
+fn foe_in_sight(world: &World, uid: u32) -> Option<u32> {
+    let soldier = world.companion(uid)?;
+    let (owner, here) = (soldier.owner, soldier.position);
+    let sight = SIGHT + soldier.data.radius;
+    let squares = sight::around(here, sight);
+    let placed = squares.flat_map(|square| world.placed_in(square).iter().copied());
+    let players = world.players().map(|(player, _)| player);
+    let gaps = placed.chain(players).filter_map(|foe| {
+        let (at, _) = combat::stands(world, foe)?;
+        let free = on_one_floor(here, at) && combat::barred(world, owner, Some(foe)).is_none();
+        free.then(|| (distance(here, at), foe))
+    });
+    let seen = gaps.filter(|(gap, _)| *gap <= sight);
+    seen.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, foe)| foe)
+}
+
+/// Whether the foe `foe` of the soldier `uid` is more than [`PURSUIT`] from its owner.
+fn strays(world: &World, uid: u32, foe: u32) -> bool {
+    let owner = world
+        .companion(uid)
+        .and_then(|soldier| world.player(soldier.owner));
+    let (Some(owner), Some((at, _))) = (owner, combat::stands(world, foe)) else {
+        return false;
+    };
+    distance(owner.character.position, at) > PURSUIT
+}
+
+/// Every second the soldiers whose time is over go, those that stay are [`train`]ed, and a squad
+/// that has nothing left to say is forgotten [F OpenVSRO, e404152d5:
+/// CGObjCOS_Mercenary::OnTick30s].
 fn tend(world: &mut World) {
     if !fires(world.steps(), STEPS_PER_SECOND) {
         return;
     }
+    train(world);
     let now = unix_now();
-    let squads = &mut world.state_mut::<Squads>().0;
-    let mut over = Vec::new();
-    for (owner, squad) in squads.iter_mut() {
-        if squad.ends.is_some_and(|ends| ends <= now) {
-            squad.ends = None;
-            squad.away.clear();
-            over.push(*owner);
+    let (mut over, mut done) = (Vec::new(), Vec::new());
+    for (owner, squad) in world.state::<Squads>().0.iter() {
+        match squad.ends {
+            Some(ends) if ends <= now => over.push(owner),
+            None if squad.locked_until <= now => done.push(owner),
+            _ => {}
         }
     }
-    squads.retain(|_, squad| squad.ends.is_some() || squad.locked_until > now);
+    let squads = &mut world.state_mut::<Squads>().0;
+    for owner in done {
+        squads.remove(owner);
+    }
     for owner in over {
+        let squads = &mut world.state_mut::<Squads>().0;
+        if let Some(squad) = squads.get_mut(owner) {
+            squad.ends = None;
+            squad.away.clear();
+        }
         let found = world
             .players()
             .find(|(_, player)| player.character.id == owner);
@@ -305,7 +458,7 @@ fn leaves(world: &mut World, uid: u32) {
     let owner = world.player(uid).expect("it leaves only now").character.id;
     let away = soldiers.iter().map(|(_, hp)| *hp).filter(|hp| *hp > 0);
     let away: Vec<u32> = away.collect();
-    if let Some(squad) = world.state_mut::<Squads>().0.get_mut(&owner) {
+    if let Some(squad) = world.state_mut::<Squads>().0.get_mut(owner) {
         squad.away = away;
     }
     dismiss(world, uid);
@@ -316,7 +469,7 @@ fn arrives(world: &mut World, uid: u32) {
     let owner = world.player(uid).expect("who is in the game is a player");
     let owner = owner.character.id;
     let now = unix_now();
-    let Some(squad) = world.state_mut::<Squads>().0.get_mut(&owner) else {
+    let Some(squad) = world.state_mut::<Squads>().0.get_mut(owner) else {
         return;
     };
     let away = mem::take(&mut squad.away);
@@ -333,5 +486,5 @@ fn arrives(world: &mut World, uid: u32) {
 #[cfg(test)]
 pub(super) fn squad_mut(world: &mut World, uid: u32) -> Option<&mut Squad> {
     let owner = world.player(uid)?.character.id;
-    world.state_mut::<Squads>().0.get_mut(&owner)
+    world.state_mut::<Squads>().0.get_mut(owner)
 }

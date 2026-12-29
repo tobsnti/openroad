@@ -1,10 +1,9 @@
 //! The suit of a job, which it takes a while to put on or off. To those who come to
 //! see its wearer, that is a trader, a thief or a hunter with an alias for a name.
-//! In a fight neither the suit comes off nor its wearer out of the game. With a transport
-//! out it stays on. Other modules may mind the change too ([`Registrar::bars_suit`]).
+//! In a fight and with a transport out it stays on. Other modules may mind the change too
+//! ([`Registrar::bars_suit`]).
 
-use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
-use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::job::Job;
 use sro_textdata::itemdata::ItemDataRow;
@@ -12,9 +11,8 @@ use sro_textdata::itemdata::ItemDataRow;
 use super::{career, character, safe_trade};
 use crate::features::combat::api::fights;
 use crate::features::inventory::api::{exchange, finish_move, in_slot};
-use crate::outfit::{self, in_suit, SUIT_SLOT};
+use crate::outfit::{self, in_suit, wears_cape, SUIT_SLOT};
 use crate::registrar::Registrar;
-use crate::sight;
 use crate::world::World;
 
 const NOTHING_THERE: u16 = 0x1809;
@@ -32,10 +30,6 @@ const RIDES: u16 = 0x18CA;
 pub(super) fn register(r: &mut Registrar) {
     r.worn_slot(SUIT_SLOT, change);
     r.look(look);
-    r.bars_logout(|world, uid| {
-        let in_suit = in_suit(character(world, uid));
-        (in_suit && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
-    });
 }
 
 /// The character `uid` begins to put its suit on or to take it off, unless
@@ -93,16 +87,6 @@ fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result
 fn unless(obstacles: &[Option<u16>]) -> Result<(), u16> {
     let first = obstacles.iter().flatten().next();
     first.map_or(Ok(()), |code| Err(*code))
-}
-
-/// As the others are shown it.
-fn wears_cape(world: &World, uid: u32) -> bool {
-    let player = world.player(uid);
-    let player = player.expect("a character in the game has a player");
-    match sight::character(world, uid, player).kind {
-        SpawnKind::Player { bytes, .. } => bytes.pvp_cape != 0,
-        _ => false,
-    }
 }
 
 fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {

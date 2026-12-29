@@ -3,14 +3,14 @@
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::ingame::{
-    ActionKind, ObjectActionRequest, ObjectActionUpdate, BARS_SOURCE_GUARD,
+    ActionKind, LogoutRequest, ObjectActionRequest, ObjectActionUpdate, BARS_SOURCE_GUARD,
 };
 use packets::Packet;
 
 use super::crimes::{self, Crimes, MOST_MURDERS, MOST_POINTS};
 use super::testing::guilty;
 use crate::clock::unix_now;
-use crate::features::combat::api::slay;
+use crate::features::combat::api::{engage, slay};
 use crate::features::testing::fight::{
     arena, armed, attack, cast as cast_around, learn_one, over, MANGNYANG,
 };
@@ -274,6 +274,18 @@ fn the_guard_of_a_town_strikes_a_murderer() {
     assert!(told.contains(&(0x304E, vec![2, 40, 0, 0, 0, 1])));
     world.step();
     assert_eq!(world.guilt(a).points, 100);
+}
+
+/// Nobody logs out of a fight it has as a murderer (0x801).
+#[test]
+fn a_murderer_does_not_log_out_of_a_fight() {
+    let (mut world, cast) = field(RefData::default(), &[], &[20]);
+    let (ada, a) = cast[0];
+    guilty(&mut world, a, 700);
+    world.act(|world| engage(world, a));
+    frames(&mut world, ada);
+    send(&mut world, ada, LogoutRequest { mode: 1 });
+    assert_eq!(frames(&mut world, ada), [(0xB005, vec![2, 1, 8])]);
 }
 
 /// The first murder brings 1,200 points, as the second does, and one of somebody 11 levels

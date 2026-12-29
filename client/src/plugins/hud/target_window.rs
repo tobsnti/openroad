@@ -18,24 +18,41 @@
 //! translucent lower strip shows a centered `tw_icon_*` + class label
 //! (Normal/Champion/Giant/... — the per-spawn rarity byte). Selection ends on
 //! despawn, the X button, or Esc (see `toggle_system_window`'s priority).
+//!
+//! A player in the suit of a job has a page of its own, as in the original [F OpenVSRO,
+//! e404152d5]: the plate of `GDR_TW_JOB_PLAYERWND` in `iftargetwindow.txt` and the controls of
+//! `iftw_jobplayer_trijob2.txt`, read from the player's own files and put in as the first child of
+//! the window once they have loaded. The window grows to the plate and hides the gem and the name of
+//! the other pages; the page says the race of the player, its alias, the picture and the title of
+//! its job and its level in it, which the answer to the selection (0xB045) tells.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::{Overflow, UiTargetCamera, UiTransform, Val2};
 use bevy::ui_widgets::{Activate, Button};
+use sro_layout::tree::LayoutNode;
 
-use crate::assets::resinfo::interface_text::font_index_px;
+use packets::agent::job::Job;
+use packets::agent::prelude::SelectEntityResponse;
+
+use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
+use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::FontAssets;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::foes::WornSuit;
+use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::layout::{control, control_by_id, section_with, HudLayouts};
 use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, EntityAilments, EntityVitals, MonsterRarity, RemoteEntity,
+    CharacterRef, DisplayName, EntityAilments, EntityVitals, MonsterRarity, NetworkEntities,
+    RemoteEntity,
 };
 use crate::plugins::skills::status::ActiveBuffs;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -100,6 +117,12 @@ const BUFF_ROW_TOP: f32 = 37.0;
 /// left edge — the only inset the frame art gives us ([`BAR_RECT`]`.0`).
 const BUFF_ROW_LEFT: f32 = BAR_RECT.0;
 
+/// The mark of a race, China and Europe, 24x24 (`GetKindredIconPath`, not the small one)
+/// [F OpenVSRO, e404152d5].
+const KINDRED_DDJ: [&str; 2] = [
+    "media://interface/ifcommon/com_kindred_china.ddj",
+    "media://interface/ifcommon/com_kindred_europe.ddj",
+];
 const CLOSE_DDJ: &str = "media://interface/ifcommon/com_windowclose.ddj";
 const CLOSE_FOCUS_DDJ: &str = "media://interface/ifcommon/com_windowclose_focus.ddj";
 const CLOSE_PRESS_DDJ: &str = "media://interface/ifcommon/com_windowclose_press.ddj";
@@ -127,6 +150,33 @@ pub struct TwBarFill;
 #[derive(Component, Clone, Default)]
 pub struct TwBuffRow;
 
+/// How far a player in the suit of a job has come in it, as the answer to its selection told
+/// [F OpenVSRO, e404152d5]. It stays on the player until a later answer says otherwise.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JobLevel(pub u8);
+
+/// The scale the window was built with, for what is moved later.
+#[derive(Component, Clone, Copy)]
+pub struct TwScale(f32);
+
+/// The window has had its page of a player in a suit built, or will not get one.
+#[derive(Component)]
+pub struct PageMade;
+
+/// The page of a player in a suit: the first child of the window, so that the button that closes
+/// it and the buffs lie over it. It has the plate and the controls that say something.
+#[derive(Component)]
+pub struct TwJobPage {
+    /// How high the plate is, in the units of its file. The window grows to it.
+    height: f32,
+    scale: f32,
+    kindred: Entity,
+    icon: Entity,
+    alias: Option<Entity>,
+    title: Option<Entity>,
+    grade: Option<Entity>,
+}
+
 /// Pre-loaded target window art.
 #[derive(Resource)]
 pub struct TargetWindowAssets {
@@ -138,6 +188,10 @@ pub struct TargetWindowAssets {
     gems: [Handle<Image>; 5],
     /// normal, champion, giant, elite, titan, unique.
     icons: [Handle<Image>; 6],
+    /// China and Europe, as [`KINDRED_DDJ`].
+    kindred: [Handle<Image>; 2],
+    /// The picture of a job, by its byte on the wire less one: merchant, thief, hunter.
+    jobs: [Handle<Image>; 3],
 }
 
 impl TargetWindowAssets {
@@ -163,6 +217,8 @@ impl TargetWindowAssets {
                 tw("tw_icon_titan.ddj"),
                 tw("tw_icon_unique.ddj"),
             ],
+            kindred: KINDRED_DDJ.map(|path| asset_server.load(path)),
+            jobs: ["merchant", "thief", "hunter"].map(|job| tw(&format!("tw_job_{job}.ddj"))),
         }
     }
 
@@ -193,6 +249,15 @@ impl TargetWindowAssets {
             _ => 0,
         };
         &self.icons[index]
+    }
+
+    /// The mark of the race of a country of the original, 0 China and 1 Europe; none for another.
+    fn kindred(&self, country: Option<u32>) -> Option<&Handle<Image>> {
+        self.kindred.get(usize::try_from(country?).ok()?)
+    }
+
+    fn job(&self, job: Job) -> &Handle<Image> {
+        &self.jobs[job as usize - 1]
     }
 }
 
@@ -227,9 +292,9 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
 /// the rarity-strip frame when they carry a class, otherwise the plain enemy
 /// frame. NPCs stay on the enemy frame: which variant the original uses for an
 /// NPC is unresolved, and it is entangled with the 196-vs-236 frame-width
-/// question (`docs/re/ui/hud-target-window.md` §9-U1/U3). The JobPlayer variant
-/// (543,210,196x58) is byte-verified but not selectable — no job or PK-rank
-/// field exists anywhere in the packet layer (§9-U2).
+/// question (`docs/re/ui/hud-target-window.md` §9-U1/U3). A player in the suit of a
+/// job has the plate of a player here as well, under the page of its own that
+/// covers it ([`TwJobPage`]).
 /// A COS takes the player plate for the same reason it takes the player's
 /// interaction path: it is a character to whoever is pointing at it, and the
 /// NPC plate reads as "this thing has a dialog".
@@ -392,7 +457,8 @@ pub fn spawn_target_window(
         ]
     ]
     };
-    commands.spawn_scene(scene).insert(UiTargetCamera(camera));
+    let root = (UiTargetCamera(camera), TwScale(s));
+    commands.spawn_scene(scene).insert(root);
     commands.insert_resource(assets);
 }
 
@@ -433,6 +499,7 @@ pub fn update_target_window(
         Option<&EntityVitals>,
         Option<&CharacterRef>,
         Has<CosEntity>,
+        Option<&WornSuit>,
     )>,
     mut root: Query<
         (&mut Node, &mut ImageNode, &mut Visibility),
@@ -485,6 +552,7 @@ pub fn update_target_window(
         ),
     >,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
+    jobs: Query<&TwJobPage>,
 ) {
     let char_data = Some(&tables.character_data);
     let ui_strings = &tables.ui_strings;
@@ -501,7 +569,7 @@ pub fn update_target_window(
         }
     };
 
-    let Some((name, kind, rarity, vitals, char_ref, is_cos)) =
+    let Some((name, kind, rarity, vitals, char_ref, is_cos, suit)) =
         selected.0.and_then(|entity| targets.get(entity).ok())
     else {
         hide(&mut visibility);
@@ -517,7 +585,14 @@ pub fn update_target_window(
     if frame.rect != Some(crop) {
         frame.rect = Some(crop);
     }
-    let height = Val::Px(fh * hud_scale());
+    // A player in a suit has a page whose plate is taller, and covers this one: the window grows
+    // to it, and its own frame is not seen.
+    let page = jobs.single().ok().filter(|_| suit_of(kind, suit).is_some());
+    let tint = page.map_or(Color::WHITE, |_| Color::NONE);
+    if frame.color != tint {
+        frame.color = tint;
+    }
+    let height = Val::Px(page.map_or(fh, |page| page.height) * hud_scale());
     if root_node.height != height {
         root_node.height = height;
     }
@@ -705,9 +780,267 @@ pub fn update_target_buff_row(
     *shown = (wanted, ailments.0);
 }
 
+// --- The page of a player in the suit of a job --------------------------------
+
+/// The plate lies in `iftargetwindow.txt` and the controls in `iftw_jobplayer_trijob2.txt`
+/// [V PK2]. The page finds its controls by their `ID`, as the original does
+/// [F OpenVSRO, e404152d5].
+const PLATE_FILE: &str = "iftargetwindow.txt";
+const PLATE: &str = "GDR_TW_JOB_PLAYERWND";
+const PAGE_FILE: &str = "iftw_jobplayer_trijob2.txt";
+/// A control of the page, to find its section by.
+const PAGE_CONTROL: &str = "GDR_TWJP_JOB_ALIAS";
+const ALIAS: i32 = 1;
+const JOB_ICON: i32 = 10;
+const JOB_TITLE: i32 = 11;
+const JOB_GRADE: i32 = 12;
+const KINDRED: i32 = 20;
+
+/// The job whose suit the target wears, if it is a player. A pet that wears the suit of its owner
+/// has no page of its own [F OpenVSRO, e404152d5].
+fn suit_of(kind: &RemoteEntity, suit: Option<&WornSuit>) -> Option<Job> {
+    suit.filter(|_| matches!(kind, RemoteEntity::Player))
+        .map(|suit| suit.0)
+}
+
+fn request_job_page_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetServer>) {
+    for file in [PLATE_FILE, PAGE_FILE] {
+        layouts.request(&asset_server, file);
+    }
+}
+
+/// The level in its job that the selection of a player in a suit tells. A later answer that tells of
+/// none takes it away again.
+fn remember_job_level(
+    mut responses: MessageReader<SelectEntityResponse>,
+    index: Res<NetworkEntities>,
+    mut commands: Commands,
+) {
+    for response in responses.read() {
+        let Some(entity) = index.get(response.unique_id) else {
+            continue;
+        };
+        match response.player_job() {
+            Some((_, level)) => commands.entity(entity).try_insert(JobLevel(level)),
+            None => commands.entity(entity).try_remove::<JobLevel>(),
+        };
+    }
+}
+
+/// Builds the page when the two files have loaded. A file that does not load leaves the window as it
+/// is, where a player in a suit has the plate of any player.
+fn build_job_page(
+    mut windows: FileWindows,
+    layouts: Res<HudLayouts>,
+    files: Res<Assets<InterfaceTextAsset>>,
+    roots: Query<(Entity, &TwScale), (With<TargetWindowRoot>, Without<PageMade>)>,
+) {
+    let Ok((root, scale)) = roots.single() else {
+        return;
+    };
+    let [plate, page] = [PLATE_FILE, PAGE_FILE].map(|file| layouts.get(file, &files));
+    let (Some(plate), Some(page)) = (plate, page) else {
+        let server = &windows.asset_server;
+        if [PLATE_FILE, PAGE_FILE]
+            .iter()
+            .any(|file| layouts.failed(file, server))
+        {
+            warn!("target window: {PLATE_FILE} or {PAGE_FILE} did not load; a player in a suit has the plate of any player");
+            windows.commands.entity(root).insert(PageMade);
+        }
+        return;
+    };
+    windows.commands.entity(root).insert(PageMade);
+    let plate = section_with(plate, PLATE).and_then(|section| control(section, PLATE));
+    let section = section_with(page, PAGE_CONTROL);
+    let controls = [KINDRED, JOB_ICON, ALIAS, JOB_TITLE, JOB_GRADE]
+        .map(|id| section.and_then(|section| control_by_id(section, id)));
+    let (Some(plate), [Some(kindred), Some(icon), Some(alias), Some(title), Some(grade)]) =
+        (plate, controls)
+    else {
+        warn!("target window: {PLATE_FILE} or {PAGE_FILE} lack the controls of the page of a player in a suit");
+        return;
+    };
+
+    let node = (
+        Name::new("Target Window Job Page"),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0.0),
+            top: px(0.0),
+            ..default()
+        },
+        Visibility::Hidden,
+        Pickable::IGNORE,
+    );
+    let host = windows.commands.spawn(node).id();
+    windows.commands.entity(root).insert_children(0, &[host]);
+    // What is spawned later lies over what is spawned before.
+    let plate = LayoutNode::from_element(plate);
+    windows.spawn(&plate, host);
+    let [(kindred, _), (icon, _)] =
+        [kindred, icon].map(|control| windows.spawn(&LayoutNode::from_element(control), host));
+    for picture in [kindred, icon] {
+        let art = ImageNode {
+            image_mode: NodeImageMode::Stretch,
+            ..default()
+        };
+        windows
+            .commands
+            .entity(picture)
+            .insert((art, Visibility::Hidden));
+    }
+    let [alias, title, grade] = [alias, title, grade]
+        .map(|control| windows.spawn(&LayoutNode::from_element(control), host).1);
+    let page = TwJobPage {
+        height: plate.rect.h as f32,
+        scale: scale.0,
+        kindred,
+        icon,
+        alias,
+        title,
+        grade,
+    };
+    windows.commands.entity(host).insert(page);
+}
+
+/// What the page says now, to write it when it changes and not in every frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Told {
+    page: Entity,
+    job: Job,
+    level: Option<u8>,
+    country: Option<u32>,
+    alias: String,
+}
+
+/// What `update_job_page` writes.
+#[derive(SystemParam)]
+struct PageParts<'w, 's> {
+    visibilities: Query<'w, 's, &'static mut Visibility>,
+    texts: Query<'w, 's, &'static mut Text>,
+    images: Query<'w, 's, &'static mut ImageNode>,
+    buff_rows: Query<'w, 's, &'static mut Node, With<TwBuffRow>>,
+    /// What the pages of the others have in the place of the page of a player in a suit.
+    others: Query<'w, 's, Entity, Or<(With<TwGemIcon>, With<TwNameText>)>>,
+}
+
+impl PageParts<'_, '_> {
+    fn show(&mut self, entity: Entity, shown: bool) {
+        let wanted = match shown {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        };
+        if let Ok(mut visibility) = self.visibilities.get_mut(entity) {
+            visibility.set_if_neq(wanted);
+        }
+    }
+
+    fn say(&mut self, entity: Option<Entity>, words: &str) {
+        let text = entity.and_then(|entity| self.texts.get_mut(entity).ok());
+        if let Some(mut text) = text.filter(|text| text.0 != words) {
+            text.0 = words.to_owned();
+        }
+    }
+
+    fn picture(&mut self, entity: Entity, art: Option<&Handle<Image>>) {
+        if let (Some(art), Ok(mut image)) = (art, self.images.get_mut(entity)) {
+            if image.image != *art {
+                image.image = art.clone();
+            }
+        }
+        self.show(entity, art.is_some());
+    }
+}
+
+/// The title of a level of a job in the words of the country of the player, the Chinese ones for 0
+/// and the European ones for 1 and none for another [F OpenVSRO, e404152d5].
+fn job_title(strings: &ClientUiStrings, job: Job, level: u8, country: Option<u32>) -> String {
+    let set = match country {
+        Some(0) => RankNameSet::Chinese,
+        Some(1) => RankNameSet::European,
+        _ => return String::new(),
+    };
+    let key = JobType::from_wire(job as u8).and_then(|job| rank_name_key(job, level, set));
+    let title = key.and_then(|key| strings.get(&key));
+    title.unwrap_or_default().to_owned()
+}
+
+fn job_grade(strings: &ClientUiStrings, level: u8) -> String {
+    format!("{level} {}", strings.get_or("UIIT_STT_GRADE", "Grade"))
+}
+
+/// Shows the page for a selected player in a suit, and says its race, alias, job and level.
+/// Everywhere else the page is away, and the gem and the name are back.
+#[allow(clippy::type_complexity)]
+fn update_job_page(
+    selected: Res<SelectedEntity>,
+    assets: Option<Res<TargetWindowAssets>>,
+    tables: Res<Tables>,
+    targets: Query<(
+        &RemoteEntity,
+        &DisplayName,
+        Option<&WornSuit>,
+        Option<&JobLevel>,
+        Option<&CharacterRef>,
+    )>,
+    pages: Query<(Entity, &TwJobPage)>,
+    mut parts: PageParts,
+    mut told: Local<Option<Told>>,
+) {
+    let (Ok((page_entity, page)), Some(assets)) = (pages.single(), assets) else {
+        return;
+    };
+    let wanted = selected.0.and_then(|entity| {
+        let (kind, name, suit, level, character) = targets.get(entity).ok()?;
+        let country = character
+            .and_then(|character| tables.character_data.get(&(character.0 as i32))?.country());
+        Some(Told {
+            page: page_entity,
+            job: suit_of(kind, suit)?,
+            level: level.map(|level| level.0),
+            country,
+            alias: name.0.clone(),
+        })
+    });
+    if *told == wanted {
+        return;
+    }
+    parts.show(page_entity, wanted.is_some());
+    let others: Vec<_> = parts.others.iter().collect();
+    for other in others {
+        parts.show(other, wanted.is_none());
+    }
+    // The buffs hang under the plate that is there.
+    let top = match wanted {
+        Some(_) => page.height + 1.0,
+        None => BUFF_ROW_TOP,
+    };
+    for mut row in &mut parts.buff_rows {
+        row.top = px(top * page.scale);
+    }
+    if let Some(now) = &wanted {
+        let strings = &tables.ui_strings;
+        parts.picture(page.kindred, assets.kindred(now.country));
+        parts.picture(page.icon, Some(assets.job(now.job)));
+        parts.say(page.alias, &format!("*{}", now.alias));
+        let title = now
+            .level
+            .map(|level| job_title(strings, now.job, level, now.country));
+        parts.say(page.title, title.as_deref().unwrap_or_default());
+        let grade = now.level.map(|level| job_grade(strings, level));
+        parts.say(page.grade, grade.as_deref().unwrap_or_default());
+    }
+    *told = wanted;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
+    use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
+    use crate::plugins::textdata::ClientCharacterData;
 
     /// The frame crops are transcriptions of `iftargetwindow.txt`'s UVs against
     /// the 1024x512 `window_all.ddj` atlas. The Player crop was byte-verified
@@ -843,6 +1176,155 @@ mod tests {
         assert!(app.world().entity(row).get::<Children>().is_none());
     }
 
+    /// A player in the suit of a thief, of level 4 in its job, and a monster, and the page of a window
+    /// that has them selected one after the other.
+    fn page_app() -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_resource::<SelectedEntity>()
+        .init_resource::<Tables>()
+        .add_systems(Update, update_job_page);
+        let assets = TargetWindowAssets::load(app.world().resource::<AssetServer>());
+        app.insert_resource(assets);
+        let row = crate::assets::textdata::test_row::<CharacterDataRow>(vec!["0".into(); 105]);
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.character_data =
+            ClientCharacterData::from_table(CharacterData([(1907, row)].into()));
+        tables.ui_strings = ClientUiStrings::from_rows(&[
+            ("UIIT_STT_CLASS_THIEF_4", "Silkroad Thief"),
+            ("UIIT_STT_GRADE", "Level"),
+        ]);
+
+        let world = app.world_mut();
+        let [kindred, icon] = [(); 2].map(|()| {
+            let hidden = (ImageNode::default(), Visibility::Hidden);
+            world.spawn(hidden).id()
+        });
+        let [alias, title, grade] = [(); 3].map(|()| world.spawn(Text::default()).id());
+        let page = TwJobPage {
+            height: 58.0,
+            scale: 1.5,
+            kindred,
+            icon,
+            alias: Some(alias),
+            title: Some(title),
+            grade: Some(grade),
+        };
+        world.spawn((page, Visibility::Hidden));
+        world.spawn((TwGemIcon, Visibility::Inherited));
+        world.spawn((TwNameText, Visibility::Inherited));
+        world.spawn((TwBuffRow, Node::default()));
+        let who = (DisplayName("Fox".into()), CharacterRef(1907));
+        let thief = (RemoteEntity::Player, WornSuit(Job::Thief), JobLevel(4));
+        let thief = world.spawn((who.clone(), thief)).id();
+        let monster = world.spawn((who, RemoteEntity::Monster)).id();
+        (app, thief, monster)
+    }
+
+    /// What the page and the plate of the others show.
+    fn on_show(app: &mut App) -> (Visibility, [Visibility; 2], Val) {
+        let world = app.world_mut();
+        let mut pages = world.query_filtered::<&Visibility, With<TwJobPage>>();
+        let mut others =
+            world.query_filtered::<&Visibility, Or<(With<TwGemIcon>, With<TwNameText>)>>();
+        let mut rows = world.query_filtered::<&Node, With<TwBuffRow>>();
+        let page = *pages.single(world).unwrap();
+        let others: Vec<_> = others.iter(world).copied().collect();
+        let others: [Visibility; 2] = others.try_into().unwrap();
+        (page, others, rows.single(world).unwrap().top)
+    }
+
+    /// A player in a suit that is selected has the page: its race, its alias with the star, the
+    /// picture and the title of its job and its level in it, and the buffs hang under the plate.
+    /// Nothing else has it, and the gem and the name come back.
+    #[test]
+    fn a_player_in_a_suit_has_a_page_of_its_own() {
+        let (mut app, thief, monster) = page_app();
+        app.update();
+        assert_eq!(on_show(&mut app).0, Visibility::Hidden);
+
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(thief);
+        app.update();
+        let (page, others, buffs) = on_show(&mut app);
+        let hidden = Visibility::Hidden;
+        assert_eq!((page, others), (Visibility::Inherited, [hidden; 2]));
+        assert_eq!(buffs, Val::Px((58.0 + 1.0) * 1.5));
+        let world = app.world_mut();
+        let mut pages = world.query::<&TwJobPage>();
+        let page = pages.single(world).unwrap();
+        let said = |entity: Option<Entity>| world.get::<Text>(entity.unwrap()).unwrap().0.clone();
+        let words = [page.alias, page.title, page.grade].map(said);
+        assert_eq!(words, ["*Fox", "Silkroad Thief", "4 Level"]);
+        let assets = world.resource::<TargetWindowAssets>();
+        let art = |entity| world.get::<ImageNode>(entity).unwrap().image.clone();
+        assert_eq!(art(page.kindred), assets.kindred[0]);
+        assert_eq!(art(page.icon), assets.jobs[1]);
+
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(monster);
+        app.update();
+        let (page, others, buffs) = on_show(&mut app);
+        assert_eq!(
+            (page, others),
+            (Visibility::Hidden, [Visibility::Inherited; 2])
+        );
+        assert_eq!(buffs, Val::Px(BUFF_ROW_TOP * 1.5));
+    }
+
+    /// The answer to the selection of a player tells its level in its job, and a later one that tells
+    /// of none takes it away.
+    #[test]
+    fn the_selection_of_a_player_in_a_suit_tells_its_level_in_the_job() {
+        let mut app = App::new();
+        app.add_plugins(NetworkEntitiesPlugin)
+            .add_systems(Update, remember_job_level);
+        let player = app.world_mut().spawn(NetworkId(7)).id();
+        let level = |app: &App| app.world().get::<JobLevel>(player).copied();
+        app.world_mut()
+            .write_message(SelectEntityResponse::player(7, 2, Some(9)));
+        app.update();
+        assert_eq!(level(&app), Some(JobLevel(9)));
+
+        app.world_mut()
+            .write_message(SelectEntityResponse::player(7, 4, None));
+        app.update();
+        assert_eq!(level(&app), None);
+    }
+
+    /// The real HUD builds the page from the two files of the player, and a player in a suit that is
+    /// selected has the level that the answer to its selection tells.
+    #[test]
+    fn the_page_is_built_from_the_files_and_says_the_level_of_the_answer() {
+        let mut app = hud_app();
+        plant_tree(&mut app, PLATE_FILE, &[(PLATE, 1)]);
+        let controls = [
+            ("GDR_TWJP_KINDRED_MARK", KINDRED),
+            ("GDR_TWJP_JOB_ALIAS", ALIAS),
+            ("GDR_TWJP_JOB_ICON", JOB_ICON),
+            ("GDR_TWJP_JOB_GRADENAME", JOB_TITLE),
+            ("GDR_TWJP_JOB_GRADE", JOB_GRADE),
+        ];
+        plant_tree(&mut app, PAGE_FILE, &controls);
+        let hunter = (NetworkId(7), RemoteEntity::Player, WornSuit(Job::Hunter));
+        let hunter = app
+            .world_mut()
+            .spawn((hunter, DisplayName("Owl".into())))
+            .id();
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(hunter);
+        let answer = SelectEntityResponse::player(7, 3, Some(6));
+        app.world_mut().write_message(answer);
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut pages = world.query::<&TwJobPage>();
+        let page = pages.single(world).expect("the page is built");
+        let said = |entity: Option<Entity>| world.get::<Text>(entity.unwrap()).unwrap().0.clone();
+        assert_eq!([page.alias, page.grade].map(said), ["*Owl", "6 Grade"]);
+    }
+
     /// `update_target_window` now writes `Visibility` through three queries that
     /// Bevy only proves disjoint at system-init time, so run it once in an `App`:
     /// a missing `Without` is a B0001 panic on the first frame in `GameWorld`,
@@ -866,16 +1348,20 @@ impl Plugin for TargetWindowPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.add_systems(OnEnter(SceneState::GameWorld), spawn_target_window)
-            .add_systems(OnExit(SceneState::GameWorld), cleanup_target_window)
-            .add_systems(
-                Update,
-                (
-                    wire_close_button,
-                    update_target_window,
-                    update_target_buff_row,
-                )
-                    .run_if(super::hud_scenes),
-            );
+        app.add_systems(
+            OnEnter(SceneState::GameWorld),
+            (spawn_target_window, request_job_page_layouts),
+        )
+        .add_systems(OnExit(SceneState::GameWorld), cleanup_target_window)
+        .add_systems(
+            Update,
+            (
+                wire_close_button,
+                update_target_window,
+                update_target_buff_row,
+                (remember_job_level, build_job_page, update_job_page).chain(),
+            )
+                .run_if(super::hud_scenes),
+        );
     }
 }

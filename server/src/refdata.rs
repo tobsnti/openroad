@@ -17,7 +17,7 @@ use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
     fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefStartPos, RefWorldGroup,
-    WorldGroupSetting,
+    StructureUpgrade, WorldGroupSetting,
 };
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
@@ -39,7 +39,7 @@ use crate::drops::Drops;
 use crate::gameworld::{self, GameWorld};
 use crate::ground::Ground;
 use crate::layer::Layer;
-use crate::nest::{self, Nest, NEST_FILES};
+use crate::nest::{self, Nest, OwnCast, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 use crate::store::Position;
@@ -76,10 +76,11 @@ const COLLECTION_FILES: [&str; 2] = ["collectionbook_theme.txt", "collectionbook
 
 /// The tables of what stands in the fortresses: its places, the worlds of those, and the
 /// settings of the worlds (`sro_textdata::gameworld`).
-const SIEGE_FILES: [&str; 3] = [
+const SIEGE_FILES: [&str; 4] = [
     "eventzonedata.txt",
     "gameworlddata.txt",
     "gameworldconfigdata.txt",
+    "siegestructupgradedata.txt",
 ];
 
 /// A place in a fortress at which a structure stands or can be built.
@@ -92,6 +93,8 @@ pub struct SiegePlace {
     pub name: String,
     /// What stands there at first, a model of characterdata.
     pub structure: u32,
+    /// What a player builds it up to, if one can.
+    pub next: Option<u32>,
 }
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
@@ -266,9 +269,13 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
-    /// What its hits threaten a monster with, 1 and its `'tant'`, if they deal no damage but
-    /// bring states alone: it has no `'att'` [F OpenVSRO, e404152d5].
-    pub harmless: Option<u32>,
+    /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
+    pub harmless: bool,
+    /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
+    pub calls: bool,
+    /// Whether they can leave a state ([`SkillDataRow::leaves_states`]).
+    pub states: bool,
+    pub taunt: Taunt,
     /// The share of the attack one hit deals, in percent (`'att'`, second).
     pub percent: u16,
     /// What it adds to the least and the most attack (`'att'`, third and
@@ -302,6 +309,28 @@ pub struct AttackSkill {
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
     pub curse: Option<Curse>,
+}
+
+/// How much more an attack threatens a monster than its hits deal, by its `'tant'` or
+/// `'tnt2'`: `percent` more and `adds`, to which `'pwtt'` adds `weapon` percent of the weapon
+/// ([`crate::values::weapon_threat`]) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Taunt {
+    pub percent: u32,
+    pub adds: u32,
+    pub weapon: u32,
+}
+
+impl Taunt {
+    /// What hits that `dealt` so much each threaten a monster with. Each raises again what
+    /// those before threatened with, and one that deals nothing counts as 1
+    /// [F OpenVSRO, e404152d5].
+    pub fn threat(self, dealt: impl IntoIterator<Item = u32>) -> u32 {
+        let more = 1.0 + f64::from(self.percent) / 100.0;
+        dealt.into_iter().fold(0, |before, dealt| {
+            (f64::from((before + dealt).max(1)) * more) as u32 + self.adds
+        })
+    }
 }
 
 /// How an attack goes on that hits nobody itself, but is on each of its targets from its cast
@@ -549,6 +578,8 @@ pub struct RefData {
     /// Where the data puts NPCs and monsters in the world that all share, in the order of
     /// `npcpos.txt`.
     pub nests: Vec<Nest>,
+    /// By the number of the tactics.
+    own_casts: HashMap<u32, Vec<OwnCast>>,
     /// The worlds of which there are copies, by their ids.
     pub(crate) worlds: HashMap<u16, GameWorld>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
@@ -619,6 +650,7 @@ impl Default for RefData {
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
+            own_casts: HashMap::new(),
             basic_skills: HashMap::new(),
             passive_boosts: HashMap::new(),
             shops: ShopTable::default(),
@@ -653,7 +685,7 @@ impl RefData {
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
-        let mut siege: [String; 3] = Default::default();
+        let mut siege: [String; 4] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
@@ -716,8 +748,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
-        let lists = [quests::LIST, quests::VISITS];
-        data.add_quests(lists, quests.each_ref().map(String::as_str))
+        data.add_quests(quests::LISTS, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
@@ -769,11 +800,10 @@ impl RefData {
         self.collection_book.place_of(code)
     }
 
-    /// The quests of `lists`, [`quests::LIST`] and [`quests::VISITS`] or others, from
-    /// the eight tables of [`QUEST_FILES`] in that order. The rows of the monsters, the
-    /// NPCs and the items come before ([`RefData::add_characters`],
-    /// [`RefData::add_items`]).
-    pub fn add_quests(&mut self, lists: [&str; 2], tables: [&str; 8]) -> Result<(), String> {
+    /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
+    /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
+    /// come before ([`RefData::add_characters`], [`RefData::add_items`]).
+    pub fn add_quests(&mut self, lists: [&str; 5], tables: [&str; 8]) -> Result<(), String> {
         self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
         Ok(())
     }
@@ -857,6 +887,12 @@ impl RefData {
         matches!(class, ItemClass::Expendable { tid3: 8, .. })
     }
 
+    /// Whether item `ref_id` is of the special goods (3-3-8-2), the trade goods of the sale.
+    pub fn is_special_good(&self, ref_id: u32) -> bool {
+        let class = self.items.item_class(ref_id);
+        matches!(class, ItemClass::Expendable { tid3: 8, tid4: 2 })
+    }
+
     pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
         self.items.0.get(&i32::try_from(ref_id).ok()?)
     }
@@ -875,7 +911,9 @@ impl RefData {
             let kind = row.cos_kind();
             matches!(
                 kind,
-                Some(CosKind::GrowthPet | CosKind::GrabPet | CosKind::Transport)
+                Some(
+                    CosKind::GrowthPet | CosKind::GrabPet | CosKind::Transport | CosKind::Captured
+                )
             )
         }));
         self.characters.0.extend(rows);
@@ -1183,8 +1221,13 @@ impl RefData {
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
-            .filter(|skill| skill.harmless.is_none())
+            .filter(|skill| !skill.harmless || skill.calls)
             .collect()
+    }
+
+    /// The skills that the monsters of `tactics` do not draw, but cast when it is time.
+    pub(crate) fn own_casts(&self, tactics: u32) -> &[OwnCast] {
+        self.own_casts.get(&tactics).map_or(&[], Vec::as_slice)
     }
 
     /// What the skill `id` does to a character's good: a cast skill that asks for
@@ -1493,8 +1536,9 @@ impl RefData {
     /// rows of the monsters come before ([`RefData::add_characters`]), and the
     /// quests ([`RefData::add_quests`]): without champions in the world none is
     /// given that asks for them.
-    pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+    pub fn add_nests(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
         let tables = nest::Tables::parse(tables)?;
+        self.own_casts = tables.own_casts(|name| self.skill_named(name));
         let monsters = &self.monsters;
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
         tables.describe(&mut self.nests, unique);
@@ -1526,15 +1570,16 @@ impl RefData {
         Ok(())
     }
 
-    /// What monsters resist, from the exported tables; `text` as for
-    /// [`RefData::add_drops`]. The rows of the monsters come before
-    /// ([`RefData::add_characters`]).
+    /// What monsters, companions and mounts resist, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. Their rows come before ([`RefData::add_characters`]).
     pub fn add_resists<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
         let characters = Table::<RefObjChar>::parse(text(RefObjChar::FILES[0]))?;
         let models = Table::<RefObjCommon>::parse(text(RefObjCommon::FILES[0]))?;
-        for (&id, monster) in &mut self.monsters {
+        let monsters = self.monsters.iter_mut();
+        let creatures = monsters.chain(&mut self.companions).chain(&mut self.mounts);
+        for (&id, creature) in creatures {
             let row = models.get(id).and_then(|model| characters.get(model.link));
-            monster.resists = row.copied().unwrap_or_default();
+            creature.resists = row.copied().unwrap_or_default();
         }
         Ok(())
     }
@@ -1599,8 +1644,8 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
-    /// The companion `ref_id` and its kind: a transport, a growth pet or a grab pet
-    /// (characterdata type ids 1/2/3/2 to 1/2/3/4). `None` for any other model
+    /// The companion `ref_id` and its kind: a transport, a growth pet, a grab pet or a caught
+    /// monster (characterdata type ids 1/2/3/2 to 1/2/3/4 and 1/2/3/6). `None` for any other model
     /// and for a row without HP.
     pub fn companion(&self, ref_id: u32) -> Option<(CosKind, MonsterRef)> {
         let data = *self.companions.get(&ref_id)?;
@@ -1647,13 +1692,14 @@ impl RefData {
         self.fortresses.rows()
     }
 
-    /// The places in the fortresses for structures, from the three tables of [`SIEGE_FILES`] in
+    /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in
     /// that order. The rows of the fortresses, of the structures and of the regions come before
     /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
-    pub fn add_siege_places(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
-        let [zones, worlds, settings] = tables;
+    pub fn add_siege_places(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
+        let [zones, worlds, settings, upgrades] = tables;
         let zones = Table::<EventZone>::parse(zones)?;
         let (worlds, settings) = (Table::parse(worlds)?, Table::parse(settings)?);
+        let upgrades = Table::<StructureUpgrade>::parse(upgrades)?;
         let rows = self.characters.0.iter();
         let rows = rows.filter(|(_, row)| row.structure_kind().is_some());
         let structures: HashMap<&str, u32> = rows
@@ -1676,6 +1722,10 @@ impl RefData {
                 fortress_id: id_of(fortress)?,
                 name: zone.name.clone(),
                 structure: *structures.get(zone.object.as_str())?,
+                next: upgrades.rows().iter().find_map(|row| {
+                    let next = structures.get(row.next.as_str()).copied();
+                    next.filter(|_| row.object == zone.object)
+                }),
             })
         };
         let places = zones.rows().iter().filter_map(place).collect();
@@ -1872,13 +1922,15 @@ fn passives(row: &SkillDataRow) -> Passives {
 
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    let taunt = u32::try_from(row.param_after("tant").unwrap_or(0)).ok()?;
     let leaps = row.param_arg("tele", 1).map(|far| far as f32);
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        harmless: row.param("att").is_none().then_some(1 + taunt),
+        harmless: row.param("att").is_none(),
+        calls: row.helpers().next().is_some(),
+        states: row.leaves_states(),
+        taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
@@ -1895,6 +1947,16 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         area: area(row, 1),
         curse: curse(row),
     })
+}
+
+fn taunt(row: &SkillDataRow) -> Taunt {
+    let key = if row.carries("tant") { "tant" } else { "tnt2" };
+    let arg = |key, n| row.param_arg(key, n).unwrap_or(0) as u32;
+    Taunt {
+        percent: arg(key, 1),
+        adds: arg(key, 0),
+        weapon: arg("pwtt", 0),
+    }
 }
 
 fn curse(row: &SkillDataRow) -> Option<Curse> {
@@ -2086,7 +2148,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
-            harmless: None,
+            harmless: false,
             percent: 60,
             critical: true,
             dru: true,
@@ -2102,7 +2164,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
-            harmless: None,
+            harmless: false,
             percent: 150,
             critical: true,
             dru: true,
@@ -2159,7 +2221,7 @@ mod tests {
             },
             chain: None,
             hits: 1,
-            harmless: None,
+            harmless: false,
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
@@ -2200,7 +2262,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
-            harmless: None,
+            harmless: false,
             percent: 60,
             critical: true,
             dru: true,
@@ -2224,7 +2286,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
-            harmless: None,
+            harmless: false,
             percent: 117,
             critical: true,
             dru: true,

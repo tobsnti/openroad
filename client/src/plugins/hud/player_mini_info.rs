@@ -380,6 +380,25 @@ pub struct PlayerVitals {
     pub hwan_level: u8,
 }
 
+impl PlayerVitals {
+    /// `[hp, mp]`: whether each is at or below `percent` of its maximum, the one
+    /// rule of the low-HP/MP warning. `0` switches the warning off.
+    pub fn low(&self, percent: u8) -> [bool; 2] {
+        let threshold = percent as f32 / 100.0;
+        let below = |cur: u32, max: Option<u32>| -> bool {
+            if threshold <= 0.0 {
+                return false;
+            }
+            // Without maxima there is no fraction to compare — do not guess one.
+            let Some(max) = max else {
+                return false;
+            };
+            max > 0 && (cur as f32 / max as f32) <= threshold
+        };
+        [below(self.hp, self.max_hp), below(self.mp, self.max_mp)]
+    }
+}
+
 /// The portrait's render-target image, sampled by the UI portrait node.
 #[derive(Resource)]
 pub struct PortraitTarget(pub Handle<Image>);
@@ -1685,23 +1704,9 @@ pub fn update_caution_overlays(
         (With<MiniInfoMpCaution>, Without<MiniInfoHpCaution>),
     >,
 ) {
-    let threshold = config.hud.low_vitals_caution_percent as f32 / 100.0;
+    let [hp_on, mp_on] = vitals.low(config.hud.low_vitals_caution_percent);
     let frame_rect = caution_frame(time.elapsed_secs());
     let rect = caution_frame_rect(frame_rect);
-
-    let below = |cur: u32, max: Option<u32>| -> bool {
-        if threshold <= 0.0 {
-            return false;
-        }
-        // Without maxima there is no fraction to compare — do not guess one.
-        let Some(max) = max else {
-            return false;
-        };
-        max > 0 && (cur as f32 / max as f32) <= threshold
-    };
-
-    let hp_on = below(vitals.hp, vitals.max_hp);
-    let mp_on = below(vitals.mp, vitals.max_mp);
 
     for (mut visibility, mut image) in hp_q.iter_mut() {
         *visibility = if hp_on {

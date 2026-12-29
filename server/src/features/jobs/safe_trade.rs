@@ -1,7 +1,8 @@
 //! The safe trade (0x34D5): a trader whose transport carries goods of one star has one from the
 //! end of its talk with a trader of the towns on, [`MOST`] times a day. It is over once the
-//! trader sells goods, carries more or none, or takes off its suit. And everybody is told how
-//! many stars the goods on its transport have (0x30E8) [F OpenVSRO, e404152d5].
+//! trader sells goods, carries more or none, or takes off its suit. There is none with special
+//! goods on the transport, and picking some up ends it. And everybody is told how many stars the
+//! goods on its transport have (0x30E8) [F OpenVSRO, e404152d5].
 //!
 //! Meanwhile no thief may attack the trader, nor the trader a thief. The robbers among the
 //! monsters do not care.
@@ -66,8 +67,14 @@ impl SafeTrade {
     }
 }
 
-fn stars(world: &World, uid: u32) -> u8 {
+pub(super) fn stars(world: &World, uid: u32) -> u8 {
     world.cargo(uid).map_or(0, |cargo| cargo.stage())
+}
+
+/// Whether the transport of the character `uid` carries special goods, which no safe trade has.
+fn has_special_goods(world: &World, uid: u32) -> bool {
+    let cargo = world.cargo(uid);
+    cargo.is_some_and(|cargo| cargo.has_special_goods(world.refdata()))
 }
 
 /// Tells everybody whose goods have more or fewer stars than before.
@@ -83,7 +90,10 @@ fn weigh(world: &mut World) {
         }
         // A trader that leaves dead comes back without its transport.
         let lost = before.is_none() && of_trader(world, uid).is_some_and(|safe| safe.on);
-        if stage != 1 && (changed || lost) {
+        // Special goods are no safe trade, and who picks some up ends the one it has.
+        let with_special = has_special_goods(world, uid);
+        let spoiled = with_special && of_trader(world, uid).is_some_and(|safe| safe.on);
+        if spoiled || (stage != 1 && (changed || lost)) {
             end(world, uid);
         }
     }
@@ -135,6 +145,7 @@ fn begin(world: &mut World, uid: u32, npc: u32) {
     };
     let begun = safe.begun_today();
     let (on, why) = match (stars(world, uid), begun) {
+        _ if has_special_goods(world, uid) => (false, safe_trade::NONE),
         (1, MOST) => (false, safe_trade::NO_MORE_TODAY),
         (1, _) => (true, safe_trade::BEGINS),
         _ => (false, safe_trade::NONE),
@@ -186,7 +197,7 @@ fn of_trader(world: &World, uid: u32) -> Option<SafeTrade> {
 }
 
 /// Whether `npc` trades between the towns.
-fn trades(world: &World, npc: u32) -> bool {
+pub(super) fn trades(world: &World, npc: u32) -> bool {
     let npc = world.npc(npc);
     npc.is_some_and(|npc| options(world.refdata(), npc.ref_id).contains(&TRADE))
 }

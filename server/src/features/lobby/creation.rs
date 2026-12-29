@@ -100,7 +100,7 @@ fn start(world: &mut World) -> Position {
 
 /// Whether height and volume, a half of the byte each, are ones that the client
 /// has to choose from. The original takes any [F OpenVSRO, e404152d5].
-fn shaped(scale: u8) -> bool {
+pub(super) fn shaped(scale: u8) -> bool {
     scale & 0xF <= 4 && scale >> 4 <= 4
 }
 

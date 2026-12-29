@@ -1,5 +1,5 @@
 use super::*;
-use crate::features::testing::{join, loading, model_row};
+use crate::features::testing::{join, loading, model_row, shard};
 use crate::store::Character;
 use crate::world::{Event, Phase};
 
@@ -34,4 +34,17 @@ fn a_character_whose_model_is_no_players_is_refused() {
     };
     assert_eq!(world.take_events(), [refused, Event::Closed(s)]);
     assert_eq!(world.phase(s), Some(Phase::Closed));
+}
+
+/// The most it can have is 239 of each.
+#[test]
+fn who_has_no_hp_or_mp_left_comes_back_with_two_fifths_of_them() {
+    let hero = Character {
+        hp: 0,
+        mp: 0,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (world, who) = shard(RefData::default(), |_| {}, vec![hero]);
+    let c = &world.player(who[0].1).unwrap().character;
+    assert_eq!((c.hp, c.mp), (95, 95));
 }

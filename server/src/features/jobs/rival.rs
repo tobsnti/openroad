@@ -8,6 +8,7 @@ use packets::agent::job::Job;
 
 use super::character;
 use super::experience::{change, gain};
+use super::log::{self, Event};
 use crate::features::progress::api as progress;
 use crate::outfit::{is_robbed_by, partners, rivals, worn_suit};
 use crate::refdata::RefData;
@@ -41,6 +42,8 @@ fn fell(world: &mut World, death: Death) {
     let Some(won) = world.player(by).map(|player| player.character.level) else {
         return;
     };
+    let loser = character(world, uid).id;
+    log::add(world, by, Event::Killed, loser);
     learn(world, by, lost);
     let exp = world.refdata().levels().mob_exp(won.min(lost));
     progress::gain(world, by, uid, 3 * exp.unwrap_or(0), 0);

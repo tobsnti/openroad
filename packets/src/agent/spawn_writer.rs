@@ -143,14 +143,18 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 if matches!(kind, CosKind::GrowthPet | CosKind::GrabPet) {
                     w.string(pet_name.as_deref().unwrap_or_default());
                 }
-                w.string(owner_name.as_deref().unwrap_or_default());
-                let (first, second, fellow) = (*owner_bytes)?;
-                w.u8(first);
-                if *kind != CosKind::GrabPet {
-                    w.u8(second?);
+                if !matches!(kind, CosKind::Follower | CosKind::Assaulter) {
+                    w.string(owner_name.as_deref().unwrap_or_default());
                 }
-                if *kind == CosKind::Fellow {
-                    w.u32(fellow?);
+                if !kind.is_of_a_quest() {
+                    let (first, second, fellow) = (*owner_bytes)?;
+                    w.u8(first);
+                    if *kind != CosKind::GrabPet {
+                        w.u8(second?);
+                    }
+                    if *kind == CosKind::Fellow {
+                        w.u32(fellow?);
+                    }
                 }
                 w.u32((*owner_uid)?);
             }

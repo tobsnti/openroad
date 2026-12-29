@@ -1,6 +1,6 @@
 //! Quest wire opcodes: the talk in which an NPC gives a quest (0x30D4), its
 //! notices (0x30EC) and its reward (0x3514, 0x7515, 0xB515), the journal delta
-//! (0x30D5) and the marks on the map (0x30D6 / 0x30D7).
+//! (0x30D5) and the marks over the NPCs (0x30D6 / 0x30D7).
 //!
 //! No frame of the talk, the notices and the reward is captured. They are read
 //! as the original client reads and builds them `[F OpenVSRO, e404152d5]`.
@@ -31,9 +31,10 @@ use sro_macro::SerializationError;
 use sro_macro::Serialize;
 use sro_macro_derive::*;
 
-/// `QuestMark` — the icon the minimap/world draws for a mark. Values from
-/// SilkroadDoc-wiki's `QuestMark` enum page, and corroborated by the capture:
-/// the dump carries all four and nothing else.
+/// `QuestMark` — the sign over an NPC: it has a quest for the player, it has a part in
+/// one in progress, it has the reward of one, or its quest is far above the player's
+/// level `[F OpenVSRO, e404152d5]`. Values from SilkroadDoc-wiki's `QuestMark` enum
+/// page, and corroborated by the capture: the dump carries all four and nothing else.
 pub const QUEST_MARK_NEW: u8 = 1;
 pub const QUEST_MARK_OPEN: u8 = 2;
 pub const QUEST_MARK_COMPLETE: u8 = 3;
@@ -90,44 +91,9 @@ pub const QUEST_MARK_HARD: u8 = 4;
 ///   `_SPECIAL`, `_GENARAL`, `_GENARAL_SP`, `_SOLDIER_SO1`), which is what a
 ///   quest mark points at.
 ///
-/// Not resolved, and **measured** not to be resolvable from what this machine
-/// holds: a quest id is nowhere in the body, so a mark cannot carry a quest
-/// name. Three routes were tried and all three fall short:
-///
-/// * **This field.** Its values (55, 186, 215, 243, 311, 343, 345, 346) looked
-///   like `questdata.txt` ids and are not — three of the eight have no row in
-///   that table at all, while all eight are spawn `unique_id`s exactly.
-/// * **The player's own tables.** No quest table names an NPC.
-///   `questdata.txt` (12 columns) and `questcontentsdata.txt` (17) have no NPC
-///   field, and across all 154 `textdata` files exactly one row carries both a
-///   `QNO_` and an `NPC_` token (`worldmapguidedata.txt`) — and spends its
-///   `NPC_` on a place-name key, `SN_NPC_SD_M_AREA_BERENICE`. That table's
-///   target column only ever names `MOB_*`.
-/// * **The wire's own quest records.** CHARACTER_DATA does carry a
-///   count-prefixed list of NPC **ref** ids at the end of an active-quest
-///   record, behind `quest_type` bit `0x40`, and the capture confirms that
-///   layout byte-for-byte (96 of the 98 `0x3013` bodies holding an `SN_CON_`
-///   key parse strictly, every one with the same nine quest ids). It still
-///   cannot name a mark: only 2 of those 9 quests carry the list, both name
-///   the same ref `2037`, so that ref maps to **two** quests (3
-///   `QNO_CH_SMITH_1` and 399 `QTUTORIAL2_CH_1`). One of the eight captured
-///   mark targets is covered, and ambiguously. `0x30D5`, the journal delta
-///   that would carry the rest, has **no captured frame at all** across 112
-///   dump trees.
-///
-/// **Resolve:** decompile the mark handler at `008811e0` and read whether the
-/// original labels a mark *at all*. The join it would need (`unique_id` → ref
-/// id → quest) exists in no single packet, so "the original shows no name
-/// either" is a live possibility rather than a gap in this client. If it does
-/// label, the capture that shows how is a login whose active-quest block names
-/// exactly one `0x40` NPC that a `0x30D6` of the same session also points at.
-///
-/// What **is** available, and is the better name source than the current
-/// spawned-entity join: the mark's own position is a row of the player's
-/// `npcpos.txt` (`ref_obj_id, region, x, y, z`) — all 8 captured marks match
-/// one exactly on region/x/z, which yields the target's `ref_obj_id` and
-/// through `characterdata_*.txt` its `SN_NPC_*` name without the target having
-/// to be spawned. That is the NPC's name, not the quest's.
+/// The original shows `mark` as a sign over the head of the target, the one of the
+/// lowest `mark_id` if it has several, and nothing on the map
+/// `[F OpenVSRO, e404152d5]`. No quest is named in the body.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct QuestMarkAdd {
     pub mark_id: u32,
@@ -342,9 +308,60 @@ pub const ABANDON_NOT_ALLOWED: u8 = 4;
 /// The character talks to an NPC.
 pub const ABANDON_TALKING: u8 = 5;
 
+/// 0x30DA — server → client: the character gathers something for `quest`, and the
+/// client's gauge runs for so long.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestGatheringBegin {
+    pub quest: u32,
+    pub seconds: u8,
+}
+
+/// 0x70DB — client → server: the player stops gathering for `quest`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestGatheringCancelRequest {
+    pub quest: u32,
+}
+
+/// 0xB0DB — server → client: the answer to a [`QuestGatheringCancelRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum QuestGatheringCancelResponse {
+    #[sro_packet(value = 1)]
+    Cancelled { quest: u32 },
+    /// 1 for a quest there is not, 2 for one that does not run. The original client
+    /// has one text for both.
+    #[sro_packet(value = 2)]
+    Refused { code: u8 },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn gathering_begins_and_is_cancelled() {
+        let begin = QuestGatheringBegin {
+            quest: 5,
+            seconds: 10,
+        };
+        let wire = Bytes::from_static(b"\x05\0\0\0\x0A");
+        assert_eq!(QuestGatheringBegin::try_from(wire).unwrap(), begin);
+        let stop = QuestGatheringCancelRequest { quest: 5 };
+        assert_eq!(&Bytes::from(stop)[..], [5, 0, 0, 0]);
+        for (wire, answer) in [
+            (
+                &b"\x01\x05\0\0\0"[..],
+                QuestGatheringCancelResponse::Cancelled { quest: 5 },
+            ),
+            (
+                &b"\x02\x02"[..],
+                QuestGatheringCancelResponse::Refused { code: 2 },
+            ),
+        ] {
+            let read = QuestGatheringCancelResponse::try_from(Bytes::from_static(wire));
+            assert_eq!(read.unwrap(), answer);
+        }
+    }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
     #[test]

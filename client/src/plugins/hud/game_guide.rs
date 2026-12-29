@@ -30,21 +30,23 @@
 //!   the help rather than the tags.
 //!
 //! Two authored rects are `Rect "…,0,0"` — "size from the art" (`gd_paper`,
-//! `gd_guide`). Their pixel size lives in the `.ddj`, not in the descriptor,
-//! so those two decorations are not drawn rather than drawn at an invented
-//! size.
+//! `gd_guide`). Their size here is that of the picture in the client's data.
+//! The sheet hides the two tiles behind it, so those are not drawn.
+//! `GDR_GUIDE_QUEST_NAME_STA` is not either: it begins 6 px above the body,
+//! whose first line is a heading already.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use std::collections::HashSet;
 
+use crate::assets::FontAssets;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::gameguide::{GuideKind, GuideNode};
-use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::hints::Hints;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::textdata::{ClientGameGuide, Tables};
 use crate::scenes::SceneState;
 
@@ -56,18 +58,26 @@ const PAGE_H: f32 = 401.0;
 const CONTENT_W: f32 = DRAWER_W + PAGE_W;
 const CONTENT_H: f32 = PAGE_H;
 
-/// `GDR_GUIDE_TILE_1` / `_2`, page-local (`29,56` / `264,56` minus `13,40`).
-const PAGE_TILE_L: (f32, f32, f32, f32) = (16.0, 16.0, 128.0, 369.0);
-const PAGE_TILE_R: (f32, f32, f32, f32) = (251.0, 16.0, 128.0, 369.0);
-/// `GDR_GUIDE_QUEST_NAME_STA` `53,90,200,12` — the page heading.
-const PAGE_TITLE: (f32, f32, f32, f32) = (40.0, 50.0, 200.0, 12.0);
+/// `GDR_GUIDE_PAPER` `23,49,0,0` — the sheet; the picture is `376x384`.
+const PAGE_PAPER: (f32, f32, f32, f32) = (10.0, 9.0, 376.0, 384.0);
 /// `GDR_GUIDE_DATA_PML` `53,96,290,303` — the body pane.
 const PAGE_BODY: (f32, f32, f32, f32) = (40.0, 56.0, 290.0, 303.0);
-/// `GDR_GUIDE_DATA_SCL_BG` `356,97,12,292` — the scroll line decoration.
-const PAGE_SCROLL_LINE: (f32, f32, f32, f32) = (343.0, 57.0, 12.0, 292.0);
+/// `GDR_GUIDE_DATA_SCL` `354,112,16,254` — its bar.
+const PAGE_BAR: (f32, f32, f32, f32) = (341.0, 72.0, 16.0, 254.0);
+/// `GDR_GUIDE_STARTPGDECO` `56,112,0,0`; the picture is `284x104`.
+const START_PICTURE: (f32, f32, f32, f32) = (43.0, 72.0, 284.0, 104.0);
+/// `GDR_GUIDE_STARTPGDECO_TEXT_1` / `_2` `57,249,290,90` / `57,347,290,40`.
+const START_TEXT: (f32, f32, f32, f32) = (44.0, 209.0, 290.0, 90.0);
+const START_NOTE: (f32, f32, f32, f32) = (44.0, 307.0, 290.0, 40.0);
+/// Their `FontColor`s; the body has the first one too.
+const INK: Color = Color::srgb_u8(44, 15, 1);
+const NOTE_INK: Color = Color::srgb_u8(226, 74, 0);
 
 /// `ifggmenu.txt`: the `CIFScrollManager` viewport `10,34,192,346`, drawer-local.
 const LIST_VIEWPORT: (f32, f32, f32, f32) = (10.0, 34.0, 192.0, 346.0);
+/// Its bar. The descriptor names none, so this place is ours: the right edge of
+/// the viewport, where no title reaches.
+const LIST_BAR: (f32, f32, f32, f32) = (186.0, 50.0, 16.0, 298.0);
 /// `com_bg_tile_d` `22,46,168,322` behind it.
 const LIST_FILL: (f32, f32, f32, f32) = (22.0, 46.0, 168.0, 322.0);
 
@@ -85,9 +95,9 @@ const LEAF_TITLE: (f32, f32, f32, f32) = (43.0, 9.0, 107.0, 12.0);
 /// pixel pitch.
 const LEAF_ROW_H: f32 = 24.0;
 
-const BG_TILE_B: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
 const BG_TILE_D: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_d.ddj";
-const SCROLL_LINE: &str = "media://interface/guide/gd_scroll_line.ddj";
+const PAPER: &str = "media://interface/guide/gd_paper.ddj";
+const START: &str = "media://interface/guide/gd_guide.ddj";
 const INDEX_BUTTON: &str = "media://interface/guide/gd_index_button_close.ddj";
 
 /// The drawer rows and the page body both have a block, and both say the same
@@ -126,6 +136,10 @@ pub struct GameGuideWindowRoot;
 /// The rebuilt part of the window (everything but the shell).
 #[derive(Component)]
 pub struct GameGuideBoard;
+
+/// The list of the drawer, which every rebuild spawns anew.
+#[derive(Component)]
+pub struct DrawerList;
 
 /// A drawer row: the node id it was built from, so its action is keyed on the
 /// data rather than on its position.
@@ -232,6 +246,7 @@ pub fn refresh_game_guide_window(
     state: Res<GameGuideWindowState>,
     hints: Res<Hints>,
     boards: Query<Entity, With<GameGuideBoard>>,
+    lists: Query<&ScrollPosition, With<DrawerList>>,
 ) {
     let ui_strings = &tables.ui_strings;
     let guide = &tables.game_guide;
@@ -244,19 +259,21 @@ pub fn refresh_game_guide_window(
     rows.retain(|row| !hints.hides(row.id));
     let font = fonts.nine.clone();
 
-    let text = |content: String, size: f32, rect: (f32, f32, f32, f32)| {
+    let text = |content: String, color: Color, node: Node| {
         (
             Text::new(content),
             TextFont {
                 font: font.clone().into(),
-                font_size: FontSize::Px(text_px(size, s)),
+                font_size: FontSize::Px(text_px(BODY_FONT, s)),
                 ..default()
             },
-            TextColor(Color::WHITE),
-            abs_node(rect, s),
+            TextColor(color),
+            node,
             Pickable::IGNORE,
         )
     };
+    // Where the drawer was: opening a page must not send the reader back to its top.
+    let was_at = lists.iter().next().cloned().unwrap_or_default();
 
     for board in boards.iter() {
         commands.entity(board).despawn_related::<Children>();
@@ -276,14 +293,9 @@ pub fn refresh_game_guide_window(
                     // The vanilla control is a CIFScrollManager over 44
                     // categories and up to 979 leaves; the viewport holds a
                     // dozen rows, so clip and scroll rather than overflow.
-                    drawer
-                        .spawn((
-                            Node {
-                                overflow: Overflow::scroll_y(),
-                                ..abs_node(LIST_VIEWPORT, s)
-                            },
-                            Pickable::default(),
-                        ))
+                    let step = LEAF_ROW_H;
+                    spawn_scroll_list(drawer, &asset_server, LIST_VIEWPORT, LIST_BAR, step, s)
+                        .insert((DrawerList, was_at.clone()))
                         .with_children(|list| {
                             let mut y = 0.0;
                             for row in &rows {
@@ -312,60 +324,36 @@ pub fn refresh_game_guide_window(
                     Pickable::IGNORE,
                 ))
                 .with_children(|page| {
-                    for rect in [PAGE_TILE_L, PAGE_TILE_R] {
-                        page.spawn((
-                            abs_node(rect, s),
-                            tile(&asset_server, BG_TILE_B, s),
-                            Pickable::IGNORE,
-                        ));
-                    }
                     page.spawn((
-                        abs_node(PAGE_SCROLL_LINE, s),
-                        stretch(&asset_server, SCROLL_LINE),
+                        abs_node(PAGE_PAPER, s),
+                        stretch(&asset_server, PAPER),
                         Pickable::IGNORE,
                     ));
                     let selected = state.page.and_then(|id| nodes.iter().find(|n| n.id == id));
-                    let (heading, body) = match selected {
-                        Some(node) => {
-                            (guide.menu_label(node), guide.body(node).unwrap_or_default())
-                        }
-                        // `UIIT_STT_GAMEGUIDE_START_1/_2` fill the two start-page
-                        // text boxes (unit doc §7 U3).
-                        None => (
-                            ui_strings
-                                .get_or("UIIT_STT_GAMEGUIDE", "Game Guide")
-                                .to_string(),
-                            format!(
-                                "{}\n\n{}",
-                                ui_strings.get_or("UIIT_STT_GAMEGUIDE_START_1", ""),
-                                ui_strings.get_or("UIIT_STT_GAMEGUIDE_START_2", ""),
-                            ),
-                        ),
-                    };
-                    page.spawn(text(heading, BODY_FONT, PAGE_TITLE));
-                    page.spawn((
-                        Node {
-                            overflow: Overflow::scroll_y(),
-                            ..abs_node(PAGE_BODY, s)
-                        },
-                        Pickable::default(),
-                    ))
-                    .with_children(|pane| {
-                        pane.spawn((
-                            Text::new(body),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(text_px(BODY_FONT, s)),
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                            Node {
-                                width: Val::Px(PAGE_BODY.2 * s),
-                                ..default()
-                            },
+                    let Some(node) = selected else {
+                        page.spawn((
+                            abs_node(START_PICTURE, s),
+                            stretch(&asset_server, START),
                             Pickable::IGNORE,
                         ));
-                    });
+                        for (key, place, color) in [
+                            ("UIIT_STT_GAMEGUIDE_START_1", START_TEXT, INK),
+                            ("UIIT_STT_GAMEGUIDE_START_2", START_NOTE, NOTE_INK),
+                        ] {
+                            let words = ui_strings.get_or(key, "").to_string();
+                            page.spawn(text(words, color, abs_node(place, s)));
+                        }
+                        return;
+                    };
+                    let body = guide.body(node).unwrap_or_default();
+                    let wide = Node {
+                        width: Val::Px(PAGE_BODY.2 * s),
+                        ..default()
+                    };
+                    spawn_scroll_list(page, &asset_server, PAGE_BODY, PAGE_BAR, 2.0 * BODY_FONT, s)
+                        .with_children(|pane| {
+                            pane.spawn(text(body, INK, wide));
+                        });
                 });
         });
     }
@@ -436,6 +424,8 @@ fn spawn_row(
                 ..default()
             },
             TextColor(color),
+            // The box is one line tall, and our letters are wider than the original's.
+            TextLayout::no_wrap(),
             abs_node(rect, s),
             Pickable::IGNORE,
         ));
@@ -613,7 +603,7 @@ mod test {
     /// own content area, which is what keeps it safe under child clipping.
     #[test]
     fn every_rect_stays_inside_the_content_area() {
-        let drawer = [LIST_VIEWPORT, LIST_FILL];
+        let drawer = [LIST_VIEWPORT, LIST_BAR, LIST_FILL];
         for (x, y, w, h) in drawer {
             assert!(
                 x >= 0.0 && y >= 0.0,
@@ -622,11 +612,12 @@ mod test {
             assert!(x + w <= DRAWER_W && y + h <= CONTENT_H);
         }
         let page = [
-            PAGE_TILE_L,
-            PAGE_TILE_R,
-            PAGE_TITLE,
+            PAGE_PAPER,
             PAGE_BODY,
-            PAGE_SCROLL_LINE,
+            PAGE_BAR,
+            START_PICTURE,
+            START_TEXT,
+            START_NOTE,
         ];
         for (x, y, w, h) in page {
             assert!(x >= 0.0 && y >= 0.0);

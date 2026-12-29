@@ -76,6 +76,16 @@ impl Default for StallState {
     }
 }
 
+impl StallState {
+    /// Whether our own stall has the item of the bag's `slot` for sale: it lies there still, and
+    /// stays out of reach until it is sold or taken back [F OpenVSRO, e404152d5:
+    /// `CNetProcessIn::ReadStallItems`].
+    pub fn offers(&self, slot: u8) -> bool {
+        let mut rows = self.slots.iter().flatten();
+        self.owner && rows.any(|row| row.inventory_slot == slot)
+    }
+}
+
 /// Whether the player stands at a stall, its own or another's. The server
 /// takes no step of it until the stall is closed or left
 /// [F OpenVSRO, 3fd41c714].
@@ -84,7 +94,7 @@ pub fn is_at_a_stall(state: Option<Res<StallState>>) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn test_row(name: &str, quantity: u16, price: u64) -> StallRow {
+pub(crate) fn test_row(name: &str, quantity: u16, price: u64) -> StallRow {
     use packets::agent::character_data::{ItemTypeData, RentInfo};
     StallRow {
         item: InventoryItem {

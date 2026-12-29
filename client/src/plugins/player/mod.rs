@@ -48,6 +48,7 @@ use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
 mod death_model;
+pub mod fade;
 mod idle;
 mod ready;
 mod ride;
@@ -59,6 +60,7 @@ pub(crate) use thrown::Thrown;
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
+pub(crate) mod placing;
 pub mod sit;
 pub(crate) mod steer;
 pub(crate) mod structure;
@@ -421,6 +423,7 @@ impl Plugin for PlayerPlugin {
             .add_plugins((
                 body_shape::plugin,
                 death_model::plugin,
+                fade::plugin,
                 idle::plugin,
                 ready::plugin,
                 ride::plugin,
@@ -1235,7 +1238,8 @@ fn drive_character_animation(
         let stun_idx = resource.find_animation(group, ANIM_TYPE_STUN);
         let sit_entries: Vec<(u32, usize)> = sit::CLIPS
             .iter()
-            .filter_map(|&typ| Some((typ, resource.find_animation(group, typ)?)))
+            .flat_map(|act| act.anim_types())
+            .filter_map(|typ| Some((typ, resource.find_animation(group, typ)?)))
             .collect();
         if attack_entries
             .iter()
@@ -1757,6 +1761,11 @@ fn reset_pose_after_dismount(
 /// Fallback per-hit stagger when a swing has no (or too few) typ-1 events.
 const HIT_FALLBACK_STAGGER: f32 = 0.3;
 
+/// How many times as long as usual a blow or a cast of `actor` lasts.
+fn action_lasts(speeds: &Query<&MovementSpeed>, actor: Entity) -> f32 {
+    speeds.get(actor).map_or(1.0, MovementSpeed::action_lasts)
+}
+
 /// Play a one-shot attack clip on a swinging entity's body wrapper — driven by
 /// 0xB070 action updates ([`AttackSwing`]), so the server schedules swings for
 /// the local player and remotes alike. Cycles through the group's resolved
@@ -1770,6 +1779,7 @@ fn play_attack_swings(
     mut swings: MessageReader<AttackSwing>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
+    speeds: Query<&MovementSpeed>,
     mut popups: MessageWriter<DamagePopup>,
     mut started: MessageWriter<AttackSwingStarted>,
     mut cycle: Local<usize>,
@@ -1835,6 +1845,8 @@ fn play_attack_swings(
             break;
         }
         let hit_times = hit_times.unwrap_or_default();
+        // The clip runs slower by as much (`skills::tempo`).
+        let lasts = action_lasts(&speeds, swing.owner);
         // The one hop where a damage number can go missing without vanishing:
         // it is still written, but with a delay taken from the clip's combat-hit
         // keytimes, so a bad keytime parks it out of sight instead of dropping
@@ -1848,7 +1860,7 @@ fn play_attack_swings(
         );
         for q in &swing.popups {
             let mut popup = q.popup.clone();
-            popup.delay = match hit_times.get(q.hit_index) {
+            let hits_at = match hit_times.get(q.hit_index) {
                 Some(&t) => t,
                 // eventless clip / unloaded body: stagger past the last
                 // known hit moment instead of dropping everything at once
@@ -1857,6 +1869,7 @@ fn play_attack_swings(
                         + (q.hit_index + 1 - hit_times.len()) as f32 * HIT_FALLBACK_STAGGER
                 }
             };
+            popup.delay = hits_at * lasts;
             popups.write(popup);
         }
     }
@@ -1889,11 +1902,12 @@ fn play_skill_swings(
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     transforms: Query<&GlobalTransform>,
     // Grouped to stay under Bevy's 16-parameter limit.
-    (mut popups, mut pending, mut started, tables): (
+    (mut popups, mut pending, mut started, tables, speeds): (
         MessageWriter<DamagePopup>,
         ResMut<PendingHits>,
         MessageWriter<SkillSwingStarted>,
         Res<Tables>,
+        Query<&MovementSpeed>,
     ),
     mut cycle: Local<usize>,
 ) {
@@ -1919,9 +1933,12 @@ fn play_skill_swings(
             }
             _ => 0.0,
         };
+        // Its clips run slower by as much (`skills::tempo`), and so does its wind-up.
+        let lasts = action_lasts(&speeds, swing.owner);
+        let charge_secs = swing.charge_secs * lasts;
         let mut hit_times: Vec<f32> = Vec::new();
         let mut wrapper_entity = None;
-        // The shot clip's own length, so `RunningSwings` can tell "the next
+        // How long the shot clip plays, so `RunningSwings` can tell "the next
         // segment of the chain still playing" from "the skill pressed again".
         let mut duration_secs = 0.0_f32;
         let group = swing.anim_group.as_deref();
@@ -1978,7 +1995,7 @@ fn play_skill_swings(
                     })
                 });
 
-            let charging = swing.charge_secs > 0.05;
+            let charging = charge_secs > 0.05;
             if charging {
                 // charge phase, sub-phase 1: hold on the ready clip (if any)
                 // for `preparing_secs`, then swap to the wait clip (if any)
@@ -2023,7 +2040,7 @@ fn play_skill_swings(
                 });
                 movement.current = u32::MAX;
                 let shot_node = shot.as_ref().map(|(node, _)| *node);
-                let preparing_secs = swing.preparing_secs.clamp(0.0, swing.charge_secs);
+                let preparing_secs = (swing.preparing_secs * lasts).clamp(0.0, charge_secs);
                 // always schedule the charge end so the ready/wait hold can't
                 // run forever (imbues have a wind-up but no shot clip)
                 commands.entity(entity).try_insert((
@@ -2033,7 +2050,7 @@ fn play_skill_swings(
                         next: ChargingPhase::Wait {
                             wait_node: wait_node.map(|(node, _)| node),
                             shot_node,
-                            shot_secs: swing.charge_secs - preparing_secs,
+                            shot_secs: charge_secs - preparing_secs,
                         },
                     },
                 ));
@@ -2072,6 +2089,8 @@ fn play_skill_swings(
         if hit_times.is_empty() {
             hit_times.push(HIT_FALLBACK_STAGGER);
         }
+        duration_secs *= lasts;
+        hit_times.iter_mut().for_each(|at| *at *= lasts);
         if let Some(damage) = &swing.damage {
             let world = transforms
                 .get(damage.target)
@@ -2079,7 +2098,7 @@ fn play_skill_swings(
                 .unwrap_or_default();
             let now = time.elapsed_secs_f64();
             for &t in &hit_times {
-                let at = swing.charge_secs + t + flight_secs;
+                let at = charge_secs + t + flight_secs;
                 popups.write(DamagePopup {
                     anchor: damage.target,
                     world,
@@ -2111,7 +2130,7 @@ fn play_skill_swings(
         // skill's wind-up needs and a basic attack never has.
         for q in &swing.popups {
             let mut popup = q.popup.clone();
-            popup.delay = swing.charge_secs
+            popup.delay = charge_secs
                 + flight_secs
                 + hit_times
                     .get(q.hit_index)
@@ -2125,7 +2144,7 @@ fn play_skill_swings(
                 wrapper,
                 skill_id: swing.skill_id,
                 codename: swing.codename.clone(),
-                charge_secs: swing.charge_secs,
+                charge_secs,
                 hit_times,
                 duration_secs,
                 waits: swing.wait_anim_type.is_some(),
@@ -3481,6 +3500,40 @@ mod test {
         // The three before it are told as begun, this one is not.
         let begun = world.resource::<Messages<AttackSwingStarted>>();
         assert_eq!((begun.oldest_message_count(), begun.len()), (3, 0));
+    }
+
+    /// Who needs twice as long for a blow hits twice as late with it.
+    #[test]
+    fn a_slow_blow_shows_its_numbers_later() {
+        use crate::plugins::combat::QueuedPopup;
+        use bevy::ecs::system::RunSystemOnce;
+
+        for (hwan, delays) in [(100.0, [0.3, 0.6]), (200.0, [0.6, 1.2])] {
+            let mut world = World::new();
+            world.init_resource::<Messages<AttackSwing>>();
+            world.init_resource::<Messages<AttackSwingStarted>>();
+            world.init_resource::<Messages<DamagePopup>>();
+            let speed = MovementSpeed {
+                hwan,
+                ..MovementSpeed::DEFAULT
+            };
+            let owner = world.spawn(speed).id();
+            let popups = [0, 1].map(|hit_index| QueuedPopup {
+                hit_index,
+                popup: test_popup(0.0, false, false),
+            });
+            world.write_message(AttackSwing {
+                owner,
+                skill: None,
+                popups: popups.into(),
+                replay_clip: true,
+                waited: false,
+            });
+            world.run_system_once(play_attack_swings).unwrap();
+            let mut numbers = world.resource_mut::<Messages<DamagePopup>>();
+            let shown: Vec<f32> = numbers.drain().map(|number| number.delay).collect();
+            assert_eq!(shown, delays);
+        }
     }
 
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every

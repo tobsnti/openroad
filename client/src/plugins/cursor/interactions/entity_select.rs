@@ -36,7 +36,7 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
 use crate::plugins::foes::Foes;
 use crate::plugins::hud::chat::model::ChatState;
-use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal};
+use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
@@ -648,11 +648,6 @@ fn apply_highlights(
 #[derive(Component)]
 struct SelectionDecal;
 
-/// How far the target must move before the decal follows — draping re-projects
-/// the whole vertex grid on every transform write, so don't chase sub-unit
-/// jitter of a standing target.
-const DECAL_FOLLOW_EPSILON: f32 = 0.25;
-
 fn spawn_selection_decal(
     colors: Res<SelectionDecalColors>,
     asset_server: Res<AssetServer>,
@@ -729,7 +724,7 @@ fn update_selection_decal(
     // (visibility flips also force one placement so a fresh selection drapes).
     let target_pos = target_transform.translation;
     if *visibility == Visibility::Hidden
-        || transform.translation.distance_squared(target_pos) > DECAL_FOLLOW_EPSILON.powi(2)
+        || transform.translation.distance_squared(target_pos) > FOLLOW_EPSILON.powi(2)
     {
         transform.translation = target_pos;
     }

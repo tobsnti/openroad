@@ -5,9 +5,17 @@
 //! Idea: the number of a guild is all that is kept of who holds a fortress. Its name, its master
 //! and its union are asked for whenever a client is told ([`World::known_guild`]). So they are
 //! never out of date, and a guild that is no more holds nothing. A fortress changes hands in
-//! the war for them ([`war`]), or by the admin command `fortress`.
+//! the war for them ([`war`]), or by the admin command `fortress`. The war comes when its plan
+//! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
+//! it comes back to its side ([`rise`]).
 
 pub(crate) mod api;
+mod applications;
+mod build;
+mod calendar;
+mod officers;
+mod portal;
+mod rise;
 mod structures;
 mod tables;
 #[cfg(test)]
@@ -18,12 +26,18 @@ use packets::agent::siege::{FortressStatus, SiegeUpdate};
 use packets::Packet;
 
 use crate::persist::Kept;
-use crate::registrar::Registrar;
+use crate::registrar::{KnownGuild, Registrar, WarPart};
 use crate::world::{SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.persist::<Holders>("siege", &[include_str!("migrations/0001_holders.sql")]);
     r.on_enter(tell_all);
+    applications::register(r);
+    build::register(r);
+    calendar::register(r);
+    officers::register(r);
+    portal::register(r);
+    rise::register(r);
     structures::register(r);
     war::register(r);
 }
@@ -35,10 +49,10 @@ struct Holders(Kept<Holder>);
 #[derive(Clone)]
 struct Holder(u32);
 
-/// The client is told of all fortresses, with the one of the character's own guild behind them:
-/// when it comes into the world, and when somebody has taken one in the war, as only this says
-/// how long that one is shut [F OpenVSRO, e404152d5] [V capture, peer vSRO: 117 times, held by
-/// nobody].
+/// The client is told of all fortresses, with the one that the character's own guild holds, or
+/// has applied for, behind them: when it comes into the world, and when somebody has taken one in
+/// the war, as only this says how long that one is shut [F OpenVSRO, e404152d5] [V capture, peer
+/// vSRO: 117 times, held by nobody].
 fn tell_all(world: &mut World, uid: u32) {
     let ids = world.refdata().fortresses().iter().map(|row| row.id);
     let fortresses: Vec<FortressStatus> = ids.map(|id| status(world, id)).collect();
@@ -46,11 +60,13 @@ fn tell_all(world: &mut World, uid: u32) {
         return;
     };
     let guild = world.guild_of(uid);
-    let own = fortresses.iter().find(|held| Some(held.guild_id) == guild);
+    let held = fortresses.iter().find(|held| Some(held.guild_id) == guild);
+    let applied = guild.and_then(|guild| applications::of(world, guild));
+    let held = held.map(|held| held.fortress_id);
     let list = SiegeUpdate::Fortresses {
-        own_fortress: own.map_or(0, |held| held.fortress_id),
-        // No applications and no taxes yet.
-        phases: u8::from(war::is_on(world)),
+        own_fortress: held.or(applied.map(|its| its.fortress)).unwrap_or(0),
+        // The bit 4 is for the taxes, which nobody can set yet.
+        phases: u8::from(war::is_on(world)) | u8::from(calendar::takes_applications(world)) << 1,
         fortresses,
     };
     world.send(session, Packet::SiegeUpdate(list));
@@ -71,8 +87,26 @@ pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
 /// The guild with the number `guild` holds the fortress from now on, and everybody is told.
 fn hold(world: &mut World, fortress_id: u32, guild: u32) {
     let holders = &mut world.state_mut::<Holders>().0;
+    let before = holders.get(fortress_id).map(|holder| holder.0);
     holders.insert(fortress_id, Holder(guild));
     announce(world, fortress_id);
+    if let Some(before) = before.filter(|before| !holds(world, *before)) {
+        officers::dismiss(world, before);
+    }
+}
+
+/// Whether the guild with this number holds a fortress.
+fn holds(world: &World, guild: u32) -> bool {
+    let mut holders = world.state::<Holders>().0.iter();
+    holders.any(|(_, holder)| holder.0 == guild)
+}
+
+/// The part of the guild with this number in the war. That another guild of its union has one
+/// gives it none [F OpenVSRO, e404152d5].
+fn part(world: &World, guild: u32) -> Option<WarPart> {
+    let holds = holds(world, guild);
+    let is_on = war::is_on(world);
+    (holds || applications::of(world, guild).is_some()).then_some(WarPart { holds, is_on })
 }
 
 /// Everybody is told which guild has taken the fortress.
@@ -110,13 +144,33 @@ fn tell_those_in(world: &mut World, fortress: u32, update: SiegeUpdate) {
     world.broadcast(&sessions, Packet::SiegeUpdate(update));
 }
 
-/// Whether the character `uid` is in the guild that holds the fortress, or in its union.
+/// The number of the guild that holds the fortress.
+fn holder(world: &World, fortress: u32) -> Option<u32> {
+    let holder = world.state::<Holders>().0.get(fortress)?;
+    Some(holder.0)
+}
+
+/// The guilds that defend the fortress: the one that holds it, and those of its union that have
+/// applied for the war.
+fn defenders(world: &World, fortress: u32) -> Vec<u32> {
+    let Some(holder) = holder(world, fortress) else {
+        return Vec::new();
+    };
+    let applied = applications::guilds(world, fortress);
+    let allies = applied.filter(|guild| *guild != holder && kin(world, holder, *guild));
+    std::iter::once(holder).chain(allies).collect()
+}
+
+/// Whether the guild of the character `uid` defends the fortress.
 fn defends(world: &World, uid: u32, fortress: u32) -> bool {
-    let holder = world.state::<Holders>().0.get(fortress);
     let own = world.guild_of(uid);
-    holder
-        .zip(own)
-        .is_some_and(|(holder, own)| kin(world, holder.0, own))
+    own.is_some_and(|own| defenders(world, fortress).contains(&own))
+}
+
+/// Whether the character `uid` is the master of this guild.
+fn leads(world: &World, uid: u32, guild: &KnownGuild) -> bool {
+    let player = world.player(uid);
+    player.is_some_and(|player| player.character.name == guild.master)
 }
 
 /// Whether two guilds, by their numbers, are one or in one union.
@@ -125,7 +179,7 @@ fn kin(world: &World, a: u32, b: u32) -> bool {
     a == b || union(a).is_some_and(|of| union(b) == Some(of))
 }
 
-/// The fortress and who holds it. No guild has a crest here yet, and none can write a greeting.
+/// The fortress and who holds it. No guild can write a greeting here yet.
 fn status(world: &World, fortress_id: u32) -> FortressStatus {
     let [closed_for, heart_guarded_for] = war::waits(world, fortress_id);
     let nobodys = FortressStatus {
@@ -134,7 +188,7 @@ fn status(world: &World, fortress_id: u32) -> FortressStatus {
         heart_guarded_for,
         ..FortressStatus::default()
     };
-    let Some(&Holder(guild_id)) = world.state::<Holders>().0.get(fortress_id) else {
+    let Some(guild_id) = holder(world, fortress_id) else {
         return nobodys;
     };
     let Some(guild) = world.known_guild(guild_id) else {
@@ -143,8 +197,10 @@ fn status(world: &World, fortress_id: u32) -> FortressStatus {
     FortressStatus {
         guild: guild.name.to_owned(),
         guild_id,
+        crest: guild.crest,
         master: guild.master.to_owned(),
         union_id: guild.union,
+        union_crest: guild.union_crest,
         ..nobodys
     }
 }

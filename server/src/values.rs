@@ -211,6 +211,15 @@ pub(crate) fn tell(world: &mut World, uid: u32) {
     world.send(session, Packet::CharacterStatsUpdate(values));
 }
 
+/// The STR balance of a character with `strength` whose highest level is
+/// `max_level`: STR plus 16 plus 2 a level past the first, over 6/7 of 56 plus
+/// 7 a level past the first, 1.2 at most.
+pub(crate) fn str_balance(strength: f32, max_level: u8) -> f32 {
+    let past = f32::from(max_level) - 1.0;
+    let due = (past * 7.0 + 56.0) * (6.0 / 7.0);
+    ((strength + 16.0 + 2.0 * past) / due).clamp(0.0, 1.2)
+}
+
 /// The INT balance of a character with `intellect` whose highest level is
 /// `max_level`: INT over 4/5 of 40 plus 5 a level past the first, 1.2 at most
 /// [F OpenVSRO, e404152d5].
@@ -224,9 +233,29 @@ pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
 /// their INT balance. Bare hands heal nothing [F OpenVSRO, e404152d5].
 pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
     let c = &world.player(uid).expect("a player").character;
-    let (least, most) = worn(&c.equipment, world.refdata()).mag_attack;
     let (_, intellect) = stats(c, &world.boosts(uid));
     let balance = int_balance(f32::from(intellect), c.max_level);
+    of_weapon(
+        worn(&c.equipment, world.refdata()).mag_attack,
+        balance,
+        percent,
+    )
+}
+
+/// What `percent` of that weapon threatens a monster with: the same of its physical attack,
+/// with their STR balance [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_threat(world: &World, uid: u32, percent: u32) -> u32 {
+    let c = &world.player(uid).expect("a player").character;
+    let (strength, _) = stats(c, &world.boosts(uid));
+    let balance = str_balance(f32::from(strength), c.max_level);
+    of_weapon(
+        worn(&c.equipment, world.refdata()).phy_attack,
+        balance,
+        percent,
+    )
+}
+
+fn of_weapon((least, most): (f32, f32), balance: f32, percent: u32) -> u32 {
     ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
 }
 

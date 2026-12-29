@@ -19,6 +19,8 @@
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
 //! gauge-track background fills (the tree authors no background controls).
 
+mod question;
+
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -28,6 +30,8 @@ use packets::agent::prelude::{
 };
 use sro_textdata::media_path;
 
+use self::question::Question;
+use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::net::out::NetOut;
 use crate::plugins::hud::academy::points as academy;
 use crate::plugins::hud::consignment::model::Consignment;
@@ -38,11 +42,11 @@ use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::academy::savings::{AcademyPoints, PointsFrom};
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::item_effects::ItemEffects;
-use crate::plugins::net::job::OwnTrade;
+use crate::plugins::net::job::{OwnTrade, BARGAIN_WAIT};
 use crate::plugins::net::own_ailments::OwnAilments;
 use crate::plugins::player::Player;
 use crate::plugins::skills::status::{self, ActiveBuffs, Frozen, Stunned};
-use crate::plugins::textdata::{ClientSkillData, Tables};
+use crate::plugins::textdata::Tables;
 
 /// Board anchor in vanilla window units, straight from the registry:
 /// `GDR_MAGICSTATEBOARD` `Rect="220,10,160,40"` (`ginterface.txt:407`, ID 22).
@@ -65,6 +69,8 @@ const STUN_ICON: &str = "media://icon/stateodd/s_stun_icon.ddj";
 const FREEZE_ICON: &str = "media://icon/stateodd/s_freeze_icon.ddj";
 /// [F OpenVSRO, e404152d5]
 const SAFE_TRADE_ICON: &str = "media://icon/etc/icon_safetrade_progress.ddj";
+/// [F OpenVSRO, e404152d5]
+const BARGAIN_WAIT_ICON: &str = "media://icon/etc/icon_trade_timer.ddj";
 
 #[derive(Component)]
 pub struct MagicStateBoardRoot;
@@ -80,6 +86,8 @@ pub enum GaugeSource {
     Ailment(Ailment),
     /// The safe trade of the player (0x34D5), which has no end of its own.
     SafeTrade,
+    /// The time in which the player buys no bargain goods (0x320C).
+    BargainWait,
     /// The ticket for better terms of the consignment (0x3530).
     ConsignmentTicket,
     /// Points of the player's academy.
@@ -103,6 +111,7 @@ pub struct BoardSignature {
     /// ailment source, as against the two skilldata-inferred flags above.
     ailments: u32,
     safe_trade: bool,
+    bargain_wait: bool,
     /// By its item.
     consignment_ticket: Option<u32>,
     academy: Vec<PointsFrom>,
@@ -160,6 +169,7 @@ pub fn update_magic_state_board(
         frozen: !frozen.is_empty(),
         ailments: ailing.single().map(|a| a.0 .0).unwrap_or(0),
         safe_trade: trade.is_safe,
+        bargain_wait: trade.bargain_wait(time.elapsed()).is_some(),
         consignment_ticket: consignment.ticket.map(|ticket| ticket.ref_id),
         academy: points.0.iter().map(|points| points.from).collect(),
         item_effects: effects.running(time.elapsed()).take(SLOTS).collect(),
@@ -201,6 +211,10 @@ pub fn update_magic_state_board(
     if current.safe_trade && slots.len() < SLOTS {
         let icon = Some(SAFE_TRADE_ICON.into());
         slots.push((slots.len(), 0.0, icon, GaugeSource::SafeTrade));
+    }
+    if current.bargain_wait && slots.len() < SLOTS {
+        let icon = Some(BARGAIN_WAIT_ICON.into());
+        slots.push((slots.len(), 0.0, icon, GaugeSource::BargainWait));
     }
     if let Some(ref_id) = current.consignment_ticket.filter(|_| slots.len() < SLOTS) {
         let icon = icon(&tables, ref_id);
@@ -318,20 +332,19 @@ pub fn update_magic_state_board(
     *signature = current;
 }
 
-/// Right-click on a BUFF icon asks the server to end the buff (the curse row
-/// ignores it — debuffs can't be clicked away). Its icon and aura go when the
-/// server says so (0xB072): one that refuses keeps the buff running, and the
-/// board shows what runs. Where combat is simulated here, the buff ends here.
+/// The right button on the icon of a buff ends it (the curse row ignores it: debuffs can't be
+/// clicked away). Its icon and aura go when the server says so (0xB072): one that refuses keeps
+/// the buff running, and the board shows what runs. Where combat is simulated here, the buff
+/// ends here.
 fn on_buff_press(
     mut press: On<PointerPress>,
     icons: Query<&BuffIcon>,
     mut buffs: Query<&mut ActiveBuffs, With<Player>>,
     local: Option<Res<crate::plugins::skills::LocalCombat>>,
     tables: Res<Tables>,
-    out: NetOut,
+    (mut question, out): (ResMut<Question>, NetOut),
     mut commands: Commands,
 ) {
-    let skill_data = &tables.skill_data;
     if press.button != PointerButton::Secondary {
         return;
     }
@@ -347,25 +360,53 @@ fn on_buff_press(
         return;
     }
     let buff = active.0.iter().find(|buff| buff.codename == *codename);
-    let request = buff.and_then(|b| end_request(b.skill_id?, b.instance_id, &skill_data));
-    if let Some(request) = request {
-        out.send(request);
+    let Some((skill, instance)) = buff.and_then(|buff| Some((buff.skill_id?, buff.instance_id)))
+    else {
+        return;
+    };
+    let row = tables.skill_data.get(&(skill as i32));
+    match row.map_or(Ending::Never, ending) {
+        Ending::Buff => {
+            out.send(end_request(skill, None));
+        }
+        Ending::Link => {
+            out.send(end_request(skill, instance));
+        }
+        Ending::Asked => {
+            question.0.get_or_insert(skill);
+        }
+        Ending::Never => {}
     }
 }
 
-/// The request to end the buff cast from `skill`; that for a link (`'lnks'`) names
-/// its `instance` ([`LinkInstance`]).
-fn end_request(
-    skill: u32,
-    instance: Option<u32>,
-    skill_data: &ClientSkillData,
-) -> Option<ObjectActionRequest> {
-    let link = skill_data.get(&(skill as i32))?.param("lnks").is_some();
-    let end = ActionCommand::CancelBuff {
+/// How the player can end a buff `[F OpenVSRO, e404152d5]`.
+#[derive(Debug, PartialEq)]
+enum Ending {
+    Buff,
+    /// By its instance too (`'lnks'`).
+    Link,
+    /// After a question: the buff would go on through a death (`'cbuf'`).
+    Asked,
+    /// Not at all (`'nbuf'`).
+    Never,
+}
+
+fn ending(skill: &SkillDataRow) -> Ending {
+    let has = |key| skill.param(key).is_some();
+    match (has("nbuf"), has("lnks"), has("cbuf")) {
+        (true, false, _) => Ending::Never,
+        (_, _, true) => Ending::Asked,
+        (_, true, false) => Ending::Link,
+        (false, false, false) => Ending::Buff,
+    }
+}
+
+/// The request to end the buff cast from `skill`; that for a link names its `instance`.
+fn end_request(skill: u32, instance: Option<u32>) -> ObjectActionRequest {
+    ObjectActionRequest::Execute(ActionCommand::CancelBuff {
         ref_skill_id: skill,
-        instance: LinkInstance(instance.filter(|_| link)),
-    };
-    Some(ObjectActionRequest::Execute(end))
+        instance: LinkInstance(instance),
+    })
 }
 
 /// Track the gauge fills against their timers every frame.
@@ -373,7 +414,7 @@ pub fn update_state_gauges(
     buffs: Query<&ActiveBuffs, With<Player>>,
     stunned: Query<&Stunned, With<Player>>,
     frozen: Query<&Frozen, With<Player>>,
-    consignment: Res<Consignment>,
+    (consignment, trade): (Res<Consignment>, Res<OwnTrade>),
     points: Res<AcademyPoints>,
     ailments: Res<OwnAilments>,
     effects: Res<ItemEffects>,
@@ -390,6 +431,9 @@ pub fn update_state_gauges(
             GaugeSource::Stunned => stunned.single().ok().map(|s| s.0.fraction_remaining()),
             GaugeSource::Frozen => frozen.single().ok().map(|f| f.0.fraction_remaining()),
             GaugeSource::ConsignmentTicket => consignment.ticket.map(|ticket| ticket.fraction()),
+            GaugeSource::BargainWait => trade
+                .bargain_wait(time.elapsed())
+                .map(|left| left.div_duration_f32(BARGAIN_WAIT)),
             GaugeSource::Academy(from) => points
                 .get(*from)
                 .map(|points| points.part_left(time.elapsed())),
@@ -414,13 +458,24 @@ pub fn update_state_gauges(
 
 #[cfg(test)]
 mod test {
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerId};
+    use bevy::ui_widgets::Activate;
     use bytes::Bytes;
     use packets::agent::consignment::consignment_terms::COMMON;
 
     use super::*;
     use crate::assets::textdata::test_row;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::tests::queued;
     use crate::plugins::hud::consignment::model::Ticket;
+    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
+    use crate::plugins::hud::store::for_good::{NO, SECTION, SHOWN, YES};
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::skills::status::BuffInstance;
+    use crate::plugins::textdata::ClientSkillData;
 
     /// The registry entry is the only anchor this board has: it is absent from
     /// the 10-entry `wndpos` list (`docs/formats/wndpos.md:16-25`), so the
@@ -471,6 +526,23 @@ mod test {
         assert!(!on_the_board(None));
     }
 
+    /// Through the whole HUD.
+    #[test]
+    fn the_wait_for_bargain_goods_has_a_place_on_the_board() {
+        let mut app = hud_app();
+        let mut on_the_board = |barred_until| {
+            app.world_mut().resource_mut::<OwnTrade>().barred_until = barred_until;
+            app.update();
+            app.update();
+            let mut icons = app.world_mut().query::<&BuffIcon>();
+            let mut icons = icons.iter(app.world());
+            icons.any(|icon| icon.0 == GaugeSource::BargainWait)
+        };
+        assert!(!on_the_board(std::time::Duration::ZERO));
+        assert!(on_the_board(BARGAIN_WAIT));
+        assert!(!on_the_board(std::time::Duration::ZERO));
+    }
+
     /// Through the whole HUD: a scroll of experience that runs for an hour.
     #[test]
     fn what_an_item_sets_for_a_time_has_a_place_on_the_board() {
@@ -498,16 +570,90 @@ mod test {
 
     /// 0x7074 `01 05 <skill> 00` ends a buff, `01 05 <skill> <instance> 00` a link.
     #[test]
-    fn a_click_ends_a_buff_and_a_link_by_its_instance() {
-        let skill = |param: u32| {
-            let mut columns = vec!["0".to_string(); 119];
-            columns[69] = param.to_string();
-            ClientSkillData::from_rows([(5, test_row(columns))])
+    fn the_request_for_a_link_names_its_instance() {
+        let sent = |instance| Bytes::from(end_request(5, instance));
+        assert_eq!(&sent(None)[..], &[1, 5, 5, 0, 0, 0, 0]);
+        assert_eq!(&sent(Some(7))[..], &[1, 5, 5, 0, 0, 0, 7, 0, 0, 0, 0]);
+    }
+
+    fn skill(params: &[&[u8; 4]]) -> SkillDataRow {
+        let mut columns = vec!["0".to_string(); 119];
+        for (at, key) in params.iter().enumerate() {
+            columns[69 + at] = u32::from_be_bytes(**key).to_string();
+        }
+        test_row(columns)
+    }
+
+    #[test]
+    fn a_buff_says_by_its_skill_how_it_ends() {
+        for (params, how) in [
+            (&[][..], Ending::Buff),
+            (&[b"lnks"], Ending::Link),
+            (&[b"cbuf"], Ending::Asked),
+            (&[b"nbuf"], Ending::Never),
+            (&[b"nbuf", b"cbuf"], Ending::Never),
+            (&[b"nbuf", b"lnks"], Ending::Link),
+        ] {
+            assert_eq!(ending(&skill(params)), how, "{params:?}");
+        }
+    }
+
+    /// The player has a buff that would go on through a death, and presses the right button on
+    /// its icon.
+    fn asked() -> App {
+        let mut app = box_app();
+        app.init_resource::<Question>()
+            .add_systems(Update, question::draw);
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        let rows = [(5, skill(&[b"cbuf"]))];
+        world.resource_mut::<Tables>().skill_data = ClientSkillData::from_rows(rows);
+        world.spawn((connection, AgentConnection));
+        let buff = BuffInstance {
+            codename: String::from("SPEED"),
+            timer: Timer::from_seconds(9.0, TimerMode::Once),
+            loop_effects: Vec::new(),
+            icon: None,
+            instance_id: Some(7),
+            skill_id: Some(5),
+            partner: None,
         };
-        let sent = |param| Bytes::from(end_request(5, Some(7), &skill(param)).expect("one"));
-        assert_eq!(&sent(0)[..], &[1, 5, 5, 0, 0, 0, 0]);
-        let link = u32::from_be_bytes(*b"lnks");
-        assert_eq!(&sent(link)[..], &[1, 5, 5, 0, 0, 0, 7, 0, 0, 0, 0]);
+        world.spawn((Player, ActiveBuffs(vec![buff])));
+        let icon = BuffIcon(GaugeSource::Buff(String::from("SPEED")));
+        let icon = world.spawn(icon).observe(on_buff_press).id();
+        let nowhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        world.trigger(PointerPress {
+            entity: icon,
+            pointer: Pointer::new(PointerId::Mouse, nowhere),
+            button: PointerButton::Secondary,
+            hit: HitData::new(icon, 0.0, None, None),
+            count: 1,
+        });
+        app.update();
+        file_comes(&mut app, SECTION, SHOWN);
+        app
+    }
+
+    #[test]
+    fn a_buff_that_outlives_a_death_ends_after_a_yes_alone() {
+        let end = (0x7074, vec![1, 5, 5, 0, 0, 0, 0]);
+        for (answer, sent) in [(YES, vec![end]), (NO, vec![])] {
+            let mut app = asked();
+            let world = app.world_mut();
+            assert!(queued::<AgentConnection>(world).is_empty(), "not before");
+            let entity = control(world, answer).expect("the box is drawn");
+            world.trigger(Activate { entity });
+            app.update();
+            let world = app.world_mut();
+            assert_eq!(control(world, answer), None, "the box is gone");
+            assert_eq!(queued::<AgentConnection>(world), sent);
+        }
     }
 }
 
@@ -524,6 +670,15 @@ impl Plugin for MagicStateBoardPlugin {
             .init_resource::<AcademyPoints>()
             .init_resource::<OwnAilments>()
             .init_resource::<ItemEffects>()
+            .init_resource::<Question>()
+            .add_systems(
+                Update,
+                question::draw.run_if(in_state(SceneState::GameWorld)),
+            )
+            .add_systems(
+                OnExit(SceneState::GameWorld),
+                |mut question: ResMut<Question>| question.0 = None,
+            )
             .add_systems(OnExit(SceneState::GameWorld), cleanup_magic_state_board)
             .add_systems(OnExit(SceneState::Skills), cleanup_magic_state_board)
             // buff/debuff board: only where the skills sim runs (GameWorld +
