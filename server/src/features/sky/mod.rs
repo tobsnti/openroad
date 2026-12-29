@@ -48,12 +48,10 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Weather>();
     r.on_start(begin);
     r.timer(Stage::World, pass);
-    r.on_enter(|world, uid| {
-        let session = world.session_of(uid);
-        if let (Some(session), true) = (session, world.state::<Weather>().snows) {
-            world.send(session, snow_event(true));
-        }
-    });
+    r.record(
+        |record| record.extras.as_mut().map(|extras| &mut extras.events),
+        |world, _| Vec::from_iter(world.state::<Weather>().snows.then_some(SNOW_EVENT)),
+    );
     r.on_leave(|world, uid| {
         world.state_mut::<Weather>().told.remove(&uid);
     });
@@ -117,18 +115,15 @@ fn pass(world: &mut World) {
 }
 
 /// Lets it snow everywhere, whatever the climates are at, or ends that. The clients hear it
-/// as an event (0x34BA), also who comes in later, whom the original leaves out
+/// as an event (0x34BA), and who comes in later reads of it in the own record (0x3013)
 /// [F OpenVSRO, e404152d5].
 fn snow(world: &mut World, falls: bool) {
     world.state_mut::<Weather>().snows = falls;
-    tell_everybody(world, snow_event(falls));
-}
-
-fn snow_event(falls: bool) -> Packet {
-    Packet::ServerEventUpdate(ServerEventUpdate {
+    let event = ServerEventUpdate {
         event: SNOW_EVENT,
         state: falls.into(),
-    })
+    };
+    tell_everybody(world, Packet::ServerEventUpdate(event));
 }
 
 fn tell_everybody(world: &mut World, packet: Packet) {

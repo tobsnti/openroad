@@ -5,7 +5,9 @@ use packets::agent::ingame::{
 };
 
 use crate::features::festival::api::{hold, Held};
-use crate::features::testing::{character, empty_shard, enter, frames, shard, steps, wire, REGION};
+use crate::features::testing::{
+    character, empty_shard, enter, frames, loading, own_record, shard, steps, wire, REGION,
+};
 use crate::refdata::RefData;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
@@ -50,7 +52,7 @@ fn goes_to(world: &mut World, uid: u32, region: u16) {
     });
 }
 
-/// Who comes in later hears of it too.
+/// Who comes in later reads of it in the own record.
 #[test]
 fn the_operator_lets_it_snow() {
     let cast = ["Hero", "Late"].map(|name| character(name, 969.0, 1419.0));
@@ -70,8 +72,10 @@ fn the_operator_lets_it_snow() {
     news(&mut world, hero);
     world.act(|world| assert!(hold(world, "snow", Held::Now)));
     assert_eq!(news(&mut world, hero), [event(1)]);
-    let (late, _) = enter(&mut world, "Late");
-    assert_eq!(news(&mut world, late), [event(1)]);
+    let late = loading(&mut world, "Late");
+    let sent = frames(&mut world, late);
+    let running = own_record(&world, &sent).extras.unwrap().events;
+    assert_eq!(running, [SNOW_EVENT]);
     world.act(|world| assert!(hold(world, "snow", Held::Never)));
     assert_eq!(news(&mut world, hero), [event(0)]);
 }
