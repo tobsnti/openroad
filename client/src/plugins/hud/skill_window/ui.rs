@@ -67,6 +67,7 @@ use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotActio
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::net::academy::savings::AcademyPoints;
 use crate::plugins::net::academy::AcademyRoster;
+use crate::plugins::net::item_effects::ItemEffects;
 use crate::plugins::net::own_ailments::{self, OwnAilments};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
@@ -1954,6 +1955,7 @@ pub fn update_skill_tooltip(
         consignment,
         (points, roster),
         ailments,
+        effects,
         time,
     ): (
         Query<Entity, With<SkillTooltipReqs>>,
@@ -1968,6 +1970,7 @@ pub fn update_skill_tooltip(
         Res<Consignment>,
         (Res<AcademyPoints>, Res<AcademyRoster>),
         Res<OwnAilments>,
+        Res<ItemEffects>,
         Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
@@ -2205,6 +2208,11 @@ pub fn update_skill_tooltip(
                     let left = points.get(*from).map(|points| points.left(time.elapsed()));
                     let left = left.unwrap_or_default().as_secs_f32();
                     (academy_points::title(*from, ui_strings), left, None)
+                }
+                GaugeSource::ItemEffect(item) => {
+                    let left = effects.get(*item).map(|one| one.left(time.elapsed()));
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (item_name(&tables.item_data, names, *item), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
