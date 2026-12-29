@@ -625,6 +625,12 @@ clients see it as they see a monster.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
+- The soldiers of a guild are companions of the kind `Fellow`
+  (`server/src/features/cos/mercenary.rs`). The master reads a scroll, and `r.mercenaries(allowed)`
+  is how its guild says how many may come (`server/src/features/guild/soldiers.rs`). They stay as
+  long as the scroll says, and no more may be called for 20 minutes after the call. Both outlast
+  a restart, in the table `cos_squads`. They strike the foe in their sight by the rules of the
+  pets, and `world.is_mercenary(uid)` is the one question by which a monster leaves them alone.
 
 ## The ground and its walls
 
