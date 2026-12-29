@@ -3,6 +3,8 @@
 //!
 //! As the original client does it [F OpenVSRO, e404152d5].
 
+use std::time::Duration;
+
 use bevy::prelude::*;
 
 use packets::agent::character_data::JobInfo;
@@ -10,7 +12,8 @@ use packets::agent::job::{
     safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
     JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobProgress,
     JobProgressUpdate, JobRankingRequest, JobRankingResponse, JobRewardRequest, JobRewardResponse,
-    SafeTradeUpdate, TradeStageUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_REWARD_TAKE,
+    SafeTradeUpdate, TradeStageUpdate, WaitUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE,
+    JOB_REWARD_TAKE,
 };
 
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
@@ -55,6 +58,20 @@ pub struct OwnTrade {
     /// How many safe trades the player began today and how many a day has. `None` as long as
     /// the NPC it talks to says nothing of them.
     pub safe_trades: Option<(u8, u8)>,
+    /// Until when it buys no bargain goods, by the time the app runs.
+    pub barred_until: Duration,
+}
+
+/// For how long the player buys no more bargain goods once the talk in which it bought some is
+/// over [F OpenVSRO, e404152d5].
+pub const BARGAIN_WAIT: Duration = Duration::from_secs(10 * 60);
+
+impl OwnTrade {
+    /// How long it is from `now` until the player buys bargain goods again.
+    pub fn bargain_wait(&self, now: Duration) -> Option<Duration> {
+        let left = self.barred_until.saturating_sub(now);
+        (!left.is_zero()).then_some(left)
+    }
 }
 
 const JOINED: (&str, &str) = ("UIIT_MSG_JOBGUILD_JOIN_COMPELET", "Joined the job league.");
@@ -87,7 +104,13 @@ impl Plugin for JobPlugin {
             })
             .add_systems(
                 Update,
-                (send_actions, on_answers, on_progress, on_trade_news),
+                (
+                    send_actions,
+                    on_answers,
+                    on_progress,
+                    on_trade_news,
+                    on_wait,
+                ),
             );
     }
 }
@@ -321,6 +344,15 @@ fn on_trade_news(
     }
 }
 
+/// 0x320C: how long the player buys no bargain goods.
+fn on_wait(mut waits: MessageReader<WaitUpdate>, time: Res<Time>, mut trade: ResMut<OwnTrade>) {
+    for wait in waits.read() {
+        if let WaitUpdate::BargainGoods { seconds } = *wait {
+            trade.barred_until = time.elapsed() + Duration::from_secs(seconds.into());
+        }
+    }
+}
+
 fn own_job<'a>(player: &'a mut Query<&mut CharacterInfo, With<Player>>) -> Option<&'a mut JobInfo> {
     player.single_mut().ok()?.into_inner().job.as_mut()
 }
@@ -332,6 +364,22 @@ mod tests {
 
     use super::*;
     use crate::plugins::error_text::refusals_told;
+
+    #[test]
+    fn bargain_goods_stay_barred_for_as_long_as_the_server_says() {
+        let mut app = app(1, 1, 0);
+        app.world_mut()
+            .write_message(WaitUpdate::BargainGoods { seconds: 90 });
+        app.update();
+        let mut left_after = |seconds| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(seconds));
+            let now = time.elapsed();
+            app.world().resource::<OwnTrade>().bargain_wait(now)
+        };
+        assert_eq!(left_after(30), Some(Duration::from_secs(60)));
+        assert_eq!(left_after(60), None);
+    }
 
     /// A client whose player has this job.
     fn app(job_type: u8, job_level: u8, job_exp: u32) -> App {
@@ -347,7 +395,9 @@ mod tests {
             .add_message::<JobHistoryResponse>()
             .add_message::<JobProgressUpdate>()
             .add_message::<TradeStageUpdate>()
-            .add_message::<SafeTradeUpdate>();
+            .add_message::<SafeTradeUpdate>()
+            .add_message::<WaitUpdate>()
+            .init_resource::<Time>();
         let job = JobInfo {
             job_name: String::new(),
             job_type,
