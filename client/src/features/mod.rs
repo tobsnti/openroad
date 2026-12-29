@@ -9,6 +9,7 @@
 
 pub mod exchange;
 mod honor_ranking;
+pub mod reverse_return;
 pub mod storage_room;
 
 use bevy::app::plugin_group;
@@ -18,6 +19,7 @@ plugin_group! {
     pub struct FeaturePlugins {
         exchange:::ExchangePlugin,
         honor_ranking:::HonorRankingPlugin,
+        reverse_return:::ReverseReturnPlugin,
         storage_room:::StorageRoomPlugin,
     }
 }
