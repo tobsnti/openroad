@@ -26,7 +26,7 @@ use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
 use packets::agent::character_data::{EntityState, ItemTypeData};
-use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
+use packets::agent::entity_spawn::{Interaction, Pass, SpawnKind, SpawnedEntity};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
@@ -44,10 +44,36 @@ pub struct Npc {
     pub position: Position,
 }
 
+/// A gate building, or the gate that a character opened with an item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gate {
     pub ref_id: u32,
     pub position: Position,
+    pub opened: Option<Opened>,
+}
+
+/// A gate that a character opened: only that one may go through.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    /// The character's name.
+    pub by: String,
+    pub item: u32,
+    /// The item's seventh parameter, 1 with every Dimension Hole [V PK2]; what for is [U].
+    pub unknown: u8,
+    pub to: Position,
+}
+
+/// The service of a gate that a character opened: it leads to a place of its own.
+const PASSAGE: u8 = 0x1C;
+
+impl Gate {
+    /// What a click on it offers, ascending: the services of its building's teleport point
+    /// ([`services`]), and [`PASSAGE`] if a character opened it [F OpenVSRO, e404152d5].
+    pub(crate) fn services(&self, table: &TeleportTable) -> Vec<u8> {
+        let mut offered = services(table, self.ref_id);
+        offered.extend(self.opened.as_ref().map(|_| PASSAGE));
+        offered
+    }
 }
 
 /// For whom an item on the ground is kept, and how long.
@@ -198,6 +224,16 @@ pub(crate) const CONSIGNMENT: u8 = 0x23;
 /// this one has no quest of theirs yet.
 const TALKERS: [u32; 7] = [2003, 2004, 2005, 2008, 2009, 2021, 3861];
 
+/// The herb dealers, who talk about taking skills back, which is a quest of theirs in the
+/// original [F OpenVSRO, e404152d5].
+pub(crate) const HERB_DEALERS: [&str; 5] = [
+    "NPC_CH_POTION",
+    "NPC_WC_POTION",
+    "NPC_KT_POTION",
+    "NPC_EU_POTION",
+    "NPC_CA_POTION",
+];
+
 /// What a click on NPC model `ref_id` offers, ascending, as the original sends
 /// it in the NPC's spawn and in its selection (0xB045): what its code name says,
 /// its store if it has one, a talk if it gives a quest, and the services of the
@@ -229,8 +265,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
     }
-    let gives_a_quest = refdata.quests().iter().any(|quest| quest.npc == ref_id);
-    if gives_a_quest || TALKERS.contains(&ref_id) {
+    let mut quests = refdata.quests().iter();
+    let has_a_quest = quests.any(|quest| quest.concerns(ref_id)) || HERB_DEALERS.contains(&name);
+    if has_a_quest || TALKERS.contains(&ref_id) {
         options.push(TALK);
     }
     options.sort_unstable();
@@ -269,7 +306,7 @@ const MOUNTAIN_GATE_POINT: u32 = 160;
 /// client's lacks. It is 1 at every NPC teleporter and at every gate with a
 /// link but the Roc's mountain gate ([`MOUNTAIN_GATE_POINT`])
 /// [V Shard, _RefTeleport.BindInteractionMask].
-pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
+fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
     let Some(id) = point(table, ref_id) else {
         return Vec::new();
     };
@@ -329,12 +366,13 @@ pub(crate) fn npc_entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntit
     }
 }
 
-/// The 12 bytes after a building's position in its spawn record, all 20 of
-/// the Jangan gate's alike [V capture, peer vSRO]; their layout is [U].
-const RECORD_TAIL: [u8; 12] = [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-
-/// The building as its record in a group spawn shows it.
+/// The gate as its record in a spawn shows it. All 20 records of the Jangan gate say that
+/// it stands there for everybody [V capture, peer vSRO].
 pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
+    let (unknown, pass, opened_with) = match &gate.opened {
+        Some(o) => (o.unknown, Pass::Character(o.by.clone()), o.item),
+        None => (0, Pass::EVERYBODY, 0),
+    };
     SpawnedEntity {
         ref_id: gate.ref_id,
         unique_id: uid,
@@ -346,7 +384,12 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: None,
-        kind: SpawnKind::Structure { tail: RECORD_TAIL },
+        kind: SpawnKind::Structure {
+            state: [1, 0],
+            unknown,
+            pass,
+            opened_with,
+        },
     }
 }
 

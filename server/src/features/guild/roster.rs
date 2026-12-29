@@ -10,12 +10,15 @@ use packets::agent::guild_union::{UnionGuildChange, UnionLoss};
 use packets::Packet;
 
 use super::codes::MEMBER_FULL;
+use super::election::Election;
+use super::history::Spending;
 use super::level::Level;
 use super::storage::Holder;
+use super::war::{self, War};
 use super::{penalty, union};
 use crate::persist::tables::Known;
 use crate::persist::Kept;
-use crate::registrar::Registrar;
+use crate::registrar::{KnownGuild, Registrar};
 use crate::store::{Character, Storage};
 use crate::world::{Player, SessionId, World};
 
@@ -26,13 +29,22 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0003_points.sql"),
         include_str!("migrations/0004_storage.sql"),
         include_str!("migrations/0005_union.sql"),
+        include_str!("migrations/0006_nicknames.sql"),
+        include_str!("migrations/0007_spendings.sql"),
+        include_str!("migrations/0008_wars.sql"),
+        include_str!("migrations/0009_war_records.sql"),
+        include_str!("migrations/0010_last_seen.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
+    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
+    r.guild_name(name_of);
 }
 
 /// The guilds by their number.
 pub(super) struct Guilds {
     pub open: Kept<Guild>,
+    /// The wars, by numbers of their own ([`super::war`]).
+    pub wars: Kept<War>,
     /// The number of each member's guild, by the character's id in the store.
     pub of: BTreeMap<u32, u32>,
     /// How the last guild of a character ended for it whose client loaded a
@@ -49,12 +61,21 @@ pub(super) struct Guild {
     pub notice: String,
     pub message: String,
     pub members: Vec<GuildMember>,
+    /// When a member came into the game last or left it, in Unix time, by the
+    /// character's id in the store.
+    pub seen: BTreeMap<u32, u64>,
+    /// The election of another master, if one runs ([`super::election`]). Not stored.
+    pub election: Option<Election>,
     pub storage: Storage,
+    /// What the points went for, the last at the end ([`super::history`]).
+    pub spent: Vec<Spending>,
     /// Who has the storage open. Not stored.
     pub open_to: Option<Holder>,
     /// The number of the union's master guild, which has its own number here
     /// ([`union`]).
     pub union: Option<u32>,
+    /// The gold it has won in wars and its master has not fetched.
+    pub prize: u32,
 }
 
 /// [`GuildMember::fortress_position`] of the master.
@@ -93,18 +114,29 @@ pub(super) fn class(world: &World, character: u32) -> u8 {
     }
 }
 
-/// The name of the guild the character is in, empty without one. `character` is
-/// its id in the store.
-pub(crate) fn name_of(world: &World, character: u32) -> &str {
+/// For [`Registrar::guilds`].
+fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
+    let guild = world.state::<Guilds>().open.get(number)?;
+    let master = guild.members.iter().find(|member| member.is_master())?;
+    Some(KnownGuild {
+        name: &guild.name,
+        master: &master.name,
+        union: guild.union.unwrap_or(0),
+    })
+}
+
+/// For [`Registrar::guild_name`]. `character` is its id in the store.
+fn name_of(world: &World, character: u32) -> &str {
     let number = world.state::<Guilds>().of.get(&character);
     number.map_or("", |number| &guild(world, *number).name)
 }
 
-/// Whether a guild has this name, in small letters or capital ones. That the
+/// The number of the guild with this name, in small letters or capital ones. That the
 /// case makes no difference is ours [U].
-pub(super) fn name_taken(world: &World, name: &str) -> bool {
+pub(super) fn named(world: &World, name: &str) -> Option<u32> {
     let mut open = world.state::<Guilds>().open.iter();
-    open.any(|(_, guild)| guild.name.eq_ignore_ascii_case(name))
+    let guild = open.find(|(_, guild)| guild.name.eq_ignore_ascii_case(name));
+    guild.map(|(number, _)| number)
 }
 
 /// The character `uid` founds the guild `name` and is its master; the guild's
@@ -122,9 +154,13 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         notice: String::new(),
         message: String::new(),
         members: vec![master],
+        seen: BTreeMap::new(),
+        election: None,
         storage: Storage::default(),
+        spent: Vec::new(),
         open_to: None,
         union: None,
+        prize: 0,
     };
     guilds.open.insert(number, guild);
     number
@@ -151,7 +187,9 @@ pub(super) fn leave(world: &mut World, number: u32, place: usize, reason: u8) {
     let member_id = guild(world, number).members[place].member_id;
     let left = GuildUpdate::Left { member_id, reason };
     tell(world, number, left.clone());
-    let member = guild_mut(world, number).members.remove(place);
+    let guild = guild_mut(world, number);
+    let member = guild.members.remove(place);
+    guild.seen.remove(&member_id);
     let_go(world, &member, left);
     penalty::impose(world, member_id);
     tell_count(world, number);
@@ -164,8 +202,10 @@ fn tell_count(world: &mut World, number: u32) {
 }
 
 /// The guild `number` is no more, and all its members hear it, after it has left
-/// its union [F OpenVSRO, 3fd41c714].
+/// its union [F OpenVSRO, 3fd41c714]. No guild at war is disbanded, but one can end with
+/// its master.
 pub(super) fn disband(world: &mut World, number: u32) {
+    war::lose_all(world, number);
     union::part(world, number, UnionLoss::Left { guild_id: number });
     tell(world, number, GuildUpdate::Disbanded);
     let guild = world.state_mut::<Guilds>().open.remove(number);
@@ -196,7 +236,7 @@ pub(super) fn missed(world: &mut World, character: u32) -> Option<GuildUpdate> {
 }
 
 /// The unique id of the character, if it is in the game.
-fn uid_of(world: &World, character: u32) -> Option<u32> {
+pub(super) fn uid_of(world: &World, character: u32) -> Option<u32> {
     let mut players = world.players().map(|(uid, p)| (uid, p.character.id));
     players.find(|(_, id)| *id == character).map(|(uid, _)| uid)
 }
@@ -236,11 +276,15 @@ pub(super) fn part_in_siege(class: u8) -> u8 {
 /// The sessions of the members that are in the game. The client of one that
 /// teleports takes no frame, and is sent the whole record when it is back.
 pub(super) fn present(world: &World, number: u32) -> Vec<SessionId> {
-    let of = &world.state::<Guilds>().of;
-    let members = world
-        .players()
-        .filter(|(_, p)| of.get(&p.character.id) == Some(&number));
+    let members = here(world, number);
     members.map(|(_, player)| player.session).collect()
+}
+
+/// The members of the guild `number` that are in the game, by unique id.
+pub(super) fn here(world: &World, number: u32) -> impl Iterator<Item = (u32, &Player)> {
+    let of = &world.state::<Guilds>().of;
+    let players = world.players();
+    players.filter(move |(_, p)| of.get(&p.character.id) == Some(&number))
 }
 
 /// Sends `update` to the members that are in the game.
@@ -269,6 +313,11 @@ impl Guild {
         self.members[place].is_master()
     }
 
+    pub fn master(&self) -> &GuildMember {
+        let master = self.members.iter().find(|m| m.is_master());
+        master.expect("a guild has a master")
+    }
+
     /// What the member at `place` may do.
     pub fn rights(&self, place: usize) -> GuildPermissions {
         self.members[place].permissions()
@@ -280,8 +329,9 @@ impl Guild {
         (self.members.len() < room).then_some(()).ok_or(MEMBER_FULL)
     }
 
-    /// The whole guild as the wire has it. No crest or mercenaries yet.
-    pub fn record(&self, number: u32) -> GuildData {
+    /// The whole guild as the wire has it at `step`. No crest or mercenaries yet.
+    pub fn record(&self, number: u32, step: u64) -> GuildData {
+        let election = self.election.iter();
         GuildData {
             guild_id: number,
             name: self.name.clone(),
@@ -293,7 +343,7 @@ impl Guild {
             mercenary_attr: 0,
             member_count: self.members.len() as u8,
             members: self.members.clone(),
-            candidates: Vec::new(),
+            elections: election.map(|e| e.shown(number, step)).collect(),
         }
     }
 }

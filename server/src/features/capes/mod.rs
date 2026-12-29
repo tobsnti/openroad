@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use packets::agent::cape::{cape_error, Cape, CapeRequest, CapeResponse};
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
-use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
+use packets::agent::ingame::{CharacterDied, LOGOUT_ERROR_IN_BATTLE};
 use packets::Packet;
 
 use crate::features::combat::api::{casts, fights};
@@ -30,12 +30,20 @@ pub(crate) fn register(r: &mut Registrar) {
         |record| Some(&mut record.stats.as_mut()?.free_pvp),
         |world, c| byte(worn(world, c.id)),
     );
-    r.foes(foes);
+    r.foes(CharacterDied::FREE_BATTLE, foes);
+    r.bars_attack(|world, by, target| {
+        let [own, other] = [by, target].map(|uid| worn(world, id(world, uid)));
+        let together = own.is_some() && own == other && !foes(world, by, target);
+        together.then_some(SAME_CAPE)
+    });
     r.bars_logout(|world, uid| {
         let caped = worn(world, id(world, uid)).is_some();
         (caped && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
     });
 }
+
+/// Who wears the same cape is not attacked [F OpenVSRO, e404152d5].
+const SAME_CAPE: u16 = 0x3020;
 
 /// The capes the characters wear, by their ids in the store.
 #[derive(Default)]

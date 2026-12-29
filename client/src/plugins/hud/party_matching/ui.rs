@@ -35,17 +35,19 @@ use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineBreak};
+use bevy::text::EditableText;
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::party::{
-    PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchListRequest, PartySetup,
+    PartyMatchDeleteRequest, PartyMatchJoinRequest, PartyMatchJoinResponse, PartyMatchListRequest,
+    PartySetup,
 };
 
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::game_window::{
-    self, abs_node, box_ground, spawn_blacksquare, spawn_nine_slice,
+    self, abs_node, box_ground, spawn_blacksquare, spawn_nine_slice, text_line,
 };
 use bevy::log::warn_once;
 
@@ -56,12 +58,13 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::party_matching::dialogs::{AUTO_MATCH, PROGRESS_TIMEOUT_SECS};
 use crate::plugins::hud::party_matching::model::{
-    MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, MATCH_ROWS,
+    member_of_other_party, MatchDialog, MatchSort, PartyMatchState, ReloadMatchList, IN_PARTY,
+    MATCH_ROWS, NO_REPLY,
 };
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::system_message::model::{
-    SystemMessageClass, SystemMessageLine, SystemMessageLog,
-};
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::underbar::model::PlayerProgress;
+use crate::plugins::net::party::{report_of, PartyRoster};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -306,12 +309,6 @@ pub fn spawn_match_window(
         .entity(window.expect_close_button())
         .observe(on_close_button);
 
-    let font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-
     commands.entity(window.content).with_children(|content| {
         let img = |rect: (f32, f32, f32, f32), path: String| {
             (
@@ -370,11 +367,9 @@ pub fn spawn_match_window(
             (SEARCH_LEVEL_LABEL, "UIIT_STT_LEVEL", "Level"),
         ] {
             content.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                font(8.5),
+                Text::new(ui_strings.get_or(key, fallback)),
                 TextColor(LABEL_COLOR),
-                abs_node(rect, s),
-                Pickable::IGNORE,
+                text_line(&fonts, 0, Justify::Right, rect),
             ));
         }
         for rect in [
@@ -388,12 +383,9 @@ pub fn spawn_match_window(
         // The 9 px separator between the two level fields. Its glyph is not in
         // the data (`Text=""`), so a tilde is ours — stated, not sourced.
         content.spawn((
-            Text::new("~".to_string()),
-            font(8.5),
+            Text::new("~"),
             TextColor(LABEL_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node(SEARCH_DIV, s),
-            Pickable::IGNORE,
+            text_line(&fonts, 0, Justify::Center, SEARCH_DIV),
         ));
 
         // --- column headers -------------------------------------------------
@@ -439,18 +431,9 @@ pub fn spawn_match_window(
                     );
                 }
                 header.spawn((
-                    Text::new(ui_strings.get_or(key, fallback).to_string()),
-                    font(8.5),
+                    Text::new(ui_strings.get_or(key, fallback)),
                     TextColor(TEXT_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(0.0),
-                        top: Val::Px(6.0 * s),
-                        width: Val::Px(opaque_w * s),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
+                    text_line(&fonts, 0, Justify::Center, (0.0, 0.0, opaque_w, HEADER_H)),
                 ));
             });
         }
@@ -480,40 +463,32 @@ pub fn spawn_match_window(
                         s,
                         move |piece| MatchRowBar(row, piece),
                     );
+                    let cell = |column, rect, justify| {
+                        (
+                            MatchCell(row, column),
+                            Text::default(),
+                            TextColor(TEXT_COLOR),
+                            text_line(&fonts, 0, justify, rect),
+                        )
+                    };
                     for (column, rect, justify) in [
                         (MatchColumn::Number, CELL_ID, Justify::Center),
                         (MatchColumn::Race, CELL_RACE, Justify::Center),
                         (MatchColumn::Name, CELL_NAME, Justify::Left),
-                        (MatchColumn::Title, CELL_TITLE, Justify::Left),
                         (MatchColumn::Purpose, CELL_PURPOSE, Justify::Center),
                         (MatchColumn::Members, CELL_MEMBERS, Justify::Center),
                         (MatchColumn::Level, CELL_LEVEL, Justify::Center),
                     ] {
-                        slot.spawn((
-                            MatchCell(row, column),
-                            Text::new(""),
-                            font(8.5),
-                            TextColor(TEXT_COLOR),
-                            // One line, clipped to the authored box. Every
-                            // cell of `ifpartymatchslot.txt` is a `CIFStatic`
-                            // with `Style=0` and a height of **11** — a single
-                            // line, with no multiline flag anywhere in the row
-                            // template. Wrapping instead is what cut "Trade
-                            // Union" and "Thief Union" in half across the
-                            // 11 px box (`evidence/gallery-2026-10-23/
-                            // party.png`): the second line had nowhere to go.
-                            TextLayout {
-                                justify,
-                                linebreak: LineBreak::NoWrap,
-                                ..default()
-                            },
-                            Node {
-                                overflow: Overflow::clip(),
-                                ..abs_node(rect, s)
-                            },
-                            Pickable::IGNORE,
-                        ));
+                        slot.spawn(cell(column, rect, justify));
                     }
+                    // A title is as long as its writer liked, so its box cuts it off.
+                    let title_box = Node {
+                        overflow: Overflow::clip_x(),
+                        ..abs_node(CELL_TITLE, s)
+                    };
+                    let (_, _, w, h) = CELL_TITLE;
+                    let title = cell(MatchColumn::Title, (0.0, 0.0, w, h), Justify::Left);
+                    slot.spawn((title_box, Pickable::IGNORE)).with_child(title);
                     // The Type column is a 16x16 icon the data does not name
                     // (`DDJ=""`), but the original picks it on a bit we already
                     // read: see `mark_art`.
@@ -557,12 +532,14 @@ pub fn spawn_match_window(
         }
         content.spawn((
             MatchPageLabel,
-            Text::new(""),
-            font(8.5),
+            Text::default(),
             TextColor(TEXT_COLOR),
-            TextLayout::justify(Justify::Center),
-            abs_node((SPIN_RECT.0 + 16.0, SPIN_RECT.1 + 2.0, 18.0, 12.0), s),
-            Pickable::IGNORE,
+            text_line(
+                &fonts,
+                0,
+                Justify::Center,
+                (SPIN_RECT.0 + 16.0, SPIN_RECT.1, 18.0, SPIN_RECT.3),
+            ),
         ));
 
         // --- footer + search buttons ----------------------------------------
@@ -701,22 +678,9 @@ fn spawn_action_button(
         .observe(on_action_button)
         .with_children(|button| {
             button.spawn((
-                Text::new(caption.to_string()),
-                TextFont {
-                    font: fonts.two.clone().into(),
-                    font_size: FontSize::Px(text_px(8.5, s)),
-                    ..default()
-                },
+                Text::new(caption),
                 TextColor(Color::srgb_u8(255, 247, 202)),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(6.0 * s),
-                    width: Val::Px(rect.2 * s),
-                    ..default()
-                },
-                Pickable::IGNORE,
+                text_line(fonts, 0, Justify::Center, (0.0, 0.0, rect.2, rect.3)),
             ));
         });
 }
@@ -977,6 +941,7 @@ fn on_page_step(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_action_button(
     activate: On<Activate>,
     actions: Query<&MatchAction>,
@@ -985,6 +950,10 @@ fn on_action_button(
     mut focus: ResMut<InputFocus>,
     mut chat: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+    roster: Option<Res<PartyRoster>>,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    tables: Option<Res<Tables>>,
+    progress: Option<Res<PlayerProgress>>,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
@@ -1020,8 +989,24 @@ fn on_action_button(
                 prefill_whisper_input(&entry.master_name, &mut focus, &mut chat, &mut input);
             }
         }
-        MatchAction::AutoMatch => state.dialog = MatchDialog::Auto,
-        MatchAction::Register => state.dialog = MatchDialog::Register { editing: None },
+        // Nothing happens for a player who may not search, as in the original.
+        MatchAction::AutoMatch => {
+            let in_party = roster.as_deref().is_some_and(PartyRoster::is_active);
+            let level = progress.map_or(0, |progress| progress.level);
+            if state.can_auto_match(in_party, level) {
+                state.dialog = MatchDialog::Auto;
+            }
+        }
+        // A member of somebody else's party has no entry to put up
+        // [F OpenVSRO, e404152d5: CIFPartyMatch::OnRegisterButton].
+        MatchAction::Register => {
+            if roster.as_deref().is_some_and(member_of_other_party) {
+                let strings = tables.as_deref().map(|tables| &tables.ui_strings);
+                report_of(&mut log, strings, IN_PARTY, &[]);
+            } else {
+                state.dialog = MatchDialog::Register { editing: None };
+            }
+        }
         MatchAction::Modify => {
             // Snapshot before writing: the form and the entry live in the same
             // resource, so the read has to finish before the write starts.
@@ -1115,19 +1100,38 @@ pub fn tick_join_progress(
     // this outcome, which is the tell that it gives up too.
     if expired {
         state.dialog = MatchDialog::None;
-        const NO_REPLY: &str = "The party did not answer your request.";
-        let text = ui_strings
-            .as_ref()
-            .map(|strings| strings.get_plain_or("UIIT_MSG_PARTYMATCH_JOIN_NOREPLY", NO_REPLY))
-            .unwrap_or_else(|| NO_REPLY.to_string());
-        match log.as_mut() {
-            Some(log) => log.push(SystemMessageLine {
-                class: Some(SystemMessageClass::Party),
-                text,
-            }),
-            None => info!("party match: {text}"),
-        }
+        report_of(&mut log, ui_strings, NO_REPLY, &[]);
     }
+}
+
+/// How long the leader has to answer who wants to join, in seconds, and what goes out then
+/// [F OpenVSRO, e404152d5: CIFPartyMatchReqJoin::OnTimer].
+const LEADER_TIMEOUT_SECS: f32 = 10.0;
+const NO_ANSWER: u8 = 2;
+
+/// A leader that does not answer in time says so by it, and the question is gone.
+pub fn let_request_pass(
+    time: Res<Time>,
+    out: NetOut,
+    mut state: ResMut<PartyMatchState>,
+    mut asked: Local<(u32, f32)>,
+) {
+    let MatchDialog::ReqJoin(notify) = &state.dialog else {
+        return;
+    };
+    if asked.0 != notify.request_id {
+        *asked = (notify.request_id, 0.0);
+    }
+    asked.1 += time.delta_secs();
+    if asked.1 < LEADER_TIMEOUT_SECS {
+        return;
+    }
+    out.send(PartyMatchJoinResponse {
+        request_id: notify.request_id,
+        join_id: notify.join_id,
+        accept: NO_ANSWER,
+    });
+    state.dialog = MatchDialog::None;
 }
 
 /// Re-read the current page when the server confirms a registration or an edit.
@@ -1148,11 +1152,38 @@ pub fn reload_match_list(
     });
 }
 
+/// While an auto search runs the buttons of the board rest, all but the one for a whisper
+/// [F OpenVSRO, e404152d5: CIFPartyMatch::SetButtonsDisabled].
+pub fn rest_buttons_during_search(
+    state: Res<PartyMatchState>,
+    buttons: Query<(Entity, &MatchAction, Has<InteractionDisabled>)>,
+    mut commands: Commands,
+) {
+    let searching = state.auto.is_active();
+    for (button, action, resting) in &buttons {
+        let rests = searching && *action != MatchAction::Whisper;
+        if rests == resting {
+            continue;
+        }
+        if rests {
+            commands.entity(button).try_insert(InteractionDisabled);
+        } else {
+            commands.entity(button).try_remove::<InteractionDisabled>();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use packets::agent::party::{PartyMatchJoinNotify, PartyMemberCore};
+
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
     use crate::plugins::hud::party::ui::PartyWindowRequest;
+    use crate::plugins::hud::party_matching::auto::AutoQueue;
 
     /// The original reaches the Type icon and the member cap from the **same**
     /// test on the same bit. We keep them in two boxes — `mark_art` here and
@@ -1270,6 +1301,41 @@ mod tests {
             panic!("the dialog changed identity");
         };
         assert!(elapsed >= 0.0, "the bar must still be driven");
+    }
+
+    /// The question is gone then, and answered once.
+    #[test]
+    fn a_leader_that_says_nothing_lets_the_request_pass() {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .init_resource::<Time>()
+            .add_systems(Update, let_request_pass);
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        let notify = PartyMatchJoinNotify {
+            request_id: 7,
+            join_id: 9,
+            match_number: 1,
+            mastery_primary: 0,
+            mastery_secondary: 0,
+            job: 4,
+            applicant: PartyMemberCore::default(),
+        };
+        let asked = MatchDialog::ReqJoin(Box::new(notify));
+        app.world_mut().resource_mut::<PartyMatchState>().dialog = asked.clone();
+        let mut wait = |seconds| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(seconds));
+            app.update();
+            let sent = queued::<AgentConnection>(app.world_mut()).len();
+            (
+                sent,
+                app.world().resource::<PartyMatchState>().dialog.clone(),
+            )
+        };
+        assert_eq!(wait(9), (0, asked));
+        assert_eq!(wait(1), (1, MatchDialog::None));
+        assert_eq!(wait(1), (0, MatchDialog::None));
     }
 
     /// A malformed configured colour falls back instead of failing, and the
@@ -1410,10 +1476,9 @@ mod tests {
         assert!(xs[5] + FOOTER_W <= INNER_FRAME_RECT.2);
     }
 
-    /// The premise of the row cells' `LineBreak::NoWrap`: `ifpartymatchslot`
-    /// authors every cell as a single 11 px line, so a value too wide for its
-    /// box is clipped, never wrapped. Wrapping is what cut "Trade Union" and
-    /// "Thief Union" in half.
+    /// `ifpartymatchslot` authors every cell as a single 11 px line, so a value too wide for its
+    /// box stands over it and never wraps. Wrapping is what cut "Trade Union" and "Thief Union"
+    /// in half.
     #[test]
     fn every_row_cell_is_one_authored_line() {
         for rect in [
@@ -1427,9 +1492,6 @@ mod tests {
         ] {
             assert_eq!(rect.3, 11.0, "{rect:?} is not the authored line height");
         }
-        // the widest shipped purpose string has no chance in 37 px, which is
-        // why the answer is a clip and not a layout change
-        assert_eq!(CELL_PURPOSE.2, 37.0);
     }
 
     /// "Whisper" addresses the chat input to the selected party's master, the
@@ -1471,5 +1533,74 @@ mod tests {
             Some(&bevy::text::TextEdit::Insert("$Alice ".into()))
         );
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+    }
+
+    /// The Auto button opens its dialog for a player who may search, and does nothing for a
+    /// member of a party.
+    #[test]
+    fn the_auto_button_does_nothing_for_a_member_of_a_party() {
+        for (members, dialog) in [(0, MatchDialog::Auto), (1, MatchDialog::None)] {
+            let mut app = App::new();
+            app.init_resource::<InputFocus>()
+                .init_resource::<ChatState>()
+                .init_resource::<PartyMatchState>()
+                .insert_resource(PlayerProgress {
+                    level: 50,
+                    ..default()
+                })
+                .insert_resource(PartyRoster {
+                    members: vec![PartyMemberCore::default(); members],
+                    ..default()
+                });
+            let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+            state.entries.push(packets::agent::party::PartyMatchEntry {
+                number: 7,
+                registered_at: 0,
+                master_name: "Alice".into(),
+                race_type: 0,
+                member_count: 1,
+                setup: 0,
+                purpose: 0,
+                level_min: 1,
+                level_max: 140,
+                title: String::new(),
+            });
+            let button = app
+                .world_mut()
+                .spawn(MatchAction::AutoMatch)
+                .observe(on_action_button)
+                .id();
+            app.world_mut().trigger(Activate { entity: button });
+
+            assert_eq!(app.world().resource::<PartyMatchState>().dialog, dialog);
+        }
+    }
+
+    /// The buttons of the board rest while a search runs, the one for a whisper does not, and
+    /// they come back when it is over.
+    #[test]
+    fn the_buttons_rest_while_a_search_runs() {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .add_systems(Update, rest_buttons_during_search);
+        let join = app.world_mut().spawn(MatchAction::Join).id();
+        let whisper = app.world_mut().spawn(MatchAction::Whisper).id();
+        let resting = |app: &App, button: Entity| {
+            app.world().entity(button).contains::<InteractionDisabled>()
+        };
+
+        let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+        state.auto = AutoQueue::new(vec![1, 2]);
+        state.auto.next_entry();
+        app.update();
+        assert!(resting(&app, join));
+        assert!(!resting(&app, whisper));
+
+        app.world_mut()
+            .resource_mut::<PartyMatchState>()
+            .auto
+            .stop();
+        app.update();
+        assert!(!resting(&app, join));
     }
 }

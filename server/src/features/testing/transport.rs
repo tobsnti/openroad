@@ -4,6 +4,7 @@ use packets::agent::pet::PetMountRequest;
 
 use super::scene::TRADE_GOOD;
 use super::{frames, row, send};
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -18,14 +19,18 @@ pub(crate) const COW_SCROLL: u32 = 3906;
 /// first two for a transport.
 pub(crate) const SUITS: [u32; 3] = [201, 202, 203];
 
-/// Adds these all to `refdata`, with a bag of `slots` slots for an owner of level 10 or 20.
-pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
+pub(crate) fn add_suits(refdata: &mut RefData) {
     for (suit, job) in SUITS.into_iter().zip(["1", "2", "3"]) {
         let type_ids = [(9, "3"), (10, "1"), (11, "7"), (12, job)];
         let suit = suit.to_string();
         let suit = [&[(1, &*suit)][..], &type_ids].concat();
         refdata.add_items(&row(161, &suit)).unwrap();
     }
+}
+
+/// Adds these all to `refdata`, with a bag of `slots` slots for an owner of level 10 or 20.
+pub(crate) fn add_transport(refdata: &mut RefData, slots: &str) {
+    add_suits(refdata);
     let is = [(1, "3915"), (2, "COS_T_COW1"), (15, "2")];
     let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
     let sells = [(17, "1"), (31, "1080")];
@@ -50,13 +55,17 @@ pub(crate) fn add_trade_good(refdata: &mut RefData) {
 }
 
 /// The character of `who`, a trader or a thief, calls a transport. It gets a scroll for
-/// that in a slot no test has anything in. The transport's unique id.
+/// that in a slot no test has anything in, and does it in a trader's suit, as a thief may
+/// only on a battlefield. The transport's unique id.
 pub(crate) fn call_transport(world: &mut World, who: (SessionId, u32)) -> u32 {
     const SLOT: u8 = 0x2C;
     let (session, uid) = who;
-    let player = world.player_mut(uid).unwrap();
-    player.character.bag.push(Item::one(SLOT, COW_SCROLL));
+    let character = &mut world.player_mut(uid).unwrap().character;
+    character.bag.push(Item::one(SLOT, COW_SCROLL));
+    let suit = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    let wears = std::mem::replace(&mut character.equipment, suit);
     world.receive(session, 0x704C, vec![SLOT, 0xEC, 0x11].into());
+    world.player_mut(uid).unwrap().character.equipment = wears;
     let transport = world.mount(uid).unwrap().uid;
     frames(world, session);
     transport

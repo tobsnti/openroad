@@ -5,6 +5,8 @@
 //! by where in its second the request falls: the vSRO server answered 52 of
 //! 52 captured requests `01 05 <mode>` and sent 0x300A 4.04 to 5.15 s after
 //! 51 of them (`packet_dump/0xb005.log`, `0x300a.log`) [V capture, peer vSRO].
+//! Whose transport carries trade goods waits for a minute, in which it can be
+//! robbed [F OpenVSRO, e404152d5: CGObjPC::Logout].
 //! A working return scroll refuses the request with the original's code for
 //! a character in a teleport, and a module may with its own
 //! ([`Registrar::bars_logout`]).
@@ -18,7 +20,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use crate::features::travel::api::scroll_works;
-use crate::registrar::{Phases, Registrar};
+use crate::registrar::{Phases, Registrar, COUNTS_DOWN};
 use crate::tick::Stage;
 use crate::world::{Phase, Reason, SessionId, World};
 
@@ -39,10 +41,11 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// The beats a logout counts down.
 const COUNTDOWN: u8 = 5;
+/// The same with trade goods in the transport.
+const COUNTDOWN_WITH_GOODS: u8 = 60;
 
-/// The original's values of the logout dimension (`server/data/msgfilter.tsv`).
+/// The value of the dimension `logout` in the world (`server/data/msgfilter.tsv`).
 const IN_WORLD: u8 = 1;
-const COUNTS_DOWN: u8 = 4;
 
 /// The step on which each countdown ends, by the character's uid.
 #[derive(Default)]
@@ -65,11 +68,17 @@ fn request(world: &mut World, session: SessionId, request: LogoutRequest) -> Res
         }
     } else {
         world.interrupt(uid);
-        let end = world.beat_after(uid, COUNTDOWN);
+        let has_goods = world.cargo(uid).is_some_and(|cargo| cargo.scale > 0);
+        let countdown = if has_goods {
+            COUNTDOWN_WITH_GOODS
+        } else {
+            COUNTDOWN
+        };
+        let end = world.beat_after(uid, countdown);
         world.state_mut::<Countdowns>().0.insert(uid, end);
         LogoutResponse {
             result: 1,
-            countdown: Some(COUNTDOWN),
+            countdown: Some(countdown),
             mode: Some(request.mode),
             error: None,
         }

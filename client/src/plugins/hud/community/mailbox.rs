@@ -22,7 +22,6 @@ use packets::agent::letter::{
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::community::letter_alarm::LetterAlarm;
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState, LetterSubWindow};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -234,7 +233,7 @@ fn sent_notice(ui_strings: &ClientUiStrings) -> ShowToast {
 /// The next character has letters of its own, and a window that starts closed.
 pub fn cleanup_letters(
     mut commands: Commands,
-    windows: Query<Entity, Or<(With<LetterSubRoot>, With<LetterAlarm>)>>,
+    windows: Query<Entity, With<LetterSubRoot>>,
     mut letters: ResMut<Letters>,
     mut picked: ResMut<PickedLetter>,
     mut state: ResMut<CommunityState>,

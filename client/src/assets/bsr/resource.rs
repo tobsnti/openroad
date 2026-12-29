@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use bevy::math::{Vec2, Vec3};
 use bevy::prelude::{AlphaMode, Asset, Handle};
 use bevy::reflect::TypePath;
@@ -133,7 +135,8 @@ pub struct SroResource {
     pub header: ResourceHeader,
     pub object_info: ObjectInfo,
     pub collision_mesh: CollisionMesh,
-    pub materials: Vec<Handle<JMXVBMT>>,
+    /// The material sets by the number the file gives them, see [`Self::material_set`].
+    pub materials: BTreeMap<u32, Handle<JMXVBMT>>,
     pub mesh: Vec<Handle<BmsAsset>>,
     /// `ParsedBsr::mesh_stops_rays`, one per [`Self::mesh`].
     pub mesh_stops_rays: Vec<bool>,
@@ -179,6 +182,10 @@ pub struct SroResource {
 /// Animation type id of the city idle animation (see
 /// [`PrimitiveAnimationTypeData::typ`] for other well-known ids).
 pub const ANIM_TYPE_STAND: u32 = 0;
+
+/// Animation type id of the stance of who fights. Every weapon of a player has one, its own or
+/// that of the "default" group, and of the companions only a few.
+pub const ANIM_TYPE_READY: u32 = 6;
 
 /// Animation type id of the running (moving) animation.
 pub const ANIM_TYPE_RUN: u32 = 7;
@@ -257,6 +264,15 @@ pub const ANIM_TYPE_DOWN_UP: u32 = ANIM_TYPE_DOWN[3];
 pub const ANIM_TYPE_DOWN_DIE: u32 = ANIM_TYPE_DOWN[4];
 
 impl SroResource {
+    /// The colours of this number: 0 the model's own, 1 a clone's, 2 a champion's, 3 and 4
+    /// those of further clones. A model without that set keeps its own [U]: the original has
+    /// no texture then, and four monsters ask for one that is missing.
+    pub fn material_set(&self, number: u32) -> Option<&Handle<JMXVBMT>> {
+        self.materials
+            .get(&number)
+            .or_else(|| self.materials.get(&0))
+    }
+
     /// Index into the animation list for the given animation type, taken
     /// from the named animation group (e.g. the equipped weapon's class).
     /// Weapon groups are sparse, so missing types fall back to the
@@ -296,6 +312,7 @@ impl SroResource {
 #[cfg(test)]
 mod test {
     use super::*;
+    use bevy::asset::uuid_handle;
 
     /// Builds an AniGroup table the way the .bsr parser leaves it: `(typ,
     /// file_index)` pairs per named group, `u32::MAX` = the "no clip" sentinel
@@ -318,6 +335,19 @@ mod test {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_model_without_the_set_keeps_its_own_colours() {
+        const OWN: Handle<JMXVBMT> = uuid_handle!("6a1c0f3e-2a55-4d3b-9b1e-6f2f6c0d7a10");
+        const CHAMPION: Handle<JMXVBMT> = uuid_handle!("6a1c0f3e-2a55-4d3b-9b1e-6f2f6c0d7a12");
+        let model = SroResource {
+            materials: [(0, OWN), (2, CHAMPION)].into(),
+            ..Default::default()
+        };
+        assert_eq!(model.material_set(2), Some(&CHAMPION));
+        assert_eq!(model.material_set(1), Some(&OWN));
+        assert_eq!(SroResource::default().material_set(0), None);
     }
 
     /// Shape of a character's "default" group: locomotion plus the reaction

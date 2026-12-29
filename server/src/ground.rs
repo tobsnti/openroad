@@ -8,6 +8,7 @@
 //! Where it knows no region, the world is flat and has no walls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::f32::consts::TAU;
 #[cfg(test)]
 use std::io::Cursor;
 use std::ops::Range;
@@ -22,7 +23,7 @@ use sro_formats::cpd;
 use sro_formats::dof::{self, DofBlockObject};
 use sro_formats::nvm::height_map::HeightMap;
 use sro_formats::nvm::{JMXVNVM, REGION_SIZE};
-use sro_formats::object_ifo::ObjectInfo;
+use sro_formats::object_ifo::{NamedObject, ObjectInfo};
 use sro_formats::pk2::{Archive, Pk2Key};
 use sro_formats::xz_buckets::XzBuckets;
 use sro_nav::{ray_triangle_intersection, Circle, Location, NavMeshes, Step, Walk};
@@ -60,6 +61,15 @@ pub struct Ground {
     meshes: Vec<BmsNavMesh>,
     /// By the region one walks into them from or in.
     zones: BTreeMap<u16, Vec<Zone>>,
+    /// The objects of the map that have a name.
+    named: HashMap<String, Named>,
+}
+
+/// Where an object with a name stands, and which of [`Ground::objects`] it is, if it has a
+/// mesh.
+struct Named {
+    at: Position,
+    object: Option<u32>,
 }
 
 struct Region {
@@ -93,6 +103,8 @@ struct Object {
     transform: Affine3A,
     footprint: (Vec2, Vec2),
     mesh: u32,
+    /// Whether nobody comes onto it from beside it ([`Ground::shut`]).
+    is_shut: bool,
 }
 
 /// A piece of the ground with a name. The gates one walks through have one, each
@@ -150,6 +162,16 @@ impl Ground {
         }
         ground.read_dungeons(&archive, regions)?;
         ground.zones = ground.find_zones();
+        let named = archive.read_file_bytes(Path::new("navmesh/objectstring.ifo"));
+        let named = decode_textdata(&named.ok_or("navmesh/objectstring.ifo is missing")?);
+        for object in named.lines().filter_map(NamedObject::parse) {
+            let placed = placed.get(&(object.region, object.number as i16));
+            let named = Named {
+                at: place_of(&object),
+                object: placed.copied().flatten(),
+            };
+            ground.named.insert(object.name, named);
+        }
         Ok(ground)
     }
 
@@ -250,18 +272,9 @@ impl Ground {
             y: here.y,
             z: here.z + distance * angle.sin(),
         };
-        let placed = |point: Point| {
-            let (region, local) = in_region(point);
-            Position {
-                region,
-                x: local.x,
-                y: local.y,
-                z: local.z,
-                heading: at.heading,
-            }
-        };
         let way = self.way(at, there);
-        way.map(|y| placed(Point { y, ..there })).map_err(placed)
+        way.map(|y| placed(Point { y, ..there }, at))
+            .map_err(|stop| placed(stop, at))
     }
 
     /// `at` on the ground nearest to its height, be it the land or an object:
@@ -293,18 +306,56 @@ impl Ground {
             return at;
         };
         let (region, from) = in_region(walk.from);
-        let from = Position {
-            region,
-            x: from.x,
-            y: from.y,
-            z: from.z,
-            heading: 0,
-        };
+        let from = Position::at(region, from.x, from.y, from.z);
         let height = self.way(from, in_world(at));
         Position {
             y: height.unwrap_or_else(|stop| stop.y),
             ..at
         }
+    }
+
+    /// Where the object `name` of the map stands. The server puts there what the map leaves out,
+    /// such as the gate of a fortress.
+    pub(crate) fn named(&self, name: &str) -> Option<Position> {
+        Some(self.named.get(name)?.at)
+    }
+
+    /// Nobody comes onto the object `name` from beside it any more, or everybody does again.
+    /// Who is on it may leave it either way [F OpenVSRO, e404152d5].
+    pub(crate) fn shut(&mut self, name: &str, is_shut: bool) {
+        let object = self.named.get(name).and_then(|named| named.object);
+        if let Some(object) = object {
+            self.objects[object as usize].is_shut = is_shut;
+        }
+    }
+
+    /// The place on the outline of the object `name` that is nearest to `from`, but two
+    /// [`GAP`]s before it: a way there ends one before the wall, so it is free though the
+    /// object is shut. Without a mesh it is where the object stands.
+    pub(crate) fn beside_named(&self, name: &str, from: Position) -> Option<Position> {
+        let named = self.named.get(name)?;
+        let view = View::from(self, from.region);
+        let here = view.point(in_world(from));
+        let object = named.object.and_then(|object| view.object(object));
+        let outline = object.into_iter().flat_map(|(transform, meshes)| {
+            let edges = meshes.flat_map(|mesh| mesh.outline_edges.iter().map(move |e| (mesh, e)));
+            edges.map(move |(mesh, edge)| {
+                let corner = |vertex: u16| mesh.vertices[usize::from(vertex)].position;
+                [edge.src_vertex, edge.dst_vertex].map(|at| transform.transform_point3(corner(at)))
+            })
+        });
+        let nearest = outline.map(|[a, b]| {
+            let (along, to) = ((b - a).xz(), (here - a).xz());
+            let share = to.dot(along) / along.length_squared();
+            a.lerp(b, share.clamp(0.0, 1.0))
+        });
+        let off = |at: &Vec3| at.xz().distance_squared(here.xz());
+        let Some(nearest) = nearest.min_by(|a, b| off(a).total_cmp(&off(b))) else {
+            return Some(named.at);
+        };
+        let back = (here - nearest).xz().normalize_or_zero() * (2.0 * GAP);
+        let before = nearest + Vec3::new(back.x, 0.0, back.y);
+        Some(placed(view.world(before), from))
     }
 
     /// The zone that the step from `from` to `to` on `walk` leads into. Who
@@ -444,6 +495,7 @@ impl Object {
             transform,
             footprint: (min, max),
             mesh,
+            is_shut: false,
         }
     }
 }
@@ -641,9 +693,31 @@ impl NavMeshes for View<'_> {
         Some((transform, std::iter::once(mesh)))
     }
 
+    fn is_shut(&self, object: u32) -> bool {
+        self.ground.objects[object as usize].is_shut
+    }
+
     fn circles(&self) -> impl Iterator<Item = Circle> {
         self.dungeon.iter().flat_map(|it| &it.circles).copied()
     }
+}
+
+/// `point` as a position that is otherwise like `like`.
+fn placed(point: Point, like: Position) -> Position {
+    let (region, local) = in_region(point);
+    Position {
+        region,
+        x: local.x,
+        y: local.y,
+        z: local.z,
+        ..like
+    }
+}
+
+/// The place of `object`. What stands there faces as the map says [F OpenVSRO, e404152d5].
+fn place_of(object: &NamedObject) -> Position {
+    let [x, y, z] = object.position;
+    Position::at(object.region, x, y, z).facing((object.yaw / TAU * 65_536.0) as i32 as u16)
 }
 
 #[cfg(test)]
@@ -729,6 +803,7 @@ impl Ground {
             transform: Affine3A::from_translation(middle),
             footprint: (middle.xz() - half, middle.xz() + half),
             mesh: self.meshes.len() as u32,
+            is_shut: false,
         });
         self.meshes.push(mesh);
         let object = self.objects.len() as u32 - 1;
@@ -742,6 +817,20 @@ impl Ground {
             let region = self.regions[usize::from(at.region)].as_mut().unwrap();
             region.objects.push(object);
         }
+        self
+    }
+
+    /// With an object `name` at `at`, which has no mesh.
+    pub(crate) fn with_named(mut self, name: &str, at: Position) -> Ground {
+        let named = Named { at, object: None };
+        self.named.insert(name.to_owned(), named);
+        self
+    }
+
+    /// With the last floor ([`Ground::with_floor`]) as the object `name`, which stands at `at`.
+    pub(crate) fn with_named_floor(mut self, name: &str, at: Position) -> Ground {
+        let object = Some(self.objects.len() as u32 - 1);
+        self.named.insert(name.to_owned(), Named { at, object });
         self
     }
 
@@ -771,13 +860,7 @@ mod tests {
     const REGION: u16 = 25000;
 
     fn at(x: f32, z: f32) -> Position {
-        Position {
-            region: REGION,
-            x,
-            y: 0.0,
-            z,
-            heading: 0,
-        }
+        Position::at(REGION, x, 0.0, z)
     }
 
     /// A region 40 units high with a wall along x = 500, up to z = 1000.
@@ -844,6 +927,32 @@ mod tests {
             assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
             assert_eq!(stop.y, 40.0);
         }
+    }
+
+    /// The shut gate of a fortress stops who comes from beside it and lets out who
+    /// stands in it, be he on its floor or on the land under it. The way up to its
+    /// edge is free, as somebody has to strike it.
+    #[test]
+    fn a_shut_gate_keeps_people_out_and_not_in() {
+        let gate = at(500.0, 900.0);
+        let ground = Ground::flat(REGION, 40.0, Vec::new()).with_floor(gate, 40.0, 0);
+        let mut ground = ground.with_named_floor("gate", gate);
+        let (west, east) = (at(400.0, 900.0), at(600.0, 900.0));
+        let is_free = |ground: &Ground, from, to| ground.way(from, in_world(to)).is_ok();
+        assert!(is_free(&ground, west, east));
+        ground.shut("gate", true);
+        let stop = ground.way(west, in_world(east)).unwrap_err();
+        let short = in_world(at(480.0, 900.0)).x - stop.x;
+        assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{stop:?}");
+        for from in [gate, Position { y: 40.0, ..gate }] {
+            assert!(is_free(&ground, from, west) && is_free(&ground, from, east));
+        }
+        let edge = ground.beside_named("gate", west).unwrap();
+        let off = [480.0 - 2.0 * GAP - edge.x, 900.0 - edge.z];
+        assert!(off.iter().all(|off| off.abs() < 0.05), "{edge:?}");
+        assert!(is_free(&ground, west, edge));
+        ground.shut("gate", false);
+        assert!(is_free(&ground, west, east));
     }
 
     /// Who walks on the land goes through under a bridge and does not come out on
@@ -1013,13 +1122,7 @@ mod tests {
                 let corners = triangles.concat();
                 let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
                 let (region, middle) = in_region(View::from(&ground, *region).world(middle));
-                let middle = Position {
-                    region,
-                    x: middle.x,
-                    y: middle.y,
-                    z: middle.z,
-                    heading: 0,
-                };
+                let middle = Position::at(region, middle.x, middle.y, middle.z);
                 let ways_in = (0..8).filter(|eighth| {
                     let away = ground.beside(middle, *eighth as f32 * FRAC_PI_4, 40.0);
                     zones(&ground, away.unwrap_or_else(|stop| stop), middle) == [name]

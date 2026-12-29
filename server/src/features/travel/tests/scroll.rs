@@ -9,6 +9,7 @@ use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 use packets::Packet;
 
 use crate::features::combat::api::kill;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{
     arrive, character, frames, model_row, opcodes, row, send, shard, steps,
@@ -65,13 +66,7 @@ fn entered() -> (World, SessionId, u32) {
     }
     add_transport(&mut refdata, "1");
     let hero = Character {
-        position: Position {
-            region: 25000,
-            x: 976.0,
-            y: -6.0,
-            z: 1834.0,
-            heading: 0x4000,
-        },
+        position: Position::at(25000, 976.0, -6.0, 1834.0).facing(0x4000),
         return_point: 2095,
         bag: vec![Item::new(SLOT, SCROLL, 5), Item::one(DEN_SLOT, DEN_SCROLL)],
         ..character("Hero", 976.0, 1834.0)
@@ -144,6 +139,16 @@ fn who_has_a_transport_out_reads_no_scroll() {
     transport_is_out(&mut world, (s, uid), vec![]);
     use_scroll(&mut world, s);
     assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x5E, 0x18])]);
+}
+
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_murderer_reads_no_scroll() {
+    let (mut world, s, uid) = entered();
+    guilty(&mut world, uid, 1);
+    frames(&mut world, s);
+    use_scroll(&mut world, s);
+    assert_eq!(frames(&mut world, s), [(0xB04C, vec![2, 0x75, 0x18])]);
 }
 
 /// The user keeps where it stood as the point it returned from, which kind 5

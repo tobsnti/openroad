@@ -98,6 +98,12 @@ impl FortressRewardTable {
     pub fn get(&self, codename: &str) -> Option<&FortressReward> {
         self.0.get(codename)
     }
+
+    /// The one whose town the part of the world `part` of `regioncode.txt` is.
+    pub fn of_town(&self, part: &str) -> Option<&FortressReward> {
+        let mut rows = self.0.values();
+        rows.find(|row| row.city_region_key.as_deref() == Some(part))
+    }
 }
 
 #[cfg(test)]

@@ -1,16 +1,21 @@
 //! A click on an NPC in-process: its selection, a talk and its end.
 
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT};
+use packets::agent::job::{Job, JobProgress};
 use packets::agent::prelude::{CloseTalkRequest, SelectEntityRequest, TalkRequest};
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer};
 use packets::Packet;
 
 use super::{npc, npc_row, open_store, FORTRESS};
 use crate::features::combat::api::kill;
+use crate::features::jobs::has_job;
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{character, frames, opcodes, send, shard, steps, teleport, wire};
+use crate::outfit::SUIT_SLOT;
 use crate::placed::options;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
+use crate::store::Item;
 use crate::talk::{partner, say, Entry};
 use crate::world::World;
 
@@ -80,8 +85,9 @@ fn an_npc_is_selected_talked_to_and_closed() {
     assert_eq!(ask(close.into()), [(0xB04B, vec![0x01])]);
 }
 
-/// A player that the client was shown is selected, and so is oneself; one in
-/// the far west of the region, whom it was not shown, is not.
+/// A player that the client was shown is selected, and so is oneself, which is answered
+/// with the header alone; one in the far west of the region, whom it was not shown, is
+/// not.
 #[test]
 fn a_player_is_selected() {
     let heroes = [("Ada", 1100.0), ("Bela", 1110.0), ("Cem", 350.0)];
@@ -96,11 +102,39 @@ fn a_player_is_selected() {
         assert_eq!(world.selected(ada) == Some(unique_id), !told.is_empty());
         told
     };
-    for uid in [bela, own] {
-        let answer = [&[1], &uid.to_le_bytes()[..], &[1, 5, 4]].concat();
+    for (uid, tail) in [(bela, &[1, 5, 4][..]), (own, &[][..])] {
+        let answer = [&[1], &uid.to_le_bytes()[..], tail].concat();
         assert_eq!(selected(uid), [(0xB045, answer)]);
     }
     assert_eq!(selected(cem), []);
+}
+
+/// A player says which job it wears the suit of, and how far it came in that: one that has
+/// the job and wears no suit says nothing of it.
+#[test]
+fn a_player_in_a_suit_says_its_job() {
+    let mut refdata = refdata();
+    add_suits(&mut refdata);
+    let heroes = [("Ada", 1100.0), ("Bela", 1110.0)];
+    let heroes = heroes.map(|(name, x)| character(name, x, 1419.0));
+    let (mut world, cast) = shard(refdata, |_| {}, heroes.to_vec());
+    let [(ada, _), (_, bela)] = cast[..] else {
+        panic!("two came into the game");
+    };
+    let progress = JobProgress {
+        level: 7,
+        experience: 0,
+    };
+    has_job(&mut world, bela, Job::Thief, progress);
+    let selected = |world: &mut World, tail: &[u8]| {
+        send(world, ada, SelectEntityRequest { unique_id: bela });
+        let answer = [&[1], &bela.to_le_bytes()[..], tail].concat();
+        assert_eq!(frames(world, ada), [(0xB045, answer)]);
+    };
+    selected(&mut world, &[1, 5, 4]);
+    let suit = vec![Item::one(SUIT_SLOT, SUITS[1])];
+    world.player_mut(bela).unwrap().character.equipment = suit;
+    selected(&mut world, &[1, 5, 2, 7]);
 }
 
 /// What an NPC offers goes by its code name and its store, in every town alike.
@@ -109,7 +143,7 @@ fn an_npc_offers_its_trade_in_every_town() {
     for (name, has_store, offered) in [
         ("NPC_WC_SMITH", true, &[0x01, 0x04, 0x20][..]),
         ("NPC_KT_ARMOR_SILSAMO", false, &[0x04]),
-        ("NPC_CA_POTION", true, &[0x01]),
+        ("NPC_CA_POTION", true, &[0x01, 0x02]),
         ("NPC_EU_WAREHOUSE", false, &[0x01, 0x03, 0x23]),
         ("NPC_SD_M_AREA_HORSE", false, &[0x01, 0x0B]),
         ("NPC_SD_T_AREA_GUILD2", false, &[0x01, 0x0F]),

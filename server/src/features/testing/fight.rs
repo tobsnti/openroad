@@ -1,11 +1,14 @@
 //! Monsters and a sword to fight them with, for the tests of the modules: the
 //! rows of the user's data, as far as the server reads them.
 
-use packets::agent::ingame::{ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest};
+use packets::agent::ingame::{
+    ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest, ObjectActionUpdate,
+};
 use packets::Packet;
 
 use super::{frames, of, row, send, shard};
 use crate::refdata::RefData;
+use crate::registrar::Death;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -228,6 +231,17 @@ pub(crate) fn cancel(skill: u32, instance: Option<u32>) -> ObjectActionRequest {
     })
 }
 
+/// Tells the modules that a blow of `by` killed the character `uid`, which dies of `cause`.
+pub(crate) fn died(world: &mut World, uid: u32, by: u32, cause: u8) {
+    let level = world.player(uid).unwrap().character.level;
+    world.died(Death {
+        uid,
+        by,
+        cause,
+        level,
+    });
+}
+
 /// The basic attack on `target`.
 pub(crate) fn attack(target: u32) -> ObjectActionRequest {
     let target = ActionTarget::Entity { unique_id: target };
@@ -258,4 +272,21 @@ pub(crate) fn over(world: &mut World, session: SessionId, steps: u64) -> Vec<(u6
         world.step();
     }
     seen
+}
+
+/// The code that what the client of `session` asks for is refused with when it starts.
+pub(crate) fn refused(
+    world: &mut World,
+    session: SessionId,
+    asked: ObjectActionRequest,
+) -> Option<u16> {
+    frames(world, session);
+    send(world, session, asked);
+    let seen = over(world, session, 2).into_iter();
+    let mut starts = seen.filter_map(|(_, packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error }) => Some(Some(error)),
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { .. }) => Some(None),
+        _ => None,
+    });
+    starts.next().expect("it starts or is refused")
 }

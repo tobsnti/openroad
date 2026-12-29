@@ -13,7 +13,7 @@ use super::{asked, call_off, end, tell, CALLED_OFF};
 use crate::features::combat::api::break_off;
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
-use crate::walk::in_world;
+use crate::walk::air_distance;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -78,12 +78,7 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     if dead || asked_into_party(world, target) || world.occupation(target) != 0 {
         return Err(BUSY);
     }
-    let petition = InvitePetition {
-        petition: PETITION_EXCHANGE,
-        unique_id: uid,
-        setup: None,
-        academy_text: None,
-    };
+    let petition = InvitePetition::new(PETITION_EXCHANGE, uid);
     question::ask(world, target, petition, answered)
 }
 
@@ -92,11 +87,11 @@ fn asked_into_party(world: &World, uid: u32) -> bool {
 }
 
 fn too_far(world: &World, a: u32, b: u32) -> bool {
-    let place = |uid| world.player(uid).map(|p| in_world(p.character.position));
+    let place = |uid| world.player(uid).map(|p| p.character.position);
     let (Some(a), Some(b)) = (place(a), place(b)) else {
         return true;
     };
-    (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z) >= TOO_FAR_AT
+    air_distance(a, b) >= TOO_FAR_AT
 }
 
 /// The end of the question. Only the answer 1 is a yes, and it opens the

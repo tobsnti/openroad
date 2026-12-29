@@ -6,18 +6,21 @@
 //! comes along to another place, but a client that leaves loses it
 //! [F OpenVSRO, 3fd41c714]. A pet is on its own legs ([`Companion`]), and belongs to
 //! the item that calls it (`pets`). A transport is both in turn, and belongs to its
-//! owner (`transport`).
+//! owner (`transport`). A guild's mercenaries are on their own legs too, but belong to nothing
+//! of their owner's, and go when their time is up (`mercenary`).
 //!
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
 mod bag;
 mod battle;
+mod border;
 mod cure;
 mod fetch;
 mod follow;
 mod growth;
 mod hunger;
+mod mercenary;
 mod name;
 mod pets;
 mod rent;
@@ -30,7 +33,9 @@ mod tables;
 mod tests;
 mod transport;
 
-use packets::agent::pet::{CosKind, PetActionRequest};
+use packets::agent::ingame::EmoteUpdate;
+use packets::agent::pet::{PetActionRequest, EMOTE_CHARM};
+use packets::Packet;
 
 use crate::companion::Companion;
 use crate::registrar::{Phases, Registrar};
@@ -39,10 +44,12 @@ use crate::world::{Reason, SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     bag::register(r);
     battle::register(r);
+    border::register(r);
     cure::register(r);
     follow::register(r);
     growth::register(r);
     hunger::register(r);
+    mercenary::register(r);
     name::register(r);
     pets::register(r);
     rent::register(r);
@@ -73,9 +80,23 @@ fn command(world: &mut World, session: SessionId, request: PetActionRequest) -> 
             item_unique_id: item,
         } => fetch::send(world, uid, pet, item),
         PetActionRequest::Follow { pet_unique_id } => follow::call_back(world, uid, pet_unique_id),
+        PetActionRequest::Charm { pet_unique_id } => charm(world, uid, pet_unique_id),
         _ => return Err(Reason::NotHandled),
     }
     Ok(())
+}
+
+/// The pet of the character `uid` does its trick, and goes on with what it was at.
+fn charm(world: &mut World, uid: u32, pet: u32) {
+    if beside(world, uid, pet).is_none() {
+        return;
+    }
+    let observers = world.observers(pet);
+    let shown = EmoteUpdate {
+        unique_id: pet,
+        emote: EMOTE_CHARM,
+    };
+    world.broadcast(&observers, Packet::EmoteUpdate(shown));
 }
 
 /// The companion `pet`, if it is one of the character `uid` and lives.
@@ -84,9 +105,9 @@ fn beside(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
     (pet.owner == uid && pet.hp > 0).then_some(pet)
 }
 
-/// The same, if an item called it: a pet, and no transport.
+/// The same, if an item called it: a pet, and no transport or mercenary.
 fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
-    beside(world, uid, pet).filter(|pet| pet.kind != CosKind::Transport)
+    beside(world, uid, pet).filter(|pet| pet.kind.is_pet())
 }
 
 /// The code of the first of `refusals` that applies.

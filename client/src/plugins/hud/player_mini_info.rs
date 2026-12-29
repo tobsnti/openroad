@@ -1015,25 +1015,28 @@ fn pip(image: Handle<Image>, index: u8) -> impl Scene {
 /// Take name/level/hp/mp/berserk from the `CharacterInfo` the game scene
 /// puts on the player entity with every CHARACTER_DATA (0x3013): one comes on
 /// joining and on each arrival after that, and the one after a death holds
-/// full HP and MP.
+/// full HP and MP. Between two of them only the job in the record changes,
+/// which is no news of these.
 pub fn seed_vitals_from_character_info(
-    records: Query<&CharacterInfo, (With<Player>, Changed<CharacterInfo>)>,
+    record: On<Insert<CharacterInfo>>,
+    records: Query<&CharacterInfo, With<Player>>,
     mut vitals: ResMut<PlayerVitals>,
 ) {
-    for info in records.iter() {
-        if let Some(name) = &info.name {
-            vitals.name = name.clone();
-        }
-        if let Some(stats) = &info.stats {
-            vitals.level = stats.level;
-            vitals.hp = stats.hp;
-            vitals.mp = stats.mp;
-            vitals.berserk_pips = stats.berserk_points.min(5);
-            debug!(
-                "mini-info: seeded from CHARACTER_DATA (level {} hp {} mp {} pips {})",
-                stats.level, stats.hp, stats.mp, vitals.berserk_pips
-            );
-        }
+    let Ok(info) = records.get(record.entity) else {
+        return;
+    };
+    if let Some(name) = &info.name {
+        vitals.name = name.clone();
+    }
+    if let Some(stats) = &info.stats {
+        vitals.level = stats.level;
+        vitals.hp = stats.hp;
+        vitals.mp = stats.mp;
+        vitals.berserk_pips = stats.berserk_points.min(5);
+        debug!(
+            "mini-info: seeded from CHARACTER_DATA (level {} hp {} mp {} pips {})",
+            stats.level, stats.hp, stats.mp, vitals.berserk_pips
+        );
     }
 }
 
@@ -2011,21 +2014,26 @@ mod tests {
     }
 
     /// The player entity outlives a teleport, so only the first record is an
-    /// added one. After a death the bars kept showing 0 HP.
+    /// added one. After a death the bars kept showing 0 HP. A record whose job
+    /// changes is as old as before, and set them back to those of the arrival.
     #[test]
     fn the_panel_follows_every_record_of_the_character() {
         let mut app = App::new();
         app.init_resource::<PlayerVitals>()
-            .add_systems(Update, seed_vitals_from_character_info);
+            .add_observer(seed_vitals_from_character_info);
         let player = app.world_mut().spawn(Player).id();
         for name in ["Enkidu", "Gilgamesh"] {
             app.world_mut().entity_mut(player).insert(CharacterInfo {
                 name: Some(name.into()),
                 ..default()
             });
-            app.update();
             assert_eq!(app.world().resource::<PlayerVitals>().name, name);
         }
+        app.world_mut().resource_mut::<PlayerVitals>().hp = 7;
+        let mut record = app.world_mut().get_mut::<CharacterInfo>(player).unwrap();
+        record.set_changed();
+        app.update();
+        assert_eq!(app.world().resource::<PlayerVitals>().hp, 7);
     }
 
     /// `refresh_stat_drawer` and `wire_cinfo_button` only ever run in-game, so
@@ -2240,6 +2248,7 @@ impl Plugin for PlayerMiniInfoPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<PlayerVitals>()
+            .add_observer(seed_vitals_from_character_info)
             .add_systems(OnEnter(SceneState::GameWorld), spawn_mini_info)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_mini_info)
             // UiTesting so the offline preview exercises the same
@@ -2247,7 +2256,6 @@ impl Plugin for PlayerMiniInfoPlugin {
             .add_systems(
                 Update,
                 (
-                    seed_vitals_from_character_info,
                     on_entity_bars_update.in_set(VitalsSet::Authoritative),
                     on_points_update,
                     on_stats_update,

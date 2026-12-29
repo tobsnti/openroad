@@ -15,22 +15,23 @@
 //! placeholder image, and because all three copies' tests fed hand-written
 //! prefix-less strings that the data does not contain.
 //!
-//! So the rule is: make the path lowercase and forward-slashed, then root it at
-//! `media://` — adding `interface/` only when the descriptor did not.
+//! So the rule is: put `interface/` in front only when the descriptor did not
+//! start there, and leave the rest to `sro_textdata::media_path`, the one way
+//! from a path in the data to an asset.
 
-/// The asset source every descriptor's art lives in.
-const MEDIA_ROOT: &str = "media://";
+use sro_textdata::media_path;
+
 /// The folder the two prefix-less corpus paths are relative to.
 const INTERFACE_DIR: &str = "interface/";
 
 /// `interface\frpvp\frpvp_red.ddj` -> `media://interface/frpvp/frpvp_red.ddj`,
 /// and `icon\item\etc\event_news_a.ddj` -> `media://interface/icon/...`.
 pub fn art_path(descriptor_path: &str) -> String {
-    let normalised = descriptor_path.to_ascii_lowercase().replace('\\', "/");
-    if normalised.starts_with(INTERFACE_DIR) {
-        format!("{MEDIA_ROOT}{normalised}")
+    let path = descriptor_path.replace('\\', "/");
+    if path.to_ascii_lowercase().starts_with(INTERFACE_DIR) {
+        media_path(&path)
     } else {
-        format!("{MEDIA_ROOT}{INTERFACE_DIR}{normalised}")
+        media_path(&format!("{INTERFACE_DIR}{path}"))
     }
 }
 

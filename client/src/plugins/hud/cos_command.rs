@@ -17,10 +17,10 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::cos::pet::PetCommand;
 use crate::plugins::cos::{ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::cos::unsummon_confirm::CosUnsummonConfirm;
@@ -31,13 +31,13 @@ use crate::plugins::net::entities::NetworkId;
 use crate::plugins::options_input_tab::key_caption;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
-    text_field_focused, KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_INFO,
-    KEY_COS_RELEASE, KEY_COS_RIDE,
+    KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_INFO, KEY_COS_RELEASE, KEY_COS_RIDE,
 };
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use packets::agent::pet::{AttackPetSettings, CosKind};
+use sro_textdata::media_path;
 
 // --- Layout -------------------------------------------------------------------
 
@@ -234,7 +234,7 @@ fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
 }
 
 fn icon_art(asset_server: &AssetServer, face: Face) -> Handle<Image> {
-    asset_server.load(format!("media://icon/action/{}.ddj", face.icon))
+    asset_server.load(media_path(&format!("icon/action/{}.ddj", face.icon)))
 }
 
 // --- Components ---------------------------------------------------------------
@@ -534,12 +534,14 @@ pub enum CosOrder {
     Release,
     /// Attack what comes near, or only what attacks.
     Offensive(bool),
+    /// Have a pet do its trick.
+    Charm,
 }
 
 impl CosOrder {
-    /// The cell that does it, if a summon of `kind` hears the order.
+    /// The cell that does it, if there is one and a summon of `kind` hears the order.
     fn cell(self, kind: CosKind, offensive: bool) -> Option<CosBarButton> {
-        let pet = matches!(kind, CosKind::GrowthPet | CosKind::GrabPet);
+        let pet = kind.is_pet();
         match self {
             CosOrder::Ride => Some(CosBarButton::BoardToggle),
             CosOrder::Attack => Some(CosBarButton::Attack),
@@ -548,6 +550,7 @@ impl CosOrder {
             CosOrder::Release => (!pet).then_some(CosBarButton::Unsummon),
             // The cell switches the mode, so it is left alone where it is right.
             CosOrder::Offensive(mode) => (mode != offensive).then_some(CosBarButton::AiMode),
+            CosOrder::Charm => None,
         }
     }
 }
@@ -720,29 +723,28 @@ fn dispatch(
     }
 }
 
-/// The keys that the cells' hints name.
-pub fn cos_command_hotkeys(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
-    chat: Option<Res<ChatState>>,
-    mut bar: CosBar,
-) {
-    // Never fire while the player is typing (e.g. the "/board" chat command).
-    if chat.is_some_and(|chat| chat.input_open) {
-        return;
+/// The keys that the cells' hints name, and the cell each one presses.
+const COS_KEYS: [(u16, CosBarButton); 6] = [
+    (KEY_COS_INFO, CosBarButton::Info),
+    (KEY_COS_RIDE, CosBarButton::BoardToggle),
+    (KEY_COS_RELEASE, CosBarButton::Unsummon),
+    // One key for both faces of the switch, as in vanilla: `dispatch`
+    // sends whichever mode the pet is not already in.
+    (KEY_COS_AI_TYPE, CosBarButton::AiMode),
+    (KEY_COS_ATTACK, CosBarButton::Attack),
+    (KEY_COS_FOLLOW, CosBarButton::Follow),
+];
+
+fn add_cos_keys(app: &mut App) -> &mut App {
+    for (option, _) in COS_KEYS {
+        app.add_key_action(KeyAction { option });
     }
-    for (id, action) in [
-        (KEY_COS_INFO, CosBarButton::Info),
-        (KEY_COS_RIDE, CosBarButton::BoardToggle),
-        (KEY_COS_RELEASE, CosBarButton::Unsummon),
-        // One key for both faces of the switch, as in vanilla: `dispatch`
-        // sends whichever mode the pet is not already in.
-        (KEY_COS_AI_TYPE, CosBarButton::AiMode),
-        (KEY_COS_ATTACK, CosBarButton::Attack),
-        (KEY_COS_FOLLOW, CosBarButton::Follow),
-    ] {
-        let key = options.key_for(id);
-        if key.is_some_and(|key| keys.just_pressed(key)) {
+    app
+}
+
+pub fn cos_command_hotkeys(mut presses: MessageReader<KeyActionPressed>, mut bar: CosBar) {
+    for press in presses.read() {
+        if let Some(&(_, action)) = COS_KEYS.iter().find(|(option, _)| press.option == *option) {
             bar.press(action);
         }
     }
@@ -755,6 +757,10 @@ pub fn on_cos_order(mut orders: MessageReader<CosOrder>, mut bar: CosBar) {
         };
         if let Some(action) = order.cell(status.kind, offensive) {
             bar.press(action);
+        }
+        if *order == CosOrder::Charm && status.kind.is_pet() {
+            let trick = CosCommand::Charm(status.unique_id);
+            bar.commands_out.write(trick);
         }
     }
 }
@@ -833,14 +839,15 @@ pub struct CosCommandPlugin;
 
 impl Plugin for CosCommandPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CosBarSubject>()
+        add_cos_keys(app)
+            .init_resource::<CosBarSubject>()
             .add_message::<CosOrder>()
             .add_systems(
                 Update,
                 (
                     sync_cos_command_bar,
                     update_cos_command_bar,
-                    cos_command_hotkeys.run_if(not(text_field_focused)),
+                    cos_command_hotkeys,
                     on_cos_order,
                 )
                     .run_if(crate::scenes::in_playable_world),
@@ -1040,7 +1047,8 @@ mod tests {
     /// a summon of `kind` out and a monster selected.
     fn said(kind: CosKind, act: impl FnOnce(&mut World)) -> String {
         let mut app = App::new();
-        app.init_resource::<CosBarSubject>()
+        add_cos_keys(&mut app)
+            .init_resource::<CosBarSubject>()
             .init_resource::<RiderState>()
             .init_resource::<GameOptions>()
             .init_resource::<ButtonInput<KeyCode>>()
@@ -1119,6 +1127,8 @@ mod tests {
             // It is defensive already, and the cell would switch it.
             (CosOrder::Offensive(false), GrowthPet, ""),
             (CosOrder::Offensive(true), Vehicle, ""),
+            (CosOrder::Charm, GrabPet, "Charm(11)"),
+            (CosOrder::Charm, Vehicle, ""),
         ] {
             let tell = |world: &mut World| {
                 world.write_message(order);
@@ -1133,7 +1143,8 @@ mod tests {
     fn the_hint_tells_what_the_cell_does_and_its_key() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut app = App::new();
-        app.add_plugins(bevy::asset::AssetPlugin::default())
+        add_cos_keys(&mut app)
+            .add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
             .init_resource::<CosBarSubject>()
             .init_resource::<Tables>()

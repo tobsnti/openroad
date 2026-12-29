@@ -14,6 +14,7 @@ use fastrand::Rng;
 
 use super::{fight, unique};
 use crate::features::combat::api as combat;
+use crate::layer::Layer;
 use crate::nest::{Nest, Tactics};
 use crate::refdata::{MonsterRef, PARTY};
 use crate::registrar::Registrar;
@@ -25,26 +26,57 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Nests>();
-    r.on_start(settle);
+    r.on_start(|world| settle(world, Layer::SHARED));
+    r.on_open(settle);
+    r.on_close(clear);
     r.on_kill(|world, _, uid| fell(world, uid));
     r.timer(Stage::World, tend);
 }
 
-/// What the nests have and wait for. A nest is known by its index in
-/// [`crate::refdata::RefData::nests`].
 #[derive(Default)]
 struct Nests {
-    /// How many monsters each has, the bodies among them.
+    /// By the layer: the nests of a copy come and go with it.
+    broods: BTreeMap<Layer, Brood>,
+    /// The bodies to take away, by the step.
+    bodies: BTreeMap<u64, Vec<u32>>,
+}
+
+/// What the nests of a layer have and wait for. A nest is known by its index in
+/// [`crate::refdata::RefData::nests_in`].
+#[derive(Default)]
+struct Brood {
+    /// How many monsters each has, the bodies among them. Of a nest whose monsters come
+    /// once it is how many came.
     having: Vec<u32>,
     /// Those whose next monster is due, by the step, and for how many steps
     /// each has waited then.
     due: BTreeMap<u64, Vec<(usize, u64)>>,
     /// The nests of each limited hive.
     hives: HashMap<u32, Vec<usize>>,
-    /// The bodies to take away, by the step.
-    bodies: BTreeMap<u64, Vec<u32>>,
     /// Those where a party killed since their last party monster.
     hunted: HashSet<usize>,
+}
+
+/// A nest: its layer, and its index there.
+type At = (Layer, usize);
+
+fn brood(world: &mut World, layer: Layer) -> &mut Brood {
+    let broods = &mut world.state_mut::<Nests>().broods;
+    broods.get_mut(&layer).expect("the layer is open")
+}
+
+fn nest(world: &World, (layer, at): At) -> Nest {
+    let nest = world.refdata().nests_in(layer)[at];
+    Nest {
+        position: nest.position.in_layer(layer),
+        ..nest
+    }
+}
+
+/// The nest that monster `uid` is of.
+fn nest_of(world: &World, uid: u32) -> Option<At> {
+    let monster = world.monster(uid)?;
+    Some((monster.position.layer, monster.nest?))
 }
 
 /// A dead monster's body lies 5 s, then it is taken away (0x3016), as on the
@@ -59,20 +91,25 @@ const GIANT: u8 = 4;
 /// How far the members of a party may be from their best to kill together.
 const TOGETHER: f32 = 1000.0;
 
-/// The world starts: each nest of monsters gets its first one, but of a limited
-/// hive's only as many as it may have, drawn by lot. The original fills those
-/// in the order of its table; the lot is what it does at every later one.
-fn settle(world: &mut World) {
-    let nests = world.refdata().nests.clone();
-    world.state_mut::<Nests>().having = vec![0; nests.len()];
+/// A layer opens, or the world starts: each nest of monsters that is awake gets its
+/// first one, but of a limited hive's only as many as it may have, drawn by lot. The
+/// original fills those in the order of its table; the lot is what it does at every
+/// later one.
+fn settle(world: &mut World, layer: Layer) {
+    let nests = world.refdata().nests_in(layer).to_vec();
+    let empty = Brood {
+        having: vec![0; nests.len()],
+        ..Brood::default()
+    };
+    world.state_mut::<Nests>().broods.insert(layer, empty);
     let mut hives = BTreeMap::<u32, (u32, Vec<usize>)>::new();
     for (at, nest) in nests.iter().enumerate() {
-        if world.refdata().monster(nest.ref_id).is_none() {
+        if nest.asleep || world.refdata().monster(nest.ref_id).is_none() {
             continue;
         }
         match nest.hive {
             Some((hive, most)) => hives.entry(hive).or_insert((most, vec![])).1.push(at),
-            None => hatch(world, at, 0),
+            None => hatch(world, (layer, at), 0),
         }
     }
     for (hive, (most, mut of)) in hives {
@@ -80,24 +117,35 @@ fn settle(world: &mut World) {
         let room: u32 = of.iter().map(|at| nests[*at].count).sum();
         let first = of.len().min(most as usize);
         for at in &of[..first] {
-            hatch(world, *at, 0);
+            hatch(world, (layer, *at), 0);
         }
-        world.state_mut::<Nests>().hives.insert(hive, of);
+        brood(world, layer).hives.insert(hive, of);
         for _ in first..most.min(room) as usize {
-            draw(world, hive);
+            draw(world, layer, hive);
         }
     }
+}
+
+/// A layer closes: its monsters go, and its nests.
+fn clear(world: &mut World, layer: Layer) {
+    let here = world.monsters().filter(|(_, m)| m.position.layer == layer);
+    let here: Vec<u32> = here.map(|(uid, _)| uid).collect();
+    for uid in here {
+        take_away(world, uid);
+    }
+    world.state_mut::<Nests>().broods.remove(&layer);
 }
 
 /// Monster `uid` died this step: its body lies for a while, and its nest
 /// remembers it if a party killed it.
 fn fell(world: &mut World, uid: u32) {
     let gone = world.steps() + BODY_STEPS;
-    let nest = world.monster(uid).and_then(|m| m.nest);
-    let hunted = nest.filter(|_| killed_together(world, uid));
-    let nests = world.state_mut::<Nests>();
-    nests.bodies.entry(gone).or_default().push(uid);
-    nests.hunted.extend(hunted);
+    let nest = nest_of(world, uid).filter(|_| killed_together(world, uid));
+    if let Some((layer, at)) = nest {
+        brood(world, layer).hunted.insert(at);
+    }
+    let bodies = &mut world.state_mut::<Nests>().bodies;
+    bodies.entry(gone).or_default().push(uid);
     unique::killed(world, uid);
 }
 
@@ -127,9 +175,13 @@ fn tend(world: &mut World) {
     let now = world.steps();
     let nests = world.state_mut::<Nests>();
     let bodies = nests.bodies.remove(&now).unwrap_or_default();
-    let due = nests.due.remove(&now).unwrap_or_default();
+    let mut due = vec![];
+    for (layer, brood) in &mut nests.broods {
+        let nests = brood.due.remove(&now).unwrap_or_default().into_iter();
+        due.extend(nests.map(|(at, waited)| ((*layer, at), waited)));
+    }
     for uid in bodies {
-        let nest = world.monster(uid).and_then(|m| m.nest);
+        let nest = nest_of(world, uid);
         take_away(world, uid);
         if let Some(at) = nest {
             vacate(world, at);
@@ -150,26 +202,29 @@ pub(super) fn take_away(world: &mut World, uid: u32) {
     world.remove_monster(uid);
 }
 
-/// Nest `at` has a place again.
-fn vacate(world: &mut World, at: usize) {
-    let nest = world.refdata().nests[at];
-    let having = &mut world.state_mut::<Nests>().having[at];
+/// Nest `at` has a place again, if more than its first monsters come up there.
+fn vacate(world: &mut World, at: At) {
+    let nest = nest(world, at);
+    if nest.once {
+        return;
+    }
+    let having = &mut brood(world, at.0).having[at.1];
     *having -= 1;
     let was_full = *having + 1 == nest.count;
     match nest.hive {
-        Some((hive, _)) => draw(world, hive),
+        Some((hive, _)) => draw(world, at.0, hive),
         None if was_full => wait(world, at),
         // Its delay runs already.
         None => {}
     }
 }
 
-/// Nest `at` has waited for `waited` steps, or not at all when the world
-/// starts: a monster comes up. But none does behind a wall: then the nest tries
+/// Nest `at` has waited for `waited` steps, or not at all when its layer
+/// opens: a monster comes up. But none does behind a wall: then the nest tries
 /// again after half that time [F OpenVSRO, e404152d5].
-fn hatch(world: &mut World, at: usize, waited: u64) {
-    let nest = world.refdata().nests[at];
-    if world.state::<Nests>().having[at] < nest.count {
+fn hatch(world: &mut World, at: At, waited: u64) {
+    let nest = nest(world, at);
+    if brood(world, at.0).having[at.1] < nest.count {
         let row = world.refdata().monster(nest.ref_id);
         let row = row.expect("only a nest of monsters waits");
         let mut up = place(&nest, row.is_unique(), world.chance());
@@ -180,14 +235,14 @@ fn hatch(world: &mut World, at: usize, waited: u64) {
             return;
         };
         up.y = height;
-        let having = &mut world.state_mut::<Nests>().having[at];
+        let having = &mut brood(world, at.0).having[at.1];
         *having += 1;
         let more = *having < nest.count;
         let party = party_comes(world, at);
         let (data, tactics) = next(&nest, row, party, world.chance());
         let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
         let monster = world.monster_mut(uid).expect("it was just placed");
-        (monster.home, monster.nest) = (home, Some(at));
+        (monster.home, monster.nest) = (home, Some(at.1));
         (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
         sight::monster_returned(world, uid);
         world.appeared(uid);
@@ -196,48 +251,52 @@ fn hatch(world: &mut World, at: usize, waited: u64) {
         }
     } else if let Some((hive, _)) = nest.hive {
         // Another of the hive's places filled it since the lot fell on it.
-        draw(world, hive);
+        draw(world, at.0, hive);
     }
 }
 
-/// A place of `hive` goes to one of its nests that has room, by lot.
-fn draw(world: &mut World, hive: u32) {
-    let nests = &world.refdata().nests;
-    let state = world.state::<Nests>();
+/// A place of `hive` goes to one of its nests in `layer` that has room, by lot.
+fn draw(world: &mut World, layer: Layer, hive: u32) {
+    let nests = world.refdata().nests_in(layer);
+    let state = &world.state::<Nests>().broods[&layer];
     let roomy = |at: &usize| state.having[*at] < nests[*at].count;
     let of = state.hives[&hive].iter().copied();
     let of: Vec<usize> = of.filter(roomy).collect();
     if let Some(at) = world.chance().choice(of) {
-        wait(world, at);
+        wait(world, (layer, at));
     }
 }
 
 /// The next monster of nest `at` is due after a time drawn from its delay and
 /// up to a second more, for the original looks once a second.
-fn wait(world: &mut World, at: usize) {
-    let (least, most) = world.refdata().nests[at].delay;
+fn wait(world: &mut World, at: At) {
+    let (least, most) = nest(world, at).delay;
     let (least, most) = (u64::from(least), u64::from(most) + 1);
     let steps = least * STEPS_PER_SECOND..most * STEPS_PER_SECOND;
     let steps = world.chance().u64(steps);
     wait_for(world, at, steps);
 }
 
-fn wait_for(world: &mut World, at: usize, steps: u64) {
+fn wait_for(world: &mut World, (layer, at): At, steps: u64) {
     let due = world.steps() + 1 + steps;
-    let nests = world.state_mut::<Nests>();
-    nests.due.entry(due).or_default().push((at, steps));
+    let waiting = brood(world, layer).due.entry(due).or_default();
+    waiting.push((at, steps));
 }
 
 /// Whether the next monster of nest `at` is to be a party monster. After a party
 /// killed there each has a chance of 50 in 101, until one was. A quest's own
-/// monsters never are [F OpenVSRO, e404152d5].
-fn party_comes(world: &mut World, at: usize) -> bool {
+/// monsters never are, nor those of a world that wants none [F OpenVSRO, e404152d5].
+fn party_comes(world: &mut World, (layer, at): At) -> bool {
+    let of = nest(world, (layer, at)).ref_id;
     let refdata = world.refdata();
-    let quest = refdata.is_quest_monster(refdata.nests[at].ref_id);
-    let hunted = !quest && world.state::<Nests>().hunted.contains(&at);
+    let never = refdata.is_quest_monster(of)
+        || refdata
+            .world_of(layer)
+            .is_some_and(|it| it.no_party_monsters);
+    let hunted = !never && brood(world, layer).hunted.contains(&at);
     let comes = hunted && world.chance().u32(..101) < 50;
     if comes {
-        world.state_mut::<Nests>().hunted.remove(&at);
+        brood(world, layer).hunted.remove(&at);
     }
     comes
 }
@@ -297,22 +356,21 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::features::testing::shard;
+    use crate::gameworld::GameWorld;
+    use crate::refdata::RefData;
 
     /// A nest at the western edge of its region.
     fn nest() -> Nest {
         Nest {
             ref_id: 1933,
-            position: Position {
-                region: 25000,
-                x: 10.0,
-                y: 0.0,
-                z: 900.0,
-                heading: 0,
-            },
+            position: Position::at(25000, 10.0, 0.0, 900.0),
             count: 1,
             spread: 600.0,
             delay: (8, 12),
             hive: None,
+            asleep: false,
+            once: false,
             tactics: Tactics::default(),
             champions: None,
         }
@@ -394,5 +452,26 @@ mod tests {
         assert_eq!(come(101, 0, 29), [4, 0x11]);
         assert_eq!(come(101, 0, 30), [0x11, 0x14]);
         assert_eq!(come(101, 6, 60), [6]);
+    }
+
+    /// Where a party killed one comes up in the end, but in a world that wants none
+    /// never does [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_world_may_want_no_party_monsters() {
+        let copy = Layer::copy(63, 1);
+        for no_party_monsters in [true, false] {
+            let mut refdata = RefData::default();
+            let of = GameWorld {
+                no_party_monsters,
+                nests: vec![nest()],
+                ..GameWorld::default()
+            };
+            refdata.worlds.insert(63, of);
+            let (mut world, _) = shard(refdata, |_| {}, vec![]);
+            world.open(copy);
+            brood(&mut world, copy).hunted.insert(0);
+            let comes = (0..100).any(|_| party_comes(&mut world, (copy, 0)));
+            assert_eq!(comes, !no_party_monsters);
+        }
     }
 }

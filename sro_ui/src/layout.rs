@@ -61,7 +61,8 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use bevy::text::LineHeight;
+use bevy::text::{EditableText, LineHeight};
+use bevy::ui_widgets::TextInput;
 use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
@@ -96,6 +97,11 @@ impl Plugin for HudLayoutPlugin {
     }
 }
 
+/// The name of a layout file of our own begins so (KONZEPT/06 §6.1.6).
+pub const OWN_LAYOUT_PREFIX: &str = "or_";
+/// Where our layout files lie, under the repository's `assets/`.
+pub const OWN_LAYOUT_DIR: &str = "ui/layout";
+
 /// The resinfo files windows have asked for, by file name (`ifskill.txt`).
 ///
 /// Loading is asynchronous like every other PK2 read, so a window requests
@@ -107,11 +113,16 @@ pub struct HudLayouts {
 }
 
 impl HudLayouts {
-    /// Start loading `file` from `Media.pk2\resinfo\` (idempotent).
+    /// Start loading `file` (idempotent): from `Media.pk2\resinfo\`, or a
+    /// layout of our own (`or_…`, KONZEPT/06 §6.1.6) from `assets/ui/layout/`.
     pub fn request(&mut self, asset_server: &AssetServer, file: &str) {
+        let path = match file.starts_with(OWN_LAYOUT_PREFIX) {
+            true => format!("{OWN_LAYOUT_DIR}/{file}"),
+            false => format!("media://resinfo/{file}"),
+        };
         self.files
             .entry(file.to_string())
-            .or_insert_with(|| asset_server.load(format!("media://resinfo/{file}")));
+            .or_insert_with(|| asset_server.load(path));
     }
 
     /// The parsed file, once loaded.
@@ -216,11 +227,8 @@ const BAR_CLASS: &str = "CIFBarWnd";
 /// How far the text of a strip stays from its ends.
 const BAR_MARGIN: i32 = 5;
 
-/// A resinfo `DDJ` value as an asset path: the data spells paths with
-/// (doubled) backslashes and relative to the Media root.
-pub fn media_path(ddj: &str) -> String {
-    format!("media://{}", ddj.replace("\\\\", "/").replace('\\', "/"))
-}
+/// A resinfo `DDJ` value as an asset path, by the one rule of the data.
+pub use sro_textdata::media_path;
 
 /// Classify a control's art.
 pub fn art_of(element: &Element) -> Art {
@@ -480,7 +488,9 @@ pub fn spawn_node(
     // A frame's `Text` (the party sub-frame's `UIIT_STT_PARTY_INFO`) is a
     // caption its window code places, not a label over the ring.
     let mut text_entity = None;
-    if is_label || (node.text_key.is_some() && !is_frame) {
+    let is_edit = kind_of(&node.class) == Some(Kind::Edit);
+    // an edit with art of its own still needs its input
+    if is_label || is_edit || (node.text_key.is_some() && !is_frame) {
         let key = node.text_key.as_deref().unwrap_or_default();
         let text = strings.get(key).unwrap_or(key).to_string();
         let font_index = usize::try_from(node.font_index).unwrap_or_default();
@@ -495,20 +505,30 @@ pub fn spawn_node(
             (LineHeight::Px(size), TextLayout::no_wrap())
         };
         let id = entity.id();
-        text_entity = Some(
-            entity
-                .commands()
-                .spawn((
-                    Text::new(text),
-                    font,
-                    line,
-                    layout,
-                    TextColor(argb(node.font_color)),
-                    Pickable::IGNORE,
-                    ChildOf(id),
-                ))
-                .id(),
+        let look = (
+            font,
+            line,
+            layout,
+            TextColor(argb(node.font_color)),
+            ChildOf(id),
         );
+        let mut child = entity.commands();
+        let child = if is_edit {
+            // the input is the text node itself: `TextInput` takes the keys
+            // and the pointer, `EditableText` holds what is typed
+            let mut typed = EditableText::new(text);
+            typed.visible_lines = Some(1.0);
+            typed.allow_newlines = false;
+            let whole = Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            };
+            child.spawn((TextInput, typed, whole, look))
+        } else {
+            child.spawn((Text::new(text), look, Pickable::IGNORE))
+        };
+        text_entity = Some(child.id());
         let mut ui = abs_node(rect, s);
         let (margins, halign, valign) = if is_bar {
             let sides = IRect {
@@ -1010,6 +1030,46 @@ mod test {
     }
 
     /// Spawning places every control from its own rect, keys it by name and
+    /// A `CIFEdit` takes what the player types: its text node is the input.
+    #[test]
+    fn an_edit_is_a_text_input() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>();
+        let text = "Interface Text\nSection = Login,\"0,0,288,140\",\"0\"\n{\n\
+                    GDR_EDIT_ID:CIFEdit\n{\nRect=RECT,\"110,32,135,20\"\n}\n}\n";
+        let doc = sro_layout::tree::read_resinfo(
+            "ifx.txt",
+            text.as_bytes(),
+            &sro_layout::preprocess::Defines::default(),
+        )
+        .unwrap();
+        let world = app.world_mut();
+        let server = world.resource::<AssetServer>().clone();
+        let parent = world.spawn(Node::default()).id();
+        let strings: HashMap<String, String> = HashMap::new();
+        let (_, line) = spawn_node(
+            &mut world.commands(),
+            &server,
+            &strings,
+            &TextFont::default(),
+            &doc.windows[0].root[0],
+            parent,
+            1.0,
+        );
+        world.flush();
+        let line = line.expect("an edit has its text node");
+        assert!(world.get::<TextInput>(line).is_some());
+        assert_eq!(
+            world.get::<EditableText>(line).unwrap().value().to_string(),
+            ""
+        );
+        assert!(world.get::<Text>(line).is_none());
+    }
+
     /// ID, resolves its text key, and keeps the file's draw order.
     #[test]
     fn controls_spawn_from_their_data() {

@@ -12,8 +12,9 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::FORTRESS;
+use super::{building, opened_gate, FORTRESS, OPENED_GATE};
 use crate::features::combat::api::kill;
+use crate::features::murder::testing::guilty;
 use crate::features::testing::{character, empty_shard, frames, loading, model_row, send, wire};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
@@ -45,17 +46,6 @@ const ROC_GATE: u32 = 24297;
 /// `STORE_RC_TAHOMET_GATE`, the Roc's mountain gate, whose point owns a link.
 const MOUNTAIN_GATE: u32 = 24296;
 
-/// A `teleportbuilding.txt` row with its place (cols 41, 43-45) and fortress
-/// (col 55), as the user's data has them for 2094 and 2095.
-fn building(owner: u32, codename: &str, place: [&str; 4], fortress: &str) -> String {
-    let owner = owner.to_string();
-    let mut row = vec!["0"; 58];
-    (row[0], row[1], row[2], row[5]) = ("1", &owner, codename, "SN_GATE");
-    (row[41], row[43], row[44], row[45]) = (place[0], place[1], place[2], place[3]);
-    row[55] = fortress;
-    row.join("\t")
-}
-
 /// Hero, level 30 with 10000 gold, at `(x, z)` in Jangan's region.
 fn hero(x: f32, z: f32) -> Character {
     Character {
@@ -68,13 +58,7 @@ fn hero(x: f32, z: f32) -> Character {
 
 /// By Donwhang's gate, 292 from it.
 fn by_donwhang() -> Character {
-    let position = Position {
-        region: 26521,
-        x: 962.0,
-        y: -35.0,
-        z: 300.0,
-        heading: 0,
-    };
+    let position = Position::at(26521, 962.0, -35.0, 300.0);
     Character {
         position,
         ..hero(0.0, 0.0)
@@ -83,13 +67,7 @@ fn by_donwhang() -> Character {
 
 /// By the tomb's gate, 100 from it, one region east of Jangan's.
 fn by_the_tomb() -> Character {
-    let position = Position {
-        region: 25001,
-        x: 100.0,
-        y: 0.0,
-        z: 1400.0,
-        heading: 0,
-    };
+    let position = Position::at(25001, 100.0, 0.0, 1400.0);
     Character {
         position,
         ..hero(0.0, 0.0)
@@ -132,6 +110,7 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
             ["25001", "300", "0", "1500"],
             "xxx",
         ),
+        building(OPENED_GATE, "INS_QUEST_TELEPORT", ["0"; 4], "xxx"),
         building(
             JANGAN_GATE,
             "STORE_CH_GATE",
@@ -318,6 +297,44 @@ fn a_gate_of_the_four_read_further_is_not_answered() {
     assert_eq!(frames(&mut world, s), []);
 }
 
+/// By Jangan's gate, one that Hero opened to the first room of the Forgotten World.
+fn opened(world: &mut World) -> u32 {
+    let to = Position::at(32484, 1063.5, -693.9, 1125.0);
+    opened_gate(world, "Hero", Position::at(25000, 1000.0, 0.0, 1310.0), to)
+}
+
+/// A gate that a character opened is shown alone (0x3015) to whoever sees its place, with
+/// that one's name and the item, and is taken back (0x3016) when it goes.
+/// Witness: [F OpenVSRO, e404152d5] alone.
+#[test]
+fn an_opened_gate_comes_and_goes() {
+    let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));
+    let gate = opened(&mut world);
+    let shown = frames(&mut world, s);
+    let whose = [&[1, 6, 4, 0][..], b"Hero", &35883u32.to_le_bytes(), &[1]].concat();
+    assert_eq!((shown.len(), shown[0].0), (1, 0x3015));
+    assert!(shown[0].1.ends_with(&whose), "{:02x?}", shown[0].1);
+    world.remove_gate(gate);
+    let gone = (0x3016, gate.to_le_bytes().to_vec());
+    assert_eq!(frames(&mut world, s), [gone]);
+}
+
+/// It offers 0x1C and says where it leads: to one place, by its region and three whole
+/// numbers.
+/// Witness: [F OpenVSRO, e404152d5] alone, its server and its client.
+#[test]
+fn selecting_an_opened_gate_tells_where_it_leads() {
+    let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));
+    let unique_id = opened(&mut world);
+    frames(&mut world, s);
+    let select = SelectEntityRequest { unique_id };
+    send(&mut world, s, Packet::SelectEntityRequest(select));
+    let mut answer = [&[1][..], &unique_id.to_le_bytes(), &[1, 0x1C, 1, 2]].concat();
+    answer.extend(32484u16.to_le_bytes());
+    answer.extend([1063i32, -693, 1125].iter().flat_map(|n| n.to_le_bytes()));
+    assert_eq!(frames(&mut world, s), [(0xB045, answer)]);
+}
+
 /// A talk at the gate is refused with 3 and its close answered 0x1C0D, as the
 /// vSRO server answered (4 of 4, and 6 of 8; before the other two an NPC was
 /// selected).
@@ -342,11 +359,15 @@ fn a_gate_refuses_a_talk_with_3() {
 }
 
 /// The Jangan gate teleports to Donwhang's for its link's 5000 from 310
-/// away, and refuses with 4 from 330 [V original server].
+/// away, and refuses with 4 from 330 [V original server]. It takes no murderer
+/// [F OpenVSRO, e404152d5].
 #[test]
 fn a_gate_teleports_within_320() {
-    let ask = |z: f32| {
+    let ask = |z: f32, points: u32| {
         let (mut world, s, _, _) = entered(hero(1254.0, z));
+        let uid = world.uid(s).unwrap();
+        guilty(&mut world, uid, points);
+        frames(&mut world, s);
         let request = TeleportRequest {
             npc_unique_id: gate(&world, JANGAN_GATE),
             kind: 2,
@@ -359,17 +380,18 @@ fn a_gate_teleports_within_320() {
     let accepted = wire(Packet::TeleportResponse(TeleportResponse::Status {
         code: 1,
     }));
-    let near = ask(1374.0 - 310.0);
+    let near = ask(1374.0 - 310.0, 0);
     assert_eq!(near[0], accepted);
     assert_eq!(
         near.last().unwrap(),
         &(0x34B5, 26265u16.to_le_bytes().to_vec())
     );
-    let far = ask(1374.0 - 330.0);
-    let too_far = wire(Packet::TeleportResponse(TeleportResponse::Status {
-        code: 4,
-    }));
-    assert_eq!(far, [too_far]);
+    let refused = |code| {
+        let status = TeleportResponse::Status { code };
+        wire(Packet::TeleportResponse(status))
+    };
+    assert_eq!(ask(1374.0 - 330.0, 0), [refused(4)]);
+    assert_eq!(ask(1374.0 - 310.0, 1), [refused(0x1C16)]);
 }
 
 /// The frames a 0x7059 for `building` brings.

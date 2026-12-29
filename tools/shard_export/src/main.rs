@@ -21,6 +21,7 @@ use std::process::ExitCode;
 use backup::{Backup, Rows};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::drops::*;
+use sro_textdata::gameworld::{RefGameWorld, RefStartPos, RefWorldGroup};
 use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::{Row, Table};
@@ -52,6 +53,9 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
     let models = backup.table("_RefObjCommon")?.only(&["ID", "Link"])?;
     write::<RefObjCommon>("_RefObjCommon", &models, folder)?;
     export::<RefClimate>(&backup, "_RefClimate", folder)?;
+    export::<RefGameWorld>(&backup, "_RefGame_World", folder)?;
+    export::<RefStartPos>(&backup, "_RefInstance_World_Start_Pos", folder)?;
+    export::<RefWorldGroup>(&backup, "_RefGameWorldBindGameWorldGroup", folder)?;
     export::<ItemQuotation>(&backup, "_ItemQuotation", folder)?;
     export::<RefDropGold>(&backup, "_RefDropGold", folder)?;
     export::<RefDropOptLvlSel>(&backup, "_RefDropOptLvlSel", folder)?;

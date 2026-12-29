@@ -405,9 +405,6 @@ fn spawn_bar_content(
     );
     spawn_image_button(bar, asset_server, OPTION_BTN_RECT, "ub_option_button")
         .observe(on_option_button);
-    // the mall button opens the one pane of that window we can fill: the
-    // My-Info silk balance (`hud/item_mall`). The shop half waits on a
-    // purchase opcode we do not have.
     spawn_image_button(bar, asset_server, MALL_BTN_RECT, "ub_mall_button").observe(
         |_: On<Activate>, mut mall: ResMut<crate::plugins::hud::item_mall::ItemMallState>| {
             mall.open = !mall.open;
@@ -850,7 +847,7 @@ pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
         SlotAction::Item { ref_id } => tables.item_data.get(&(ref_id as i32))?.icon_path(),
         SlotAction::Action { command } => {
             let command = tables.action_commands.get(command)?;
-            Some(format!("media://{}", command.icon))
+            Some(sro_textdata::media_path(&command.icon))
         }
     }
 }

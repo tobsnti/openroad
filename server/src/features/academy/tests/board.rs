@@ -99,7 +99,7 @@ fn an_entry_tells_of_its_academy() {
         leader_ref_id: 1907,
         leader: "Hero".to_owned(),
         graduates: 0,
-        honor_rank: 0,
+        honor_rank: 5,
         guardians: 0,
         apprentices: 1,
     };

@@ -31,6 +31,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{
@@ -200,9 +201,10 @@ impl TargetWindowAssets {
 /// data itself collides: `_ELITE` (697) and `_STRONG` (698) both read "Elite",
 /// so class 7 is *not* "Strong".
 ///
-/// The `"Normal"` default and the `"Party "` prefix are openroad inventions —
-/// the original ships no `UIIT_STT_MOB_NORMAL` and no party-mob key (only the
-/// `tw_icon_normal.ddj` badge art exists for the former).
+/// The normal class is named by `UIIT_CTL_WARENETWORK_DETAIL_NORMAL`, and a party monster
+/// has `UIIT_STT_PARTYMOB_TARGET` ("(Party)") appended with no space, whatever its class,
+/// the normal one too [F OpenVSRO, e404152d5: CIFTargetWindowSpecialMob::SetTargetObject].
+/// Only the English of those two, for where no textdata is loaded, is ours.
 fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
     let name = match kind {
         1 => strings.get_or("UIIT_STT_MOB_CHAMPION", "Champion"),
@@ -211,13 +213,14 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
         5 => strings.get_or("UIIT_STT_MOB_TITAN", "Titan"),
         6 => strings.get_or("UIIT_STT_MOB_ELITE", "Elite"),
         7 => strings.get_or("UIIT_STT_MOB_STRONG", "Elite"),
-        _ => "Normal",
+        _ => strings.get_or("UIIT_CTL_WARENETWORK_DETAIL_NORMAL", "Normal"),
     };
-    if party {
-        format!("Party {name}")
+    let suffix = if party {
+        strings.get_or("UIIT_STT_PARTYMOB_TARGET", "(Party)")
     } else {
-        name.to_string()
-    }
+        ""
+    };
+    format!("{name}{suffix}")
 }
 
 /// The atlas crop for a target. Players get their own short plate; monsters keep
@@ -666,7 +669,7 @@ pub fn update_target_buff_row(
     let icons: Vec<String> = wanted
         .iter()
         .cloned()
-        .chain(ailments.ailments().map(|a| a.icon_path()))
+        .chain(ailments.ailments().map(ailment_icon))
         .collect();
     commands
         .entity(row)
@@ -761,9 +764,19 @@ mod tests {
         assert_eq!(rarity_label(&strings, 8, false), "Unique");
         assert_eq!(rarity_label(&strings, 4, false), "Giant");
         assert_eq!(rarity_label(&strings, 5, false), "Titan");
-        // Both of these are openroad inventions - no vanilla key exists.
         assert_eq!(rarity_label(&strings, 0, false), "Normal");
-        assert_eq!(rarity_label(&strings, 1, true), "Party Champion");
+        assert_eq!(rarity_label(&strings, 1, true), "Champion(Party)");
+    }
+
+    /// A normal party monster shows its class and the suffix too, and the words are the data's.
+    #[test]
+    fn a_normal_party_monster_is_named_by_the_data() {
+        let strings = ClientUiStrings::from_rows(&[
+            ("UIIT_CTL_WARENETWORK_DETAIL_NORMAL", "General"),
+            ("UIIT_STT_PARTYMOB_TARGET", "(Group)"),
+        ]);
+        assert_eq!(rarity_label(&strings, 0, true), "General(Group)");
+        assert_eq!(rarity_label(&strings, 0, false), "General");
     }
 
     /// `GDR_TW_BUFF` is `Rect="0,37,0,0"` (`iftargetwindow.txt:6`): the row's

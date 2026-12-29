@@ -11,14 +11,13 @@ use bevy::prelude::*;
 
 use packets::agent::party::{PartyDistribution, PartyMemberCore, PartySetup};
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{item_name, Tables};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
@@ -38,18 +37,15 @@ pub struct PartyWindowState {
     pub context_member: Option<u32>,
 }
 
-/// The `KeyParty` shortcut toggles the window — unless the chat input is
-/// capturing keystrokes. Rebindable via the Key Map tab; `P` by default.
+/// The `KeyParty` shortcut, `P` unless the player rebound it.
+pub(crate) const PARTY_KEY: KeyAction = KeyAction { option: KEY_PARTY };
+
+/// The party shortcut toggles the window.
 pub fn toggle_party(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<PartyWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_PARTY) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(PARTY_KEY)) {
         state.open = !state.open;
     }
 }

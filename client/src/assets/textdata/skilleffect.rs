@@ -14,7 +14,7 @@
 //! files; `none` marks empty fields and `//` starts a comment row.
 
 use bevy::math::Vec3;
-use bevy::prelude::Resource;
+use bevy::prelude::{Color, Resource};
 use std::collections::HashMap;
 
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
@@ -53,6 +53,22 @@ pub struct SkillAniSet {
     /// effect of a trap or a circle. `particles://` path. Nine rows name a model
     /// there instead, the traps of quests, which are not read.
     pub on_ground: Option<String>,
+    /// What the blade leaves in the air while the skill runs.
+    pub afterimage: Option<Afterimage>,
+    /// Whether the weapon is out of sight while the skill runs (aniset col 5).
+    pub hides_weapon: bool,
+}
+
+/// The streak behind a blade (aniset cols 15, 16 and 18). Col 17 names how it is laid
+/// over the picture: `ONE` in every row, added to what is behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Afterimage {
+    /// Milliseconds a point of it lasts; with 0 there is nothing to see. The original
+    /// keeps them in a byte: the one row of 800 lasts 32 `[F OpenVSRO, e404152d5]`.
+    pub life_ms: u8,
+    pub colour: Color,
+    /// `particles://` path.
+    pub texture: String,
 }
 
 /// AniType phase of a `skilleffectset` row.
@@ -86,13 +102,11 @@ pub struct SkillEmission {
     pub start_bone: Option<String>,
     /// Offset relative to the attach bone, in SRO resource units.
     pub start_offset: Vec3,
-    /// Second effect object (`ObjName2`, col 23) — the impact `.efp` played at
-    /// the target: a projectile's (`AT_MOV_*`) explosion on arrival, or an
-    /// `AT_TARGET` row's secondary burst. `None` = only the primary object.
-    /// `particles://` path.
+    /// Second effect object (`ObjName2`, col 23): what a flying object bursts
+    /// into where it lands. `particles://` path.
     pub impact_efp: Option<String>,
-    /// Offset for the impact object relative to the target (`TargetOffset`,
-    /// col 22), in SRO resource units.
+    /// Where at the target a flying object lands and a standing one stands
+    /// (`TargetOffset`, col 22), in SRO resource units.
     pub target_offset: Vec3,
     /// `MOV_UPR` rows (col 14 `MovTypeSpeed`) fly a parabolic arc instead of
     /// a straight line (Berserker Arrow, the base bow shot, catapults);
@@ -100,19 +114,18 @@ pub struct SkillEmission {
     /// SRO units (player bows 40-60, catapults 200+; a few rows author 0 —
     /// the flight code substitutes a distance fraction). `None` = straight.
     pub arc: Option<f32>,
-    /// Whether col 14 authored ANY projectile motion (`MOV_STRAIGHT`,
-    /// `MOV_UPR`, …, as opposed to `MOV_NONE`/empty) — `AT_TARGET` rows can
-    /// carry one too (Snow Storm's icicles fall from StartOffset to
-    /// TargetOffset as staggered mini-projectiles).
-    pub mov: bool,
     /// `MovTypeSpeed` arg 1: per-row emission stagger in ms (Snow Storm
     /// spreads 20 icicles over 0..900 ms).
     pub mov_delay_ms: u32,
     /// `MovTypeSpeed` arg 2: authored projectile speed in units/s (0 when
-    /// unauthored).
+    /// unauthored). An object of `AT_TARGET` that has one falls from
+    /// `StartOffset` to `TargetOffset`.
     pub mov_speed: f32,
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
+    /// How it shakes the view where what it sends flying lands (`SCT_SHAKECAM_MOV0` to
+    /// `SCT_SHAKECAM_MOV3` in column 25).
+    pub arrival_shake: Option<Shake>,
     /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
     /// falcon of an archer, in 3 rows.
     pub mover: bool,
@@ -131,6 +144,25 @@ pub struct SkillSound {
     pub path: String,
 }
 
+/// How hard the view shakes, from `SCT_SHAKECAM0` to `SCT_SHAKECAM3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shake {
+    Light,
+    Strong,
+    Stronger,
+    Strongest,
+}
+
+/// The shake that a `skilleffectset` row begins with (col 25). A row can have one and show
+/// nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillShake {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    pub shake: Shake,
+}
+
 /// A skill with its animation binding and all its emissions.
 #[derive(Debug, Clone)]
 pub struct SkillEntry {
@@ -138,6 +170,7 @@ pub struct SkillEntry {
     pub emissions: Vec<SkillEmission>,
     /// No two of them are alike: a skill whose rows all name one sound makes it once.
     pub sounds: Vec<SkillSound>,
+    pub shakes: Vec<SkillShake>,
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -154,6 +187,7 @@ pub struct SkillEffectTable {
 pub struct CharacterEffects {
     /// The object of its rows in `effectsound.txt`.
     pub sound_class: String,
+    pub ride: Option<Ride>,
     /// The model it dies into, an asset path.
     pub death_model: Option<String>,
     /// What it gives off when it is hit, such as blood. A path inside Particles.pk2.
@@ -162,6 +196,25 @@ pub struct CharacterEffects {
     pub hit_height: f32,
     /// How far from its middle towards who strikes, in units.
     pub hit_reach: f32,
+}
+
+/// What a character comes riding on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ride {
+    /// An asset path.
+    pub model: String,
+    pub typ: RideType,
+}
+
+/// How a rider and its ride go together. Both are at the place of the character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RideType {
+    /// `none`: the rider sits on the bone `saddle` of its ride.
+    Saddle,
+    /// `RT_FIXED`: the ride does not turn with its rider.
+    Fixed,
+    /// `RT_DUMMY`: the ride turns with its rider.
+    Dummy,
 }
 
 /// Maps a symbolic animation slot to the .bsr animation type id.
@@ -237,10 +290,46 @@ fn is_none(value: &str) -> bool {
     value.is_empty() || value.eq_ignore_ascii_case("none")
 }
 
+/// The [`Afterimage`] of a `skillaniset2` row, whose colour is `a,r,g,b`.
+fn parse_afterimage(row: &[&str]) -> Option<Afterimage> {
+    let texture = field(row, 18);
+    if is_none(texture) {
+        return None;
+    }
+    let mut colour = field(row, 16)
+        .split(',')
+        .map(|part| part.trim().parse::<u8>());
+    let mut channel = || colour.next()?.ok();
+    let (alpha, red, green, blue) = (channel()?, channel()?, channel()?, channel()?);
+    Some(Afterimage {
+        life_ms: field(row, 15).parse::<u32>().ok()? as u8,
+        colour: Color::srgba_u8(red, green, blue, alpha),
+        texture: format!("textures/{}", texture.to_lowercase()),
+    })
+}
+
 /// The path inside Data.pk2 of a sound column's file. All sounds lie in one folder.
 fn sound_path(value: &str) -> Option<String> {
     let file = value.replace('\\', "/").to_lowercase();
     (!is_none(value)).then(|| format!("prim/snd/{file}"))
+}
+
+/// How a row shakes the view, if its script column has one of the four commands that begin
+/// with `command`.
+fn parse_shake(script: &str, command: &str) -> Option<Shake> {
+    Some(match script.strip_prefix(command)? {
+        "0" => Shake::Light,
+        "1" => Shake::Strong,
+        "2" => Shake::Stronger,
+        "3" => Shake::Strongest,
+        _ => return None,
+    })
+}
+
+/// The asset path of a model column's file.
+fn model_path(value: &str) -> Option<String> {
+    let file = value.trim().replace('\\', "/").to_lowercase();
+    (!is_none(&file)).then(|| format!("data://{file}"))
 }
 
 fn parse_vec3(value: &str) -> Vec3 {
@@ -268,10 +357,15 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     for row in Table::<CharacterInfoRow>::parse(content)?.rows() {
         let hit = parse_vec3(&row.hit_position);
         let efp = row.hit_effect.trim().to_lowercase();
-        let model = row.death_model.trim().replace('\\', "/").to_lowercase();
+        let typ = match row.ride_type.trim() {
+            "RT_FIXED" => RideType::Fixed,
+            "RT_DUMMY" => RideType::Dummy,
+            _ => RideType::Saddle,
+        };
         let effects = CharacterEffects {
             sound_class: row.sound_class.clone(),
-            death_model: (!is_none(&model)).then(|| format!("data://{model}")),
+            ride: model_path(&row.ride).map(|model| Ride { model, typ }),
+            death_model: model_path(&row.death_model),
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
             hit_height: hit.y,
             hit_reach: -hit.z,
@@ -314,9 +408,12 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 arrow_tail: efp_field(20),
                 arrow_force: efp_field(21),
                 on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
+                afterimage: parse_afterimage(&row),
+                hides_weapon: !matches!(field(&row, 5), "" | "0"),
             },
             emissions: Vec::new(),
             sounds: Vec::new(),
+            shakes: Vec::new(),
         });
     }
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
@@ -330,7 +427,6 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         // typo among AT_MOV rows, hence contains() not equality
         let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
         let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
-        let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
         let mov_num = |idx: usize| {
             mov_parts
                 .get(idx)
@@ -351,6 +447,14 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             if !skill.sounds.contains(&sound) {
                 skill.sounds.push(sound);
             }
+        }
+        let script = field(&row, 25);
+        if let Some(shake) = parse_shake(script, "SCT_SHAKECAM") {
+            skill.shakes.push(SkillShake {
+                phase,
+                start_event,
+                shake,
+            });
         }
         let obj_name = field(&row, 18);
         if is_none(obj_name) {
@@ -383,11 +487,11 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
             arc,
-            mov,
             mov_delay_ms,
             mov_speed: mov_num(2),
             arrival_sound: sound_path(field(&row, 27)),
-            mover: field(&row, 25) == "SCT_MOVER",
+            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV"),
+            mover: script == "SCT_MOVER",
         });
     }
     if orphaned > 0 {
@@ -544,6 +648,60 @@ mod tests {
         assert_eq!(keep.impact_efp, None);
     }
 
+    #[test]
+    fn a_skill_names_the_streak_of_its_blade() {
+        let streak = |length: &str, colour: &str, texture: &str| {
+            let cells = [
+                (0, "1"),
+                (2, "SKILL_TEST_A"),
+                (15, length),
+                (16, colour),
+                (18, texture),
+            ];
+            let content = format!("#section\tskillaniset2\n{}\n", row(&cells, 27));
+            let table = parse_skilleffect(&content).unwrap();
+            table.skills[0].aniset.afterimage.clone()
+        };
+        let fire = Afterimage {
+            life_ms: 120,
+            colour: Color::srgba_u8(255, 128, 0, 200),
+            texture: "textures/mirage_texture_fire.ddj".to_string(),
+        };
+        let named = streak("120", "200,255,128,0", "mirage_texture_fire.ddj");
+        assert_eq!(named, Some(fire));
+        assert_eq!(streak("120", "200,255,128,0", "none"), None);
+
+        let too_long = streak("800", "200,255,128,0", "mirage_texture_fire.ddj");
+        assert_eq!(too_long.unwrap().life_ms, 32);
+    }
+
+    #[test]
+    fn a_row_shakes_the_view_when_it_begins_or_when_its_object_lands() {
+        let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A")], 27);
+        let of = |phase, file, script| {
+            let cells = [(1, "SKILL_TEST_A"), (2, phase), (18, file), (25, script)];
+            row(&cells, 28)
+        };
+        let content = [
+            "#section\tskillaniset2",
+            &aniset,
+            "#section\tskilleffectset",
+            &of("READY", "none", "SCT_SHAKECAM0"),
+            &of("SHOT", "rock.bsr", "SCT_SHAKECAM_MOV3"),
+            &of("SHOT", "bow.bsr", "SCT_ARROW"),
+        ];
+        let table = parse_skilleffect(&content.join("\n")).unwrap();
+        let skill = &table.skills[0];
+        let begins = SkillShake {
+            phase: EffectPhase::Ready,
+            start_event: 0,
+            shake: Shake::Light,
+        };
+        assert_eq!(skill.shakes, [begins]);
+        let [rock, bow] = [0, 1].map(|at| skill.emissions[at].arrival_shake);
+        assert_eq!((rock, bow), (Some(Shake::Strongest), None));
+    }
+
     /// A row can have a sound and show nothing, and what several rows name is one sound.
     #[test]
     fn a_skill_has_the_sounds_of_its_rows() {
@@ -579,6 +737,7 @@ mod tests {
         let table = parse_skilleffect(&content.join("\n")).unwrap();
         let wolf = CharacterEffects {
             sound_class: "DOG".to_string(),
+            ride: None,
             death_model: Some("data://res/mob/wolf_die.bsr".to_string()),
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
             hit_height: 14.0,
@@ -599,6 +758,29 @@ mod tests {
         };
         let hit = emission.arrival_sound.as_deref();
         assert_eq!(hit, Some("prim/snd/hit.wav"));
+    }
+
+    #[test]
+    fn a_character_can_come_riding() {
+        let rows = [
+            ("TIGERWOMAN", "none", "res\\mob\\BlueTiger.bsr"),
+            ("ISHADE", "RT_FIXED", "res\\mob\\ice.bsr"),
+            ("TAHOMET", "RT_DUMMY", "res\\mob\\devil.bsr"),
+            ("WOLF", "none", "none"),
+        ]
+        .map(|(name, typ, ride)| row(&[(0, name), (3, typ), (4, ride)], 16));
+        let content = format!("#section\tcharacterInfo\n{}\n", rows.join("\n"));
+
+        let table = parse_skilleffect(&content).unwrap();
+        let ride = |name: &str| table.characters[name].ride.clone();
+        let on = |model: &str, typ| {
+            let model = format!("data://res/mob/{model}.bsr");
+            Some(Ride { model, typ })
+        };
+        assert_eq!(ride("TIGERWOMAN"), on("bluetiger", RideType::Saddle));
+        assert_eq!(ride("ISHADE"), on("ice", RideType::Fixed));
+        assert_eq!(ride("TAHOMET"), on("devil", RideType::Dummy));
+        assert_eq!(ride("WOLF"), None);
     }
 
     /// The falcon of an archer, whose model moves by itself.
@@ -645,6 +827,13 @@ mod tests {
             table.skills.len()
         );
 
+        let tiger_girl = &table.characters["MOB_CH_TIGERWOMAN"];
+        let tiger = Ride {
+            model: "data://res/mob/china/bluetiger.bsr".to_string(),
+            typ: RideType::Saddle,
+        };
+        assert_eq!(tiger_girl.ride, Some(tiger));
+
         // sword smash A: SWORD group, shot = ANI_SKILL_1 = type 26,
         // hit effect fired at hit event 1
         let smash = &table.skills[table.by_codename["SKILL_CH_SWORD_SMASH_A"]];
@@ -657,6 +846,8 @@ mod tests {
             .expect("smash cut emission");
         assert_eq!(cut.phase, EffectPhase::Shot);
         assert_eq!(cut.start_event, 1);
+        let streak = smash.aniset.afterimage.as_ref().expect("smash streak");
+        assert_eq!(streak.texture, "textures/mirage_texture_smash.ddj");
 
         // bow critical: the arrow trail + force glow live in the aniset row
         // (cols 20/21), not the effectset — they ride the flying arrow.

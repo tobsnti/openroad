@@ -13,10 +13,11 @@ use rand::Rng;
 
 use super::{Blow, DamagePopup};
 use crate::assets::textdata::effectsound::SoundAddress;
-use crate::assets::textdata::skilleffect::CharacterEffects;
+use crate::assets::textdata::skilleffect::{CharacterEffects, SkillAniSet};
 use crate::plugins::animation_sounds::WorldSound;
 use crate::plugins::audio_events::pick_variant;
 use crate::plugins::net::entities::{BodyState, CharacterRef, RemoteEntity};
+use crate::plugins::skills::berserk;
 use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::ActiveBuffs;
 use crate::plugins::textdata::Tables;
@@ -41,19 +42,34 @@ impl FighterItem<'_, '_> {
         self.kind.is_none_or(|kind| *kind == RemoteEntity::Player)
     }
 
-    /// The skills that run at it.
+    pub(super) fn is_berserk(&self) -> bool {
+        self.body == Some(&BodyState(BODY_STATE_BERSERK))
+    }
+
+    /// The skills that run at it, the berserk among them.
     pub(super) fn running(&self) -> impl Iterator<Item = &str> {
         let buffs = self.buffs.into_iter().flat_map(|buffs| &buffs.0);
-        buffs.map(|buff| buff.codename.as_str())
+        let skills = buffs.map(|buff| buff.codename.as_str());
+        skills.chain(self.is_berserk().then_some(berserk::CODENAME))
     }
 
     /// The strongest of its blow and the skills that run at it, of those that show
-    /// something at who is hit. The last of equals counts, and the blow is the last to
-    /// begin.
+    /// something at who is hit.
     pub(super) fn strikes_with<'a>(&'a self, blow: &'a str, tables: &Tables) -> &'a str {
+        self.strongest(blow, tables, |aniset| aniset.damage_efp.is_some())
+    }
+
+    /// The strongest of its blow and the skills that run at it, of those `with` what is
+    /// asked for. The last of equals counts, and the blow is the last to begin.
+    pub(super) fn strongest<'a>(
+        &'a self,
+        blow: &'a str,
+        tables: &Tables,
+        with: impl Fn(&SkillAniSet) -> bool,
+    ) -> &'a str {
         let priority = |skill: &&str| {
             let aniset = &tables.skill_effects.get(skill)?.aniset;
-            aniset.damage_efp.as_ref().map(|_| aniset.priority)
+            with(aniset).then_some(aniset.priority)
         };
         let running = self.running().chain([blow]);
         running.max_by_key(priority).unwrap_or(blow)
@@ -142,8 +158,7 @@ fn blow_addresses(
 
     if attacker.is_player() {
         let hit = SoundAddress::new(PLAYER, if critical { "SND_CRIDMG" } else { "SND_DMG" });
-        let berserk = attacker.body == Some(&BodyState(BODY_STATE_BERSERK));
-        return vec![match (berserk, critical) {
+        return vec![match (attacker.is_berserk(), critical) {
             (true, _) => hit.with_events([Some("HWAN"), None, None]),
             (false, true) => hit,
             (false, false) => hit.with_skill(skill),

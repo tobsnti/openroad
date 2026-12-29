@@ -8,14 +8,18 @@
 //! vSRO]. The frame names the monster as the origin (142 of 142 EXP frames
 //! after a kill) [V capture, peer vSRO].
 
-use super::level::gain;
+use packets::agent::ingame::CharacterDied;
+
+use super::level::{gain, gain_with};
+use crate::boosts::Value;
 use crate::features::combat::api as combat;
 use crate::refdata::MonsterRef;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, uid| killed(world, uid));
+    r.on_death(beaten);
 }
 
 /// What a character has a right to of the EXP of a dead monster.
@@ -56,7 +60,9 @@ pub(crate) fn shares(world: &World, uid: u32) -> Vec<Share> {
     shares
 }
 
-/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP.
+/// Monster `uid` died: who has a share in it gains its EXP and SP-EXP, with the percents
+/// that items add to them ([`Value::Exp`]) and what the modules add
+/// ([`World::kill_bonus`]).
 fn killed(world: &mut World, uid: u32) {
     let Some(data) = world.monster(uid).map(|monster| monster.data) else {
         return;
@@ -68,16 +74,47 @@ fn killed(world: &mut World, uid: u32) {
         };
         let mob_exp = world.refdata().levels().mob_exp(c.level).unwrap_or(0);
         let (exp, sp_exp) = exp_and_sp(&data, share.damage, c.level, &c.masteries, mob_exp);
-        let factor = share.factor;
-        gains.push((share.uid, times(exp, factor), times(sp_exp, factor)));
+        let boosts = world.boosts(share.uid);
+        let gain = [(exp, Value::Exp), (sp_exp, Value::SkillExp)]
+            .map(|(gain, value)| boosts.on(value, times(gain, share.factor) as f32) as u32);
+        gains.push((share, gain));
     }
     // Only now, for a level-up would change the shares of the others.
-    for (gainer, exp, sp_exp) in gains {
-        if world.hunters(gainer).len() > 1 {
-            combat::engage(world, gainer);
+    for (share, [exp, sp_exp]) in gains {
+        if world.hunters(share.uid).len() > 1 {
+            combat::engage(world, share.uid);
         }
-        gain(world, gainer, uid, exp, sp_exp);
+        let bonus = world.kill_bonus(share.uid, share.damage);
+        gain_with(world, share.uid, uid, exp, sp_exp, bonus);
     }
+}
+
+/// Who killed a character that is a foe neither by cape nor by job gains EXP as by a monster
+/// of its level that gives what one of the lower level of the two does, and by a murderer twice
+/// as much, but not in a war. Its masteries and its party count for nothing there
+/// [F OpenVSRO, e404152d5].
+fn beaten(world: &mut World, death: Death) {
+    let Death {
+        uid,
+        by,
+        cause,
+        level,
+    } = death;
+    let times = match cause {
+        CharacterDied::CHARACTER if world.is_murderer(uid) => 2,
+        CharacterDied::CHARACTER | CharacterDied::GUILD_WAR | CharacterDied::FORTRESS_WAR => 1,
+        _ => return,
+    };
+    let Some(own) = world.player(by).map(|player| player.character.level) else {
+        return;
+    };
+    let of_lower = world.refdata().levels().mob_exp(own.min(level));
+    let as_monster = MonsterRef {
+        level,
+        exp: of_lower.unwrap_or(0),
+        ..MonsterRef::default()
+    };
+    gain(world, by, uid, times * exp(&as_monster, 1.0, own, 1.0), 0);
 }
 
 /// What is left of the gain of `gainers`, who gain as one: half for a party
@@ -110,9 +147,9 @@ fn times(gain: u32, factor: f32) -> u32 {
 ///   times the share, the level factors and the mastery factor for SP; at
 ///   least 1.
 ///
-/// The original also counts its EXP rate, items and events that add, and the
-/// play time; this server has none of them. It keeps the original's
-/// single-precision values where it stores them.
+/// The original also counts its EXP rate, events that add, and the play time;
+/// this server has none of them. It keeps the original's single-precision
+/// values where it stores them.
 fn exp_and_sp(
     monster: &MonsterRef,
     share: f32,

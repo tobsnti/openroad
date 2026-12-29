@@ -5,13 +5,12 @@
 //! falls. Each is drawn nine times, side by side, so a few hundred fill the
 //! sight. All of one texture are one mesh, which is written anew each frame.
 //!
-//! What falls goes through roofs and into water, as in the original, whose rings
-//! on the water are missing here.
+//! What falls goes through roofs, as in the original. A drop that falls into water
+//! leaves a ring there ([`rain_rings`]).
 
 use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::audio::AudioPlayer;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{MeshTag, PrimitiveTopology};
@@ -20,7 +19,10 @@ use bevy::ui::UiTargetCamera;
 use packets::agent::ingame::{WEATHER_RAIN, WEATHER_SNOW};
 use rand::Rng;
 
+use super::rain_rings::{self, Rings};
 use super::weather::Weather;
+use crate::assets::m::TerrainBlock;
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::hud::layer;
@@ -117,8 +119,16 @@ struct Bit {
 }
 
 impl Falling {
-    /// `dt` seconds around the character at `focus`.
-    fn pass(&mut self, intensity: f32, focus: Vec3, dt: f32, chance: &mut impl Rng) {
+    /// `dt` seconds around the character at `focus`. What gets under one of `water`
+    /// ([`rain_rings::water_in`]) is gone. It gives where.
+    fn pass(
+        &mut self,
+        intensity: f32,
+        focus: Vec3,
+        water: &[(Rect, f32)],
+        dt: f32,
+        chance: &mut impl Rng,
+    ) -> Vec<Vec3> {
         let kind = self.kind;
         let around = 2.0 * kind.spread;
         for bit in &mut self.bits {
@@ -130,7 +140,13 @@ impl Falling {
             bit.at.x -= around * ((bit.at.x - focus.x) / around).round();
             bit.at.z -= around * ((bit.at.z - focus.z) / around).round();
         }
-        self.bits.retain(|bit| bit.at.y > focus.y - DEPTH);
+        let mut fallen_in = Vec::new();
+        self.bits.retain(|Bit { at, .. }| {
+            let mut water = water.iter();
+            let into = water.find(|(over, level)| at.y < *level && over.contains(at.xz()));
+            fallen_in.extend(into.map(|(_, level)| at.with_y(*level)));
+            into.is_none() && at.y > focus.y - DEPTH
+        });
         self.due += intensity * kind.rate * dt;
         for _ in 0..self.due as u32 {
             let mut side = || chance.random_range(-kind.spread..kind.spread);
@@ -143,6 +159,7 @@ impl Falling {
             });
         }
         self.due = self.due.fract();
+        fallen_in
     }
 
     /// Writes them into their mesh, whose middle is at `focus`.
@@ -191,8 +208,9 @@ fn set_up(
     mut materials: ResMut<Assets<SroEffectMaterial>>,
     mut commands: Commands,
 ) {
-    for kind in &KINDS {
-        // Never empty, which the renderer warns of: hidden until something falls.
+    // One mesh for all of one texture, hidden until there is something to draw.
+    let mut drawn = |texture: &'static str| {
+        // Never empty, which the renderer warns of.
         let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::default(),
@@ -202,29 +220,36 @@ fn set_up(
         let mesh = meshes.add(mesh);
         // D3DBLEND_SRCALPHA and D3DBLEND_INVSRCALPHA.
         let mut material = SroEffectMaterial {
-            texture: Some(asset_server.load(kind.texture)),
+            texture: Some(asset_server.load(texture)),
             src_blend: 5,
             dst_blend: 6,
+            last: true,
             ..default()
         };
         material.set_ldr_additive(false);
-        commands.spawn((
-            Name::from("Precipitation"),
-            Falling {
-                kind,
-                mesh: mesh.clone(),
-                bits: Vec::new(),
-                due: 0.0,
-            },
-            Mesh3d(mesh),
+        let drawn = (
+            Mesh3d(mesh.clone()),
             MeshMaterial3d(materials.add(material)),
             MeshTag::new(u32::MAX),
             NoFrustumCulling,
             NotShadowCaster,
             Visibility::Hidden,
             DespawnOnExit(SceneState::GameWorld),
-        ));
+        );
+        (mesh, drawn)
+    };
+    for kind in &KINDS {
+        let (mesh, drawn) = drawn(kind.texture);
+        let falling = Falling {
+            kind,
+            mesh,
+            bits: Vec::new(),
+            due: 0.0,
+        };
+        commands.spawn((Name::from("Precipitation"), falling, drawn));
     }
+    let (mesh, drawn) = drawn(rain_rings::TEXTURE);
+    commands.spawn((Name::from("Rings on the water"), Rings::new(mesh), drawn));
     let lightning = (
         Name::from("Lightning"),
         Lightning,
@@ -252,7 +277,9 @@ fn fall(
     dungeon: Option<Res<ActiveDungeon>>,
     players: Query<&GlobalTransform, With<Player>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    blocks: Query<(&GlobalTransform, &TerrainBlock)>,
     mut all: Query<(&mut Falling, &mut Transform, &mut Visibility)>,
+    mut rings: Query<&mut Rings>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut intensity: Local<f32>,
 ) {
@@ -269,7 +296,17 @@ fn fall(
         } else {
             let comes = falling.kind.weather == weather.kind;
             let intensity = if comes { *intensity } else { 0.0 };
-            falling.pass(intensity, focus, dt, &mut rand::rng());
+            // Only drops leave rings.
+            let mut water = Vec::new();
+            if falling.kind.weather == WEATHER_RAIN && !falling.bits.is_empty() {
+                let spread = Vec2::splat(falling.kind.spread);
+                let reach = Rect::from_center_half_size(focus.xz(), spread);
+                water = rain_rings::water_in(reach, blocks.iter());
+            }
+            let fallen_in = falling.pass(intensity, focus, &water, dt, &mut rand::rng());
+            if let Ok(mut rings) = rings.single_mut() {
+                rings.add(fallen_in);
+            }
         }
         if falling.bits.is_empty() {
             visibility.set_if_neq(Visibility::Hidden);
@@ -308,10 +345,9 @@ fn strike(
             1 => vec![1.0 + FLASH],
             _ => vec![FLASH, 0.5 + FLASH],
         });
-        if let Some(playback) = options.audio.fx_playback() {
-            let sound = asset_server.load(format!("data://prim/snd/etc/lightning{sound}.wav"));
-            commands.spawn((AudioPlayer::new(sound), playback));
-        }
+        let path = format!("data://prim/snd/etc/lightning{sound}.wav");
+        let thunder = Sound::new(asset_server.load(path), Channel::Effect);
+        spawn_sound(&mut commands, &options.audio, thunder);
     }
     let Ok((mut color, mut visibility)) = light.single_mut() else {
         return;
@@ -333,7 +369,7 @@ impl Plugin for PrecipitationPlugin {
         app.add_systems(OnEnter(SceneState::GameWorld), set_up)
             .add_systems(
                 Update,
-                (fall, strike)
+                ((fall, rain_rings::spread).chain(), strike)
                     .after(super::weather::apply_weather_update)
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -367,7 +403,7 @@ mod tests {
             let mut focus = Vec3::new(700.0, 30.0, -200.0);
             for _ in 0..60 * 30 {
                 focus.x += 50.0 / 60.0;
-                falling.pass(180.0, focus, 1.0 / 60.0, &mut chance);
+                falling.pass(180.0, focus, &[], 1.0 / 60.0, &mut chance);
             }
             let count = falling.bits.len();
             assert!(usual.contains(&count), "{}: {count}", kind.texture);
@@ -377,10 +413,32 @@ mod tests {
                 assert!((-DEPTH..=RISES[1]).contains(&off.y), "{off}");
             }
             for _ in 0..60 * 30 {
-                falling.pass(0.0, focus, 1.0 / 60.0, &mut chance);
+                falling.pass(0.0, focus, &[], 1.0 / 60.0, &mut chance);
             }
             assert!(falling.bits.is_empty(), "{} never ends", kind.texture);
         }
+    }
+
+    /// Half of what is around the character is a lake.
+    #[test]
+    fn a_drop_ends_in_the_water_and_falls_on_beside_it() {
+        let mut chance = StdRng::seed_from_u64(4);
+        let mut rain = falling(&KINDS[0]);
+        let lake = Rect::new(0.0, -500.0, 500.0, 500.0);
+        let mut fallen_in = Vec::new();
+        for _ in 0..60 * 5 {
+            let water = [(lake, 7.0)];
+            fallen_in.extend(rain.pass(180.0, Vec3::ZERO, &water, 1.0 / 60.0, &mut chance));
+        }
+        // 360 a second come up, half of them over the lake.
+        assert!((600..900).contains(&fallen_in.len()), "{}", fallen_in.len());
+        assert!(fallen_in.iter().all(|at| at.x >= 0.0 && at.y == 7.0));
+        let below = |over_lake: bool| {
+            let below = |bit: &&Bit| bit.at.y < 7.0 && (bit.at.x >= 0.0) == over_lake;
+            rain.bits.iter().filter(below).count()
+        };
+        assert_eq!(below(true), 0);
+        assert!(below(false) > 0);
     }
 
     #[test]

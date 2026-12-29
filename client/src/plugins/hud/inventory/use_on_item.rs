@@ -314,12 +314,12 @@ fn on_use_on_item_button(
 /// does not also close a window and open the Esc menu behind it — see
 /// [`EscConsumed`](crate::plugins::hud::focus::EscConsumed).
 pub fn cancel_armed_item(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     mut pending: ResMut<PendingItemUse>,
     mut confirm: ResMut<UseOnItemConfirm>,
     mut consumed: ResMut<crate::plugins::hud::focus::EscConsumed>,
 ) {
-    if !crate::plugins::hud::focus::esc_pressed(&keys) {
+    if !keys.esc() {
         return;
     }
     // Nothing armed and no prompt open: this press is not ours.

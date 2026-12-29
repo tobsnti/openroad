@@ -1,5 +1,6 @@
 //! The S-key skill window: mastery boards with learnable skill cells,
-//! SP accounting, drag-to-underbar, and (right-click) withdrawal.
+//! SP accounting and drag-to-underbar. The window of a potion that takes
+//! skills back has the same boards.
 
 pub mod model;
 pub mod practice;
@@ -14,10 +15,13 @@ pub struct SkillWindowPlugin;
 
 impl Plugin for SkillWindowPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
 
+        app.add_key_action(model::SKILL_KEY);
+
         app.init_resource::<model::SkillWindowState>()
-            .init_resource::<withdrawal::SkillWithdrawalState>()
+            .init_resource::<withdrawal::Withdrawal>()
             .init_resource::<model::SkillTreeRace>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_skill_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_skill_window)
@@ -28,13 +32,11 @@ impl Plugin for SkillWindowPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_skill_window
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_skill_window,
                     model::sync_quickslots_with_book,
                     ui::apply_skill_window_visibility,
                     practice::sync_practice_box,
                     ui::update_skill_tooltip,
-                    ui::update_skill_scroll_thumb,
                     // before the refresh, so the frame the layout appears
                     // in already paints the board and its numbers
                     (
@@ -42,9 +44,21 @@ impl Plugin for SkillWindowPlugin {
                         ui::refresh_skill_window.run_if(model::skill_window_needs_refresh),
                     )
                         .chain(),
-                    withdrawal::apply_skill_withdrawal,
-                    withdrawal::close_withdrawal_with_skill_window,
                 )
+                    .run_if(super::hud_scenes),
+            )
+            .add_systems(
+                Update,
+                (
+                    withdrawal::open_in_talk,
+                    withdrawal::open_by_use,
+                    withdrawal::close_with_dialog,
+                    withdrawal::sync_withdrawal_window,
+                    withdrawal::show_potion,
+                    withdrawal::sync_removal_box,
+                    withdrawal::reckon,
+                )
+                    .chain()
                     .run_if(super::hud_scenes),
             );
     }

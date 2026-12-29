@@ -33,6 +33,7 @@ use crate::plugins::textdata::Tables;
 
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState, ChatTab};
 use super::ui::{ChatInputBox, ChatWhisperEntries};
+use super::unheard::Listeners;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 
 /// A parsed outgoing message.
@@ -105,10 +106,10 @@ const BLOCK_COMMANDS: [(&str, BlockList, WhisperBlockAction); 4] = [
 ];
 
 /// The commands for the summon whose bar is up, `UIIT_KEY_COS_*` in
-/// textuisystem. `/charm` (L2026) is not among them: it presses the key that
-/// tames, and we have none.
-const PET_COMMANDS: [(&str, CosOrder); 8] = [
+/// textuisystem.
+const PET_COMMANDS: [(&str, CosOrder); 9] = [
     ("/attack", CosOrder::Attack),              // L2025 _ATTACK
+    ("/charm", CosOrder::Charm),                // L2026 _CHARM
     ("/unsummon", CosOrder::Recall),            // L2027 _RETURN
     ("/board", CosOrder::Ride),                 // L2028 _RIDING
     ("/dismount", CosOrder::Ride),              // L2029 _DISMOUNT
@@ -367,7 +368,7 @@ pub struct Orders<'w> {
 /// Enter/Esc handling for the input row (vanilla toggle behavior).
 #[allow(clippy::too_many_arguments)]
 pub fn handle_chat_enter(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     enter_consumed: Res<crate::plugins::hud::focus::EnterConsumed>,
     time: Res<Time>,
     mut focus: ResMut<InputFocus>,
@@ -379,6 +380,7 @@ pub fn handle_chat_enter(
     mut log: ResMut<SystemMessageLog>,
     nearby: Query<(Entity, &DisplayName, &NetworkId, &RemoteEntity)>,
     roster: Res<PartyRoster>,
+    listeners: Listeners,
     mut orders: Orders,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -398,8 +400,8 @@ pub fn handle_chat_enter(
     // (`hud::focus::confirm_focused_dialog_on_enter`, ordered before this).
     // Without the check, one Enter would both dismiss the dialog and drop the
     // player into the chat input underneath it.
-    let enter = crate::plugins::hud::focus::enter_pressed(&keys) && !enter_consumed.0;
-    let escape = crate::plugins::hud::focus::esc_pressed(&keys);
+    let enter = keys.enter() && !enter_consumed.0;
+    let escape = keys.esc();
     if !enter && !escape {
         return;
     }
@@ -520,6 +522,7 @@ pub fn handle_chat_enter(
     } else {
         parse_outgoing(&text, state.mode)
     };
+    let outgoing = outgoing.filter(|line| listeners.hear(line.chat_type, ui_strings, &mut log));
     let Some(outgoing) = outgoing else {
         editable.clear();
         close(&mut state, &mut focus);
@@ -683,7 +686,9 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
     use crate::plugins::hud::focus::EnterConsumed;
+    use crate::plugins::net::academy::AcademyRoster;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::guild::GuildRoster;
 
     /// #293: an unprefixed line follows the chat-mode dropdown, not the tab
     /// being read — that is the whole point of `GDR_CHAT_MODE_*`.
@@ -904,6 +909,8 @@ mod tests {
             .init_resource::<Tables>()
             .init_resource::<SystemMessageLog>()
             .init_resource::<PartyRoster>()
+            .init_resource::<GuildRoster>()
+            .init_resource::<AcademyRoster>()
             .init_resource::<NetworkEntities>()
             .add_message::<SlashCommand>()
             .add_message::<PartyAction>()

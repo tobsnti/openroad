@@ -6,16 +6,16 @@ use packets::agent::inventory::InventoryOperationResult;
 
 use super::journal::{open, Journals};
 use super::news::news;
-use super::turns;
-use crate::features::inventory::api::answer;
-use crate::quests::Goal;
+use super::{quest, turns};
+use crate::features::inventory::api::{answer, TAKEN};
+use crate::quests::{Goal, Task};
 use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.drops(drops);
-    r.wants(|world, uid, ref_id| open(world, uid).any(|(_, goal)| goal.item == Some(ref_id)));
+    r.wants(|world, uid, ref_id| open(world, uid).any(|(_, goal)| goal.item() == Some(ref_id)));
     r.on_items(count);
 }
 
@@ -31,12 +31,15 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
         return Vec::new();
     };
     let monster = monster.ref_id;
-    let asks = |goal: &Goal| goal.item.is_some() && goal.monsters.contains(&monster);
+    let asks = |goal: &Goal| match &goal.task {
+        Task::Gather { monsters, .. } => monsters.contains(&monster),
+        _ => false,
+    };
     let mut drops = Vec::new();
     for (quest, hunters) in turns::in_turn(world, killer, asks) {
         let uid = hunters[0];
         let goals = open(world, uid).filter(|(open, goal)| open.id == quest && asks(goal));
-        let mut items: Vec<u32> = goals.filter_map(|(_, goal)| goal.item).collect();
+        let mut items: Vec<u32> = goals.filter_map(|(_, goal)| goal.item()).collect();
         items.retain(|_| world.chance().u8(..100) < CHANCE);
         if !items.is_empty() {
             turns::had_turn(world, quest, uid);
@@ -63,7 +66,7 @@ fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
         };
         let mut before = after.clone();
         for (goal, count) in quest.goals.iter().zip(&mut before) {
-            if goal.item == Some(ref_id) {
+            if goal.item() == Some(ref_id) {
                 *count = count.saturating_add_signed(-more);
             }
         }
@@ -74,11 +77,8 @@ fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
     }
 }
 
-/// The item log's number for an item that the server takes [F OpenVSRO, e404152d5].
-const TAKEN: u8 = 41;
-
 /// Takes every piece of `items` out of the bag of the character `uid`, which gives
-/// them to an NPC.
+/// them to an NPC or has given up their quest.
 pub(super) fn hand_in(world: &mut World, uid: u32, items: &[u32]) {
     let Some(player) = world.player_mut(uid) else {
         return;
@@ -94,4 +94,13 @@ pub(super) fn hand_in(world: &mut World, uid: u32, items: &[u32]) {
         let gone = InventoryOperationResult::Removed { slot, kind: 0 };
         world.send(session, answer(Ok(gone)));
     }
+}
+
+/// What the character `uid` has in its bag for the quest `id` alone.
+pub(super) fn things(world: &World, uid: u32, id: u32) -> Vec<u32> {
+    let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
+        return Vec::new();
+    };
+    let items = player.character.bag.iter().map(|held| held.ref_id);
+    items.filter(|item| quest.owns(*item)).collect()
 }

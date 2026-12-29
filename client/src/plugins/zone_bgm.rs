@@ -22,14 +22,14 @@
 //!   so once per crossing in the log. Silence would otherwise be indis-
 //!   tinguishable from a bug.
 //! * Muted BGM is a *paused sink*, not a missing entity, exactly as the intro
-//!   does (#647): the track is spawned with
-//!   [`AudioOptions::bgm_playback_settings`] so turning BGM on mid-zone starts
-//!   it, and [`apply_zone_bgm_options`] carries the live slider/checkbox onto
-//!   the playing sink.
+//!   does (#647): [`spawn_sound`] starts the track on [`Channel::Music`], so
+//!   turning BGM on mid-zone starts it and the live slider/checkbox reach the
+//!   playing sink.
 
 use bevy::prelude::*;
 
 use crate::assets::textdata::zonesound::ZoneSound;
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::settings::options::GameOptions;
 use crate::scenes::SceneState;
@@ -123,31 +123,11 @@ pub fn update_zone_bgm(
             for entity in playing.iter() {
                 commands.entity(entity).despawn();
             }
-            commands.spawn((
-                AudioPlayer::new(asset_server.load(track.clone())),
-                options.audio.bgm_playback_settings(),
-                ZoneBackgroundMusic,
-                Name::from("Zone Background Music"),
-            ));
+            let sound = Sound::new(asset_server.load(track.clone()), Channel::Music);
+            if let Some(mut music) = spawn_sound(&mut commands, &options.audio, sound) {
+                music.insert((ZoneBackgroundMusic, Name::from("Zone Background Music")));
+            }
             state.zone = Some(zone);
-        }
-    }
-}
-
-/// Carries the live BGM slider/checkbox onto the playing zone track (#647).
-///
-/// Runs in the module that owns the consumer and is gated on the options
-/// resource changing, never computed in `Plugin::build`.
-pub fn apply_zone_bgm_options(
-    options: Res<GameOptions>,
-    mut sinks: Query<&mut AudioSink, With<ZoneBackgroundMusic>>,
-) {
-    for mut sink in sinks.iter_mut() {
-        sink.set_volume(options.audio.bgm_gain());
-        if options.audio.bgm_enabled {
-            sink.play();
-        } else {
-            sink.pause();
         }
     }
 }
@@ -176,10 +156,6 @@ impl Plugin for ZoneBgmPlugin {
             .add_systems(
                 Update,
                 update_zone_bgm.run_if(in_state(SceneState::GameWorld)),
-            )
-            .add_systems(
-                PreUpdate,
-                apply_zone_bgm_options.run_if(crate::plugins::settings::live::options_changed),
             );
     }
 }

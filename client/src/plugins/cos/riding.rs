@@ -526,6 +526,9 @@ pub fn handle_cos_commands(
                     out.send(PetActionRequest::Follow { pet_unique_id: uid });
                 }
             }
+            CosCommand::Charm(uid) => {
+                out.send(PetActionRequest::Charm { pet_unique_id: uid });
+            }
         }
     }
     if !list_mut.is_empty() {

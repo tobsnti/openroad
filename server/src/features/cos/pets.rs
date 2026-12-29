@@ -254,6 +254,7 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
         hp,
         hgp: pet.hgp,
         spared_until: world.steps() + SPARED,
+        hurt_by: 0,
         position: place.unwrap_or_else(|wall| wall),
         walk: None,
         speed: data.run_speed,
@@ -428,7 +429,7 @@ pub(super) fn vanish(world: &mut World, uid: u32) {
 /// The character `uid` leaves, and its pets with it. They stay called.
 fn leaves(world: &mut World, uid: u32) {
     let all = world.companions_of(uid);
-    let pets = all.filter(|(_, companion)| companion.kind != CosKind::Transport);
+    let pets = all.filter(|(_, companion)| companion.kind.is_pet());
     let pets = pets.map(|(pet, companion)| (pet, companion.hp));
     for (pet, hp) in pets.collect::<Vec<_>>() {
         if hp > 0 {
