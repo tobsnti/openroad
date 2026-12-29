@@ -609,8 +609,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop or of what the use of an item
-gives, a visit to an NPC, or a trial.
+A line of its journal is a `Task`: kills of monsters or of characters, pieces of what monsters drop
+or of what the use of an item gives, a visit to an NPC, or a trial.
 
 To give another quest that asks for one of these:
 
@@ -643,6 +643,12 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 [shard-export.md](shard-export.md) no champion comes up, and such a quest is not given. What a quest
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+
+The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
+that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
+guilds instead of monsters, the quest is for kills of characters: a dead one counts by the suit it
+wears and by its level, in the shrines and in the hall in front of them, whatever job who killed it
+has (`slain` in `hunt.rs`). The regions are our choice, since the original has them in its scripts.
 
 An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
 `server/data/quest_takers.tsv` has another level, a country that the character has to be from, or

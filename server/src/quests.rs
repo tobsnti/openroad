@@ -169,8 +169,8 @@ pub enum Task {
         monsters: Vec<u32>,
         item: u32,
     },
-    /// Kills of characters in the shrines, from this level on and in the suit of one of these
-    /// jobs.
+    /// Kills of characters in the shrines of Egypt that wear the suit of one of these jobs, from
+    /// this level on. The original has the region in its scripts, which we do not know.
     Slay {
         jobs: Vec<Job>,
         level: u8,

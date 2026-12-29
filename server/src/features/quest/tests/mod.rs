@@ -7,6 +7,7 @@ mod gifts;
 mod hearts;
 mod marks;
 mod party;
+mod slain;
 mod tools;
 mod trial;
 mod visits;

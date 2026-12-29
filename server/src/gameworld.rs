@@ -17,7 +17,7 @@ use crate::nest::Nest;
 use crate::store::Position;
 
 /// The regions of the shrines of Egypt, which are in copies of worlds, and of the hall in front of
-/// them, which all share [V PK2, gameworldconfigdata.txt].
+/// them, which is in the world that all share [V PK2, gameworldconfigdata.txt].
 pub(crate) const SHRINES: RangeInclusive<u16> = 0x800A..=0x8010;
 
 /// A world of which there are copies.

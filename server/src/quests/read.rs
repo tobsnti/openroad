@@ -557,10 +557,7 @@ impl Tables<'_> {
                     line: (*line).to_owned(),
                     count: match task {
                         Task::Tool(_) => self.pieces(line)?,
-                        // The other number of "20 Thieves at Level 105 and Higher" is the level.
-                        Task::Slay { .. } => numbers(self.text(Some(line))?)
-                            .next()
-                            .ok_or_else(|| format!("{line} says no number"))?,
+                        Task::Slay { .. } => self.deaths(line)?,
                         _ => 1,
                     },
                     task,
@@ -588,6 +585,13 @@ impl Tables<'_> {
         let text = self.text(Some(line))?;
         let one = !text.contains(|c: char| c.is_ascii_digit());
         let count = if one { Some(1) } else { count(text) };
+        count.ok_or_else(|| format!("{line} says no number"))
+    }
+
+    /// How many characters have to die for the `line`: the first number in "Executing 20
+    /// Thieves at Level 105 and Higher (%d)".
+    fn deaths(&self, line: &str) -> Result<u32, String> {
+        let count = numbers(self.text(Some(line))?).next();
         count.ok_or_else(|| format!("{line} says no number"))
     }
 
@@ -958,7 +962,7 @@ fn count(line: &str) -> Option<u32> {
 }
 
 /// The numbers in `text`.
-fn numbers(text: &str) -> impl Iterator<Item = u32> {
+fn numbers(text: &str) -> impl Iterator<Item = u32> + '_ {
     let numbers = text.split(|c: char| !c.is_ascii_digit());
     numbers.filter_map(|digits| digits.parse().ok())
 }
