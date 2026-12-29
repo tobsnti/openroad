@@ -494,6 +494,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot the use selected item while dead.",
     },
     ErrorRow {
+        code: 0x1892,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CHAR_SKIN_ERR_ARMOR",
+        fallback: "To transgend your character, you must first unarm and empty your equipment and extended equipment slots(avatar slots).",
+    },
+    ErrorRow {
         code: 0x1894,
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_OVERLAP",
