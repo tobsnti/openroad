@@ -776,6 +776,9 @@ impl From<ItemUseRequest> for Bytes {
 /// code is the client's table (`error_text::ITEM_OPERATION`).
 pub const ITEM_USE_ERROR_REUSE_DELAY: u16 = 0x185B;
 pub const ITEM_USE_ERROR_ITEM_GONE: u16 = 0x1809;
+/// The quest that the item is for says itself why it cannot be used, with 0x30EC before
+/// this answer [F OpenVSRO, e404152d5].
+pub const ITEM_USE_ERROR_QUEST: u16 = 2;
 
 /// 0x305C — an entity used an item, and whoever sees it is shown the item's
 /// effect: the entity and the item's itemdata row. The vSRO server sends it

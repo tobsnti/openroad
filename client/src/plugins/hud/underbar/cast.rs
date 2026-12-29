@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
 use packets::agent::pet::CosKind;
-use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
+use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse, ITEM_USE_ERROR_QUEST};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
@@ -380,8 +380,8 @@ pub fn log_item_use_response(
                 refusals.write(refusal);
                 // The original says nothing for a code without a text. A press
                 // that does nothing looks like a broken client, so the player
-                // reads the code and can quote it.
-                if refusal.row().is_none() {
+                // reads the code and can quote it. A quest has said why.
+                if refusal.row().is_none() && *code != ITEM_USE_ERROR_QUEST {
                     log.tell(format!("The server refused this item (code {code:#06x})."));
                 }
             }
@@ -597,10 +597,10 @@ mod tests {
     }
 
     /// The original has a text for a second horse and none for a scroll during
-    /// a teleport: there the player reads the code.
+    /// a teleport: there the player reads the code. A quest has its own words.
     #[test]
     fn an_item_that_is_refused_says_why() {
-        let codes = [0x185C, 0x1869];
+        let codes = [0x185C, 0x1869, ITEM_USE_ERROR_QUEST];
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ItemUseGate>()

@@ -1,6 +1,6 @@
-//! What a quest asks for that monsters drop. A piece falls for one character,
-//! nobody else gets it while it is kept for that one, and it counts as long as it
-//! is in the bag.
+//! What a quest asks for that monsters drop, and the tools ([`super::tools`]) that they
+//! drop for it. A piece falls for one character, nobody else gets it while it is kept for
+//! that one, and it counts as long as it is in the bag.
 
 use packets::agent::inventory::InventoryOperationResult;
 
@@ -16,13 +16,27 @@ use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.drops(drops);
-    r.wants(|world, uid, ref_id| open(world, uid).any(|(_, goal)| goal.item() == Some(ref_id)));
+    r.wants(|world, uid, ref_id| open(world, uid).any(|(_, goal)| goal.owns(ref_id)));
     r.on_items(count);
 }
 
-/// How many of 100 monsters drop a piece. This is our own choice: the original's
-/// number is not known [U].
+/// How many of 100 monsters drop a piece or a tool. This is our own choice: the
+/// original's number is not known [U].
 const CHANCE: u8 = 50;
+
+/// What the monsters of the model `monster` drop for the `goal`, if they do, and how many
+/// of 100. Those that a tool calls have what there is with it.
+fn drop(goal: &Goal, monster: u32) -> Option<(u32, u8)> {
+    match &goal.task {
+        Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, CHANCE)),
+        Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, CHANCE)),
+        Task::Tool(tool) => {
+            let called = tool.calls.iter().any(|(called, _)| *called == monster);
+            called.then_some((tool.piece, tool.chance))
+        }
+        _ => None,
+    }
+}
 
 /// What `monster`, which the character `killer` killed, drops for quests: for each
 /// quest one piece for a goal at most, and for who is next in turn. Its turn is
@@ -32,20 +46,16 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
         return Vec::new();
     };
     let monster = monster.ref_id;
-    let asks = |goal: &Goal| match &goal.task {
-        Task::Gather { monsters, .. } => monsters.contains(&monster),
-        _ => false,
-    };
     let mut drops = Vec::new();
-    for (quest, hunters) in turns::in_turn(world, killer, asks) {
+    for (quest, hunters) in turns::in_turn(world, killer, |goal| drop(goal, monster).is_some()) {
         let uid = hunters[0];
-        let goals = open(world, uid).filter(|(open, goal)| open.id == quest && asks(goal));
-        let mut items: Vec<u32> = goals.filter_map(|(_, goal)| goal.item()).collect();
-        items.retain(|_| world.chance().u8(..100) < CHANCE);
+        let goals = open(world, uid).filter(|(open, _)| open.id == quest);
+        let mut items: Vec<_> = goals.filter_map(|(_, goal)| drop(goal, monster)).collect();
+        items.retain(|(_, chance)| world.chance().u8(..100) < *chance);
         if !items.is_empty() {
             turns::had_turn(world, quest, uid);
         }
-        drops.extend(items.into_iter().map(|item| (uid, Item::one(0, item))));
+        drops.extend(items.into_iter().map(|(item, _)| (uid, Item::one(0, item))));
     }
     drops
 }

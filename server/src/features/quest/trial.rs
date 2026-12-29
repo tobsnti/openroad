@@ -10,21 +10,20 @@
 //! is.
 
 use std::collections::BTreeMap;
-use std::f32::consts::TAU;
 
 use packets::agent::quest::QuestNotice;
 
+use super::foe::come_up;
 use super::talk::{matter_with, Matter};
 use super::{journal, quest};
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
-use crate::nest::Tactics;
 use crate::outfit::worn_suit;
-use crate::quests::{Foe, Quest, Trial};
+use crate::quests::{Quest, Trial};
 use crate::registrar::Registrar;
+use crate::talk;
 use crate::tick::{self, Stage, STEPS_PER_SECOND};
 use crate::world::World;
-use crate::{sight, talk};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Trials>();
@@ -41,9 +40,6 @@ const EMPTY: u32 = 60_000;
 
 /// How many seconds after its death a character is brought back.
 const FAREWELL: u32 = 15;
-
-/// How far a foe sees, which goes for the character from where it comes up.
-const SIGHT: f32 = 250.0;
 
 /// The trials that go on, by their copies.
 #[derive(Default)]
@@ -202,27 +198,6 @@ fn time_left(world: &mut World, there: &[u32], id: u32, seconds: u32) {
     for uid in there {
         journal::time_left(world, *uid, id, seconds / 60);
     }
-}
-
-/// `foe` comes up in the copy `layer` and goes for whoever is there.
-fn come_up(world: &mut World, layer: Layer, foe: &Foe) -> u32 {
-    let chance = world.chance();
-    let (angle, share) = (chance.f32() * TAU, chance.f32());
-    let [least, most] = foe.away;
-    let away = least + (most - least) * share;
-    let place = foe.place.in_layer(layer);
-    let (Ok(up) | Err(up)) = world.refdata().ground.beside(place, angle, away);
-    let uid = world.place_monster(foe.model, up).expect("a foe has a row");
-    let monster = world.monster_mut(uid).expect("it was just placed");
-    monster.tactics = Tactics {
-        chase: f32::INFINITY,
-        sight: SIGHT,
-        aggressive: true,
-        ..Tactics::default()
-    };
-    sight::monster_returned(world, uid);
-    world.appeared(uid);
-    uid
 }
 
 /// Everybody who is in the copy `layer` for its trial has passed it, and it closes.

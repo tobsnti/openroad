@@ -1,0 +1,253 @@
+//! The tools of quests: an item that the character uses to get what a quest asks for.
+//!
+//! Idea: a tool calls monsters that drop the pieces ([`super::gather`]), or gives one by
+//! chance, at once or when the character has worked with it for some seconds. Whatever it
+//! does meanwhile, even a teleport, does not matter: only the player stops the work
+//! [F OpenVSRO, e404152d5].
+
+use std::collections::BTreeMap;
+
+use packets::agent::inventory::ITEM_USE_ERROR_QUEST;
+use packets::agent::quest::{
+    QuestGatheringBegin, QuestGatheringCancelRequest, QuestGatheringCancelResponse, QuestNotice,
+};
+
+use super::foe::come_up;
+use super::talk::{self, Matter};
+use super::{journal, visit};
+use crate::features::inventory::api::{stow, tell_given, GIVEN};
+use crate::features::monster::api::take_away;
+use crate::quests::{Foe, Quest, Tool};
+use crate::registrar::{Phases, Registrar};
+use crate::store::Item;
+use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::walk::distance;
+use crate::world::{Player, Reason, SessionId, World};
+
+pub(super) fn register(r: &mut Registrar) {
+    r.state::<Tools>();
+    r.item_tells((3, 3, 9, 0), may, used);
+    r.handle(stop, Phases::GAME);
+    r.on_kill(|world, _, uid| {
+        world.state_mut::<Tools>().called.remove(&uid);
+    });
+    r.timer(Stage::Timers, tick);
+}
+
+/// How far from the character the monsters that it calls come up, at least and at most
+/// [F OpenVSRO, e404152d5].
+const AROUND: [f32; 2] = [20.0, 100.0];
+
+/// They leave after five minutes. In the original some never do [F OpenVSRO, e404152d5].
+const STAYS: u64 = 5 * 60 * STEPS_PER_SECOND;
+
+/// What the client shows of a tool that cannot be used, where its quest has no words for
+/// it, and of a full bag [V PK2].
+const CANNOT: &str = "UIIT_MSG_QUEST_ERR_CANNOT_USE_ITEM";
+const FULL: &str = "UIIT_MSG_STRGERR_INVENTORY_FULL";
+
+#[derive(Default)]
+struct Tools {
+    /// The work of the characters, by their ids in the store.
+    works: BTreeMap<u32, Work>,
+    /// The monsters that were called, by their unique ids.
+    called: BTreeMap<u32, Called>,
+}
+
+struct Work {
+    quest: u32,
+    tool: u32,
+    /// The step at which it is done.
+    ends: u64,
+}
+
+struct Called {
+    /// The id of the character that did.
+    by: u32,
+    /// The step at which it leaves.
+    leaves: u64,
+}
+
+/// The tool of `quest` that is for the goal `number`.
+pub(super) fn of(quest: &Quest, number: u8) -> Option<&Tool> {
+    let mut goals = journal::goals(quest);
+    goals.find(|(goal, _)| *goal == number)?.1.tool()
+}
+
+/// The tool that `item` is for the character `uid` as long as it needs more pieces, and
+/// the quest that asks for them.
+fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
+    let mut open = journal::open(world, uid);
+    open.find_map(|(quest, goal)| {
+        let tool = goal.tool().filter(|tool| tool.item == item)?;
+        Some((quest, tool))
+    })
+}
+
+/// The tool that `item` is for the character `uid`, or the key of what its client shows if
+/// it cannot be used now.
+fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
+    let character = &world.player(uid).ok_or(CANNOT)?.character;
+    let Some((_, tool)) = needed(world, uid, item) else {
+        let quests = world.refdata().quests().iter();
+        let taken = quests.filter(|quest| journal::state(world, uid, quest.id).is_some());
+        let mut tools = taken.flat_map(Quest::tools);
+        let tool = tools.find(|tool| tool.item == item);
+        return Err(tool
+            .and_then(|tool| tool.enough.as_deref())
+            .unwrap_or(CANNOT));
+    };
+    let tools = world.state::<Tools>();
+    let mut called = tools.called.values();
+    // Who still has the tool would call one monster after the other.
+    let waits = tool.stays() && called.any(|called| called.by == character.id);
+    if waits || tools.works.contains_key(&character.id) {
+        return Err(CANNOT);
+    }
+    let mut places = tool.places.iter();
+    let near = places.any(|(place, reach)| distance(character.position, *place) <= *reach);
+    if !near && !tool.places.is_empty() {
+        return Err(tool.elsewhere.as_deref().unwrap_or(CANNOT));
+    }
+    if tool.calls.is_empty() && character.free_slots().next().is_none() {
+        return Err(tool.no_room.as_deref().unwrap_or(FULL));
+    }
+    Ok(tool)
+}
+
+/// Whether one of the tools `item` is gone when the character `uid` uses it now. If it
+/// cannot, its client is told why.
+fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
+    let text = match can(world, uid, item) {
+        Ok(tool) => return Ok(!tool.stays()),
+        Err(text) => text.to_owned(),
+    };
+    tell(world, uid, Some(text));
+    Err(ITEM_USE_ERROR_QUEST)
+}
+
+/// The character `uid` used the tool `item`, or begins to work with it.
+fn used(world: &mut World, uid: u32, item: u32) {
+    let (Some((quest, tool)), Some(player)) = (needed(world, uid, item), world.player(uid)) else {
+        return;
+    };
+    let (quest, seconds) = (quest.id, tool.seconds);
+    if seconds == 0 {
+        return done(world, uid, item);
+    }
+    let (character, session) = (player.character.id, player.session);
+    let work = Work {
+        quest,
+        tool: item,
+        ends: world.steps() + u64::from(seconds) * STEPS_PER_SECOND,
+    };
+    world.state_mut::<Tools>().works.insert(character, work);
+    world.send(session, QuestGatheringBegin { quest, seconds }.into());
+}
+
+/// What the character `uid` used the tool `item` for comes, if it still needs that.
+fn done(world: &mut World, uid: u32, item: u32) {
+    let Some(tool) = needed(world, uid, item).map(|(_, tool)| tool.clone()) else {
+        return;
+    };
+    if !tool.calls.is_empty() {
+        return call(world, uid, &tool.calls);
+    }
+    let found = match world.chance().u8(..100) < tool.chance {
+        true => Some(tool.piece),
+        false => {
+            tell(world, uid, tool.failed);
+            tool.bad
+        }
+    };
+    let Some((found, session)) = found.zip(world.session_of(uid)) else {
+        return;
+    };
+    match stow(world, uid, Item::one(0, found), GIVEN) {
+        Ok(held) => tell_given(world, session, &held),
+        Err(_) => tell(world, uid, tool.no_room.or(Some(FULL.to_owned()))),
+    }
+}
+
+/// The monsters `models` come up around the character `uid`, so many of each.
+fn call(world: &mut World, uid: u32, models: &[(u32, u8)]) {
+    let Some(player) = world.player(uid) else {
+        return;
+    };
+    let (by, place) = (player.character.id, player.character.position);
+    let leaves = world.steps() + STAYS;
+    for &(model, count) in models {
+        let away = AROUND;
+        let foe = Foe { model, place, away };
+        for _ in 0..count {
+            let monster = come_up(world, place.layer, &foe);
+            let called = &mut world.state_mut::<Tools>().called;
+            called.insert(monster, Called { by, leaves });
+        }
+    }
+}
+
+/// The work that is done shows, and the monsters whose time is up leave.
+fn tick(world: &mut World) {
+    let now = world.steps();
+    let tools = world.state_mut::<Tools>();
+    let works = tools.works.extract_if(.., |_, work| work.ends <= now);
+    let works: Vec<(u32, Work)> = works.collect();
+    let gone = tools
+        .called
+        .extract_if(.., |_, called| called.leaves <= now);
+    let gone: Vec<(u32, Called)> = gone.collect();
+    for (monster, _) in gone {
+        take_away(world, monster);
+    }
+    for (character, work) in works {
+        let its = |player: &(u32, &Player)| player.1.character.id == character;
+        // A teleport gives it another unique id.
+        let player = world.players().find(its).map(|(uid, _)| uid);
+        if let Some(uid) = player {
+            done(world, uid, work.tool);
+        }
+    }
+}
+
+/// 0x70DB: the player stops the work for a quest. The tool is gone all the same.
+fn stop(
+    world: &mut World,
+    session: SessionId,
+    request: QuestGatheringCancelRequest,
+) -> Result<(), Reason> {
+    let uid = world.uid(session)?;
+    let quest = request.quest;
+    let answer = match journal::state(world, uid, quest) {
+        Some(_) => QuestGatheringCancelResponse::Cancelled { quest },
+        None => QuestGatheringCancelResponse::Refused { code: 2 },
+    };
+    let character = world.player(uid).map(|player| player.character.id);
+    let works = &mut world.state_mut::<Tools>().works;
+    works.retain(|by, work| Some(*by) != character || work.quest != quest);
+    world.send(session, answer.into());
+    Ok(())
+}
+
+/// The character `uid` heard all that the NPC has to say of the quest `id`, and gets the
+/// tool once more.
+pub(super) fn refill(world: &mut World, uid: u32, id: u32) {
+    let tool = match talk::matter_with(world, uid, id) {
+        Some((quest, Matter::Refill(goal))) => of(quest, goal).cloned(),
+        _ => None,
+    };
+    let Some(tool) = tool else {
+        return crate::talk::dismiss(world, uid);
+    };
+    match visit::hand_over(world, uid, &tool.given) {
+        true => crate::talk::dismiss(world, uid),
+        false => talk::last_word(world, uid, tool.full.last().cloned()),
+    }
+}
+
+/// The client of the character `uid` shows the `text`, if there is one.
+fn tell(world: &mut World, uid: u32, text: Option<String>) {
+    if let (Some(text), Some(session)) = (text, world.session_of(uid)) {
+        world.send(session, QuestNotice { text }.into());
+    }
+}

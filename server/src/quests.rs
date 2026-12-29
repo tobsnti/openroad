@@ -189,9 +189,9 @@ pub struct Trial {
     pub takes: Vec<Stack>,
 }
 
-/// Pieces of an item that the character gets when it uses another one, the tool, which is
-/// gone then. The tool calls monsters that drop them, or gives one by chance. Its texts go
-/// by their keys.
+/// Pieces of an item that the character gets when it uses another one, the tool, one of
+/// which is gone then. The tool calls monsters that drop them, or gives one by chance. Its
+/// texts go by their keys.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
     pub item: u32,
@@ -223,7 +223,14 @@ pub struct Tool {
     pub full: Speech,
 }
 
-/// A monster of a trial, and where it comes up.
+impl Tool {
+    /// Whether it is not gone when it is used: the NPC hands it over only once.
+    pub fn stays(&self) -> bool {
+        !self.given.is_empty() && self.again.is_empty()
+    }
+}
+
+/// A monster that comes up for a quest, and where.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Foe {
     pub model: u32,
@@ -264,7 +271,7 @@ impl Goal {
     }
 
     /// Whether the character gets `item` for this goal alone.
-    fn owns(&self, item: u32) -> bool {
+    pub fn owns(&self, item: u32) -> bool {
         let tool = self.tool();
         let tool = tool.is_some_and(|tool| tool.item == item || tool.bad == Some(item));
         tool || self.item() == Some(item)
@@ -293,6 +300,11 @@ impl Quest {
         self.goals.iter().filter_map(Goal::visit)
     }
 
+    /// The tools that the character gets pieces with.
+    pub fn tools(&self) -> impl Iterator<Item = &Tool> {
+        self.goals.iter().filter_map(Goal::tool)
+    }
+
     /// Its trial, if it has one, and the number of the goal that this is.
     pub fn trial(&self) -> Option<(u8, &Trial)> {
         let mut goals = (1..).zip(&self.goals);
@@ -310,9 +322,8 @@ impl Quest {
     fn needs(&self) -> impl Iterator<Item = &Stack> {
         let taken = self.visits().flat_map(|visit| &visit.takes);
         let trial = self.goals.iter().filter_map(Goal::trial);
-        let tools = self.goals.iter().filter_map(Goal::tool);
         let taken = taken.chain(trial.flat_map(|trial| &trial.takes));
-        taken.chain(tools.flat_map(|tool| &tool.given))
+        taken.chain(self.tools().flat_map(|tool| &tool.given))
     }
 
     /// What its NPC hands over with it: whatever the character needs and no other gives.

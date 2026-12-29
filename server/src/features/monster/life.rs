@@ -193,7 +193,7 @@ fn tend(world: &mut World) {
 }
 
 /// Monster `uid` is no more, dead or alive, and who knows it is told (0x3016).
-pub(super) fn take_away(world: &mut World, uid: u32) {
+pub(crate) fn take_away(world: &mut World, uid: u32) {
     fight::end(world, uid);
     combat::forget(world, uid);
     for session in world.observers(uid) {

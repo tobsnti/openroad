@@ -278,6 +278,12 @@ pub(crate) enum ItemUse {
         may: fn(&World, u32, &ItemUseRequest) -> Result<(), u16>,
         used: fn(&mut World, u32, ItemUseRequest),
     },
+    /// The module says why it cannot be used, and whether it is used up
+    /// ([`Registrar::item_tells`]).
+    Tells {
+        may: fn(&mut World, u32, u32) -> Result<bool, u16>,
+        used: fn(&mut World, u32, u32),
+    },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -875,6 +881,18 @@ impl Registrar {
         used: fn(&mut World, uid: u32, request: ItemUseRequest),
     ) {
         self.add_item_use(kind, ItemUse::With { may, used });
+    }
+
+    /// As [`Registrar::item_use`], for an item whose module tells the player in its own words
+    /// why it cannot be used now, such as the tool of a quest. `may` says whether one of it
+    /// is used up, too.
+    pub fn item_tells(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&mut World, uid: u32, ref_id: u32) -> Result<bool, u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32),
+    ) {
+        self.add_item_use(kind, ItemUse::Tells { may, used });
     }
 
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
