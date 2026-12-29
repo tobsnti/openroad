@@ -6,7 +6,7 @@ use packets::agent::ingame::{NoticeUpdate, ShrineTimes};
 use packets::agent::shrine::ShrinePoints;
 use packets::Packet;
 
-use super::{standing, Shrine, Standing, Standings};
+use super::{region, standing, Shrine, Standing, Standings, HALL};
 use crate::clock::{civil_time, unix_now};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::timetable::{Period, Timetable};
@@ -38,9 +38,6 @@ pub(super) struct Seen(pub(super) Option<u64>);
 
 /// How many minutes before a shrine opens those in front of it are told [F OpenVSRO, e404152d5].
 const WARNINGS: [u8; 3] = [30, 10, 5];
-
-/// The hall in front of the shrines.
-const HALL: &str = "INS_TEMPLE_DEFAULT";
 
 /// Once a second, and when the server starts, before anybody is in the game.
 pub(super) fn run(world: &mut World) {
@@ -125,7 +122,7 @@ fn warn(world: &mut World, shrine: Shrine, minutes: u8) {
     tell(
         world,
         NoticeUpdate::ShrineSoon { shrine, minutes },
-        |world, uid| super::place(world, uid) == Some(HALL),
+        |world, uid| region(world, uid) == HALL,
     );
 }
 
