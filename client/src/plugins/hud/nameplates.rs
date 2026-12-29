@@ -19,7 +19,8 @@
 //! stands the title of an open stall ([`StallOwner`]), which stays when the names
 //! are switched off [F OpenVSRO, e404152d5]. A beginner has a sprout left of its name
 //! ([`NameFlags`]), and who wears the suit of a job has the mark of it right of the name
-//! ([`WornSuit`]).
+//! ([`WornSuit`]) and no guild over it. The own plate says the alias of the job then, in
+//! place of the name [F OpenVSRO, e404152d5].
 
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
@@ -40,6 +41,7 @@ use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::murder::Marked;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
@@ -595,6 +597,7 @@ pub fn update_nameplates(
             Option<&Marked>,
             Option<&NameFlags>,
             Option<&WornSuit>,
+            Option<&CharacterInfo>,
         ),
         With<Player>,
     >,
@@ -719,7 +722,7 @@ pub fn update_nameplates(
         // The pet of a suit wears the suit of its owner too (`WornSuit`), and has no mark.
         let suit = suit.filter(|_| matches!(kind, RemoteEntity::Player));
         let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
-        let above = lines_above(guild, stall);
+        let above = lines_above(guild.filter(|_| suit.is_none()), stall);
         if !shows_name && above.is_empty() {
             continue;
         }
@@ -758,13 +761,18 @@ pub fn update_nameplates(
         });
     }
     // our own character's plate (never a hover target)
-    if let Ok((entity, head, name, stall, marked, flags, suit)) = local.single() {
-        let above = lines_above(input.roster.tag(&name.0).as_ref(), stall);
+    if let Ok((entity, head, name, stall, marked, flags, suit, info)) = local.single() {
+        let guild = input.roster.tag(&name.0).filter(|_| suit.is_none());
+        let above = lines_above(guild.as_ref(), stall);
+        let alias = info
+            .and_then(|info| info.job.as_ref())
+            .map(|job| job.job_name.as_str())
+            .filter(|alias| !alias.is_empty());
         let shows_name = toggle_on(&options, OPT_OWN_NAME);
-        let name = if shows_name {
-            name.0.clone()
-        } else {
-            String::new()
+        let name = match (shows_name, suit, alias) {
+            (false, ..) => String::new(),
+            (true, Some(_), Some(alias)) => alias.to_owned(),
+            (true, ..) => name.0.clone(),
         };
         let world = head.over(NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && above.is_empty()));
@@ -905,6 +913,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::proj;
     use bevy::time::TimeUpdateStrategy;
+    use packets::agent::character_data::JobInfo;
     use packets::agent::guild_union::UnionData;
     use packets::agent::prelude::NAME_FLAG_BEGINNER;
 
@@ -1244,6 +1253,61 @@ mod tests {
         options.gameplay.toggles.insert(OPT_OWN_NAME, false);
         app.update();
         assert!(sprouts(&mut app).is_empty());
+    }
+
+    #[test]
+    fn in_a_suit_the_guild_is_gone_and_the_own_plate_has_the_alias() {
+        let mut app = app();
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(record());
+        let guild = GuildTag {
+            name: "Dawn".to_owned(),
+            granted_nick: String::new(),
+        };
+        let suited = stand(&mut app, "suited", 100);
+        app.world_mut().entity_mut(suited).insert(guild.clone());
+        let other = stand(&mut app, "other", 110);
+        app.world_mut().entity_mut(other).insert(guild);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
+        let job = JobInfo {
+            job_name: "Fox".into(),
+            job_type: 2,
+            job_level: 1,
+            job_exp: 0,
+            job_contribution: 0,
+            job_reward: 0,
+        };
+        let info = CharacterInfo {
+            job: Some(job),
+            ..default()
+        };
+        let own = (Player, DisplayName("Grunt".into()), at, info);
+        let own = app.world_mut().spawn(own).id();
+        app.update();
+
+        let colors = NameplateColors::default();
+        let none = (String::new(), Color::WHITE);
+        let dawn = ("[Dawn]".to_owned(), colors.guild);
+        let roadmen = ("[Roadmen]".to_owned(), colors.own_guild);
+        let expected = [
+            ("Grunt".to_owned(), [roadmen, none.clone()]),
+            ("other".to_owned(), [dawn.clone(), none.clone()]),
+            ("suited".to_owned(), [dawn, none.clone()]),
+        ];
+        assert_eq!(plates(&mut app), expected);
+
+        app.world_mut().entity_mut(own).insert(WornSuit(Job::Thief));
+        app.world_mut()
+            .entity_mut(suited)
+            .insert(WornSuit(Job::Trader));
+        app.update();
+        let in_suit = |name: &str, line| (name.to_owned(), [line, none.clone()]);
+        let dawn = ("[Dawn]".to_owned(), colors.guild);
+        let expected = [
+            in_suit("Fox", none.clone()),
+            in_suit("other", dawn),
+            in_suit("suited", none.clone()),
+        ];
+        assert_eq!(plates(&mut app), expected);
     }
 
     /// The names on screen with the mark of a job by them, and the picture of each.
