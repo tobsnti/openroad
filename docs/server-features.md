@@ -406,12 +406,17 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
+say <character> <text key>
 festival [<name> <on|off|calendar>]
 mission <number> <uid>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
 `notice` is read by everyone in the game, as a game master's notice is.
+
+`say` has every NPC and monster of that number in `characterdata` say a text of the players' own
+files. Whoever sees one reads it in the chat and over its head, such as the Tiger Girl's
+`say 1954 SN_TALK_QNO_RM_OLDWOMAN_6_17`.
 
 `festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
 and says which of them go on.

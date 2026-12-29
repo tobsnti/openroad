@@ -56,7 +56,7 @@ pub mod world;
 
 /// What the program needs of the features for its database, its admin commands
 /// and fixtures.
-pub use features::chat::api::announce;
+pub use features::chat::api::{announce, have_say};
 pub use features::combat::api::kill;
 pub use features::festival::api::{festivals, hold as hold_festival, Held};
 pub use features::gm::api::set_level as set_gm_level;
