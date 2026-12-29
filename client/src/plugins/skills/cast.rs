@@ -2602,6 +2602,7 @@ mod tests {
             charge_secs: 0.0,
             hit_times: vec![0.5],
             duration_secs: 1.0,
+            waits: false,
             target: Some(target),
             flying_speed: None,
             instance: None,
