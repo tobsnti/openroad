@@ -741,13 +741,15 @@ fn the_temple_of_seth_ends_with_the_shrine() {
 
 /// The points of a quest go to the side of the suit that its character wears: Hero, in the suit
 /// of a trader, earns for the traders and the hunters, Kiro, in that of the thieves, for the
-/// thieves. Rin has the job of a trader but no suit on, and earns for nobody. Selkis takes none,
-/// and nobody is told.
+/// thieves. Rin has the job of a trader but no suit on, and earns for nobody. Selkis takes none.
+/// Whoever earned points is told how many, and nobody else is.
 #[test]
 fn the_points_of_a_quest_go_to_the_side_of_the_suit() {
     let (mut world, who) = desert();
-    let [hero, kiro, rin, _] = who;
-    frames(&mut world, hero.0);
+    let [hero, kiro, rin, ada] = who;
+    for (session, _) in who {
+        frames(&mut world, session);
+    }
     for (uid, shrine, earned) in [
         (hero.1, Shrine::Anubis, 5),
         (kiro.1, Shrine::Anubis, 3),
@@ -761,5 +763,9 @@ fn the_points_of_a_quest_go_to_the_side_of_the_suit() {
     assert_eq!(standing(&world, Shrine::Anubis).points, points(9, 3));
     assert_eq!(standing(&world, Shrine::Haroeris).points, points(2, 0));
     assert_eq!(standing(&world, Shrine::Selkis).points, points(0, 0));
-    assert!(frames(&mut world, hero.0).is_empty());
+    let told = |earned: u8| (0x304E, vec![16, earned, 0, 0, 0]);
+    assert_eq!(frames(&mut world, hero.0), [told(5), told(2), told(4)]);
+    assert_eq!(frames(&mut world, kiro.0), [told(3)]);
+    assert!(frames(&mut world, rin.0).is_empty());
+    assert!(frames(&mut world, ada.0).is_empty());
 }
