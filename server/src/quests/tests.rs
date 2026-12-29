@@ -42,7 +42,7 @@ fn tables() -> [String; 8] {
         format!("{code}\t<KOR>\t0\txxx\t1\tSN_CON_{code}\t{none}\t0\txxx\txxx\t0\n")
     };
     let reward = |id: u32, code: &str, gives: &str| {
-        format!("{id}\t{code}\t1\t1\t0\t0\t0\t0\t0\t0\t{gives}\t0\n")
+        format!("{id}\t{code}\t1\t1\t0\t0\t0\t0\t0\t0\t{gives}\t0\t0\txxx\t0\t0\t0\n")
     };
     let monster =
         |names: &str| format!("<strong><font>• Monster</font></strong><br>{names}<br><br><font>");
@@ -131,17 +131,12 @@ fn gift(item: &str, count: u32) -> String {
     format!("5\t{WEASELS}\t0\t{item}\txxx\txxx\t0\t{count}\t0\txxx\t0\txxx\t\n")
 }
 
-/// What the row of the reward for the hunt for weasels begins with when the character
-/// chooses `items` of its items.
-fn chooses(items: u8) -> String {
-    format!("5\t{WEASELS}\t1\t1\t0\t0\t0\t{items}\t0\t0\t1000")
-}
-
 /// The quests that are given where the hero chooses one of two items for the hunt for
 /// weasels.
 pub(crate) fn given_a_choice() -> RefData {
     let mut tables = tables();
-    tables[2] = tables[2].replace(&chooses(0), &chooses(1));
+    let pay = "1000\t2752\t0\t0\t0\txxx\t0\t0";
+    tables[2] = tables[2].replace(&format!("{pay}\t0"), &format!("{pay}\t1"));
     tables[3] += &gift("ITEM_ETC_HP_POTION_01", 1);
     tables[3] += &gift("ITEM_QNO_CH_SOLDIER_EA1_1_02", 1);
     tables[5] += &talk(WEASELS, 7..=7);
@@ -728,7 +723,6 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
             "SN_TALK_QNO_CH_SOLDIER_EA1_1_07",
             "SN_TALK_QNO_CH_SOLDIER_EA1_2_07",
         ),
-        (&chooses(0), &chooses(2)),
     ] {
         let tables = tables_with_potions();
         assert!(tables.concat().contains(said), "{said}");

@@ -167,10 +167,10 @@ impl Tables<'_> {
         let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let after = self.before(code);
         let gifts = self.gifts(id)?;
-        let (items, choice) = match reward.selection {
-            0 => (gifts, Vec::new()),
-            1 => (Vec::new(), gifts),
-            several => return Err(format!("it lets the character choose {several} items")),
+        let (items, choice) = if reward.choose_one {
+            (Vec::new(), gifts)
+        } else {
+            (gifts, Vec::new())
         };
 
         let npc = self.giver(row, entry.npc)?;

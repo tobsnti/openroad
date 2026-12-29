@@ -136,7 +136,7 @@ pub fn sync_quest_reward_confirm(
 
     // The dialog mirrors the chosen reward: in pick-one mode the single
     // selection, otherwise everything the quest grants (capacity 5).
-    let items = rewards.items(quest);
+    let items = &picker.items;
     let shown: Vec<usize> = if rewards.choose_one(quest) {
         picker.selected.into_iter().collect()
     } else {
