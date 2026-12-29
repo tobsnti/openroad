@@ -47,6 +47,9 @@ pub const GUILD: u8 = 0x0F;
 pub const TRADE: u8 = 0x0C;
 /// The option of a trader who buys robbed goods too [F OpenVSRO, e404152d5].
 pub const ROBBED_GOODS: u8 = 0x0D;
+/// The option of the official of a fortress, who takes the applications for its war
+/// [F OpenVSRO, e404152d5].
+pub const FORTRESS_OFFICIAL: u8 = 0x18;
 /// The option of a smith who gives costumes magic options [F OpenVSRO, e404152d5].
 pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
