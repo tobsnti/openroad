@@ -11,16 +11,16 @@ use super::ui::{QuantityModal, QuantityPrompt};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
 use crate::scenes::SceneState;
 
-pub(super) const SECTION: &str = "MsgBoxSimple";
+pub(in crate::plugins::hud) const SECTION: &str = "MsgBoxSimple";
 /// The original makes the box wider for longer words. Here they take a second line.
 const WIDTH: i32 = 360;
 const HEIGHT: f32 = 151.0;
 
 // Its controls, by their `ID`.
 pub(super) const WORDS: i32 = 251;
-pub(super) const YES: i32 = 252;
-pub(super) const NO: i32 = 253;
-pub(super) const SHOWN: [i32; 3] = [WORDS, YES, NO];
+pub(in crate::plugins::hud) const YES: i32 = 252;
+pub(in crate::plugins::hud) const NO: i32 = 253;
+pub(in crate::plugins::hud) const SHOWN: [i32; 3] = [WORDS, YES, NO];
 
 /// The sale that waits for a yes.
 #[derive(Resource, Default)]
@@ -50,20 +50,20 @@ pub fn draw_question(
         "UIIT_MSG_CANNOT_BUYBACK_ITEM_SELL",
         "This item is not available for repurchase. Are you sure you want to sell the item?",
     );
-    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, words) else {
+    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, &[words]) else {
         return;
     };
     boxes.commands.entity(yes).observe(on_yes);
     boxes.commands.entity(no).observe(on_no);
 }
 
-/// The box of `root` with these `words` on two lines, a yes and a no: the two buttons, or `None`
-/// until its file has come.
-pub(super) fn ask(
+/// The box of `root` with these `rows` of words, a yes and a no: the two buttons, or `None` until
+/// its file has come. It has room for two lines.
+pub(in crate::plugins::hud) fn ask(
     boxes: &mut MessageBoxes,
     root: impl Bundle,
     width: i32,
-    words: (&str, &str),
+    rows: &[(&str, &str)],
 ) -> Option<[Entity; 2]> {
     let mut controls = boxes.controls(SECTION, &SHOWN)?;
     let middle = width / 2;
@@ -74,8 +74,8 @@ pub(super) fn ask(
     let title = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
     let asked = boxes.open(root, (width as f32, HEIGHT), title)?;
     let drawn = boxes.draw(&asked, 0.0, &controls, |id| SHOWN.contains(&id));
-    let words = boxes.word(words);
-    boxes.write(&drawn, WORDS, words);
+    let words: Vec<_> = rows.iter().map(|&row| boxes.word(row)).collect();
+    boxes.write(&drawn, WORDS, words.join("\n"));
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {
         let lines = (TextLayout::justify(Justify::Center), LineHeight::default());
         boxes.commands.entity(text).insert(lines);
