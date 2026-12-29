@@ -230,6 +230,8 @@ fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
         CosKind::GrabPet => &[INFO, NO_MOUNT, RECALL, FOLLOW],
         CosKind::GrowthPet => &[INFO, NO_MOUNT, RECALL, FOLLOW, ATTACK, AI_MODE],
         CosKind::Fellow => &[RELEASE],
+        // Its owner is not told of one (0x30C8), so it has no bar.
+        CosKind::Captured | CosKind::Follower | CosKind::Assaulter => &[],
     }
 }
 

@@ -30,6 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_open(settle);
     r.on_close(clear);
     r.on_kill(|world, _, uid| fell(world, uid));
+    r.on_catch(clear_away);
     r.timer(Stage::World, tend);
 }
 
@@ -181,11 +182,7 @@ fn tend(world: &mut World) {
         due.extend(nests.map(|(at, waited)| ((*layer, at), waited)));
     }
     for uid in bodies {
-        let nest = nest_of(world, uid);
-        take_away(world, uid);
-        if let Some(at) = nest {
-            vacate(world, at);
-        }
+        clear_away(world, uid);
     }
     for (at, waited) in due {
         hatch(world, at, waited);
@@ -200,6 +197,15 @@ pub(crate) fn take_away(world: &mut World, uid: u32) {
         world.hide(session, uid);
     }
     world.remove_monster(uid);
+}
+
+/// Monster `uid` is no more, and its nest has a place again.
+fn clear_away(world: &mut World, uid: u32) {
+    let nest = nest_of(world, uid);
+    take_away(world, uid);
+    if let Some(at) = nest {
+        vacate(world, at);
+    }
 }
 
 /// Nest `at` has a place again, if more than its first monsters come up there.
