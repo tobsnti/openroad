@@ -29,9 +29,11 @@ use packets::agent::pet::CosKind;
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos::state::{Cos, CosState};
+use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
-use crate::plugins::hud::player_mini_info::PlayerMiniInfoRoot;
+use crate::plugins::hud::modal_dialog::{plate_node, Area};
+use crate::plugins::hud::player_mini_info::{caution_frame, PlayerMiniInfoRoot};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
@@ -59,12 +61,26 @@ const HP_GAUGE_POS: (f32, f32) = (41.0, 23.0);
 const HGP_GAUGE_POS: (f32, f32) = (41.0, 29.0);
 const HP_DDJ: &str = "media://interface/playerminiinfo/pmi_pet_hp.ddj";
 const HGP_DDJ: &str = "media://interface/playerminiinfo/pmi_pet_hgp.ddj";
-/// `GDR_PET_MINI_EFFECT_HP:CIFStatic` `42,24,107,32` — the animated low-HP
-/// caution overlay. Not spawned: the *trigger* now exists (HP is live), but
-/// the animation itself is not transcribed yet.
-/// `GDR_PET_MINI_BUFF:CIFBuffViewer` `32,39,0,0` is left out for the original
-/// reason — buff data for a COS has no wire.
-const _UNBUILT: [&str; 2] = ["GDR_PET_MINI_EFFECT_HP", "GDR_PET_MINI_BUFF"];
+/// `GDR_PET_MINI_EFFECT_HP:CIFStatic` `42,24,107,32` — the low-HP warning, `Style=512`: a flipbook
+/// on `pet_hp_effect_caution.ddj`.
+const CAUTION_AREA: Area = (42.0, 24.0, 107.0, 32.0);
+const CAUTION_DDJ: &str = "media://interface/playerminiinfo/pet_hp_effect_caution.ddj";
+/// Its keys: `FrameCount` 8 on a 4x2 grid, `Speed` 100. The frames are cut at the size of the
+/// control, not at a quarter of the 512-wide sheet
+/// [F OpenVSRO, e404152d5: CIFWnd::SetAnimationFrames]: the art's cells are 107x32 and end at
+/// column 428 [V PK2], so that is the area `sheet` names.
+const CAUTION: Flipbook = Flipbook {
+    frame_count: 8,
+    cols: 4,
+    rows: 2,
+    frame_ms: 100.0,
+    sheet: (4.0 * CAUTION_AREA.2, 2.0 * CAUTION_AREA.3),
+};
+/// The share of HP the pet warns at, and under, unless it has none
+/// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateChildrenAndOrder].
+const LOW_HP: f32 = 0.3;
+/// `GDR_PET_MINI_BUFF:CIFBuffViewer` `32,39,0,0` is not built yet: buff data for a COS has no wire.
+const _UNBUILT: [&str; 1] = ["GDR_PET_MINI_BUFF"];
 
 /// The level reads as this row of `textuisystem`, `Lv %d` [V PK2], with the pet's level for the
 /// number [F OpenVSRO, e404152d5: CIFPetMiniInfo::BindPet].
@@ -97,6 +113,10 @@ pub struct PetMiniInfoHgpFill;
 /// [`ActiveCosList`] — the same two sources the status stack uses.
 #[derive(Component, Clone, Copy)]
 pub struct PetMiniInfoHpFill;
+
+/// The low-HP warning over the HP gauge.
+#[derive(Component)]
+pub struct PetMiniInfoCaution;
 
 /// The pet the panel is about. The original binds it to the attack pet alone — `TypeID4` 3, the
 /// growth pet — so a grab pet that is out has no panel there
@@ -184,57 +204,43 @@ pub fn spawn_pet_mini_info(
                                 });
                             });
                     }
+                    // The warning lies over the HP gauge, and takes a click as the panel does.
+                    pet.spawn((
+                        PetMiniInfoCaution,
+                        plate_node(CAUTION_AREA),
+                        ImageNode {
+                            image: asset_server.load(CAUTION_DDJ),
+                            image_mode: NodeImageMode::Stretch,
+                            rect: Some(CAUTION.frame_rect(0)),
+                            ..default()
+                        },
+                        Visibility::Hidden,
+                    ));
                 });
         });
     }
 }
 
-/// Mirror the summoned pet onto the panel: visibility, name, and both gauges.
-///
-/// HP runs every frame rather than on `CosState` change, because it tracks the
-/// entity's own vitals — which move without any COS packet arriving.
+/// The width of the track of both gauges, at the scale of the HUD.
+fn gauge_track() -> f32 {
+    GAUGE_SIZE.0 * hud_scale()
+}
+
+/// Mirror the summoned pet onto the panel: visibility, name, level and the hunger gauge.
 #[allow(clippy::type_complexity)]
 pub fn refresh_pet_mini_info(
     cos: Res<CosState>,
-    list: Res<ActiveCosList>,
-    index: Res<NetworkEntities>,
-    vitals: Query<&EntityVitals>,
     tables: Res<Tables>,
     mut roots: Query<&mut Visibility, With<PetMiniInfoRoot>>,
     mut names: Query<&mut Text, (With<PetMiniInfoName>, Without<PetMiniInfoLevel>)>,
     mut levels: Query<&mut Text, (With<PetMiniInfoLevel>, Without<PetMiniInfoName>)>,
-    mut hgp_fills: Query<&mut Node, (With<PetMiniInfoHgpFill>, Without<PetMiniInfoHpFill>)>,
-    mut hp_fills: Query<&mut Node, (With<PetMiniInfoHpFill>, Without<PetMiniInfoHgpFill>)>,
+    mut hgp_fills: Query<&mut Node, With<PetMiniInfoHgpFill>>,
 ) {
-    let ui_strings = &tables.ui_strings;
-    let summoned = attack_pet(&cos);
-    let track = GAUGE_SIZE.0 * hud_scale();
-
-    // HP first: it is the half that must not wait for a COS packet.
-    let hp_fraction = summoned
-        .map(|pet| pet.unique_id)
-        .map(|uid| {
-            index
-                .get(uid)
-                .and_then(|entity| vitals.get(entity).ok())
-                .map(EntityVitals::fill)
-                .or_else(|| {
-                    list.get(uid)
-                        .map(|status| status.hp as f32 / status.hp_max.max(1) as f32)
-                })
-                .unwrap_or(1.0)
-        })
-        .unwrap_or(0.0);
-    for mut node in hp_fills.iter_mut() {
-        let width = gauge_fill_width(hp_fraction.clamp(0.0, 1.0), track);
-        if node.width != width {
-            node.width = width;
-        }
-    }
-
     if !cos.is_changed() {
         return;
     }
+    let ui_strings = &tables.ui_strings;
+    let summoned = attack_pet(&cos);
     for mut visibility in roots.iter_mut() {
         *visibility = if summoned.is_some() {
             Visibility::Inherited
@@ -260,7 +266,57 @@ pub fn refresh_pet_mini_info(
     }
     let fraction = summoned.and_then(|cos| cos.hgp_fraction()).unwrap_or(0.0);
     for mut node in hgp_fills.iter_mut() {
-        node.width = gauge_fill_width(fraction, track);
+        node.width = gauge_fill_width(fraction, gauge_track());
+    }
+}
+
+/// The HP gauge and the warning over it. They run every frame rather than on `CosState` change,
+/// because they track the entity's own vitals — which move without any COS packet arriving.
+///
+/// The warning blinks while HP is a third or less and not none. Its frame is that of the player's
+/// own warning ([`caution_frame`]), so the two are lit in step
+/// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateChildrenAndOrder].
+pub fn refresh_pet_vitals(
+    time: Res<Time>,
+    cos: Res<CosState>,
+    list: Res<ActiveCosList>,
+    index: Res<NetworkEntities>,
+    vitals: Query<&EntityVitals>,
+    mut hp_fills: Query<&mut Node, With<PetMiniInfoHpFill>>,
+    mut cautions: Query<(&mut Visibility, &mut ImageNode), With<PetMiniInfoCaution>>,
+) {
+    let hp_fraction = attack_pet(&cos)
+        .map(|pet| pet.unique_id)
+        .map(|uid| {
+            index
+                .get(uid)
+                .and_then(|entity| vitals.get(entity).ok())
+                .map(EntityVitals::fill)
+                .or_else(|| {
+                    list.get(uid)
+                        .map(|status| status.hp as f32 / status.hp_max.max(1) as f32)
+                })
+                .unwrap_or(1.0)
+        })
+        .unwrap_or(0.0);
+    let width = gauge_fill_width(hp_fraction.clamp(0.0, 1.0), gauge_track());
+    for mut node in hp_fills.iter_mut() {
+        if node.width != width {
+            node.width = width;
+        }
+    }
+
+    let low = hp_fraction <= LOW_HP && hp_fraction != 0.0;
+    let frame = CAUTION.frame_rect(caution_frame(time.elapsed_secs()));
+    for (mut visibility, mut image) in cautions.iter_mut() {
+        visibility.set_if_neq(if low {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if low && image.rect != Some(frame) {
+            image.rect = Some(frame);
+        }
     }
 }
 
@@ -290,9 +346,12 @@ pub fn show_pet_picture(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::cos::CosStatus;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::textdata::ClientUiStrings;
+    use bevy::time::TimeUpdateStrategy;
     use packets::agent::pet::{CosBody, CosGrowth};
+    use std::time::Duration;
 
     /// A summoned pet, shaped like the captured Grey Wolf (`hud::cos::info`'s own fixture); only
     /// a growth pet carries a level.
@@ -334,6 +393,19 @@ mod test {
         (root, level)
     }
 
+    /// The frame the warning shows, or none while it is dark.
+    fn warning(app: &mut App) -> Option<Rect> {
+        let world = app.world_mut();
+        let mut warnings =
+            world.query_filtered::<(&Visibility, &ImageNode), With<PetMiniInfoCaution>>();
+        let (visibility, image) = warnings
+            .single(world)
+            .expect("the panel carries its warning");
+        (*visibility == Visibility::Inherited)
+            .then_some(image.rect)
+            .flatten()
+    }
+
     /// A grab pet that is out has no panel, the attack pet has one, and its level reads as the
     /// row of the data words it.
     #[test]
@@ -354,6 +426,48 @@ mod test {
         let attack = pet(2, CosKind::GrowthPet, Some(7));
         let shown = (Visibility::Inherited, "Stufe 7".to_string());
         assert_eq!(summon(&mut app, vec![grab, attack]), shown);
+    }
+
+    /// The warning over the pet's HP is lit at a third of it or less but not with none left, and
+    /// it blinks on the clock of the player's own warning.
+    #[test]
+    fn the_pet_warns_at_a_third_of_its_hp_or_less_but_not_with_none_left() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrowthPet, Some(7))];
+        let hurt = |app: &mut App, hp: u32| {
+            let status = CosStatus {
+                unique_id: 1,
+                ref_id: 6106,
+                kind: CosKind::GrowthPet,
+                name: None,
+                hp,
+                hp_max: 100,
+                local_only: false,
+            };
+            app.world_mut().resource_mut::<ActiveCosList>().0 = vec![status];
+            app.update();
+            warning(app)
+        };
+
+        for (hp, lit) in [(100, false), (31, false), (30, true), (1, true), (0, false)] {
+            assert_eq!(hurt(&mut app, hp).is_some(), lit, "{hp} of 100 HP");
+        }
+
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        hurt(&mut app, 30);
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            app.update();
+            let clock = app.world().resource::<Time>().elapsed_secs();
+            let frame = warning(&mut app).expect("it stays lit");
+            assert_eq!(frame, CAUTION.frame_rect(caution_frame(clock)));
+            if !seen.contains(&frame) {
+                seen.push(frame);
+            }
+        }
+        assert!(seen.len() > 1, "it blinks");
     }
 
     /// The atlas rect is the block's own UVs on the 1024x512 atlas, and it
