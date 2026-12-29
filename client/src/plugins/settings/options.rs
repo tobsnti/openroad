@@ -435,6 +435,12 @@ pub struct GameOptions {
     pub audio: AudioOptions,
     #[serde(default)]
     pub gameplay: GameplayOptions,
+    /// What the player chose for values of `config.yaml` that rows of the options
+    /// window step, by the value's path (`settings::extras`). Not in the
+    /// original's file, and not under `gameplay`: rows of any tab may step one.
+    /// Empty leaves every one of them to `config.yaml`.
+    #[serde(default)]
+    pub extras: BTreeMap<String, f32>,
     #[serde(default)]
     pub keymap: KeyMapOptions,
     /// The Camera pane's sight mode (#379). Not in `OptionSet.csv`'s tab

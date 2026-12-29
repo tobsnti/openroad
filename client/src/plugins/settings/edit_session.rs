@@ -50,8 +50,8 @@ impl OptionsEditSession {
         self.baseline = Some(current.clone());
     }
 
-    /// Cancel: put the five option-window groups back. Returns false when there
-    /// was nothing to restore.
+    /// Cancel: put the five option-window groups and the `extras` its rows
+    /// step back. Returns false when there was nothing to restore.
     ///
     /// Only the groups this window edits are restored. `GameOptions` also
     /// carries `windows` (window positions) and `blocked_names`,
@@ -65,6 +65,7 @@ impl OptionsEditSession {
         live.video = base.video.clone();
         live.audio = base.audio.clone();
         live.gameplay = base.gameplay.clone();
+        live.extras = base.extras.clone();
         live.keymap = base.keymap.clone();
         live.camera = base.camera;
         true
@@ -77,6 +78,7 @@ impl OptionsEditSession {
             base.video != live.video
                 || base.audio != live.audio
                 || base.gameplay != live.gameplay
+                || base.extras != live.extras
                 || base.keymap != live.keymap
                 || base.camera != live.camera
         })
@@ -86,6 +88,7 @@ impl OptionsEditSession {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::settings::extras::Extra;
     use crate::plugins::settings::options::SightMode;
     use crate::plugins::settings::window_positions::WndPosSlot;
 
@@ -94,6 +97,8 @@ mod test {
         o.audio.bgm_volume = 99;
         o.audio.fx_enabled = false;
         o.gameplay.toggles.insert(2001, false);
+        o.extras
+            .insert(Extra::CautionPercent.key().to_string(), 20.0);
         o.keymap.bindings.insert(3002, 0x42);
         o.camera.sight = SightMode::Quarter;
         o.video.graphic1.brightness = 4;
@@ -114,6 +119,7 @@ mod test {
 
         assert_eq!(live.audio, confirmed.audio);
         assert_eq!(live.gameplay, confirmed.gameplay);
+        assert_eq!(live.extras, confirmed.extras);
         assert_eq!(live.keymap, confirmed.keymap);
         assert_eq!(live.camera, confirmed.camera);
         assert_eq!(live.video, confirmed.video);
