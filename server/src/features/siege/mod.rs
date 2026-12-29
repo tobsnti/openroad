@@ -14,6 +14,7 @@ mod applications;
 mod build;
 mod calendar;
 mod officers;
+mod portal;
 mod rise;
 mod structures;
 mod tables;
@@ -35,6 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     build::register(r);
     calendar::register(r);
     officers::register(r);
+    portal::register(r);
     rise::register(r);
     structures::register(r);
     war::register(r);

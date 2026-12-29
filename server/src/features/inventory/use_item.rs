@@ -42,6 +42,9 @@ const SCROLL_WORKS: u16 = 0x185D;
 /// The refusal of a return scroll for a murderer [F OpenVSRO, e404152d5].
 const MURDERER: u16 = 0x1875;
 
+/// The refusal of a return scroll in the war for a fortress [F OpenVSRO, e404152d5].
+const IN_A_WAR: u16 = 0x18EB;
+
 /// The refusal of a return scroll for who has a transport out. The one to the
 /// thieves' den takes it along [F OpenVSRO, e404152d5].
 const HAS_TRANSPORT: u16 = 0x185E;
@@ -166,6 +169,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
         Some(_) if world.is_murderer(uid) => return Err(MURDERER),
+        Some(_) if world.in_war(uid) => return Err(IN_A_WAR),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {
