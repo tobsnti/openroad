@@ -64,6 +64,8 @@ pub(crate) mod steer;
 pub(crate) mod structure;
 use sit::{player_sits, Posture};
 
+use crate::core::animation::Gait;
+
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
 /// `COS_C_HORSE1` 90, the `COS_C_*` line up to 150, monsters ~22 — and it is
@@ -734,33 +736,6 @@ fn handle_player_commands(
 /// animation graph so [`drive_character_animation`] can cross between them by
 /// just switching the played node instead of rebuilding a clip every time
 /// movement starts/stops or a swing lands.
-/// Which locomotion clip an entity should be playing, decided by its owner
-/// (input for the local player, the server's motion state for remotes) and
-/// resolved to an animation type by [`Gait::anim_type`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Gait {
-    Standing,
-    /// The server put this entity in the walking motion state
-    /// (`MOTION_STATE_WALK`).
-    Walking,
-    Running,
-}
-
-impl Gait {
-    /// The animation type to play. `has_walk` is whether the resource's group
-    /// actually resolves a WALK clip: only 958 of the corpus's groups do
-    /// (`docs/re/formats/anim-state-coverage.md`), and a walking entity
-    /// without one keeps the run clip it used before this existed rather than
-    /// freezing on stand.
-    fn anim_type(self, has_walk: bool) -> u32 {
-        match self {
-            Gait::Standing => ANIM_TYPE_STAND,
-            Gait::Walking if has_walk => ANIM_TYPE_WALK,
-            Gait::Walking | Gait::Running => ANIM_TYPE_RUN,
-        }
-    }
-}
-
 #[derive(Component)]
 #[require(idle::IdleClock)]
 struct MovementAnims {
@@ -3126,20 +3101,6 @@ mod test {
         let (sword, bow) = ((Some("sword"), None), (Some("bow"), None));
         assert!(!stance_is_stale(sword, bow, true, false));
         assert!(!stance_is_stale(sword, bow, false, true));
-    }
-
-    /// The gait -> animation-type mapping is the whole of #275's walk wiring:
-    /// a walking entity plays WALK only when its resource group actually has
-    /// one, and otherwise keeps the RUN clip it played before — never stand,
-    /// which would look like it froze mid-stroll.
-    #[test]
-    fn gait_picks_walk_only_when_the_group_has_one() {
-        assert_eq!(Gait::Standing.anim_type(true), ANIM_TYPE_STAND);
-        assert_eq!(Gait::Standing.anim_type(false), ANIM_TYPE_STAND);
-        assert_eq!(Gait::Walking.anim_type(true), ANIM_TYPE_WALK);
-        assert_eq!(Gait::Walking.anim_type(false), ANIM_TYPE_RUN);
-        assert_eq!(Gait::Running.anim_type(true), ANIM_TYPE_RUN);
-        assert_eq!(Gait::Running.anim_type(false), ANIM_TYPE_RUN);
     }
 
     /// A parked entity stands whatever its motion state says — the server
