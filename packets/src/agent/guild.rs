@@ -326,6 +326,17 @@ impl GuildChange {
         }
     }
 
+    /// Its mercenaries have these abilities now ([`crate::agent::guild_mercenary`]), and it has
+    /// paid points for them.
+    pub fn mercenaries(abilities: u8, guild_points: u32) -> Self {
+        Self {
+            mask: 0x48,
+            guild_points: Some(guild_points),
+            mercenary_attr: Some(abilities),
+            ..Self::default()
+        }
+    }
+
     pub fn notice(title: String, message: String) -> Self {
         Self {
             mask: 0x10,
@@ -385,6 +396,15 @@ impl GuildMemberChange {
         Self {
             mask: 0x10,
             permissions: Some(permissions),
+            ..Self::default()
+        }
+    }
+
+    /// [`GuildMember::fortress_position`].
+    pub fn post(fortress_position: u8) -> Self {
+        Self {
+            mask: 0x40,
+            fortress_position: Some(fortress_position),
             ..Self::default()
         }
     }

@@ -46,6 +46,7 @@ mod skill_object;
 pub mod store;
 mod talk;
 pub mod tick;
+mod timetable;
 pub mod transport;
 mod tsv;
 mod values;
@@ -57,11 +58,14 @@ pub mod world;
 /// and fixtures.
 pub use features::chat::api::announce;
 pub use features::combat::api::kill;
+pub use features::festival::api::{festivals, hold as hold_festival, Held};
 pub use features::gm::api::set_level as set_gm_level;
 pub use features::mall::api::grant as grant_silk;
 pub use features::migrations;
 pub use features::penalty::api::{punish, Penalty};
 pub use features::progress::api::grant_exp;
-pub use features::siege::api::{begin as begin_war, end as end_war, give as give_fortress};
-pub use features::sky::api::snow;
+pub use features::siege::api::{
+    apply as apply_for_war, begin as begin_war, end as end_war, give as give_fortress,
+    set_plan as set_war_plan, take_applications, Plan as WarPlan,
+};
 pub use features::travel::api::start_teleport;

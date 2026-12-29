@@ -6,12 +6,14 @@
 //! first ([`super::guild_name`]), then whether it is right, then for the gold. For the storage the
 //! player talks to the NPC, which opens it (`hud::guild_storage`) [F OpenVSRO, e404152d5].
 //!
-//! Another master is chosen in the boxes of `hud::community::new_master`.
+//! Another master is chosen in the boxes of `hud::community::new_master`, and what the mercenaries
+//! are good at on a page of the NPC's window ([`super::mercenaries`]).
 
 use bevy::prelude::*;
 
 use super::guild_level::open_level_box;
 use super::guild_name::open_name_box;
+use super::mercenaries;
 use super::model::{NpcDialogState, GUILD};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::request_talk;
@@ -42,11 +44,15 @@ pub enum GuildLine {
     Elect,
     Vote,
     Storage,
+    Mercenaries,
+    /// Gives the mercenaries this ability, or for 0 takes away what they have.
+    Strengthen(u8),
     History,
 }
 
 impl GuildLine {
-    /// The lines for the player of this name, from the top.
+    /// The lines for the player of this name, from the top. Nothing of the original that is known
+    /// puts the one for the mercenaries into the menu, so where it stands is a guess [U].
     pub fn of(roster: &GuildRoster, name: &str) -> &'static [Self] {
         let Some(member) = roster.member(name) else {
             return &[GuildLine::Found];
@@ -59,6 +65,7 @@ impl GuildLine {
                 GuildLine::Prize,
                 GuildLine::Elect,
                 GuildLine::Storage,
+                GuildLine::Mercenaries,
                 GuildLine::History,
             ],
             (true, true) => &[
@@ -68,6 +75,7 @@ impl GuildLine {
                 GuildLine::Prize,
                 GuildLine::Vote,
                 GuildLine::Storage,
+                GuildLine::Mercenaries,
                 GuildLine::History,
             ],
             (false, false) => &[
@@ -103,8 +111,24 @@ impl GuildLine {
                 "UIIT_CTL_GUILD_WAREHOUSE",
                 "Use guild storage. (level 2 or above)",
             ),
+            GuildLine::Mercenaries => (
+                "UIIT_CTL_GUILD_SOLDIER",
+                "Grant additional ability to mercenary. (level 4 or higher)",
+            ),
+            GuildLine::Strengthen(ability) => mercenaries::label(ability),
             GuildLine::History => ("UIIT_STT_GUILD_GP_HISTORY", "GP Usage History"),
         }
+    }
+
+    /// Whether the guild is of the level for it. The line is red if not, and who clicks it is told
+    /// why [F OpenVSRO, e404152d5: `CIF_NPCTalk::AddMenuOption`].
+    pub fn is_open_to(self, roster: &GuildRoster) -> bool {
+        let first = match self {
+            GuildLine::Storage => FIRST_STORAGE_LEVEL,
+            GuildLine::Mercenaries => mercenaries::FIRST_LEVEL,
+            _ => return true,
+        };
+        roster.level().is_some_and(|level| level >= first)
     }
 }
 
@@ -165,6 +189,8 @@ pub fn on_guild_line(
             GuildLine::History => {
                 actions.write(GuildAction::AskHistory { npc });
             }
+            // `mercenaries::on_mercenary_line` has them.
+            GuildLine::Mercenaries | GuildLine::Strengthen(_) => {}
         }
     }
 }
@@ -187,6 +213,7 @@ pub fn close_guild_questions(
         Some(Question::GuildName { .. }) => true,
         Some(Question::Guild(action)) => action.npc().is_some(),
         Some(Question::Job { .. }) => true,
+        Some(Question::Fortress { .. }) => true,
         Some(Question::Academy(AcademyAction::Found { .. })) => true,
         _ => false,
     };
@@ -333,6 +360,7 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         | GuildAction::DeclareWar(_)
         | GuildAction::AskPrize { .. }
         | GuildAction::AskHistory { .. }
+        | GuildAction::Strengthen { .. }
         | GuildAction::AskCandidates(_)
         | GuildAction::Vote { .. } => Vec::new(),
     }
@@ -357,6 +385,7 @@ mod tests {
             GuildLine::Prize,
             GuildLine::Elect,
             GuildLine::Storage,
+            GuildLine::Mercenaries,
             GuildLine::History,
         ];
         assert_eq!(GuildLine::of(&roster, "Master"), of_master);

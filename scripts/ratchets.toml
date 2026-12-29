@@ -39,7 +39,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 454
+grenze = 436
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -49,9 +49,13 @@ name = "val_px"
 gruppe = "ui"
 glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client/src/plugins/options_*.rs", "client/src/plugins/system_window.rs", "client/src/plugins/small_popup.rs", "client/src/scenes/intro_v2/**/*.rs"]
 regex = 'Val::Px\('
-ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
+# Two more modules are not counted, because their pixels are made at run time and no data has them:
+# toast.rs, whose one text box (`ifnotify.txt:6-24`, `Rect 0,0,600,60`, no art, `Text=""`) grows with
+# its string, and world_map/ui.rs, whose canvas, tiles, markers and arrow are sized from the zoom
+# (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
+ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 468
+grenze = 415
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -63,7 +67,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 219
+grenze = 214
 ziel = 0
 herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
@@ -163,7 +167,7 @@ glob = "client/src/**/*.rs"
 regex = '\bANIM_TYPE_\w+'
 ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
 bis_testmodul = true
-grenze = 81
+grenze = 70
 ziel = 0
 herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
@@ -309,7 +313,7 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 328
+grenze = 322
 ziel = 0
 herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }
@@ -328,14 +332,14 @@ pflanze = { datei = "packets/src/x.rs", zeile = "#[test]\nfn reads() { decode(&[
 
 # Sounds that start beside `audio_events::spawn_sound`, the one place that
 # applies channel and gain (KONZEPT/06 6.6.1); where a file comes from stays
-# with each source. Left: combat/orbs.rs and the intro_v2 scene.
+# with each source. Left: the intro_v2 scene.
 [[ratsche]]
 name = "audio_player"
 gruppe = "welt"
 glob = "client/src/**/*.rs"
 regex = '\bAudioPlayer(?:::new)?\('
 bis_testmodul = true
-grenze = 6
+grenze = 4
 ziel = 1
 herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }

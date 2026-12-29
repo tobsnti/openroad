@@ -436,6 +436,12 @@ impl SkillDataRow {
         fourcc(tag).is_some_and(|tag| self.params.contains(&tag))
     }
 
+    /// Whether a hit of it can leave one of the [`STATES`] on its target.
+    pub fn leaves_states(&self) -> bool {
+        let state = |key| STATES.iter().any(|(state, ..)| *state == key);
+        self.params().any(|(key, _)| state(key))
+    }
+
     /// What this passive skill sets the value `name` to (`'setv'`): the skills it changes
     /// name that in their `'getv'` [F OpenVSRO, e404152d5].
     pub fn sets(&self, name: &str) -> Option<i64> {

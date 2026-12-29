@@ -49,8 +49,8 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, AttachmentRareAura, AttachmentShine, MirroredResource, PreferredAnimationGroup,
-    UnloadedResource,
+    hang_item, load_creature, AttachmentRareAura, AttachmentShine, MirroredResource,
+    PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
 use crate::plugins::environment::TimeOfDay;
@@ -68,10 +68,12 @@ use crate::plugins::net::entities::{
     NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
     UniqueMonster,
 };
+use crate::plugins::net::guild::crest::Crests;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::player::{
@@ -85,12 +87,14 @@ use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, Journey, LoadingProgress};
 use crate::scenes::robber::dress;
+use crate::scenes::soldier;
 use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_point, SpawnPoints};
 use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
 use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind, SpawnedEntity};
 use packets::agent::job::Job;
+use packets::agent::spawn_reader::GuildTag;
 
 /// How far past the engagement's own reach a server destination may land and
 /// still count as an attack approach — one that gets projected onto our direct
@@ -321,6 +325,49 @@ fn spawn_selected_player(
 
     // consumed — a re-entry would spawn a fresh player from the join flow again
     commands.remove_resource::<JoiningCharacter>();
+}
+
+/// A guild's mercenary has the guild of its owner over its head, in the colours that guild has
+/// for whoever sees it, and the body of its owner, which its record names, in the gear that its
+/// level and its first skill give it ([`soldier::wears`]) [F OpenVSRO, e404152d5:
+/// CICCos::ReadSpawnData].
+fn dress_mercenary(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    tables: &Tables,
+    cos: Entity,
+    entity: &SpawnedEntity,
+) {
+    let SpawnKind::Cos {
+        owner_name,
+        owner_bytes,
+        ..
+    } = &entity.kind
+    else {
+        return;
+    };
+    let guild = owner_name.clone().filter(|guild| !guild.trim().is_empty());
+    if let Some(name) = guild {
+        let granted_nick = String::new();
+        commands.entity(cos).insert(GuildTag { name, granted_nick });
+    }
+    let characters = &tables.character_data;
+    let owner = owner_bytes.and_then(|(.., model)| model);
+    let owner = owner.and_then(|model| characters.get(&(model as i32)));
+    let Some((owner, row)) = owner.zip(characters.get(&(entity.ref_id as i32))) else {
+        return;
+    };
+    if let Some(path) = characters.model_path(owner) {
+        commands
+            .entity(cos)
+            .insert(UnloadedResource(asset_server.load(path)));
+    }
+    commands
+        .entity(cos)
+        .insert(PreferredAnimationGroup("sword".to_string()));
+    let wears = soldier::wears(tables, row, owner, entity.unique_id % 2 == 0);
+    let wears = wears.into_iter().map(|id| (id, 0));
+    attach_character_equipment(commands, asset_server, tables, cos, wears);
 }
 
 /// Attach a character's equipped/avatar items to its body: for each item ref id,
@@ -1435,7 +1482,7 @@ fn on_group_spawn(
 /// exactly one group-spawn record, so it reuses [`parse_group_spawn`] with a
 /// count of one and the same [`spawn_remote_entity`] path as the batches.
 #[allow(clippy::too_many_arguments)]
-fn on_single_spawn(
+pub(crate) fn on_single_spawn(
     mut spawns: MessageReader<SingleEntitySpawn>,
     mut despawns: MessageReader<SingleEntityDespawn>,
     origin: Res<WorldOrigin>,
@@ -1526,8 +1573,8 @@ type DeathCheck<'w, 's> = Query<
 
 /// Route a server despawn: entities a killing blow was seen on (or whose
 /// optimistic HP hit zero) linger as corpses — [`EntityDied`] starts the
-/// death animation and the `Dying` timer despawns them later; everything
-/// else (walked out of range) vanishes immediately as before. So does a
+/// death animation and the `Dying` timer takes them later; everything else
+/// (walked out of range) leaves the world now, and its body fades. So does a
 /// player, dead or not: a dead one lies there until the server takes it away.
 ///
 /// `try_despawn` rather than `despawn` (#430): a live server sends overlapping
@@ -1559,7 +1606,7 @@ fn despawn_or_die(
     if dead && !matches!(kind, Some(RemoteEntity::Player)) {
         died.write(EntityDied(entity));
     } else {
-        commands.entity(entity).try_despawn();
+        commands.run_system_cached_with(fade_away, entity);
     }
 }
 
@@ -1643,6 +1690,8 @@ fn spawn_remote_entity(
             riding_uid,
             bytes,
             stall,
+            guild_after_name,
+            guild_tail,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1682,7 +1731,8 @@ fn spawn_remote_entity(
             }
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
-                parent_cmd.insert(guild);
+                let crests = Crests::of_record(*guild_after_name, guild_tail);
+                parent_cmd.insert((guild, crests));
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
             parent_cmd.insert(NameFlags(bytes.name_flags));
@@ -1834,7 +1884,7 @@ fn spawn_remote_entity(
             }
             let body = dress.as_ref().map_or(row, |dress| dress.body);
             if let Some(path) = char_data.model_path(body) {
-                cmd.insert(UnloadedResource(asset_server.load(path)));
+                load_creature(&mut cmd, asset_server, path);
             }
             // Buffs the entity already carries when it comes into view. The
             // spawn record has always parsed them (`net/reader.rs`'s
@@ -1903,13 +1953,17 @@ fn spawn_remote_entity(
                     unique_id: entity.unique_id,
                     kind: *kind,
                     pet_name: pet_name.clone(),
-                    owner_name: owner_name.clone(),
+                    // A mercenary has its owner's guild over its head instead.
+                    owner_name: owner_name.clone().filter(|_| !kind.is_mercenary()),
                     owner_uid: *owner_uid,
                     transform,
                     movement,
                     speed,
                 },
             );
+            if let (Some(cos), true) = (cos, kind.is_mercenary()) {
+                dress_mercenary(commands, asset_server, tables, cos, &entity);
+            }
             if let (Some(cos), Some((_, Some(mark), _))) = (cos, *owner_bytes) {
                 murder::mark(commands, cos, mark);
             }
@@ -2756,6 +2810,51 @@ mod test {
         };
         let west = Bytes::from(west).to_vec();
         assert_eq!(asked_for(Vec3::X * 4000.0, Some(7)), [(0x70C5, west)]);
+    }
+
+    /// A mercenary shows the guild of its owner as a player does, and not the owner's name
+    /// beside its own.
+    #[test]
+    fn a_mercenary_has_the_guild_of_its_owner_over_its_head() {
+        const SOLDIER: u32 = 1;
+        const OWNER: u32 = 2;
+        let character = |type_ids: [&str; 4]| {
+            let mut row = vec![String::from("0"); 105];
+            (row[4], row[52]) = ("xxx".to_string(), "xxx".to_string()); // no model
+            for (column, id) in (9..).zip(type_ids) {
+                row[column] = id.to_string();
+            }
+            crate::assets::textdata::test_row(row)
+        };
+        let rows = [
+            (SOLDIER as i32, character(["1", "2", "3", "5"])),
+            (OWNER as i32, character(["1", "1", "0", "0"])),
+        ];
+        let tables = Tables {
+            character_data: crate::plugins::textdata::ClientCharacterData::from_table(
+                CharacterData(rows.into_iter().collect()),
+            ),
+            ..default()
+        };
+        let mercenary = SpawnedEntity {
+            ref_id: SOLDIER,
+            spawn_rarity: None,
+            kind: SpawnKind::Cos {
+                kind: CosKind::Fellow,
+                pet_name: None,
+                owner_name: Some("OpenRoad".to_string()),
+                owner_bytes: Some((4, Some(0), Some(OWNER))),
+                owner_uid: Some(1),
+            },
+            ..champion().1
+        };
+        let mut app = in_view(tables, mercenary);
+        let mut plates = app
+            .world_mut()
+            .query::<(&GuildTag, Option<&crate::plugins::cos::CosOwner>)>();
+        let (guild, owner) = plates.single(app.world()).expect("the mercenary");
+        assert_eq!(guild.name, "OpenRoad");
+        assert!(owner.is_none());
     }
 
     /// What a skill leaves on the ground has the uid its despawn names, and

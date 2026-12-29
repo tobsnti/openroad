@@ -13,7 +13,9 @@ pub mod exchange;
 pub mod friend;
 pub mod guide;
 pub mod guild;
+pub mod guild_crest;
 pub mod guild_leadership;
+pub mod guild_mercenary;
 pub mod guild_storage;
 pub mod guild_union;
 pub mod guild_war;
@@ -33,6 +35,7 @@ pub mod penalty;
 pub mod pet;
 pub mod quest;
 pub mod recall;
+pub mod shrine;
 pub mod siege;
 pub mod siege_request;
 pub mod spawn_reader;
@@ -40,6 +43,7 @@ pub mod spawn_writer;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
+pub mod wait;
 
 use crate::Message;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -64,7 +68,9 @@ pub mod prelude {
     pub use crate::agent::friend::*;
     pub use crate::agent::guide::*;
     pub use crate::agent::guild::*;
+    pub use crate::agent::guild_crest::*;
     pub use crate::agent::guild_leadership::*;
+    pub use crate::agent::guild_mercenary::*;
     pub use crate::agent::guild_storage::*;
     pub use crate::agent::guild_union::*;
     pub use crate::agent::guild_war::*;
@@ -84,11 +90,13 @@ pub mod prelude {
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;
     pub use crate::agent::recall::*;
+    pub use crate::agent::shrine::*;
     pub use crate::agent::siege::*;
     pub use crate::agent::siege_request::*;
     pub use crate::agent::stall::*;
     pub use crate::agent::stall_network::*;
     pub use crate::agent::storage::*;
+    pub use crate::agent::wait::*;
     pub use crate::agent::*;
 }
 

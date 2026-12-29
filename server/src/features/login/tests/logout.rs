@@ -1,12 +1,12 @@
 //! Logging out in-process: 0x7005 counts down five of the character's beats,
-//! then 0x300A and the session closes; 0x7006 stops it.
+//! then 0x300A and the session closes; 0x7006 stops it. Who loses its client stays as long.
 
 use bytes::Bytes;
 use packets::agent::ingame::{LogoutRequest, LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART};
 
-use crate::features::combat::api::kill;
+use crate::features::combat::api::{engage, kill};
 use crate::features::testing::scene::{itemdata, TRADE_GOOD};
-use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
+use crate::features::testing::transport::{add_suits, add_transport, transport_is_out, SUITS};
 use crate::features::testing::{character, empty_shard, enter, frames, send, shard, steps};
 use crate::features::travel::api::start_teleport;
 use crate::outfit::SUIT_SLOT;
@@ -51,19 +51,23 @@ fn a_logout_ends_on_the_fifth_beat_with_0x300a_and_a_closed_session() {
     assert!(frames(&mut world, s).is_empty());
 }
 
-/// Hero's transport stands beside him. With trade goods on it he waits for a minute.
+/// Hero with its transport beside it, which carries `goods`.
+fn trader(goods: Vec<Item>) -> (World, SessionId, u32) {
+    let mut refdata = itemdata();
+    add_transport(&mut refdata, "99");
+    let hero = Character {
+        equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (mut world, who) = shard(refdata, |_| {}, vec![hero]);
+    transport_is_out(&mut world, who[0], goods);
+    (world, who[0].0, who[0].1)
+}
+
 #[test]
 fn who_carries_trade_goods_waits_for_a_minute() {
     for (goods, seconds) in [(vec![], 5), (vec![Item::new(0, TRADE_GOOD, 30)], 60)] {
-        let mut refdata = itemdata();
-        add_transport(&mut refdata, "99");
-        let hero = Character {
-            equipment: vec![Item::one(SUIT_SLOT, SUITS[0])],
-            ..character("Hero", 969.0, 1419.0)
-        };
-        let (mut world, who) = shard(refdata, |_| {}, vec![hero]);
-        let session = who[0].0;
-        transport_is_out(&mut world, who[0], goods);
+        let (mut world, session, _) = trader(goods);
         log_out(&mut world, session, LOGOUT_MODE_EXIT);
         let answer = (0xB005, vec![1, seconds, 1]);
         assert_eq!(frames(&mut world, session), [answer]);
@@ -139,4 +143,72 @@ fn a_dead_character_logs_out() {
     steps(&mut world, 150);
     assert_eq!(frames(&mut world, s), [(0x300A, vec![])]);
     assert_eq!(world.phase(s), Some(Phase::Closed));
+}
+
+/// Kiro looks on as Hero loses its client. Hero stands there for five beats, or for 20 if it
+/// was in a fight in the suit of a job, and only then its account is free.
+#[test]
+fn who_loses_its_client_stands_there_until_its_time_is_up() {
+    let suit = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    for (equipment, in_a_fight, seconds) in [
+        (vec![], true, 5),
+        (suit.clone(), false, 5),
+        (suit, true, 20),
+    ] {
+        let mut refdata = RefData::default();
+        add_suits(&mut refdata);
+        let hero = Character {
+            equipment,
+            ..character("Hero", 969.0, 1419.0)
+        };
+        let kiro = character("Kiro", 970.0, 1419.0);
+        let (mut world, who) = shard(refdata, |_| {}, vec![hero, kiro]);
+        let [(session, uid), (kiro, _)] = [who[0], who[1]];
+        let Some(Phase::Game { account, .. }) = world.phase(session) else {
+            panic!("Hero is in the game");
+        };
+        if in_a_fight {
+            world.act(|world| engage(world, uid));
+        }
+        world.hang_up(session);
+        steps(&mut world, (seconds - 1) * STEPS_PER_SECOND);
+        let gone = (0x3016, uid.to_le_bytes().to_vec());
+        assert!(!frames(&mut world, kiro).contains(&gone), "{seconds}");
+        assert!(world.connected(account), "{seconds}");
+        steps(&mut world, STEPS_PER_SECOND);
+        assert!(frames(&mut world, kiro).contains(&gone), "{seconds}");
+        assert!(!world.connected(account), "{seconds}");
+    }
+}
+
+#[test]
+fn who_loses_its_client_with_trade_goods_stands_there_for_a_minute() {
+    let (mut world, session, uid) = trader(vec![Item::new(0, TRADE_GOOD, 30)]);
+    world.hang_up(session);
+    steps(&mut world, 59 * STEPS_PER_SECOND);
+    assert!(world.player(uid).is_some());
+    steps(&mut world, STEPS_PER_SECOND);
+    assert!(world.player(uid).is_none());
+}
+
+/// Without a client Hero can still be killed. It comes back with two fifths of its 239 HP.
+#[test]
+fn who_has_lost_its_client_can_die() {
+    let (mut world, session, uid) = entered();
+    world.hang_up(session);
+    assert!(kill(&mut world, uid));
+    steps(&mut world, 5 * STEPS_PER_SECOND);
+    let (_, uid) = enter(&mut world, "Hero");
+    assert_eq!(world.player(uid).unwrap().character.hp, 95);
+}
+
+/// Nobody loads another place for it, so a teleport ends its time in the game.
+#[test]
+fn who_has_lost_its_client_is_gone_with_a_teleport() {
+    let (mut world, session, uid) = entered();
+    world.hang_up(session);
+    let here = world.player(uid).unwrap().character.position;
+    assert!(start_teleport(&mut world, uid, here));
+    world.step();
+    assert!(world.player(uid).is_none());
 }

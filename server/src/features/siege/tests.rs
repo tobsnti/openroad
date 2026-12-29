@@ -1,11 +1,17 @@
 //! Who hears of the holders of the fortresses, with two characters by the NPC for guilds.
 
+mod applications;
+mod build;
+mod officers;
+mod portal;
+mod rise;
 mod structures;
 mod war;
 
 use packets::agent::guild::{GuildCreateRequest, GuildDisbandRequest};
 use packets::Packet;
 
+use super::applications::apply;
 use super::{defends, give, FortressStatus, SessionId, SiegeUpdate, World};
 use crate::features::testing::client::{drop_frames, select};
 use crate::features::testing::fight::armed;
@@ -17,6 +23,8 @@ use crate::store::{Character, Position};
 
 /// The general of Jangan, who is there for guilds.
 const GENERAL: u32 = 2021;
+/// The official of its fortress. The one of the bandits' is not in this world.
+const OFFICIAL: u32 = 19498;
 
 /// The fortresses of Jangan and of the bandits, each with places for four.
 fn refdata() -> RefData {
@@ -24,13 +32,17 @@ fn refdata() -> RefData {
 }
 
 fn town_data(mut refdata: RefData) -> RefData {
-    let general = npc_row(GENERAL, "NPC_CH_GENARAL_SP");
-    refdata.add_characters(&general).unwrap();
-    let there = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
-    refdata.add_npcs(there).unwrap();
-    let rest = "0\t4\t30\t25\t63\t1000000\t0\t0";
-    let row = |id, name| format!("1\t{id}\tFORTRESS_{name}\t?\tSN\tGATE_CH\t{rest}\r\n");
-    let rows = [row(1, "JANGAN"), row(6, "BIJEOKDAN")].concat();
+    let of_jangan = "NPC_CH_FORTRESS_OFFICIAL";
+    for (npc, name) in [(GENERAL, "NPC_CH_GENARAL_SP"), (OFFICIAL, of_jangan)] {
+        refdata.add_characters(&npc_row(npc, name)).unwrap();
+        let there = format!("{npc}\t25000\t990.0\t0.0\t1419.0\r\n");
+        refdata.add_npcs(&there).unwrap();
+    }
+    let rest = "0\t4\t30\t25\t63\t1000000\t0";
+    let row = |id, name, official| {
+        format!("1\t{id}\tFORTRESS_{name}\t?\tSN\tGATE_CH\t{rest}\t{official}\r\n")
+    };
+    let rows = [row(1, "JANGAN", of_jangan), row(6, "BIJEOKDAN", "0")].concat();
     refdata.add_fortresses(&rows).unwrap();
     refdata
 }
@@ -58,7 +70,8 @@ fn founds(world: &mut World, session: SessionId, name: &str) {
 }
 
 /// Hero, Kiro and Zoe, whose guilds are the Reds, the Blues and the Greens, and Nemo, who is in
-/// none, in the fortress of Jangan by its things. The Reds hold it.
+/// none, in the fortress of Jangan by its things. The Reds hold it, and the others have applied
+/// for the war for it.
 fn siege() -> (World, [(SessionId, u32); 4]) {
     siege_in(structures::fortress())
 }
@@ -71,6 +84,9 @@ fn siege_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
         founds(&mut world, *session, guild);
     }
     assert!(give(&mut world, 1, cast[0].1));
+    for (_, uid) in &cast[1..3] {
+        assert!(apply(&mut world, 1, *uid));
+    }
     let cast = cast.map(|who| (who.0, goes_in(&mut world, who)));
     drop_frames(&mut world, &cast);
     (world, cast)

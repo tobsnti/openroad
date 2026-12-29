@@ -27,6 +27,7 @@ use packets::agent::pet::{
     CosBody, CosGrowth, CosKind, PetData, PetUpdate, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
 
+use crate::plugins::cos::spawn::pet_display_name;
 use crate::plugins::cos::{ActiveCosList, RiderState};
 use crate::plugins::hud::cos_command::{bar_subject, CosBarSubject};
 use crate::plugins::hud::system_message::lines;
@@ -95,6 +96,18 @@ impl Cos {
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())
+    }
+
+    /// What the windows call it: a pet by the name it was given, or "No name". The kinds
+    /// that get none go by their species [F OpenVSRO, e404152d5: CCOSDataMgr::ReadCosInfo].
+    pub fn shown_name(&self, tables: &Tables) -> String {
+        if self.kind.is_pet() {
+            return pet_display_name(self.name(), &tables.ui_strings);
+        }
+        let row = tables.character_data.get(&(self.ref_obj_id as i32));
+        let key = row.and_then(|row| row.name_key());
+        let species = key.and_then(|key| tables.text_names.name(key));
+        species.unwrap_or_default().to_string()
     }
 
     /// The settings word (`0x30C8`'s `unk_f`), which both pet kinds carry and

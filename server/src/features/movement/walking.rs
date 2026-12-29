@@ -250,17 +250,17 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
 }
 
 /// The character `uid` goes at the speeds of its model, in berserk at twice
-/// those [F OpenVSRO, e404152d5], with what boosts them on top, and in the saddle
-/// at those of its mount [F OpenVSRO, 3fd41c714]. Whoever sees it is told them
-/// (0x30D0). For whatever changes them, or its gait. A walk goes on at the new
-/// speed from where it is.
+/// those [F OpenVSRO, e404152d5], and in the saddle at those of its mount
+/// [F OpenVSRO, 3fd41c714], with what boosts or slows the one that walks on top.
+/// Whoever sees it is told them (0x30D0). For whatever changes them, or its gait.
+/// A walk goes on at the new speed from where it is.
 pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("who has speeds is a player");
-    let (walk_speed, run_speed) = match world.mount(uid) {
+    let speeds = match world.mount(uid) {
         Some(mount) => {
             let model = world.refdata().mount(mount.ref_id);
             let model = model.expect("what is ridden has a mount's model");
-            (model.walk_speed, model.run_speed)
+            [model.walk_speed, model.run_speed]
         }
         None => {
             let model = world.refdata().character(player.character.ref_id);
@@ -269,13 +269,14 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
                 BODY_STATE_BERSERK => 2.0,
                 _ => 1.0,
             };
-            let boosts = world.boosts(uid);
-            let boosted = |speed: f32| boosts.on(Value::Speed, speed * factor);
-            (boosted(model.walk_speed), boosted(model.run_speed))
+            [model.walk_speed * factor, model.run_speed * factor]
         }
     };
+    let mover = world.mover(uid);
+    let boosts = world.boosts(mover);
+    let [walk_speed, run_speed] = speeds.map(|speed| boosts.on(Value::Speed, speed));
     let speeds = EntitySpeedUpdate {
-        unique_id: world.mover(uid),
+        unique_id: mover,
         walk_speed,
         run_speed,
     };

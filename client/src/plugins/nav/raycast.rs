@@ -11,6 +11,7 @@ use crate::assets::bms::navmesh::BmsNavMesh;
 use crate::assets::bms::BmsAsset;
 use crate::assets::nvm::{NvmAsset, JMXVNVM};
 use crate::plugins::map::terrain::{TerrainNavMeshData, REGION_SIZE};
+use crate::plugins::player::structure::SiegeStructure;
 use sro_nav::{ray_hits_aabb, ray_triangle_intersection, to_local, Circle, NavMeshes, Step, Walk};
 
 /// How far along the ray (in world units) a nav mesh hit is searched for.
@@ -101,6 +102,9 @@ pub struct NavMeshRaycast<'w, 's> {
     /// Dungeon extras (collision circles) while a dungeon interior is active;
     /// block meshes themselves are ordinary [`ObjectNavMesh`] objects.
     dungeon: Option<Res<'w, ActiveDungeonNav>>,
+    /// The structures of fortresses. The mesh of one is on its body, a child of it.
+    structures: Query<'w, 's, &'static SiegeStructure>,
+    owners: Query<'w, 's, &'static ChildOf>,
 }
 
 impl NavMeshRaycast<'_, '_> {
@@ -269,6 +273,12 @@ impl NavMeshes for NavMeshRaycast<'_, '_> {
             .iter()
             .filter_map(|handle| self.bms_meshes.get(handle)?.navmesh.as_ref());
         Some((transform.affine(), meshes))
+    }
+
+    fn is_shut(&self, object: Entity) -> bool {
+        let owner = self.owners.get(object).map(ChildOf::parent);
+        let structure = owner.and_then(|owner| self.structures.get(owner));
+        structure.is_ok_and(SiegeStructure::is_shut)
     }
 
     fn circles(&self) -> impl Iterator<Item = Circle> {
@@ -440,7 +450,9 @@ pub(super) mod tests {
     use crate::assets::bms::navmesh::{NavCell, NavEdge, NavVertex, OutlineLookupGrid};
     use crate::assets::bms::vertex::VertexData;
     use crate::assets::nvm::nav_mesh_edge_flag::NavMeshEdgeFlag;
+    use crate::assets::textdata::characterdata::StructureKind;
     use crate::plugins::nav::dungeon;
+    use packets::agent::entity_spawn::STRUCTURE_OPEN;
 
     /// `NavEdge::src_cell`/`dst_cell` sentinel for "no cell on this side".
     const NO_CELL: u16 = 0xFFFF;
@@ -1454,6 +1466,26 @@ pub(super) mod tests {
                 assert!((position.y - 125.0).abs() < 1e-3, "got {}", position.y);
             }
             other => panic!("expected to board the deck, got {other:?}"),
+        }
+    }
+
+    /// The body of a gate has the mesh and is a child of the gate. Whoever stands in a shut
+    /// one may leave it.
+    #[test]
+    fn a_shut_gate_keeps_people_out_and_not_in() {
+        let outside = Vec3::new(-130.0, 100.0, 100.0);
+        let inside = Vec3::new(-110.0, 100.0, 100.0);
+        for state in [0, STRUCTURE_OPEN] {
+            let (mut app, object) = app_with_terrain_and_deck(100.0, 100.0);
+            let gate = SiegeStructure::new(46, state, StructureKind::Gate);
+            let gate = app.world_mut().spawn(gate).id();
+            app.world_mut().entity_mut(object).insert(ChildOf(gate));
+
+            let entered = run_step(&mut app, outside, inside.xz(), NavLocation::Terrain);
+            assert_eq!(matches!(entered, NavStep::Blocked), state == 0);
+            let on_it = NavLocation::OnObject { object };
+            let left = run_step(&mut app, inside, outside.xz(), on_it);
+            assert!(matches!(left, NavStep::Moved { .. }));
         }
     }
 

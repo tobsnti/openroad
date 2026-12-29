@@ -55,7 +55,13 @@ Notes / UNKNOWNs:
   UNKNOWN. openroad's `GameOptions::default()` is an openroad baseline for the
   **video** block only; the keymap, audio and Setting-tab defaults come from a
   real `.dat` — see "Shipped defaults" below.
+- openroad reads the Brightness byte as its own five steps: 0 (a profile nobody
+  has touched) and any byte above 5 are Normal, 1..=5 are Very Dark to Very
+  bright. That is a choice of ours, not what the original's byte means.
 - KeyMap VK→Bevy `KeyCode` translation is deferred to the UI layer.
+- `audio.master_volume` is openroad's own (0..=100; 100 leaves the three
+  channels as they are). The original has no id for it, so it lives in
+  `user_settings.yaml` only and an import leaves it alone.
 
 ## Measured against a real file (2026-11-02)
 

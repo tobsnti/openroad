@@ -20,6 +20,7 @@ use self::story::Story;
 use crate::assets::textdata::collectionbook::{CollectionBookTable, CollectionItem};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::hud::game_window::WindowAnchor;
 use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::scale::hud_scale;
@@ -34,6 +35,8 @@ use crate::scenes::SceneState;
 /// The type ids of a talisman.
 pub const TALISMAN: (u32, u32, u32, u32) = (3, 3, 12, 5);
 
+/// What sounds when a talisman joins the book. `effectsound.txt` has no row for
+/// it: the original plays the file itself [F Silkroad-Reimagined, 0caa0d1ab].
 const ARRIVAL_SOUND: &str = "data://prim/snd/ui/eventcomplete1.wav";
 
 /// Where a talisman belongs: the number of its theme, and its slot there, from 1.
@@ -143,10 +146,9 @@ fn play_arrival(
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    let came = arrived.read().count() > 0;
-    if let Some(playback) = options.audio.fx_playback().filter(|_| came) {
-        let sound = AudioPlayer::new(asset_server.load(ARRIVAL_SOUND));
-        commands.spawn((sound, playback));
+    if arrived.read().count() > 0 {
+        let sound = Sound::new(asset_server.load(ARRIVAL_SOUND), Channel::Effect);
+        spawn_sound(&mut commands, &options.audio, sound);
     }
 }
 

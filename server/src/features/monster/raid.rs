@@ -80,7 +80,8 @@ fn tend(world: &mut World) {
 }
 
 /// Robbers come up around the transport of the character `uid`, unless it is in a town.
-/// The more goods, the more there are and the higher is their level.
+/// The more goods, the more there are and the higher is their level, and special goods bring
+/// more of them than others.
 fn come(world: &mut World, uid: u32) {
     let (player, cargo) = (world.player(uid), world.cargo(uid));
     let (player, cargo) = player.zip(cargo).expect("who is laden is there");
@@ -97,14 +98,31 @@ fn come(world: &mut World, uid: u32) {
     let masteries = character.masteries.iter().map(|(_, level)| *level);
     let best = masteries.fold(character.level, u8::max);
     let (least, stage) = (best.saturating_sub(4).max(16), cargo.stage());
-    let more = match stage {
-        0 | 1 => 0,
-        _ => (cargo.scale - 1) / 306,
-    };
-    let count = (1 + more + world.chance().u32(..2)) * rarely_two(world);
+    let special = cargo.has_special_goods(world.refdata());
+    let robbers = how_many(cargo.scale, stage, special);
+    let count = (robbers + world.chance().u32(..2)) * rarely_two(world);
     for _ in 0..count {
         let more = world.chance().u8(..4) + stage.max(1) * rarely_two(world) as u8 - 1;
         come_up(world, side, (least + more).min(140), at);
+    }
+}
+
+/// How much scale of goods brings one robber more, the default of TRADE_MON_FACTOR
+/// [F OpenVSRO, e404152d5].
+const PER_ROBBER: u32 = 306;
+
+/// How many robbers the goods on a transport bring before the dice: one while they count one star
+/// or less, else one more for each [`PER_ROBBER`] of their scale. Special goods count for 55 % more
+/// from the first piece on [F OpenVSRO, e404152d5].
+fn how_many(scale: u32, stage: u8, special: bool) -> u32 {
+    if special {
+        // The original multiplies by a `float`, which is a little less than 1.55.
+        let scaled = f64::from(scale) * f64::from(1.55_f32);
+        return ((scaled - 1.0) / f64::from(PER_ROBBER) + 1.0) as u32;
+    }
+    match stage {
+        0 | 1 => 1,
+        _ => (scale - 1) / PER_ROBBER + 1,
     }
 }
 

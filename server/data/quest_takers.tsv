@@ -1,0 +1,22 @@
+# Who can take a quest of quests.tsv, where that is not everybody from ten levels below it on.
+#
+# level: the level that a character needs.
+# country: the country that it has to be from, 0 for China and 1 for Europe, `-` for any.
+#
+# quest	level	country
+QNO_CA_THIEF_4	21	-
+QNO_CA_THIEF_5	21	-
+QNO_CA_TREASURE_4	23	-
+QNO_EU_EASTEU_11	5	-
+QNO_EU_EASTEU_14	6	-
+QNO_WC_SOLDIER_EA2_3	13	-
+QNO_CH_HWAN_1_1	95	0
+QNO_CH_HWAN_1_2	95	-
+QNO_CH_HWAN_1_3	95	-
+QNO_CH_HWAN_1_3_1	95	-
+QNO_CH_HWAN_1_4	95	-
+QNO_EU_HWAN_1_1	95	1
+QNO_EU_HWAN_1_2	95	-
+QNO_EU_HWAN_1_3	95	-
+QNO_EU_HWAN_1_3_1	95	-
+QNO_EU_HWAN_1_4	95	-

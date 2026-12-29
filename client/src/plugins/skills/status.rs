@@ -33,12 +33,13 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
-use crate::plugins::combat::{Dying, FaceTarget, TimedEffect};
+use crate::plugins::combat::{FaceTarget, TimedEffect};
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
+use crate::plugins::skills::hold::hold;
 use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::textdata::Tables;
 
@@ -179,7 +180,7 @@ pub(crate) fn spawn_emission<'a>(
         binding.bones.get(bone).copied()
     };
     let anchor = skeletons.get(wrapper).ok().and_then(bone);
-    commands.spawn((
+    let mut effect = commands.spawn((
         DelayedEffect {
             handle: asset_server.load(format!("particles://{}", emission.efp_path)),
             timer: Timer::from_seconds(0.0, TimerMode::Once),
@@ -188,14 +189,16 @@ pub(crate) fn spawn_emission<'a>(
         Visibility::Inherited,
         Name::new(format!("skill effect: {}", emission.efp_path)),
         ChildOf(anchor.unwrap_or(wrapper)),
-    ))
+    ));
+    hold(&mut effect, emission);
+    effect
 }
 
 /// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper`, with their
 /// sounds. Returns the loop wrappers (the caller despawns them when the buff
 /// ends); ACT_S bursts clean themselves up via [`TimedEffect`] and play once
 /// ([`OneShotEffect`]). A falcon is among the loops ([`falcon`]).
-pub(super) fn spawn_buff_auras(
+pub(crate) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
     skeletons: &Query<&SkeletonBinding>,
@@ -773,42 +776,6 @@ pub fn sync_ailment_effects(
     }
 }
 
-/// A frozen body keeps its pose, one with a frostbite moves at half its tempo and
-/// a slow one at three quarters of it, while the server's mask names them
-/// [F OpenVSRO, e404152d5]; a corpse falls at full tempo. This runs each frame, as
-/// every clip starts at full tempo. That a frozen entity stands is told by the server
-/// (0xB023).
-pub fn pace_ailing_bodies(
-    ailing: Query<(&EntityAilments, &Children, Has<Dying>)>,
-    mut bodies: Query<&mut AnimationPlayer, With<SpawnedFromResource>>,
-) {
-    for (ailments, children, dying) in &ailing {
-        let suffers = |ailment: Ailment| !dying && ailments.0 .0 & ailment.bit() != 0;
-        let tempo = if suffers(Ailment::Freezing) {
-            0.0
-        } else if suffers(Ailment::Frostbite) {
-            0.5
-        } else if suffers(Ailment::Dull) {
-            0.75
-        } else {
-            1.0
-        };
-        for child in children.iter() {
-            let Ok(mut body) = bodies.get_mut(child) else {
-                continue;
-            };
-            if body
-                .playing_animations()
-                .any(|(_, clip)| clip.speed() != tempo)
-            {
-                for (_, clip) in body.playing_animations_mut() {
-                    clip.set_speed(tempo);
-                }
-            }
-        }
-    }
-}
-
 /// The two colours a body pulses between under `ailment`, for those that have
 /// some [F OpenVSRO, e404152d5].
 fn ailment_colors(ailment: Ailment) -> Option<[[u8; 3]; 2]> {
@@ -837,11 +804,15 @@ fn ailment_tint(ailments: BadStatus, secs: f32) -> u32 {
     u32::from_le_bytes([mix(0), mix(1), mix(2), 0])
 }
 
-/// The parts of a body, whose shaders read its colour.
-type BodyPart = Or<(
+/// The parts of a body, whose shaders read its tag.
+pub type BodyPart = Or<(
     With<MeshMaterial3d<SroRimMaterial>>,
     With<MeshMaterial3d<SroSheenMaterial>>,
 )>;
+
+/// The bits in the tag of a body part that are not its colour, but say how much
+/// of it is missing (`plugins::player::fade`).
+pub const MISSING: u32 = 0xFF00_0000;
 
 /// Colours the bodies of who suffers an ailment ([`ailment_tint`]). The colour
 /// travels in the tag of each part, as bodies share their materials, and the
@@ -854,14 +825,15 @@ pub fn tint_ailing_bodies(
     mut commands: Commands,
 ) {
     for (entity, ailments) in &ailing {
-        let tint = MeshTag::new(ailment_tint(ailments.0, time.elapsed_secs_wrapped()));
+        let tint = ailment_tint(ailments.0, time.elapsed_secs_wrapped());
         for part in children.iter_descendants(entity) {
             match parts.get_mut(part) {
                 Ok(Some(mut tag)) => {
-                    tag.set_if_neq(tint.clone());
+                    let missing = tag.value & MISSING;
+                    tag.set_if_neq(MeshTag::new(missing | tint));
                 }
                 Ok(None) => {
-                    commands.entity(part).try_insert(tint.clone());
+                    commands.entity(part).try_insert(MeshTag::new(tint));
                 }
                 Err(_) => {}
             }
@@ -877,30 +849,6 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
-
-    #[test]
-    fn a_body_moves_at_the_tempo_of_its_ailments() {
-        let mut world = World::new();
-        let clip = AnimationNodeIndex::new(0);
-        let mut clips = AnimationPlayer::default();
-        clips.play(clip);
-        let body = world.spawn((clips, SpawnedFromResource(Handle::default())));
-        let body = body.id();
-        let root = world.spawn_empty().add_child(body).id();
-        let tempo = |world: &mut World, bits| {
-            let ailments = EntityAilments(BadStatus(bits));
-            world.entity_mut(root).insert(ailments);
-            world.run_system_once(pace_ailing_bodies).unwrap();
-            let clips = world.get::<AnimationPlayer>(body).unwrap();
-            clips.animation(clip).unwrap().speed()
-        };
-        let (frozen, frostbitten, slow) = (0x1, 0x2, 0x100);
-        let masks = [frozen, frostbitten, slow, slow | 0x3, slow | 0x2, 0];
-        let tempos = masks.map(|bits| tempo(&mut world, bits));
-        assert_eq!(tempos, [0.0, 0.5, 0.75, 0.0, 0.5, 1.0]);
-        world.entity_mut(root).insert(Dying::lingering());
-        assert_eq!(tempo(&mut world, frozen), 1.0);
-    }
 
     /// A burning body goes from one of its colours to the other and back, a
     /// second each way. An effect on it keeps its own.
@@ -925,6 +873,10 @@ mod tests {
         };
         assert_eq!(tags(&mut world, burn), [u32::from_le_bytes(from), 7]);
         assert_eq!(tags(&mut world, BadStatus(0)), [0, 7]);
+
+        world.entity_mut(part).insert(MeshTag::new(MISSING));
+        let gone = MISSING | u32::from_le_bytes(from);
+        assert_eq!(tags(&mut world, burn), [gone, 7]);
     }
 
     /// One buff already held, started on [`PERMANENT_BUFF_SECS`] — the value

@@ -98,7 +98,8 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// When the job comes back the original checks once more, and a refusal takes
 /// the place of the `01` and the teleport: kind 5 past level 20
 /// ([`NEWBIE_LEVEL`]) with 0x1C20 [V original server], and kind 3 with a
-/// transport out [F OpenVSRO, e404152d5]. Of its other checks there, a service
+/// transport out or for who may not go into the world behind the gate
+/// ([`travel::may_enter`]) [F OpenVSRO, e404152d5]. Of its other checks there, a service
 /// of the character's own (3) and a quest's flag (0x1C17) have nothing to meet
 /// here, and the transport of the other kinds is refused with the rest.
 fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> Result<(), Reason> {
@@ -130,9 +131,10 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
             route(table, from, c, transport, barred, opened, &request)
         }
     };
-    let late = match request.kind {
-        3 if transport.is_some() => Some(HAS_TRANSPORT),
-        5 if !newbie => Some(OVER_LEVEL_20),
+    let late = match (request.kind, &found) {
+        (3, _) if transport.is_some() => Some(HAS_TRANSPORT),
+        (3, Ok((to, _))) => travel::may_enter(world, uid, to.layer).err(),
+        (5, _) if !newbie => Some(OVER_LEVEL_20),
         _ => None,
     };
     let (to, price) = match found {

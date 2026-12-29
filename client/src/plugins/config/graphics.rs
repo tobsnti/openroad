@@ -64,6 +64,9 @@ pub struct GraphicsSettings {
     pub dungeon: DungeonGraphicsSettings,
     #[serde(default)]
     pub fog: FogGraphicsSettings,
+    /// Weather looks beyond the original's — see [`WeatherGraphicsSettings`].
+    #[serde(default)]
+    pub weather: WeatherGraphicsSettings,
     /// View, fog and cull distances — see [`ViewSettings`].
     #[serde(default)]
     pub view: ViewSettings,
@@ -117,6 +120,9 @@ pub struct GraphicsSettings {
     /// never drew it before. Live.
     #[serde(default)]
     pub lens_flare: bool,
+    /// Fireworks over the town around New Year — see [`Fireworks`]. Live.
+    #[serde(default)]
+    pub fireworks: Fireworks,
     /// Bevy's GPU light clustering. Off (the default) assigns the few point
     /// lights there are on the CPU instead: ~0.5 ms per frame cheaper on an
     /// iGPU with nothing visible lost (`plugins/light_clustering.rs`). Live.
@@ -137,6 +143,7 @@ pub struct GraphicsSettings {
     /// material runs. Facing the Jangan West waterfall the opaque pass shaded
     /// ~10M fragments for a 2M-pixel screen (map objects stacked behind each
     /// other, drawn in no particular depth order) — ~3.5 ms of GPU time.
+    /// Bodies come and go at once with it (`plugins::player::fade`).
     #[serde(default)]
     pub depth_prepass: bool,
     /// Bevy's bindless material slabs (`StandardMaterial` and friends binding their textures
@@ -627,6 +634,23 @@ impl EffectQuality {
     }
 }
 
+/// When fireworks go off over the town the player stands in
+/// (`graphics.fireworks`, `environment::fireworks`). The original has none:
+/// its fireworks are items a player fires.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Fireworks {
+    /// From five minutes before to half an hour after New Year's midnight by
+    /// the server's clock. The default because the user asked for special
+    /// events (2026-12-28).
+    #[default]
+    NewYear,
+    /// Whenever the player is in a town: for pictures, or for the fun of it.
+    Always,
+    /// Never, as in the original.
+    Off,
+}
+
 /// Maximum anisotropic filtering of world textures (`graphics.anisotropy`):
 /// 1 (off, plain trilinear), 2, 4, 8 or 16.
 ///
@@ -1007,6 +1031,24 @@ impl Default for FogGraphicsSettings {
     }
 }
 
+/// Weather looks the original does not have (`graphics.weather`), each a
+/// stated deviation under ADR-0009 with `false` as the way back. Live.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct WeatherGraphicsSettings {
+    /// Snow settles on flat ground and on roofs while it snows and melts after
+    /// it stops (`environment::snow_cover`). On by default because the user
+    /// asked for it (2026-12-28 20:36); `false` keeps both bare, as the
+    /// original does.
+    pub snow_cover: bool,
+}
+
+impl Default for WeatherGraphicsSettings {
+    fn default() -> Self {
+        Self { snow_cover: true }
+    }
+}
+
 /// How far the overworld is streamed, fogged and drawn (`graphics.view`),
 /// all in world units. Derived and clamped into
 /// [`crate::plugins::map::view_range::ViewRange`], which is what the
@@ -1310,24 +1352,32 @@ impl Default for PackFoliageSettings {
 }
 
 /// Dynamic sun shadows via Bevy's cascaded shadow maps, **PBR mode only**
-/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — the
-/// original has none beyond the baked terrain lightmap — gap #9 in
+/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
-/// EP-28.10 is a measured `make perf` budget). The render-debug panel's
-/// `enable_shadows` toggles them live on top of this master switch, still
-/// PBR-mode only.
+/// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
+/// lightmap, the original has a shadow row with three steps where this switch
+/// has two: no shadow, shadows simplified to circles, and detailed ones
+/// (`UIIT_STT_NONE`, `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). The
+/// render-debug panel's `enable_shadows` toggles them live on top of this
+/// master switch, still PBR-mode only.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ShadowSettings {
     pub enabled: bool,
+    /// The original's round shadow under the ten characters nearest to the
+    /// player (`plugins::shadow_circle`), drawn while no light casts shadow
+    /// maps. On by default, as in the original [F OpenVSRO, 4999d7a2b].
+    pub circle: bool,
     /// Shadow cascade count, **PBR mode only**. Bevy's default 4 over a huge
     /// range re-renders all loaded terrain/objects several times per frame;
     /// few short cascades keep the cost bounded.
     pub cascades: usize,
-    /// Maximum shadow distance in world units, **PBR mode only** (~120
-    /// covers the immediate combat area). Beware: the shadow map is spread
-    /// over this whole range — at 100 000 units a 2048 map has ~0.8-unit
-    /// texels (1 unit = 10 cm) and every shadow blurs into a faint blob.
+    /// How far past the character the Sun's shadows reach, in world units,
+    /// **PBR mode only** (~120 covers the immediate combat area); the cascades
+    /// follow the zoom (`map::sun_shadow`). Beware: each cascade's map spans
+    /// the view out to its far bound, so a 2048 map has ~0.25-unit texels at
+    /// the start zoom (1 unit = 10 cm) but ~115-unit ones at 100 000, where
+    /// every shadow blurs into a faint blob.
     pub distance: f32,
     /// Shadow map resolution per cascade (power of two; clamped to ≥512 and
     /// rounded up). 2048 is Bevy's default; 4096 halves the texel size for
@@ -1341,6 +1391,7 @@ impl Default for ShadowSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            circle: true,
             cascades: 2,
             distance: 120.0,
             map_size: 2048,
