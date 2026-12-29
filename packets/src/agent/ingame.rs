@@ -3000,8 +3000,9 @@ stat_ack_wire!(TeleportRecallResponse);
 /// teleporter's unique id and a kind, then a u32 for kind 2 (the teleportdata
 /// id of the destination) and a u8 for kinds 3 and 5; any other kind carries
 /// nothing more [V original builder]. The original client sent kind 1 as
-/// these 5 bytes alone, `0900000001` [V capture, peer original client]. What
-/// kinds 3 and 5 and their byte mean is [U].
+/// these 5 bytes alone, `0900000001` [V capture, peer original client]. The
+/// byte of kind 3 picks one of the places that a gate lists when it is selected
+/// (0xB045), that of kind 5 a saved point [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct TeleportRequest {
     pub npc_unique_id: u32,

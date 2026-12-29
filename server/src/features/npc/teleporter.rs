@@ -9,7 +9,7 @@ use sro_textdata::teleport::{LinkRestriction, TeleportTable};
 
 use crate::features::inventory::api::{take, tell_gold, tell_left};
 use crate::features::travel::api::{self as travel, HAS_TRANSPORT, NO_TARGET};
-use crate::placed::{options, point, services};
+use crate::placed::{options, point, Opened};
 use crate::registrar::{Phases, Registrar};
 use crate::store::{Character, Position};
 use crate::walk::distance;
@@ -53,9 +53,8 @@ const GATE_REACH: f32 = 320.0;
 
 /// An NPC or a gate building takes 0x705A only with one of these services,
 /// the original's one check for both [V original server]. The user's data
-/// gives 8 and 9 ([`services`]) and the two guides 0x1E ([`options`]);
-/// 0x1C, which the original gives some teleporters [U], comes from nothing
-/// here.
+/// gives 8 and 9 and the two guides 0x1E ([`options`]), and a gate that a
+/// character opened has 0x1C ([`crate::placed::Gate::services`]).
 const TELEPORT_SERVICES: [u8; 4] = [0x08, 0x09, 0x1C, 0x1E];
 
 /// A gate building becomes a return point (0x7059) only with this service
@@ -74,15 +73,16 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 ///   link's fee above level 20 (0x1C07 when the gold is short) and the items it
 ///   takes. A fortress tax would add to the fee; no fortress has an owner here
 ///   [F OpenVSRO, e404152d5].
-/// - 3 needs a portal opened at the teleporter, which this server has none of
-///   (2).
+/// - 3 goes where a gate leads that the character opened, for nothing. It is 2 at
+///   another character's gate, and for any place but the one that the gate lists
+///   [F OpenVSRO, e404152d5].
 /// - 5 goes back to a saved point [V original server], for nothing [U]:
 ///   choice 2 to the point a return scroll keeps, 3 to the place of death.
 ///   An empty point or any other choice is 2; the original never sends
 ///   0x1C21, though its client has a text for it.
 /// - Any other kind is 0x1C0F.
 ///
-/// Kinds 1 and 5 are not for who has a transport out (0x1C10)
+/// Kinds 1, 3 and 5 are not for who has a transport out (0x1C10)
 /// [F OpenVSRO, e404152d5].
 ///
 /// A point that the user's data does not place is 2, as a missing target is
@@ -95,11 +95,12 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// shard manager [S]. Neither frame shows anything in the client. A fee is
 /// taken with the `01`, its new gold (0x304E) before it [U].
 ///
-/// When the job comes back the original checks kind 5 once more
-/// [V original server]: past level 20 ([`NEWBIE_LEVEL`]) 0x1C20 takes the
-/// place of the `01` and the teleport. Of its other checks there, a service
+/// When the job comes back the original checks once more, and a refusal takes
+/// the place of the `01` and the teleport: kind 5 past level 20
+/// ([`NEWBIE_LEVEL`]) with 0x1C20 [V original server], and kind 3 with a
+/// transport out [F OpenVSRO, e404152d5]. Of its other checks there, a service
 /// of the character's own (3) and a quest's flag (0x1C17) have nothing to meet
-/// here, and a transport is refused with the rest.
+/// here, and the transport of the other kinds is refused with the rest.
 fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let Some(teleporter) = teleporter(world, request.npc_unique_id) else {
@@ -113,8 +114,9 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let transport = world.cargo(uid).map(|cargo| cargo.in_reach);
     let to = request.destination_id;
     let barred = to.and_then(|to| world.gate_barred(uid, to));
-    let is_building = world.gate(request.npc_unique_id).is_some();
-    let barred = barred.or((is_building && world.is_murderer(uid)).then_some(MURDERER));
+    let gate = world.gate(request.npc_unique_id);
+    let barred = barred.or((gate.is_some() && world.is_murderer(uid)).then_some(MURDERER));
+    let opened = gate.and_then(|gate| gate.opened.as_ref());
     let table = world.refdata().teleports();
     let found = match teleporter {
         _ if travel::scroll_works(world, uid) => Err(SCROLL_WORKS),
@@ -125,8 +127,13 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         }
         Some((ref_id, ..)) => {
             let from = point(table, ref_id);
-            route(table, from, c, transport, barred, &request)
+            route(table, from, c, transport, barred, opened, &request)
         }
+    };
+    let late = match request.kind {
+        3 if transport.is_some() => Some(HAS_TRANSPORT),
+        5 if !newbie => Some(OVER_LEVEL_20),
+        _ => None,
     };
     let (to, price) = match found {
         Ok(found) => found,
@@ -138,10 +145,8 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     };
     let accepted = TeleportResponse::Status { code: ACCEPTED };
     world.send(session, Packet::TeleportResponse(accepted));
-    if request.kind == 5 && !newbie {
-        let refused = TeleportResponse::Status {
-            code: OVER_LEVEL_20,
-        };
+    if let Some(code) = late {
+        let refused = TeleportResponse::Status { code };
         world.send(session, Packet::TeleportResponse(refused));
         return Ok(());
     }
@@ -168,7 +173,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
 /// refuses with `02` and a code, checked in this order [V original server]:
 /// 0 for an id that names nothing, 3 for anything but a gate building (an
 /// NPC teleporter too), 4 beyond the building's reach, and 3 for a building
-/// without service 7 ([`services`]), all but the seven town gates in the
+/// without service 7, all but the seven town gates in the
 /// user's data. Between the last two the original checks the building's
 /// type ids (Bionic 0, 4/1), which every building placed here has.
 fn designate(
@@ -188,7 +193,7 @@ fn designate(
         (_, None) => Err(NO_OBJECT),
         (None, _) => Err(NO_TELEPORTER),
         (Some(gate), _) if distance(at, gate.position) > GATE_REACH => Err(TOO_FAR),
-        (Some(gate), _) if !services(table, gate.ref_id).contains(&RETURN_POINT_SERVICE) => {
+        (Some(gate), _) if !gate.services(table).contains(&RETURN_POINT_SERVICE) => {
             Err(NO_TELEPORTER)
         }
         (Some(gate), _) => Ok(gate.ref_id),
@@ -220,7 +225,7 @@ fn teleporter(world: &World, uid: u32) -> Option<Option<(u32, Position, f32, Vec
         )));
     }
     if let Some(gate) = world.gate(uid) {
-        let services = services(refdata.teleports(), gate.ref_id);
+        let services = gate.services(refdata.teleports());
         return Some(Some((gate.ref_id, gate.position, GATE_REACH, services)));
     }
     let named = world.monster(uid).is_some()
@@ -239,13 +244,15 @@ struct Price {
 /// Where the teleporter that owns point `id` sends character `c` for `request`,
 /// and for what; or the original's refusal. If the character has a
 /// transport out, `transport` says whether that is in reach; `barred` is why the
-/// character may not go to the destination it asks for, if a module minds.
+/// character may not go to the destination it asks for, if a module minds; the
+/// teleporter is `opened` if it is a gate that a character opened.
 fn route(
     table: &TeleportTable,
     id: Option<u32>,
     c: &Character,
     transport: Option<bool>,
     barred: Option<u16>,
+    opened: Option<&Opened>,
     request: &TeleportRequest,
 ) -> Result<(Position, Price), u16> {
     let for_nothing = |to: Option<Position>| {
@@ -273,7 +280,10 @@ fn route(
             let items = taken.collect();
             Ok((to, Price { gold, items }))
         }
-        3 => Err(NO_TARGET),
+        3 => {
+            let own = opened.filter(|gate| gate.by == c.name && request.extra == Some(0));
+            for_nothing(own.map(|gate| gate.to))
+        }
         5 => for_nothing(match request.extra {
             Some(2) => c.returned_from,
             Some(3) => c.died_at,
