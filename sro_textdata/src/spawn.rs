@@ -49,8 +49,8 @@ impl RefResolver for SpawnTables<'_> {
                 let command_post = kind == StructureKind::CommandPost;
                 return RefType::SiegeStructure { command_post };
             }
-            // is_npc, plus any remaining uncategorized character-family row
-            // (quest clones 1/2/3/6..8, …), parses with the NPC record layout.
+            // is_npc, plus any remaining uncategorized character-family row,
+            // parses with the NPC record layout.
             return RefType::Npc;
         }
         if self.gates.is_some_and(|gates| gates.contains_key(&id)) {

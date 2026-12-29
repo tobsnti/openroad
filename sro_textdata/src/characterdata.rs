@@ -680,8 +680,9 @@ mod test {
         // misclassify these as Vehicle/PickPet.
         assert_eq!(typed_row((1, 2, 4, 1)).cos_kind(), None);
         assert_eq!(typed_row((1, 2, 4, 4)).cos_kind(), None);
+        assert_eq!(typed_row((1, 2, 3, 6)).cos_kind(), Some(CosKind::Captured));
         // Unknown tid4 and non-character families classify as nothing.
-        assert_eq!(typed_row((1, 2, 3, 6)).cos_kind(), None);
+        assert_eq!(typed_row((1, 2, 3, 9)).cos_kind(), None);
         assert_eq!(typed_row((3, 3, 3, 2)).cos_kind(), None);
         // COS rows are neither player nor monster.
         let cos = typed_row((1, 2, 3, 2));
