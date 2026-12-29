@@ -716,6 +716,8 @@ pub fn update_nameplates(
         if Some(entity) == ridden {
             continue;
         }
+        // The pet of a suit wears the suit of its owner too (`WornSuit`), and has no mark.
+        let suit = suit.filter(|_| matches!(kind, RemoteEntity::Player));
         let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
         let above = lines_above(guild, stall);
         if !shows_name && above.is_empty() {
@@ -1280,6 +1282,14 @@ mod tests {
         let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
         let own = (Player, DisplayName("own".into()), at, WornSuit(Job::Hunter));
         app.world_mut().spawn(own);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 130.0);
+        let pet = (
+            RemoteEntity::Npc,
+            DisplayName("pet".into()),
+            at,
+            WornSuit(Job::Thief),
+        );
+        app.world_mut().spawn(pet);
         app.update();
         let marks = job_marks(&mut app);
         let art = |job| {
