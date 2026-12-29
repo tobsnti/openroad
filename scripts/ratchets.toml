@@ -274,14 +274,14 @@ pflanze = { datei = "packets/src/x.rs", zeile = "#[test]\nfn reads() { decode(&[
 
 # Sounds that start beside `audio_events::spawn_sound`, the one place that
 # applies channel and gain (KONZEPT/06 6.6.1); where a file comes from stays
-# with each source. Left: combat/orbs.rs and the intro_v2 scene.
+# with each source. Left: the intro_v2 scene.
 [[ratsche]]
 name = "audio_player"
 gruppe = "welt"
 glob = "client/src/**/*.rs"
 regex = '\bAudioPlayer(?:::new)?\('
 bis_testmodul = true
-grenze = 6
+grenze = 4
 ziel = 1
 herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }
