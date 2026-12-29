@@ -9,7 +9,8 @@
 //! the parent panel's own frame rect uses. So it is spawned as a **child** of
 //! `PlayerMiniInfoRoot` at that local rect (#303), not as a sibling window.
 //!
-//! Its seven controls come from `resinfo/ifpetminiinfo.txt`, panel-local.
+//! Its seven controls come from `resinfo/ifpetminiinfo.txt`, panel-local. It is
+//! the attack pet's alone (`TypeID4` 3): a grab pet that is out has no panel.
 //!
 //! Where each readout comes from. `CosState` (#656) carries the summoned COS —
 //! its name and its HGP (per-10,000, `0x30C9` type 4). **HP does not ride the
@@ -23,13 +24,16 @@
 
 use bevy::prelude::*;
 
+use packets::agent::pet::CosKind;
+
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
-use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::player_mini_info::PlayerMiniInfoRoot;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
 use crate::plugins::textdata::Tables;
 
@@ -62,11 +66,15 @@ const HGP_DDJ: &str = "media://interface/playerminiinfo/pmi_pet_hgp.ddj";
 /// reason — buff data for a COS has no wire.
 const _UNBUILT: [&str; 2] = ["GDR_PET_MINI_EFFECT_HP", "GDR_PET_MINI_BUFF"];
 
+/// The level reads as this row of `textuisystem`, `Lv %d` [V PK2], with the pet's level for the
+/// number [F OpenVSRO, e404152d5: CIFPetMiniInfo::BindPet].
+const LEVEL_FORMAT: &str = "UIIT_STT_LV_LEVEL";
+
 const NAME_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
 
 // --- Markers ----------------------------------------------------------------
 
-/// Root of the pet panel; its `Visibility` is "the player has a COS out".
+/// Root of the pet panel; its `Visibility` is "the player has an attack pet out".
 #[derive(Component)]
 pub struct PetMiniInfoRoot;
 
@@ -77,7 +85,7 @@ pub struct PetMiniInfoPicture;
 #[derive(Component)]
 pub struct PetMiniInfoName;
 
-/// The level static — the pet's own level, characterdata `Lvl` as fallback.
+/// The level static — the pet's own level, as the `UIIT_STT_LV_LEVEL` row words it.
 #[derive(Component)]
 pub struct PetMiniInfoLevel;
 
@@ -89,6 +97,13 @@ pub struct PetMiniInfoHgpFill;
 /// [`ActiveCosList`] — the same two sources the status stack uses.
 #[derive(Component, Clone, Copy)]
 pub struct PetMiniInfoHpFill;
+
+/// The pet the panel is about. The original binds it to the attack pet alone — `TypeID4` 3, the
+/// growth pet — so a grab pet that is out has no panel there
+/// [F OpenVSRO, e404152d5: CIFCOSManager::AddCOS].
+fn attack_pet(cos: &CosState) -> Option<&Cos> {
+    cos.first_of_kind(CosKind::GrowthPet)
+}
 
 // --- Spawning ---------------------------------------------------------------
 
@@ -131,9 +146,7 @@ pub fn spawn_pet_mini_info(
                         text_line(&fonts, 0, Justify::Left, NAME_RECT),
                     ));
                     // `GDR_PET_MINI_TXT_LEVEL` — the pet's own level off
-                    // 0x30C8's growth block, with characterdata `Lvl` as the
-                    // fallback for the kinds that carry no block. Same source
-                    // and same order as the info page's Level field.
+                    // 0x30C8's growth block, which only the attack pet carries.
                     pet.spawn((
                         PetMiniInfoLevel,
                         Text::new(""),
@@ -194,8 +207,7 @@ pub fn refresh_pet_mini_info(
     mut hp_fills: Query<&mut Node, (With<PetMiniInfoHpFill>, Without<PetMiniInfoHgpFill>)>,
 ) {
     let ui_strings = &tables.ui_strings;
-    let char_data = &tables.character_data;
-    let summoned = cos.active_pet();
+    let summoned = attack_pet(&cos);
     let track = GAUGE_SIZE.0 * hud_scale();
 
     // HP first: it is the half that must not wait for a COS packet.
@@ -239,14 +251,11 @@ pub fn refresh_pet_mini_info(
     }
     for mut text in levels.iter_mut() {
         text.0 = summoned
-            .and_then(|cos| {
-                cos.level.map(u32::from).or_else(|| {
-                    char_data
-                        .get(&(cos.ref_obj_id as i32))
-                        .and_then(|row| row.level())
-                })
+            .and_then(|cos| cos.level)
+            .map(|level| {
+                let format = ui_strings.get_or(LEVEL_FORMAT, "Lv %d");
+                format_template(format, &[&level.to_string()])
             })
-            .map(|level| level.to_string())
             .unwrap_or_default();
     }
     let fraction = summoned.and_then(|cos| cos.hgp_fraction()).unwrap_or(0.0);
@@ -266,7 +275,7 @@ pub fn show_pet_picture(
     if !cos.is_changed() {
         return;
     }
-    let row = cos.active_pet();
+    let row = attack_pet(&cos);
     let row = row.and_then(|pet| tables.character_data.get(&(pet.ref_obj_id as i32)));
     let icon = row.and_then(|row| row.icon_path());
     for well in wells.iter() {
@@ -281,6 +290,71 @@ pub fn show_pet_picture(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::textdata::ClientUiStrings;
+    use packets::agent::pet::{CosBody, CosGrowth};
+
+    /// A summoned pet, shaped like the captured Grey Wolf (`hud::cos::info`'s own fixture); only
+    /// a growth pet carries a level.
+    fn pet(unique_id: u32, kind: CosKind, level: Option<u8>) -> Cos {
+        Cos {
+            unique_id,
+            ref_obj_id: 6106,
+            kind,
+            body: CosBody {
+                hp: 360,
+                unk_b: 0,
+                growth: level.map(|level| CosGrowth {
+                    exp: 0,
+                    level,
+                    hgp: 9492,
+                }),
+                unk_f: Some(0),
+                name: Some(String::new()),
+                inventory_size: 0,
+                items: Vec::new(),
+                unk_g: None,
+                unk_h: None,
+            },
+            hgp: level.map(|_| 9492),
+            exp: 0,
+            level,
+        }
+    }
+
+    /// The panel as the player sees it: whether it stands, and what its level static says.
+    fn panel(app: &mut App) -> (Visibility, String) {
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<&Visibility, With<PetMiniInfoRoot>>();
+        let mut levels = world.query_filtered::<&Text, With<PetMiniInfoLevel>>();
+        let root = *roots
+            .single(world)
+            .expect("the panel hangs from the player's");
+        let level = levels.single(world).expect("it has a level").0.clone();
+        (root, level)
+    }
+
+    /// A grab pet that is out has no panel, the attack pet has one, and its level reads as the
+    /// row of the data words it.
+    #[test]
+    fn only_the_attack_pet_has_a_panel_and_its_level_reads_as_the_data_words_it() {
+        let mut app = hud_app();
+        app.world_mut().resource_mut::<Tables>().ui_strings =
+            ClientUiStrings::from_rows(&[(LEVEL_FORMAT, "Stufe %d")]);
+        app.update();
+        let summon = |app: &mut App, pets: Vec<Cos>| {
+            app.world_mut().resource_mut::<CosState>().cos = pets;
+            app.update();
+            panel(app)
+        };
+
+        let grab = pet(1, CosKind::GrabPet, None);
+        let unshown = (Visibility::Hidden, String::new());
+        assert_eq!(summon(&mut app, vec![grab.clone()]), unshown);
+        let attack = pet(2, CosKind::GrowthPet, Some(7));
+        let shown = (Visibility::Inherited, "Stufe 7".to_string());
+        assert_eq!(summon(&mut app, vec![grab, attack]), shown);
+    }
 
     /// The atlas rect is the block's own UVs on the 1024x512 atlas, and it
     /// resolves to exactly the authored 154x40 — the same UV→pixel identity
