@@ -2618,7 +2618,7 @@ mod tests {
 
         let mut effects = world.query::<(&Transform, &DelayedEffect)>();
         let effects = effects.iter(world).map(|(at, effect)| {
-            let begins = effect.timer.duration().as_millis();
+            let begins = (effect.timer.duration().as_secs_f32() * 1000.0).round() as u32;
             (begins, at.translation.round())
         });
         let dust = (700, Vec3::new(8.0, 5.0, 50.0));
