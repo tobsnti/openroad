@@ -59,6 +59,7 @@ pub(crate) use thrown::Thrown;
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
+pub(crate) mod placing;
 pub mod sit;
 pub(crate) mod steer;
 pub(crate) mod structure;

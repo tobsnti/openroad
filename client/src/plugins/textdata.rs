@@ -35,6 +35,7 @@ use crate::assets::textdata::questreward::{
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::siegefortressreward::FortressRewardTable;
+use crate::assets::textdata::siegeplaces::FortressPlaces;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -1206,6 +1207,7 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    pub fortress_places: FortressPlaces,
     pub fortress_rewards: FortressRewardTable,
     pub fortresses: Table<Fortress>,
     pub game_guide: ClientGameGuide,
@@ -1500,6 +1502,22 @@ impl Tables {
                 "siegefortressreward.txt",
             )?)?)
         });
+        // The places of the structures that a player builds, with where the map has them.
+        let fortress_places = table("siegeplaces", || {
+            let known = fortresses
+                .as_ref()
+                .ok_or("siegefortress.txt did not read")?;
+            Ok(FortressPlaces::parse(
+                [
+                    &textdata("eventzonedata.txt")?,
+                    &textdata("gameworlddata.txt")?,
+                    &textdata("gameworldconfigdata.txt")?,
+                    &textdata("siegestructupgradedata.txt")?,
+                ],
+                &text(data, "navmesh/objectstring.ifo")?,
+                known,
+            )?)
+        });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
         let zone_sounds = table("regioninfo", || {
@@ -1532,6 +1550,7 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            fortress_places: fortress_places.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),
             fortresses: fortresses.unwrap_or_default(),
             game_guide: ClientGameGuide {
