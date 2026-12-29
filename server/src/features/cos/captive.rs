@@ -12,6 +12,7 @@ use packets::Packet;
 
 use super::pets::{tell_gone, vanish};
 use crate::companion::{Companion, Task};
+use crate::features::combat::api as combat;
 use crate::features::monster::api as monsters;
 use crate::registrar::{CaptiveLost, Registrar};
 use crate::store::Position;
@@ -41,9 +42,9 @@ pub(crate) enum Catch {
 }
 
 /// The character `uid` throws something at what it has selected, to catch a monster of the
-/// model `monster`, which becomes a companion of the model `captive` where it stands. It dies
-/// not by that: nobody gains by it, and it leaves nothing. One whose captive the user's data
-/// lack escapes [F OpenVSRO, e404152d5: CQNO_EU_EASTEU_5::CheckRaise, CGObjMob::REH_OnTrapped].
+/// model `monster`, which becomes a companion of the model `captive` where it stands. That is
+/// no death: nobody gains by it, and it leaves nothing. One whose captive the user's data lack
+/// escapes [F OpenVSRO, e404152d5: CQNO_EU_EASTEU_5::CheckRaise, CGObjMob::REH_OnTrapped].
 pub(crate) fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> Catch {
     const REACH: f32 = 300.0;
 
@@ -58,15 +59,14 @@ pub(crate) fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> 
     let Some((target, player)) = selected.zip(world.player(uid)) else {
         return Catch::NoTarget;
     };
-    let Some(prey) = world.monster(target).filter(|prey| prey.hp > 0) else {
-        return Catch::OtherMonster;
-    };
-    if distance(prey.position, player.character.position) > REACH {
+    let here = player.character.position;
+    if combat::stands(world, target).is_some_and(|(there, _)| distance(here, there) > REACH) {
         return Catch::TooFar;
     }
-    if prey.ref_id != monster {
+    let prey = world.monster(target);
+    let Some(prey) = prey.filter(|prey| prey.ref_id == monster && prey.hp > 0) else {
         return Catch::OtherMonster;
-    }
+    };
     let ground = &world.refdata().ground;
     let place = ground.place(prey.walk, prey.position);
     let level = player.character.level;
@@ -158,5 +158,16 @@ fn lose_all(world: &mut World, uid: u32) {
 fn leaves(world: &mut World, uid: u32) {
     for (led, _) in led(world, uid) {
         vanish(world, led);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds;
+
+    #[test]
+    fn half_of_the_throws_hold_and_more_for_who_is_above_its_prey() {
+        let of_101 = |level| (0..=100).filter(|dice| holds(*dice, level, 12)).count();
+        assert_eq!([1, 12, 13, 28, 29].map(of_101), [50, 50, 53, 98, 101]);
     }
 }
