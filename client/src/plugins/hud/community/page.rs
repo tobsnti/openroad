@@ -14,6 +14,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 
 use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText};
@@ -371,6 +372,15 @@ pub(in crate::plugins::hud) fn spawn_list<'a>(
     let place = (x, y, w - side, h);
     let bar = (x + w - side, y + side, side, h - 3.0 * side);
     spawn_scroll_list(page, asset_server, place, bar, ROW_PITCH, s)
+}
+
+/// Make `button` one that cannot be pressed, or one that can.
+pub(super) fn set_locked(commands: &mut Commands, button: Entity, locks: bool) {
+    let mut button = commands.entity(button);
+    match locks {
+        true => button.insert(InteractionDisabled),
+        false => button.remove::<InteractionDisabled>(),
+    };
 }
 
 /// [`spawn_list`] on a node that stands already. The answer says also how wide the rows are.

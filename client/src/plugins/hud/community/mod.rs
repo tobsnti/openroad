@@ -46,6 +46,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<guild::GuildPane>()
             .init_resource::<hostile::HostileView>()
             .init_resource::<letter_guild::GuildLetter>()
+            .init_resource::<letter_sub::SendPause>()
             .init_resource::<mailbox::Letters>()
             .init_resource::<mailbox::PickedLetter>()
             .init_resource::<members::MembersView>()
@@ -135,6 +136,7 @@ impl Plugin for CommunityPlugin {
                 Update,
                 (
                     letter_sub::apply_letter_sub_window,
+                    letter_sub::lock_send.after(letter_sub::apply_letter_sub_window),
                     // The dialogs in turn come before the chat.
                     letter_sub::handle_letter_enter.before(confirm_focused_dialog_on_enter),
                 )

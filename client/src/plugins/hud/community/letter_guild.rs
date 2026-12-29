@@ -28,8 +28,8 @@ use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterGroup, Receivers,
 };
 use crate::plugins::hud::community::page::{
-    caption, image, race_mark, spawn_list_on, spawn_list_plate, spawn_row, text_font, value,
-    ROW_WIDTH, VALUE_COLOR,
+    caption, image, race_mark, set_locked, spawn_list_on, spawn_list_plate, spawn_row, text_font,
+    value, ROW_WIDTH, VALUE_COLOR,
 };
 use crate::plugins::hud::layout::{
     control, control_rect, section_with, spawn_controls, HudLayouts,
@@ -245,10 +245,8 @@ pub fn lock_guild_letter(
 ) {
     for (button, group, locked) in &buttons {
         let locks = roster.level() < Some(lowest_level(group.0));
-        if locks && !locked {
-            commands.entity(button).insert(InteractionDisabled);
-        } else if locked && !locks {
-            commands.entity(button).remove::<InteractionDisabled>();
+        if locks != locked {
+            set_locked(&mut commands, button, locks);
         }
     }
 }

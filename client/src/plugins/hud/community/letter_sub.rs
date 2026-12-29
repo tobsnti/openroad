@@ -20,10 +20,13 @@
 //! sender + body (`docs/re/ui/mail-letter-window.md` §3, §9). Nothing here adds
 //! either.
 //!
-//! **Two stated deviations (ADR 0009).** A letter that the client itself does not
-//! send stays in its window. The original closes it when the receiver is an
-//! alias, and the text is gone. And a long letter scrolls by the mouse wheel,
-//! without a scroll bar.
+//! **Stated deviations (ADR 0009).** A letter that the client itself does not send
+//! stays in its window. The original closes it when the receiver is an alias, and
+//! the text is gone. A long letter scrolls by the mouse wheel, without a scroll
+//! bar. `"`, `'` and `;` go out as they were typed, where the original makes blanks
+//! of them. And "Cancel" can be pressed while "Send" has to wait.
+
+use std::time::Duration;
 
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
@@ -31,7 +34,7 @@ use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
-use bevy::ui::{Overflow, ScrollPosition, UiTargetCamera};
+use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button, TextInput};
 
 use packets::agent::letter::{letter_group, LetterGroupRequest, LetterSendRequest, LONGEST_LETTER};
@@ -43,7 +46,9 @@ use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
     CommunityPage, CommunityState, LetterGroup, LetterSubWindow, Receivers,
 };
-use crate::plugins::hud::community::page::{caption, label_static, text_font, ROW_PITCH};
+use crate::plugins::hud::community::page::{
+    caption, label_static, set_locked, text_font, ROW_PITCH,
+};
 use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles, BLACKSQUARE_PIECE};
 use crate::plugins::hud::layer;
@@ -97,6 +102,13 @@ const WRITE_BUTTON_XS: [f32; 2] = [140.0, 228.0];
 const LONGEST_NAME: usize = 12;
 
 const LABEL_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
+
+/// How long "Send" has to wait after a letter [F OpenVSRO, e404152d5].
+const SEND_PAUSE: Duration = Duration::from_secs(5);
+
+/// When "Send" can be pressed again, on the clock of the app.
+#[derive(Resource, Default)]
+pub struct SendPause(pub Duration);
 
 // --- Markers ----------------------------------------------------------------
 
@@ -179,8 +191,7 @@ pub fn apply_letter_sub_window(
         normal: asset_server.load("media://interface/ifcommon/com_button.ddj"),
         hover: asset_server.load("media://interface/ifcommon/com_button_focus.ddj"),
         press: asset_server.load("media://interface/ifcommon/com_button_press.ddj"),
-        // No `disable` art: neither sub-window disables a button. The shared
-        // updater's `normal` fallback (#640) covers it.
+        disable: asset_server.load("media://interface/ifcommon/com_button_disable.ddj"),
         ..default()
     };
     let line = |rect: (f32, f32, f32, f32), text: &str| {
@@ -481,15 +492,34 @@ fn leave_letter_window(
     }
 }
 
+/// "Send" cannot be pressed before [`SendPause`] is over.
+pub fn lock_send(
+    pause: Res<SendPause>,
+    time: Res<Time>,
+    buttons: Query<(Entity, &LetterSubButton, Has<InteractionDisabled>)>,
+    mut commands: Commands,
+) {
+    let locks = time.elapsed() < pause.0;
+    for (button, name, locked) in &buttons {
+        if *name == LetterSubButton::Send && locks != locked {
+            set_locked(&mut commands, button, locks);
+        }
+    }
+}
+
 /// "Send". The window does not wait for the answer. After a letter to a group its
 /// list is open again, with no name ticked [F OpenVSRO, e404152d5].
 fn send_letter(
     _: On<Activate>,
     receiver: Query<&EditableText, With<LetterReceiverInput>>,
     contents: Query<&EditableText, With<LetterContentsInput>>,
-    tables: Res<Tables>,
+    (tables, time): (Res<Tables>, Res<Time>),
     (mut log, mut toasts): (ResMut<SystemMessageLog>, MessageWriter<ShowToast>),
-    (mut state, mut guild_letter): (ResMut<CommunityState>, ResMut<GuildLetter>),
+    (mut state, mut guild_letter, mut pause): (
+        ResMut<CommunityState>,
+        ResMut<GuildLetter>,
+        ResMut<SendPause>,
+    ),
     out: NetOut,
 ) {
     let mut window = state.letter_sub.clone();
@@ -523,6 +553,7 @@ fn send_letter(
             guild_letter.0 = Some((group, default()));
         }
     }
+    pause.0 = time.elapsed() + SEND_PAUSE;
     state.letter_sub = LetterSubWindow::None;
 }
 
@@ -677,6 +708,8 @@ mod test {
         .init_resource::<EnterConsumed>()
         .init_resource::<PendingPetition>()
         .init_resource::<GuildLetter>()
+        .init_resource::<SendPause>()
+        .init_resource::<Time>()
         .init_resource::<SystemMessageLog>()
         .add_message::<ShowToast>()
         .init_resource::<crate::plugins::textdata::Tables>()
@@ -693,7 +726,7 @@ mod test {
         })
         .add_systems(
             Update,
-            (handle_letter_enter, apply_letter_sub_window).chain(),
+            (handle_letter_enter, apply_letter_sub_window, lock_send).chain(),
         );
         app.world_mut().spawn(Camera2d);
         app.world_mut().spawn((connection, AgentConnection));
@@ -817,6 +850,30 @@ mod test {
             assert_eq!(window(&app), &LetterSubWindow::None);
             let list = &app.world().resource::<GuildLetter>().0;
             assert_eq!(list, &Some((group, default())));
+        }
+    }
+
+    /// "Send" waits for five seconds after a letter, in whichever window it stands.
+    #[test]
+    fn the_next_letter_has_to_wait() {
+        let mut app = letter_app(write_window("Rina"));
+        let locked = |app: &mut App| {
+            let mut buttons = app
+                .world_mut()
+                .query::<(&LetterSubButton, Has<InteractionDisabled>)>();
+            let mut buttons = buttons.iter(app.world());
+            let send = buttons.find(|(name, _)| **name == LetterSubButton::Send);
+            send.unwrap().1
+        };
+        assert!(!locked(&mut app));
+        fill::<LetterContentsInput>(&mut app, "Hi");
+        press(&mut app, LetterSubButton::Send);
+        app.world_mut().resource_mut::<CommunityState>().letter_sub = write_window("Devi");
+        for (wait, locks) in [(0, true), (4, true), (1, false)] {
+            let wait = Duration::from_secs(wait);
+            app.world_mut().resource_mut::<Time>().advance_by(wait);
+            app.update();
+            assert_eq!(locked(&mut app), locks);
         }
     }
 

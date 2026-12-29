@@ -1994,7 +1994,7 @@ const LETTER: &[ErrorRow] = &[
         fallback: "Failed to send the note",
     },
     ErrorRow {
-        code: 0x6414,
+        code: LETTER_BOX_FULL,
         shown: Shown::Notice,
         key: "UIIT_MSG_LETTERERR_FULLLETTERBOX",
         fallback: "You cannot receive a note anymore because your box is full.",
@@ -2004,6 +2004,8 @@ const LETTER: &[ErrorRow] = &[
 /// The category-20 code the write window raises: what the server says of a text
 /// that is too long.
 pub const LETTER_NOT_SENT: u16 = 0x6410;
+/// The category-20 code for a receiver whose letter box is full.
+pub const LETTER_BOX_FULL: u16 = 0x6414;
 
 /// A cape of the free battle refused, by 0xB516, or by the client with one of
 /// its codes. They are no category in the original: its handler of 0xB516 names
