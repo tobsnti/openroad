@@ -9,6 +9,7 @@
 //! What changes between two pushes comes in 0x38F5 ([`update`]), and [`news`] has
 //! what the player reads of it all.
 
+pub mod crest;
 pub mod election;
 pub mod level;
 mod news;
@@ -44,6 +45,7 @@ use packets::agent::guild_war::{
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
 
+use self::crest::{worn, CrestPictures, Crests};
 use self::election::Election;
 use self::news::{ELECTION_RUNS, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
 use self::war::War;
@@ -51,6 +53,7 @@ use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::news::{News, NewsTeller};
+use crate::scenes::SceneState;
 
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
@@ -488,15 +491,20 @@ pub fn on_entity_guild(
 ) {
     for player in left.read() {
         if let Some(entity) = entities.get(player.entity_id) {
-            commands.entity(entity).try_remove::<GuildTag>();
+            commands.entity(entity).try_remove::<(GuildTag, Crests)>();
         }
     }
     for player in joined.read() {
         if let Some(entity) = entities.get(player.entity_id) {
-            commands.entity(entity).try_insert(GuildTag {
+            let tag = GuildTag {
                 name: player.name.clone(),
                 granted_nick: player.nickname.clone(),
-            });
+            };
+            let crests = Crests {
+                guild: worn(player.guild_id, player.crest),
+                union: worn(player.union_id, player.union_crest),
+            };
+            commands.entity(entity).try_insert((tag, crests));
         }
     }
 }
@@ -509,6 +517,12 @@ impl Plugin for GuildPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GuildRoster>()
             .init_resource::<GuildDataBuffer>()
+            .init_resource::<CrestPictures>()
+            // The next character has another guild or none, and maybe another server.
+            .add_systems(OnExit(SceneState::GameWorld), |mut commands: Commands| {
+                commands.insert_resource(GuildRoster::default());
+                commands.insert_resource(CrestPictures::default());
+            })
             .add_systems(
                 Update,
                 (
@@ -528,6 +542,7 @@ impl Plugin for GuildPlugin {
                         election::on_election_updates,
                         election::on_election_acks,
                         update::on_guild_update,
+                        crest::on_crest_updates,
                     )
                         .chain(),
                     war::count_down,
@@ -554,6 +569,7 @@ mod tests {
     use crate::net::out::sent_by;
     use bytes::Bytes;
     use packets::agent::guild::{GuildUpdate, GUILD_CLASS_MEMBER};
+    use packets::agent::guild_crest::CrestUpdate;
     use packets::agent::guild_leadership::{
         GuildElectionRoster, GuildElectionStartAck, GuildElectionUpdate, GuildElectionVoteAck,
         GuildNicknameAck, GuildNicknameUpdate,
@@ -603,6 +619,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(GuildPlugin)
             .init_resource::<Time>()
+            .init_resource::<Assets<Image>>()
             .init_resource::<NetworkEntities>();
         app.add_message::<GuildDataBegin>()
             .add_message::<GuildDataBody>()
@@ -636,6 +653,7 @@ mod tests {
             .add_message::<GuildElectionStartAck>()
             .add_message::<GuildElectionRoster>()
             .add_message::<GuildElectionVoteAck>()
+            .add_message::<CrestUpdate>()
             .add_message::<EntityGuild>()
             .add_message::<EntityGuildRemove>();
         app

@@ -24,10 +24,11 @@
 //! entity-spawn tail (`packets/src/agent/spawn_reader.rs:165`: crest rev, union id,
 //! union crest rev) and in `EntityGuild`. The same function allocates
 //! 0x100 bytes for the pixel buffer (0x7983ea), which is where the 256 below
-//! comes from independently of the MIT tool. The consumers that still draw
-//! nothing are the guild window, the name tag next to a guild name, the arena
-//! scoreboard's crest cell (`plugins/hud/arena/scoreboard.rs`) and the world
-//! map's siege-fortress crest (`assets/textdata/siegefortressreward.rs`).
+//! comes from independently of the MIT tool. `plugins/net/guild/crest.rs` has the
+//! pictures the server sent, and the name plates draw them. The consumers that
+//! still draw nothing are the arena scoreboard's crest cell
+//! (`plugins/hud/arena/scoreboard.rs`) and the world map's siege-fortress crest
+//! (`assets/textdata/siegefortressreward.rs`).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
@@ -85,7 +86,6 @@ impl Crest {
             .expect("4 bytes per pixel")
     }
 
-    #[allow(dead_code)]
     pub fn to_image(&self) -> Image {
         Image::new(
             Extent3d {
