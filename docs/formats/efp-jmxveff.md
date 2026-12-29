@@ -173,7 +173,11 @@ is gathered across that pass. All other particles only test depth.
 `client/src/assets/efp/draw_order.rs` holds this rule and
 `client/src/plugins/effects/instanced.rs` applies it every frame. There,
 neighbours that only add light may trade places, which gives the same picture in
-fewer draws. Trails are drawn after all of them, those of one look as one mesh.
+fewer draws. The light on top of an effect shares its draws with that of all
+other effects, after everything else that is see-through. This differs from the
+original: it draws the characters by their distance, the farthest first, each
+followed by its effects, so nearer smoke covers the light behind it. Trails come
+last, those of one look as one mesh.
 
 [F OpenVSRO, e404152d5]
 
