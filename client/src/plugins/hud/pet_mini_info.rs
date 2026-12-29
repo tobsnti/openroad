@@ -85,9 +85,9 @@ const CAUTION: Flipbook = Flipbook {
 /// The share of HP the pet warns at, and under, unless it has none
 /// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateChildrenAndOrder].
 const LOW_HP: f32 = 0.3;
-/// `GDR_PET_MINI_BUFF:CIFBuffViewer` `32,39,0,0` — the buff viewer. A `0,0` size says that it takes
-/// the size of its rows: one of skill buffs, and under it one of ailments, `AILMENT_ROW_GAP` further
-/// down. Each row holds seven pictures of 14 on a pitch of 17
+/// `GDR_PET_MINI_BUFF:CIFBuffViewer` `32,39,0,0` — the buff viewer. A `0,0` size says that it
+/// takes the size of its rows: one of skill buffs, and under it one of ailments, `AILMENT_ROW_GAP`
+/// further down. Each row holds seven pictures of 14 on a pitch of 17
 /// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateStatusEffects, CIFBuffViewer::ArrangeBuffSlots].
 const EFFECTS_AREA: Area = (32.0, 39.0, 0.0, 0.0);
 const EFFECT_COLUMNS: usize = 7;
