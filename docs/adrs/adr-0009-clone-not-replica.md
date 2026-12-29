@@ -107,10 +107,10 @@ trembling characters back.
 ## Worked examples
 
 **1. Resolution-independent layout from the rects — don't hardcode 1024×768 offsets.**
-*Do* what `client/src/plugins/hud/minimap.rs:45-63` does: take the rect verbatim from
+*Do* what `build_minimap` in `client/src/plugins/hud/minimap.rs` does: take the rect from
 the data (`resinfo/ginterface.txt:807`, `Rect=RECT,"892,6,140,184"`), record the design
 canvas it was authored against as its own constant (`DESIGN_SCREEN_W = 1024.0`), and
-derive screen margins from it (`WINDOW_RIGHT = DESIGN_SCREEN_W - x - w`) so the window
+derive the screen margin from it (`DESIGN_SCREEN_W - x - w`) so the window
 anchors correctly at any resolution — including preserving the original's 8px
 right-edge overhang. *Don't* paste `Node { left: px(892.0), top: px(6.0) }` and call it
 faithful; that is faithful only at one resolution, and it loses the provenance of 892.
