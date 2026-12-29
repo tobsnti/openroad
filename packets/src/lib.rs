@@ -845,6 +845,7 @@ packets! {
     0x30C9 => PetUpdate { s2c },
     0x30CA => PetStateUpdate { s2c },
     0x30E7 => StuckDistanceWarning { s2c },
+    0x330F => MonsterCaught { s2c },
     0xB0C5 => PetActionResponse { s2c },
     0xB0C6 => PetTerminateResponse { s2c },
     0xB0C7 => TransportSellResponse { s2c },

@@ -11,7 +11,7 @@ use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ATTACK};
 use packets::Packet;
 
 use super::follow::{away, run, LOOK_STEPS, TOO_FAR};
-use super::{growth, mercenary, own, pets, transport};
+use super::{captive, growth, mercenary, own, pets, transport};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
 use crate::registrar::Registrar;
@@ -63,6 +63,7 @@ fn fall(world: &mut World) {
             Task::Lies(_) => {}
             _ if kind == CosKind::Transport => transport::dies(world, uid),
             _ if kind == CosKind::Fellow => mercenary::dies(world, uid),
+            _ if kind.is_of_a_quest() => captive::dies(world, uid),
             _ => {
                 growth::lose(world, uid);
                 pets::dies(world, uid);

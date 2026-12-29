@@ -7,19 +7,23 @@
 //! [F OpenVSRO, 3fd41c714]. A pet is on its own legs ([`Companion`]), and belongs to
 //! the item that calls it (`pets`). A transport is both in turn, and belongs to its
 //! owner (`transport`). A guild's mercenaries are on their own legs too, but belong to nothing
-//! of their owner's, and go when their time is up (`mercenary`).
+//! of their owner's, and go when their time is up (`mercenary`). What a quest has a character
+//! catch goes after it as well (`captive`).
 //!
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
+pub(crate) mod api;
 mod bag;
 mod battle;
 mod border;
+mod captive;
 mod cure;
 mod fetch;
 mod follow;
 mod growth;
 mod hunger;
+mod leash;
 mod mercenary;
 mod name;
 mod pets;
@@ -45,10 +49,12 @@ pub(crate) fn register(r: &mut Registrar) {
     bag::register(r);
     battle::register(r);
     border::register(r);
+    captive::register(r);
     cure::register(r);
     follow::register(r);
     growth::register(r);
     hunger::register(r);
+    leash::register(r);
     mercenary::register(r);
     name::register(r);
     pets::register(r);

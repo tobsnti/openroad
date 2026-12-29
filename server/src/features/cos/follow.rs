@@ -90,6 +90,8 @@ fn come(world: &mut World, uid: u32) {
     let left_behind = away(world, pet) >= LEFT_BEHIND;
     let runs = gait(world, pet.owner) == Motion::Runs;
     let speed = match (left_behind, runs) {
+        // Its owner has to wait for a captive [F OpenVSRO, e404152d5: CTactics, action 10].
+        _ if pet.kind.is_of_a_quest() => pet.data.run_speed,
         (true, true) => owner.run_speed * HASTE,
         (false, false) => owner.walk_speed,
         _ => owner.run_speed,

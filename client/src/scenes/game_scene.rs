@@ -1481,7 +1481,7 @@ fn on_group_spawn(
 /// exactly one group-spawn record, so it reuses [`parse_group_spawn`] with a
 /// count of one and the same [`spawn_remote_entity`] path as the batches.
 #[allow(clippy::too_many_arguments)]
-fn on_single_spawn(
+pub(crate) fn on_single_spawn(
     mut spawns: MessageReader<SingleEntitySpawn>,
     mut despawns: MessageReader<SingleEntityDespawn>,
     origin: Res<WorldOrigin>,
