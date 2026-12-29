@@ -237,9 +237,9 @@ fn show_alone(
     }
 }
 
-/// The monster, the companion or what a skill left on the ground `uid` alone, as a single
-/// spawn (0x3015). Its last
-/// byte follows its movement, 1 standing and 4 walking, as behind every monster
+/// The monster, the companion, the gate or what a skill left on the ground `uid` alone, as
+/// a single spawn (0x3015). Its last byte follows its movement, 1 standing and 4 walking, as
+/// behind every monster
 /// the vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
 /// [V capture, peer vSRO]; what the byte means is [U].
 fn alone(world: &World, uid: u32) -> Bytes {
@@ -247,6 +247,8 @@ fn alone(world: &World, uid: u32) -> Bytes {
         (companion::entity(uid, c, world), c.walk.is_some())
     } else if let Some(object) = world.skill_object(uid) {
         (skill_object::entity(uid, object), false)
+    } else if let Some(gate) = world.gate(uid) {
+        (placed::gate_entity(uid, gate), false)
     } else {
         let m = world.monster(uid).expect("a placed monster");
         let entity = monster::entity(uid, m, &world.refdata().ground);

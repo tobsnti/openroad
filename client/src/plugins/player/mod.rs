@@ -10,11 +10,12 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN,
-    ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_READY,
+    ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::plugins::camera::shake::DelayedShake;
 use crate::plugins::combat::{
     AttackSwing, AttackSwingStarted, Blow, DamagePopup, EntityDied, Fallen, HitcountSet,
     KnockdownHit,
@@ -35,7 +36,6 @@ use crate::plugins::net::entities::{
     EntityAilments, NetworkEntities, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::net::stall::StallOwner;
-use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
 use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::{Frozen, Stunned};
@@ -49,6 +49,7 @@ use crate::util::region::REGION_SIZE;
 
 mod death_model;
 mod idle;
+mod ready;
 mod ride;
 mod thrown;
 mod wings;
@@ -60,7 +61,10 @@ pub mod collisions;
 pub mod motion_lock;
 pub mod sit;
 pub(crate) mod steer;
+pub(crate) mod structure;
 use sit::{player_sits, Posture};
+
+use crate::core::animation::Gait;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -418,7 +422,9 @@ impl Plugin for PlayerPlugin {
                 body_shape::plugin,
                 death_model::plugin,
                 idle::plugin,
+                ready::plugin,
                 ride::plugin,
+                structure::plugin,
                 wings::plugin,
             ))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
@@ -481,8 +487,7 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                text_field_focused
-                    .pipe(steer::steer)
+                steer::steer
                     .before(apply_local_move_order)
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
@@ -731,33 +736,6 @@ fn handle_player_commands(
 /// animation graph so [`drive_character_animation`] can cross between them by
 /// just switching the played node instead of rebuilding a clip every time
 /// movement starts/stops or a swing lands.
-/// Which locomotion clip an entity should be playing, decided by its owner
-/// (input for the local player, the server's motion state for remotes) and
-/// resolved to an animation type by [`Gait::anim_type`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Gait {
-    Standing,
-    /// The server put this entity in the walking motion state
-    /// (`MOTION_STATE_WALK`).
-    Walking,
-    Running,
-}
-
-impl Gait {
-    /// The animation type to play. `has_walk` is whether the resource's group
-    /// actually resolves a WALK clip: only 958 of the corpus's groups do
-    /// (`docs/re/formats/anim-state-coverage.md`), and a walking entity
-    /// without one keeps the run clip it used before this existed rather than
-    /// freezing on stand.
-    fn anim_type(self, has_walk: bool) -> u32 {
-        match self {
-            Gait::Standing => ANIM_TYPE_STAND,
-            Gait::Walking if has_walk => ANIM_TYPE_WALK,
-            Gait::Walking | Gait::Running => ANIM_TYPE_RUN,
-        }
-    }
-}
-
 #[derive(Component)]
 #[require(idle::IdleClock)]
 struct MovementAnims {
@@ -780,6 +758,8 @@ struct MovementAnims {
     /// corpus's groups carry it. Held while the entity is `Stunned`/`Frozen`;
     /// a group without one keeps the stand pose it used before.
     stun: Option<AnimationNodeIndex>,
+    /// What it stands with instead of [`Self::stand`] while it is ready to fight ([`ready`]).
+    ready: Option<AnimationNodeIndex>,
     /// What it sits and keeps a stall with ([`sit::CLIPS`]), by type. Empty for a body
     /// that never does.
     sit: Vec<(u32, AnimationNodeIndex)>,
@@ -803,6 +783,29 @@ struct MovementAnims {
     group: Option<String>,
     /// The set of a costume that the run clip is from.
     costume: Option<CostumeClips>,
+}
+
+#[cfg(test)]
+impl MovementAnims {
+    /// A body at its stand, with nothing but the clips for that and to run.
+    fn standing(stand: AnimationNodeIndex, run: AnimationNodeIndex) -> Self {
+        Self {
+            stand,
+            run,
+            walk: None,
+            attacks: Vec::new(),
+            damage: Vec::new(),
+            die: None,
+            pickup: None,
+            stun: None,
+            ready: None,
+            sit: Vec::new(),
+            current: ANIM_TYPE_STAND,
+            stood: true,
+            group: None,
+            costume: None,
+        }
+    }
 }
 
 /// The gait a remote entity is driven with: it only distinguishes walk from
@@ -1171,7 +1174,10 @@ fn drive_character_animation(
             if posed {
                 continue;
             }
-            let desired = gait.anim_type(movement.walk.is_some());
+            let desired = match gait.anim_type(movement.walk.is_some()) {
+                ANIM_TYPE_STAND if movement.ready.is_some() => ANIM_TYPE_READY,
+                desired => desired,
+            };
             let idles = ANIM_TYPE_IDLE.contains(&movement.current) && !anim_player.all_finished();
             if movement.current == desired || (idles && desired == ANIM_TYPE_STAND) {
                 continue;
@@ -1179,6 +1185,7 @@ fn drive_character_animation(
             let node = match desired {
                 ANIM_TYPE_WALK => movement.walk.unwrap_or(movement.run),
                 ANIM_TYPE_RUN => movement.run,
+                ANIM_TYPE_READY => movement.ready.unwrap_or(movement.stand),
                 _ => movement.stand,
             };
             anim_player.switch_to(node).repeat();
@@ -1432,6 +1439,7 @@ fn drive_character_animation(
                     die,
                     pickup,
                     stun,
+                    ready: None,
                     sit,
                     current: desired,
                     stood: gait == Gait::Standing,
@@ -2120,6 +2128,7 @@ fn play_skill_swings(
                 charge_secs: swing.charge_secs,
                 hit_times,
                 duration_secs,
+                waits: swing.wait_anim_type.is_some(),
                 // `swing.target`, NOT the damage template's: online casts
                 // carry no `damage` (their numbers ride `popups`), so reading
                 // the target off it left every online cast target-less and
@@ -2311,8 +2320,8 @@ fn resolve_or_add_clip(
     )
 }
 
-/// What a skill has yet to show or to sound like.
-type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>)>;
+/// What a skill has yet to do: to show, to sound like, to shake.
+type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>, With<DelayedShake>)>;
 
 /// A freshly stunned/frozen entity loses its in-flight one-shot cast: the
 /// wrapper snaps back to stand and every not-yet-started skill emission
@@ -2462,8 +2471,8 @@ fn play_emotes(
                 continue;
             };
             // Whatever else a living body does has moved `current` off the stand.
-            let stands =
-                movement.current == ANIM_TYPE_STAND || ANIM_TYPE_IDLE.contains(&movement.current);
+            let stands = matches!(movement.current, ANIM_TYPE_STAND | ANIM_TYPE_READY)
+                || ANIM_TYPE_IDLE.contains(&movement.current);
             if dead || !stands {
                 continue;
             }
@@ -2523,12 +2532,17 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
+    let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
+    landing_delay(popup).filter(|_| !falls)
+}
+
+/// How long until the blow of a popup lands on a body that survives it, `None` where none does.
+fn landing_delay(popup: &DamagePopup) -> Option<f32> {
     let blow = !matches!(
         popup.set,
         HitcountSet::Ailment { .. } | HitcountSet::Part { .. }
     );
-    let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
-    (blow && !popup.killing_blow && !popup.blocked && !falls).then(|| popup.delay.max(0.0))
+    (blow && !popup.killing_blow && !popup.blocked).then(|| popup.delay.max(0.0))
 }
 
 /// Tick every queued reaction by `dt` and take out the ones now due, in queue
@@ -3089,20 +3103,6 @@ mod test {
         assert!(!stance_is_stale(sword, bow, false, true));
     }
 
-    /// The gait -> animation-type mapping is the whole of #275's walk wiring:
-    /// a walking entity plays WALK only when its resource group actually has
-    /// one, and otherwise keeps the RUN clip it played before — never stand,
-    /// which would look like it froze mid-stroll.
-    #[test]
-    fn gait_picks_walk_only_when_the_group_has_one() {
-        assert_eq!(Gait::Standing.anim_type(true), ANIM_TYPE_STAND);
-        assert_eq!(Gait::Standing.anim_type(false), ANIM_TYPE_STAND);
-        assert_eq!(Gait::Walking.anim_type(true), ANIM_TYPE_WALK);
-        assert_eq!(Gait::Walking.anim_type(false), ANIM_TYPE_RUN);
-        assert_eq!(Gait::Running.anim_type(true), ANIM_TYPE_RUN);
-        assert_eq!(Gait::Running.anim_type(false), ANIM_TYPE_RUN);
-    }
-
     /// A parked entity stands whatever its motion state says — the server
     /// leaves the gait set after a stroll ends, so keying the animation off
     /// the gait alone would leave it walking on the spot.
@@ -3149,7 +3149,7 @@ mod test {
         assert_eq!(reaction_delay(&popup), Some(0.35));
     }
 
-    fn test_popup(delay: f32, killing_blow: bool, knockdown: bool) -> DamagePopup {
+    pub(super) fn test_popup(delay: f32, killing_blow: bool, knockdown: bool) -> DamagePopup {
         DamagePopup {
             anchor: Entity::from_raw_u32(1).unwrap(),
             world: Vec3::ZERO,
@@ -3367,19 +3367,8 @@ mod test {
         let (graph, die) = AnimationGraph::from_clip(clip);
         let graph = world.resource_mut::<Assets<AnimationGraph>>().add(graph);
         let anims = MovementAnims {
-            stand: die,
-            run: die,
-            walk: None,
-            attacks: Vec::new(),
-            damage: Vec::new(),
             die: Some(die),
-            pickup: None,
-            stun: None,
-            sit: Vec::new(),
-            current: ANIM_TYPE_STAND,
-            stood: true,
-            group: None,
-            costume: None,
+            ..MovementAnims::standing(die, die)
         };
         let body = (
             anims,
@@ -3434,19 +3423,8 @@ mod test {
         let [stand, run, node] = [0, 1, 2].map(AnimationNodeIndex::new);
         let hit_times = Vec::new();
         let anims = MovementAnims {
-            stand,
-            run,
-            walk: None,
             attacks: vec![AttackAnim { node, hit_times }],
-            damage: Vec::new(),
-            die: None,
-            pickup: None,
-            stun: None,
-            sit: Vec::new(),
-            current: ANIM_TYPE_STAND,
-            stood: true,
-            group: None,
-            costume: None,
+            ..MovementAnims::standing(stand, run)
         };
         let world = app.world_mut();
         let body = (

@@ -45,6 +45,7 @@ use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::skillgroup::SkillGroupRow;
+use sro_textdata::structeffect::StructEffectRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::text::TextRow;
@@ -150,6 +151,7 @@ fn every_textdata_file_reads() {
         check::<CharacterInfoRow>,
         check::<SkillAniSetRow>,
         check::<SkillEffectSetRow>,
+        check::<StructEffectRow>,
     ];
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);

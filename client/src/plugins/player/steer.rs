@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use super::{
     ahead, is_mid_cast, CastingWrappers, Player, PlayerCommands, PlayerMoveOrder, Posture, AHEAD,
 };
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cos::RiderState;
 use crate::plugins::net::entities::{NetworkEntities, RemoteMovement};
@@ -84,22 +85,16 @@ impl Bound<'_, '_> {
 }
 
 /// Where the held arrows point on the screen: x to the right, y to the viewer.
-fn arrows(keys: &ButtonInput<KeyCode>) -> Vec2 {
-    let axis = |to, from| f32::from(keys.pressed(to)) - f32::from(keys.pressed(from));
+fn arrows(keys: &FixedKeys) -> Vec2 {
+    let axis = |to, from| f32::from(keys.held(to)) - f32::from(keys.held(from));
     Vec2::new(
-        axis(KeyCode::ArrowRight, KeyCode::ArrowLeft),
-        axis(KeyCode::ArrowDown, KeyCode::ArrowUp),
+        axis(FixedKey::ArrowRight, FixedKey::ArrowLeft),
+        axis(FixedKey::ArrowDown, FixedKey::ArrowUp),
     )
 }
 
 pub fn steer(
-    In(typing): In<bool>,
-    (keys, options, rig, time): (
-        Res<ButtonInput<KeyCode>>,
-        Res<GameOptions>,
-        Res<CameraRig>,
-        Res<Time>,
-    ),
+    (keys, options, rig, time): (FixedKeys, Res<GameOptions>, Res<CameraRig>, Res<Time>),
     players: Query<(Entity, &Transform, Has<Posture>), With<Player>>,
     (children, casting): (Query<&Children>, CastingWrappers),
     bound: Bound,
@@ -114,7 +109,7 @@ pub fn steer(
         last.arrows = None;
         return;
     }
-    let arrows = if typing { Vec2::ZERO } else { arrows(&keys) };
+    let arrows = arrows(&keys);
     let held = arrows != Vec2::ZERO;
     let changed = last.arrows != Some(arrows);
     // A view fixed behind the character turns with it. If the way turned with the view as
@@ -173,10 +168,7 @@ mod tests {
             .init_resource::<RiderState>()
             .init_resource::<NetworkEntities>()
             .add_message::<PlayerMoveOrder>()
-            .add_systems(
-                Update,
-                ((|| false).pipe(steer), apply_local_move_order).chain(),
-            );
+            .add_systems(Update, (steer, apply_local_move_order).chain());
         app.world_mut().spawn((Player, Transform::default()));
         app
     }

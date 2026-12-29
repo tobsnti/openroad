@@ -46,6 +46,14 @@ impl AcademyRoster {
     }
 }
 
+/// The player has come into an academy, or is in it no more.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Membership {
+    Founded,
+    Entered,
+    Over,
+}
+
 /// What the player wants of an academy.
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub enum AcademyAction {
@@ -113,12 +121,14 @@ fn on_academy_data(mut reader: MessageReader<AcademyData>, mut roster: ResMut<Ac
 fn on_academy_created(
     mut reader: MessageReader<AcademyCreationResponse>,
     mut roster: ResMut<AcademyRoster>,
+    mut memberships: MessageWriter<Membership>,
     mut refusals: MessageWriter<Refusal>,
     mut news: NewsTeller,
 ) {
     for answer in reader.read() {
         if let Some(academy) = &answer.academy {
             roster.0 = Some(academy.clone());
+            memberships.write(Membership::Founded);
             news.tell(News(FOUNDED, Vec::new()));
         }
         if let Some(code) = answer.error_code {
@@ -184,6 +194,7 @@ impl Plugin for AcademyPlugin {
         app.init_resource::<AcademyRoster>()
             .init_resource::<savings::AcademyPoints>()
             .add_message::<AcademyAction>()
+            .add_message::<Membership>()
             .add_message::<Refusal>()
             .add_systems(Update, (records, on_academy_acks, send_academy_actions));
     }

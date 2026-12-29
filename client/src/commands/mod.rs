@@ -34,6 +34,7 @@ use crate::assets::bsr::bsr::PrimitiveAnimationTypeData;
 use crate::assets::bsr::resource::{
     EffectModOwner, ParticleModEntry, SoundModEntry, SroResource, ANIM_TYPE_STAND,
 };
+use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
 use crate::plugins::texani::UvScrollSpeed;
 use bevy::light::NotShadowCaster;
 
@@ -620,17 +621,15 @@ impl SpawnResource {
         }
 
         if !library.is_empty() {
-            // stand of the preferred group, falling back like the original
-            // engine to the "default" group, plays by default
+            let library = AnimationLibrary { entries: library };
+            // A body starts standing; one without a stand plays its first clip.
             let preferred = self.animation_group.as_deref();
-            let stand_of = |group: Option<&str>| {
-                library
-                    .iter()
-                    .find(|e| Some(e.group.as_str()) == group && e.anim_type == ANIM_TYPE_STAND)
+            let stand = AnimInput {
+                group: preferred.map_or(GroupSel::Default, GroupSel::Named),
+                act: Act::Stand,
             };
-            let initial = stand_of(preferred)
-                .or_else(|| stand_of(Some("default")))
-                .unwrap_or(&library[0])
+            let initial = resolve_clip(&library, &stand)
+                .unwrap_or(&library.entries[0])
                 .node;
             let mut anim_player = AnimationPlayer::default();
             anim_player.play(initial).repeat();
@@ -650,11 +649,9 @@ impl SpawnResource {
             let graph = world
                 .resource_mut::<Assets<AnimationGraph>>()
                 .add(anim_graph);
-            world.entity_mut(entity).insert((
-                anim_player,
-                AnimationGraphHandle(graph),
-                AnimationLibrary { entries: library },
-            ));
+            world
+                .entity_mut(entity)
+                .insert((anim_player, AnimationGraphHandle(graph), library));
             if !animation_effects.is_empty() {
                 world.entity_mut(entity).insert((
                     AnimationEffects(animation_effects),

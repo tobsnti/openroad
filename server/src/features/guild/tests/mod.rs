@@ -12,6 +12,7 @@ mod notice;
 mod points;
 mod presence;
 mod recall;
+mod soldiers;
 mod storage;
 mod stored;
 mod union;

@@ -17,6 +17,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::transform::TransformSystems;
 
 pub mod obstacle;
+pub mod shake;
 use obstacle::Obstacles;
 
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
@@ -37,6 +38,7 @@ use crate::scenes::{in_playable_world, SceneState};
 
 /// Tags an entity as capable of panning and orbiting.
 #[derive(Component)]
+#[require(shake::Shaking)]
 pub struct PlayerCamera;
 
 /// Closest / farthest the follow camera may sit from the character (world units).
@@ -321,7 +323,8 @@ impl Plugin for CameraPlugin {
             // player position every frame (avoids one-frame follow stutter).
             .add_systems(
                 PostUpdate,
-                follow_player_camera
+                (shake::rest, follow_player_camera, shake::shake)
+                    .chain()
                     .before(TransformSystems::Propagate)
                     .run_if(in_playable_world),
             );
