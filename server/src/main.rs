@@ -519,6 +519,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such festival"}),
             }
         }
+        Some("mission") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(mission)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: mission <number> <uid>"});
+            };
+            match running.act(move |world| server::fulfil_mission(world, mission, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player or mission in the game"}),
+            }
+        }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);
             let username = args.next();

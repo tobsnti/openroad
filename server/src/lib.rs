@@ -59,6 +59,7 @@ pub use features::chat::api::announce;
 pub use features::combat::api::kill;
 pub use features::festival::api::{festivals, hold as hold_festival, Held};
 pub use features::gm::api::set_level as set_gm_level;
+pub use features::hunt::api::fulfil as fulfil_mission;
 pub use features::mall::api::grant as grant_silk;
 pub use features::migrations;
 pub use features::penalty::api::{punish, Penalty};

@@ -397,6 +397,7 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 ```text
 notice <text>
 festival [<name> <on|off|calendar>]
+mission <number> <uid>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
@@ -417,6 +418,20 @@ With `calendar` a festival begins and ends by itself on its days, which are thos
 `OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
 begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
 what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
+
+While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2),
+but it does not show them yet.
+
+| Number | What counts | How many it takes | What it brings |
+|---|---|---|---|
+| 30001 | gifts of So-Ok | 1, and 1 more for each player | half as much EXP and SP-EXP again for everybody, for 30 minutes |
+| 30002 | snowmen that fell | 10, and 10 more for each player | the same, along with that of 30001 |
+| 30003 | that 30002 was done | 2 | the White Knight |
+| 30004 | that 30003 was done | 3 | the Princess |
+
+The two come up near who did the last of it, for the level of that character, and attack nobody of
+themselves. Each goes when the next one comes, or with the festival. `mission` ends the wait: the
+mission `<number>` is done, as if the character `<uid>` had done the rest (`players` names them).
 
 `penalty` keeps an account from logging in, from trading or from speaking for a while:
 
