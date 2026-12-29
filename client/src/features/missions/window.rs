@@ -16,6 +16,7 @@ use super::{name_key, Missions};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::edge_marks::{mark, EdgeMarks};
+use crate::plugins::hud::game_window::anchor_of;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::scale::hud_scale;
@@ -147,7 +148,7 @@ fn on_drag(drag: On<PointerDrag>, mut windows: Query<&mut Node, With<MissionWind
     let Ok(mut node) = windows.get_mut(drag.entity) else {
         return;
     };
-    if let (Val::Px(right), Val::Px(top)) = (node.right, node.top) {
+    if let Some((right, top)) = anchor_of(&node) {
         node.right = px(right - drag.delta.x);
         node.top = px(top + drag.delta.y);
     }
