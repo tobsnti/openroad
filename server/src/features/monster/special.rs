@@ -1,6 +1,7 @@
 //! What a monster casts besides the attacks it draws [F OpenVSRO, e404152d5]: the skills
 //! whose time comes ([`OwnCast`]), and those that call helpers (`'ssou'`), which some uniques
-//! cast when they lost enough of their HP ([`Calls`]).
+//! cast when they lost enough of their HP ([`Calls`]). Haroeris and Seth change their shapes
+//! (`'msch'`): each has skills of its own, and only those of the shape it has are cast.
 //!
 //! The helpers stay with who called them: where it stands is their home, and whom it fights
 //! they fight. No nest has them, so nothing would take them away when it is gone: they leave
@@ -19,13 +20,14 @@ use crate::nest::{Calls, OwnCast, Tactics, When};
 use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight;
+use crate::store::Position;
 use crate::tick::{fires, steps, Stage, STEPS_PER_SECOND};
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Special>();
     r.on_hurt(hurt);
-    r.on_kill(|world, _, uid| forget(world, uid));
+    r.on_kill(killed);
     r.timer(Stage::Combat, step);
 }
 
@@ -37,6 +39,9 @@ struct Special {
     calls: BTreeMap<u64, Vec<Call>>,
     /// Who called each helper, by the helper's unique id.
     callers: BTreeMap<u32, u32>,
+    /// The chests by the unique ids of Haroeris and Seth, who call them. Nobody can strike
+    /// one: it dies when its caller does, and leaves its loot where it stands.
+    chests: BTreeMap<u32, u32>,
 }
 
 #[derive(Default)]
@@ -92,9 +97,18 @@ const FURTHER: f32 = 200.0;
 /// Monster `uid` lost `damage`: one that calls helpers for what it lost adds it up.
 fn hurt(world: &mut World, _by: u32, uid: u32, damage: u32) {
     let monster = world.monster(uid);
-    if monster.is_some_and(|monster| monster.tactics.calls != Calls::ByLot) {
+    if monster.is_some_and(|monster| monster.tactics.calls.is_by_stage()) {
         let memory = world.state_mut::<Special>().of.entry(uid).or_default();
         memory.lost = memory.lost.saturating_add(damage);
+    }
+}
+
+/// The character `killer` killed monster `uid`, and so its chest.
+fn killed(world: &mut World, killer: u32, uid: u32) {
+    let chest = world.state_mut::<Special>().chests.remove(&uid);
+    forget(world, uid);
+    if let Some(chest) = chest {
+        combat::slay(world, (killer != 0).then_some(killer), chest);
     }
 }
 
@@ -103,20 +117,25 @@ pub(super) fn forget(world: &mut World, uid: u32) {
     let special = world.state_mut::<Special>();
     special.of.remove(&uid);
     special.callers.remove(&uid);
+    if let Some(chest) = special.chests.remove(&uid) {
+        life::take_away(world, chest);
+    }
 }
 
-/// What monster `uid` does next in its fight, `gap` from its target's body: it calls helpers
-/// if it lost a tenth of its HP, else it casts what it is time for, else what it draws.
+/// What monster `uid` does next in its fight, `gap` from its target's body, of what its shape
+/// can: it calls helpers if it lost a tenth of its HP, else it casts what it is time for, else
+/// what it draws.
 pub(super) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
     let monster = world.monster(uid)?;
     let (tactics, hp, max_hp) = (monster.tactics, monster.hp, monster.data.max_hp.max(1));
     let refdata = world.refdata();
-    let all = refdata.monster_attacks(monster.ref_id, monster.data.rarity & 0xf);
+    let mut all = refdata.monster_attacks(monster.ref_id, monster.data.rarity & 0xf);
+    all.retain(|skill| skill.shape == monster.shape);
     let own = refdata.own_casts(tactics.id).to_vec();
     let is_own = |skill: &AttackSkill| own.iter().any(|own| own.skill == skill.cast.skill);
     let (timed, drawn): (Vec<_>, Vec<_>) = all.into_iter().partition(is_own);
-    let by_lot = tactics.calls == Calls::ByLot;
-    let (calls, drawn): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|s| s.calls && !by_lot);
+    let by_stage = tactics.calls.is_by_stage();
+    let (calls, drawn): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|s| s.calls && by_stage);
     let lost = world
         .state::<Special>()
         .of
@@ -140,6 +159,13 @@ pub(super) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkil
             return due;
         }
     }
+    if tactics.calls == Calls::Evenly {
+        let near = drawn.iter().filter(|s| s.weight > 0 && s.reach > gap);
+        let near: Vec<_> = near.copied().collect();
+        if let Some(skill) = world.chance().choice(near) {
+            return Some(skill);
+        }
+    }
     combat::draw(world, drawn, gap)
 }
 
@@ -154,7 +180,7 @@ fn called_at(
     let fifth = |percent: u32| (percent / 20).clamp(1, 4);
     let here = fifth(percent);
     match how {
-        Calls::ByLot => None,
+        Calls::ByLot | Calls::Evenly => None,
         Calls::ByStage => calls
             .iter()
             .find(|call| fifth(call.weight) == here)
@@ -169,8 +195,8 @@ fn called_at(
     }
 }
 
-/// Monster `uid` calls helpers with `skill`. Who sees it is told (0xB070, with no target);
-/// they come when it has cast it.
+/// Monster `uid` calls helpers or changes its shape with `skill`. Who sees it is told (0xB070,
+/// with no target); helpers come when it has cast it, the shape changes at once.
 pub(super) fn call(world: &mut World, uid: u32, skill: &AttackSkill) {
     let call = Call {
         by: uid,
@@ -187,6 +213,10 @@ pub(super) fn call(world: &mut World, uid: u32, skill: &AttackSkill) {
     };
     let seeing = world.observers(uid);
     world.broadcast(&seeing, Packet::ObjectActionUpdate(update));
+    if let Some(shape) = skill.turns {
+        let monster = world.monster_mut(uid).expect("it is there to cast");
+        monster.shape = shape;
+    }
     let at = world.steps() + steps(skill.cast.casting_ms).max(1);
     let special = world.state_mut::<Special>();
     special.of.entry(uid).or_default().lost = 0;
@@ -223,6 +253,8 @@ fn bring(world: &mut World, call: Call) {
     };
     let row = refdata.skill(call.skill).expect("it was cast");
     let kinds: Vec<_> = row.helpers().collect();
+    let own = refdata.code_name(caller.ref_id).unwrap_or_default();
+    let (own, skill) = (own.to_owned(), row.code_name().to_owned());
     let end = SkillEnd::Success {
         instance: call.instance,
         target: 0,
@@ -230,11 +262,27 @@ fn bring(world: &mut World, call: Call) {
     };
     let seeing = world.observers(call.by);
     world.broadcast(&seeing, Packet::SkillEnd(end));
-    for (model, class, least, most) in kinds {
-        let Some(mut data) = world.refdata().monster(model) else {
+    for (kind, (model, class, least, most)) in kinds.into_iter().enumerate() {
+        let refdata = world.refdata();
+        let Some(mut data) = refdata.monster(model) else {
             continue;
         };
-        let spread = body + data.radius + AROUND;
+        let code = refdata.code_name(model).unwrap_or_default();
+        let name = place_name(&own, &skill, code, kind);
+        let is_chest = name.as_ref().is_some_and(|name| name.ends_with(CHEST));
+        let place = name.and_then(|name| refdata.helper_places.get(&name));
+        let (from, spread) = match place {
+            Some(place) => {
+                let there = Position {
+                    x: at.x + place.x,
+                    y: at.y + place.y,
+                    z: at.z + place.z,
+                    ..at
+                };
+                (refdata.ground.nearest(there), place.around)
+            }
+            None => (at, body + data.radius + AROUND),
+        };
         if class != 0 {
             data = data.of_rarity(class);
         }
@@ -242,17 +290,43 @@ fn bring(world: &mut World, call: Call) {
         for _ in 0..count.min(MOST) {
             let away = life::away(spread, world.chance());
             let angle = world.chance().f32() * TAU;
-            let (Ok(up) | Err(up)) = world.refdata().ground.beside(at, angle, away);
+            let (Ok(up) | Err(up)) = world.refdata().ground.beside(from, angle, away);
             let uid = world.place_monster(model, up).expect("it has a row");
             let helper = world.monster_mut(uid).expect("it was just placed");
             (helper.data, helper.hp, helper.tactics) = (data, data.max_hp, tactics);
             helper.home = at;
+            if is_chest {
+                (helper.untouchable, helper.tactics.aggressive) = (true, false);
+            }
             sight::monster_returned(world, uid);
             world.appeared(uid);
-            let callers = &mut world.state_mut::<Special>().callers;
-            callers.insert(uid, call.by);
+            let special = world.state_mut::<Special>();
+            if is_chest {
+                special.chests.insert(call.by, uid);
+            } else {
+                special.callers.insert(uid, call.by);
+            }
         }
     }
+}
+
+/// How the code name of a chest ends, and that of its place.
+const CHEST: &str = "_DROP";
+
+/// The name of the place where the `kind`th kind of helpers of `skill` comes up, all by their
+/// code names: Haroeris and Seth, who never go anywhere, have places for them around where they
+/// stand. Those of anyone else come up around the caller [F OpenVSRO, e404152d5].
+fn place_name(caller: &str, skill: &str, helper: &str, kind: usize) -> Option<String> {
+    let number = match (caller, skill) {
+        ("MOB_SD_HAROERIS" | "MOB_SD_SETH", _) if helper.ends_with(CHEST) => {
+            return Some(format!("{caller}{CHEST}"));
+        }
+        ("MOB_SD_HAROERIS", "MSKILL_SD_HAROERIS_ATTACK08") => 2,
+        ("MOB_SD_SETH", "MSKILL_SD_SETH_ATTACK16") => (kind + 1).min(3),
+        ("MOB_SD_HAROERIS" | "MOB_SD_SETH", _) => 1,
+        _ => return None,
+    };
+    Some(format!("{caller}_SUMMON{number}"))
 }
 
 /// Once a second: the helpers follow who called them, into its fight too. Those of one that is
@@ -288,6 +362,7 @@ mod tests {
     use super::*;
     use crate::features::testing::fight::{against, lair, monster_row, MANGNYANG, MONSTERS};
     use crate::features::testing::{character, row, steps};
+    use crate::monster::entity;
 
     fn of_weight(weight: u32) -> AttackSkill {
         AttackSkill {
@@ -342,6 +417,99 @@ mod tests {
         let casts = [0, after - 1, after, after + 1, 2 * after];
         let casts = casts.map(|at| memory.is_time(&often, 100, 100, at));
         assert_eq!(casts, [false, false, true, false, true]);
+    }
+
+    /// The row of a skill `id` that costs no time, of the type `kind`, with `params`.
+    fn skill(id: &str, kind: &str, params: &[&str]) -> String {
+        let columns = [(1, id), (8, "2"), (21, "10"), (66, "100"), (67, kind)];
+        let params = (69..).zip(params.iter().copied());
+        row(119, &columns.into_iter().chain(params).collect::<Vec<_>>())
+    }
+
+    /// One that turned casts only what its new shape can, and is shown in it.
+    #[test]
+    fn a_monster_casts_what_its_shape_can() {
+        let mut refdata = lair(MANGNYANG, "0");
+        let own = [(77, "27"), (78, "2"), (83, "161"), (84, "162"), (85, "163")];
+        refdata
+            .add_characters(&monster_row(MONSTERS[0], &own))
+            .unwrap();
+        // `'msch'` 5, and `'ssou'` of the type `X`.
+        for own in [
+            skill("162", "80", &["1836278632", "5", "1"]),
+            skill("163", "88", &["1936945013", "1933", "0", "1", "1"]),
+        ] {
+            refdata.add_skills(&own).unwrap();
+        }
+        let (mut world, _, _, mob) = against(refdata, character("Hero", 985.0, 1419.0));
+        world.monster_mut(mob).unwrap().tactics.calls = Calls::Evenly;
+        let chosen = |world: &mut World| {
+            let skills = (0..20).filter_map(|_| choose(world, mob, 0.0));
+            skills
+                .map(|skill| (skill.cast.skill, skill.turns))
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(chosen(&mut world), [(161, None), (162, Some(1))].into());
+        let all = world.refdata().monster_attacks(1933, 0);
+        let turning = all.iter().find(|skill| skill.turns.is_some()).unwrap();
+        call(&mut world, mob, turning);
+        assert_eq!(chosen(&mut world), [(163, None)].into());
+        let shown = entity(mob, world.monster(mob).unwrap(), &world);
+        let shown = shown.interaction.unwrap();
+        assert_eq!((shown.flags, shown.typed_value), (6, Some((2, 5))));
+    }
+
+    /// The chests have places of their own, and so have the helpers of two skills.
+    #[test]
+    fn the_helpers_of_haroeris_and_seth_have_places() {
+        let places = [
+            ("SETH", "09", "MOB_SD_ERIS", 1, "SUMMON1"),
+            ("SETH", "16", "MOB_SD_ERIS", 1, "SUMMON2"),
+            ("SETH", "17", "MOB_SD_SETH_DROP", 0, "DROP"),
+            ("HAROERIS", "05", "MOB_SD_ERIS", 0, "SUMMON1"),
+            ("HAROERIS", "08", "MOB_SD_ERIS", 0, "SUMMON2"),
+        ];
+        for (who, attack, helper, kind, place) in places {
+            let caller = format!("MOB_SD_{who}");
+            let skill = format!("MSKILL_SD_{who}_ATTACK{attack}");
+            let name = place_name(&caller, &skill, helper, kind);
+            assert_eq!(name, Some(format!("{caller}_{place}")), "{skill}");
+        }
+        assert_eq!(place_name("MOB_CH_TIGERWOMAN", "", "MOB_CH_TIGER", 0), None);
+    }
+
+    /// The chest of Seth comes up at its place. Nobody can strike it, but it dies when he does.
+    #[test]
+    fn a_chest_dies_with_who_called_it() {
+        let mut refdata = lair(MANGNYANG, "0");
+        let seth = [(2, "MOB_SD_SETH"), (77, "27"), (83, "162")];
+        let chest = [(2, "MOB_SD_SETH_DROP")];
+        for of in [
+            monster_row(MONSTERS[0], &seth),
+            monster_row(MONSTERS[1], &chest),
+        ] {
+            refdata.add_characters(&of).unwrap();
+        }
+        let calls = skill("162", "80", &["1936945013", "1954", "0", "1", "1"]);
+        refdata.add_skills(&calls).unwrap();
+        let place = ["0", "INS_DEFAULT", "MOB_SD_SETH_DROP", "0", "20", "0", "30"];
+        let place = [&place[..], &["0"; 10]].concat().join("\t");
+        let tables = |file: &str| match file {
+            "refgameworldnpc.tsv" => &*place,
+            _ => "",
+        };
+        refdata.add_shapes(tables).unwrap();
+        let (mut world, _, hero, mob) = against(refdata, character("Hero", 985.0, 1419.0));
+        let all = world.refdata().monster_attacks(1933, 0);
+        call(&mut world, mob, &all[0]);
+        steps(&mut world, 1);
+        let chest = world.monsters().find(|(uid, _)| *uid != mob);
+        let (chest, at) = chest.map(|(uid, chest)| (uid, chest.position)).unwrap();
+        let from = world.monster(mob).unwrap().position;
+        assert_eq!((at.x - from.x, at.z - from.z), (20.0, 30.0));
+        assert_eq!(combat::stands(&world, chest), None);
+        combat::slay(&mut world, Some(hero), mob);
+        assert_eq!(world.monster(chest).map(|chest| chest.hp), Some(0));
     }
 
     /// A Mangnyang that lost a tenth of its HP calls two others, which fight whom it fights.
