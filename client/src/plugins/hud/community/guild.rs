@@ -65,8 +65,8 @@ const PAGE_SIZE: (f32, f32) = (451.0, 320.0);
 // --- §GuildInfo — header block, `ifguild.txt:65-353` (15 controls) ----------
 
 /// `GDR_GUILD_INFO_GUILD_MARK` (`:219`, Rect `144,16,0,0`) — art-sized
-/// `gil_mark01.ddj`, measured 16x16. The emblem is server art in vanilla; we
-/// draw the default plate until an emblem source exists.
+/// `gil_mark01.ddj`, measured 16x16. It is this mark for every guild: the original draws a
+/// guild's own crest beside its name and on the map only `[F OpenVSRO, e404152d5: CNIFGuildWnd]`.
 const MARK_POS: (f32, f32) = (144.0, 16.0);
 const MARK_SIZE: (f32, f32) = (16.0, 16.0);
 const MARK_DDJ: &str = "media://interface/guild/gil_mark01.ddj";

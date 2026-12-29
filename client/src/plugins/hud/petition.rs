@@ -88,7 +88,7 @@ use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
 use crate::plugins::hud::academy::questions as academy;
 use crate::plugins::hud::chat::blocked::BlockOrder;
-use crate::plugins::hud::community::guild_scroll::{GuildScroll, RECALL_ASK};
+use crate::plugins::hud::community::guild_scroll::GuildScroll;
 use crate::plugins::hud::community::mailbox::PickedLetter;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
 use crate::plugins::hud::game_window::{box_ground, text_line};
@@ -263,8 +263,12 @@ pub enum Question {
     GuildName { npc: u32, name: String },
     /// The player's own wish about a guild, before it goes out.
     Guild(GuildAction),
-    /// The player's own wish to use a scroll for its guild, before 0x704C goes out.
-    GuildScroll(GuildScroll),
+    /// The player's own wish to use a scroll for its guild, before 0x704C goes out, and what the
+    /// box asks.
+    GuildScroll {
+        scroll: GuildScroll,
+        ask: (&'static str, &'static str),
+    },
     /// The player's own wish about its job, before it goes out, and what the box says of it.
     Job {
         action: JobAction,
@@ -569,7 +573,7 @@ pub fn sync_petition_dialog(
         Question::NamePet { .. } => rows(&NAME_PET_LINES, ui_strings),
         Question::GuildName { name, .. } => name_question(name, ui_strings),
         Question::Guild(action) => question(action, &roster, ui_strings),
-        Question::GuildScroll(_) => rows(&[RECALL_ASK], ui_strings),
+        Question::GuildScroll { ask, .. } => rows(&[*ask], ui_strings),
         Question::Job { lines, .. } => lines.clone(),
         Question::Academy(action) => academy::question(action, ui_strings),
         Question::AbandonQuest { for_good, .. } => {
@@ -748,7 +752,7 @@ fn on_petition_answer(
                 guild.write(action);
             }
         }
-        Question::GuildScroll(scroll) => {
+        Question::GuildScroll { scroll, .. } => {
             if yes {
                 scrolls.write(scroll);
             }

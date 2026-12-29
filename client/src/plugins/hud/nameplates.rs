@@ -36,6 +36,7 @@ use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::foes::{Foes, Standing};
+use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
@@ -463,13 +464,7 @@ pub fn spawn_nameplate_pool(
             let crest = (
                 NameplateCrest,
                 ImageNode::default(),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(left),
-                    width: Val::Px(CREST_SIDE as f32),
-                    height: Val::Px(CREST_SIDE as f32),
-                    ..default()
-                },
+                abs_node((left, 0.0, CREST_SIDE as f32, CREST_SIDE as f32), 1.0),
                 Visibility::Hidden,
                 Pickable::IGNORE,
             );

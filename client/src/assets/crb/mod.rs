@@ -25,10 +25,9 @@
 //! union crest rev) and in `EntityGuild`. The same function allocates
 //! 0x100 bytes for the pixel buffer (0x7983ea), which is where the 256 below
 //! comes from independently of the MIT tool. `plugins/net/guild/crest.rs` has the
-//! pictures the server sent, and the name plates draw them. The consumers that
-//! still draw nothing are the arena scoreboard's crest cell
-//! (`plugins/hud/arena/scoreboard.rs`) and the world map's siege-fortress crest
-//! (`assets/textdata/siegefortressreward.rs`).
+//! pictures the server sent, and the name plates draw them. The original draws the
+//! crests of who holds a fortress too, on the world map and on the fortress itself
+//! `[F OpenVSRO, e404152d5: CNIFWorldMap, CGame]`; here they are still missing.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
@@ -77,6 +76,30 @@ pub fn decode(bytes: &[u8]) -> Result<Crest, CrestError> {
     Ok(Crest { pixels })
 }
 
+/// The indices for a picture that a player drew: a bitmap of 24 bits, [`CREST_SIDE`] wide and
+/// high, whose rows run from bottom to top too. A pixel gets the nearest color of the palette,
+/// the last one of several `[F OpenVSRO, e404152d5: BmpToPaletteIndices]`.
+pub fn from_bitmap(file: &[u8]) -> Option<[u8; CREST_LEN]> {
+    let number = |at: usize| Some(u32::from_le_bytes(*file.get(at..)?.first_chunk()?));
+    let side = Some(CREST_SIDE as u32);
+    let bits = u16::from_le_bytes(*file.get(28..)?.first_chunk()?);
+    if !file.starts_with(b"BM") || [number(18), number(22)] != [side; 2] || bits != 24 {
+        return None;
+    }
+    let drawn = file.get(number(10)? as usize..)?.get(..3 * CREST_LEN)?;
+
+    let mut picture = [0; CREST_LEN];
+    for (index, pixel) in picture.iter_mut().zip(drawn.chunks_exact(3)) {
+        *index = (0..=u8::MAX).rev().min_by_key(|&index| {
+            let color = &PALETTE[usize::from(index) * 3..][..3];
+            // A bitmap has blue first, the palette has red first.
+            let apart = color.iter().zip(pixel.iter().rev());
+            apart.map(|(a, b)| u32::from(a.abs_diff(*b))).sum::<u32>()
+        })?;
+    }
+    Some(picture)
+}
+
 impl Crest {
     /// RGBA at `x` from the left and `y` from the **top**.
     pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
@@ -105,7 +128,7 @@ impl Crest {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{decode, CrestError, CREST_LEN, CREST_SIDE, PALETTE};
+    use super::{decode, from_bitmap, CrestError, CREST_LEN, CREST_SIDE, PALETTE};
 
     fn palette_color(index: u8) -> [u8; 3] {
         let at = usize::from(index) * 3;
@@ -154,6 +177,39 @@ mod tests {
         let crest = decode(&bytes).expect("full crest");
         assert_eq!(crest.pixel(0, CREST_SIDE - 1), [255, 0, 0, 255]);
         assert_eq!(crest.pixel(0, 0), [255, 255, 255, 255]);
+    }
+
+    /// A bitmap of this color, but for its last pixel, which is a red that no palette has.
+    fn bitmap([red, green, blue]: [u8; 3]) -> Vec<u8> {
+        let mut file = vec![0; 54];
+        file[..2].copy_from_slice(b"BM");
+        for (at, value) in [(10, 54), (18, 16), (22, 16), (28, 24)] {
+            file[at] = value;
+        }
+        file.extend([blue, green, red].repeat(CREST_LEN - 1));
+        file.extend([1, 2, 253]);
+        file
+    }
+
+    #[test]
+    fn a_drawn_picture_gets_the_nearest_colors() {
+        // The gray is in the palette twice, at 7 and at 248.
+        let picture = from_bitmap(&bitmap([128, 128, 128])).expect("a crest");
+        assert_eq!(picture[..CREST_LEN - 1], [248; CREST_LEN - 1]);
+        assert_eq!(picture[CREST_LEN - 1], 249);
+    }
+
+    #[test]
+    fn another_file_is_no_crest() {
+        // The kind of the file, its width, its height and its bits.
+        for at in [0, 18, 22, 28] {
+            let mut file = bitmap([0, 0, 0]);
+            file[at] += 1;
+            assert_eq!(from_bitmap(&file), None);
+        }
+        let file = bitmap([0, 0, 0]);
+        assert_eq!(from_bitmap(&file[..file.len() - 1]), None);
+        assert_eq!(from_bitmap(&[]), None);
     }
 
     /// Needs `OPENROAD_CREST_DIR` pointing at a directory of real `.crb`
