@@ -13,7 +13,6 @@
 //! [`Companion`]: crate::companion::Companion
 //! [`Mount`]: crate::mount::Mount
 
-pub(crate) mod api;
 mod bag;
 mod battle;
 mod border;
