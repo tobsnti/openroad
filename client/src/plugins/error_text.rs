@@ -1054,6 +1054,12 @@ const FORTRESS_RETURN: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_03",
         fallback: "Cannot return to the fortress if there is no occupied fortress.",
     },
+    ErrorRow {
+        code: 0x7C08,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_01",
+        fallback: "Cannot to return to the fortress yet.",
+    },
 ];
 
 /// Category 4 — a skill or attack refused, by the server's failed 0xB070 or by

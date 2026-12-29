@@ -1,0 +1,30 @@
+# The tools of the quests in quests.tsv: an item that the character uses to get the pieces of another
+# one, which a line of the journal asks for. The tool is gone then, unless its NPC hands it over only
+# with the quest.
+#
+# line: the line of the journal that asks for the pieces.
+# item: the tool, and after a = how many the NPC hands over with the quest, if it is not one.
+# monsters: who drops the tool, with a + between them, or - if the NPC hands it over.
+# places: where it works, with a / between them: the region, the place there and how far from it the
+#   character may be, or - for anywhere.
+# calls: the monsters that come up beside the character and drop the pieces, with a + between them and
+#   after a = how many of each, if it is not one. With - the character gets the piece at once.
+# piece: what the line asks for.
+# chance: how many of 100 times there is a piece.
+# bad: what there is the other times, or - for nothing.
+# seconds: how long the character works with the tool before that shows.
+# texts: what the player reads at another place, with all the pieces, when there is nothing, and
+#   without a free slot in the bag, by the numbers of the texts as in quests.tsv, 0 for none.
+# again: what the NPC says to give the tool once more to who has none left, as in quests.tsv, or - if
+#   it does not.
+# full: what it says then without a free slot in the bag.
+#
+# quest	line	item	monsters	places	calls	piece	chance	bad	seconds	texts	again	full
+QNO_EU_ADVENTURER_1	1	ITEM_QNO_EU_ADVENTURER_1_01	MOB_AM_ARCHER_CLON	26714 986 20 340 420	MOB_QT_01_CRAB	ITEM_QNO_EU_ADVENTURER_1_02	100	-	0	8,9,0,0	-	-
+QNO_WC_WAREHOUSE_W_2	1	ITEM_QNO_WC_WAREHOUSE_W_2_01	MOB_WC_EARTHKING+MOB_WC_EARTHKING_CLON	-	-	ITEM_QNO_WC_WAREHOUSE_W_2_02	50	ITEM_QNO_WC_WAREHOUSE_W_2_03	0	0,0,0,0	-	-
+QNO_WC_WAREHOUSE_W_3	1	ITEM_QNO_WC_WAREHOUSE_W_2_01	MOB_WC_EARTHKING+MOB_WC_EARTHKING_CLON	-	-	ITEM_QNO_WC_WAREHOUSE_W_2_02	50	ITEM_QNO_WC_WAREHOUSE_W_2_03	0	0,0,0,0	-	-
+QNO_CA_WAREHOUSE_1	1	ITEM_QNO_CA_WAREHOUSE_1_02	MOB_QT_01_ARCHER_CLON	27237 1057 218 634 1000	-	ITEM_QNO_CA_WAREHOUSE_1_01	67	-	10	8,0,9,10	-	-
+QNO_CA_WAREHOUSE_3	1	ITEM_QNO_CA_WAREHOUSE_3_01	MOB_CA_HUNARCHER_CLON	26219 1525 152 1495 500	-	ITEM_QNO_CA_WAREHOUSE_3_02	50	-	10	10,0,8,11	-	-
+QNO_CA_TREASURE_5	1	ITEM_QNO_CA_TREASURE_5_01	-	26219 1525 152 1495 400	MOB_QT_01_ONG	ITEM_QNO_CA_TREASURE_5_02	100	-	0	17,0,0,0	5>6>7	8
+QNO_CH_HWAN_1_3_1	1	ITEM_QNO_CH_HWAN_1_3_02	-	23980 960 0 960 1360	MOB_QT_CH_TOMBSTONE_01	ITEM_QNO_CH_HWAN_1_3_03	100	-	0	10,0,0,0	-	-
+QNO_EU_HWAN_1_3_1	1	ITEM_QNO_CH_HWAN_1_3_02	-	23980 960 0 960 1360	MOB_QT_CH_TOMBSTONE_01	ITEM_QNO_CH_HWAN_1_3_03	100	-	0	10,0,0,0	-	-

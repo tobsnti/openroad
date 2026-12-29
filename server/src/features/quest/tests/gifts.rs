@@ -2,9 +2,9 @@
 
 use packets::agent::quest::QuestRewardOffer;
 
-use super::{after, choose, claim, last_word, talk, with_givers};
+use super::{after, choose, claim, frames, last_word, talk, with_givers};
 use crate::features::testing::{
-    enter, frames, item_log, note_items, on_store, opcodes, unnumbered, wire, NotedItems,
+    enter, item_log, note_items, on_store, opcodes, unnumbered, wire, NotedItems,
 };
 use crate::persist::rows::Value;
 use crate::quests::tests::given_with_potions;

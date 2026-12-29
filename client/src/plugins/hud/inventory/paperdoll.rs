@@ -20,7 +20,7 @@ use bevy::light::AmbientLight;
 use bevy::math::Vec3A;
 use bevy::prelude::*;
 use bevy::ui::Pressed;
-use packets::agent::prelude::CharacterStats;
+use packets::agent::character_data::CharacterStats;
 
 use crate::plugins::animation_culling::AnimationHeld;
 use crate::plugins::camera::CameraLayers;

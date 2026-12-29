@@ -15,7 +15,7 @@ use sro_macro_derive::*;
 /// 0x320C — server → client: so many seconds are left.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub enum WaitUpdate {
-    /// `penalty` is its number in the original's table.
+    /// `penalty` is its number in the original's table, as [`WaitUpdate::FORTRESS`].
     #[sro_packet(value = 2)]
     Penalty { penalty: u8, seconds: i32 },
     /// So the original's server has it; its client bars the chat meanwhile.
@@ -25,6 +25,11 @@ pub enum WaitUpdate {
     /// the picture and the text that `groupworld_config_forclient.txt` has for them.
     #[sro_packet(value = 12)]
     Worlds { group: u32, seconds: i32 },
+}
+
+impl WaitUpdate {
+    /// The penalty of who has gone back to the fortress of its guild (`0x705D`).
+    pub const FORTRESS: u8 = 5;
 }
 
 #[cfg(test)]

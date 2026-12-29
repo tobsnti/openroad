@@ -10,8 +10,8 @@
 //! carries the member signs (`wmap_sign_party*.ddj`,
 //! `wmap_sign_apprenticeship.ddj`); [`sync_party_markers`] fills its party
 //! entries from the net-side [`PartyRoster`], [`sync_academy_markers`] those of
-//! the academy from its [`AcademyRoster`] and [`sync_quest_markers`] its quest
-//! pins from the net-side [`QuestMarks`], while a union roster has no client
+//! the academy from its [`AcademyRoster`] and [`sync_quest_markers`] those of
+//! the quest selected in the quest window, while a union roster has no client
 //! state yet.
 
 use bevy::prelude::*;
@@ -19,14 +19,14 @@ use bevy::prelude::*;
 use crate::assets::textdata::teleport::{TeleportInfo, TeleportTable};
 use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::minimap::MinimapDungeonContext;
+use crate::plugins::hud::quest::model::{QuestJournal, QuestWindowState};
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::net::academy::AcademyRoster;
-use crate::plugins::net::entities::{DisplayName, NetworkEntities};
+use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::party::PartyRoster;
-use crate::plugins::net::quest::{QuestMarkTarget, QuestMarks};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_WORLD_MAP;
-use crate::plugins::textdata::{authored_npc_name, ClientTextNames, ClientWorldMap, Tables};
+use crate::plugins::textdata::{ClientTextNames, ClientWorldMap, Tables};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::game_scene::server_position_to_sro;
 use crate::util::region::RegionIdExt;
@@ -61,8 +61,7 @@ pub enum MarkerKind {
     /// The catch-all pin (`wmap_sign_location`), filled from the teleporter
     /// table by [`static_location_markers`].
     Generic,
-    /// A server-placed quest mark (`0x30D6`), fed from
-    /// [`QuestMarks`] by [`sync_quest_markers`].
+    /// An NPC of the selected quest, fed by [`sync_quest_markers`].
     Quest,
     /// Fed from [`PartyRoster`] by [`sync_party_markers`].
     Party,
@@ -206,103 +205,44 @@ pub fn sync_academy_markers(
     markers.0.extend(academy_markers(&roster, own_name));
 }
 
-/// Server-placed quest marks as world-map markers.
-///
-/// Idea: the wire gives the mark's *target spawn record*, not a quest (see
-/// [`QuestMarks`]), so the position is exact and the label is whatever the
-/// client can find out about that target. Two sources, in this order:
-///
-/// 1. the **spawned** entity's [`DisplayName`], joined through the unique-id
-///    index — that is the name the server itself used, so it wins;
-/// 2. otherwise the player's **own tables**, keyed by the mark's position
-///    (`textdata::authored_npc_name`). This is the one that matters in
-///    practice: a quest mark points at an NPC the player has usually never
-///    been near, so there is no spawned entity to ask.
-///
-/// There is no third source. The body carries no quest id (measured —
-/// `packets::agent::quest::QuestMarkAdd`), so no quest name exists, and the
-/// four mark states have **no string in the player's data** either: nothing in
-/// `textuisystem.txt` names New / Open / Complete / Hard. Writing those four
-/// words here would be our prose and a copy out of a no-license source at the
-/// same time, so a target neither route resolves keeps an empty label — the
-/// pin still draws, because the position is what a map is for and the label is
-/// only a hover tooltip.
-///
-/// Dungeon marks are skipped for the same reason a party member in a dungeon
-/// is: their coordinates live in the dungeon's own frame (`region & 0x8000`),
-/// which no overworld map can place.
-///
-/// Sorted by mark handle — the handle is monotonic, so this is placement
-/// order, and `QuestMarks` is a map whose iteration order is not stable.
-pub fn quest_markers(
-    marks: &QuestMarks,
-    name_of: impl Fn(&QuestMarkTarget) -> Option<String>,
-) -> Vec<MapMarker> {
-    let mut handles: Vec<(&u32, &QuestMarkTarget)> = marks.0.iter().collect();
-    handles.sort_by_key(|(handle, _)| **handle);
-    handles
-        .into_iter()
-        .filter(|(_, target)| !target.region.is_dungeon())
-        .map(|(_, target)| {
-            let sro = server_position_to_sro(
-                target.region,
-                target.x as f32,
-                // Truncated toward zero by the server, so a target below zero
-                // arrives wrapped; the map discards height anyway.
-                target.y as i32 as f32,
-                target.z as f32,
-            );
-            MapMarker {
-                kind: MarkerKind::Quest,
-                name: name_of(target).unwrap_or_default(),
-                gx: -sro.x,
-                gz: sro.z,
-            }
+/// These NPCs as world-map markers, where the data puts them: the player may be
+/// far from them. One inside a dungeon is skipped, as a party member is.
+fn quest_markers(npcs: &[u32], tables: &Tables) -> Vec<MapMarker> {
+    let marker = |&npc: &u32| {
+        let npc = npc as i32;
+        let (region, place) = tables.npc_pos.get(npc)?;
+        if region.is_dungeon() {
+            return None;
+        }
+        let row = tables.character_data.get(&npc);
+        let name = row.and_then(|row| tables.text_names.name(row.name_key()?));
+        let sro = server_position_to_sro(region, place.x, place.y, place.z);
+        Some(MapMarker {
+            kind: MarkerKind::Quest,
+            name: name.unwrap_or_default().to_string(),
+            gx: -sro.x,
+            gz: sro.z,
         })
-        .collect()
+    };
+    npcs.iter().filter_map(marker).collect()
 }
 
-/// Rebuild the quest entries whenever the server's mark set changes.
-///
-/// The marks and the unique-id index live in the networking plugin, which a
-/// HUD-only test app need not have — hence the optional lookups, the same way
-/// [`sync_party_markers`] takes its roster.
+/// The maps show the NPCs of the quest that is selected in the quest window, also
+/// when that is closed [F OpenVSRO, e404152d5].
 pub fn sync_quest_markers(
-    marks: Option<Res<QuestMarks>>,
-    index: Option<Res<NetworkEntities>>,
-    named: Query<&DisplayName>,
+    journal: Res<QuestJournal>,
+    window: Res<QuestWindowState>,
     tables: Res<Tables>,
     mut markers: ResMut<MapMarkers>,
 ) {
-    let characters = &tables.character_data;
-    let text_names = &tables.text_names;
-    let positions = &tables.npc_pos;
-    let Some(marks) = marks else {
-        return;
-    };
-    if !marks.is_changed() {
+    if !journal.is_changed() && !window.is_changed() {
         return;
     }
-    let name_of = |target: &QuestMarkTarget| {
-        index
-            .as_ref()
-            .zip(target.target_unique_id)
-            .and_then(|(index, unique_id)| index.get(unique_id))
-            .and_then(|entity| named.get(entity).ok())
-            .map(|name| name.0.clone())
-            .or_else(|| {
-                authored_npc_name(
-                    &positions,
-                    &characters,
-                    &text_names,
-                    target.region,
-                    target.x as f32,
-                    target.z as f32,
-                )
-            })
-    };
+    let quest = window.selected.and_then(|id| journal.active_quest(id));
+    let npcs = quest.map(|quest| quest.target_npcs.as_slice());
     markers.0.retain(|marker| marker.kind != MarkerKind::Quest);
-    markers.0.extend(quest_markers(&marks, name_of));
+    let markers_of_quest = quest_markers(npcs.unwrap_or_default(), &tables);
+    markers.0.extend(markers_of_quest);
 }
 
 /// Whether the map keeps itself centered on the moving player. Deliberately
@@ -468,13 +408,11 @@ mod test {
     use crate::assets::textdata::npcpos::NpcPositions;
     use crate::assets::textdata::teleport::Point;
     use crate::plugins::net::academy::tests::{academy, member};
-    use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::party::tests::{core, party_data};
-    use crate::plugins::net::quest::{on_quest_mark_add, on_quest_mark_remove};
     use crate::plugins::textdata::ClientCharacterData;
     use crate::plugins::textdata::ClientNpcPos;
     use packets::agent::academy::{AcademyPlace, ACADEMY_APPRENTICE};
-    use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
+    use packets::agent::character_data::ActiveQuest;
     use std::collections::HashMap;
 
     /// Drives a synthetic 0x3065 through the roster and asserts what the map
@@ -603,205 +541,66 @@ mod test {
         assert!((markers[0].gz - (97.0 * REGION_SIZE + 200.0)).abs() < 1e-3);
     }
 
-    /// The captured `0x30D6` of 2026-08-10T18:19:22.552Z: region 25000, the
-    /// target's position truncated to (1584, 0, 1407), target unique id 243.
-    /// The fold must put it at the same global point a party member at those
-    /// region-local coordinates gets, and label it with what the client knows
-    /// about entity 243 — nothing, when it has never been spawned.
     #[test]
-    fn quest_marks_become_quest_markers() {
-        let mut marks = QuestMarks::default();
-        marks.0.insert(
-            0x52e647e8,
-            QuestMarkTarget {
-                region: 25000,
-                x: 1584,
-                y: 0,
-                z: 1407,
-                target_unique_id: Some(243),
-            },
+    fn the_maps_show_the_npcs_of_the_selected_quest() {
+        let positions = concat!(
+            "2003\t25000\t332.0\t0.0\t1406.0\r\n",
+            "2005\t25000\t1584.0\t0.0\t1407.0\r\n",
+            "15004\t-32764\t100.0\t0.0\t200.0\r\n",
         );
-        // and one inside a dungeon (bit 15), whose coordinates no overworld
-        // map can place
-        marks.0.insert(
-            0x52e647e9,
-            QuestMarkTarget {
-                region: 0x8001,
-                x: 10,
-                y: 0,
-                z: 20,
-                target_unique_id: Some(7),
-            },
-        );
-
-        let markers = quest_markers(&marks, |target| {
-            (target.target_unique_id == Some(243)).then(|| "Smith".to_string())
-        });
-        assert_eq!(markers.len(), 1);
-        assert_eq!(markers[0].kind, MarkerKind::Quest);
-        assert_eq!(markers[0].name, "Smith");
-        assert!((markers[0].gx - (168.0 * REGION_SIZE + 1584.0)).abs() < 1e-3);
-        assert!((markers[0].gz - (97.0 * REGION_SIZE + 1407.0)).abs() < 1e-3);
-
-        // an unknown target still draws; the label is only a hover tooltip
-        let unlabelled = quest_markers(&marks, |_| None);
-        assert_eq!(unlabelled.len(), 1);
-        assert_eq!(unlabelled[0].name, "");
-    }
-
-    /// The whole path the client was missing, driven by the two packets and
-    /// nothing else: `0x30D6` puts a pin on the map layer, `0x30D7` takes it
-    /// off again, and neither touches a marker of another kind.
-    #[test]
-    fn a_quest_mark_packet_adds_a_map_marker_and_its_removal_takes_it_away() {
+        let names = [
+            ("SN_NPC_CH_SMITH", "Blacksmith Chulsan"),
+            ("SN_NPC_CH_POTION", "Herbalist Yangyun"),
+        ];
+        let names = names.map(|(key, name)| (key.to_string(), name.to_string()));
+        let quest = |ref_id, npcs: &[u32]| ActiveQuest {
+            ref_id,
+            target_npcs: npcs.to_vec(),
+            ..default()
+        };
         let mut app = App::new();
-        app.add_message::<QuestMarkAdd>()
-            .add_message::<QuestMarkRemove>()
-            .init_resource::<QuestMarks>()
-            .init_resource::<MapMarkers>()
-            .init_resource::<NetworkEntities>()
-            .init_resource::<Tables>()
-            .add_systems(
-                Update,
-                (on_quest_mark_add, on_quest_mark_remove, sync_quest_markers).chain(),
-            );
-        app.world_mut()
-            .resource_mut::<MapMarkers>()
-            .0
-            .push(MapMarker {
+        app.init_resource::<QuestWindowState>()
+            .insert_resource(QuestJournal {
+                active: Some(vec![quest(3, &[2003, 2005, 15004, 1]), quest(5, &[2005])]),
+                ..default()
+            })
+            .insert_resource(Tables {
+                npc_pos: ClientNpcPos::from_table(NpcPositions::parse(positions).unwrap()),
+                text_names: ClientTextNames::from_table(TextdataNames(names.into())),
+                character_data: smith_and_herbalist(),
+                ..default()
+            })
+            .insert_resource(MapMarkers(vec![MapMarker {
                 kind: MarkerKind::Party,
                 name: "Alice".into(),
                 gx: 0.0,
                 gz: 0.0,
-            });
-        // the target of mark 0x52e647e8 is spawned, so the pin gets its name
-        app.world_mut()
-            .spawn((NetworkId(243), DisplayName("Smith".to_string())));
-
-        app.world_mut().write_message(QuestMarkAdd {
-            mark_id: 0x52e647e8,
-            flags: 0x82,
-            mark: QUEST_MARK_NEW,
-            region: 25000,
-            x: 1584,
-            y: 0,
-            z: 1407,
-            target_unique_id: Some(243),
-        });
-        app.update();
-
-        let markers = &app.world().resource::<MapMarkers>().0;
-        assert_eq!(markers.len(), 2, "the party marker survives");
-        let quest: Vec<&MapMarker> = markers
-            .iter()
-            .filter(|m| m.kind == MarkerKind::Quest)
-            .collect();
-        assert_eq!(quest.len(), 1);
-        assert_eq!(quest[0].name, "Smith");
-        assert!((quest[0].gx - (168.0 * REGION_SIZE + 1584.0)).abs() < 1e-3);
-
-        app.world_mut().write_message(QuestMarkRemove {
-            mark_id: 0x52e647e8,
-        });
-        app.update();
-
-        let markers = &app.world().resource::<MapMarkers>().0;
-        assert_eq!(markers.len(), 1);
-        assert_eq!(markers[0].kind, MarkerKind::Party);
-    }
-
-    /// The order of the two name sources, which is the one rule that could
-    /// invert without a compile error: the server's own name wins for a
-    /// *spawned* target, and the player's own tables answer for a target that
-    /// was never spawned — the normal case for a quest mark, which points at
-    /// an NPC far from the player.
-    ///
-    /// Both halves run through the real system, with literal rows of the three
-    /// tables the chain joins (`npcpos.txt`, `characterdata_5000.txt`,
-    /// `textdata_object.txt`) for refs 2003 and 2005.
-    #[test]
-    fn a_spawned_target_keeps_the_servers_name_and_the_tables_answer_for_the_rest() {
-        let mut app = App::new();
-        app.init_resource::<QuestMarks>()
-            .init_resource::<MapMarkers>()
-            .init_resource::<NetworkEntities>()
-            .insert_resource(Tables {
-                npc_pos: ClientNpcPos::from_table(
-                    NpcPositions::parse(concat!(
-                        "2003\t25000\t332.73001\t0.0\t1406.7\r\n",
-                        "2005\t25000\t1584.08\t0.0\t1407.29\r\n",
-                    ))
-                    .unwrap(),
-                ),
-                text_names: ClientTextNames::from_table(TextdataNames(
-                    [
-                        (
-                            "SN_NPC_CH_SMITH".to_string(),
-                            "Blacksmith Chulsan".to_string(),
-                        ),
-                        (
-                            "SN_NPC_CH_POTION".to_string(),
-                            "Herbalist Yangyun".to_string(),
-                        ),
-                    ]
-                    .into_iter()
-                    .collect(),
-                )),
-                character_data: char_data_for_chain(),
-                ..Default::default()
-            })
+            }]))
             .add_systems(Update, sync_quest_markers);
 
-        // mark 1's target is spawned and the server called it something else
-        app.world_mut()
-            .spawn((NetworkId(55), DisplayName("Chulsan the Second".to_string())));
-        {
-            let mut marks = app.world_mut().resource_mut::<QuestMarks>();
-            marks.0.insert(
-                1,
-                QuestMarkTarget {
-                    region: 25000,
-                    x: 332,
-                    y: 0,
-                    z: 1406,
-                    target_unique_id: Some(55),
-                },
-            );
-            // mark 2's target was never spawned
-            marks.0.insert(
-                2,
-                QuestMarkTarget {
-                    region: 25000,
-                    x: 1584,
-                    y: 0,
-                    z: 1407,
-                    target_unique_id: Some(243),
-                },
-            );
-        }
-        app.update();
-
-        let names: Vec<String> = app
-            .world()
-            .resource::<MapMarkers>()
-            .0
-            .iter()
-            .filter(|marker| marker.kind == MarkerKind::Quest)
-            .map(|marker| marker.name.clone())
-            .collect();
-        // sorted by mark handle, so mark 1 then mark 2
-        assert_eq!(
-            names,
-            vec![
-                "Chulsan the Second".to_string(),
-                "Herbalist Yangyun".to_string()
-            ]
-        );
+        let mut shown = |selected| {
+            let mut window = app.world_mut().resource_mut::<QuestWindowState>();
+            window.selected = selected;
+            app.update();
+            let markers = app.world().resource::<MapMarkers>().0.iter();
+            let markers = markers.map(|marker| (marker.name.clone(), marker.gx, marker.gz));
+            markers.collect::<Vec<_>>()
+        };
+        let at = |name: &str, x: f32, z: f32| {
+            let (gx, gz) = (168.0 * REGION_SIZE + x, 97.0 * REGION_SIZE + z);
+            (name.to_string(), gx, gz)
+        };
+        let alice = ("Alice".to_string(), 0.0, 0.0);
+        let smith = at("Blacksmith Chulsan", 332.0, 1406.0);
+        let herbalist = at("Herbalist Yangyun", 1584.0, 1407.0);
+        assert_eq!(shown(None), [alice.clone()]);
+        assert_eq!(shown(Some(3)), [alice.clone(), smith, herbalist.clone()]);
+        assert_eq!(shown(Some(5)), [alice.clone(), herbalist]);
+        assert_eq!(shown(Some(7)), [alice]);
     }
 
-    /// The two characterdata rows the chain test joins: codename at column 2,
-    /// `SN_*` name key at column 5.
-    fn char_data_for_chain() -> ClientCharacterData {
+    /// Refs 2003 and 2005: codename at column 2, `SN_*` name key at column 5.
+    fn smith_and_herbalist() -> ClientCharacterData {
         let row = |code: &str| {
             let mut fields = vec![String::from("0"); 105];
             fields[2] = code.to_string();

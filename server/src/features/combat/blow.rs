@@ -84,11 +84,22 @@ fn attacks(world: &World, uid: u32) -> Vec<AttackSkill> {
     attacks.unwrap_or_default()
 }
 
-/// What monster or companion `uid` strikes with next, `gap` from its target's body:
-/// drawn by the weights of its attacks, to which one that reaches further adds half of
-/// what it reaches beyond.
+/// What monster or companion `uid` strikes with next, `gap` from its target's body.
 pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
     let mut attacks = attacks(world, uid);
+    attacks.retain(|attack| !attack.calls);
+    draw(world, attacks, gap)
+}
+
+/// One of `attacks`, `gap` from the target's body: drawn by their weights, to which one
+/// that reaches further adds half of what it reaches beyond. One without a weight is never
+/// drawn [F OpenVSRO, e404152d5].
+pub(crate) fn draw(
+    world: &mut World,
+    mut attacks: Vec<AttackSkill>,
+    gap: f32,
+) -> Option<AttackSkill> {
+    attacks.retain(|attack| attack.weight > 0);
     for attack in &mut attacks {
         attack.weight += ((attack.reach - gap).max(0.0) / 2.0) as u32;
     }

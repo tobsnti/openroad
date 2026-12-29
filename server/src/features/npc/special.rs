@@ -20,6 +20,8 @@ use super::character;
 use crate::clock::unix_now;
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::timetable::{Period, Timetable, NOTICE};
+use crate::tsv::{columns, lines};
 use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -80,20 +82,7 @@ fn quest_done(world: &World, uid: u32, trader: u32) -> Result<(), u16> {
     }
 }
 
-const DAY: u64 = 24 * 60 * 60;
-
-/// How long a period of the sale is only announced, in seconds [F OpenVSRO, e404152d5].
-const OPENS_AFTER: u64 = 30 * 60;
-
 const PERIODS: &str = include_str!("../../../data/special_goods_sale.tsv");
-
-/// A period of the sale: it comes every day at `start`, in seconds after midnight, and lasts
-/// `length` seconds.
-#[derive(Clone, Copy)]
-pub(super) struct Period {
-    pub(super) start: u32,
-    pub(super) length: u32,
-}
 
 /// Where in the sale a moment lies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,45 +95,28 @@ pub(super) enum Phase {
     Selling,
 }
 
-/// The periods of the sale.
-pub(super) struct Sale {
-    pub(super) periods: Vec<Period>,
-}
+/// When the goods are on sale.
+pub(super) struct Sale(pub(super) Timetable);
 
 impl Default for Sale {
-    /// As the file has them. A mistake in it panics here, so the first test that builds a world
-    /// finds it.
     fn default() -> Sale {
-        let rows = PERIODS
-            .lines()
-            .filter(|row| !row.is_empty() && !row.starts_with('#'));
-        let number = |text: &str| text.parse::<u32>().expect("a number");
-        let period = |row: &str| {
-            let (start, length) = row.split_once('\t').expect("a start and a length");
-            let (hour, minute) = start.split_once(':').expect("a start is hh:mm");
-            Period {
-                start: number(hour) * 3600 + number(minute) * 60,
-                length: number(length),
-            }
+        let period = |row| {
+            let [start, length] = columns(row);
+            Period::read(start, length)
         };
-        Sale {
-            periods: rows.map(period).collect(),
-        }
+        Sale(Timetable(lines(PERIODS).map(period).collect()))
     }
 }
 
 impl Sale {
     /// Where the moment `unix`, in seconds since 1970, lies in the sale.
     pub(super) fn phase(&self, unix: u64) -> Phase {
-        let of_day = unix % DAY;
-        let into = |period: &Period| {
-            let since = (of_day + DAY - u64::from(period.start)) % DAY;
-            (since < u64::from(period.length)).then_some(since)
-        };
-        match self.periods.iter().filter_map(into).max() {
-            None => Phase::Closed,
-            Some(since) if since < OPENS_AFTER => Phase::Ready,
-            Some(_) => Phase::Selling,
+        if self.0.is_open(unix) {
+            Phase::Selling
+        } else if self.0.next(unix) - unix <= NOTICE {
+            Phase::Ready
+        } else {
+            Phase::Closed
         }
     }
 }
@@ -250,10 +222,5 @@ fn tell_lock(world: &mut World, uid: u32, seconds: i32) {
 /// The sale began `minutes` ago, with a period of an hour, and no other goes on.
 #[cfg(test)]
 pub(super) fn began(world: &mut World, minutes: u64) {
-    let start = (unix_now() % DAY + DAY - minutes * 60) % DAY;
-    let period = Period {
-        start: start as u32,
-        length: 3600,
-    };
-    world.state_mut::<Sale>().periods = vec![period];
+    world.state_mut::<Sale>().0 = Timetable::began(minutes, 60);
 }

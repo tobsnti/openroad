@@ -91,7 +91,7 @@ pub fn draw_question(
         "You cannot purchase bargain priced special goods for 10 minutes if you choose to close \
          the shop window.",
     );
-    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, words) else {
+    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, &[words]) else {
         return;
     };
     boxes.commands.entity(yes).observe(on_yes);
