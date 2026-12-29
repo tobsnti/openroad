@@ -40,6 +40,7 @@ pub mod spawn_writer;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
+pub mod wait;
 
 use crate::Message;
 use bytes::{Buf, BufMut, Bytes, BytesMut};

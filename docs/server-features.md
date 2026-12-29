@@ -696,13 +696,19 @@ these functions through `travel/api.rs`:
 - `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
   if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
   row, `refdata().worlds[&id]`; an arena or a quest brings its own.
-- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
-  where it comes in.
+- `may_enter(world, uid, layer)` says whether the character may go in, or gives the code for its
+  client, and `way_in(world, layer)` where it comes in.
 - `close(world, layer)` ends a copy before its time is up.
 
 When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
+Who may go in is in the world's data too (`entry` and `lock` in `server/src/gameworld.rs`), and
+`server/src/features/travel/entry.rs` holds everybody to it. Who came into a copy of a world with a
+`lock` waits for so long before it may go into another copy of the worlds of that group. Its
+client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
+restart of the server nobody can go back into its old one.
 
 ### A gate that a character opens
 
