@@ -12,12 +12,11 @@ use bevy::prelude::*;
 
 use packets::agent::character_data::{ClientSettingsSave, PlayerExtras};
 
-use crate::plugins::hud::chat::model::ChatState;
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::hud::underbar::model::{PAGES, SLOTS_PER_PAGE};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_AUTO_POTION;
-use crate::plugins::settings::options::GameOptions;
 
 /// The slots a potion can come from, all pages of the bar.
 const SLOTS: u8 = PAGES * SLOTS_PER_PAGE;
@@ -157,18 +156,17 @@ pub struct AutoPotionState {
     pub open: bool,
 }
 
-/// Toggle with the `KeyAutoPotion` shortcut (unless the chat input is capturing
-/// keys). The key is the player's, from the options window's Key Map tab.
+/// The `KeyAutoPotion` shortcut, `T` unless the player rebound it.
+pub(crate) const AUTO_POTION_KEY: KeyAction = KeyAction {
+    option: KEY_AUTO_POTION,
+};
+
+/// The auto-potion shortcut toggles the window.
 pub fn toggle_autopotion_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<AutoPotionState>,
 ) {
-    let Some(key) = options.key_for(KEY_AUTO_POTION) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(AUTO_POTION_KEY)) {
         state.open = !state.open;
     }
 }
@@ -256,52 +254,20 @@ mod test {
     }
 
     /// The window was built, registered and unreachable: `open` was set only by
-    /// its own close button and the preview scene. With 3024 bound the shortcut
-    /// now flips it — and, like its two siblings, it must stay quiet while the
-    /// chat input is capturing keys, or typing "t" in chat would open windows.
+    /// its own close button and the preview scene. Now the shortcut flips it.
     #[test]
-    fn the_shortcut_toggles_the_window_but_not_while_chat_is_capturing() {
+    fn the_shortcut_toggles_the_window() {
         let mut app = App::new();
-        app.init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ChatState>()
-            .init_resource::<GameOptions>()
-            .init_resource::<AutoPotionState>()
+        app.init_resource::<AutoPotionState>()
+            .add_message::<KeyActionPressed>()
             .add_systems(Update, toggle_autopotion_window);
-
-        // #662 landed the documented defaults, so 3024 now resolves to `T`
-        // out of the box (`keymap.rs:177-181`, textuisystem L2271). This test
-        // binds it explicitly anyway, so it asserts *this* window's behaviour
-        // rather than the contents of a table it does not own.
-        assert!(app
-            .world_mut()
-            .resource_mut::<GameOptions>()
-            .bind_key(KEY_AUTO_POTION, KeyCode::KeyT));
-
-        // `reset`, not `clear`: `clear()` drops only the just_pressed/just_released
-        // sets, and `press()` records a just_pressed **only when the key was not
-        // already in `pressed`** (`bevy_input::ButtonInput::press`), so a held key
-        // makes a clear+press pair register nothing at all and the toggle never
-        // fires. `reset` removes the held state too, which is what "a fresh
-        // keypress" means here. There is no `InputPlugin` in this app to clear the
-        // sets for us, so the fixture has to do it.
-        let press = |app: &mut App| {
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .reset(KeyCode::KeyT);
-            app.world_mut()
-                .resource_mut::<ButtonInput<KeyCode>>()
-                .press(KeyCode::KeyT);
+        for open in [true, false] {
+            app.world_mut().write_message(KeyActionPressed {
+                option: KEY_AUTO_POTION,
+            });
             app.update();
-        };
-
-        press(&mut app);
-        assert!(app.world().resource::<AutoPotionState>().open);
-        press(&mut app);
-        assert!(!app.world().resource::<AutoPotionState>().open);
-
-        app.world_mut().resource_mut::<ChatState>().input_open = true;
-        press(&mut app);
-        assert!(!app.world().resource::<AutoPotionState>().open);
+            assert_eq!(app.world().resource::<AutoPotionState>().open, open);
+        }
     }
 
     /// The window resolves its shortcut through the shared 32-action registry,

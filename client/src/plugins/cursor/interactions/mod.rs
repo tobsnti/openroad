@@ -8,7 +8,6 @@ mod enemies;
 pub mod entity_select;
 pub mod npcs;
 mod objects;
-mod player;
 
 #[derive(Component)]
 #[allow(dead_code)]
@@ -46,11 +45,7 @@ impl Plugin for CursorInteractionsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (
-                check_cursor_aabb_intersection,
-                handle_cursor_clicks,
-                player::check_player_cursor_intersection,
-            )
+            (check_cursor_aabb_intersection, handle_cursor_clicks)
                 .chain()
                 .run_if(in_state(AppMode::PlayMode).and_then(cursor_interaction_needed)),
         );

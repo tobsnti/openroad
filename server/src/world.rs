@@ -297,12 +297,31 @@ impl World {
             .collect();
         placed.sort_by_key(|(ref_id, _)| *ref_id);
         for (ref_id, position) in placed {
-            let uid = self.next_uid();
-            self.placed_in
-                .entry(sight::square(position))
-                .or_default()
-                .push(uid);
-            self.gates.insert(uid, Gate { ref_id, position });
+            self.add_gate(Gate {
+                ref_id,
+                position,
+                opened: None,
+            });
+        }
+    }
+
+    /// `gate` stands where it says it does, and whoever sees that place is shown it;
+    /// its unique id.
+    pub(crate) fn add_gate(&mut self, gate: Gate) -> u32 {
+        let position = gate.position;
+        let uid = self.place(sight::square(position));
+        self.gates.insert(uid, gate);
+        sight::came_up(self, uid, position);
+        uid
+    }
+
+    /// It is gone for everyone who saw it.
+    pub(crate) fn remove_gate(&mut self, uid: u32) {
+        if let Some(gate) = self.gates.remove(&uid) {
+            self.unplace(uid, sight::square(gate.position));
+        }
+        for session in self.observers(uid) {
+            self.hide(session, uid);
         }
     }
 

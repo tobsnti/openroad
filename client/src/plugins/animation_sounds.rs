@@ -48,10 +48,7 @@ use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::{ActiveAnimation, AnimationPlayer};
 use bevy::app::{App, Plugin, PostUpdate, Startup, Update};
 use bevy::asset::AssetServer;
-use bevy::audio::{
-    AudioPlayer, AudioSinkPlayback, PlaybackSettings, SpatialAudioSink, SpatialListener,
-    SpatialScale, Volume,
-};
+use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, SpatialListener, SpatialScale, Volume};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::prelude::{
     Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message, MessageReader,
@@ -61,6 +58,7 @@ use bevy::transform::TransformSystems;
 
 use crate::commands::{AnimationLibrary, AnimationSounds};
 use crate::plugins::animation_culling::PausedAnimationGraph;
+use crate::plugins::audio_events::{self, Channel};
 use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
@@ -258,7 +256,7 @@ pub fn play_animation_sounds(
         ),
     >,
 ) {
-    let playback = options.audio.fx_playback();
+    let playback = audio_events::playback(&options.audio, Channel::Effect, 1.0);
     let listener = listeners.iter().next().map(GlobalTransform::translation);
     let distance = |emitter: Option<&GlobalTransform>| match (listener, emitter) {
         (Some(listener), Some(emitter)) => emitter.translation().distance(listener),
@@ -341,20 +339,21 @@ pub fn play_animation_sounds(
                 // sound entity needs its own `Transform` for propagation to give it a
                 // `GlobalTransform` at all, and rodio warns and plays from the origin
                 // when a spatial source has none.
-                let settings = PlaybackSettings {
-                    volume: volume * Volume::Linear(rolloff(distance)),
-                    spatial: due.spatial,
-                    spatial_scale: Some(SpatialScale::new(SPATIAL_SCALE)),
-                    ..playback
+                let source = asset_server.load(format!("data://{path}"));
+                let due_sound = audio_events::Sound {
+                    gain: due.volume * rolloff(distance),
+                    spatial: due.spatial.then_some(SpatialScale::new(SPATIAL_SCALE)),
+                    ..audio_events::Sound::new(source, Channel::Effect)
                 };
-                commands.spawn((
-                    AudioPlayer::new(asset_server.load(format!("data://{path}"))),
-                    settings,
-                    Transform::default(),
-                    Name::new(format!("anim sound: {path}")),
-                    ChildOf(due.emitter),
-                    AnimationSoundVoice(volume),
-                ));
+                let started = audio_events::spawn_sound(&mut commands, &options.audio, due_sound);
+                if let Some(mut voice) = started {
+                    voice.insert((
+                        Transform::default(),
+                        Name::new(format!("anim sound: {path}")),
+                        ChildOf(due.emitter),
+                        AnimationSoundVoice(volume),
+                    ));
+                }
             }
             _ => {}
         }

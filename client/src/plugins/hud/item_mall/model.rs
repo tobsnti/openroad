@@ -47,6 +47,26 @@ pub struct ItemMallState {
     pub reserved: Vec<Place>,
 }
 
+impl ItemMallState {
+    /// Reserves a good, or takes it back.
+    pub fn reserve(&mut self, place: Place) {
+        match self.reserved.iter().position(|other| *other == place) {
+            Some(at) => {
+                self.reserved.remove(at);
+            }
+            None => self.reserved.push(place),
+        }
+    }
+
+    /// The key of the word on the button that does so.
+    pub fn reserve_key(&self, place: Place) -> &'static str {
+        match self.reserved.contains(&place) {
+            true => "UIIT_STT_SILKMALL_DEL",
+            false => "UIIT_STT_SILKMALL_DO_ZZIM",
+        }
+    }
+}
+
 /// A good of the mall.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {

@@ -710,6 +710,14 @@ When its time is up, everybody in a copy goes back to where it was, and then the
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
 
+### A gate that a character opens
+
+`world.add_gate(gate)` sets up a gate anywhere, shows it to whoever sees that place, and gives its
+unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened` in
+`server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
+nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
+may be in a copy of a world.
+
 ## Calling characters to a place
 
 A scroll that calls others to its user belongs to the feature that knows whom it calls, such as

@@ -10,7 +10,7 @@
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
 
-use crate::plugins::settings::keymap::text_field_focused;
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::scenes::SceneState;
 
 /// Whether the HUD is away.
@@ -21,8 +21,8 @@ fn away(away: Res<Away>) -> bool {
     away.0
 }
 
-fn toggle(keys: Res<ButtonInput<KeyCode>>, mut away: ResMut<Away>) {
-    if keys.just_pressed(KeyCode::F12) {
+fn toggle(keys: FixedKeys, mut away: ResMut<Away>) {
+    if keys.pressed(FixedKey::HideHud).is_some() {
         away.0 = !away.0;
     }
 }
@@ -49,10 +49,7 @@ pub struct HideAllPlugin;
 impl Plugin for HideAllPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Away>()
-            .add_systems(
-                Update,
-                toggle.run_if(in_state(SceneState::GameWorld).and_then(not(text_field_focused))),
-            )
+            .add_systems(Update, toggle.run_if(in_state(SceneState::GameWorld)))
             .add_systems(OnExit(SceneState::GameWorld), bring_back)
             .add_systems(
                 PostUpdate,

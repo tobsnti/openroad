@@ -18,6 +18,7 @@ use packets::agent::pet::COS_INVENTORY_PAGE_SLOTS;
 use super::inventory::{CosBagPage, CosGridCell, ShownBag, CELL};
 use super::model::{CosPage, CosWindowState};
 use super::state::{Cos, CosState};
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::error_text::Refusal;
@@ -65,7 +66,7 @@ pub struct CosBag<'w, 's> {
     cells: Query<'w, 's, (&'static CosGridCell, &'static Hovered)>,
     inventories: Query<'w, 's, &'static Inventory, With<Player>>,
     tables: Res<'w, Tables>,
-    keys: Res<'w, ButtonInput<KeyCode>>,
+    keys: FixedKeys<'w, 's>,
     refusals: MessageWriter<'w, Refusal>,
     out: NetOut<'w, 's>,
 }
@@ -79,7 +80,7 @@ impl CosBag<'_, '_> {
     }
 
     fn alt(&self) -> bool {
-        self.keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
+        self.keys.held(FixedKey::Alt)
     }
 
     /// Asks for `item` of the bag of `cos` in the player's: in `slot`, or in the first free one.

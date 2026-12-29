@@ -29,12 +29,12 @@ use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
 use crate::assets::FontAssets;
+use crate::core::keys::{KeyAction, KeyActionsHeld, KeyAppExt};
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::foes::{Foes, Standing};
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
@@ -220,8 +220,7 @@ fn plate_toggle(kind: RemoteEntity) -> Option<u16> {
 /// loose arguments they would exceed Bevy's 16.
 #[derive(SystemParam)]
 pub struct NameplateInput<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    chat: Res<'w, ChatState>,
+    held: Res<'w, KeyActionsHeld>,
     config: Res<'w, crate::plugins::config::ClientConfig>,
     time: Res<'w, Time>,
     roster: Res<'w, GuildRoster>,
@@ -287,27 +286,16 @@ impl NameplateLines<'_, '_> {
     }
 }
 
-/// Whether the **held** `KeyViewDropItem` binding (id 3012) is labelling every
-/// dropped item in range at once — the original's bulk read, so a player can
-/// take in a whole drop pile in one look (`docs/re/ui/hud-nameplates.md` §1 —
-/// the tooltip is "Dropped items' names can be checked by clicking
-/// corresponding button").
+/// The **held** `KeyViewDropItem` binding (id 3012) labels every dropped item
+/// in range at once — the original's bulk read, so a player can take in a whole
+/// drop pile in one look (`docs/re/ui/hud-nameplates.md` §1 — the tooltip is
+/// "Dropped items' names can be checked by clicking corresponding button").
 ///
 /// This is the *additional* mode, not the only one: a drop under the cursor is
 /// always labelled (`update_nameplates` ORs the two).
-///
-/// Typing in chat must not reveal the pile, hence the `input_open` guard the
-/// six other keyed HUD modules use.
-fn drop_item_names_held(
-    keys: &ButtonInput<KeyCode>,
-    options: &GameOptions,
-    chat_open: bool,
-) -> bool {
-    !chat_open
-        && options
-            .key_for(KEY_VIEW_DROP_ITEM)
-            .is_some_and(|k| keys.pressed(k))
-}
+const VIEW_DROP_ITEM: KeyAction = KeyAction {
+    option: KEY_VIEW_DROP_ITEM,
+};
 
 /// The guild over a head, `[Guild]` or `[Guild * Nickname]`, and its colour, which says
 /// whether it is that of the player, one of its union or an enemy
@@ -622,7 +610,7 @@ pub fn update_nameplates(
     };
 
     let show_guild = toggle_on(&options, OPT_GUILD_NAME);
-    let show_dropped_items = drop_item_names_held(&input.keys, &options, input.chat.input_open);
+    let show_dropped_items = input.held.holds(VIEW_DROP_ITEM);
     let hover_bold = input.config.nameplates.hover_bold;
 
     // A COS spawns as an NPC to inherit movement/selection/plates, so the
@@ -651,7 +639,7 @@ pub fn update_nameplates(
             continue;
         }
         // Ground items label under the cursor, and — while the KeyViewDropItem
-        // key is held — all of them at once (see `drop_item_names_held`).
+        // key is held — all of them at once (see `VIEW_DROP_ITEM`).
         // Anchored just above the pile.
         let world = if matches!(kind, RemoteEntity::Item) {
             if !show_dropped_items && hovered.0 != Some(entity) {
@@ -799,7 +787,8 @@ impl Plugin for NameplatesPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.init_resource::<crate::plugins::config::nameplates::NameplateColors>()
+        app.add_key_action(VIEW_DROP_ITEM)
+            .init_resource::<crate::plugins::config::nameplates::NameplateColors>()
             .add_systems(
                 PreUpdate,
                 apply_nameplate_colors.run_if(crate::plugins::settings::live::config_changed),
@@ -993,75 +982,6 @@ mod tests {
             app.update();
         }
         assert_eq!(names(&mut app).len(), 0);
-    }
-
-    fn pressed(key: KeyCode) -> ButtonInput<KeyCode> {
-        let mut input = ButtonInput::default();
-        input.press(key);
-        input
-    }
-
-    /// The key these tests bind. **Not a modifier**: `keycode_to_vk`
-    /// (`settings/keymap.rs`) is a Win32 VK table that carries no
-    /// Alt/Shift/Ctrl entry at all, so `bind_key(_, KeyCode::AltLeft)` returns
-    /// `false` and stores nothing. Binding modifiers at all is a keymap-table
-    /// gap, not a nameplate one.
-    const HELD: KeyCode = KeyCode::KeyJ;
-
-    /// Bound to `Z` out of the box (`SROptionSet.dat` id 3012 = `0x5A`;
-    /// `OptionSet.csv` alone declares no default), so the
-    /// plates appear while `Z` is held and stay hidden under any other key.
-    ///
-    /// The bulk read is the *additional* mode either way: the drop under the
-    /// cursor is labelled without any key, through the other half of
-    /// `update_nameplates`.
-    #[test]
-    fn drop_item_names_follow_the_shipped_z_binding() {
-        let options = GameOptions::default();
-        assert_eq!(options.key_for(KEY_VIEW_DROP_ITEM), Some(KeyCode::KeyZ));
-        assert!(drop_item_names_held(
-            &pressed(KeyCode::KeyZ),
-            &options,
-            false
-        ));
-        // negative control: any other key held is not the binding
-        assert!(!drop_item_names_held(&pressed(HELD), &options, false));
-        assert!(!drop_item_names_held(
-            &ButtonInput::default(),
-            &options,
-            false
-        ));
-    }
-
-    /// The whole point of #600: it is the HELD key, not the cursor, and it is
-    /// all-or-nothing for every pile in range.
-    #[test]
-    fn drop_item_names_follow_the_held_key() {
-        let mut options = GameOptions::default();
-        assert!(options.bind_key(KEY_VIEW_DROP_ITEM, HELD));
-        assert_eq!(options.key_for(KEY_VIEW_DROP_ITEM), Some(HELD));
-
-        assert!(drop_item_names_held(&pressed(HELD), &options, false));
-        // released
-        assert!(!drop_item_names_held(
-            &ButtonInput::default(),
-            &options,
-            false
-        ));
-        // some other key held
-        assert!(!drop_item_names_held(
-            &pressed(KeyCode::KeyZ),
-            &options,
-            false
-        ));
-    }
-
-    /// Same seam the six other keyed HUD modules use: typing must not fire it.
-    #[test]
-    fn drop_item_names_ignore_the_key_while_chat_input_is_open() {
-        let mut options = GameOptions::default();
-        assert!(options.bind_key(KEY_VIEW_DROP_ITEM, HELD));
-        assert!(!drop_item_names_held(&pressed(HELD), &options, true));
     }
 
     /// The bold hover face is a stated deviation (no bold cut in the PK2), so

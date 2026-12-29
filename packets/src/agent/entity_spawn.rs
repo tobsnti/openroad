@@ -37,6 +37,20 @@ use crate::agent::spawn_reader::{GuildTag, Reader};
 
 pub use crate::agent::character_data::SpawnPosition;
 
+/// Who may go through a gate, as its record says [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pass {
+    /// The one character of this name.
+    Character(String),
+    /// Everybody (kind 1, of 0), or a group by its number, as a party (7) and a guild (8).
+    Other { kind: u8, of: u32 },
+}
+
+impl Pass {
+    pub const EVERYBODY: Self = Self::Other { kind: 1, of: 0 };
+    pub(crate) const CHARACTER: u8 = 6;
+}
+
 /// The kind of a spawned entity, with the per-kind extras the spawn system uses.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpawnKind {
@@ -99,10 +113,16 @@ pub enum SpawnKind {
         opt_level: Option<u8>,
         owner: Option<u32>,
     },
-    /// A world structure (teleport gate building) — spawns as an invisible
-    /// click anchor. `tail` is the record's last 12 bytes [U].
+    /// A gate: a building one teleports from, or what an item opened. Behind its
+    /// place come its life and motion states and who may go through
+    /// [F OpenVSRO, e404152d5].
     Structure {
-        tail: [u8; 12],
+        state: [u8; 2],
+        /// A parameter of the item that opened it [U], 0 with a building.
+        unknown: u8,
+        pass: Pass,
+        /// The item that opened it, 0 with a building.
+        opened_with: u32,
     },
     /// A gate, a tower or another structure of a fortress [F OpenVSRO, e404152d5].
     /// `place` is the number of its place in `eventzonedata`, `state` its bits
@@ -568,15 +588,13 @@ impl<'a, R: RefResolver> BatchFit<'a, R> {
 /// What a single spawn (0x3015) carries behind its record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SingleTail {
-    /// One byte behind a character record, its meaning [U]. The original
-    /// reads it behind a player, an NPC and a monster [V original handler];
-    /// behind a COS the captures show the same byte.
+    /// One byte behind everything but an item, for how it came into sight
+    /// [F OpenVSRO, e404152d5]: 1 with who stands there and 4 with who walks
+    /// in [V capture, peer vSRO].
     Figure(u8),
     /// The drop source and, for a source of 5 or 6, the dropper's unique id
     /// [V original handler].
     Item { source: u8, dropper: Option<u32> },
-    /// Behind a gate building: not known [U], kept as it came.
-    Rest(Vec<u8>),
 }
 
 /// Decode a single-spawn payload (0x3015): one record as in a group payload,
@@ -600,7 +618,6 @@ pub fn parse_single_spawn(
             };
             SingleTail::Item { source, dropper }
         }
-        RefType::Structure => SingleTail::Rest(r.take(raw.len() - r.pos())?.to_vec()),
         RefType::Character if raw.len() - r.pos() == 2 => {
             entity.spawn_rarity = Some(r.u8()?);
             entity.kind = SpawnKind::Monster { extra: None };
@@ -668,16 +685,19 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
 
 /// Gate-building record — 36 bytes, captured 40× in `packet_dump/0x3019.log`
 /// (Jangan dimensional gate, always its own count-1 batch):
-/// `2e080000 0c000000 a861 00c09c44 0000c0c0 00c0ab44 0000` + 12-byte tail
+/// `2e080000 0c000000 a861 00c09c44 0000c0c0 00c0ab44 0000` and
 /// `01 00 00 01 00 00 00 00 00 00 00 00` = ref 2094, uid 12, region 25000,
 /// (1254, -6, 1374), heading 0 — exactly the teleportbuilding.txt row's
-/// position. The tail's layout is unknown (no movement/state block fits in
-/// 12 bytes) and is kept whole; the constant `01 00 00 01` prefix will
-/// flag any variant via the batch-abort diagnostics if other gates differ.
+/// position — alive, and open to everybody.
 fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
     let unique_id = r.u32()?;
     let position = r.position()?;
-    let tail = r.array()?;
+    let (state, unknown) = (r.array()?, r.u8()?);
+    let pass = match r.u8()? {
+        Pass::CHARACTER => Pass::Character(r.string()?),
+        kind => Pass::Other { kind, of: r.u32()? },
+    };
+    let opened_with = r.u32()?;
     Some(SpawnedEntity {
         ref_id,
         unique_id,
@@ -689,7 +709,12 @@ fn parse_structure(r: &mut Reader, ref_id: u32) -> Option<SpawnedEntity> {
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: None,
-        kind: SpawnKind::Structure { tail },
+        kind: SpawnKind::Structure {
+            state,
+            unknown,
+            pass,
+            opened_with,
+        },
     })
 }
 
@@ -1880,8 +1905,9 @@ mod test {
             0x00, 0x00, 0xc0, 0xc0, // y -6.0
             0x00, 0xc0, 0xab, 0x44, // z 1374.0
             0x00, 0x00, // heading 0
-            0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, // 12-byte unknown tail
+            0x01, 0x00, // alive, standing
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, // for everybody
+            0x00, 0x00, 0x00, 0x00, // no item opened it
         ];
         let res = resolver(&[(GATE_REF, RefType::Structure)]);
         let parsed = parse_group_spawn(body, true, 1, &res);
@@ -1897,9 +1923,47 @@ mod test {
         assert_eq!(
             gate.kind,
             SpawnKind::Structure {
-                tail: [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+                state: [1, 0],
+                unknown: 0,
+                pass: Pass::EVERYBODY,
+                opened_with: 0,
             }
         );
+    }
+
+    /// The gate that a Dimension Hole (item 35883) opens for who used it, alone.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn reads_and_writes_a_gate_for_one_character() {
+        const HOLE: u32 = 19556;
+        let raw = [
+            0x64, 0x4c, 0x00, 0x00, // ref 19556, INS_QUEST_TELEPORT
+            0x07, 0x00, 0x00, 0x00, // uid 7
+            0xa8, 0x61, // region 25000
+            0x00, 0x00, 0x80, 0x3f, // x 1.0
+            0x00, 0x00, 0x00, 0x40, // y 2.0
+            0x00, 0x00, 0x40, 0x40, // z 3.0
+            0x00, 0x40, // heading
+            0x01, 0x00, // alive, standing
+            0x01, 0x06, // a character's
+            0x03, 0x00, b'A', b'd', b'a', // its name
+            0x2b, 0x8c, 0x00, 0x00, // opened with 35883
+            0x01, // the byte of a single spawn
+        ];
+        let res = resolver(&[(HOLE, RefType::Structure)]);
+
+        let (gate, tail) = parse_single_spawn(&raw, &res).unwrap();
+
+        let opened = SpawnKind::Structure {
+            state: [1, 0],
+            unknown: 1,
+            pass: Pass::Character("Ada".into()),
+            opened_with: 35883,
+        };
+        assert_eq!((gate.unique_id, &gate.kind), (7, &opened));
+        assert_eq!(tail, SingleTail::Figure(1));
+        let written = write_single_spawn(&gate, &tail, &res);
+        assert_eq!(written.as_deref(), Some(&raw[..]));
     }
 
     /// Harmony Therapy (skill 155) on the ground.

@@ -29,6 +29,7 @@ The worlds of which there are copies, such as dungeons and arenas:
 |---|---|---|---|
 | `refgame_world.tsv` | `_RefGame_World` | `RefGameWorld` | how many copies of a world there may be, for how many characters each, and how long one is there |
 | `refinstance_world_start_pos.tsv` | `_RefInstance_World_Start_Pos` | `RefStartPos` | where characters come into one |
+| `refgameworldbindgameworldgroup.tsv` | `_RefGameWorldBindGameWorldGroup` | `RefWorldGroup` | which of them belong together: who was in one is kept out of the others for a while |
 
 The weather:
 
@@ -128,6 +129,9 @@ source:
   name, kind, group and numbers of copies and characters.
 - `refinstance_world_start_pos.tsv`: 55 rows, each for another world of which
   there are copies, and each in a region of `refregion.txt`.
+- `refgameworldbindgameworldgroup.tsv`: 22 rows, one for each world of the
+  Forgotten World, all in group 1. `groupworld_config_forclient.txt` knows
+  that group alone, with the text and the picture of the Forgotten World.
 - `reftactics.tsv`: 1,533 rows. The 15 tactics that OpenVSRO (e404152d5) knows
   by number as those of summoning monsters all belong to monsters of rarity 3
   (unique) or 8 in `characterdata`.

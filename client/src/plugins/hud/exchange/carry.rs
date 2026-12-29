@@ -9,6 +9,7 @@ use bevy::ui_widgets::Button;
 use super::model::ExchangeState;
 use super::offer;
 use super::ui::{ExchangeSlotCell, ExchangeWindowRoot};
+use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -29,7 +30,7 @@ pub struct TakeBack(Option<u8>);
 pub struct Offer<'w, 's> {
     state: Res<'w, ExchangeState>,
     inventories: Query<'w, 's, &'static Inventory, With<Player>>,
-    keys: Res<'w, ButtonInput<KeyCode>>,
+    keys: FixedKeys<'w, 's>,
     out: NetOut<'w, 's>,
 }
 
@@ -54,7 +55,7 @@ impl Offer<'_, '_> {
     }
 
     fn alt(&self) -> bool {
-        self.keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight])
+        self.keys.held(FixedKey::Alt)
     }
 }
 
