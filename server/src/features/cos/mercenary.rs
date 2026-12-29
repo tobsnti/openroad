@@ -13,10 +13,10 @@
 use std::f32::consts::TAU;
 use std::mem;
 
-use packets::agent::guild_leadership::{GuildMasterTransferAck, GuildMasterTransferRequest};
 use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
+use packets::agent::prelude::{GuildMasterTransferAck, GuildMasterTransferRequest};
 use packets::Packet;
 
 use super::first_of;
