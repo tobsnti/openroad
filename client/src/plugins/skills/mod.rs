@@ -15,11 +15,13 @@ use crate::assets::bsr::resource::SroResource;
 use crate::plugins::net::inventory::{Inventory, WEAPON_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
+use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
 pub mod berserk;
 pub mod book;
 pub mod cast;
+mod catch;
 mod falcon;
 mod falling;
 pub mod ground;
@@ -181,7 +183,12 @@ impl Plugin for SkillsPlugin {
             .add_systems(Update, (preload_skill_models, book::index_skill_groups))
             .add_systems(
                 Update,
-                (ground::show_skill_objects, item_use::show_used_items)
+                (
+                    ground::show_skill_objects,
+                    item_use::show_used_items,
+                    // The despawn of the monster comes in the same frame.
+                    catch::show_catches.before_ignore_deferred(on_single_spawn),
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(Update, sounds::play_delayed_sounds.run_if(in_skill_scenes))
