@@ -73,6 +73,7 @@ pub struct Registrar {
     deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
+    captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
@@ -226,6 +227,15 @@ pub struct Death {
     pub cause: u8,
     /// The level it died with. By now it may have lost that one.
     pub level: u8,
+}
+
+/// Why a character lost what a quest had it catch ([`Registrar::on_captive_lost`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptiveLost {
+    /// It was killed.
+    Died,
+    /// Its owner was.
+    OwnerDied,
 }
 
 /// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
@@ -571,6 +581,13 @@ impl Registrar {
     /// [`Self::on_death`] does.
     pub fn on_companion_death(&mut self, hook: fn(&mut World, owner: u32, by: u32)) {
         self.companion_deaths.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character and the model of what a quest had it
+    /// catch when it loses that by a death. It is gone by then. None is called when its owner
+    /// leaves the place, or when the quest itself takes it.
+    pub fn on_captive_lost(&mut self, hook: fn(&mut World, uid: u32, model: u32, CaptiveLost)) {
+        self.captive_losses.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character and the id of the skill that a
@@ -1148,6 +1165,14 @@ impl World {
     pub(crate) fn companion_died(&mut self, owner: u32, by: u32) {
         for hook in &self.registrar().companion_deaths {
             hook(self, owner, by);
+        }
+    }
+
+    /// Tells the modules that the character `uid` lost the captive of the model `model`
+    /// ([`Registrar::on_captive_lost`]).
+    pub(crate) fn captive_lost(&mut self, uid: u32, model: u32, why: CaptiveLost) {
+        for hook in &self.registrar().captive_losses {
+            hook(self, uid, model, why);
         }
     }
 

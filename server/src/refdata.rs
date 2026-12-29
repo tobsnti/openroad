@@ -875,7 +875,9 @@ impl RefData {
             let kind = row.cos_kind();
             matches!(
                 kind,
-                Some(CosKind::GrowthPet | CosKind::GrabPet | CosKind::Transport)
+                Some(
+                    CosKind::GrowthPet | CosKind::GrabPet | CosKind::Transport | CosKind::Captured
+                )
             )
         }));
         self.characters.0.extend(rows);
@@ -1600,8 +1602,8 @@ impl RefData {
         models.find(|model| self.code_name(*model) == Some(name))
     }
 
-    /// The companion `ref_id` and its kind: a transport, a growth pet or a grab pet
-    /// (characterdata type ids 1/2/3/2 to 1/2/3/4). `None` for any other model
+    /// The companion `ref_id` and its kind: a transport, a growth pet, a grab pet or a caught
+    /// monster (characterdata type ids 1/2/3/2 to 1/2/3/4 and 1/2/3/6). `None` for any other model
     /// and for a row without HP.
     pub fn companion(&self, ref_id: u32) -> Option<(CosKind, MonsterRef)> {
         let data = *self.companions.get(&ref_id)?;
