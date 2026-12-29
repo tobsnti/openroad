@@ -66,7 +66,7 @@ impl SafeTrade {
     }
 }
 
-fn stars(world: &World, uid: u32) -> u8 {
+pub(super) fn stars(world: &World, uid: u32) -> u8 {
     world.cargo(uid).map_or(0, |cargo| cargo.stage())
 }
 
@@ -186,7 +186,7 @@ fn of_trader(world: &World, uid: u32) -> Option<SafeTrade> {
 }
 
 /// Whether `npc` trades between the towns.
-fn trades(world: &World, npc: u32) -> bool {
+pub(super) fn trades(world: &World, npc: u32) -> bool {
     let npc = world.npc(npc);
     npc.is_some_and(|npc| options(world.refdata(), npc.ref_id).contains(&TRADE))
 }
