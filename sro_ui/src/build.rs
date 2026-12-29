@@ -662,7 +662,9 @@ pub(crate) mod test {
             "frame families {} in {blocks} blocks: {kinds:?}",
             families.len()
         );
-        assert_eq!((families.len(), blocks), (25, 447));
+        // Counted over the player's data (2026-12-29): the same 26 prefixes a plain scan of
+        // the layouts' `DDJ=` strings finds.
+        assert_eq!((families.len(), blocks), (26, 456));
         let kinds: Vec<_> = kinds.into_iter().collect();
         assert_eq!(
             kinds,
@@ -670,7 +672,7 @@ pub(crate) mod test {
                 ("4 corners", 1),
                 ("6, no mids", 3),
                 ("8", 2),
-                ("8, slice", 17),
+                ("8, slice", 18),
                 ("none", 2)
             ]
         );
