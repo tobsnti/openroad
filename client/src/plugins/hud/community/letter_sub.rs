@@ -371,11 +371,6 @@ fn field_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
     }
 }
 
-/// A notch of the wheel moves a long letter by one row of a list.
-fn scroll_by_wheel(mut wheel: On<PointerScroll>, mut boxes: Lists) {
-    turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * hud_scale());
-}
-
 /// The text of the read window.
 fn spawn_contents(plate: &mut ChildSpawnerCommands, text: &str, font: &TextFont, s: f32) {
     plate
@@ -387,7 +382,10 @@ fn spawn_contents(plate: &mut ChildSpawnerCommands, text: &str, font: &TextFont,
             },
             ScrollPosition::default(),
         ))
-        .observe(scroll_by_wheel)
+        // A notch of the wheel moves the letter by one row of a list.
+        .observe(move |mut wheel: On<PointerScroll>, mut boxes: Lists| {
+            turn_wheel(&mut wheel, &mut boxes, ROW_PITCH * s);
+        })
         .with_children(|contents| {
             contents.spawn((
                 Text::new(text.to_string()),
