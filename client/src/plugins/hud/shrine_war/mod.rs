@@ -1,13 +1,14 @@
 //! The war of the job guilds for the shrines of Egypt, as the player meets it: a window that shows
-//! how both sides stand at the two shrines `[F OpenVSRO, e404152d5]`.
+//! how both sides stand at the two shrines, and the sign that asks for it `[F OpenVSRO, e404152d5]`.
 //!
 //! Idea: whatever the server says is written to one resource, [`ShrineWar`], and the window
-//! ([`window`]) only shows that. So the numbers of an answer, of a poll and of a notice come to the
-//! same place, and the window reads no packet itself.
+//! ([`window`]) and the sign ([`sign`]) only show that. So the numbers of an answer, of a poll and
+//! of a notice come to the same place, and neither reads a packet itself.
 //!
-//! The server answers with how both sides stand when the player asks at an NPC of the guilds, and
-//! that opens the window. While it is open it asks for the points every ten seconds.
+//! The server answers with how both sides stand when the player asks, at an NPC of the guilds or at
+//! the sign, and that opens the window. While it is open it asks for the points every ten seconds.
 
+mod sign;
 mod window;
 
 #[cfg(test)]
@@ -38,6 +39,8 @@ const OTHER_SIDE_TEXT: u16 = 0x1C26;
 pub struct ShrineWar {
     shrines: [Option<ShrineStand>; 2],
     open: bool,
+    /// Whether the server shows the sign.
+    sign: bool,
 }
 
 pub struct ShrineWarPlugin;
@@ -50,6 +53,7 @@ impl Plugin for ShrineWarPlugin {
             on_notice,
             on_sign,
             ask_for_points,
+            sign::sync_sign,
             window::sync_window,
             window::show,
         );
@@ -131,10 +135,14 @@ fn blank() -> ShrineStand {
     }
 }
 
-/// 0x34E1: when the sign goes, what the window knew goes with it. The next answer fills it again.
+/// 0x34E1: whether the sign shows. When it goes, what the window knew goes with it. The next answer
+/// fills it again.
 fn on_sign(mut signs: MessageReader<ShrineSignUpdate>, mut war: ResMut<ShrineWar>) {
-    for _ in signs.read().filter(|sign| !sign.shown) {
-        war.shrines = [None; 2];
+    for sign in signs.read() {
+        war.sign = sign.shown;
+        if !sign.shown {
+            war.shrines = [None; 2];
+        }
     }
 }
 

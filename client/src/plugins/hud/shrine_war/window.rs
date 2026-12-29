@@ -15,6 +15,7 @@ use sro_ui::gauge::Gauge;
 
 use super::ShrineWar;
 use crate::assets::twodt::Jmxv2dtType;
+use crate::plugins::hud::chat::notice::side_name;
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
@@ -179,8 +180,9 @@ fn fixed_words(tables: &Tables, plate: usize, control: i32) -> Option<String> {
     })
 }
 
-/// The names of the two halls, which the data holds under their keys; a hall that it does not know
-/// is named by its key.
+/// The two halls that a plate is named after, joined as the original joins them in this window.
+/// The notices name the shrines otherwise (the second by one hall), so `chat::notice` has no name
+/// for this. A hall that the data does not know is named by its key.
 fn shrine_name(tables: &Tables, halls: [&str; 2]) -> String {
     let [first, second] = halls.map(|hall| tables.text_names.name(hall).unwrap_or(hall));
     format!("{first} / {second}")
@@ -194,7 +196,7 @@ fn stand_words(strings: &ClientUiStrings, control: i32, stand: ShrineStand) -> O
         points,
     } = stand;
     Some(match control {
-        UNION => union_words(strings, side),
+        UNION => side_name(strings, side).unwrap_or_default(),
         TIME => schedule(strings, times.opens),
         PERIOD => format!(
             "{} ~ {}",
@@ -205,20 +207,6 @@ fn stand_words(strings: &ClientUiStrings, control: i32, stand: ShrineStand) -> O
         THIEVES => format!("{}pt", points.thieves),
         _ => return None,
     })
-}
-
-/// Whom a shrine is open for.
-fn union_words(strings: &ClientUiStrings, side: u8) -> String {
-    let text = |(key, english): (&str, &str)| strings.get_or(key, english).to_owned();
-    let traders = ("UIIT_PAG_COMPANY_MERCHANT", "Trader Guild");
-    let hunters = ("UIIT_PAG_COMPANY_HENTER", "Hunter Guild");
-    match side {
-        0 => text(("UIIT_STT_EGYPT_SHRINE_ENTRANCE_UNION_EMPTY", "Not Possible")),
-        1 => format!("{} / {}", text(traders), text(hunters)),
-        2 => text(("UIIT_PAG_COMPANY_THIEF", "Thief Guild")),
-        3 => text(("UIIT_STT_EGYPT_SHRINE_ENTRANCE_UNION_ALL", "Show all")),
-        _ => String::new(),
-    }
 }
 
 /// A date as the data writes it: `%02d` for the month, the day, the hour and the minute.

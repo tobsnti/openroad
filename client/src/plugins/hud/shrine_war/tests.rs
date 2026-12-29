@@ -5,7 +5,9 @@ use std::net::TcpStream;
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui_widgets::Activate;
 use sro_ui::gauge::Gauge;
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
+use super::sign::ShrineSign;
 use super::window::{
     ShrineBar, ShrineText, ShrineWindow, CONTENT_SIZE, LAYOUT, LEAST_SHARE, PERIOD, THIEVES, TIME,
     TRADERS_AND_HUNTERS, UNION,
@@ -97,6 +99,7 @@ fn game() -> (App, TcpStream) {
         ("UIIT_PAG_COMPANY_MERCHANT", "Traders"),
         ("UIIT_PAG_COMPANY_HENTER", "Hunters"),
         ("UIIT_PAG_COMPANY_THIEF", "Thieves"),
+        ("UIIT_STT_EGYPT_REPUTATION_ICON_TOOLTIP", "Confirm"),
     ]);
     tables.text_names = ClientTextNames::from_table(TextdataNames(halls.into()));
     (app, server)
@@ -123,6 +126,20 @@ fn close(app: &mut App) {
     world.trigger(Activate {
         entity: close_button,
     });
+}
+
+/// The server shows the sign.
+fn show_sign(app: &mut App) {
+    app.world_mut()
+        .write_message(ShrineSignUpdate { shown: true });
+    app.update();
+    app.update();
+}
+
+fn signs(app: &mut App) -> Vec<Entity> {
+    let world = app.world_mut();
+    let mut signs = world.query_filtered::<Entity, With<ShrineSign>>();
+    signs.iter(world).collect()
 }
 
 fn windows(app: &mut App) -> usize {
@@ -332,4 +349,37 @@ fn only_a_refusal_that_has_a_text_is_told() {
     app.update();
     assert_eq!(refusals_told(&mut app), [Refusal::Interaction(0x1C26)]);
     assert!(!app.world().resource::<ShrineWar>().open);
+}
+
+#[test]
+fn the_sign_shows_for_as_long_as_the_server_shows_it() {
+    let (mut app, _server) = game();
+    assert!(signs(&mut app).is_empty());
+    show_sign(&mut app);
+    show_sign(&mut app);
+    assert_eq!(signs(&mut app).len(), 1);
+    app.world_mut()
+        .write_message(ShrineSignUpdate { shown: false });
+    app.update();
+    app.update();
+    assert!(signs(&mut app).is_empty());
+}
+
+#[test]
+fn a_press_on_the_sign_asks_how_both_sides_stand() {
+    let (mut app, mut server) = game();
+    show_sign(&mut app);
+    let sign = signs(&mut app)[0];
+    app.world_mut().trigger(Activate { entity: sign });
+    app.update();
+    assert_eq!(reached(&mut server, 0x74DF), vec![vec![1_u8]]);
+}
+
+#[test]
+fn the_sign_says_what_it_is_for_in_the_words_of_the_data() {
+    let (mut app, _server) = game();
+    show_sign(&mut app);
+    let sign = signs(&mut app)[0];
+    let tip = app.world().entity(sign).get::<TooltipSource>().cloned();
+    assert_eq!(tip, Some(TooltipSource(Tooltip::plain("Confirm"))));
 }
