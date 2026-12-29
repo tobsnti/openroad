@@ -967,6 +967,13 @@ impl ClientTeleport {
 pub struct ClientSpeechText(Option<UiSystemText>);
 
 impl ClientSpeechText {
+    #[cfg(test)]
+    pub(crate) fn from_rows(rows: &[(&str, &str)]) -> Self {
+        let rows = rows.iter();
+        let rows = rows.map(|(key, text)| (key.to_string(), text.to_string()));
+        Self(Some(UiSystemText(rows.collect())))
+    }
+
     /// The text of an `SN_*` key: a name or a greeting
     /// (`textquest_speech&name.txt`), or what an NPC says about a quest
     /// (`textquest_queststring.txt`).

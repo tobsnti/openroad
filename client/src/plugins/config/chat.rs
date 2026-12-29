@@ -19,18 +19,15 @@ pub struct ChatSettings {
     pub idle_fade: bool,
 }
 
-/// AARRGGBB hex per chat channel.
-///
-/// UNKNOWN (docs/re/ui/hud-chat.md §9-U3): these are **not** the original's
-/// values. No per-channel text-colour table exists anywhere in the PK2 — every
-/// `GDR_LIST_*` in `ifchatviewer.txt` carries white, and the real colours are
-/// compiled into the client — so the defaults below are our own choice, kept
-/// config-driven precisely because the data cannot settle them.
+/// AARRGGBB hex per chat channel. The defaults are the original's
+/// [F OpenVSRO, e404152d5: CNetProcessIn::ShowChatMessage]; nothing in its files
+/// says them.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ChatColorSettings {
-    /// Normal/local chat (and NPC lines).
+    /// Normal/local chat.
     pub normal: String,
+    pub npc: String,
     pub whisper: String,
     pub party: String,
     pub guild: String,
@@ -45,10 +42,11 @@ impl Default for ChatColorSettings {
     fn default() -> Self {
         Self {
             normal: "FFFFFFFF".into(),
-            whisper: "FF00FFFF".into(),
-            party: "FF00FF00".into(),
+            npc: "FFDBADF8".into(),
+            whisper: "FF9FFFFE".into(),
+            party: "FF9AFFD0".into(),
             guild: "FFFFB541".into(),
-            gm_notice: "FFFF00FF".into(),
+            gm_notice: "FFFFAEC3".into(),
             union: "FFC2F573".into(),
             academy: "FF64C7FF".into(),
             global: "FFFFFF00".into(),
@@ -61,6 +59,7 @@ impl Default for ChatColorSettings {
 #[derive(Resource, Debug, Clone)]
 pub struct ChatColors {
     pub normal: Color,
+    pub npc: Color,
     pub whisper: Color,
     pub party: Color,
     pub guild: Color,
@@ -81,6 +80,7 @@ impl ChatColorSettings {
         };
         ChatColors {
             normal: parse("normal", &self.normal, &defaults.normal),
+            npc: parse("npc", &self.npc, &defaults.npc),
             whisper: parse("whisper", &self.whisper, &defaults.whisper),
             party: parse("party", &self.party, &defaults.party),
             guild: parse("guild", &self.guild, &defaults.guild),
