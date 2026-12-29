@@ -120,6 +120,9 @@ pub struct GraphicsSettings {
     /// never drew it before. Live.
     #[serde(default)]
     pub lens_flare: bool,
+    /// Fireworks over the town around New Year — see [`Fireworks`]. Live.
+    #[serde(default)]
+    pub fireworks: Fireworks,
     /// Bevy's GPU light clustering. Off (the default) assigns the few point
     /// lights there are on the CPU instead: ~0.5 ms per frame cheaper on an
     /// iGPU with nothing visible lost (`plugins/light_clustering.rs`). Live.
@@ -628,6 +631,23 @@ impl EffectQuality {
             Self::High => 1.0,
         }
     }
+}
+
+/// When fireworks go off over the town the player stands in
+/// (`graphics.fireworks`, `environment::fireworks`). The original has none:
+/// its fireworks are items a player fires.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Fireworks {
+    /// From five minutes before to half an hour after New Year's midnight by
+    /// the server's clock. The default because the user asked for special
+    /// events (2026-12-28).
+    #[default]
+    NewYear,
+    /// Whenever the player is in a town: for pictures, or for the fun of it.
+    Always,
+    /// Never, as in the original.
+    Off,
 }
 
 /// Maximum anisotropic filtering of world textures (`graphics.anisotropy`):

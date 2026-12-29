@@ -195,7 +195,7 @@ pub(crate) fn spawn_emission<'a>(
 /// sounds. Returns the loop wrappers (the caller despawns them when the buff
 /// ends); ACT_S bursts clean themselves up via [`TimedEffect`] and play once
 /// ([`OneShotEffect`]). A falcon is among the loops ([`falcon`]).
-pub(super) fn spawn_buff_auras(
+pub(crate) fn spawn_buff_auras(
     entry: &SkillEntry,
     wrapper: Entity,
     skeletons: &Query<&SkeletonBinding>,

@@ -51,6 +51,7 @@ use crate::GameState;
 
 pub mod celestial;
 pub mod daylight;
+mod fireworks;
 pub mod lens_flare;
 pub mod light_visibility;
 pub mod options;
@@ -580,6 +581,7 @@ impl Plugin for EnvironmentPlugin {
             .add_plugins((
                 CelestialPlugin,
                 daylight::DaylightPlugin,
+                fireworks::FireworksPlugin,
                 lens_flare::LensFlarePlugin,
                 light_visibility::ShadowGatedLightVisibilityPlugin,
                 precipitation::PrecipitationPlugin,
