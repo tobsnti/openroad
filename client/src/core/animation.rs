@@ -2,11 +2,11 @@
 //!
 //! A body's clips sit in its [`AnimationLibrary`] under the animation group and
 //! the type id its resource gives them. A caller says what the body does
-//! ([`Act`]) and which group it prefers; this module knows the type ids and
-//! what stands in for a clip the body lacks, so no system outside it names an
-//! `ANIM_TYPE_` constant (ratchet `anim_type`). Like the original engine, a
-//! type the preferred group (the class of the weapon) lacks comes from the
-//! group "default", the rule of `SroResource::find_animation`.
+//! ([`Act`]) and which groups count ([`GroupSel`]); this module knows the type
+//! ids and what stands in for a clip the body lacks, so no system outside it
+//! names an `ANIM_TYPE_` constant (ratchet `anim_type`). Like the original
+//! engine, a type the preferred group (the class of the weapon) lacks comes
+//! from the group "default", the rule of `SroResource::find_animation`.
 
 use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
@@ -16,13 +16,27 @@ use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 pub enum Act {
     /// Standing still: the loop a body starts with.
     Stand,
+    /// What its wearer plays, by the type of the wearer's clip: wings beat
+    /// with the one who wears them. A piece stands for what it has no clip
+    /// for (ours, `plugins/player/wings.rs`).
+    Follow(u32),
+}
+
+/// Which of a body's animation groups its clip may come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupSel<'a> {
+    /// Only the group "default".
+    Default,
+    /// This group, such as the class of the body's weapon, and else "default".
+    Named(&'a str),
+    /// Any group, first in the library's order: the type alone decides. A worn
+    /// piece brings clips of its own and has no weapon class to prefer.
+    Any,
 }
 
 /// What the choice of a clip depends on.
 pub struct AnimInput<'a> {
-    /// The animation group the body prefers, such as the class of its
-    /// weapon; `None` is the group "default".
-    pub group: Option<&'a str>,
+    pub group: GroupSel<'a>,
     pub act: Act,
 }
 
@@ -31,16 +45,33 @@ pub fn resolve_clip<'l>(
     library: &'l AnimationLibrary,
     input: &AnimInput<'_>,
 ) -> Option<&'l AnimationLibraryEntry> {
-    let anim_type = match input.act {
-        Act::Stand => ANIM_TYPE_STAND,
-    };
-    let of = |group: &str| {
+    let of = |anim_type| first_clip(library, input.group, anim_type);
+    match input.act {
+        Act::Stand => of(ANIM_TYPE_STAND),
+        Act::Follow(theirs) => of(theirs).or_else(|| of(ANIM_TYPE_STAND)),
+    }
+}
+
+/// The first clip of `anim_type` among the groups `group` lets count.
+fn first_clip<'l>(
+    library: &'l AnimationLibrary,
+    group: GroupSel<'_>,
+    anim_type: u32,
+) -> Option<&'l AnimationLibraryEntry> {
+    let in_group = |name: &str| {
         library
             .entries
             .iter()
-            .find(|clip| clip.group == group && clip.anim_type == anim_type)
+            .find(|clip| clip.group == name && clip.anim_type == anim_type)
     };
-    input.group.and_then(of).or_else(|| of("default"))
+    match group {
+        GroupSel::Default => in_group("default"),
+        GroupSel::Named(name) => in_group(name).or_else(|| in_group("default")),
+        GroupSel::Any => library
+            .entries
+            .iter()
+            .find(|clip| clip.anim_type == anim_type),
+    }
 }
 
 /// Which locomotion clip an entity should be playing, decided by its owner
@@ -110,7 +141,7 @@ mod tests {
         for (group, clips, played) in table {
             let body = library_of(clips);
             let input = AnimInput {
-                group,
+                group: group.map_or(GroupSel::Default, GroupSel::Named),
                 act: Act::Stand,
             };
             let clip =

@@ -34,7 +34,7 @@ use crate::assets::bsr::bsr::PrimitiveAnimationTypeData;
 use crate::assets::bsr::resource::{
     EffectModOwner, ParticleModEntry, SoundModEntry, SroResource, ANIM_TYPE_STAND,
 };
-use crate::core::animation::{resolve_clip, Act, AnimInput};
+use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
 use crate::plugins::texani::UvScrollSpeed;
 use bevy::light::NotShadowCaster;
 
@@ -623,8 +623,9 @@ impl SpawnResource {
         if !library.is_empty() {
             let library = AnimationLibrary { entries: library };
             // A body starts standing; one without a stand plays its first clip.
+            let preferred = self.animation_group.as_deref();
             let stand = AnimInput {
-                group: self.animation_group.as_deref(),
+                group: preferred.map_or(GroupSel::Default, GroupSel::Named),
                 act: Act::Stand,
             };
             let initial = resolve_clip(&library, &stand)
