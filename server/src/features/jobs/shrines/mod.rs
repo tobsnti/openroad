@@ -5,13 +5,15 @@
 //! its masters how both sides stand, and by a sign in the shrines and the hall in front of them.
 //!
 //! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points,
-//! and what they decided for the last opening.
+//! and what they decided for the last opening. Its worlds are copies that are up while it is open,
+//! with gates in the hall that lead into them ([`worlds`]).
 //!
-//! **Not there yet:** the shrines themselves and their gates, and the quests that bring points.
+//! **Not there yet:** what is in them besides their monsters, and the quests that bring points.
 
 mod openings;
 #[cfg(test)]
 mod tests;
+mod worlds;
 
 use std::ops::RangeInclusive;
 
@@ -38,6 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
     );
     r.state::<Openings>();
     r.state::<Seen>();
+    worlds::register(r);
     r.on_start(openings::run);
     r.timer(Stage::Timers, openings::run);
     r.handle(ask, Phases::GAME);

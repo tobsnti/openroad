@@ -468,8 +468,18 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   its own side, or in the hall and the shrines with a sign on its screen (0x34E1).
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
-- **Not there yet:** the shrines themselves with their gates, and the quests that bring points
-  (`server/src/features/jobs/shrines/`).
+- A shrine open is two temples, or one: copies of the worlds `INS_TEMPLE_ANUB` and `_ISIS`, of
+  `INS_TEMPLE_HARO`, and of `INS_TEMPLE_SELK` and `_NEIT`, which are up for as long as it is open.
+  In the hall a gate (`INS_TEMPLE_TELEPORT`) stands for each, and one stands in each copy that
+  leads back. Where they stand and lead is in the settings of the worlds (`ENTER_GATE_*` and
+  `LEAVE_GATE_*` of `gameworldconfigdata.txt`, read in `server/src/gameworld.rs`). Who may go
+  through the gates into a temple is the side that the shrine is open for, as everybody may go
+  out, and another is refused with 0x1C2F. A server that starts in the middle of an opening puts
+  its temples up again. The monsters in them are those of the nests of their worlds, which the
+  server has only with `refgame_world.tsv` (`docs/shard-export.md`). It is all in
+  `server/src/features/jobs/shrines/worlds.rs`, with the gates built on `r.passage` (see above).
+- **Not there yet:** the way into the hall from the desert, the boss Haroeris and the temple of
+  Seth behind him, and the quests that bring points (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
 

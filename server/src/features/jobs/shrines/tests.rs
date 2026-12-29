@@ -1,6 +1,6 @@
 //! When the shrines open and for whom, and who is told what of it.
 
-use packets::agent::ingame::NoticeUpdate;
+use packets::agent::ingame::{NoticeUpdate, TeleportRequest, TeleportResponse};
 use packets::agent::job::{Job, JobProgress};
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
@@ -15,6 +15,8 @@ use crate::features::testing::{
     arrive, character, frames, npc, npc_row, send, shard, steps, teleport, wire,
 };
 use crate::features::travel::api::start_teleport;
+use crate::gameworld::{GameWorld, GatePlace, Gates};
+use crate::layer::Layer;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::tick::STEPS_PER_SECOND;
@@ -41,6 +43,7 @@ fn war() -> (World, [(SessionId, u32); 4]) {
         let place = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&place).unwrap();
     }
+    temples(&mut refdata);
     let cast = [("Hero", 105), ("Kiro", 105), ("Rin", 105), ("Ovid", 104)];
     let cast = cast.map(|(name, max_level)| Character {
         max_level,
@@ -60,6 +63,54 @@ fn war() -> (World, [(SessionId, u32); 4]) {
         stands(&mut world, shrine, Standing::default());
     }
     (world, who)
+}
+
+/// The temples, by the numbers of their worlds and their regions, in the order of their gates in
+/// the hall.
+const TEMPLES: [(u16, &str, u16); 5] = [
+    (51, "INS_TEMPLE_SELK", 0x800A),
+    (52, "INS_TEMPLE_NEIT", 0x800B),
+    (53, "INS_TEMPLE_ANUB", 0x800C),
+    (54, "INS_TEMPLE_ISIS", 0x800D),
+    (55, "INS_TEMPLE_HARO", 0x800E),
+];
+
+/// The gates of the temple `n` of [`TEMPLES`]: the one in the hall, which leads in, and the one
+/// in the temple, which leads back.
+fn gates(n: usize) -> Gates {
+    let (_, _, region) = TEMPLES[n];
+    let along = 1000.0 * n as f32;
+    let place = |region, x| Position::at(region, x, 41.0, 100.0);
+    Gates {
+        enter: GatePlace {
+            at: place(HALL, along),
+            to: place(region, 5.0),
+        },
+        leave: GatePlace {
+            at: place(region, 50.0),
+            to: place(HALL, along + 30.0),
+        },
+    }
+}
+
+/// The five temples, each with five copies for 500 and the gates of [`gates`], and the model
+/// that all gates have (`teleportbuilding.txt`).
+fn temples(refdata: &mut RefData) {
+    for (n, (id, name, _)) in TEMPLES.into_iter().enumerate() {
+        let temple = GameWorld {
+            name: name.to_owned(),
+            copies: 5,
+            players: 500,
+            lasts_empty: 5_400_000,
+            gates: Some(gates(n)),
+            ..GameWorld::default()
+        };
+        refdata.worlds.insert(id, temple);
+    }
+    let mut row = vec!["0"; 58];
+    (row[0], row[1], row[2], row[5]) = ("1", "27760", "INS_TEMPLE_TELEPORT", "SN_TEMPLE_GATE");
+    row[55] = "xxx";
+    refdata.add_teleports(["", "", &row.join("\t")]).unwrap();
 }
 
 /// The one period of `shrine`, of two hours, began `minutes` ago.
@@ -269,4 +320,132 @@ fn whoever_comes_to_the_hall_gets_the_sign() {
     assert_eq!(signs(&mut world, hero.0), sign(true));
     teleport(&mut world, ovid.0, 969.0, 1419.0);
     assert!(signs(&mut world, ovid.0).is_empty());
+}
+
+/// The gate in the hall that leads into the temple `n` of [`TEMPLES`], if it stands.
+fn gate_of(world: &World, n: usize) -> Option<u32> {
+    let mut gates_up = world.gates();
+    let (uid, _) = gates_up.find(|(_, gate)| gate.position == gates(n).enter.at)?;
+    Some(uid)
+}
+
+/// What the client of `session` is told when it asks to go through `gate`.
+fn go_through(world: &mut World, session: SessionId, gate: u32) -> Vec<Frame> {
+    frames(world, session);
+    let request = TeleportRequest {
+        npc_unique_id: gate,
+        kind: 3,
+        destination_id: None,
+        extra: Some(0),
+    };
+    send(world, session, request);
+    frames(world, session)
+}
+
+/// The characters of `who` stand at the gate of the temple `n` in the hall.
+fn at_the_gate(world: &mut World, who: &mut [(SessionId, u32)], n: usize) {
+    for (session, uid) in who.iter_mut() {
+        assert!(start_teleport(world, *uid, gates(n).enter.at));
+        *uid = arrive(world, *session);
+    }
+}
+
+fn accepted() -> [Frame; 2] {
+    [
+        wire(TeleportResponse::Status { code: 1 }),
+        wire(TeleportResponse::Success),
+    ]
+}
+
+/// The traders and the hunters have earned more points for the shrine of Anubis and Isis, so it
+/// opens for them: Hero, a trader, goes through the gate that stands for Anubis in the hall, and
+/// is in a copy of its temple. Kiro, a thief, is refused.
+#[test]
+fn the_gate_of_an_open_shrine_leads_those_of_its_side_into_its_temple() {
+    let (mut world, mut who) = war();
+    assert_eq!(gate_of(&world, 2), None);
+    let before = Standing {
+        points: points(8, 3),
+        ..Standing::default()
+    };
+    stands(&mut world, Shrine::Anubis, before);
+    began(&mut world, Shrine::Anubis, 40);
+    steps(&mut world, STEPS_PER_SECOND);
+    let gate = gate_of(&world, 2).expect("the gate stands once the shrine is open");
+    at_the_gate(&mut world, &mut who[..2], 2);
+    let refused = [wire(TeleportResponse::Status { code: 0x1C2F })];
+    assert_eq!(go_through(&mut world, who[1].0, gate), refused);
+    assert_eq!(go_through(&mut world, who[0].0, gate)[..2], accepted());
+    let uid = arrive(&mut world, who[0].0);
+    let there = world.player(uid).unwrap().character.position;
+    assert_eq!(there.layer, Layer::copy(53, 1));
+    assert_eq!(there.region, gates(2).enter.to.region);
+}
+
+/// Who may go through is the side that the shrine is open for: the traders and the hunters, the
+/// thieves, or all, which takes Rin, who has no job, too.
+#[test]
+fn a_gate_lets_through_the_side_that_the_shrine_is_open_for() {
+    for (earned, passes) in [
+        (points(8, 3), [true, false, false]),
+        (points(3, 8), [false, true, false]),
+        (points(0, 0), [true, true, true]),
+    ] {
+        let (mut world, mut who) = war();
+        let before = Standing {
+            points: earned,
+            ..Standing::default()
+        };
+        stands(&mut world, Shrine::Haroeris, before);
+        began(&mut world, Shrine::Haroeris, 40);
+        steps(&mut world, STEPS_PER_SECOND);
+        let gate = gate_of(&world, 4).expect("the gate stands");
+        at_the_gate(&mut world, &mut who[..3], 4);
+        for (at, passes) in passes.into_iter().enumerate() {
+            let told = go_through(&mut world, who[at].0, gate);
+            let first = [wire(TeleportResponse::Status { code: 1 })];
+            let refused = [wire(TeleportResponse::Status { code: 0x1C2F })];
+            let expected = if passes { first } else { refused };
+            assert_eq!(told[..1], expected, "{earned:?}, {at}");
+        }
+    }
+}
+
+/// When the period is over, the gate in the hall is gone, and who was in the temple is sent
+/// back to the hall.
+#[test]
+fn the_temple_ends_with_the_shrine_and_sends_back_who_is_in_it() {
+    let (mut world, mut who) = war();
+    began(&mut world, Shrine::Selkis, 40);
+    steps(&mut world, STEPS_PER_SECOND);
+    let gate = gate_of(&world, 0).expect("the gate stands");
+    at_the_gate(&mut world, &mut who[..1], 0);
+    assert_eq!(go_through(&mut world, who[0].0, gate)[..2], accepted());
+    let uid = arrive(&mut world, who[0].0);
+    assert_eq!(
+        world.player(uid).unwrap().character.position.layer,
+        Layer::copy(51, 1)
+    );
+    began(&mut world, Shrine::Selkis, 130);
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    assert_eq!(gate_of(&world, 0), None);
+    let back = world.player(uid).unwrap().character.position;
+    assert_eq!((back.layer, back.region), (Layer::SHARED, HALL));
+}
+
+/// A server that starts in the middle of an opening has no copies, and puts them up.
+#[test]
+fn a_server_that_starts_during_an_opening_puts_its_temples_up() {
+    let (mut world, _) = war();
+    began(&mut world, Shrine::Anubis, 40);
+    let (opened, _) = openings(&world, Shrine::Anubis);
+    let before = Standing {
+        opened,
+        side: 2,
+        points: points(8, 3),
+    };
+    stands(&mut world, Shrine::Anubis, before);
+    assert_eq!(gate_of(&world, 2), None);
+    steps(&mut world, STEPS_PER_SECOND);
+    assert!(gate_of(&world, 2).is_some());
 }
