@@ -17,6 +17,7 @@ mod openings;
 mod tests;
 mod worlds;
 
+use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::job::Job;
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
@@ -28,6 +29,7 @@ use self::openings::{times, Openings, Seen};
 use super::{career, character};
 use crate::clock::unix_now;
 use crate::gameworld::SHRINES;
+use crate::outfit::job_of;
 use crate::persist::Kept;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
@@ -82,6 +84,34 @@ pub(super) struct Standing {
 fn standing(world: &World, shrine: Shrine) -> Standing {
     let standings = &world.state::<Standings>().0;
     standings.get(shrine as u32).cloned().unwrap_or_default()
+}
+
+/// A quest of the war earned the character `uid` `points` for the shrine that a client knows by
+/// the number `shrine`. They go to the side of the suit that it wears, as the traders and the
+/// hunters are one side and the thieves the other: who wears none earns for nobody. Nobody
+/// fights for the shrine of Selkis. The character is told what it earned, and its client shows it
+/// as a message; the others are not told, as their clients ask for the points by themselves
+/// (0x74E0) [F OpenVSRO, e404152d5].
+pub(super) fn credit(world: &mut World, uid: u32, shrine: u8, points: u32) {
+    let Some(&shrine) = Shrine::ALL.get(usize::from(shrine)) else {
+        return;
+    };
+    if shrine == Shrine::Selkis {
+        return;
+    }
+    let mut now = standing(world, shrine);
+    match job_of(world, uid) {
+        Some(Job::Trader | Job::Hunter) => {
+            now.points.traders_and_hunters = now.points.traders_and_hunters.saturating_add(points);
+        }
+        Some(Job::Thief) => now.points.thieves = now.points.thieves.saturating_add(points),
+        None => return,
+    }
+    openings::set(world, shrine, now);
+    if let Some(session) = world.session_of(uid) {
+        let earned = CharacterPointsUpdate::Kind16 { value: points };
+        world.send(session, Packet::CharacterPointsUpdate(earned));
+    }
 }
 
 /// The highest level that a character has to have been at for the war to concern it.

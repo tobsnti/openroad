@@ -516,6 +516,11 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
   gate tells whoever selects it how many are in the copy and how many may be, in the two numbers
   that its client reads first. The copy ends with the opening, as the others do.
+- What a quest of the war earns goes to the side of the suit that its character wears: `credit`
+  adds it to the points of the shrine for the traders and the hunters, or for the thieves. The
+  character is told what it earned (0x304E, kind 16, which its client shows as a message). The
+  others are not told, as their clients ask for the points by themselves. The shrine of Selkis
+  has none, as nobody fights for it.
 - **Not there yet:** the quests that bring points (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
