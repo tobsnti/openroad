@@ -393,6 +393,7 @@ and says which of them go on.
 | `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
 | `fireworks` | 31 December and 1 January | One monster in ten leaves a firework, which its owner can light (right click). |
 | `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
+| `halloween` | 20 October to 3 November | So does a ghost, who falls after 13 hits. He may leave a candy, and So-Ok has a gift for each. |
 
 With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
 `OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
