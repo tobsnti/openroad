@@ -259,6 +259,7 @@ pub fn spawn_pet_mini_info(
                                     shown: Vec::new(),
                                 },
                                 Node {
+                                    display: Display::None,
                                     height: px(EFFECT_ICON * s),
                                     column_gap: gap,
                                     margin: UiRect::top(px(down * s)),
@@ -417,7 +418,8 @@ pub fn refresh_pet_mini_effects(
         if effects.shown == *icons {
             continue;
         }
-        // An empty row of skill buffs has no height, so the ailments take its place.
+        // A row with nothing to show takes no room: without skill buffs the ailments stand where
+        // they would, 2 below the origin of the viewer.
         node.display = if icons.is_empty() {
             Display::None
         } else {
@@ -625,12 +627,24 @@ mod test {
         app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrowthPet, Some(7))];
         let held = (0..9).map(|n| a_buff(&format!("media://icon/buff{n}.ddj")));
         let ailing = EntityAilments(BadStatus(Ailment::Stun.bit() | Ailment::Burn.bit()));
-        app.world_mut()
-            .spawn((NetworkId(1), ActiveBuffs(held.collect()), ailing));
+        let body = app
+            .world_mut()
+            .spawn((NetworkId(1), ActiveBuffs(held.collect()), ailing))
+            .id();
         let look = |app: &mut App| {
             let run = app.world_mut().run_system_cached(refresh_pet_mini_effects);
             run.expect("the viewer is refreshed");
             worn(app)
+        };
+        let displays = |app: &mut App| {
+            let world = app.world_mut();
+            let mut rows = world.query::<(&PetMiniInfoEffects, &Node)>();
+            let mut shown: Vec<_> = rows
+                .iter(world)
+                .map(|(row, node)| (row.ailments, node.display))
+                .collect();
+            shown.sort_by_key(|(ailments, _)| *ailments);
+            shown
         };
 
         let (buffs, ailments) = look(&mut app);
@@ -640,6 +654,20 @@ mod test {
         assert_eq!(buffs, seven);
         let burn_and_stun = [ailment_icon(Ailment::Burn), ailment_icon(Ailment::Stun)];
         assert_eq!(ailments, burn_and_stun);
+        assert_eq!(
+            displays(&mut app),
+            [(false, Display::Flex), (true, Display::Flex)]
+        );
+
+        // without a skill buff the ailments stand in its place
+        app.world_mut()
+            .entity_mut(body)
+            .insert(ActiveBuffs(Vec::new()));
+        assert_eq!(look(&mut app), (vec![], burn_and_stun.to_vec()));
+        assert_eq!(
+            displays(&mut app),
+            [(false, Display::None), (true, Display::Flex)]
+        );
 
         app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrabPet, None)];
         assert_eq!(look(&mut app), (vec![], vec![]));
