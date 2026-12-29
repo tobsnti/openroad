@@ -1488,7 +1488,10 @@ pub(crate) fn refresh_row_values(
 // documents why only bank 1 drives the window and why "chosen" cannot simply
 // be the stored pair.
 
-/// Applies the Bloom quality row to the window cameras.
+/// Applies the Bloom quality row to the window cameras, whenever the row
+/// changes and whenever a camera comes: the world's cameras are spawned with
+/// the config's bloom on entering the world, long after the stored row was
+/// first applied.
 ///
 /// Mirrors the dev inspector's toggle (`plugins::dev::render_debug`): `Bloom`
 /// is `#[require(Hdr)]`, and a required component is not removed with the one
@@ -1502,9 +1505,10 @@ pub(crate) fn apply_bloom_option(
     panes: Query<&VideoPane>,
     cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>), With<Camera3d>>,
     ui_cameras: Query<Entity, With<Camera2d>>,
+    added: Query<(), Added<Camera>>,
     mut commands: Commands,
 ) {
-    if !options.is_changed() || !config.graphics.bloom.enabled {
+    if !(options.is_changed() || !added.is_empty()) || !config.graphics.bloom.enabled {
         return;
     }
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
@@ -1760,6 +1764,26 @@ mod tests {
         assert_eq!(view.view_distance, 2880.0);
         assert_eq!(view.fog_end, 2880.0);
         assert_eq!(view.fog_start, 1920.0);
+    }
+
+    /// A stored Bloom Off reaches a world camera that is spawned, with the
+    /// config's bloom, after the row was applied.
+    #[test]
+    fn a_world_camera_that_comes_later_follows_the_bloom_row() {
+        let mut options = GameOptions::default();
+        options.video.graphic1.quality.insert(BLOOM_ID, 0);
+        let mut app = App::new();
+        app.insert_resource(options)
+            .insert_resource(test_config())
+            .add_systems(Update, apply_bloom_option);
+        app.update();
+        let camera = app
+            .world_mut()
+            .spawn((Camera3d::default(), Bloom::NATURAL))
+            .id();
+        app.update();
+        let camera = app.world().entity(camera);
+        assert!(!camera.contains::<Bloom>() && !camera.contains::<Hdr>());
     }
 
     #[test]
