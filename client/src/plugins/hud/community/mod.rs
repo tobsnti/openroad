@@ -14,6 +14,7 @@ pub mod letter_sub;
 pub mod mailbox;
 pub mod members;
 pub mod model;
+pub mod name_box;
 pub mod new_master;
 pub mod nickname;
 pub mod notice_write;
@@ -41,7 +42,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<blocking::BlockingView>()
             .init_resource::<combat::CombatView>()
             .init_resource::<crest::CrestBox>()
-            .init_resource::<friend::FriendSelection>()
+            .init_resource::<friend::FriendView>()
             .init_resource::<guild::GuildPane>()
             .init_resource::<hostile::HostileView>()
             .init_resource::<letter_guild::GuildLetter>()

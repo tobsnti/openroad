@@ -17,13 +17,17 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::Button;
 
-use crate::assets::resinfo::interface_text::{font_index_px, Element};
+use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText};
 use crate::assets::FontAssets;
+use crate::plugins::cos::RiderOf;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles};
-use crate::plugins::hud::layout::{art_of, spawn_controls, Art, LayoutEntities};
+use crate::plugins::hud::layout::{
+    art_of, control, control_rect, section_with, spawn_controls, Art, LayoutEntities,
+};
+use crate::plugins::hud::modal_dialog::Area;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
+use crate::plugins::hud::scroll_bar::{spawn_scroll_list, turn_wheel, Lists};
 use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -52,7 +56,11 @@ const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj"
 pub(super) const COUNT_RECT: (f32, f32, f32, f32) = (353.0, 27.0, 87.0, 15.0);
 
 /// `GDR_FRIEND_LIST_SCROLLMGR:CIFScrollManager` (`:106`, Rect `17,43,328,256`).
-pub(super) const LIST_RECT: (f32, f32, f32, f32) = (17.0, 43.0, 328.0, 256.0);
+pub(super) const LIST_RECT: Area = (17.0, 43.0, 328.0, 256.0);
+/// How wide its rows are.
+pub(super) const ROW_WIDTH: f32 = LIST_RECT.2 - SCROLL_BAR_WIDTH;
+/// The bar takes this much of the right edge of a scroll manager, and an arrow of it is as high.
+const SCROLL_BAR_WIDTH: f32 = 16.0;
 
 /// `GDR_FRIEND_LIST_BTN_SHAPE_END:CIFStatic` (`:125`, Rect `329,21,0,0`) on
 /// `gil_shape.ddj`, **16x24**.
@@ -101,14 +109,14 @@ const ROW_BAR_CAP: f32 = 4.0;
 /// four states.
 const COMMAND_X: f32 = 352.0;
 const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
-const COMMAND_BTN_ART: &str = "media://interface/ifcommon/com_mid_button";
+const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
 /// `FontColor=255,255,245,218` on all of them.
 const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
 /// Every control of both trees carries `FontIndex=0` = 12 px.
 pub(super) const TEXT_FONT_INDEX: usize = 0;
 /// `FontColor=255,239,218,164` on `GDR_FRIEND_NUMBER_STA` — the count's label.
-const LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
+pub(super) const LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
 /// `FontColor=255,255,255,255` on the count, the header captions and the rows.
 pub(super) const VALUE_COLOR: Color = Color::srgb(1.0, 1.0, 1.0);
 
@@ -128,6 +136,7 @@ pub(in crate::plugins::hud) struct SelectedPlayer<'w, 's> {
     selected: Res<'w, SelectedEntity>,
     others: Query<'w, 's, (&'static NetworkId, &'static RemoteEntity)>,
     names: Query<'w, 's, &'static DisplayName>,
+    riders: Query<'w, 's, (&'static RiderOf, &'static DisplayName)>,
 }
 
 impl SelectedPlayer<'_, '_> {
@@ -138,9 +147,13 @@ impl SelectedPlayer<'_, '_> {
         }
     }
 
+    /// The name of the player, or of the one who rides on what was picked.
     pub(super) fn name(&self) -> Option<&str> {
-        self.id()?;
-        let name = self.names.get(self.selected.0?).ok()?;
+        let picked = self.selected.0?;
+        let name = match self.id() {
+            Some(_) => self.names.get(picked).ok()?,
+            None => self.riders.iter().find(|(mount, _)| mount.0 == picked)?.1,
+        };
         Some(&name.0)
     }
 }
@@ -283,6 +296,26 @@ pub(super) fn spawn_count(
     .with_child((marker, count));
 }
 
+/// A button with a caption on the art of `path`, which has a file for each state.
+pub(super) fn spawn_button<'a>(
+    page: &'a mut ChildSpawnerCommands<'_>,
+    asset_server: &AssetServer,
+    rect: Area,
+    path: &'static str,
+    caption: impl Bundle,
+    s: f32,
+) -> EntityCommands<'a> {
+    let style = ImageButtonStyle::from_base(asset_server, path, asset_server.load(path));
+    let mut button = page.spawn(image(asset_server, rect, s, path.to_string()));
+    button
+        .insert((Button, Hovered::default(), Pickable::default()))
+        .with_child(caption);
+    if let Some(style) = style {
+        button.insert(style);
+    }
+    button
+}
+
 /// One button of the command column with its caption. The page says what a press
 /// does.
 pub(super) fn spawn_command<'a>(
@@ -294,18 +327,9 @@ pub(super) fn spawn_command<'a>(
     s: f32,
 ) -> EntityCommands<'a> {
     let (w, h) = COMMAND_BTN_SIZE;
-    let art = |state: &str| format!("{COMMAND_BTN_ART}{state}.ddj");
-    let style = ImageButtonStyle {
-        normal: asset_server.load(art("")),
-        hover: asset_server.load(art("_focus")),
-        press: asset_server.load(art("_press")),
-        disable: asset_server.load(art("_disable")),
-    };
-    let mut button = page.spawn(image(asset_server, (COMMAND_X, y, w, h), s, art("")));
-    button
-        .insert((Button, Hovered::default(), Pickable::default(), style))
-        .with_child(caption(text, font, COMMAND_TEXT_COLOR, s));
-    button
+    let caption = caption(text, font, COMMAND_TEXT_COLOR, s);
+    let place = (COMMAND_X, y, w, h);
+    spawn_button(page, asset_server, place, COMMAND_BTN_DDJ, caption, s)
 }
 
 /// The 3 pieces of a row's plate over a rect: two caps and the middle.
@@ -339,6 +363,38 @@ pub(in crate::plugins::hud) fn spawn_tree<'a>(
         }
     }
     parts
+}
+
+/// A list in the place of a scroll manager of the trees, with the bar on its right edge. A notch
+/// of the wheel moves it by one row.
+pub(in crate::plugins::hud) fn spawn_list<'a>(
+    page: &'a mut ChildSpawnerCommands<'_>,
+    asset_server: &AssetServer,
+    (x, y, w, h): Area,
+    s: f32,
+) -> EntityCommands<'a> {
+    let side = SCROLL_BAR_WIDTH;
+    let place = (x, y, w - side, h);
+    let bar = (x + w - side, y + side, side, h - 3.0 * side);
+    spawn_scroll_list(page, asset_server, place, bar, ROW_PITCH, s)
+}
+
+/// [`spawn_list`] in the place that the scroll manager `name` has in a tree, whose controls are on
+/// `parent`. The answer says also how wide the rows are.
+pub(in crate::plugins::hud) fn spawn_tree_list(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    (tree, name): (&InterfaceText, &str),
+    parent: Entity,
+    s: f32,
+) -> Option<(Entity, f32)> {
+    let manager = section_with(tree, name).and_then(|section| control(section, name))?;
+    let place = control_rect(manager);
+    let mut list = Entity::PLACEHOLDER;
+    commands.entity(parent).with_children(|parent| {
+        list = spawn_list(parent, asset_server, place, s).id();
+    });
+    Some((list, place.2 - SCROLL_BAR_WIDTH))
 }
 
 /// Row number `row` of a list that is `width` wide; `picked` lights its plate.
