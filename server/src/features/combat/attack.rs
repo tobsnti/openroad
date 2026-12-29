@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap};
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP,
     BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
     STATE_KIND_LIFE,
 };
@@ -396,9 +396,9 @@ fn queue(
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or was
-/// thrown.
-pub(super) fn held(world: &World, uid: u32) -> bool {
+/// Whether `uid`, which is no monster, can do nothing now: it is frozen, thaws, is stunned or
+/// was thrown.
+pub(crate) fn held(world: &World, uid: u32) -> bool {
     ailment::still(world, uid) || knockdown::thrown(world, uid).is_some()
 }
 
@@ -1022,9 +1022,10 @@ fn strike(
 
 /// `source` changed the HP of `uid`, or a state came or went. Who has that monster
 /// selected is told its HP and its states (0x3057), as is that character itself, but
-/// that it has no state only when it changes [F OpenVSRO, e404152d5]. Who sees it is
-/// told the states when they changed, and both when it dies in one (2 of 2) [V capture,
-/// peer vSRO].
+/// that it has no state only when it changes [F OpenVSRO, e404152d5]. Of a companion its
+/// owner is told, and nobody else, and of a mount its rider, with MP 0 [F OpenVSRO,
+/// 3fd41c714]. Who sees it is told the states when they changed, and both when it dies in
+/// one (2 of 2) [V capture, peer vSRO].
 pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
     let hp = *target::own_hp(world, uid);
     let (mask, levels, changed) = ailment::news(world, uid);
@@ -1038,20 +1039,24 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
         source,
         flag,
         hp: (flag & BARS_FLAG_HP != 0).then_some(hp),
-        mp: None,
+        mp: (flag & BARS_FLAG_MP != 0).then_some(0),
         unknown16: None,
         bad_status: (flag & BARS_FLAG_BAD_STATUS != 0).then_some(mask),
         bad_status_levels: levels.clone(),
     };
-    let own = world.session_of(uid);
-    let both = if own.is_some() && mask == 0 && !changed {
+    let ridden = world.ridden(uid);
+    let sits = ridden.map_or(uid, |(rider, _)| rider);
+    let both = if world.player(uid).is_some() && mask == 0 && !changed {
         bars(BARS_FLAG_HP)
+    } else if ridden.is_some() {
+        bars(BARS_FLAG_HP | BARS_FLAG_MP | BARS_FLAG_BAD_STATUS)
     } else {
         bars(BARS_FLAG_HP | BARS_FLAG_BAD_STATUS)
     };
+    let own = world.session_of(world.master(sits));
     let told = own.map_or_else(|| world.selecting(uid), |own| vec![own]);
     world.broadcast(&told, Packet::EntityBarsUpdate(both.clone()));
-    let observers = world.observers(uid);
+    let observers = world.observers(sits);
     if changed {
         let states = bars(BARS_FLAG_BAD_STATUS);
         world.broadcast(&observers, Packet::EntityBarsUpdate(states));
@@ -1076,7 +1081,8 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
     for (target, toll) in tolls {
         if skill.harmless.is_some() {
             // It tells the states, which else go with what a hit took.
-            tell_hp(world, target, BARS_SOURCE_DAMAGE);
+            let struck = world.mover(target);
+            tell_hp(world, struck, BARS_SOURCE_DAMAGE);
         }
         if world.monster(target).is_none() {
             blow::hurt(world, target, skill.cast.skill, toll, uid);

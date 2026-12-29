@@ -172,7 +172,7 @@ fn potion_wait(row: &ItemDataRow, race: SkillTreeRace, ailments: BadStatus) -> O
             usual + if slowed { 4_000 } else { 0 }
         }
         (3, 3, 2, 1) => 20_000,
-        (3, 3, 2, 6) => 1_000,
+        (3, 3, 2, 6 | 7) => 1_000,
         _ => return None,
     };
     Some(Duration::from_millis(millis))
@@ -198,9 +198,9 @@ pub(crate) fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
     )
 }
 
-/// The COS that an item for one is for: the pet that grows, or else the horse, which does
-/// not get hungry. A grab pet never loses HP. The original says why there is none
-/// [F OpenVSRO, e404152d5].
+/// The COS that a potion, a pill or `food` for one is for: the pet that grows, or else the
+/// horse, which does not get hungry. A grab pet never loses HP. The original says why there
+/// is none [F OpenVSRO, e404152d5].
 fn cos_to_use_on(out: &ActiveCosList, food: bool) -> Result<u32, &'static str> {
     let of = |kind| out.0.iter().find(|cos| cos.kind == kind);
     let horse = || of(CosKind::Vehicle).filter(|_| !food);
@@ -319,7 +319,8 @@ pub fn dispatch_item_use(
         let type_id = pack_type_id(t1, t2, t3, t4);
         let slot = item.slot;
         let req = match (type_ids, request.target_slot) {
-            ((3, 3, 1, 4 | 5 | 7 | 9), _) => match cos_to_use_on(&summoned, t4 == 9) {
+            ((3, 3, 1, 4 | 5 | 7 | 9) | (3, 3, 2, 7), _) => match cos_to_use_on(&summoned, t4 == 9)
+            {
                 Ok(target) => ItemUseRequest::WithTarget {
                     slot,
                     type_id,
@@ -423,7 +424,8 @@ mod tests {
         use SkillTreeRace::{Chinese, European};
         let [herb, mana, vigor] = [1, 2, 3].map(|kind| potion(1, kind, [120, 0, 120, 0]));
         let [grain, share] = [[0, 25, 0, 0], [0, 0, 0, 25]].map(|of| potion(1, 1, of));
-        let [pill, cure, grass] = [(2, 6), (2, 1), (1, 6)].map(|(a, b)| potion(a, b, [0; 4]));
+        let kinds = [(2, 6), (2, 7), (2, 1), (1, 6)];
+        let [pill, for_pets, cure, grass] = kinds.map(|(a, b)| potion(a, b, [0; 4]));
         for (row, race, ailments, seconds) in [
             (&herb, Chinese, 0, Some(1)),
             (&herb, European, 0, Some(15)),
@@ -435,6 +437,7 @@ mod tests {
             (&grain, European, 0, Some(4)),
             (&share, Chinese, PANIC, Some(8)),
             (&pill, European, 0, Some(1)),
+            (&for_pets, European, 0, Some(1)),
             (&cure, Chinese, 0, Some(20)),
             (&grass, Chinese, 0, None),
         ] {

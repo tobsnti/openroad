@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{
-    EntityBarsUpdate, EntitySpeedUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, LIFE_STATE_ALIVE,
-    LIFE_STATE_DEAD, MOTION_STATE_RUN,
+    EntitySpeedUpdate, LIFE_STATE_ALIVE, LIFE_STATE_DEAD, MOTION_STATE_RUN,
 };
 use packets::agent::pet::{CosKind, PetActionResponse, PetStateUpdate, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
+use crate::boosts::Value;
 use crate::outfit::{job_of, job_state};
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
@@ -70,8 +70,8 @@ pub(crate) struct Companion {
     pub hurt_by: u32,
     pub position: Position,
     pub walk: Option<Walk>,
-    /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
-    /// e404152d5].
+    /// How fast it is to run, in world units per second: it never walks [F OpenVSRO,
+    /// e404152d5]. A state may slow it.
     pub speed: f32,
     pub task: Task,
     /// The step up to which it stays where it is of itself: after a blow, and after it
@@ -162,7 +162,7 @@ impl World {
             from,
             to,
             goal,
-            speed,
+            speed: self.boosts(uid).on(Value::Speed, speed),
             steps: 0,
             onward: false,
         };
@@ -177,13 +177,7 @@ impl World {
         companion.speed = speed;
         companion.walk = (!stuck).then_some(walk);
         if other_speed {
-            let speeds = EntitySpeedUpdate {
-                unique_id: uid,
-                walk_speed: companion.data.walk_speed,
-                run_speed: speed,
-            };
-            let observers = self.observers(uid);
-            self.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
+            self.update_companion_speed(uid);
         }
         if !stuck {
             self.tell_way(uid, goal);
@@ -221,25 +215,20 @@ impl World {
         self.tell_stop(uid);
     }
 
-    /// The owner of the companion `uid`, and nobody else, is told its HP after `source`
-    /// changed them (0x3057), and that no bad state is on it, but not its MP
-    /// [F OpenVSRO, 3fd41c714].
-    pub(crate) fn tell_companion_hp(&mut self, uid: u32, source: u16) {
-        let companion = self.companion(uid).expect("it was just hurt or healed");
-        let (owner, hp) = (companion.owner, companion.hp);
-        let bars = EntityBarsUpdate {
-            unique_id: uid,
-            source,
-            flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
-            hp: Some(hp),
-            mp: None,
-            unknown16: None,
-            bad_status: Some(0),
-            bad_status_levels: Vec::new(),
-        };
-        if let Some(session) = self.session_of(owner) {
-            self.send(session, Packet::EntityBarsUpdate(bars));
+    /// The companion `uid` goes at the speed it is sent at, with what boosts or slows it, on
+    /// its way from where it is, and whoever sees it is told (0x30D0).
+    pub(crate) fn update_companion_speed(&mut self, uid: u32) {
+        let companion = self.companion(uid).expect("who has a speed is there");
+        let ground = &self.refdata().ground;
+        let at = ground.place(companion.walk, companion.position);
+        let speeds = speeds(self, uid, companion);
+        let speed = speeds.run_speed;
+        let companion = self.companion_mut(uid).expect("it was just there");
+        if let Some(walk) = companion.walk.as_mut().filter(|w| w.speed != speed) {
+            (walk.from, walk.speed, walk.steps) = (walk::in_world(at), speed, 0);
         }
+        let observers = self.observers(uid);
+        self.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
     }
 
     /// The character `owner` put the suit of a job on, or took it off: whoever sees what
@@ -266,9 +255,8 @@ impl World {
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
         let companion = self.companion_mut(uid).expect("whoever brings one has it");
-        let from = sight::square(companion.position);
-        (companion.position, companion.walk) = (place, None);
-        sight::walkers_crossed(self, vec![(uid, from)]);
+        companion.walk = None;
+        sight::put(self, uid, place);
         self.tell_stop(uid);
     }
 }
@@ -310,6 +298,16 @@ pub(crate) fn owned(
     }
 }
 
+/// How fast the companion `uid` walks and runs now.
+fn speeds(world: &World, uid: u32, companion: &Companion) -> EntitySpeedUpdate {
+    let boosts = world.boosts(uid);
+    EntitySpeedUpdate {
+        unique_id: uid,
+        walk_speed: boosts.on(Value::Speed, companion.data.walk_speed),
+        run_speed: boosts.on(Value::Speed, companion.speed),
+    }
+}
+
 /// The record of the companion `uid`: an NPC's without an offer, then its name, and
 /// its owner ([`owned`]). In the suit of a job an owner goes by its alias, and the name of
 /// its pet, which would give it away, is left out [F OpenVSRO, e404152d5].
@@ -339,6 +337,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         let model = owner.as_ref().map(|owner| owner.ref_id);
         *owner_bytes = owner_bytes.map(|(job, murderer, _)| (job, murderer, model));
     }
+    let speeds = speeds(world, uid, companion);
     SpawnedEntity {
         ref_id: companion.ref_id,
         unique_id: uid,
@@ -354,8 +353,8 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
             unk: 0,
             motion_state,
             body_state: 0,
-            walk_speed: companion.data.walk_speed,
-            run_speed: companion.speed,
+            walk_speed: speeds.walk_speed,
+            run_speed: speeds.run_speed,
             hwan_speed: 100.0,
             buffs: Vec::new(),
         }),
