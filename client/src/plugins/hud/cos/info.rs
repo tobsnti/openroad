@@ -25,8 +25,8 @@
 //! The six combat stats are on no COS packet at all. The client reads them off
 //! its own tables, see [`combat_stat`]. `GDR_COS_INFO_NONE`
 //! (`UIIT_MSG_COS_NOT_ABILITY`) is where the stats are unless a growth pet is
-//! out, and a grab pet shows how long it is rented for where a growth pet has
-//! its gauges ([`CosInfoPart`]).
+//! out, and a grab pet shows how long it is rented for where every other summon
+//! has its life ([`CosInfoPart`]).
 //!
 //! Art sizes for the four `w=h=0` controls are measured from the user's PK2
 //! (a `w=h=0` rect means "size to the art"): `pt_messagebox` 200x24,
@@ -39,7 +39,7 @@ use packets::agent::pet::CosKind;
 use crate::assets::FontAssets;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos::name::spawn_name_button;
-use crate::plugins::hud::cos::state::{Cos, ShownCos};
+use crate::plugins::hud::cos::state::{Cos, ShownCos, HGP_FULL};
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
 use crate::plugins::net::inventory::Inventory;
@@ -99,6 +99,9 @@ struct GaugeRow {
     art: &'static str,
     /// The caption's `Text=` key, with an English fallback.
     key: (&'static str, &'static str),
+    /// What the static at `percent` tells.
+    field: CosInfoField,
+    part: CosInfoPart,
 }
 
 const HP_ROW: GaugeRow = GaugeRow {
@@ -108,6 +111,8 @@ const HP_ROW: GaugeRow = GaugeRow {
     percent: (82.0, 90.0, 214.0, 11.0),
     art: "pet/pt_hp.ddj",
     key: ("PARAM_HP", "HP"),
+    field: CosInfoField::HpPercent,
+    part: CosInfoPart::Life,
 };
 const HGP_ROW: GaugeRow = GaugeRow {
     plate: (24.0, 113.0, 284.0, 24.0),
@@ -116,6 +121,8 @@ const HGP_ROW: GaugeRow = GaugeRow {
     percent: (82.0, 121.0, 214.0, 11.0),
     art: "pet/pt_hgp.ddj",
     key: ("UIIT_STT_COSNEWUI_BASICINFO_HGP", "HGP"),
+    field: CosInfoField::HgpPercent,
+    part: CosInfoPart::GrowthPet,
 };
 const EXP_ROW: GaugeRow = GaugeRow {
     plate: (24.0, 142.0, 284.0, 24.0),
@@ -124,6 +131,8 @@ const EXP_ROW: GaugeRow = GaugeRow {
     percent: (82.0, 149.0, 214.0, 11.0),
     art: "pet/pt_exp.ddj",
     key: ("UIO_CHARINFO_STT_EXP", "EXP"),
+    field: CosInfoField::ExpPercent,
+    part: CosInfoPart::GrowthPet,
 };
 
 /// `GDR_COS_INFO_NONE:CIFStatic` id 100 — the "this COS has no such ability"
@@ -252,7 +261,9 @@ pub enum CosInfoField {
 /// What of the page is there for which pet [F OpenVSRO, e404152d5].
 #[derive(Component, Clone, Copy)]
 pub enum CosInfoPart {
-    /// The gauges and the stats.
+    /// The gauge of its life.
+    Life,
+    /// The other gauges and the stats.
     GrowthPet,
     /// How long it is rented for.
     GrabPet,
@@ -263,6 +274,7 @@ pub enum CosInfoPart {
 impl CosInfoPart {
     fn is_for(self, pet: Option<CosKind>) -> bool {
         match self {
+            CosInfoPart::Life => pet.is_some_and(|kind| kind != CosKind::GrabPet),
             CosInfoPart::GrowthPet => pet == Some(CosKind::GrowthPet),
             CosInfoPart::GrabPet => pet == Some(CosKind::GrabPet),
             CosInfoPart::NoStats => pet != Some(CosKind::GrowthPet),
@@ -419,7 +431,7 @@ pub fn build_info_page(
     // the three gauge rows
     for row in [HP_ROW, HGP_ROW, EXP_ROW] {
         page.spawn((
-            CosInfoPart::GrowthPet,
+            row.part,
             img(
                 row.plate,
                 format!("{ART}pet/pt_stat_window.ddj"),
@@ -427,7 +439,7 @@ pub fn build_info_page(
             ),
         ));
         page.spawn((
-            CosInfoPart::GrowthPet,
+            row.part,
             label(
                 row.caption,
                 ui(row.key.0, row.key.1),
@@ -439,8 +451,7 @@ pub fn build_info_page(
         // a clipping wrapper over a full-width image, never a stretched one.
         let mut gauge_node = abs_node(row.gauge, s);
         gauge_node.overflow = Overflow::clip();
-        let is_hgp = row.art == HGP_ROW.art;
-        page.spawn((CosInfoPart::GrowthPet, gauge_node, Pickable::IGNORE))
+        page.spawn((row.part, gauge_node, Pickable::IGNORE))
             .with_children(|wrap| {
                 let fill = Node {
                     position_type: PositionType::Absolute,
@@ -450,13 +461,11 @@ pub fn build_info_page(
                     ..default()
                 };
                 let mut fill = wrap.spawn((fill, Pickable::IGNORE));
-                if is_hgp {
-                    fill.insert(CosHgpFill);
-                } else if row.art == HP_ROW.art {
-                    fill.insert(CosHpFill);
-                } else {
-                    fill.insert(CosExpFill);
-                }
+                match row.field {
+                    CosInfoField::HgpPercent => fill.insert(CosHgpFill),
+                    CosInfoField::HpPercent => fill.insert(CosHpFill),
+                    _ => fill.insert(CosExpFill),
+                };
                 fill.with_children(|fill| {
                     fill.spawn(img(
                         (0.0, 0.0, row.gauge.2, row.gauge.3),
@@ -465,17 +474,11 @@ pub fn build_info_page(
                     ));
                 });
             });
-        let mut percent = page.spawn((
-            CosInfoPart::GrowthPet,
+        page.spawn((
+            row.part,
+            row.field,
             label(row.percent, String::new(), VALUE_WHITE, Justify::Center),
         ));
-        if is_hgp {
-            percent.insert(CosInfoField::HgpPercent);
-        } else if row.art == HP_ROW.art {
-            percent.insert(CosInfoField::HpPercent);
-        } else {
-            percent.insert(CosInfoField::ExpPercent);
-        }
     }
 
     // the 4x2 stat grid (7 stats, one empty cell)
@@ -534,33 +537,23 @@ pub fn apply_cos_info(
     let cos = shown.get();
     // Live HP over the growth stage's own characterdata maximum, with the
     // summon-time seed as the fallback while the entity has not spawned.
-    let hp_fraction = cos
-        .map(|pet| {
-            index
-                .get(pet.unique_id)
-                .and_then(|entity| vitals.get(entity).ok())
-                .map(EntityVitals::fill)
-                .or_else(|| {
-                    list.get(pet.unique_id)
-                        .map(|status| status.hp as f32 / status.hp_max.max(1) as f32)
-                })
-                .unwrap_or(1.0)
-                .clamp(0.0, 1.0)
-        })
-        .unwrap_or(0.0);
+    let hp = cos.and_then(|pet| {
+        let body = index.get(pet.unique_id);
+        let live = body.and_then(|entity| vitals.get(entity).ok());
+        let seed = || list.get(pet.unique_id).map(|pet| (pet.hp, pet.hp_max));
+        let (hp, max) = live.map(|life| (life.hp, life.max_hp)).or_else(seed)?;
+        Some((u64::from(hp), u64::from(max)))
+    });
     for mut node in hp_fill.iter_mut() {
-        let width = Val::Percent(hp_fraction * 100.0);
+        let width = Val::Percent(hp.map_or(0.0, fill));
         if node.width != width {
             node.width = width;
         }
     }
-    let hp_percent = match cos {
-        Some(_) => format!("{:.0}%", hp_fraction * 100.0),
-        None => String::new(),
-    };
+    let hp = hp.map(hp_text).unwrap_or_default();
     for (field, mut text, _) in values.iter_mut() {
-        if *field == CosInfoField::HpPercent && text.0 != hp_percent {
-            text.0.clone_from(&hp_percent);
+        if *field == CosInfoField::HpPercent && text.0 != hp {
+            text.0.clone_from(&hp);
         }
     }
 
@@ -568,7 +561,7 @@ pub fn apply_cos_info(
         return;
     }
     let level = cos.and_then(|cos| pet_level(cos, &char_data));
-    let exp_fraction = cos.and_then(|cos| exp_fraction(cos, level, &level_data));
+    let exp = cos.and_then(|cos| Some((cos.exp, exp_needed(level, &level_data)?)));
     for (field, mut text, mut color) in values.iter_mut() {
         let value = match (field, cos) {
             (_, None) => String::new(),
@@ -576,14 +569,9 @@ pub fn apply_cos_info(
             (CosInfoField::Level, Some(_)) => {
                 level.map(|level| level.to_string()).unwrap_or_default()
             }
-            (CosInfoField::HgpPercent, Some(cos)) => cos
-                .hgp_fraction()
-                .map(|f| format!("{:.0}%", f * 100.0))
-                .unwrap_or_default(),
+            (CosInfoField::HgpPercent, Some(cos)) => cos.hgp.map(hgp_text).unwrap_or_default(),
             (CosInfoField::HpPercent, Some(_)) => continue,
-            (CosInfoField::ExpPercent, Some(_)) => exp_fraction
-                .map(|f| format!("{:.0}%", f * 100.0))
-                .unwrap_or_default(),
+            (CosInfoField::ExpPercent, Some(_)) => exp.map(exp_text).unwrap_or_default(),
             (combat, Some(cos)) => {
                 color.0 = if cos.is_weak() {
                     NONE_GREY
@@ -602,7 +590,7 @@ pub fn apply_cos_info(
         node.width = Val::Percent(fraction * 100.0);
     }
     for mut node in exp_fill.iter_mut() {
-        node.width = Val::Percent(exp_fraction.unwrap_or(0.0) * 100.0);
+        node.width = Val::Percent(exp.map_or(0.0, fill));
     }
 }
 
@@ -685,23 +673,39 @@ fn combat_stat(field: CosInfoField, cos: &Cos, tables: &Tables) -> Option<String
     })
 }
 
-/// Progress through the current level, `0.0..=1.0`.
+/// What a pet of `level` needs for the next one. `Cos::exp` is a *within-level* offset:
+/// [`super::state::apply_pet_exp_gain`] subtracts each threshold that is crossed. The
+/// provenance is on [`CosInfoField::ExpPercent`].
 ///
-/// `Cos::exp` is already a *within-level* offset — the arm-3 loop
-/// ([`super::state::apply_pet_exp_gain`]) subtracts each threshold as it is
-/// crossed, so this is a plain division rather than a walk down the curve. The
-/// divisor's provenance is on [`CosInfoField::ExpPercent`].
-///
-/// **Blank past the end of the table**, rather than a bar stuck full: a pet over
-/// the last leveldata row has no threshold to be a fraction of. The clamp still
-/// earns its place — the loop stops there too, so the surplus keeps piling up.
-fn exp_fraction(cos: &Cos, level: Option<u32>, level_data: &ClientLevelData) -> Option<f32> {
+/// **None past the end of the table**, so that the gauge is blank there rather than stuck full.
+fn exp_needed(level: Option<u32>, level_data: &ClientLevelData) -> Option<u64> {
     let level = u8::try_from(level?).ok()?;
-    let required = level_data.max_exp(level)?;
-    if required == 0 {
-        return None;
-    }
-    Some((cos.exp as f64 / required as f64).clamp(0.0, 1.0) as f32)
+    level_data.max_exp(level).filter(|needed| *needed > 0)
+}
+
+/// What there is of something, and the most that there can be.
+type Share = (u64, u64);
+
+/// How much of its gauge a share fills, in percent.
+fn fill((now, most): Share) -> f32 {
+    (now as f32 / most.max(1) as f32).min(1.0) * 100.0
+}
+
+/// What the original writes on the gauge of the life, the percent cut off
+/// [F OpenVSRO, e404152d5: CIFCOSInfo].
+fn hp_text((hp, most): Share) -> String {
+    format!("{hp}/{most} ({}%)", hp * 100 / most.max(1))
+}
+
+/// What it writes on that of the hunger: one percent more than there is.
+fn hgp_text(hgp: u16) -> String {
+    format!("{}% ({hgp})", (hgp / (HGP_FULL / 100) + 1).min(100))
+}
+
+/// What it writes on that of the experience: never the full hundred percent.
+fn exp_text((exp, needed): Share) -> String {
+    let percent = (exp as f64 / needed as f64 * 100.0).min(99.99);
+    format!("{exp}/{needed} ({percent:.2}%)")
 }
 
 #[cfg(test)]
@@ -759,12 +763,16 @@ pub(super) mod test {
         let level = pet_level(&cos, &ClientCharacterData::default());
         assert_eq!(level, Some(1));
 
-        let fraction = exp_fraction(&cos, level, &leveldata()).expect("level 1 has a threshold");
-        assert_eq!(format!("{:.0}%", fraction * 100.0), "65%");
-        assert_eq!(
-            format!("{:.0}%", cos.hgp_fraction().unwrap() * 100.0),
-            "99%"
-        );
+        let needed = exp_needed(level, &leveldata()).expect("level 1 has a threshold");
+        assert_eq!(exp_text((cos.exp, needed)), "77/118 (65.25%)");
+    }
+
+    #[test]
+    fn a_gauge_tells_the_number_and_the_percent() {
+        assert_eq!(hp_text((360, 441)), "360/441 (81%)");
+        assert_eq!(hgp_text(6_950), "70% (6950)");
+        assert_eq!(hgp_text(HGP_FULL), "100% (10000)");
+        assert_eq!(exp_text((118, 118)), "118/118 (99.99%)");
     }
 
     /// The arm-3 loop keeps `exp` under the level's threshold, so a fraction
@@ -773,16 +781,14 @@ pub(super) mod test {
     /// full rather than overdrawing its own track.
     #[test]
     fn an_offset_over_the_threshold_pins_the_gauge_at_full() {
-        let cos = wolf(1_180, Some(1), None);
-        assert_eq!(exp_fraction(&cos, Some(1), &leveldata()), Some(1.0));
+        assert_eq!(fill((1_180, 118)), 100.0);
     }
 
     /// Past the end of the table there is no threshold to be a fraction of, so
     /// the gauge goes blank rather than sitting full forever.
     #[test]
     fn a_level_off_the_end_of_the_table_leaves_the_gauge_blank() {
-        let cos = wolf(500, Some(140), None);
-        assert_eq!(exp_fraction(&cos, Some(140), &leveldata()), None);
+        assert_eq!(exp_needed(Some(140), &leveldata()), None);
     }
 
     /// The wolf of level 40 (6145) and its attack (3863), as they stand in the
@@ -845,20 +851,22 @@ pub(super) mod test {
         cos.kind = CosKind::GrabPet;
         // an empty table -> no row, so no level rather than a made-up one
         assert_eq!(pet_level(&cos, &ClientCharacterData::default()), None);
-        assert_eq!(exp_fraction(&cos, None, &leveldata()), None);
+        assert_eq!(exp_needed(None, &leveldata()), None);
     }
 
     #[test]
     fn a_grab_pet_has_its_rent_where_a_wolf_has_its_gauges() {
         let parts = [
+            CosInfoPart::Life,
             CosInfoPart::GrowthPet,
             CosInfoPart::GrabPet,
             CosInfoPart::NoStats,
         ];
         let shown = |pet| parts.map(|part| part.is_for(pet));
-        assert_eq!(shown(Some(CosKind::GrowthPet)), [true, false, false]);
-        assert_eq!(shown(Some(CosKind::GrabPet)), [false, true, true]);
-        assert_eq!(shown(None), [false, false, true]);
+        assert_eq!(shown(Some(CosKind::GrowthPet)), [true, true, false, false]);
+        assert_eq!(shown(Some(CosKind::Vehicle)), [true, false, false, true]);
+        assert_eq!(shown(Some(CosKind::GrabPet)), [false, false, true, true]);
+        assert_eq!(shown(None), [false, false, false, true]);
     }
 
     #[test]
