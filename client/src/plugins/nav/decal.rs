@@ -20,6 +20,10 @@ const CURSOR_DECAL_SIZE: f32 = 16.0;
 const DECAL_RESOLUTION: usize = 16;
 /// Lift above the nav mesh surface to avoid z-fighting with the terrain.
 const DECAL_LIFT: f32 = 0.3;
+/// How far a decal's target must move before the decal follows — draping
+/// re-projects the whole vertex grid on every transform write, so don't chase
+/// sub-unit jitter of a standing target.
+pub const FOLLOW_EPSILON: f32 = 0.25;
 
 pub struct NavMeshDecalPlugin;
 
@@ -162,10 +166,11 @@ fn clicked_ground(buttons: &ButtonInput<MouseButton>, taken: bool, began_taken: 
 /// Re-drapes a decal's grid onto the walkable surface around it whenever the
 /// decal moves. The decal center's height picks between stacked surfaces, so a
 /// decal placed on a bridge deck follows the deck while one placed below follows
-/// the ground.
+/// the ground. The grid's resolution is read back from its vertex count, so each
+/// decal keeps the one [`decal_grid`] built it with.
 ///
 /// Gated on `Changed<Transform>`: the walkable surface is static, so a decal
-/// that hasn't moved re-projects to the exact same 289 vertices — draping it
+/// that hasn't moved re-projects to the exact same vertices — draping it
 /// every frame was ~8 ms of wasted nav raycasts (one per grid vertex) while the
 /// move-target circle sat still. `place_decal_on_click` is chained before this
 /// and writes the transform on the click frame, so the drape still lands the
@@ -184,7 +189,8 @@ fn drape_decals(
         };
 
         let center = transform.translation;
-        let step = decal.size / DECAL_RESOLUTION as f32;
+        let quads = mesh.count_vertices().isqrt() - 1;
+        let step = decal.size / quads as f32;
         let half = decal.size / 2.0;
 
         // Resolve the surface once, at the centre, and drape every vertex
@@ -194,9 +200,9 @@ fn drape_decals(
         // that overhang fall back to the terrain.
         let center_location = nav_raycast.resolve_location(center);
 
-        let mut positions = Vec::with_capacity((DECAL_RESOLUTION + 1) * (DECAL_RESOLUTION + 1));
-        for gz in 0..=DECAL_RESOLUTION {
-            for gx in 0..=DECAL_RESOLUTION {
+        let mut positions = Vec::with_capacity((quads + 1) * (quads + 1));
+        for gz in 0..=quads {
+            for gx in 0..=quads {
                 let local_x = gx as f32 * step - half;
                 let local_z = gz as f32 * step - half;
                 let world_y = nav_raycast
@@ -213,25 +219,27 @@ fn drape_decals(
     }
 }
 
-/// Flat `DECAL_RESOLUTION`² quad grid with UVs spanning the full texture;
-/// positions are overwritten each frame by `drape_decals`.
+/// Flat `DECAL_RESOLUTION`² quad grid, see [`decal_grid`].
 pub fn decal_mesh() -> Mesh {
-    let verts_per_side = DECAL_RESOLUTION + 1;
+    decal_grid(DECAL_RESOLUTION)
+}
+
+/// Flat `quads`² quad grid with UVs spanning the full texture; positions are
+/// overwritten by `drape_decals` whenever the decal moves.
+pub fn decal_grid(quads: usize) -> Mesh {
+    let verts_per_side = quads + 1;
     let mut positions = Vec::with_capacity(verts_per_side * verts_per_side);
     let mut uvs = Vec::with_capacity(verts_per_side * verts_per_side);
     for gz in 0..verts_per_side {
         for gx in 0..verts_per_side {
             positions.push([0.0_f32, 0.0, 0.0]);
-            uvs.push([
-                gx as f32 / DECAL_RESOLUTION as f32,
-                gz as f32 / DECAL_RESOLUTION as f32,
-            ]);
+            uvs.push([gx as f32 / quads as f32, gz as f32 / quads as f32]);
         }
     }
 
-    let mut indices = Vec::with_capacity(DECAL_RESOLUTION * DECAL_RESOLUTION * 6);
-    for gz in 0..DECAL_RESOLUTION as u32 {
-        for gx in 0..DECAL_RESOLUTION as u32 {
+    let mut indices = Vec::with_capacity(quads * quads * 6);
+    for gz in 0..quads as u32 {
+        for gx in 0..quads as u32 {
             let i = gz * verts_per_side as u32 + gx;
             let below = i + verts_per_side as u32;
             indices.extend_from_slice(&[i, below, i + 1, i + 1, below, below + 1]);
@@ -255,6 +263,7 @@ pub fn decal_mesh() -> Mesh {
 
 #[cfg(test)]
 mod tests {
+    use bevy::mesh::VertexAttributeValues;
     use bevy::picking::backend::HitData;
     use bevy::picking::pointer::PointerId;
 
@@ -332,5 +341,34 @@ mod tests {
             );
             assert!(!began_taken, "the next click starts afresh");
         }
+    }
+
+    /// A decal built on a coarser grid is draped on that grid, not on the move
+    /// circle's: four quads a side are 25 vertices, the outer ones on its edge.
+    #[test]
+    fn a_coarse_grid_is_draped_on_its_own_resolution() {
+        let (mut app, _) = app_with_deck(0.0, 0.0, false);
+        app.init_asset::<Mesh>().add_systems(Update, drape_decals);
+        let grid = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(decal_grid(4));
+        app.world_mut().spawn((
+            NavMeshDecal { size: 8.0 },
+            Mesh3d(grid.clone()),
+            Transform::default(),
+            Visibility::Visible,
+        ));
+        app.update();
+
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let draped = meshes
+            .get(&grid)
+            .and_then(|mesh| mesh.attribute(Mesh::ATTRIBUTE_POSITION));
+        let Some(VertexAttributeValues::Float32x3(positions)) = draped else {
+            panic!("the grid was draped");
+        };
+        assert_eq!(positions.len(), 25);
+        assert_eq!((positions[0][0], positions[24][2]), (-4.0, 4.0));
     }
 }
