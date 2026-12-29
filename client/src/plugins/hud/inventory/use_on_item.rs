@@ -376,7 +376,7 @@ mod test {
                 cos_ref_id: None,
                 name: None,
                 rent_seconds: None,
-                unk: None,
+                extras: None,
             },
         }
     }

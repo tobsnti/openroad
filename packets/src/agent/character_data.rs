@@ -168,6 +168,56 @@ pub const COS_STATE_UNSUMMONED: u8 = 3;
 /// 2026-08-18).
 pub const COS_STATE_DEAD: u8 = 4;
 
+/// What an item gave a pet for a time, as the pet's item tells it [F OpenVSRO, e404152d5:
+/// CGItemCOSSummoner::BuildItemInfo].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CosExtra {
+    /// [`CosExtra::SKILL`] or [`CosExtra::STATUS`].
+    pub kind: u8,
+    /// The skill, or the item that gave the status.
+    pub id: u32,
+    /// How long it still lasts.
+    pub seconds: i32,
+    /// For [`CosExtra::STATUS`] alone: the tag `BCS1` as a number, and what the status is: 1
+    /// is more room in the bag.
+    pub status: Option<(u32, u8)>,
+}
+
+impl CosExtra {
+    /// A skill that is on the pet while it is out, as that of the potion of growth.
+    pub const SKILL: u8 = 0;
+    /// Something else that is so for a time, as more room in the bag.
+    pub const STATUS: u8 = 5;
+
+    fn read_from<T: Read + ReadBytesExt>(reader: &mut T) -> Result<Self, SerializationError> {
+        let kind = u8::read_from(reader)?;
+        Ok(CosExtra {
+            kind,
+            id: u32::read_from(reader)?,
+            seconds: i32::read_from(reader)?,
+            status: match kind {
+                Self::STATUS => Some((u32::read_from(reader)?, u8::read_from(reader)?)),
+                _ => None,
+            },
+        })
+    }
+
+    /// `None` if it has a status without being of that kind, or the other way round.
+    fn write_to(&self, buf: &mut BytesMut) -> Option<()> {
+        if (self.kind == Self::STATUS) != self.status.is_some() {
+            return None;
+        }
+        buf.put_u8(self.kind);
+        buf.put_u32_le(self.id);
+        buf.put_i32_le(self.seconds);
+        if let Some((status, value)) = self.status {
+            buf.put_u32_le(status);
+            buf.put_u8(value);
+        }
+        Some(())
+    }
+}
+
 /// The class-dependent part of an inventory item. Selected via
 /// [`ItemClassResolver`], which is why [`InventoryItem`] is not a plain derive.
 #[derive(Debug, Clone, PartialEq)]
@@ -181,7 +231,8 @@ pub enum ItemTypeData {
         name: Option<String>,
         /// Present for rentable pets (`TID4 == 2`) that carry a pet.
         rent_seconds: Option<u32>,
-        unk: Option<u8>,
+        /// What items of the mall gave the pet for a time, at most 255.
+        extras: Option<Vec<CosExtra>>,
     },
     /// Transformation-monster scroll (`TID3 == 2`): the mask's ref id.
     TransformScroll {
@@ -284,7 +335,7 @@ impl ItemTypeData {
                 cos_ref_id: None,
                 name: None,
                 rent_seconds: None,
-                unk: None,
+                extras: None,
             },
             ItemClass::Container { tid3: 2, .. } => {
                 ItemTypeData::TransformScroll { mask_ref_id: 0 }
@@ -374,8 +425,10 @@ impl ItemTypeData {
                         } else {
                             None
                         },
-                        unk: if summoned {
-                            Some(u8::read_from(reader)?)
+                        extras: if summoned {
+                            let count = u8::read_from(reader)?;
+                            let extras = (0..count).map(|_| CosExtra::read_from(reader));
+                            Some(extras.collect::<Result<_, _>>()?)
                         } else {
                             None
                         },
@@ -1729,13 +1782,13 @@ impl ItemTypeData {
                     cos_ref_id,
                     name,
                     rent_seconds,
-                    unk,
+                    extras,
                 },
             ) => {
                 let summoned = *state != COS_STATE_NEVER_SUMMONED;
                 let consistent = summoned == cos_ref_id.is_some()
                     && summoned == name.is_some()
-                    && summoned == unk.is_some()
+                    && summoned == extras.is_some()
                     && (summoned && tid4 == 2) == rent_seconds.is_some();
                 if !consistent {
                     return None;
@@ -1746,7 +1799,10 @@ impl ItemTypeData {
                     write_string(buf, name);
                 }
                 rent_seconds.inspect(|seconds| buf.put_u32_le(*seconds));
-                unk.inspect(|unk| buf.put_u8(*unk));
+                if let Some(extras) = extras {
+                    buf.put_u8(count(extras.len()));
+                    extras.iter().try_for_each(|extra| extra.write_to(buf))?;
+                }
             }
             (
                 ItemClass::Container { tid3: 2, .. },
@@ -2893,7 +2949,7 @@ mod test {
                     cos_ref_id: None,
                     name: None,
                     rent_seconds: None,
-                    unk: None,
+                    extras: None,
                 },
                 "slot {} over-read past the state byte",
                 unused.slot
@@ -2950,7 +3006,7 @@ mod test {
                 cos_ref_id: Some(1_907),
                 name: Some("Bunny".to_string()),
                 rent_seconds: Some(1_700_000_000),
-                unk: Some(0),
+                extras: Some(Vec::new()),
             }
         );
         assert_eq!(
@@ -2960,11 +3016,60 @@ mod test {
                 cos_ref_id: Some(2_120),
                 name: Some("Piggy".to_string()),
                 rent_seconds: None,
-                unk: Some(0),
+                extras: Some(Vec::new()),
             }
         );
         assert_eq!(items[2].slot, 22);
         assert_eq!(cursor.position() as usize, b.0.len());
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_pets_item_tells_what_it_was_given_for_a_time() {
+        let growth = CosExtra {
+            kind: CosExtra::SKILL,
+            id: 30_563,
+            seconds: 1_800,
+            status: None,
+        };
+        let room = CosExtra {
+            kind: CosExtra::STATUS,
+            id: 22_711,
+            seconds: 86_400,
+            status: Some((u32::from_be_bytes(*b"BCS1"), 1)),
+        };
+        let body = Body::default()
+            .u8(20)
+            .u32(0)
+            .u32(PET_SCROLL_GROWTH)
+            .u8(2)
+            .u32(2_120)
+            .string("Piggy")
+            .u8(2)
+            .u8(CosExtra::SKILL)
+            .u32(growth.id)
+            .u32(1_800)
+            .u8(CosExtra::STATUS)
+            .u32(room.id)
+            .u32(86_400)
+            .u32(u32::from_be_bytes(*b"BCS1"))
+            .u8(1)
+            .0;
+        let mut item = InventoryItem::read_with(&mut body.as_slice(), &resolver()).expect("item");
+        let mut written = BytesMut::new();
+        assert_eq!(item.write_with(&mut written, &resolver()), Some(()));
+        assert_eq!(&written[..], &body[..]);
+        let ItemTypeData::CosPet {
+            extras: Some(extras),
+            ..
+        } = &mut item.data
+        else {
+            panic!("{item:?}");
+        };
+        assert_eq!(*extras, [growth, room]);
+        // Its client would read on past a status that is not there.
+        extras[1].status = None;
+        assert_eq!(item.write_with(&mut BytesMut::new(), &resolver()), None);
     }
 
     #[test]
