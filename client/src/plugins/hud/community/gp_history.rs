@@ -5,14 +5,13 @@
 //! are in UTC, where the original's are those of the player's computer.
 
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 
 use packets::agent::guild_leadership::{GuildGpHistoryEntry, GuildGpHistoryResponse};
 
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::community::page::ROW_PITCH;
 use crate::plugins::hud::game_window::spawn_blacksquare;
-use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
+use crate::plugins::hud::modal_dialog::{close_box, plate_node, Area, BoxBuilder, BoxPlan};
 use crate::plugins::hud::npc_dialog::guild::AtNpc;
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
@@ -83,7 +82,7 @@ pub fn show_history(
         let lines = answer.entries.iter().map(|entry| line(entry, &boxes));
         let lines = Vec::from_iter(lines).join("\n\n");
         let root = (AtNpc(id.0), Name::from("Guild Point History"));
-        boxes.open(&mut commands, root, &PLAN, on_close, |plate| {
+        boxes.open(&mut commands, root, &PLAN, close_box, |plate| {
             let ground = BackgroundColor(Color::BLACK);
             plate.spawn((plate_node(PLATE), ground, Pickable::IGNORE));
             spawn_blacksquare(plate, &boxes.asset_server, PLATE, boxes.scale());
@@ -118,12 +117,6 @@ fn line(entry: &GuildGpHistoryEntry, boxes: &BoxBuilder) -> String {
         "[%s] has spent [%d] GP for [%s]. (%d/%d/%d %d:%d)",
     );
     format_template(&template, &values)
-}
-
-fn on_close(activate: On<Activate>, buttons: Query<&BoxButton>, mut commands: Commands) {
-    if let Ok(button) = buttons.get(activate.entity) {
-        commands.entity(button.root).despawn();
-    }
 }
 
 #[cfg(test)]

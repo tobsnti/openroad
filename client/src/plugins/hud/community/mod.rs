@@ -15,6 +15,7 @@ pub mod mailbox;
 pub mod members;
 pub mod model;
 pub mod name_box;
+pub mod new_friend;
 pub mod new_master;
 pub mod nickname;
 pub mod notice_write;
@@ -103,6 +104,7 @@ impl Plugin for CommunityPlugin {
                     guild_scroll::ask_first,
                     guild_scroll::use_scrolls,
                     guild_scroll::tell_used.before(on_item_consumed),
+                    new_friend::on_new_friend,
                     war_prize::ask_to_fetch,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
