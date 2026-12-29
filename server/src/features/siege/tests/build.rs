@@ -19,8 +19,16 @@ pub(super) const CAMP_PLACE: u32 = 127;
 const BARS_PLACE: u32 = 109;
 const GATE_PLACE: u32 = 88;
 
-/// With the two items as in the user's data: how far they reach, and whose posts they are for.
+/// A return scroll.
+pub(super) const SCROLL: u32 = 61;
+
+/// With the scroll and the two items as in the user's data: how far they reach, and whose posts
+/// they are for.
 pub(super) fn with_items(mut refdata: RefData) -> RefData {
+    let kind = [(9, "3"), (10, "3"), (11, "3"), (12, "1")];
+    let what = [(1, "61"), (118, "30000"), (123, "RESURRECT")];
+    let scroll = row(161, &[&what[..], &kind].concat());
+    refdata.add_items(&scroll).unwrap();
     for (id, reach, posts) in [(CAMP, "200", "3"), (BARS, "100", "7")] {
         let id = id.to_string();
         let what = [(1, &*id), (94, reach), (126, posts)];

@@ -390,6 +390,10 @@ it and its union by the gates in it, an attacker around the command post of its 
 the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
 lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
 
+In the war nobody in a fortress uses a return scroll, logs out or changes its cape. Whose connection
+ends there is at its return point when it comes back. A member of the guild that holds a fortress
+goes back to it from anywhere, once in ten minutes (0x705D, `siege/portal.rs`).
+
 ## What the operator can do
 
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):

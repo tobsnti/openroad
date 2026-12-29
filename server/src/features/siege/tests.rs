@@ -3,6 +3,7 @@
 mod applications;
 mod build;
 mod officers;
+mod portal;
 mod rise;
 mod structures;
 mod war;
