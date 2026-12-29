@@ -10,21 +10,20 @@
 //! **Not there yet:** the shrines themselves and their gates, and the quests that bring points.
 
 mod openings;
-mod tables;
 #[cfg(test)]
 mod tests;
 
 use packets::agent::job::Job;
 use packets::agent::shrine::{
-    shrine_error, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate, ShrineStand,
-    ShrineWarRequest, ShrineWarResponse,
+    shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
+    ShrineStand, ShrineWarRequest, ShrineWarResponse,
 };
 use packets::Packet;
 
 use self::openings::{times, Openings, Seen};
-use self::tables::{Standing, Standings};
 use super::{career, character};
 use crate::clock::unix_now;
+use crate::persist::Kept;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::tick::Stage;
@@ -57,6 +56,20 @@ enum Shrine {
 
 impl Shrine {
     const ALL: [Shrine; 3] = [Shrine::Anubis, Shrine::Haroeris, Shrine::Selkis];
+}
+
+/// By the numbers of the shrines ([`Shrine`]).
+pub(super) struct Standings(pub(super) Kept<Standing>);
+
+/// How both sides stand for a shrine.
+#[derive(Clone, Default)]
+pub(super) struct Standing {
+    /// The start of its last opening that was decided, in seconds since 1970.
+    pub(super) opened: u64,
+    /// Whom it is open for: 0 nobody, 1 the traders and the hunters, 2 the thieves, 3 all.
+    pub(super) side: u8,
+    /// Since that opening.
+    pub(super) points: ShrinePoints,
 }
 
 fn standing(world: &World, shrine: Shrine) -> Standing {

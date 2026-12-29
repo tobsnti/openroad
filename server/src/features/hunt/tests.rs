@@ -1,14 +1,16 @@
-//! The snowmen, and what So-Ok gives for their flakes, in-process.
+//! The snowmen and the ghosts, and what So-Ok gives for what they leave, in-process.
 
-use packets::agent::prelude::TalkRequest;
+use packets::agent::prelude::{ItemUseEffect, ItemUseRequest, ItemUseResponse, TalkRequest};
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
-use super::{PINE, SNOWFLAKE, SNOWMAN, SO_OK};
+use super::bomb::{NOBODY, NOT_IN_TOWN};
+use super::{CANDY, GHOST, PINE, SNOWFLAKE, SNOWMAN, SO_OK};
 use crate::features::festival::api::{hold, Held};
+use crate::features::testing::client::select;
 use crate::features::testing::fight::{arena, armed, attack, monster_row};
 use crate::features::testing::gold::add_piles;
 use crate::features::testing::{
-    character, empty_shard, frames, npc, npc_row, row, send, shard, steps, unnumbered, wire,
+    character, empty_shard, frames, npc, npc_row, row, send, shard, steps, unnumbered, wire, REGION,
 };
 use crate::monster::Monster;
 use crate::nest::Tactics;
@@ -22,17 +24,33 @@ const MANGNYANG: u32 = 1933;
 /// `ITEM_EVENT_REPAIR_HAMMER`, the only gift these worlds have.
 const HAMMER: u32 = 24458;
 
-/// The nests of `npcpos`, a snowman as `characterdata_30000.txt:160` has him, the flake, the pine
-/// and the gift. A monster of level 1 drops 28 to 59 gold.
+/// `ITEM_ETC_HALLOWEEN_BOMB_EGG`
+const EGG: u32 = 26657;
+
+/// What the keys of what So-Ok says begin with.
+const WINTER: &str = "SN_TALK_QEV_SERVER_EVENT_QUEST_";
+const HALLOWEEN: &str = "SN_TALK_QEV_CH_EVENT_KISAENG_HALLOWEEN_";
+
+/// Where So-Ok stands, a step from the characters.
+const HERS: &str = "3861\t25000\t969.0\t0.0\t1400.0";
+
+/// The nests of `npcpos`, a snowman and a ghost as `characterdata_30000.txt` has them, So-Ok, what
+/// she takes and the gift. A monster of level 1 drops 28 to 59 gold.
 fn refdata(npcpos: &str) -> RefData {
     let mut refdata = arena(npcpos);
     let snowman = [
         "28811", "0", "30", "120", "10", "1", "11", "7", "1", "27", "24",
     ];
-    refdata.add_characters(&monster_row(snowman, &[])).unwrap();
+    let ghost = ["26665", "0", "0", "75", "6", "1", "13", "7", "1", "27", "0"];
+    for monster in [snowman, ghost] {
+        refdata.add_characters(&monster_row(monster, &[])).unwrap();
+    }
+    let so_ok = npc_row(SO_OK, "NPC_CH_EVENT_KISAENG1");
+    refdata.add_characters(&so_ok).unwrap();
     for (id, name, kind) in [
         ("28681", "ITEM_ETC_E091216_SNOWFLAKE", "9"),
         ("38837", "ITEM_ETC_E091216_PINE", "9"),
+        ("26662", "ITEM_ETC_HALLOWEEN_CANDY", "9"),
         ("24458", "ITEM_EVENT_REPAIR_HAMMER", "13"),
     ] {
         let item = [(1, id), (2, name), (9, "3"), (10, "3"), (11, kind)];
@@ -95,25 +113,26 @@ fn he_falls_after_eleven_hits() {
     assert_eq!(world.ground_items().count(), 0);
 }
 
+/// How many of each of `items` a thousand monsters of the kind `kind` leave for `hero`.
+fn left<const N: usize>(world: &mut World, hero: u32, kind: u32, items: [u32; N]) -> [usize; N] {
+    let place = world.player(hero).unwrap().character.position;
+    let monster = world.place_monster(kind, place).unwrap();
+    let left = (0..1000).flat_map(|_| world.more_drops(hero, monster));
+    let left = left.collect::<Vec<_>>();
+    items.map(|item| {
+        let such = left.iter().filter(|(_, left)| *left == Item::one(0, item));
+        such.count()
+    })
+}
+
 /// About half of the snowmen leave a flake and one in twenty a pine. Without the event none does,
 /// and no other monster ever.
 #[test]
 fn half_of_them_leave_a_snowflake() {
     let hero = character("Hero", 969.0, 1419.0);
-    let place = hero.position;
     let (mut world, cast) = shard(refdata(""), |_| {}, vec![hero]);
     let hero = cast[0].1;
-    let left = |world: &mut World, kind| {
-        let monster = world.place_monster(kind, place).unwrap();
-        let left = (0..1000).flat_map(|_| world.more_drops(hero, monster));
-        let left = left.collect::<Vec<_>>();
-        [SNOWFLAKE, PINE].map(|item| {
-            let such = left
-                .iter()
-                .filter(|drop| **drop == (hero, Item::one(0, item)));
-            such.count()
-        })
-    };
+    let left = |world: &mut World, kind| left(world, hero, kind, [SNOWFLAKE, PINE]);
     assert_eq!(left(&mut world, SNOWMAN), [0, 0]);
     hold(&mut world, "snowmen", Held::Now);
     assert_eq!(left(&mut world, MANGNYANG), [0, 0]);
@@ -138,30 +157,34 @@ fn asks(world: &mut World, session: SessionId) -> (u16, Vec<u8>) {
     said.expect("she answers")
 }
 
-fn says(what: char) -> (u16, Vec<u8>) {
+fn says(talk: &str, what: char) -> (u16, Vec<u8>) {
     wire(TalkMenu::List {
-        text: format!("SN_TALK_QEV_SERVER_EVENT_QUEST_{what}"),
+        text: format!("{talk}{what}"),
         entries: vec!["SN_TALK_COMMON_EXIT".to_owned()],
     })
+}
+
+/// A character at So-Ok's with `bag` and room for three items.
+fn visitor(name: &str, bag: Vec<Item>) -> Character {
+    Character {
+        inventory_size: 16,
+        bag,
+        ..character(name, 969.0, 1419.0)
+    }
+}
+
+fn bag(world: &World, uid: u32) -> Vec<Item> {
+    unnumbered(&world.player(uid).unwrap().character.bag)
 }
 
 /// Rich has what two gifts cost, and more, but room for one. He gets it, and has to make room for
 /// the other; Poor lacks a flake.
 #[test]
 fn so_ok_has_gifts_for_flakes_and_pines() {
-    let place = format!("{SO_OK}\t25000\t969.0\t0.0\t1400.0");
-    let mut refdata = refdata(&place);
-    let so_ok = npc_row(SO_OK, "NPC_CH_EVENT_KISAENG1");
-    refdata.add_characters(&so_ok).unwrap();
-    let hero = |name, bag| Character {
-        inventory_size: 16,
-        bag,
-        ..character(name, 969.0, 1419.0)
-    };
     let rich = vec![Item::new(13, SNOWFLAKE, 25), Item::new(14, PINE, 3)];
     let poor = vec![Item::new(13, SNOWFLAKE, 9), Item::new(14, PINE, 1)];
-    let cast = vec![hero("Rich", rich), hero("Poor", poor.clone())];
-    let (mut world, cast) = shard(refdata, |_| {}, cast);
+    let cast = vec![visitor("Rich", rich), visitor("Poor", poor.clone())];
+    let (mut world, cast) = shard(refdata(HERS), |_| {}, cast);
     let [(rich, his), (poorer, theirs)] = cast[..] else {
         panic!("two came");
     };
@@ -169,16 +192,83 @@ fn so_ok_has_gifts_for_flakes_and_pines() {
     assert!(world.topics(his, so_ok).is_empty());
     hold(&mut world, "snowmen", Held::Now);
 
-    let bag = |world: &World, uid| unnumbered(&world.player(uid).unwrap().character.bag);
     let paid = [
         Item::new(13, SNOWFLAKE, 15),
         Item::new(14, PINE, 2),
         Item::one(15, HAMMER),
     ];
     for answer in ['C', 'D'] {
-        assert_eq!(asks(&mut world, rich), says(answer));
+        assert_eq!(asks(&mut world, rich), says(WINTER, answer));
         assert_eq!(bag(&world, his), paid);
     }
-    assert_eq!(asks(&mut world, poorer), says('E'));
+    assert_eq!(asks(&mut world, poorer), says(WINTER, 'E'));
     assert_eq!(bag(&world, theirs), poor);
+}
+
+/// At Halloween about half of the ghosts leave a candy, and each is worth a gift. Who has none
+/// hears of the event again.
+#[test]
+fn so_ok_has_a_gift_for_a_candy() {
+    let hero = visitor("Hero", vec![Item::one(13, CANDY)]);
+    let (mut world, cast) = shard(refdata(HERS), |_| {}, vec![hero]);
+    let (session, hero) = cast[0];
+    hold(&mut world, "halloween", Held::Now);
+    for answer in ['C', 'A'] {
+        assert_eq!(asks(&mut world, session), says(HALLOWEEN, answer));
+        assert_eq!(bag(&world, hero), [Item::one(13, HAMMER)]);
+    }
+    let [candies] = left(&mut world, hero, GHOST, [CANDY]);
+    assert!((400..600).contains(&candies), "{candies}");
+}
+
+/// Hero with two eggs, and Ada beside him.
+fn throwers(mut refdata: RefData) -> (World, [(SessionId, u32); 2]) {
+    let egg = [(1, "26657"), (9, "3"), (10, "3"), (11, "9"), (57, "10")];
+    refdata.add_items(&row(161, &egg)).unwrap();
+    let hero = visitor("Hero", vec![Item::new(13, EGG, 2)]);
+    let cast = vec![hero, character("Ada", 969.0, 1449.0)];
+    let (world, cast) = shard(refdata, |_| {}, cast);
+    (world, cast.try_into().expect("two came"))
+}
+
+/// The client of `session` uses the eggs; what it is told.
+fn throws(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    frames(world, session);
+    let type_id = 0x04EC;
+    send(world, session, ItemUseRequest::Simple { slot: 13, type_id });
+    frames(world, session)
+}
+
+/// Hero keeps his eggs until he has selected Ada, whose client hears that one hit her.
+#[test]
+fn a_bomb_hits_the_character_that_is_selected() {
+    let (mut world, [(hero, his), (ada, hers)]) = throwers(refdata(""));
+    let refused = [wire(ItemUseResponse::Error { code: NOBODY })];
+    assert_eq!(throws(&mut world, hero), refused);
+    select(&mut world, hero, his);
+    assert_eq!(throws(&mut world, hero), refused);
+
+    select(&mut world, hero, hers);
+    frames(&mut world, ada);
+    let thrown = wire(ItemUseResponse::Success {
+        slot: 13,
+        remaining: 1,
+        type_id: 0x04EC,
+    });
+    let hit = wire(ItemUseEffect {
+        unique_id: hers,
+        ref_id: EGG,
+    });
+    assert_eq!(throws(&mut world, hero), [thrown, hit.clone()]);
+    assert_eq!(frames(&mut world, ada), [hit]);
+}
+
+#[test]
+fn no_bomb_is_thrown_outside_a_town() {
+    let mut refdata = refdata("");
+    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    let (mut world, [(hero, _), (_, hers)]) = throwers(refdata);
+    select(&mut world, hero, hers);
+    let refused = [wire(ItemUseResponse::Error { code: NOT_IN_TOWN })];
+    assert_eq!(throws(&mut world, hero), refused);
 }

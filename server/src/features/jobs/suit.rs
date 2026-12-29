@@ -3,7 +3,7 @@
 //! In a fight and with a transport out it stays on. Other modules may mind the change too
 //! ([`Registrar::bars_suit`]).
 
-use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::job::Job;
 use sro_textdata::itemdata::ItemDataRow;

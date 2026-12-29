@@ -92,6 +92,7 @@ pub mod shrine_war;
 pub mod siege;
 pub mod skill_window;
 pub mod slot;
+pub mod splat;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
@@ -238,6 +239,7 @@ impl Plugin for HudPlugin {
                 siege::SiegeHudPlugin,
                 // How both sides stand in the war of the job guilds for the shrines of Egypt.
                 shrine_war::ShrineWarPlugin,
+                splat::SplatPlugin,
             ),
             (
                 // What serves all windows and is none itself.

@@ -238,15 +238,16 @@ pub fn apply_quest_updates(
     }
 }
 
-/// 0x30EC: what there is to tell of a quest, over the world
-/// [F OpenVSRO, e404152d5].
+/// 0x30EC: what there is to tell of a quest, over the world, in the words of its own or
+/// in those of the windows [F OpenVSRO, e404152d5].
 pub fn tell_quest_notices(
     mut notices: MessageReader<QuestNotice>,
     tables: Res<Tables>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for notice in notices.read() {
-        if let Some(text) = tables.speech_text.get(&notice.text) {
+        let own = tables.speech_text.get(&notice.text);
+        if let Some(text) = own.or_else(|| tables.ui_strings.get(&notice.text)) {
             toasts.write(ShowToast::new(ToastKind::QuestUpdate, text));
         }
     }

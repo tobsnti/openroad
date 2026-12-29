@@ -48,6 +48,7 @@ use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
 mod death_model;
+pub mod fade;
 mod idle;
 mod ready;
 mod ride;
@@ -422,6 +423,7 @@ impl Plugin for PlayerPlugin {
             .add_plugins((
                 body_shape::plugin,
                 death_model::plugin,
+                fade::plugin,
                 idle::plugin,
                 ready::plugin,
                 ride::plugin,

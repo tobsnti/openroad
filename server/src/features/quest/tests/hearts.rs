@@ -193,12 +193,12 @@ fn a_monster_can_have_a_heart() {
     let (mut world, _, uid) = collector(Vec::new());
     let hearts = found(&mut world, uid, PREY).len();
     assert!((50..160).contains(&hearts), "{hearts}");
-    assert_eq!(found(&mut world, uid, SMALL), []);
+    assert!(found(&mut world, uid, SMALL).is_empty());
     let bag = (13..19).map(|slot| Item::new(slot, HEART, 50));
     world.player_mut(uid).unwrap().character.bag = bag.collect();
-    assert_eq!(found(&mut world, uid, PREY), []);
+    assert!(found(&mut world, uid, PREY).is_empty());
     let (mut world, cast) = heroes(vec![Vec::new()]);
-    assert_eq!(found(&mut world, cast[0].1, PREY), []);
+    assert!(found(&mut world, cast[0].1, PREY).is_empty());
 }
 
 /// Each of a party that shares has its own chance.
