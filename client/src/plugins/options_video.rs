@@ -36,6 +36,7 @@ use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::graphics::{FoliageMode, RenderMode, RenderScale, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::settings::options::{GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
@@ -69,6 +70,12 @@ const LIST_H: f32 = 191.0;
 /// Row pitch of the 4th-gen slot list; the classic tree carries no pitch, and
 /// the row inventory there is `[U]`.
 const ROW_H: f32 = 22.0;
+/// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
+/// (`ifverticalscroll.txt`).
+const BAR: f32 = 16.0;
+/// The name column of a row. The value column keeps its 132 px, so the bar takes
+/// its width from this column, which was 196.
+const NAME_W: f32 = 180.0;
 
 /// Every text in the pane takes its size from the tree: all eight blocks of the
 /// live `APPLY_UI_4TH` branch carry `FontIndex=0` — the two profile tabs
@@ -800,30 +807,33 @@ pub(crate) fn spawn_video_pane(
     }
 
     // The detail list. The original scrolls it; the 12-slot pool in the
-    // 4th-gen tree is a viewport height, not the row inventory, so all 13
-    // named rows are laid out and the list clips.
-    pane.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(LIST_X),
-            top: Val::Px(LIST_Y),
-            width: Val::Px(LIST_W),
-            height: Val::Px(LIST_H),
-            flex_direction: FlexDirection::Column,
-            overflow: Overflow::clip(),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.2)),
-        Pickable::IGNORE,
-    ))
-    .with_children(|list| {
-        for row in &DETAIL_ROWS {
-            spawn_detail_row(list, &font, ui_strings, row, options);
-        }
-        for row in EXTRA_ROWS {
-            spawn_extra_row(list, &font, row);
-        }
-    });
+    // 4th-gen tree is a viewport height, not the row inventory, so all rows
+    // are laid out and the wheel and the bar move them, as in the Key Map pane.
+    let place = (LIST_X, LIST_Y, LIST_W - BAR, LIST_H);
+    let bar = (LIST_X + LIST_W - BAR, LIST_Y + BAR, BAR, LIST_H - 3.0 * BAR);
+    let rows_h = (DETAIL_ROWS.len() + EXTRA_ROWS.len()) as f32 * ROW_H;
+    spawn_scroll_list(pane, asset_server, place, bar, ROW_H, 1.0)
+        .insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.2)))
+        .with_children(|list| {
+            // as high as its rows, which the list itself would squeeze to its own height
+            list.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: px(rows_h),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|rows| {
+                for row in &DETAIL_ROWS {
+                    spawn_detail_row(rows, &font, ui_strings, row, options);
+                }
+                for row in EXTRA_ROWS {
+                    spawn_extra_row(rows, &font, row);
+                }
+            });
+        });
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,6 +1070,7 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
             width: Val::Percent(100.0),
             height: Val::Px(ROW_H),
             flex_direction: FlexDirection::Row,
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(Val::Px(4.0)),
             ..default()
@@ -1085,7 +1096,7 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
             },
             TextColor(OPENROAD_COLOR),
             Node {
-                width: Val::Px(196.0),
+                width: Val::Px(NAME_W),
                 ..default()
             },
             Pickable::IGNORE,
@@ -1139,6 +1150,7 @@ fn spawn_detail_row(
             width: Val::Percent(100.0),
             height: Val::Px(ROW_H),
             flex_direction: FlexDirection::Row,
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(Val::Px(4.0)),
             ..default()
@@ -1199,7 +1211,7 @@ fn spawn_detail_row(
             },
             TextColor(if live { LABEL_COLOR } else { UNBACKED_COLOR }),
             Node {
-                width: Val::Px(196.0),
+                width: Val::Px(NAME_W),
                 ..default()
             },
             Pickable::IGNORE,
@@ -1540,6 +1552,44 @@ pub(crate) fn apply_bloom_option(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::hud::window_smoke::layout_app;
+    use bevy::ui::ComputedNode;
+
+    /// The whole pane, laid out.
+    fn laid_out() -> App {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        let assets = app.world().resource::<AssetServer>().clone();
+        let (strings, options) = (ClientUiStrings::default(), GameOptions::default());
+        let mut commands = app.world_mut().commands();
+        commands
+            .spawn(Node::default())
+            .with_children(|pane| spawn_video_pane(pane, &assets, &strings, &options));
+        app.world_mut().flush();
+        app.update();
+        app
+    }
+
+    /// The list shows nine of its 18 rows. The others, among them the preset,
+    /// the render scale and the grass, have to be there at their full height,
+    /// for the wheel and the bar to reach them.
+    #[test]
+    fn the_detail_list_scrolls_through_all_its_rows() {
+        let mut app = laid_out();
+        let world = app.world_mut();
+        let mut nodes = world.query::<(&Node, &ComputedNode)>();
+        let (_, list) = nodes
+            .iter(world)
+            .find(|(node, _)| node.overflow == Overflow::scroll_y())
+            .expect("one list scrolls");
+        assert_eq!(list.size().y, LIST_H);
+        let rows = (DETAIL_ROWS.len() + EXTRA_ROWS.len()) as f32;
+        assert_eq!(list.content_size().y, rows * ROW_H);
+        let squeezed = nodes
+            .iter(world)
+            .filter(|(node, computed)| node.height == Val::Px(ROW_H) && computed.size().y != ROW_H)
+            .count();
+        assert_eq!(squeezed, 0, "rows squeezed below their height");
+    }
 
     /// The resolution is a *control*. The pure stepper must
     /// visit every mode the monitor offers and come back — a combo box that
