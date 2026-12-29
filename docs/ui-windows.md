@@ -127,7 +127,7 @@ block's name.
 The layer comes from the `ebene` column of `class_layouts.tsv`: the name of a
 constant of `hud::layer` in lower case (`system`); empty is a window.
 `WindowGluePlugin` (`client/src/core/window_glue.rs`) puts every built root on
-the UI camera and on its layer, unless a scene has done so already.
+the UI camera and on its layer.
 
 ## Building blocks
 

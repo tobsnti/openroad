@@ -5,8 +5,7 @@
 //! gives each new root what the rest of the client looks for on it: the UI
 //! camera, and the layer its class stands on. The class names its layer in the
 //! `ebene` column of `class_layouts.tsv`, by a constant of [`layer`] in lower
-//! case (`system`); no name is a window. What a scene has put on a root itself
-//! stays.
+//! case (`system`); no name is a window.
 
 use bevy::prelude::*;
 use bevy::ui::{GlobalZIndex, UiTargetCamera};
@@ -25,23 +24,19 @@ impl Plugin for WindowGluePlugin {
 
 fn put_on_the_interface(
     add: On<Add<WindowRoot>>,
-    roots: Query<(&WindowRoot, Has<UiTargetCamera>, Has<GlobalZIndex>)>,
+    roots: Query<&WindowRoot>,
     register: Res<WindowRegister>,
     cameras: Query<Entity, With<Camera2d>>,
     mut commands: Commands,
 ) {
-    let Ok((WindowRoot(id), on_camera, on_layer)) = roots.get(add.entity) else {
+    let Ok(WindowRoot(id)) = roots.get(add.entity) else {
         return;
     };
     let mut root = commands.entity(add.entity);
-    if !on_camera {
-        if let Some(camera) = cameras.iter().next() {
-            root.insert(UiTargetCamera(camera));
-        }
+    if let Some(camera) = cameras.iter().next() {
+        root.insert(UiTargetCamera(camera));
     }
-    if !on_layer {
-        root.insert(layer_of(register.class_of(*id)));
-    }
+    root.insert(layer_of(register.class_of(*id)));
 }
 
 /// The layer a class stands on: the one its row names, a window if it names
@@ -53,36 +48,11 @@ fn layer_of(class: Option<&str>) -> GlobalZIndex {
     });
     match row.and_then(|row| row.layer) {
         None => layer::WINDOW,
-        Some(name) => layer_named(&name).unwrap_or_else(|| {
+        Some(name) => layer::named(&name).unwrap_or_else(|| {
             warn!("class_layouts.tsv: {name:?} is no layer, the window stands on `window`");
             layer::WINDOW
         }),
     }
-}
-
-/// The constants of [`layer`] by name.
-fn layer_named(name: &str) -> Option<GlobalZIndex> {
-    Some(match name {
-        "debug" => layer::DEBUG,
-        "lightning" => layer::LIGHTNING,
-        "nameplate" => layer::NAMEPLATE,
-        "message" => layer::MESSAGE,
-        "damage" => layer::DAMAGE,
-        "standing" => layer::STANDING,
-        "standing_popup" => layer::STANDING_POPUP,
-        "window" => layer::WINDOW,
-        "menu" => layer::MENU,
-        "question" => layer::QUESTION,
-        "notice" => layer::NOTICE,
-        "tooltip" => layer::TOOLTIP,
-        "dragged" => layer::DRAGGED,
-        "system" => layer::SYSTEM,
-        "help" => layer::HELP,
-        "disconnected" => layer::DISCONNECTED,
-        "fade" => layer::FADE,
-        "loading" => layer::LOADING,
-        _ => return None,
-    })
 }
 
 #[cfg(test)]
@@ -160,7 +130,7 @@ mod tests {
             .filter(|row| {
                 row.layer
                     .as_deref()
-                    .is_some_and(|name| layer_named(name).is_none())
+                    .is_some_and(|name| layer::named(name).is_none())
             })
             .map(|row| &row.class)
             .collect();
@@ -210,24 +180,5 @@ mod tests {
         };
         assert!(taken(Vec2::new(400.0, 300.0)), "over the frame");
         assert!(!taken(Vec2::new(50.0, 50.0)), "beside the window");
-    }
-
-    /// What a scene has put on a root stays.
-    #[test]
-    fn what_a_root_has_it_keeps() {
-        let (mut app, _) = glue_app();
-        let mine = app.world_mut().spawn_empty().id();
-        let root = app
-            .world_mut()
-            .spawn((
-                WindowRoot(WindowId("mine")),
-                UiTargetCamera(mine),
-                layer::MENU,
-            ))
-            .id();
-        app.update();
-        let world = app.world();
-        assert_eq!(world.get::<UiTargetCamera>(root).map(|c| c.0), Some(mine));
-        assert_eq!(world.get::<GlobalZIndex>(root), Some(&layer::MENU));
     }
 }

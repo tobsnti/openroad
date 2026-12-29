@@ -55,3 +55,29 @@ pub const DISCONNECTED: GlobalZIndex = above(HELP);
 pub const FADE: GlobalZIndex = above(DISCONNECTED);
 /// A loading screen covers everything.
 pub const LOADING: GlobalZIndex = above(FADE);
+
+/// The layer a data file names: a constant of this module by its name in lower
+/// case (`system`). A new layer takes a line here.
+pub fn named(name: &str) -> Option<GlobalZIndex> {
+    Some(match name {
+        "debug" => DEBUG,
+        "lightning" => LIGHTNING,
+        "nameplate" => NAMEPLATE,
+        "message" => MESSAGE,
+        "damage" => DAMAGE,
+        "standing" => STANDING,
+        "standing_popup" => STANDING_POPUP,
+        "window" => WINDOW,
+        "menu" => MENU,
+        "question" => QUESTION,
+        "notice" => NOTICE,
+        "tooltip" => TOOLTIP,
+        "dragged" => DRAGGED,
+        "system" => SYSTEM,
+        "help" => HELP,
+        "disconnected" => DISCONNECTED,
+        "fade" => FADE,
+        "loading" => LOADING,
+        _ => return None,
+    })
+}
