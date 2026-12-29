@@ -146,10 +146,12 @@ impl OptionsTab {
     /// The pane's own height from `ifoption.txt` — `GDR_OPTION_WND_*` are
     /// all `11,62,364,H` but H differs per pane: video `:167`, input `:110`
     /// and game `:91` are 313, audio `:148` is 219, camera `:129` is 212.
+    /// Audio carries one group of ours below the data's three, and is that much
+    /// taller (`options_audio::PANE_H`).
     fn pane_height(self) -> f32 {
         match self {
             OptionsTab::Video | OptionsTab::Game | OptionsTab::Input => CONTENT_H,
-            OptionsTab::Audio => 219.0,
+            OptionsTab::Audio => crate::plugins::options_audio::PANE_H,
             OptionsTab::Camera => 212.0,
         }
     }
@@ -740,13 +742,14 @@ mod test {
     /// `ifoption.txt` — the five `GDR_OPTION_WND_*` panes are `11,62,364,H`
     /// with H **per pane**: video `:167`, input `:110` and game `:91` are
     /// 313, audio `:148` is 219 and camera `:129` is 212. The shell used to
-    /// apply 313 to all five, leaving the camera pane +101 too tall.
+    /// apply 313 to all five, leaving the camera pane +101 too tall. Audio is
+    /// the data's 219 and the one group of ours.
     #[test]
     fn each_options_pane_uses_its_own_ifoption_height() {
         assert_eq!(OptionsTab::Video.pane_height(), 313.0);
         assert_eq!(OptionsTab::Input.pane_height(), 313.0);
         assert_eq!(OptionsTab::Game.pane_height(), 313.0);
-        assert_eq!(OptionsTab::Audio.pane_height(), 219.0);
+        assert_eq!(OptionsTab::Audio.pane_height(), 219.0 + 64.0);
         assert_eq!(OptionsTab::Camera.pane_height(), 212.0);
     }
 

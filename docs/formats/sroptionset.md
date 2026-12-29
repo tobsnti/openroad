@@ -56,6 +56,9 @@ Notes / UNKNOWNs:
   **video** block only; the keymap, audio and Setting-tab defaults come from a
   real `.dat` — see "Shipped defaults" below.
 - KeyMap VK→Bevy `KeyCode` translation is deferred to the UI layer.
+- `audio.master_volume` is openroad's own (0..=100; 100 leaves the three
+  channels as they are). The original has no id for it, so it lives in
+  `user_settings.yaml` only and an import leaves it alone.
 
 ## Measured against a real file (2026-11-02)
 

@@ -908,7 +908,7 @@ const PRESET_STEPS: [Option<QualityPreset>; 7] = [
 ];
 /// Openroad additions are drawn in their own colour so a screenshot never
 /// suggests the original had this control.
-const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
+pub(crate) const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
 /// Marks a row whose change applies instantly but does **not** survive a
 /// restart — see [`ExtraRow::value_text`].
 const SESSION_ONLY: &str = "(session only)";
