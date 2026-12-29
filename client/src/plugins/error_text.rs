@@ -1340,6 +1340,14 @@ const STALL: &[ErrorRow] = &[
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
     },
+    // The client's own refusal of a stall while the box of alchemy is open, which no server sends
+    // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].
+    ErrorRow {
+        code: 0x5416,
+        shown: Shown::Line,
+        key: "UIIT_MSG_REINFORCERR_CANNOT_OPEN_FLEAMARKET",
+        fallback: "Cannot open a shop while conducting alchemy.",
+    },
 ];
 
 /// Category 15 — a logout, or the end of its countdown, refused by 0xB005 or

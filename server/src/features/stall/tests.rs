@@ -2,6 +2,7 @@
 //! clients, and the rules around it. No capture has a stall: what is expected
 //! here is the original's [F OpenVSRO, 3fd41c714].
 
+mod decoration;
 mod network;
 
 use bytes::Bytes;
@@ -11,8 +12,10 @@ use packets::agent::stall::{StallCreateRequest, StallTalkRequest};
 
 use super::state::Stalls;
 use crate::features::combat::api::kill;
+use crate::features::jobs::goes_by;
 use crate::features::murder::testing::guilty;
 use crate::features::testing::scene::{item, itemdata, with_bag, Scene, BLADE, POTION, TRADE_GOOD};
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     character, enter, frames, item_log, pet_is_out, pet_rows, send, shard, steps, teleport,
     unnumbered,
@@ -476,6 +479,30 @@ fn the_chat_of_a_stall() {
         B< 3026 09 0400 42656C61 0200 4869
         C> 7025 09 02 0200 4869
         C< B025 02 0500 09 02
+        ",
+    );
+}
+
+/// In the suit of its job a character goes by its alias at a stall too
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn who_wears_a_suit_speaks_at_a_stall_by_its_alias() {
+    let mut refdata = itemdata();
+    add_suits(&mut refdata);
+    let (world, who) = shard(refdata, |_| {}, cast());
+    let mut scene = Scene { world, who };
+    let bela = scene.who[B].1;
+    goes_by(&mut scene.world, bela, "Fox");
+    let worn = &mut scene.world.player_mut(bela).unwrap().character.equipment;
+    worn.push(Item::one(SUIT_SLOT, SUITS[0]));
+    scene.play(OPEN);
+    scene.play(ENTER_EMPTY);
+    scene.play(
+        "
+        B> 7025 09 01 0200 4869
+        A< 3026 09 0300 466F78 0200 4869
+        B< B025 01 09 01
+        B< 3026 09 0300 466F78 0200 4869
         ",
     );
 }

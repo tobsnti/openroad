@@ -10,6 +10,8 @@
 //!
 //! Who keeps a stall is at a clip of its own (80) until the stall closes [F OpenVSRO, e404152d5].
 //! That is no [`Posture`]: the [`StallOwner`] on it says so, whatever the server tells of it besides.
+//! A pet whose owner keeps one is at the same clip, if its body has it: its [`Posture::AtStall`]
+//! says so (`plugins::cos::stall`).
 //!
 //! **Ours** are two things. The original plays `SIT_DOWN` over a `SIT` that runs already; a body
 //! here plays one clip at a time, so they follow each other. And here the character stays where it
@@ -24,6 +26,7 @@ use packets::agent::prelude::{CharacterActionRequest, EntityStateUpdate};
 use super::{
     BodyAnim, DeadWrapper, KnockedDown, MovementAnims, OneShotAttack, Player, PlayerMoveOrder,
 };
+use crate::commands::AnimationLibrary;
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::net::entities::NetworkEntities;
@@ -52,6 +55,8 @@ pub enum Posture {
     GetsUp {
         left: f32,
     },
+    /// A pet at the stall of its owner, until it closes.
+    AtStall,
 }
 
 impl Posture {
@@ -73,6 +78,7 @@ impl Posture {
             Self::SitsDown { .. } | Self::Sits => Some(Self::Sits),
             Self::GetsUp { left } if left > secs => Some(Self::GetsUp { left: left - secs }),
             Self::GetsUp { .. } => None,
+            Self::AtStall => Some(Self::AtStall),
         }
     }
 
@@ -81,8 +87,16 @@ impl Posture {
             Self::SitsDown { .. } => SIT_DOWN,
             Self::Sits => SIT,
             Self::GetsUp { .. } => STAND_UP,
+            Self::AtStall => KEEP_STALL,
         }
     }
+}
+
+/// Whether the body of `library` has the clip of a stall. A pet has it or not by its model, and
+/// the original has it sit only if it does [F OpenVSRO, e404152d5: `CICCos::OnTimer`].
+pub fn has_stall_clip(library: &AnimationLibrary) -> bool {
+    let mut clips = library.entries.iter();
+    clips.any(|clip| clip.group == "default" && clip.anim_type == KEEP_STALL)
 }
 
 /// Whether the player sits, sits down or gets up.
@@ -296,6 +310,22 @@ mod tests {
         app.update();
         let closed = app.world().entity(body);
         assert_eq!(closed.get::<MovementAnims>().unwrap().current, 0);
+    }
+
+    #[test]
+    fn a_pet_at_the_stall_of_its_owner_is_at_the_clip_of_a_stall() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .add_systems(Update, play_postures);
+        let body = app.world_mut().spawn(body()).id();
+        app.world_mut().spawn(Posture::AtStall).add_child(body);
+        app.update();
+        let kept = app.world().entity(body);
+        assert_eq!(kept.get::<MovementAnims>().unwrap().current, KEEP_STALL);
+        let player = kept.get::<AnimationPlayer>().unwrap();
+        let playing = player.animation(AnimationNodeIndex::new(KEEP_STALL as usize));
+        let repeats = playing.map(|clip| clip.repeat_mode());
+        assert_eq!(repeats, Some(RepeatAnimation::Forever));
     }
 
     #[test]

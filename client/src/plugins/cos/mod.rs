@@ -18,6 +18,7 @@ pub mod grab;
 pub mod pet;
 pub mod riding;
 pub mod spawn;
+mod stall;
 
 use bevy::prelude::*;
 
@@ -179,6 +180,7 @@ impl Plugin for CosPlugin {
                 )
                     .run_if(in_playable_world),
             )
+            .add_systems(Update, stall::sit_with_owner.run_if(in_playable_world))
             // Ground alignment tilts the mount, then the riders are slaved onto
             // the settled transform — same frame, in that order, and both after
             // everything that moves entities.
