@@ -11,16 +11,16 @@ use crate::features::siege::war::end;
 use crate::store::Item;
 
 /// `ITEM_FORT_MANUAL_BATTLECAMP` and `ITEM_FORT_MANUAL_BARRICADE` in the itemdata.
-const CAMP: u32 = 10590;
+pub(super) const CAMP: u32 = 10590;
 const BARS: u32 = 10591;
 
 /// The numbers of the places for them, and of the gate.
-const CAMP_PLACE: u32 = 127;
+pub(super) const CAMP_PLACE: u32 = 127;
 const BARS_PLACE: u32 = 109;
 const GATE_PLACE: u32 = 88;
 
 /// With the two items as in the user's data: how far they reach, and whose posts they are for.
-fn with_items(mut refdata: RefData) -> RefData {
+pub(super) fn with_items(mut refdata: RefData) -> RefData {
     for (id, reach, posts) in [(CAMP, "200", "3"), (BARS, "100", "7")] {
         let id = id.to_string();
         let what = [(1, &*id), (94, reach), (126, posts)];
@@ -32,7 +32,7 @@ fn with_items(mut refdata: RefData) -> RefData {
 }
 
 /// What the character is sent who has one such item and uses it at the place.
-fn builds(
+pub(super) fn builds(
     world: &mut World,
     who: (SessionId, u32),
     item: u32,

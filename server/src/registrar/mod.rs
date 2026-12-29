@@ -123,6 +123,7 @@ pub struct Registrar {
     gm_level: Option<GmLevel>,
     guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
+    war_dead: Option<(InWar, WarReturn)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// The worn slots that are not the inventory's own.
@@ -160,6 +161,8 @@ type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
 type SetPost = fn(&mut World, u32, u32, u8);
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
+type InWar = fn(&World, u32) -> bool;
+type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
@@ -827,6 +830,14 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the structures");
     }
 
+    /// The war for the fortresses, for whoever dies in it: `in_war` says whether the character
+    /// `uid` is in a fortress while there is war, and `comes_back` where it comes back to from
+    /// its death there. One module says so.
+    pub fn war_dead(&mut self, in_war: InWar, comes_back: WarReturn) {
+        let other = self.war_dead.replace((in_war, comes_back));
+        assert!(other.is_none(), "two modules have the war");
+    }
+
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
     /// the character `uid` can use the item `ref_id` now, or the code its client
     /// is told while it keeps the item. `used` is called when it has one less
@@ -1444,6 +1455,19 @@ impl World {
         if let Some((_, struck)) = self.registrar().structures {
             struck(self, by, structure, damage);
         }
+    }
+
+    /// Whether the character `uid` is in the war for a fortress ([`Registrar::war_dead`]).
+    pub(crate) fn in_war(&self, uid: u32) -> bool {
+        let war = self.registrar().war_dead;
+        war.is_some_and(|(in_war, _)| in_war(self, uid))
+    }
+
+    /// Where the character `uid` comes back to from a death in the war for a fortress, if it is
+    /// in one ([`Registrar::war_dead`]).
+    pub(crate) fn war_return(&mut self, uid: u32) -> Option<Position> {
+        let (_, comes_back) = self.registrar().war_dead?;
+        self.in_war(uid).then(|| comes_back(self, uid)).flatten()
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its

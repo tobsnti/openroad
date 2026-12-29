@@ -14,6 +14,9 @@ use crate::walk::in_world;
 
 /// A region of the fortress (`refregion.txt`: `FORT_JA_AREA`).
 pub(super) const INSIDE: u16 = 17221;
+/// Where its holder comes back in a war, and where the gates before it are.
+pub(super) const REVIVAL: u16 = 17735;
+pub(super) const OUTSIDE: u16 = 23719;
 
 pub(super) const HEART: u32 = 19538;
 pub(super) const TOWER: u32 = 19521;
@@ -47,15 +50,26 @@ pub(super) fn inside(x: f32) -> Position {
     }
 }
 
-/// [`refdata`] with the fortress of Jangan, a teleporter there and in the town, and a sword to
-/// fight with.
+/// [`refdata`] with the fortress of Jangan, the teleporter of its town, one before it, one in it
+/// and that of its holder, and a sword to fight with.
 pub(super) fn fortress() -> RefData {
     let mut refdata = town_data(arena(""));
-    // Blanks follow this name in the user's data.
+    // Of the user's data (`teleportdata.txt`, `teleportlink.txt`, `teleportbuilding.txt`). Blanks
+    // follow the first name there.
     let gates = "1\t1\tGATE_CH   \t2094\tSN\t25000\t969\t0\t1369\t150\t1\t0\t1\n\
-                 1\t49\tGATE_JA_FORT_GATE1\t0\tSN\t17221\t812\t31\t677\t200\t0\t0\t2\n";
-    refdata.add_teleports([gates, "", ""]).unwrap();
-    refdata.add_regions(&format!("{INSIDE}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"));
+                 1\t46\tGATE_CH_FORT_GATE1\t23269\tSN\t23719\t465\t145\t363\t200\t0\t0\t1\n\
+                 1\t49\tGATE_JA_FORT_GATE1\t22902\tSN\t17221\t812\t31\t677\t200\t0\t0\t2\n\
+                 1\t54\tGATE_JA_REVIVAL_GATE\t22907\tSN\t17735\t795\t0\t1407\t300\t0\t0\t2\n";
+    let leads_in = format!("1\t46\t49\t0\t0\t0\t0\t2{}\n", "\t0".repeat(14));
+    let buildings = [("23269", "1"), ("22902", "1"), ("22907", "2")];
+    let buildings = buildings.map(|(id, kind)| row(58, &[(0, "1"), (1, id), (12, kind)]));
+    let buildings = buildings.join("\n");
+    refdata
+        .add_teleports([gates, &leads_in, &buildings])
+        .unwrap();
+    for region in [INSIDE, REVIVAL] {
+        refdata.add_regions(&format!("{region}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"));
+    }
     let mut zones = String::new();
     for (x, (place, name, object, kind, id, hp)) in (950_u16..).zip(PLACES) {
         let (id, object) = (id.to_string(), format!("STRUCTURE_{object}"));

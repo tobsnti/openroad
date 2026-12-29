@@ -78,9 +78,13 @@ fn a_server_that_starts_in_a_war_goes_on_with_the_rest_of_it() {
 
 /// Eight characters in the town without a guild, Hero, Kiro and Zoe in front.
 fn crowd() -> (World, Vec<(SessionId, u32)>) {
+    crowd_in(refdata())
+}
+
+pub(super) fn crowd_in(refdata: RefData) -> (World, Vec<(SessionId, u32)>) {
     let names = ["Hero", "Kiro", "Zoe", "Nemo", "Ada", "Ben", "Cleo", "Dan"];
     let cast = names.map(|name| rich(name, 970.0));
-    shard(refdata(), |_| {}, cast.into())
+    shard(refdata, |_| {}, cast.into())
 }
 
 /// The character of `who` comes into the guild of `master`.
@@ -89,8 +93,15 @@ fn joins(world: &mut World, master: SessionId, (session, unique_id): (SessionId,
     answer(world, session, &[1, 1]);
 }
 
+/// The guild of `who`, its master, comes into the union of the guild of `master`.
+pub(super) fn allies(world: &mut World, master: SessionId, who: (SessionId, u32)) {
+    let target_unique_id = who.1;
+    send(world, master, UnionInviteRequest { target_unique_id });
+    answer(world, who.0, &[1, 1]);
+}
+
 /// The guild of `master` comes from level 1 to level 3, and the last gold goes for it.
-fn rises(world: &mut World, (session, uid): (SessionId, u32)) {
+pub(super) fn rises(world: &mut World, (session, uid): (SessionId, u32)) {
     let character = &mut world.player_mut(uid).unwrap().character;
     (character.gold, character.skill_points) = (12_000_000, 55_800);
     send(world, session, GuildDonateRequest { amount: 55_800 });
@@ -330,9 +341,8 @@ fn a_guild_of_the_holders_union_defends_the_fortress_once_it_has_applied() {
         founds(&mut world, who.0, guild);
         rises(&mut world, who);
     }
-    for (session, target_unique_id) in [kiro, zoe] {
-        send(&mut world, hero.0, UnionInviteRequest { target_unique_id });
-        answer(&mut world, session, &[1, 1]);
+    for ally in [kiro, zoe] {
+        allies(&mut world, hero.0, ally);
     }
     give(&mut world, 1, hero.1);
     take_applications(&mut world, true);
