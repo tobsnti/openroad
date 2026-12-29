@@ -187,13 +187,15 @@ impl CellBind<'_> {
             plus: 0,
         })
     }
-    /// The plus level of the icon just given to this cell: `+N` over it when
-    /// N > 0.
+    /// The plus level of the icon given to this cell, also with other
+    /// operations on it in between: `+N` over it when N > 0.
     pub fn plus(self, level: u8) -> Self {
-        if let Some((at, Op::Icon { plus, .. })) = self.b.ops.last_mut() {
-            if *at == self.at {
-                *plus = level;
-            }
+        let icon = (self.b.ops.iter_mut().rev()).find_map(|(at, op)| match op {
+            Op::Icon { plus, .. } if *at == self.at => Some(plus),
+            _ => None,
+        });
+        if let Some(plus) = icon {
+            *plus = level;
         }
         self
     }
@@ -372,13 +374,16 @@ mod tests {
             .contains(&ctl("GDR_EXCHANGE_BUTTON_EXCHANGE", Op::Enabled(false))));
     }
 
-    /// The plus level goes onto the icon the cell was just given, and only
-    /// onto that cell's.
+    /// The plus level goes onto the icon the cell was given, past another
+    /// operation on the cell, and only onto that cell's.
     #[test]
     fn a_plus_level_goes_onto_the_cells_icon() {
         let mut b = Bind::default();
         let sword = Some("media://icon/sword.ddj");
-        b.cell("GDR_EXCHANGE_LAT_MY", 0).icon(sword, None).plus(5);
+        b.cell("GDR_EXCHANGE_LAT_MY", 0)
+            .icon(sword, None)
+            .tooltip(None)
+            .plus(5);
         b.cell("GDR_EXCHANGE_LAT_MY", 1).plus(3);
         let icon = Op::Icon {
             path: sword.map(str::to_string),
@@ -386,7 +391,7 @@ mod tests {
             plus: 5,
         };
         let cell = Target::Cell(key("GDR_EXCHANGE_LAT_MY"), 0);
-        assert_eq!(b.ops(), [(cell, icon)]);
+        assert_eq!(b.ops(), [(cell.clone(), icon), (cell, Op::Tooltip(None))]);
     }
 
     /// A key the layout does not have is found; a cell counts by its lattice.
