@@ -113,7 +113,7 @@ impl Pet {
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
 const FIGHTS: u16 = 0x1878;
-const LEVEL_TOO_LOW: u16 = 0x186C;
+pub(super) const LEVEL_TOO_LOW: u16 = 0x186C;
 const PET_LEVEL_TOO_HIGH: u16 = 0x18A5;
 /// It is dead, or its rent is over.
 const GONE: u16 = 0x18A4;

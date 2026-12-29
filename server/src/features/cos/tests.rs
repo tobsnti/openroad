@@ -9,6 +9,7 @@ mod hunger;
 mod mercenary;
 mod name;
 mod pets;
+mod potion;
 mod rent;
 mod transport;
 

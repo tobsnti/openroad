@@ -10,7 +10,7 @@ use packets::agent::pet::CosKind;
 use packets::Packet;
 
 use super::first_of;
-use super::pets::{stored_mut, tell, Pet, Pets};
+use super::pets::{stored_mut, tell, Pet, Pets, LEVEL_TOO_LOW};
 use super::rent::{in_bag, summoner};
 use crate::clock::unix_now;
 use crate::refdata::RefData;
@@ -75,7 +75,6 @@ fn percent_of(refdata: &RefData, id: u32) -> Option<u64> {
 const NOT_IN_BAG: u16 = 3;
 const NO_GROWTH_PET: u16 = 3;
 const NO_PET_OUT: u16 = 0x18B8;
-const LEVEL_TOO_LOW: u16 = 0x186C;
 /// "The selected item cannot be used together or the skill is already in use."
 const WORKS_YET: u16 = 0x1894;
 /// "Cannot be used", for what this server does not carry out [U].
