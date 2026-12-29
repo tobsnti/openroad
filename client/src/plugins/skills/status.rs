@@ -881,12 +881,14 @@ mod tests {
             .init_asset::<JMXVEFF>();
         let world = app.world_mut();
         let body = world.spawn_empty().id();
+        let turn = Quat::from_rotation_z(1.0);
         let show = move |skeletons: Query<&SkeletonBinding>,
                          assets: Res<AssetServer>,
                          mut commands: Commands| {
             ["BALLOON", "POWER"].map(|skill| {
-                let entry = sheet.get(skill).unwrap();
-                spawn_buff_auras(entry, body, &skeletons, &assets, &mut commands)[0]
+                let mut entry = sheet.get(skill).unwrap().clone();
+                entry.emissions[0].turn = turn;
+                spawn_buff_auras(&entry, body, &skeletons, &assets, &mut commands)[0]
             })
         };
         let shown = world.run_system_once(show).unwrap();
@@ -895,6 +897,8 @@ mod tests {
         let is_effect = |of: Entity| world.get::<DelayedEffect>(of).is_some();
         assert_eq!(shown.map(is_model), [true, false]);
         assert_eq!(shown.map(is_effect), [false, true]);
+        let turned = |of: Entity| world.get::<Transform>(of).unwrap().rotation;
+        assert_eq!(shown.map(turned), [turn; 2]);
     }
 
     /// A burning body goes from one of its colours to the other and back, a
