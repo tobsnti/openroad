@@ -64,6 +64,9 @@ pub struct GraphicsSettings {
     pub dungeon: DungeonGraphicsSettings,
     #[serde(default)]
     pub fog: FogGraphicsSettings,
+    /// Weather looks beyond the original's — see [`WeatherGraphicsSettings`].
+    #[serde(default)]
+    pub weather: WeatherGraphicsSettings,
     /// View, fog and cull distances — see [`ViewSettings`].
     #[serde(default)]
     pub view: ViewSettings,
@@ -1004,6 +1007,23 @@ impl Default for FogGraphicsSettings {
             sun_scattering: 0.0,
             sun_scattering_exponent: 30.0,
         }
+    }
+}
+
+/// Weather looks the original does not have (`graphics.weather`), each a
+/// stated deviation under ADR-0009 with `false` as the way back. Live.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct WeatherGraphicsSettings {
+    /// Snow settles on flat ground while it snows and melts after it stops
+    /// (`environment::snow_cover`). On by default because the user asked for
+    /// it (2026-12-28 20:36); `false` is the original's bare ground.
+    pub snow_cover: bool,
+}
+
+impl Default for WeatherGraphicsSettings {
+    fn default() -> Self {
+        Self { snow_cover: true }
     }
 }
 

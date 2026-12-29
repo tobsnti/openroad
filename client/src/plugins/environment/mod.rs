@@ -58,6 +58,7 @@ pub mod options;
 mod precipitation;
 mod rain_rings;
 pub mod reflections;
+mod snow_cover;
 pub mod underwater;
 pub mod weather;
 
@@ -589,6 +590,7 @@ impl Plugin for EnvironmentPlugin {
                 lens_flare::LensFlarePlugin,
                 light_visibility::ShadowGatedLightVisibilityPlugin,
                 precipitation::PrecipitationPlugin,
+                snow_cover::SnowCoverPlugin,
             ))
             .add_systems(Startup, seed_environment_settings_from_config)
             // Ungated on purpose: the 0x3809 consumer touches no scene
