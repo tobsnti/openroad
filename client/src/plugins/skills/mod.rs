@@ -26,6 +26,7 @@ pub mod ground;
 mod item_use;
 pub mod sounds;
 pub mod status;
+pub mod tempo;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
 /// short-lived projectile finds them already resident instead of losing the
@@ -236,7 +237,7 @@ impl Plugin for SkillsPlugin {
                     status::expire_buffs,
                     (
                         status::sync_ailment_effects,
-                        status::pace_ailing_bodies,
+                        (tempo::on_action_speed, tempo::pace_bodies).chain(),
                         status::tint_ailing_bodies,
                         berserk::show_berserk,
                     ),
