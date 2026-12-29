@@ -266,7 +266,11 @@ the character's unique id while `world.player(uid)` still has the character, and
 | `world.session_of(uid)` | The character | Its client |
 |---|---|---|
 | its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
-| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+| `None` | is gone: its session has ended | gets nothing any more |
+
+Who loses its client in the game has its session for a while longer. It stands there like
+anybody else, and what is sent to it goes nowhere. The one module that says how long registers a
+function with `on_hang_up` and closes the session (`server/src/features/login/logout.rs`).
 
 What the function changes of the character is stored with it. A session can also end on
 the way into the game, so the function has to take a unique id it does not know. A party
@@ -351,7 +355,7 @@ Whether two enemies may fight where they stand is a matter of the regions of bot
 trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
+code its logout is refused with, as the capes do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
 with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's

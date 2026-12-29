@@ -112,6 +112,7 @@ pub struct Registrar {
     guilt: Option<fn(&World, u32) -> Guilt>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
+    hang_up: Option<fn(&mut World, u32)>,
     suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
@@ -718,6 +719,13 @@ impl Registrar {
         self.logout_bars.push(barred);
     }
 
+    /// `hook` hears that the client of the character `uid`, in the game, is gone. The
+    /// character stays until that module closes its session. One module does so.
+    pub fn on_hang_up(&mut self, hook: fn(&mut World, uid: u32)) {
+        let other = self.hang_up.replace(hook);
+        assert!(other.is_none(), "two modules keep who has no client");
+    }
+
     /// `barred` says why the character `uid` may not put the suit of its job on or take it off
     /// now, if it may not: the code its request is refused with.
     pub fn bars_suit(&mut self, barred: fn(&World, uid: u32) -> Option<u16>) {
@@ -1086,6 +1094,16 @@ impl World {
         for hook in &self.registrar().leaves {
             hook(self, uid);
         }
+    }
+
+    /// Tells the module that keeps characters without a client, if there is one, that `uid`
+    /// is one now ([`Registrar::on_hang_up`]). Whether there is one.
+    pub(crate) fn keep(&mut self, uid: u32) -> bool {
+        let hook = self.registrar().hang_up;
+        if let Some(hook) = hook {
+            hook(self, uid);
+        }
+        hook.is_some()
     }
 
     /// Tells the modules that the character `uid` has to drop what it is at

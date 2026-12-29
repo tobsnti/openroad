@@ -1,10 +1,9 @@
 //! The suit of a job, which it takes a while to put on or off. To those who come to
 //! see its wearer, that is a trader, a thief or a hunter with an alias for a name.
-//! In a fight neither the suit comes off nor its wearer out of the game. With a transport
-//! out it stays on. Other modules may mind the change too ([`Registrar::bars_suit`]).
+//! In a fight and with a transport out it stays on. Other modules may mind the change too
+//! ([`Registrar::bars_suit`]).
 
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
-use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
 use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::job::Job;
 use sro_textdata::itemdata::ItemDataRow;
@@ -32,10 +31,6 @@ const RIDES: u16 = 0x18CA;
 pub(super) fn register(r: &mut Registrar) {
     r.worn_slot(SUIT_SLOT, change);
     r.look(look);
-    r.bars_logout(|world, uid| {
-        let in_suit = in_suit(character(world, uid));
-        (in_suit && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
-    });
 }
 
 /// The character `uid` begins to put its suit on or to take it off, unless
