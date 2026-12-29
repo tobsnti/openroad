@@ -40,13 +40,12 @@ pub struct PartySettings {
     /// levels. Smoothing looks better and is strictly more information than the
     /// party packet carries, which is why it is opt-in rather than the default.
     pub smooth_vitals: bool,
-    /// Show each member's two mastery icons in the roster and the quick board.
+    /// Show each member's two mastery icons in the roster of the party window.
     ///
-    /// The original shows masteries **nowhere** in either surface — there is no
-    /// mastery control in any of the 70 blocks of the party trees
-    /// (`docs/re/ui/hud-party-window.md` §3i); only the match-board's
-    /// join-request dialog draws them. The ids are on the wire regardless
-    /// (0x3065's records carry both), so this is an addition, not an invention.
+    /// The original's party window has no control for them; its quick board and
+    /// the match-board's join-request dialog draw them, and ours do so whatever
+    /// this says. The ids are on the wire (0x3065's records carry both), so this
+    /// is an addition, not an invention.
     pub show_masteries: bool,
     /// Which portrait source to use. See [`PartyPortraitSource`].
     pub portrait_source: PartyPortraitSource,

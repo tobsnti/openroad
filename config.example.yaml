@@ -642,10 +642,10 @@ hud:
     # packs both bars into one byte's nibbles, so the bars really do have 11
     # levels. On is strictly more information than the party wire carries.
     smooth_vitals: false
-    # Show each member's two mastery icons. The original shows masteries in
-    # NEITHER the roster nor the quick board (only in the match board's
-    # join-request dialog), so this is an addition — but the ids are on the
-    # wire already, so nothing is invented.
+    # Show each member's two mastery icons in the roster. The original's roster
+    # has none. Its quick board and the match board's join-request dialog do,
+    # and ours show them there whatever this says. The ids are on the wire
+    # already, so nothing is invented.
     show_masteries: true
     # Member portrait source. The original picks this in code and the candidate
     # art is all backdrops and status tints, so there is no original answer to
