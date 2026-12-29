@@ -132,6 +132,7 @@ pub struct Registrar {
     guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
     war_dead: Option<(InWar, WarReturn)>,
+    captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// Whom an item of a single kind is thrown at. It goes before its TypeIDs.
@@ -174,6 +175,9 @@ type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
+type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
+type LeadsOne = fn(&World, u32, u32) -> bool;
+type PartWith = fn(&mut World, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
@@ -272,6 +276,23 @@ pub struct Death {
     pub cause: u8,
     /// The level it died with. By now it may have lost that one.
     pub level: u8,
+}
+
+/// What became of a throw at a monster ([`Registrar::captives`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Catch {
+    /// The monster is gone, and its captive goes after the character.
+    Caught,
+    /// The throw missed, and the monster is as it was.
+    Escaped,
+    /// The character has nothing selected.
+    NoTarget,
+    /// What it has selected is out of reach.
+    TooFar,
+    /// It is not the monster that was asked for.
+    OtherMonster,
+    /// The character leads such a captive already.
+    HasOne,
 }
 
 /// Why a character lost what a quest had it catch ([`Registrar::on_captive_lost`]).
@@ -950,6 +971,15 @@ impl Registrar {
     pub fn war_dead(&mut self, in_war: InWar, comes_back: WarReturn) {
         let other = self.war_dead.replace((in_war, comes_back));
         assert!(other.is_none(), "two modules have the war");
+    }
+
+    /// What a quest has a character catch, and what it leads then. All three get the unique id of
+    /// the character. `catch` has it throw something at what it has selected, to catch a monster
+    /// of the first model, which becomes a companion of the second. `leads` says whether it leads
+    /// a captive of the model, and `part_with` lets that go. One module says so.
+    pub fn captives(&mut self, catch: CatchIt, leads: LeadsOne, part_with: PartWith) {
+        let other = self.captives.replace((catch, leads, part_with));
+        assert!(other.is_none(), "two modules have the captives");
     }
 
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
@@ -1643,6 +1673,31 @@ impl World {
     pub(crate) fn war_return(&mut self, uid: u32) -> Option<Position> {
         let (_, comes_back) = self.registrar().war_dead?;
         self.in_war(uid).then(|| comes_back(self, uid)).flatten()
+    }
+
+    /// The character `uid` throws something at what it has selected, to catch a monster of the
+    /// model `monster`, which becomes a companion of the model `captive`
+    /// ([`Registrar::captives`]).
+    pub(crate) fn catch(&mut self, uid: u32, monster: u32, captive: u32) -> Catch {
+        let captives = self.registrar().captives;
+        captives.map_or(Catch::NoTarget, |(catch, ..)| {
+            catch(self, uid, monster, captive)
+        })
+    }
+
+    /// Whether the character `uid` leads a captive of the model `captive`
+    /// ([`Registrar::captives`]).
+    pub(crate) fn leads(&self, uid: u32, captive: u32) -> bool {
+        let captives = self.registrar().captives;
+        captives.is_some_and(|(_, leads, _)| leads(self, uid, captive))
+    }
+
+    /// The character `uid` lets the captive of the model `captive` go, if it leads one
+    /// ([`Registrar::captives`]).
+    pub(crate) fn part_with(&mut self, uid: u32, captive: u32) {
+        if let Some((.., part_with)) = self.registrar().captives {
+            part_with(self, uid, captive);
+        }
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its
