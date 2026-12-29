@@ -224,6 +224,7 @@ impl ClientSkillEffects {
     }
 
     /// A sheet with these emissions, each by its code name, its phase, its file and its bone.
+    /// Those that a character keeps, `EFFECT_AM_<codename>`, come with its row.
     #[cfg(test)]
     pub(crate) fn from_emissions(emissions: &[[&str; 4]]) -> Self {
         let row = |width: usize, cells: &[(usize, &str)]| {
@@ -233,7 +234,10 @@ impl ClientSkillEffects {
             }
             row.join("\t")
         };
-        let mut sheet = vec!["#section\tskillaniset2".to_string()];
+        let mut sheet = vec!["#section\tcharacterInfo".to_string()];
+        let keep = |[of, ..]: &[&str; 4]| Some(row(16, &[(0, of.strip_prefix("EFFECT_AM_")?)]));
+        sheet.extend(emissions.iter().filter_map(keep));
+        sheet.push("#section\tskillaniset2".to_string());
         sheet.extend(
             emissions
                 .iter()

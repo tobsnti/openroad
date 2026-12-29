@@ -196,6 +196,8 @@ pub struct CharacterEffects {
     pub hit_height: f32,
     /// How far from its middle towards who strikes, in units.
     pub hit_reach: f32,
+    /// Its rows of what it gives off all the time, as if they were a skill.
+    pub keep: String,
 }
 
 /// What a character comes riding on.
@@ -369,6 +371,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
             hit_height: hit.y,
             hit_reach: -hit.z,
+            keep: format!("EFFECT_AM_{}", row.codename),
         };
         let names = row.codenames().into_iter();
         let characters = names.map(|name| (name, effects.clone()));
@@ -742,6 +745,7 @@ mod tests {
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
             hit_height: 14.0,
             hit_reach: 3.6,
+            keep: "EFFECT_AM_WOLF_09~10".to_string(),
         };
         assert_eq!(table.characters["WOLF_10"], wolf);
         let skill = &table.skills[0];
