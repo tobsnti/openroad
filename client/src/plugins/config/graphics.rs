@@ -678,8 +678,7 @@ impl Anisotropy {
 /// the preset ladder moves it the one way the measurement justifies: hardest
 /// where the image is upscaled (`low: 0.8`, `render_scale: 0.75`), softest
 /// where it is rendered at native resolution with every other quality lever on
-/// (`ultra: 0.5`). Read when a camera is spawned, so a change takes effect on
-/// the next scene.
+/// (`ultra: 0.5`). Applies live, to the cameras that already exist too.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(transparent)]
 pub struct Sharpening(pub f32);
