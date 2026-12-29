@@ -46,6 +46,7 @@ mod skill_object;
 pub mod store;
 mod talk;
 pub mod tick;
+mod timetable;
 pub mod transport;
 mod tsv;
 mod values;

@@ -41,6 +41,7 @@ pub mod spawn_writer;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
+pub mod wait;
 
 use crate::Message;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -91,6 +92,7 @@ pub mod prelude {
     pub use crate::agent::stall::*;
     pub use crate::agent::stall_network::*;
     pub use crate::agent::storage::*;
+    pub use crate::agent::wait::*;
     pub use crate::agent::*;
 }
 
