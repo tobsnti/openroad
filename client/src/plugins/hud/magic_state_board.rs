@@ -11,9 +11,9 @@
 //! set changes and the gauge widths track their timers every frame.
 //!
 //! Sources today are the player's [`ActiveBuffs`] component, the
-//! [`Stunned`]/[`Frozen`] status components, its [`AcademyPoints`] and what its
-//! items set for a time ([`ItemEffects`]) — item-granted buffs have no item-use
-//! pipeline yet.
+//! [`Stunned`]/[`Frozen`] status components, its [`AcademyPoints`], what its
+//! items set for a time ([`ItemEffects`]) and what the [`Missions`] of the server
+//! give — item-granted buffs have no item-use pipeline yet.
 //!
 //! Two visuals here are openroad conventions with no counterpart in the data:
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
@@ -32,6 +32,7 @@ use sro_textdata::media_path;
 
 use self::question::Question;
 use crate::assets::textdata::skilldata::SkillDataRow;
+use crate::features::missions::Missions;
 use crate::net::out::NetOut;
 use crate::plugins::hud::academy::points as academy;
 use crate::plugins::hud::consignment::model::Consignment;
@@ -71,6 +72,8 @@ const FREEZE_ICON: &str = "media://icon/stateodd/s_freeze_icon.ddj";
 const SAFE_TRADE_ICON: &str = "media://icon/etc/icon_safetrade_progress.ddj";
 /// [F OpenVSRO, e404152d5]
 const BARGAIN_WAIT_ICON: &str = "media://icon/etc/icon_trade_timer.ddj";
+/// [F OpenVSRO, e404152d5]
+const MISSION_ICON: &str = "media://icon/item/etc/etc_japan_event_giftbox.ddj";
 
 #[derive(Component)]
 pub struct MagicStateBoardRoot;
@@ -94,6 +97,8 @@ pub enum GaugeSource {
     Academy(PointsFrom),
     /// What an item sets for a time (0x325F), by the item.
     ItemEffect(u32),
+    /// What a mission of the whole server gives for a time (0x34F2), by its number.
+    MissionReward(u32),
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -125,6 +130,8 @@ pub struct BoardSignature {
     academy: Vec<PointsFrom>,
     /// By their items, those that run.
     item_effects: Vec<u32>,
+    /// By their numbers, those that run.
+    mission_rewards: Vec<u32>,
 }
 
 pub fn cleanup_magic_state_board(
@@ -147,12 +154,13 @@ pub fn update_magic_state_board(
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
-    (trade, consignment, points, tables, effects, time): (
+    (trade, consignment, points, tables, effects, missions, time): (
         Res<OwnTrade>,
         Res<Consignment>,
         Res<AcademyPoints>,
         Res<Tables>,
         Res<ItemEffects>,
+        Res<Missions>,
         Res<Time>,
     ),
     roots: Query<Entity, With<MagicStateBoardRoot>>,
@@ -181,12 +189,14 @@ pub fn update_magic_state_board(
         consignment_ticket: consignment.ticket.map(|ticket| ticket.ref_id),
         academy: points.0.iter().map(|points| points.from).collect(),
         item_effects: effects.running(time.elapsed()).take(SLOTS).collect(),
+        mission_rewards: missions.running(time.elapsed()).take(SLOTS).collect(),
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
         return;
     }
 
+    let s = hud_scale();
     let root = match root {
         Some(root) => root,
         None => {
@@ -199,8 +209,8 @@ pub fn update_magic_state_board(
                     Name::from("Magic State Board"),
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(BOARD_POS.0 * hud_scale()),
-                        top: Val::Px(BOARD_POS.1 * hud_scale()),
+                        left: Val::Px(BOARD_POS.0 * s),
+                        top: Val::Px(BOARD_POS.1 * s),
                         ..default()
                     },
                     layer::STANDING,
@@ -211,7 +221,6 @@ pub fn update_magic_state_board(
         }
     };
 
-    let s = hud_scale();
     let mut slots: Vec<(usize, f32, Option<String>, GaugeSource)> = Vec::new();
     for (i, (codename, icon)) in current.buffs.iter().enumerate() {
         slots.push((i, 0.0, icon.clone(), GaugeSource::Buff(codename.clone())));
@@ -235,6 +244,10 @@ pub fn update_magic_state_board(
     for &item in current.item_effects.iter().take(SLOTS - slots.len()) {
         let icon = icon(&tables, item);
         slots.push((slots.len(), 0.0, icon, GaugeSource::ItemEffect(item)));
+    }
+    for &number in current.mission_rewards.iter().take(SLOTS - slots.len()) {
+        let icon = Some(MISSION_ICON.into());
+        slots.push((slots.len(), 0.0, icon, GaugeSource::MissionReward(number)));
     }
     let mut curse = 0;
     if current.stunned {
@@ -425,7 +438,7 @@ pub fn update_state_gauges(
     (consignment, trade): (Res<Consignment>, Res<OwnTrade>),
     points: Res<AcademyPoints>,
     ailments: Res<OwnAilments>,
-    effects: Res<ItemEffects>,
+    (effects, missions): (Res<ItemEffects>, Res<Missions>),
     time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
 ) {
@@ -451,6 +464,9 @@ pub fn update_state_gauges(
             GaugeSource::ItemEffect(item) => effects
                 .get(*item)
                 .map(|effect| effect.part_left(time.elapsed())),
+            GaugeSource::MissionReward(number) => missions
+                .reward(*number)
+                .map(|reward| reward.part_left(time.elapsed())),
             // Empty rather than full: a permanently-full bar would read as
             // "just applied, forever".
             GaugeSource::SafeTrade => None,
@@ -574,6 +590,42 @@ mod test {
         assert!(!on_the_board(false));
         assert!(on_the_board(true));
         assert!(!on_the_board(false));
+    }
+
+    /// Through the whole HUD: more experience for half an hour, of which ten minutes are left.
+    #[test]
+    fn what_a_mission_gives_for_a_time_has_a_place_on_the_board() {
+        use packets::agent::prelude::{Running, RunningReward, ServerMission};
+
+        const MISSION: u32 = 30001;
+        let mut app = hud_app();
+        let mut on_the_board = |news: ServerMission| {
+            app.world_mut().write_message(news);
+            app.update();
+            app.update();
+            let mut icons = app.world_mut().query::<&BuffIcon>();
+            let mut icons = icons.iter(app.world());
+            icons.any(|icon| icon.0 == GaugeSource::MissionReward(MISSION))
+        };
+        let more = RunningReward {
+            mission: MISSION,
+            reward: MISSION,
+            what: Running::Exp {
+                seconds: 1800,
+                exp: 0.5,
+                skill_exp: 0.5,
+                left: 600,
+            },
+        };
+        let over = ServerMission::RewardEnds {
+            mission: MISSION,
+            reward: MISSION,
+        };
+        assert!(!on_the_board(ServerMission::Rewards { rewards: vec![] }));
+        assert!(on_the_board(ServerMission::Rewards {
+            rewards: vec![more]
+        }));
+        assert!(!on_the_board(over));
     }
 
     /// 0x7074 `01 05 <skill> 00` ends a buff, `01 05 <skill> <instance> 00` a link.
