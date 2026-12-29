@@ -1833,6 +1833,30 @@ const NOTICE: &[ErrorRow] = &[
         key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_END",
         fallback: "Special trader shops with Bargain goods has ended.",
     },
+    ErrorRow {
+        code: 0x0C10,
+        shown: Shown::Both,
+        key: "UIIT_TQ_F4_TELEPORT_OPEN",
+        fallback: "Gate of Sarin Tribe has opened.",
+    },
+    ErrorRow {
+        code: 0x0C11,
+        shown: Shown::Both,
+        key: "UIIT_TQ_F4_TELEPORT_CLOSE",
+        fallback: "Gate of Sarin Tribe has closed.",
+    },
+    ErrorRow {
+        code: 0x0C12,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_APPEAR",
+        fallback: "Gate of Roc Ruler is now open.",
+    },
+    ErrorRow {
+        code: 0x0C13,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_DISAPPEAR",
+        fallback: "Gate of Roc Ruler is now close.",
+    },
 ];
 
 /// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3, 0xB0E5

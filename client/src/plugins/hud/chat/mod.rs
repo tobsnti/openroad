@@ -1,13 +1,15 @@
 //! Vanilla-style chat window: tabbed viewer over a shared message ring
 //! buffer, chat networking (0x7025/0xB025/0x3026/0x302D, 0x730D/0xB30D) and
 //! the Enter-toggled input. Split by concern: `model` (data), `net` (packet
-//! consumers), `blocked` (the two block lists), `ui` (window/scrolling), `input`
-//! (Enter toggle, parsing, sending), `unheard` (lines that nobody would hear). System wiring lives in the parent `HudPlugin`.
+//! consumers), `notice` (0x300C), `blocked` (the two block lists), `ui`
+//! (window/scrolling), `input` (Enter toggle, parsing, sending), `unheard` (lines that
+//! nobody would hear). System wiring lives in the parent `HudPlugin`.
 
 pub mod blocked;
 pub mod input;
 pub mod model;
 pub mod net;
+pub mod notice;
 pub mod ui;
 mod unheard;
 
@@ -47,7 +49,7 @@ impl Plugin for ChatPlugin {
                     net::on_chat_response,
                     net::on_chat_restriction,
                     net::on_whisper_block_response,
-                    net::on_notice_update,
+                    notice::on_notice_update,
                     // after the Esc-menu toggle so Esc-while-typing only
                     // closes the chat input (the toggle checks `input_open`)
                     input::handle_chat_enter
