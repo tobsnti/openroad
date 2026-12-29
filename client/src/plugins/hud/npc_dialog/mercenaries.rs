@@ -222,10 +222,10 @@ mod tests {
         app.update();
         app.update();
         let world = app.world_mut();
-        let actions = world.resource_mut::<Messages<GuildAction>>().drain();
-        let actions = actions.collect();
-        let refusals = world.resource_mut::<Messages<Refusal>>().drain();
-        (actions, refusals.collect())
+        let mut actions = world.resource_mut::<Messages<GuildAction>>();
+        let actions = actions.drain().collect();
+        let mut refusals = world.resource_mut::<Messages<Refusal>>();
+        (actions, refusals.drain().collect())
     }
 
     #[test]

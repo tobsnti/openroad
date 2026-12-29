@@ -21,6 +21,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::cos_command::companion_art;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -846,6 +847,7 @@ pub(super) fn icon_path(action: SlotAction, tables: &Tables) -> Option<String> {
             let command = tables.action_commands.get(command)?;
             Some(sro_textdata::media_path(&command.icon))
         }
+        SlotAction::Companion { command } => companion_art(command),
     }
 }
 

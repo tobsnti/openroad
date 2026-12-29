@@ -95,7 +95,8 @@ fn request(world: &mut World, session: SessionId, request: CapeRequest) -> Resul
     Ok(())
 }
 
-/// Whether the character `uid` neither walks, fights, casts, rides nor trades.
+/// Whether the character `uid` neither walks, fights, casts, rides nor trades, and is not in the
+/// war for a fortress.
 fn keeps_still(world: &World, uid: u32) -> bool {
     /// It trades or is at a stall, has one, or looks for one.
     const TRADES: [u8; 3] = [2, 4, 7];
@@ -104,6 +105,7 @@ fn keeps_still(world: &World, uid: u32) -> bool {
         && !fights(world, uid)
         && !casts(world, uid)
         && !world.rides(uid)
+        && !world.in_war(uid)
         && !TRADES.contains(&world.occupation(uid))
 }
 

@@ -75,12 +75,15 @@ pub struct Registrar {
     deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
+    dismissals: Vec<Hook>,
+    captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
+    npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
@@ -128,9 +131,12 @@ pub struct Registrar {
     gm_level: Option<GmLevel>,
     guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
-    war_dead: Option<(InWar, WarReturn)>,
+    fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
+    captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
+    /// Whom an item of a single kind is thrown at. It goes before its TypeIDs.
+    thrown: BTreeMap<u32, ThrownAt>,
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
@@ -169,7 +175,12 @@ type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
+type WarPartOf = fn(&World, u32) -> Option<WarPart>;
+type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
+type LeadsOne = fn(&World, u32, u32) -> bool;
+type PartWith = fn(&mut World, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
+type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
@@ -215,6 +226,15 @@ pub struct KnownGuild<'a> {
     pub union: u32,
     pub union_crest: u32,
     pub members: &'a [GuildMember],
+}
+
+/// The part of a guild in the war for the fortresses ([`Registrar::fortress_war`]).
+#[derive(Clone, Copy)]
+pub struct WarPart {
+    /// Whether it holds a fortress. Else it has applied for one.
+    pub holds: bool,
+    /// Whether the war is on, and not only to come.
+    pub is_on: bool,
 }
 
 /// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
@@ -268,6 +288,32 @@ pub struct Death {
     pub level: u8,
 }
 
+/// What became of a throw at a monster ([`Registrar::captives`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Catch {
+    /// The monster is gone, and its captive goes after the character.
+    Caught,
+    /// The throw missed, and the monster is as it was.
+    Escaped,
+    /// The character has nothing selected.
+    NoTarget,
+    /// What it has selected is out of reach.
+    TooFar,
+    /// It is not the monster that was asked for.
+    OtherMonster,
+    /// The character leads such a captive already.
+    HasOne,
+}
+
+/// Why a character lost what a quest had it catch ([`Registrar::on_captive_lost`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptiveLost {
+    /// It was killed.
+    Died,
+    /// Its owner was.
+    OwnerDied,
+}
+
 /// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Guilt {
@@ -316,6 +362,14 @@ pub(crate) enum ItemUse {
     With {
         may: fn(&World, u32, u32, &ItemUseRequest) -> Result<(), u16>,
         used: fn(&mut World, u32, u32, ItemUseRequest),
+    },
+    /// The item is thrown at somebody ([`Registrar::thrown`]).
+    Thrown { at: ThrownAt },
+    /// The module says why it cannot be used, and whether it is used up
+    /// ([`Registrar::item_tells`]).
+    Tells {
+        may: fn(&mut World, u32, u32) -> Result<bool, u16>,
+        used: fn(&mut World, u32, u32),
     },
 }
 
@@ -613,6 +667,20 @@ impl Registrar {
         self.companion_deaths.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a monster that goes alive: one that a character
+    /// caught for a quest, or that came for a quest and whose time is up. It is there still:
+    /// who breeds the monsters takes it away.
+    pub fn on_dismiss(&mut self, hook: fn(&mut World, monster: u32)) {
+        self.dismissals.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character and the model of what a quest had it
+    /// catch when it loses that by a death. It is gone by then. None is called when its owner
+    /// leaves the place, or when the quest itself takes it.
+    pub fn on_captive_lost(&mut self, hook: fn(&mut World, uid: u32, model: u32, CaptiveLost)) {
+        self.captive_losses.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character and the id of the skill that a
     /// potion took from it, or a level of it. The character knows it no more by then.
     pub fn on_unlearn(&mut self, hook: fn(&mut World, uid: u32, skill: u32)) {
@@ -658,6 +726,12 @@ impl Registrar {
     /// into a zone does not count.
     pub fn on_zone(&mut self, hook: fn(&mut World, uid: u32, zone: &str)) {
         self.zones.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose client was just shown an NPC, as
+    /// it came into the game or near to one.
+    pub fn on_npcs(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.npcs.push(hook);
     }
 
     /// What falls from a monster besides its loot: `drops` gives it for the
@@ -901,12 +975,21 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the structures");
     }
 
-    /// The war for the fortresses, for whoever dies in it: `in_war` says whether the character
-    /// `uid` is in a fortress while there is war, and `comes_back` where it comes back to from
-    /// its death there. One module says so.
-    pub fn war_dead(&mut self, in_war: InWar, comes_back: WarReturn) {
-        let other = self.war_dead.replace((in_war, comes_back));
+    /// The war for the fortresses, for the modules that do not have it: `in_war` says whether the
+    /// character `uid` is in a fortress while there is war, `comes_back` where it comes back to
+    /// from its death there, and `part` which part a guild has in it, if any. One module says so.
+    pub fn fortress_war(&mut self, in_war: InWar, comes_back: WarReturn, part: WarPartOf) {
+        let other = self.fortress_war.replace((in_war, comes_back, part));
         assert!(other.is_none(), "two modules have the war");
+    }
+
+    /// What a quest has a character catch, and what it leads then. All three get the unique id of
+    /// the character. `catch` has it throw something at what it has selected, to catch a monster
+    /// of the first model, which becomes a companion of the second. `leads` says whether it leads
+    /// a captive of the model, and `part_with` lets that go. One module says so.
+    pub fn captives(&mut self, catch: CatchIt, leads: LeadsOne, part_with: PartWith) {
+        let other = self.captives.replace((catch, leads, part_with));
+        assert!(other.is_none(), "two modules have the captives");
     }
 
     /// The use of the items with the TypeIDs `kind` (0x704C): `may` says whether
@@ -955,6 +1038,26 @@ impl Registrar {
         used: fn(&mut World, uid: u32, ref_id: u32, request: ItemUseRequest),
     ) {
         self.add_item_use(kind, ItemUse::With { may, used });
+    }
+
+    /// The use of the item `ref_id`, whatever else has its TypeIDs: it is thrown at another
+    /// character, whose client shows what comes of it (0x305C). `at` gives the unique id of that
+    /// one, or the code that the client of the character `uid` is told while it keeps the item.
+    pub fn thrown(&mut self, ref_id: u32, at: fn(&World, uid: u32) -> Result<u32, u16>) {
+        let other = self.thrown.insert(ref_id, at);
+        assert!(other.is_none(), "two modules throw the item {ref_id}");
+    }
+
+    /// As [`Registrar::item_use`], for an item whose module tells the player in its own words
+    /// why it cannot be used now, such as the tool of a quest. `may` says whether one of it
+    /// is used up, too.
+    pub fn item_tells(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&mut World, uid: u32, ref_id: u32) -> Result<bool, u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32),
+    ) {
+        self.add_item_use(kind, ItemUse::Tells { may, used });
     }
 
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
@@ -1249,6 +1352,21 @@ impl World {
         }
     }
 
+    /// Takes `monster` away alive, which the modules are told ([`Registrar::on_dismiss`]).
+    pub(crate) fn dismiss(&mut self, monster: u32) {
+        for hook in &self.registrar().dismissals {
+            hook(self, monster);
+        }
+    }
+
+    /// Tells the modules that the character `uid` lost the captive of the model `model`
+    /// ([`Registrar::on_captive_lost`]).
+    pub(crate) fn captive_lost(&mut self, uid: u32, model: u32, why: CaptiveLost) {
+        for hook in &self.registrar().captive_losses {
+            hook(self, uid, model, why);
+        }
+    }
+
     /// Tells the modules that the character `uid` no longer knows `skill`
     /// ([`Registrar::on_unlearn`]).
     pub(crate) fn unlearned(&mut self, uid: u32, skill: u32) {
@@ -1302,6 +1420,14 @@ impl World {
     pub(crate) fn walked_into(&mut self, uid: u32, zone: &str) {
         for hook in &self.registrar().zones {
             hook(self, uid, zone);
+        }
+    }
+
+    /// Tells the modules that the client of the character `uid` was shown an NPC
+    /// ([`Registrar::on_npcs`]).
+    pub(crate) fn npcs_shown(&mut self, uid: u32) {
+        for hook in &self.registrar().npcs {
+            hook(self, uid);
         }
     }
 
@@ -1546,17 +1672,54 @@ impl World {
         }
     }
 
-    /// Whether the character `uid` is in the war for a fortress ([`Registrar::war_dead`]).
+    /// Whether the character `uid` is in the war for a fortress ([`Registrar::fortress_war`]).
     pub(crate) fn in_war(&self, uid: u32) -> bool {
-        let war = self.registrar().war_dead;
-        war.is_some_and(|(in_war, _)| in_war(self, uid))
+        let war = self.registrar().fortress_war;
+        war.is_some_and(|(in_war, ..)| in_war(self, uid))
     }
 
     /// Where the character `uid` comes back to from a death in the war for a fortress, if it is
-    /// in one ([`Registrar::war_dead`]).
+    /// in one ([`Registrar::fortress_war`]).
     pub(crate) fn war_return(&mut self, uid: u32) -> Option<Position> {
-        let (_, comes_back) = self.registrar().war_dead?;
+        let (_, comes_back, _) = self.registrar().fortress_war?;
         self.in_war(uid).then(|| comes_back(self, uid)).flatten()
+    }
+
+    /// The character `uid` throws something at what it has selected, to catch a monster of the
+    /// model `monster`, which becomes a companion of the model `captive`
+    /// ([`Registrar::captives`]).
+    pub(crate) fn catch(&mut self, uid: u32, monster: u32, captive: u32) -> Catch {
+        let captives = self.registrar().captives;
+        captives.map_or(Catch::NoTarget, |(catch, ..)| {
+            catch(self, uid, monster, captive)
+        })
+    }
+
+    /// Whether the character `uid` leads a captive of the model `captive`
+    /// ([`Registrar::captives`]).
+    pub(crate) fn leads(&self, uid: u32, captive: u32) -> bool {
+        let captives = self.registrar().captives;
+        captives.is_some_and(|(_, leads, _)| leads(self, uid, captive))
+    }
+
+    /// The character `uid` lets the captive of the model `captive` go, if it leads one
+    /// ([`Registrar::captives`]).
+    pub(crate) fn part_with(&mut self, uid: u32, captive: u32) {
+        if let Some((.., part_with)) = self.registrar().captives {
+            part_with(self, uid, captive);
+        }
+    }
+
+    /// The part that the guild with this number has in the war for the fortresses, if it has one
+    /// ([`Registrar::fortress_war`]).
+    pub(crate) fn war_part(&self, guild: u32) -> Option<WarPart> {
+        let (_, _, part) = self.registrar().fortress_war?;
+        part(self, guild)
+    }
+
+    /// Whether the guild with this number is in the war for a fortress now.
+    pub(crate) fn guild_in_war(&self, guild: u32) -> bool {
+        self.war_part(guild).is_some_and(|part| part.is_on)
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its
@@ -1596,6 +1759,9 @@ impl World {
     /// What a module does with the item `ref_id` when it is used, `None` where no
     /// module has its kind ([`Registrar::item_use`]). For the inventory.
     pub(crate) fn item_use(&self, ref_id: u32) -> Option<ItemUse> {
+        if let Some(at) = self.registrar().thrown.get(&ref_id) {
+            return Some(ItemUse::Thrown { at: *at });
+        }
         let kind = self.refdata().item(ref_id)?.type_ids()?;
         self.registrar().item_uses.get(&kind).copied()
     }

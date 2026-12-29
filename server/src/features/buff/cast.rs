@@ -42,7 +42,7 @@ pub(crate) fn register(r: &mut Registrar) {
                 buff_instance_id: b.instance,
                 holder: holder(&b.buff, b.of),
             };
-            state.buffs = on(world, uid).map(shown).collect();
+            state.buffs.extend(on(world, uid).map(shown));
         }
     });
     r.on_kill(|world, _, uid| end(world, uid, |_| true));

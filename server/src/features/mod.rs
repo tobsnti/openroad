@@ -20,6 +20,7 @@ mod friends;
 pub(crate) mod gm;
 mod guide;
 mod guild;
+pub(crate) mod hunt;
 pub(crate) mod inventory;
 mod jobs;
 mod letters;
@@ -39,7 +40,6 @@ mod quest;
 mod settings;
 pub(crate) mod siege;
 pub(crate) mod sky;
-mod snowmen;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -75,6 +75,7 @@ fn register(r: &mut Registrar) {
     gm::register(r);
     guide::register(r);
     guild::register(r);
+    hunt::register(r);
     inventory::register(r);
     jobs::register(r);
     letters::register(r);
@@ -98,7 +99,6 @@ fn register(r: &mut Registrar) {
     siege::register(r);
     skill_object::register(r);
     sky::register(r);
-    snowmen::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);

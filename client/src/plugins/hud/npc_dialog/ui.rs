@@ -28,6 +28,7 @@ use packets::agent::academy::AcademyRankingRequest;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
+use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::teleport::TeleportLink;
@@ -40,8 +41,8 @@ use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, GUILD, MAGIC_OPTION,
-    ROBBED_GOODS, TALK, TRADE,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_OFFICIAL,
+    GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -102,6 +103,11 @@ const SAFE_TRADES: (&str, &str) = (
     "UIIT_MSG_SAFETRADE_PROGRESS_NUMBER",
     "Safe Trade Attempts [%d]/[%d]",
 );
+/// The line of the official of a fortress that asks for its applications.
+const FORTRESS_APPLICATION: (&str, &str) = (
+    "SN_FORTRESS_OFFICIAL_WARAPPLY",
+    "Application / cancellation of fortress war",
+);
 
 #[derive(Component)]
 pub struct NpcDialogRoot;
@@ -121,6 +127,8 @@ enum DialogAction {
     Academy,
     HonorRanking,
     TradeInfo,
+    /// Asks the official of a fortress for the plan and for the application of the guild.
+    FortressApplication,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -402,6 +410,11 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Option(TalkOption::Consignment);
                             lines.push((label.to_owned(), action, true));
                         }
+                        if offers.contains(&FORTRESS_OFFICIAL) {
+                            let (key, fallback) = FORTRESS_APPLICATION;
+                            let action = DialogAction::FortressApplication;
+                            lines.push((ui(key, fallback), action, true));
+                        }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
                             let is_open = line.is_open_to(&roster);
@@ -637,6 +650,12 @@ fn on_dialog_line(
         }
         DialogAction::TradeInfo => {
             trade_info.write(OpenTradeInfo);
+        }
+        DialogAction::FortressApplication => {
+            if let Ok(id) = ids.get(npc) {
+                let ask = SiegeAsk::Application;
+                out.send(SiegeRequest { target: id.0, ask });
+            }
         }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
@@ -936,5 +955,28 @@ mod test {
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
         let there = (0x705A_u16, vec![7_u8, 0, 0, 0, 2, 8, 0, 0, 0]);
         assert!(connection.queued().contains(&there));
+    }
+
+    /// The official of a fortress lists the applications, and the line asks him for them.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC and the kind 6.
+    #[test]
+    fn the_official_of_a_fortress_is_asked_for_its_applications() {
+        let mut app = hud_app();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        let agent = world.spawn((connection, AgentConnection)).id();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(SelectedEntity(Some(npc)));
+        let (page, offers) = (DialogPage::Options, vec![FORTRESS_OFFICIAL]);
+        world.insert_resource(NpcDialogState::Open { npc, page, offers });
+        app.update();
+        let (options, texts) = lines(&mut app);
+        let line = format!("1. {}", FORTRESS_APPLICATION.1);
+        assert_eq!(texts, [line, "2. End conversation.".to_owned()]);
+
+        app.world_mut().trigger(Activate { entity: options[0] });
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        assert_eq!(connection.queued(), [(0x705E, vec![7, 0, 0, 0, 6])]);
     }
 }

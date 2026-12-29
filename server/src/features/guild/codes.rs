@@ -113,9 +113,21 @@ pub(super) const HAS_THE_ABILITY: u16 = 0x4C54;
 /// The target wears the suit of a job.
 pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
 pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
+/// The guild is in the war for a fortress.
+pub(super) const CANT_HAND_OVER_IN_SIEGE: u16 = 0x4C5D;
 pub(super) const STAKE_TOO_HIGH: u16 = 0x4C5E;
 /// The master of the other guild is not in the game, or too far away.
 pub(super) const MASTER_NOT_NEAR: u16 = 0x4C60;
+pub(super) const CANT_DISBAND_WITH_FORTRESS: u16 = 0x4C70;
+// The rest up to 0x4C77: the guild, or the other one, is in the war for a fortress.
+pub(super) const CANT_INVITE_IN_SIEGE: u16 = 0x4C71;
+pub(super) const CANT_LEAVE_IN_SIEGE: u16 = 0x4C72;
+pub(super) const CANT_EXPEL_IN_SIEGE: u16 = 0x4C73;
+/// The guild has applied for the war for a fortress, which need not have begun.
+pub(super) const CANT_DISBAND_APPLICANT: u16 = 0x4C74;
+pub(super) const CANT_ALLY_IN_SIEGE: u16 = 0x4C75;
+pub(super) const CANT_LEAVE_UNION_IN_SIEGE: u16 = 0x4C76;
+pub(super) const CANT_EXPEL_GUILD_IN_SIEGE: u16 = 0x4C77;
 
 // Those of 0xB106 and 0xB107.
 /// The client has no text for it.

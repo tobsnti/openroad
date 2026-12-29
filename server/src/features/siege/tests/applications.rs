@@ -1,8 +1,8 @@
 //! When the wars are, and which guilds apply for them.
 
-use packets::agent::guild::{GuildDonateRequest, GuildInviteRequest, GuildPromoteRequest};
+use packets::agent::guild::{GuildDonateRequest, GuildPromoteRequest};
 use packets::agent::guild_union::UnionInviteRequest;
-use packets::agent::ingame::CharacterPointsUpdate;
+use packets::agent::ingame::{CharacterPointsUpdate, GuildInviteRequest};
 use packets::agent::inventory::LastByte;
 use packets::agent::siege_request::{
     OwnApplication, PlanDate, PlanTime, SiegeAsk, SiegeDone, SiegeRequest, SiegeResponse,
@@ -31,7 +31,8 @@ const DEFENCE: u8 = 1;
 /// Applications from Tuesday to Saturday, and the war on Sunday at 19:00 for two hours.
 fn planned() -> (World, [(SessionId, u32); 2]) {
     let (mut world, cast) = town();
-    set_plan(&mut world, Plan::default());
+    let plan = "applications\tTue\t00:00\t7200\nwar\tSun\t19:00\t120";
+    set_plan(&mut world, plan.parse().unwrap());
     (world, cast)
 }
 
@@ -63,6 +64,33 @@ fn the_plan_opens_and_ends_the_applications_and_begins_the_war() {
     assert!(!is_on(&world), "who ended it by hand has the last word");
 }
 
+fn at(month: u8, day: u8, hour: u8) -> PlanTime {
+    PlanTime {
+        month,
+        day,
+        hour,
+        minute: 0,
+    }
+}
+
+/// The week turns on Sunday, and nobody hears of that.
+#[test]
+fn the_plan_of_the_original_has_the_war_on_saturday_and_takes_applications_all_week() {
+    let (mut world, [(hero, _), _]) = town();
+    set_plan(&mut world, Plan::default());
+    let opens = [update(SiegeUpdate::ApplicationsOpen)];
+    assert_eq!(hears(&mut world, hero, SUNDAY - HOUR), opens);
+    assert_eq!(hears(&mut world, hero, SUNDAY), []);
+    let next = SiegeDone::Application {
+        war_begins: at(1, 9, 18),
+        war_ends: at(1, 9, 20),
+        applications_open: at(1, 3, 0),
+        applications_close: at(1, 10, 0),
+        own: None,
+    };
+    assert_eq!(times(&world, 1, SUNDAY), next);
+}
+
 /// Ten minutes before its end.
 #[test]
 fn a_server_that_starts_in_a_war_goes_on_with_the_rest_of_it() {
@@ -77,7 +105,7 @@ fn a_server_that_starts_in_a_war_goes_on_with_the_rest_of_it() {
 }
 
 /// Eight characters in the town without a guild, Hero, Kiro and Zoe in front.
-fn crowd() -> (World, Vec<(SessionId, u32)>) {
+pub(super) fn crowd() -> (World, Vec<(SessionId, u32)>) {
     crowd_in(refdata())
 }
 
@@ -88,7 +116,7 @@ pub(super) fn crowd_in(refdata: RefData) -> (World, Vec<(SessionId, u32)>) {
 }
 
 /// The character of `who` comes into the guild of `master`.
-fn joins(world: &mut World, master: SessionId, (session, unique_id): (SessionId, u32)) {
+pub(super) fn joins(world: &mut World, master: SessionId, (session, unique_id): (SessionId, u32)) {
     send(world, master, GuildInviteRequest { unique_id });
     answer(world, session, &[1, 1]);
 }
@@ -278,12 +306,6 @@ fn the_official_says_when_the_wars_are_and_who_has_applied() {
     assert_eq!(schedule(&world, 1, last + 1), Ok(attacked));
     assert_eq!(schedule(&world, 6, last + 1), Ok(next_week));
 
-    let at = |month, day, hour| PlanTime {
-        month,
-        day,
-        hour,
-        minute: 0,
-    };
     let own = OwnApplication {
         fortress_id: 1,
         side: ATTACK,

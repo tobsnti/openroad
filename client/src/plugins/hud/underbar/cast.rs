@@ -7,7 +7,8 @@
 //! `skills::cast::dispatch_casts`. An item slot emits a [`UseItemRequest`];
 //! [`dispatch_item_use`] resolves it against the live inventory + itemdata and
 //! sends the 0x704C ItemUseRequest. An action slot orders what the action window
-//! does as well ([`ActionOrder`]). Fire-and-forget either way: the server's
+//! does as well ([`ActionOrder`]), and a slot with a command for a summon what its
+//! bar does ([`CompanionOrder`]). Fire-and-forget either way: the server's
 //! ack (0xB074.. for skills, 0xB04C for items) is logged/handled elsewhere,
 //! never used to gate UI state. What it does start is the wait before the next
 //! potion of the same kind ([`Wait`]).
@@ -20,7 +21,7 @@ use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
 use packets::agent::pet::CosKind;
-use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
+use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse, ITEM_USE_ERROR_QUEST};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
@@ -35,6 +36,7 @@ use crate::plugins::hud::action::ActionOrder;
 use crate::plugins::hud::appearance_change::OTHER_LOOKS;
 use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
+use crate::plugins::hud::cos_command::CompanionOrder;
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
@@ -94,6 +96,7 @@ pub struct SlotUse<'w> {
     casts: MessageWriter<'w, CastRequest>,
     item_uses: MessageWriter<'w, UseItemRequest>,
     actions: MessageWriter<'w, ActionOrder>,
+    companions: MessageWriter<'w, CompanionOrder>,
 }
 
 impl SlotUse<'_> {
@@ -114,6 +117,9 @@ impl SlotUse<'_> {
             }
             SlotAction::Action { command } => {
                 self.actions.write(ActionOrder(command));
+            }
+            SlotAction::Companion { command } => {
+                self.companions.write(CompanionOrder(command));
             }
         }
     }
@@ -410,8 +416,8 @@ pub fn log_item_use_response(
                 refusals.write(refusal);
                 // The original says nothing for a code without a text. A press
                 // that does nothing looks like a broken client, so the player
-                // reads the code and can quote it.
-                if refusal.row().is_none() {
+                // reads the code and can quote it. A quest has said why.
+                if refusal.row().is_none() && *code != ITEM_USE_ERROR_QUEST {
                     log.tell(format!("The server refused this item (code {code:#06x})."));
                 }
             }
@@ -631,10 +637,10 @@ mod tests {
     }
 
     /// The original has a text for a second horse and none for a scroll during
-    /// a teleport: there the player reads the code.
+    /// a teleport: there the player reads the code. A quest has its own words.
     #[test]
     fn an_item_that_is_refused_says_why() {
-        let codes = [0x185C, 0x1869];
+        let codes = [0x185C, 0x1869, ITEM_USE_ERROR_QUEST];
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<ItemUseGate>()

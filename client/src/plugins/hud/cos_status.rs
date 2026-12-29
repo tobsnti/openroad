@@ -9,7 +9,8 @@
 //! no authored rect, the stack's anchor is OURS: directly left of the minimap
 //! window (whose rect is authored at 892,6 on the 1024-wide canvas). Clicking a
 //! slot selects the COS (the 0x7045 send piggybacks on `SelectedEntity`'s
-//! change detection), or sells a transport to the stable whose store is open.
+//! change detection), or sells a transport to the stable whose store is open;
+//! the right button chooses it and opens its window.
 //! The command bar under the stack is a separate widget — see
 //! `super::cos_command`.
 //!
@@ -18,6 +19,7 @@
 //! is therefore a plain `Node` with the frame as an absolutely-positioned
 //! child, not (as it was) an `ImageNode` doing double duty as the layout box.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -28,6 +30,7 @@ use packets::agent::pet::CosKind;
 use crate::plugins::cos::{ActiveCosList, CosStatus};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::cos_command::{CosBarSubject, CosOrder};
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
@@ -129,6 +132,23 @@ pub fn cleanup_cos_status(
     }
 }
 
+/// Choosing a summon by its slot.
+#[derive(SystemParam)]
+struct Choice<'w> {
+    index: Res<'w, NetworkEntities>,
+    selected: ResMut<'w, SelectedEntity>,
+    subject: ResMut<'w, CosBarSubject>,
+}
+
+impl Choice<'_> {
+    /// Targets the summon `uid`, for which the 0x7045 rides the change, and turns the command
+    /// bar to it, as the cells are those of its kind.
+    fn choose(&mut self, uid: u32) {
+        self.selected.0 = self.index.get(uid);
+        self.subject.0 = Some(uid);
+    }
+}
+
 // --- Sync ----------------------------------------------------------------------
 
 /// What the stack shows: every summon but the mercenaries after the first, which have the slot
@@ -203,20 +223,21 @@ pub fn sync_cos_status_slots(
             ChildOf(root),
         ));
         slot.observe(
-            move |_: On<Activate>,
-                  index: Res<NetworkEntities>,
-                  mut selected: ResMut<SelectedEntity>,
-                  mut subject: ResMut<super::cos_command::CosBarSubject>,
-                  mut stable: OpenStable| {
-                if is_transport && stable.asks_for(ref_id) {
-                    return;
+            move |_: On<Activate>, mut choice: Choice, mut stable: OpenStable| {
+                if !(is_transport && stable.asks_for(ref_id)) {
+                    choice.choose(uid);
                 }
-                // Selecting via the slot; the 0x7045 send rides the change.
-                selected.0 = index.get(uid);
-                // ...and the command bar switches to this summon, since its
-                // cells are chosen per COS kind. Kept separate from
-                // `SelectedEntity` on purpose — see `CosBarSubject`.
-                subject.0 = Some(uid);
+            },
+        );
+        // [F OpenVSRO, e404152d5: CIFCOSStatus].
+        slot.observe(
+            move |click: On<PointerClick>,
+                  mut choice: Choice,
+                  mut orders: MessageWriter<CosOrder>| {
+                if click.button == PointerButton::Secondary {
+                    choice.choose(uid);
+                    orders.write(CosOrder::Window);
+                }
             },
         );
         slot.with_children(|slot| {
@@ -423,6 +444,7 @@ mod tests {
     use super::*;
     use crate::plugins::cos::{CosStatus, RiderState};
     use crate::plugins::hud::cos::state::HGP_FULL;
+    use crate::plugins::hud::window_smoke::click_with;
 
     fn app_with(summons: Vec<CosStatus>) -> App {
         // `AssetServer::load` schedules on the IO task pool, which `App::new`
@@ -506,6 +528,28 @@ mod tests {
             "the outline must be child 0 (behind the frame, icon and gauges), \
              otherwise its opaque white centre covers them"
         );
+    }
+
+    /// The right button chooses a summon by its slot and opens its window.
+    #[test]
+    fn the_right_button_on_a_slot_opens_the_window_of_its_summon() {
+        let mut app = app_with(vec![
+            summon(7, 2137, CosKind::Vehicle),
+            summon(8, 6106, CosKind::GrowthPet),
+        ]);
+        app.init_resource::<CosBarSubject>()
+            .add_message::<CosOrder>();
+        app.update();
+        let mut slots = app.world_mut().query::<(Entity, &CosSlot)>();
+        let mut slots = slots.iter(app.world());
+        let (wolf, _) = slots.find(|(_, slot)| slot.0 == 8).expect("its slot");
+
+        click_with(&mut app, wolf, PointerButton::Primary);
+        assert!(app.world().resource::<Messages<CosOrder>>().is_empty());
+        click_with(&mut app, wolf, PointerButton::Secondary);
+        assert_eq!(app.world().resource::<CosBarSubject>().0, Some(8));
+        let mut orders = app.world_mut().resource_mut::<Messages<CosOrder>>();
+        assert_eq!(orders.drain().collect::<Vec<_>>(), [CosOrder::Window]);
     }
 
     /// The outline extent is the art's own size, which is what the authored

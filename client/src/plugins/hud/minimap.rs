@@ -1,69 +1,82 @@
 //! Minimap (top-right): a 3x3 grid of per-region terrain tiles centered on
 //! the player, entity dots, an area-name/coordinate readout and zoom buttons.
 //!
-//! Idea: the layout is hand-transcribed from the vanilla
-//! `Media.pk2/resinfo/ifminimap.txt` (like the mini-info panel transcribes
-//! ifplayerminiinfo.txt), uniformly scaled. The map is drawn in two clipped
-//! bands that together approximate the frame's round hole, because the
-//! `mm_window.ddj` frame is NOT an opaque plate (see `VIEWPORT_BANDS`).
+//! Idea: the window is built from the player's own data, like every window the
+//! renderer draws (`sro_ui::build`): `ifminimap.txt` gives the controls and
+//! `ginterface.txt` (`GDR_MINIMAP`) the place and the art of the frame. The map
+//! is code and hangs in `GDR_MINIMAP_ALPHA`, the control the original draws it
+//! in. It is drawn in two clipped bands that together approximate the frame's
+//! round hole, because the `mm_window.ddj` frame is NOT an opaque plate (see
+//! `VIEWPORT_BANDS`), and the frame lies over the bands.
 //! Terrain tiles are `minimap/{x}x{z}.ddj`,
 //! one 256px image per 1920-unit region, re-pointed when the player crosses a
 //! region border; dots and tile offsets are recomputed per frame from the SRO
 //! world positions (mind the mirrored render X, see `world_origin`).
 //!
 //! The tile/dot/arrow children carry per-frame-written absolute positions, so
-//! they are spawned programmatically ([`populate_minimap_viewport`]) instead
-//! of via bsn; sibling paint order inside the viewport is fixed with `ZIndex`
+//! they are spawned programmatically ([`populate_minimap_viewport`]); sibling
+//! paint order inside the viewport is fixed with `ZIndex`
 //! (tiles 0, dots 1, player arrow 2).
 
 use bevy::asset::LoadState;
 use bevy::log::warn_once;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
 use bevy::ui::{Overflow, UiTargetCamera, UiTransform};
 use bevy::ui_widgets::Activate;
+use sro_layout::register::Register;
+use sro_layout::tree::{CtlKey, IRect, LayoutDoc};
+use sro_ui::build::spawn_window;
 
 use crate::assets::dof::DofAsset;
-use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::textdata::worldmap::DUNGEON_CENTER_REGION;
 use crate::assets::FontAssets;
 use crate::plugins::assets::sro::MediaArchive;
 use crate::plugins::dungeon::ActiveDungeon;
-use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::layer;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::layout::HudLayouts;
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::world_anchor::move_ui_node;
 use crate::plugins::hud::world_map::model::{MapMarkers, MarkerKind};
 use crate::plugins::net::entities::{DisplayName, RemoteEntity, UniqueMonster};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
-use crate::plugins::ui_v2::style::ImageButtonStyle;
-use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::{displayed_coords, region_id, world_to_du, REGION_SIZE};
 
-// --- Layout constants (resinfo/ifminimap.txt, window space) -----------------
+// --- The window (resinfo/ifminimap.txt, resinfo/ginterface.txt) -------------
 
-/// Window placement, verbatim from `resinfo/ginterface.txt:807`
-/// (`GDR_MINIMAP:CIFMinimap`, ID 10): `Rect=RECT,"892,6,140,184"`, authored
-/// against the vanilla 1024x768 canvas. 892 + 140 = 1032, so the window
-/// overhangs the right screen edge by 8px — harmless, because mm_window.ddj's
-/// rightmost 11 columns are fully transparent, so visible art still ends at
-/// x=1020. Anchored from the right to preserve that overhang at any
-/// resolution.
-const WINDOW_RECT: (f32, f32, f32, f32) = (892.0, 6.0, 140.0, 184.0);
-/// Width of the design canvas the resinfo rects are authored against.
+const MINIMAP_FILE: &str = "ifminimap.txt";
+const MINIMAP_SECTION: &str = "Create";
+const REGISTER_FILE: &str = "ginterface.txt";
+/// The window in the register: `GDR_MINIMAP:CIFMinimap`, ID 10 (`ginterface.txt:798`).
+/// Its `Rect` is the window's place and size, its `DDJ` the frame.
+const REGISTER_ENTRY: &str = "GDR_MINIMAP";
+
+/// Width of the design canvas the resinfo rects are authored against. The
+/// register puts the window at `Rect=RECT,"892,6,140,184"` (`ginterface.txt:807`):
+/// 892 + 140 = 1032, so it overhangs the right screen edge by 8px — harmless,
+/// because mm_window.ddj's rightmost 11 columns are fully transparent, so
+/// visible art still ends at x=1020. It is anchored from the right to keep that
+/// overhang at any resolution.
 const DESIGN_SCREEN_W: f32 = 1024.0;
 
-/// mm_window.ddj frame art size (= the window rect's extent).
-const FRAME_W: f32 = WINDOW_RECT.2;
-const FRAME_H: f32 = WINDOW_RECT.3;
-/// Top and right screen margins in unscaled px; the right one is negative,
-/// which is the 8px overhang described above.
-const WINDOW_TOP: f32 = WINDOW_RECT.1;
-const WINDOW_RIGHT: f32 = DESIGN_SCREEN_W - WINDOW_RECT.0 - WINDOW_RECT.2;
+// The controls of `ifminimap.txt`, by the names the original finds them with.
+const ALPHA: &str = "GDR_MINIMAP_ALPHA";
+const AREA_NAME: &str = "GDR_MINIMAP_TEXT_AREANAME";
+// the original labels the second readout **Y**, though it carries world Z
+const POS_X: &str = "GDR_MINIMAP_TEXT_POS_X";
+const POS_Y: &str = "GDR_MINIMAP_TEXT_POS_Y";
+const ZOOM_IN: &str = "GDR_MINIMAP_ZOOMIN";
+const ZOOM_OUT: &str = "GDR_MINIMAP_ZOOMOUT";
+const MAP_BUTTON: &str = "GDR_MINIMAP_BTN_TOG_MAP";
+const FLOOR_INFO: &str = "GDR_MINIMAP_DUNGEON_FLOOR_INFO";
+/// The register's frame as a control of its own, lying over the map.
+const FRAME: &str = "MINIMAP_FRAME";
 
-// Element rects (x, y, w, h) in window space, verbatim from the resinfo.
+/// The rect of `GDR_MINIMAP_ALPHA` (`Rect=RECT,"14,57,105,105"`): the square the
+/// map is drawn in, in window space. Everything of the map is measured from its
+/// corner.
 const VIEWPORT_RECT: (f32, f32, f32, f32) = (14.0, 57.0, 105.0, 105.0);
 
 // --- The round mask ---------------------------------------------------------
@@ -101,18 +114,7 @@ const DISC_RADIUS: f32 = 50.5;
 /// The markers (dots, party signs, player arrow) live in one node spanning the
 /// whole disc, clipped to the square: 57..159 is where the disc has pixels.
 const MARKER_LAYER_RECT: (f32, f32, f32, f32) = (14.0, 57.0, 105.0, 102.0);
-const AREA_NAME_RECT: (f32, f32, f32, f32) = (12.0, 9.0, 104.0, 12.0);
-// `GDR_MINIMAP_TEXT_POS_X` (ifminimap.txt:63) and `..._TEXT_POS_Y` (:44): the
-// original labels the second readout **Y**, though it carries world Z.
-const POS_X_RECT: (f32, f32, f32, f32) = (8.0, 32.0, 56.0, 11.0);
-const POS_Z_RECT: (f32, f32, f32, f32) = (67.0, 32.0, 56.0, 11.0);
-const ZOOM_IN_RECT: (f32, f32, f32, f32) = (107.0, 136.0, 20.0, 20.0);
-const ZOOM_OUT_RECT: (f32, f32, f32, f32) = (90.0, 152.0, 20.0, 20.0);
-const MAP_BUTTON_RECT: (f32, f32, f32, f32) = (99.0, 47.0, 24.0, 24.0);
-/// `GDR_MINIMAP_DUNGEON_FLOOR_INFO` — the floor badge shown inside dungeons.
-const FLOOR_BADGE_RECT: (f32, f32, f32, f32) = (1.0, 42.0, 32.0, 32.0);
 
-const FRAME_TEXTURE: &str = "media://interface/minimap/mm_window.ddj";
 const SIGN_CHARACTER: &str = "media://interface/minimap/mm_sign_character.ddj";
 const SIGN_MONSTER: &str = "media://interface/minimap/mm_sign_monster.ddj";
 const SIGN_NPC: &str = "media://interface/minimap/mm_sign_npc.ddj";
@@ -144,23 +146,6 @@ const QUEST_SIGN_SIZE: f32 = 16.0;
 const QUEST_ARROW_SIZE: f32 = 32.0;
 const ACADEMY_ARROW_SIZE: f32 = 32.0;
 
-/// AREA_NAME FontColor from the resinfo (ARGB 255,239,218,164).
-const AREA_NAME_COLOR: Color = Color::srgb_u8(239, 218, 164);
-/// One size for all four readouts, and it is the tree's. Every text block here
-/// carries `FontIndex=0` — `GDR_MINIMAP_TEXT_AREANAME` (`ifminimap.txt:82`,
-/// index on `:88`), `_TEXT_POS_X`/`_Y` (`:63,44`, indices on `:69,50`) and
-/// `_DUNGEON_FLOOR_INFO` (`:6`, index on `:12`) — and slot 0 of the ladder is
-/// 12 px ([`font_index_px`]). `hud-minimap.md` §9-U9 called both sizes invented
-/// because "the resinfo carries only `FontIndex=0`"; that index *is* the size
-/// once the ladder is read, and the area name's own `104x12` rect is exactly one
-/// 12 px line. What stays UNKNOWN is the **face**: no font file is bound
-/// anywhere in this tree.
-///
-/// The one thing the data does not corroborate: `_TEXT_POS_X`/`_Y` are `56x11`,
-/// the only text rects in the tree shorter than their own line. Nothing clips
-/// them, so a coordinate sits a window-space pixel lower than its box.
-const TEXT_FONT_SIZE: f32 = font_index_px(0);
-
 /// Map scale steps in window-space px per 1920-unit region (256 = the tiles'
 /// native resolution). The minimum must stay above half the viewport width
 /// (52.5) so the 3x3 grid still covers the viewport when the player stands
@@ -178,8 +163,7 @@ const DOT_POOL_SIZE: usize = 64;
 /// share the entity-dot pool: a member out of view still draws, as a rim
 /// arrow, whereas an entity out of view is simply culled.
 const PARTY_POOL_SIZE: usize = 8;
-/// Sized to the eight distinct quest marks the capture shows one server
-/// placing (`packet_dump/0x30d6.log`, 294 bodies / 8 targets).
+/// More than any quest of the data has NPCs.
 const QUEST_POOL_SIZE: usize = 8;
 /// An academy has room for eight, and the player is one of them.
 const ACADEMY_POOL_SIZE: usize = 7;
@@ -262,6 +246,9 @@ pub struct MinimapAssets {
 
 #[derive(Component, Default, Clone)]
 pub struct MinimapRoot;
+/// The root, until the files its window is made of have loaded ([`build_minimap`]).
+#[derive(Component)]
+pub struct MinimapPending;
 /// One clipped map band; its terrain-tile children are added by
 /// [`populate_minimap_viewport`]. There are two, indexing [`VIEWPORT_BANDS`]:
 /// together they are the round map hole, which a single rect cannot be.
@@ -484,7 +471,6 @@ pub fn update_minimap_floor_badge(
 pub fn spawn_minimap(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    fonts: Res<FontAssets>,
     mut state: ResMut<MinimapState>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
@@ -504,9 +490,218 @@ pub fn spawn_minimap(
         signs: SIGN_POOLS.map(|pool| (asset_server.load(pool.dot), asset_server.load(pool.arrow))),
     });
 
+    // Place and size come with the data ([`build_minimap`]).
+    commands.spawn((
+        MinimapRoot,
+        MinimapPending,
+        Name::new("Minimap"),
+        Node {
+            position_type: PositionType::Absolute,
+            ..default()
+        },
+        layer::STANDING,
+        Pickable::IGNORE,
+        UiTargetCamera(camera),
+    ));
+}
+
+/// Fill the root once the two files its window is made of have loaded: the
+/// controls from `ifminimap.txt`, the place and the frame from the register.
+pub fn build_minimap(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    tables: Res<Tables>,
+    fonts: Res<FontAssets>,
+    mut layouts: ResMut<HudLayouts>,
+    files: Res<Assets<InterfaceTextAsset>>,
+    pending: Query<Entity, With<MinimapPending>>,
+) {
+    let Ok(root) = pending.single() else {
+        return;
+    };
+    for file in [MINIMAP_FILE, REGISTER_FILE] {
+        layouts.request(&asset_server, file);
+    }
+    let (Some(controls), Some(register)) = (
+        layouts.get(MINIMAP_FILE, &files),
+        layouts.get(REGISTER_FILE, &files),
+    ) else {
+        if [MINIMAP_FILE, REGISTER_FILE]
+            .iter()
+            .any(|file| layouts.failed(file, &asset_server))
+        {
+            warn!("minimap: resinfo/{MINIMAP_FILE} or resinfo/{REGISTER_FILE} did not load; no map will show");
+            commands.entity(root).remove::<MinimapPending>();
+        }
+        return;
+    };
+    commands.entity(root).remove::<MinimapPending>();
+
+    let entry = Register::from_doc(&LayoutDoc::from_resinfo(REGISTER_FILE, register))
+        .entries
+        .into_iter()
+        .find(|entry| entry.name == REGISTER_ENTRY);
+    let window = LayoutDoc::from_resinfo(MINIMAP_FILE, controls)
+        .windows
+        .into_iter()
+        .find(|window| window.section == MINIMAP_SECTION);
+    let map = window
+        .as_ref()
+        .and_then(|window| window.root.iter().position(|node| node.name == ALPHA));
+    let (Some(entry), Some(mut window), Some(map)) = (entry, window, map) else {
+        warn!("minimap: no {REGISTER_ENTRY} in {REGISTER_FILE}, or no {ALPHA} in {MINIMAP_FILE}; no map will show");
+        return;
+    };
+
+    // The window is as large as the register says, in the corner of the root.
+    let place = entry.rect;
+    window.rect = IRect {
+        x: 0,
+        y: 0,
+        ..place
+    };
+    // The frame lies over the map and under the rest. It is a copy of the map's
+    // control with the register's art.
+    let mut frame = window.root[map].clone();
+    frame.key = CtlKey(FRAME.into());
+    frame.name = FRAME.into();
+    frame.id = 0;
+    frame.rect = window.rect;
+    frame.art = entry.frame;
+    frame.uv = None;
+    window.root.insert(map + 1, frame);
+    // The badge has art and no text of the file's; the floor is the code's.
+    if let Some(badge) = window.root.iter_mut().find(|node| node.name == FLOOR_INFO) {
+        badge.text_key = Some(String::new());
+    }
+
+    let s = hud_scale();
+    let font = TextFont {
+        font: fonts.nine.clone().into(),
+        ..default()
+    };
+    let (shell, drawn) = spawn_window(
+        &mut commands,
+        &asset_server,
+        &tables.ui_strings,
+        &font,
+        &window,
+        s,
+    );
+    commands.entity(shell).insert(ChildOf(root));
+    commands.entity(root).insert(Node {
+        position_type: PositionType::Absolute,
+        top: px(place.y as f32 * s),
+        right: px((DESIGN_SCREEN_W - (place.x + place.w) as f32) * s),
+        width: px(place.w as f32 * s),
+        height: px(place.h as f32 * s),
+        ..default()
+    });
+    // what lies over the map takes the clicks that would walk the character
     commands
-        .spawn_scene(minimap(&asset_server, &fonts))
-        .insert(UiTargetCamera(camera));
+        .entity(drawn.by_name[FRAME])
+        .insert(Pickable::default());
+
+    // The map: the black backdrop shows where tiles are missing (world edge) or
+    // still streaming in, and the markers lie on top of both bands.
+    let alpha = drawn.by_name[ALPHA];
+    for (band, &(_, _, w, h)) in VIEWPORT_BANDS.iter().enumerate() {
+        let (x, y) = band_offset(band);
+        commands.spawn((
+            MinimapViewport { band },
+            clipped_node((x, y, w, h), s),
+            BackgroundColor(Color::BLACK),
+            Pickable::IGNORE,
+            ChildOf(alpha),
+        ));
+    }
+    let layer_rect = (
+        MARKER_LAYER_RECT.0 - VIEWPORT_RECT.0,
+        MARKER_LAYER_RECT.1 - VIEWPORT_RECT.1,
+        MARKER_LAYER_RECT.2,
+        MARKER_LAYER_RECT.3,
+    );
+    commands.spawn((
+        MinimapMarkerLayer,
+        clipped_node(layer_rect, s),
+        Pickable::IGNORE,
+        ChildOf(alpha),
+    ));
+
+    // The readouts are the text nodes of their controls.
+    let text_of = |name: &str| {
+        let id = window.root.iter().find(|node| node.name == name)?.id;
+        drawn.text_by_id.get(&id).copied()
+    };
+    if let Some(text) = text_of(AREA_NAME) {
+        commands.entity(text).insert(MinimapAreaText);
+    }
+    if let Some(text) = text_of(POS_X) {
+        commands.entity(text).insert(MinimapPosXText);
+    }
+    if let Some(text) = text_of(POS_Y) {
+        commands.entity(text).insert(MinimapPosZText);
+    }
+    if let Some(text) = text_of(FLOOR_INFO) {
+        commands.entity(text).insert(MinimapFloorText);
+    }
+    // dungeon floor badge (art + number), shown only inside dungeons
+    if let Some(&badge) = drawn.by_name.get(FLOOR_INFO) {
+        commands
+            .entity(badge)
+            .insert((MinimapFloorBadge, Visibility::Hidden));
+    }
+
+    if let Some(&button) = drawn.by_name.get(ZOOM_IN) {
+        commands
+            .entity(button)
+            .observe(|_: On<Activate>, mut state: ResMut<MinimapState>| {
+                state.zoom_idx = (state.zoom_idx + 1).min(ZOOM_LEVELS.len() - 1);
+            });
+    }
+    if let Some(&button) = drawn.by_name.get(ZOOM_OUT) {
+        commands
+            .entity(button)
+            .observe(|_: On<Activate>, mut state: ResMut<MinimapState>| {
+                state.zoom_idx = state.zoom_idx.saturating_sub(1);
+            });
+    }
+    // world-map toggle (same behavior as the M key)
+    if let Some(&button) = drawn.by_name.get(MAP_BUTTON) {
+        commands.entity(button).observe(
+            |_: On<Activate>,
+             origin: Res<crate::plugins::world_origin::WorldOrigin>,
+             tables: Res<Tables>,
+             dungeon: Option<Res<MinimapDungeonContext>>,
+             player: Query<&Transform, With<Player>>,
+             mut state: ResMut<crate::plugins::hud::world_map::model::WorldMapState>| {
+                if state.open {
+                    state.open = false;
+                } else {
+                    crate::plugins::hud::world_map::model::open_for_player_region(
+                        &origin,
+                        &tables.world_map,
+                        &player,
+                        dungeon.as_deref(),
+                        &mut state,
+                    );
+                }
+            },
+        );
+    }
+}
+
+/// A child of the map square that clips what it holds, at (x, y) of that square.
+fn clipped_node((x, y, w, h): (f32, f32, f32, f32), s: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(x * s),
+        top: px(y * s),
+        width: px(w * s),
+        height: px(h * s),
+        overflow: Overflow::clip(),
+        ..default()
+    }
 }
 
 pub fn cleanup_minimap(mut commands: Commands, roots: Query<Entity, With<MinimapRoot>>) {
@@ -514,205 +709,6 @@ pub fn cleanup_minimap(mut commands: Commands, roots: Query<Entity, With<Minimap
         commands.entity(entity).despawn();
     }
     commands.remove_resource::<MinimapAssets>();
-}
-
-fn minimap(asset_server: &AssetServer, fonts: &FontAssets) -> impl Scene {
-    let frame: Handle<Image> = asset_server.load(FRAME_TEXTURE);
-    let floor_badge: Handle<Image> =
-        asset_server.load("media://interface/minimap/mm_dungeonfloor.ddj");
-    let zoom_in_style = button_style(asset_server, "mm_zoomin");
-    let zoom_out_style = button_style(asset_server, "mm_zoomout");
-    let map_button_style = button_style(asset_server, "mm_map_button");
-
-    let area_font = fonts.nine.clone();
-    let x_font = fonts.nine.clone();
-    let z_font = fonts.nine.clone();
-    let floor_font = fonts.nine.clone();
-
-    let s = hud_scale();
-    let (b0_l, b0_t, b0_w, b0_h) = scaled(VIEWPORT_BANDS[0], s);
-    let (b1_l, b1_t, b1_w, b1_h) = scaled(VIEWPORT_BANDS[1], s);
-    let (ml_l, ml_t, ml_w, ml_h) = scaled(MARKER_LAYER_RECT, s);
-    let (an_l, an_t, an_w, an_h) = scaled(AREA_NAME_RECT, s);
-    let (px_l, px_t, px_w, px_h) = scaled(POS_X_RECT, s);
-    let (pz_l, pz_t, pz_w, pz_h) = scaled(POS_Z_RECT, s);
-    let (zi_l, zi_t, zi_w, zi_h) = scaled(ZOOM_IN_RECT, s);
-    let (zo_l, zo_t, zo_w, zo_h) = scaled(ZOOM_OUT_RECT, s);
-    let (mb_l, mb_t, mb_w, mb_h) = scaled(MAP_BUTTON_RECT, s);
-    let (fb_l, fb_t, fb_w, fb_h) = scaled(FLOOR_BADGE_RECT, s);
-    // One value for all four readouts: rounded to a whole pixel (`scale::text_px`)
-    // and used as *both* the font size and the line box, so the glyphs sit on the
-    // pixel grid and the line is the authored one.
-    let text_size = text_px(TEXT_FONT_SIZE, s);
-
-    bsn! {
-        MinimapRoot
-        Name("Minimap")
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(WINDOW_TOP * s),
-            right: px(WINDOW_RIGHT * s),
-            width: px(FRAME_W * s),
-            height: px(FRAME_H * s),
-        }
-        layer::STANDING
-        Pickable::IGNORE
-        Children [
-            // The map, in the two measured bands that add up to the frame's
-            // round hole (see VIEWPORT_BANDS). The black backdrop shows where
-            // tiles are missing (world edge) or still streaming in.
-            MinimapViewport { band: 0 }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(b0_l),
-                top: px(b0_t),
-                width: px(b0_w),
-                height: px(b0_h),
-                overflow: {Overflow::clip()},
-            }
-            BackgroundColor(Color::BLACK)
-            Pickable::IGNORE
-        --
-            MinimapViewport { band: 1 }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(b1_l),
-                top: px(b1_t),
-                width: px(b1_w),
-                height: px(b1_h),
-                overflow: {Overflow::clip()},
-            }
-            BackgroundColor(Color::BLACK)
-            Pickable::IGNORE
-        --
-            // the markers on top of both bands, in one square layer
-            MinimapMarkerLayer
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(ml_l),
-                top: px(ml_t),
-                width: px(ml_w),
-                height: px(ml_h),
-                overflow: {Overflow::clip()},
-            }
-            Pickable::IGNORE
-        --
-            // the frame on top: the ring whose round hole the bands fill
-            ImageNode { image: {frame}, image_mode: NodeImageMode::Stretch }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0),
-                top: px(0),
-                width: px(FRAME_W * s),
-                height: px(FRAME_H * s),
-            }
-        --
-            // `GDR_MINIMAP_TEXT_AREANAME` is a `CIFStatic`: its text keeps to one
-            // line, and a name wider than the field sticks out as far on the left
-            // as on the right [F OpenVSRO, e404152d5: `CIFStatic::OnContentChanged`]. A line
-            // that is too wide starts at the left edge of its own node, so this
-            // one centers it.
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(an_l),
-                top: px(an_t),
-                width: px(an_w),
-                height: px(an_h),
-                justify_content: JustifyContent::Center,
-            }
-            Pickable::IGNORE
-            Children [
-                @label("", area_font, text_size)
-                TextLayout::no_wrap()
-                // The field is `104x12` — one line, so the line box is the
-                // *same* rounded value as the size (see `font_index_px`'s
-                // "One-line boxes" and `scale::text_px`).
-                LineHeight::Px(text_size)
-                MinimapAreaText
-                TextColor({AREA_NAME_COLOR})
-            ]
-        --
-            @label("", x_font, text_size)
-            // `56x11`: a pixel under its own line even pinned, which is the
-            // tree's tightness, not ours — but 1.2 put it 3.4 px over.
-            LineHeight::Px(text_size)
-            MinimapPosXText
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(px_l), top: px(px_t), width: px(px_w), height: px(px_h) }
-        --
-            @label("", z_font, text_size)
-            LineHeight::Px(text_size)
-            MinimapPosZText
-            TextColor(Color::WHITE)
-            Node { position_type: PositionType::Absolute, left: px(pz_l), top: px(pz_t), width: px(pz_w), height: px(pz_h) }
-        --
-            @image_button(zoom_in_style, zi_w, zi_h)
-            Node { position_type: PositionType::Absolute, left: px(zi_l), top: px(zi_t) }
-            on(|_activate: On<Activate>, mut state: ResMut<MinimapState>| {
-                state.zoom_idx = (state.zoom_idx + 1).min(ZOOM_LEVELS.len() - 1);
-            })
-        --
-            @image_button(zoom_out_style, zo_w, zo_h)
-            Node { position_type: PositionType::Absolute, left: px(zo_l), top: px(zo_t) }
-            on(|_activate: On<Activate>, mut state: ResMut<MinimapState>| {
-                state.zoom_idx = state.zoom_idx.saturating_sub(1);
-            })
-        --
-            // dungeon floor badge (art + number), shown only inside dungeons
-            MinimapFloorBadge
-            ImageNode { image: {floor_badge}, image_mode: NodeImageMode::Stretch }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(fb_l),
-                top: px(fb_t),
-                width: px(fb_w),
-                height: px(fb_h),
-            }
-            Visibility::Hidden
-            Pickable::IGNORE
-        --
-            // the badge is `32x32`, not a one-line box, so this one keeps bevy's
-            // 1.2 line box — only the rounded size is shared
-            @label("", floor_font, text_size)
-            MinimapFloorText
-            TextColor(Color::WHITE)
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(fb_l),
-                top: px(fb_t),
-                width: px(fb_w),
-                height: px(fb_h),
-            }
-            Visibility::Hidden
-        --
-            // world-map toggle (same behavior as the M key)
-            @image_button(map_button_style, mb_w, mb_h)
-            Node { position_type: PositionType::Absolute, left: px(mb_l), top: px(mb_t) }
-            on(|_activate: On<Activate>,
-                origin: Res<crate::plugins::world_origin::WorldOrigin>,
-                tables: Res<Tables>,
-                dungeon: Option<Res<MinimapDungeonContext>>,
-                player: Query<&Transform, With<Player>>,
-                mut state: ResMut<crate::plugins::hud::world_map::model::WorldMapState>| {
-                if state.open {
-                    state.open = false;
-                } else {
-                    crate::plugins::hud::world_map::model::open_for_player_region(
-                        &origin, &tables.world_map, &player, dungeon.as_deref(), &mut state,
-                    );
-                }
-            })
-    ]
-    }
-}
-
-fn button_style(asset_server: &AssetServer, stem: &str) -> ImageButtonStyle {
-    ImageButtonStyle {
-        normal: asset_server.load(format!("media://interface/minimap/{stem}.ddj")),
-        hover: asset_server.load(format!("media://interface/minimap/{stem}_focus.ddj")),
-        press: asset_server.load(format!("media://interface/minimap/{stem}_press.ddj")),
-        ..Default::default()
-    }
 }
 
 /// Add the per-frame-positioned children to a fresh viewport: 9 terrain tile
@@ -1183,10 +1179,10 @@ struct MarkerSignPlacement {
 }
 
 /// Draw the pooled [`MapMarkers`] kinds on the minimap — the party roster
-/// (EP-14.4), that of the academy and the server's quest marks (`0x30D6`).
+/// (EP-14.4), that of the academy and the NPCs of the selected quest.
 ///
 /// Positions come from `world_map::model`, which folds `PartyRoster`,
-/// `AcademyRoster` and `QuestMarks` into `MapMarkers` in the minimap's own
+/// `AcademyRoster` and `QuestJournal` into `MapMarkers` in the minimap's own
 /// mirrored-X global convention (`(-sro.x, sro.z)`), including the rule that a member or target
 /// inside a dungeon has no overworld position and is skipped. Which kinds draw
 /// here, and with what art, is `SIGN_POOLS`; a kind without a pool (the
@@ -1246,8 +1242,8 @@ pub fn update_minimap_marker_signs(
             // seconds, and that of the academy rarer still — which is why the
             // dot visibly trailed a member standing right beside you while your
             // own arrow moved smoothly. The join is the name, the same one the
-            // producer uses to leave the local player out. A quest mark is a
-            // fixed target and has nothing live to prefer.
+            // producer uses to leave the local player out. An NPC of a quest
+            // stands still.
             let (mx, mz) = if pool.kind != MarkerKind::Quest {
                 nearby
                     .iter()
@@ -1312,10 +1308,15 @@ pub fn update_minimap_marker_signs(
 
 #[cfg(test)]
 mod tests {
-    use bevy::scene::ScenePlugin;
     use bevy::ui::{ComputedNode, UiGlobalTransform};
+    use sro_layout::preprocess::Defines;
+    use sro_layout::resinfo::DEFINE_FILE;
+    use sro_layout::tree::{read_resinfo, Art};
+    use sro_textdata::decode_textdata;
 
     use super::*;
+    use crate::assets::resinfo::interface_text::InterfaceText;
+    use crate::plugins::hud::layout::media_path;
     use crate::plugins::hud::window_smoke::layout_app;
 
     /// EP-14.4: a member inside the hole is a dot at their true offset; one
@@ -1417,111 +1418,6 @@ mod tests {
         let academy = &SIGN_POOLS[2];
         assert_eq!(academy.kind, MarkerKind::Academy);
         assert_eq!((academy.dot_size, academy.arrow_size), (8.0, 32.0));
-    }
-
-    /// The window placement is a transcription of the v1.188 resinfo, so pin it
-    /// to the cited bytes: it previously drifted to a hand-picked `(4, 4)`
-    /// top-right margin (issue #305).
-    #[test]
-    fn window_anchor_matches_the_ginterface_rect() {
-        // resinfo/ginterface.txt:807 — GDR_MINIMAP:CIFMinimap, ID 10.
-        assert_eq!(WINDOW_RECT, (892.0, 6.0, 140.0, 184.0));
-        assert_eq!((FRAME_W, FRAME_H), (140.0, 184.0));
-        assert_eq!(WINDOW_TOP, 6.0);
-        // 1024 - (892 + 140) = -8: the vanilla window overhangs the right edge.
-        assert_eq!(WINDOW_RIGHT, -8.0);
-    }
-
-    /// Every element rect is byte-exact against `resinfo/ifminimap.txt`; the
-    /// cited line is the element's block header.
-    #[test]
-    fn element_rects_match_ifminimap() {
-        assert_eq!(VIEWPORT_RECT, (14.0, 57.0, 105.0, 105.0)); // :139 _ALPHA
-        assert_eq!(AREA_NAME_RECT, (12.0, 9.0, 104.0, 12.0)); // :82 _TEXT_AREANAME
-        assert_eq!(POS_X_RECT, (8.0, 32.0, 56.0, 11.0)); // :63 _TEXT_POS_X
-        assert_eq!(POS_Z_RECT, (67.0, 32.0, 56.0, 11.0)); // :44 _TEXT_POS_Y
-        assert_eq!(ZOOM_IN_RECT, (107.0, 136.0, 20.0, 20.0)); // :120 _ZOOMIN
-        assert_eq!(ZOOM_OUT_RECT, (90.0, 152.0, 20.0, 20.0)); // :101 _ZOOMOUT
-        assert_eq!(MAP_BUTTON_RECT, (99.0, 47.0, 24.0, 24.0)); // :25 _BTN_TOG_MAP
-    }
-
-    /// The readouts' size comes out of the same blocks as their rects, and the
-    /// tree corroborates it: the area name's rect is `104x12`, exactly one 12 px
-    /// line. §9-U9 called both sizes invented because the blocks "carry only
-    /// `FontIndex=0`" — which *is* a size as soon as the ladder is read.
-    #[test]
-    fn the_readout_size_is_the_trees_font_index() {
-        assert_eq!(TEXT_FONT_SIZE, 12.0);
-        assert_eq!(TEXT_FONT_SIZE, AREA_NAME_RECT.3);
-        // the coordinate boxes are the one pair shorter than their own line
-        assert!(POS_X_RECT.3 < TEXT_FONT_SIZE);
-        assert_eq!(POS_X_RECT.3, POS_Z_RECT.3);
-    }
-
-    /// The line box, not just the size — and both carry the **rounded** value
-    /// since the one rounding rule landed (`scale::text_px`).
-    ///
-    /// Asserted as a *relation* at the two scales the client ships (1.0 and
-    /// [`DEFAULT_HUD_SCALE`](crate::plugins::hud::scale::DEFAULT_HUD_SCALE)):
-    /// the rounded size and the scaled one-line box are the same number, so the
-    /// glyph box is the authored box and sits on the pixel grid. Bevy's default
-    /// `RelativeToFont(1.2)` of that size is not — it asks for a fifth more
-    /// than the rect has. The two coordinate rects stay a pixel under their
-    /// line either way, which is the tree's own tightness.
-    ///
-    /// `[U]` at other scales: a rect keeps its fraction while the font size is
-    /// rounded, so `12 * 1.1 = 13.2` against `round(13.2) = 13`. The two shipped
-    /// scales both land on whole numbers, which is why they are the ones pinned.
-    #[test]
-    fn the_readout_line_box_is_the_authored_box() {
-        for s in [1.0, crate::plugins::hud::scale::DEFAULT_HUD_SCALE] {
-            let size = text_px(TEXT_FONT_SIZE, s);
-            let one_line = scaled(AREA_NAME_RECT, s).3;
-            assert_eq!(size, one_line, "the line box is the authored box at {s}");
-            assert!(
-                size * 1.2 > one_line,
-                "bevy's default line box overflows the authored one"
-            );
-            // the coordinate boxes stay a pixel under their line, pinned or not
-            assert!(size > scaled(POS_X_RECT, s).3);
-        }
-    }
-
-    #[test]
-    fn a_name_wider_than_its_field_keeps_to_one_line_over_the_middle_of_it() {
-        let (mut app, _) = layout_app(UVec2::new(800, 600));
-        app.add_plugins(ScenePlugin)
-            .init_resource::<MinimapState>()
-            .insert_resource(FontAssets {
-                one: Handle::default(),
-                two: Handle::default(),
-                three: Handle::default(),
-                nine: Handle::default(),
-            });
-        let world = app.world_mut();
-        world
-            .run_system_cached(spawn_minimap)
-            .expect("spawn_minimap failed");
-        let mut names = world.query_filtered::<(Entity, &mut Text), With<MinimapAreaText>>();
-        let (name, mut text) = names.single_mut(world).expect("one name");
-        text.0 = "Entrance-Western China Donwhang".to_string();
-        app.update();
-
-        let world = app.world();
-        let rect = |entity: Entity| {
-            Rect::from_center_size(
-                world.get::<UiGlobalTransform>(entity).unwrap().translation,
-                world.get::<ComputedNode>(entity).unwrap().size(),
-            )
-        };
-        let field = rect(world.get::<ChildOf>(name).unwrap().parent());
-        let name = rect(name);
-        assert!(name.width() > field.width(), "{name:?} in {field:?}");
-        assert!(
-            name.height() < 1.5 * field.height(),
-            "{name:?} in {field:?}"
-        );
-        assert!((name.center().x - field.center().x).abs() <= 1.0);
     }
 
     /// The second readout is `GDR_MINIMAP_TEXT_POS_Y` (ifminimap.txt:44), so it
@@ -1673,6 +1569,253 @@ mod tests {
             DOT_SIZE
         ));
     }
+
+    /// Where the register puts the window in these tests: x, y, width, height.
+    const PLACE: [i32; 4] = [900, 10, 120, 160];
+    /// The frame's art as the data spells a path.
+    const FRAME_ART: &str = r"interface\\minimap\\mm_window.ddj";
+
+    /// The player's file is not here: this is the window of `ifminimap.txt` by the
+    /// names the code finds its controls with, topmost first like the file, at
+    /// places of our own. The readouts are centred like the data's.
+    fn minimap_file() -> InterfaceText {
+        let block = |name: &str, class: &str, id: i32, keys: &str| {
+            format!(
+                "{name}:{class}\n{{\nID=INTEGER,\"{id}\"\nRect=RECT,\"0,0,100,12\"\n{keys}\n}}\n"
+            )
+        };
+        let art = |file: &str| format!("DDJ=STRING,\"interface\\\\minimap\\\\{file}\"");
+        let centred = "HAlign=INTEGER,\"1\"";
+        let blocks = [
+            block(FLOOR_INFO, "CIFStatic", 1, &art("mm_dungeonfloor.ddj")),
+            block(MAP_BUTTON, "CIFButton", 2, &art("mm_map_button.ddj")),
+            block(POS_Y, "CIFStatic", 3, centred),
+            block(POS_X, "CIFStatic", 4, centred),
+            block(AREA_NAME, "CIFStatic", 5, centred),
+            block(ZOOM_OUT, "CIFButton", 6, &art("mm_zoomout.ddj")),
+            block(ZOOM_IN, "CIFButton", 7, &art("mm_zoomin.ddj")),
+            block(ALPHA, "CIFStatic", 8, &art("mm_alpha.ddj")),
+        ]
+        .concat();
+        let text = format!("Section = Create,\"0\",\"0\"\n{{\n{blocks}}}");
+        InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>())
+    }
+
+    /// The register's block of the window: where it stands and what its frame is.
+    fn register_file() -> InterfaceText {
+        let [x, y, w, h] = PLACE;
+        let text = format!(
+            "Section = Create,\"0\",\"0\"\n{{\n{REGISTER_ENTRY}:CIFMinimap\n{{\nID=INTEGER,\"10\"\n\
+             Rect=RECT,\"{x},{y},{w},{h}\"\nDDJ=STRING,\"{FRAME_ART}\"\n}}\n}}"
+        );
+        InterfaceText::from(text.lines().map(str::to_string).collect::<Vec<_>>())
+    }
+
+    /// Put `text` in the place of the player's own `file`, which the minimap has asked for.
+    fn plant(app: &mut App, file: &str, text: InterfaceText) {
+        let handle = app
+            .world()
+            .resource::<AssetServer>()
+            .get_handle::<InterfaceTextAsset>(format!("media://resinfo/{file}"))
+            .expect("the minimap asks for its file");
+        app.world_mut()
+            .resource_mut::<Assets<InterfaceTextAsset>>()
+            .insert(&handle, text.into())
+            .expect("the handle is alive");
+    }
+
+    /// The minimap on a screen, built from the two files above: the first frame
+    /// asks for them, the second builds the window.
+    fn minimap_app() -> App {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        app.init_asset::<InterfaceTextAsset>()
+            .init_resource::<HudLayouts>()
+            .init_resource::<MinimapState>()
+            .init_resource::<Tables>()
+            .insert_resource(FontAssets {
+                one: default(),
+                two: default(),
+                three: default(),
+                nine: default(),
+            })
+            .add_systems(Startup, spawn_minimap)
+            .add_systems(Update, build_minimap);
+        app.update();
+        plant(&mut app, MINIMAP_FILE, minimap_file());
+        plant(&mut app, REGISTER_FILE, register_file());
+        app.update();
+        app
+    }
+
+    fn named(world: &mut World, name: &str) -> Entity {
+        let mut all = world.query::<(Entity, &Name)>();
+        let control = all.iter(world).find(|(_, it)| it.as_str() == name);
+        control
+            .map(|(entity, _)| entity)
+            .unwrap_or_else(|| panic!("no control `{name}`"))
+    }
+
+    /// The name of the control whose text carries `M`.
+    fn text_of<M: Component>(world: &mut World) -> String {
+        let mut texts = world.query_filtered::<&ChildOf, (With<M>, With<Text>)>();
+        let control = texts.single(world).expect("one such text").parent();
+        world
+            .get::<Name>(control)
+            .expect("a named control")
+            .to_string()
+    }
+
+    /// The window is what the two files say, and the map hangs in the control the
+    /// original draws it in: the register places the root and gives the frame its
+    /// art, the frame lies over the map and under the rest and takes the clicks that
+    /// would walk the character, and each readout is the text of its own control.
+    #[test]
+    fn the_window_is_made_of_its_two_files_and_the_map_hangs_in_the_map_control() {
+        let mut app = minimap_app();
+        let world = app.world_mut();
+
+        let [x, y, w, h] = PLACE.map(|n| n as f32);
+        let mut roots = world.query_filtered::<&Node, With<MinimapRoot>>();
+        let root = roots.single(world).expect("one root");
+        // the scale the window was built with, read back from its width: the global
+        // scale is shared by every test of the crate
+        let Val::Px(width) = root.width else {
+            panic!("the root is as wide as the register says, in pixels");
+        };
+        let s = width / w;
+        assert_eq!(
+            (root.top, root.right, root.width, root.height),
+            (
+                px(y * s),
+                px((DESIGN_SCREEN_W - (x + w)) * s),
+                px(w * s),
+                px(h * s)
+            )
+        );
+        let mut pending = world.query::<&MinimapPending>();
+        assert_eq!(pending.iter(world).count(), 0, "the window is built");
+
+        let alpha = named(world, ALPHA);
+        let window = world.get::<ChildOf>(alpha).expect("in the window").parent();
+        let controls = world.get::<Children>(window).expect("with controls");
+        let names: Vec<String> = controls
+            .iter()
+            .map(|&control| world.get::<Name>(control).expect("named").to_string())
+            .collect();
+        assert_eq!(names[..2], [ALPHA, FRAME]);
+        let mut others = names[2..].to_vec();
+        others.sort();
+        let mut want = [
+            ZOOM_IN, ZOOM_OUT, AREA_NAME, POS_X, POS_Y, MAP_BUTTON, FLOOR_INFO,
+        ];
+        want.sort();
+        assert_eq!(others, want);
+
+        let frame = named(world, FRAME);
+        let picture = world.get::<ImageNode>(frame).expect("a picture");
+        let art = picture.image.path().map(ToString::to_string);
+        assert_eq!(art, Some(media_path(FRAME_ART)));
+        let pickable = world.get::<Pickable>(frame).expect("it takes clicks");
+        assert!(pickable.should_block_lower && pickable.is_hoverable);
+
+        assert_eq!(text_of::<MinimapAreaText>(world), AREA_NAME);
+        assert_eq!(text_of::<MinimapPosXText>(world), POS_X);
+        assert_eq!(text_of::<MinimapPosZText>(world), POS_Y);
+        assert_eq!(text_of::<MinimapFloorText>(world), FLOOR_INFO);
+        let badge = named(world, FLOOR_INFO);
+        assert!(world.get::<MinimapFloorBadge>(badge).is_some());
+        assert_eq!(world.get::<Visibility>(badge), Some(&Visibility::Hidden));
+
+        let mut mounted = world
+            .query_filtered::<&ChildOf, Or<(With<MinimapViewport>, With<MinimapMarkerLayer>)>>();
+        let parents: Vec<Entity> = mounted.iter(world).map(ChildOf::parent).collect();
+        assert_eq!(parents, [alpha; 3], "two bands and the marker layer");
+    }
+
+    /// The buttons are found by their names in the file, so a press on one is a
+    /// step of the zoom.
+    #[test]
+    fn the_zoom_buttons_are_found_by_their_names() {
+        let mut app = minimap_app();
+        let start = app.world().resource::<MinimapState>().zoom_idx;
+        for (control, want) in [
+            (ZOOM_IN, start + 1),
+            (ZOOM_OUT, start),
+            (ZOOM_OUT, start - 1),
+        ] {
+            let entity = named(app.world_mut(), control);
+            app.world_mut().trigger(Activate { entity });
+            assert_eq!(
+                app.world().resource::<MinimapState>().zoom_idx,
+                want,
+                "{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_wider_than_its_field_keeps_to_one_line_over_the_middle_of_it() {
+        let mut app = minimap_app();
+        let world = app.world_mut();
+        let mut names = world.query_filtered::<(Entity, &mut Text), With<MinimapAreaText>>();
+        let (name, mut text) = names.single_mut(world).expect("one name");
+        text.0 = "Entrance-Western China Donwhang".to_string();
+        app.update();
+
+        let world = app.world();
+        let rect = |entity: Entity| {
+            Rect::from_center_size(
+                world.get::<UiGlobalTransform>(entity).unwrap().translation,
+                world.get::<ComputedNode>(entity).unwrap().size(),
+            )
+        };
+        let field = rect(world.get::<ChildOf>(name).unwrap().parent());
+        let name = rect(name);
+        assert!(name.width() > field.width(), "{name:?} in {field:?}");
+        assert!(
+            name.height() < 1.5 * field.height(),
+            "{name:?} in {field:?}"
+        );
+        assert!((name.center().x - field.center().x).abs() <= 1.0);
+    }
+
+    /// What the code relies on is in the player's data: the controls it finds by
+    /// name, the map square its bands are measured from, and the window in the
+    /// register with art for a frame. Run with
+    /// `SRO_MEDIA_DIR=<dir> cargo test -p client --bin client minimap -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn the_controls_the_map_square_and_the_frame_are_in_the_players_data() {
+        let media =
+            std::path::PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
+        let defines = Defines::parse(&decode_textdata(
+            &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
+        ));
+        let read = |file: &str| {
+            let bytes = std::fs::read(media.join("resinfo").join(file)).unwrap();
+            read_resinfo(file, &bytes, &defines).unwrap()
+        };
+
+        let doc = read(MINIMAP_FILE);
+        let window = doc.windows.iter().find(|it| it.section == MINIMAP_SECTION);
+        let window = window.expect("the window's section");
+        let control = |name: &str| window.root.iter().find(|node| node.name == name);
+        for name in [
+            ALPHA, AREA_NAME, POS_X, POS_Y, ZOOM_IN, ZOOM_OUT, MAP_BUTTON, FLOOR_INFO,
+        ] {
+            assert!(control(name).is_some(), "no {name} in {MINIMAP_FILE}");
+        }
+        let map = control(ALPHA).unwrap().rect;
+        let map = (map.x as f32, map.y as f32, map.w as f32, map.h as f32);
+        assert_eq!(map, VIEWPORT_RECT);
+
+        let register = Register::from_doc(&read(REGISTER_FILE));
+        let entry = register.entries.iter().find(|it| it.name == REGISTER_ENTRY);
+        let entry = entry.expect("the register names the window");
+        assert_eq!(entry.class, "CIFMinimap");
+        assert!(matches!(entry.frame, Art::Image(_)), "{:?}", entry.frame);
+        assert!(entry.rect.w > 0 && entry.rect.h > 0, "{:?}", entry.rect);
+    }
 }
 
 /// Self-registration for the minimap (#558). The HUD registry holds one line per
@@ -1693,6 +1836,7 @@ impl Plugin for MinimapPlugin {
                 Update,
                 (
                     sync_minimap_dungeon_context,
+                    build_minimap,
                     populate_minimap_viewport,
                     update_minimap_tiles,
                     update_minimap_coords,

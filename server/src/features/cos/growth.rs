@@ -8,6 +8,8 @@ use packets::agent::pet::{
 use packets::Packet;
 
 use super::pets::{keep, stored, stored_mut, tell, updated};
+use super::potion;
+use crate::boosts::Value;
 use crate::features::progress::api as progress;
 use crate::outfit::rivals;
 use crate::registrar::{Death, Registrar};
@@ -18,7 +20,10 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_death(robbed);
 }
 
-/// The monster `uid` died: the pet of each who has a share in it gains by it as well.
+/// The monster `uid` died: the pet of each who has a share in it gains by it as well. The
+/// percents that items add to the EXP of its owner count for it too, and those of its own
+/// potion ([`potion`]) beside them [F OpenVSRO, e404152d5:
+/// CGObjPC_COSManager::ShareExpWithGoldPet].
 fn learn(world: &mut World, uid: u32) {
     let Some(monster) = world.monster(uid).map(|monster| monster.data) else {
         return;
@@ -26,7 +31,9 @@ fn learn(world: &mut World, uid: u32) {
     for share in progress::shares(world, uid) {
         if let Some((pet, level)) = growing(world, share.uid) {
             let exp = progress::exp_of_pet(&monster, &share, level);
-            gain(world, pet, uid, exp.into());
+            let boosted = world.boosts(share.uid).on(Value::Exp, exp as f32) as u64;
+            let more = u64::from(exp) * potion::percent(world, pet) / 100;
+            gain(world, pet, uid, boosted + more);
         }
     }
 }

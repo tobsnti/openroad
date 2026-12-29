@@ -82,6 +82,7 @@ use packets::agent::ingame::{
 use packets::agent::letter::LetterDeleteRequest;
 use packets::agent::pet::PetRenameRequest;
 use packets::agent::quest::QuestAbandonRequest;
+use packets::agent::siege_request::SiegeRequest;
 use packets::agent::spawn_reader::GuildTag;
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -140,6 +141,8 @@ const JOB_WIDER: f32 = 100.0;
 const ACADEMY_WIDER: f32 = 120.0;
 /// And the one about giving a quest up. **Ours**: the original's is as wide as its text.
 const ABANDON_WIDER: f32 = 200.0;
+/// And the one about the war for a fortress. **Ours**, for the longest of its lines.
+const FORTRESS_WIDER: f32 = 150.0;
 /// The box of what somebody else asks goes by itself after this many seconds, and the
 /// question ends without an answer [F OpenVSRO, e404152d5].
 const RUNS_OUT_SECS: f32 = 30.0;
@@ -263,6 +266,12 @@ pub enum Question {
     Unfriend { char_id: u32, name: String },
     /// The player's own wish to take a name off a block list.
     Unblock(BlockOrder),
+    /// The player's own wish to apply for the war for a fortress or to take the application
+    /// back, before the request goes out, and what the box says of it.
+    Fortress {
+        request: SiegeRequest,
+        lines: Vec<String>,
+    },
     /// The player's own wish to delete the picked letter, before 0x730A goes out.
     DeleteLetter,
     /// The player's own wish to give a pet its name, before 0x7117 goes out.
@@ -296,6 +305,7 @@ impl Question {
             Question::Guild(GuildAction::Found { .. }) => FOUNDING_WIDER,
             Question::Guild(GuildAction::EndWar(_)) => END_WAR_WIDER,
             Question::Job { .. } => JOB_WIDER,
+            Question::Fortress { .. } => FORTRESS_WIDER,
             Question::Academy(_) => ACADEMY_WIDER,
             Question::AbandonQuest { .. } => ABANDON_WIDER,
             Question::Invite(petition) => match petition.petition {
@@ -647,6 +657,7 @@ pub fn sync_petition_dialog(
         Question::Guild(action) => question(action, &roster, ui_strings),
         Question::GuildScroll { ask, .. } => rows(&[*ask], ui_strings),
         Question::Job { lines, .. } => lines.clone(),
+        Question::Fortress { lines, .. } => lines.clone(),
         Question::Academy(action) => academy::question(action, ui_strings),
         Question::AbandonQuest { for_good, .. } => {
             let ask = match for_good {
@@ -840,6 +851,11 @@ fn on_petition_answer(
         Question::Job { action, .. } => {
             if yes {
                 jobs.write(action);
+            }
+        }
+        Question::Fortress { request, .. } => {
+            if yes {
+                out.send(request);
             }
         }
         Question::Academy(action) => {
@@ -1431,6 +1447,37 @@ mod test {
                 let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
                 assert_eq!(connection.queued(), sent);
             }
+        }
+    }
+
+    /// Only a Yes sends the request of a fortress.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 7, the
+    /// fortress and the side, as `siege_request.rs` reads them.
+    #[test]
+    fn a_yes_sends_the_request_of_a_fortress() {
+        use packets::agent::siege_request::SiegeAsk;
+
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = petition_app();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        let ask = SiegeAsk::Apply {
+            fortress_id: 3,
+            side: 1,
+        };
+        let request = SiegeRequest { target: 7, ask };
+        let lines = vec!["Apply?".to_owned()];
+        let question = Question::Fortress { request, lines };
+        let sent = (0x705E_u16, vec![7, 0, 0, 0, 7, 3, 0, 0, 0, 1]);
+        for (button, sent) in [
+            (PetitionAnswer::Decline, vec![]),
+            (PetitionAnswer::Accept, vec![sent]),
+        ] {
+            app.insert_resource(PendingPetition(Some(question.clone())));
+            app.update();
+            press(&mut app, button);
+            let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+            assert_eq!(connection.queued(), sent);
         }
     }
 

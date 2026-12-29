@@ -1,0 +1,20 @@
+# The trials of the quests in quests.tsv: the NPC that gives the quest sends the character into a copy
+# of the world INS_<quest>, where a strong monster, the foe, comes up. The trial is passed when the foe
+# is dead, or when the character lives when the time is up.
+#
+# line: the line of the journal that is done with it.
+# open: how many minutes the copy is there.
+# enter: what the character answers the NPC to go there, by the number of the text as in quests.tsv.
+# suit: what it reads who comes in a job suit or with a transport, if it cannot go there so.
+# waits: how many seconds the character is there before the foe comes up.
+# foe, helper: the code name of the monster, the region and the place there, and how far from it it
+#   comes up at least and at most. The helpers come with the foe and for the first half of the time.
+# every: how many seconds after one helper the next comes, 0 if there is only one.
+# lasts: how many minutes the character has to live from then on.
+# half: what it reads when half of them are over. lost: what it reads when it is dead.
+# takes: what the NPC hands over with the quest, as in quest_visits.tsv.
+# `-` for nothing.
+#
+# quest	line	open	enter	suit	waits	foe	helper	every	lasts	half	lost	takes
+QNO_CH_HWAN_1_1	1	12	5	10	10	MOB_QT_CH_SOLDIER_01_1 22966 893 52 1087 90 100	MOB_QT_CH_SOLDIER_01_2 22966 893 52 1087 90 100	30	10	11	8	-
+QNO_EU_HWAN_1_1	1	12	5	10	10	MOB_QT_EU_SOLDIER_01_1 22454 1102 91 704 90 100	MOB_QT_EU_SOLDIER_01_2 22454 1149 91 653 90 100	30	10	11	8	-

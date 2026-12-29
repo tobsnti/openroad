@@ -1,0 +1,14 @@
+# When the shrines of Egypt open: every row is a period that comes round each day. For the first
+# 30 minutes of a period the opening is only announced, then the shrine is open until the
+# period ends. The rows are those of SCHEDULE_DEF_EGYPT_TEMPLE_OF_SELKIS_AND_NEITH,
+# SCHEDULE_DEF_EGYPT_TEMPLE_OF_ANUBIS_AND_ISIS and SCHEDULE_DEF_EGYPT_TEMPLE_HAROERIS_AND_SETH
+# in the shard database of the vSRO server [V Shard, _Schedule, ScheduleDefineIdx 9 to 11]. The
+# original counts the times by the clock of the machine its server runs on, here they are UTC.
+#
+# shrine	start	seconds
+anubis	13:00	7200
+anubis	19:00	7200
+haroeris	15:00	7200
+haroeris	20:00	7200
+selkis	11:00	7200
+selkis	16:00	7200

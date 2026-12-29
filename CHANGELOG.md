@@ -3,6 +3,30 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-29 · [#601](https://github.com/tobsnti/openroad/pull/601) Fortresses, a mall, and twice as many quests
+
+- **Fortress war:** on the operator's command the fight for the fortresses begins. Heart, towers and gates
+  stand in the world and can be broken. When the heart falls, the fortress goes to the guild that hurt it
+  most. Signing up, a timetable, taxes and upgrades are still missing.
+- **Quests:** 390 of them, up from 194: those in which you talk to people or bring them something came in, and
+  you can give a quest up. New players get hints, and everybody a tip a minute.
+- **Guilds:** two guilds declare war on each other, members vote for a new master when the old one stays
+  away, a scroll calls the guild to its master, and mercenaries fight along for a while.
+- **Academy:** members graduate, leaders keep what they saved up, the best academies stand on a list, and
+  honor buys things in a shop of its own.
+- **Item mall:** buy with the silk the operator grants, with a basket, a text about every item, and a list of
+  when the account got its silk.
+- **Murder:** who strikes the innocent gets a mark, and who kills them loses what the original takes.
+- **Skills and items:** take skills and masteries back. Scrolls bring you back to life, to the last place, or
+  more experience; pills lift curses; one item speaks to the whole server. Take alchemy material apart, and
+  give costumes magic values.
+- **Jobs and trade:** robbers and job fights teach the job. A scroll manages your consignments from afar.
+- **World:** a place can have several worlds and a copy for one party. Snow falls on command, rain makes rings
+  on the water.
+- **Fights:** blades leave a trail of light, hard blows shake the view, and who has just fought stays on
+  guard. Ctrl and a click attack a monster at once.
+- **Monsters:** those that share a model wear their own colours now. 164 kinds looked like another one.
+
 ## 2026-12-29 · [#598](https://github.com/tobsnti/openroad/pull/598) Academies, the stall network, and blows that land
 
 - **Combat:** monsters and players strike the moment they attack, and hundreds of monsters that stood still

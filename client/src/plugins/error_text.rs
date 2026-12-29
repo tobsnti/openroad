@@ -939,11 +939,41 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: NOT_TO_THE_ROC,
     },
     ErrorRow {
+        code: 0x1C25,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_OUT_OF_REQUIRED_NUMBER_FOR_TELEPORT",
+        fallback: "Max number is reached therefore unable to enter.",
+    },
+    ErrorRow {
+        code: 0x1C2B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLAGWAR_GAME_JOB_NOT_ENTER",
+        fallback: "Cannot enter while in Free PvP mode or wearing Job outfit.",
+    },
+    ErrorRow {
+        code: 0x1C2C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_01",
+        fallback: "Unable to move. Level requirement does not match.",
+    },
+    ErrorRow {
+        code: 0x1C30,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_RIDE",
+        fallback: "Unable to use teleport while using COS.",
+    },
+    ErrorRow {
         code: 0x1C31,
         shown: Shown::Line,
         key: "UIIT_MSG_INSTANCEDUNGEON_ERROR_MSG_02",
         fallback:
             "You are already inside of instance dungeon. Therefore unable to enter other dungeon.",
+    },
+    ErrorRow {
+        code: 0x1C32,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_GOD_LIMIT_TIME",
+        fallback: "Unable to enter instance dungeon, because re-entering time limit is not over.",
     },
 ];
 
@@ -1053,6 +1083,12 @@ const FORTRESS_RETURN: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_03",
         fallback: "Cannot return to the fortress if there is no occupied fortress.",
+    },
+    ErrorRow {
+        code: 0x7C08,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_01",
+        fallback: "Cannot to return to the fortress yet.",
     },
 ];
 
@@ -1803,10 +1839,96 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Guild creation cannot be proceeded when job item is equipped.",
     },
     ErrorRow {
+        code: 0x4C58,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_04",
+        fallback: "You are not allowed to change the position of the chief of the guild.",
+    },
+    ErrorRow {
+        code: 0x4C59,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_03",
+        fallback: "The concerned position has already been provided to other member of the guild.",
+    },
+    ErrorRow {
+        code: 0x4C5A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_02",
+        fallback: "No position is provided since you have already been provided with a position.",
+    },
+    ErrorRow {
+        code: 0x4C5B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
+    },
+    ErrorRow {
+        code: 0x4C5C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_06",
+        fallback: "The guild member bears no position.",
+    },
+    ErrorRow {
+        code: 0x4C5D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_01",
+        fallback: "No position is provided while you are participating in the fortress war.",
+    },
+    ErrorRow {
         code: 0x4C60,
         shown: Shown::Both,
         key: "UIIT_STT_ERR_COMMON_TOO_FAR",
         fallback: "The object is too far.",
+    },
+    // A guild with a part in the war for a fortress. The original has the text of 0x4C71 for all
+    // of them; three have one of their own in its data, which says what the matter is.
+    ErrorRow {
+        code: 0x4C70,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_DISSOLUTION_POSFORTGUILD_ERROR",
+        fallback: "A guild owning a fortress is not allowed to disassemble.",
+    },
+    ErrorRow {
+        code: 0x4C71,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C72,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C73,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C74,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ERROR_BREAK_SIEGE",
+        fallback: "Cannot disband the guild during siege warfare",
+    },
+    ErrorRow {
+        code: 0x4C75,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C76,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ERROR_GUILD_EXIT_SIEGE",
+        fallback: "Cannot leave the alliance during the seige.",
+    },
+    ErrorRow {
+        code: 0x4C77,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
     },
     ErrorRow {
         code: 0x5008,

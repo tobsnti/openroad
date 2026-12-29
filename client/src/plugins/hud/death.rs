@@ -9,8 +9,13 @@
 //! words [F OpenVSRO, e404152d5: CIFMessageBox]. Any answer closes it, and a click
 //! on the own corpse brings it back (#236).
 
+use std::time::Duration;
+
 use bevy::camera::primitives::Aabb;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Activate;
 
 use packets::agent::prelude::{CharacterDied, GetUpRequest};
@@ -19,12 +24,17 @@ use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::{ray_intersects_aabb, transform_aabb_to_world};
 use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
+use crate::plugins::error_text::Shown;
 use crate::plugins::hud::hints::{Ask, Kind};
 use crate::plugins::hud::message_box::{change, MessageBoxes};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::character_info::CharacterInfo;
+use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::news::{News, NewsTeller, Row};
+use crate::plugins::net::siege::{FortressHolders, FortressWar};
 use crate::plugins::player::Player;
+use crate::scenes::intro_v2::fill_placeholders;
 
 /// The section of `ifmessagebox.txt`, and the `ID`s of the controls in it.
 const SECTION: &str = "MsgBoxINIF";
@@ -71,6 +81,39 @@ const WAIT_FOR_HELP_LABEL: (&str, &str) = (
 const SPECIFIED_POINT_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_POINT_BUTTON",
     "Resurrect at the specified point.",
+);
+
+/// Who falls in the war for a fortress cannot come back for so long [F OpenVSRO, e404152d5].
+const WAR_WAIT: Duration = Duration::from_secs(15);
+const WAR_WAIT_NOTICE: Row = Row(
+    Shown::Notice,
+    "UIIT_MSG_FORT_REVIVE_COUNT",
+    "%d seconds till resurrection.",
+);
+/// The box is higher then, by the words for that war. The original gives each of them a line that
+/// they do not fit in; ours are one text that wraps.
+const WAR_EXTRA: i32 = 64;
+const WAR_LINES: [(&str, &str); 2] = [
+    (
+        "UIIT_MSG_FORT_REVIVE_PENALTY_TEXT_01",
+        "Resurrection is only allowed for 15 seconds after death, ",
+    ),
+    (
+        "UIIT_MSG_FORT_REVIVE_PENALTY_TEXT_02",
+        "and is automatically made after three minutes.",
+    ),
+];
+const HOLDER_LINE: (&str, &str) = (
+    "UIIT_MSG_FORT_REVIVE_TEXT_03",
+    "Resurrection is realized in front of Gate of Resurrection inside the fortress when selecting a point.",
+);
+const DEFENDER_LINE: (&str, &str) = (
+    "UIIT_MSG_FORT_REVIVE_TEXT_04",
+    "Resurrection is realized in front of Gate of Fortress inside the fortress when selecting a point.",
+);
+const ATTACKER_LINE: (&str, &str) = (
+    "UIIT_MSG_FORT_REVIVE_TEXT_NEW_01",
+    "Resurrection is realized at command post tent. If command post tent is not selected, you will resurrect at in front of Gate of Fortress.",
 );
 
 /// Local-player death flag. Set by `combat::on_entity_state_update` on a 0x30BF
@@ -127,6 +170,32 @@ fn ways_up(
     [(left, Some(GetUpRequest::return_to_town())), right]
 }
 
+/// The side of the player's guild in the war for a fortress.
+#[derive(SystemParam)]
+pub struct WarSide<'w> {
+    guild: Res<'w, GuildRoster>,
+    holders: Res<'w, FortressHolders>,
+    war: Res<'w, FortressWar>,
+}
+
+impl WarSide<'_> {
+    /// Where the fallen of that side come back to [F OpenVSRO, e404152d5].
+    fn line(&self) -> (&'static str, &'static str) {
+        match &self.guild.data {
+            Some(guild) if self.holders.held_by(&guild.name).is_some() => HOLDER_LINE,
+            Some(guild) if self.war.is_defended_by(guild.guild_id) => DEFENDER_LINE,
+            _ => ATTACKER_LINE,
+        }
+    }
+}
+
+/// A button of the box that has to wait for [`WAR_WAIT`], and what it says after that.
+#[derive(Component)]
+pub struct WayUp {
+    caption: Entity,
+    words: String,
+}
+
 /// Run condition: the local player is dead, so world input (move/select) is
 /// locked. Gates the click-to-move and click-to-select systems.
 pub fn player_is_dead(death: Res<PlayerDeath>) -> bool {
@@ -143,6 +212,7 @@ pub fn sync_death_window(
     open: Query<Entity, With<DeathWindowRoot>>,
     vitals: Res<PlayerVitals>,
     records: Query<&CharacterInfo, With<Player>>,
+    side: WarSide,
     mut boxes: MessageBoxes,
 ) {
     if death.is_changed() {
@@ -160,11 +230,19 @@ pub fn sync_death_window(
     };
     let root = (DeathWindowRoot, Name::from("Death Window"));
     let title = ("UIIT_STT_CONFIRM_BOX", "Confirmation window");
-    let Some(asked) = boxes.open(root, SIZE, title) else {
+    let at_war = death.cause == CharacterDied::FORTRESS_WAR;
+    let extra = if at_war { WAR_EXTRA } else { 0 };
+    let size = (SIZE.0, SIZE.1 + extra as f32);
+    let Some(asked) = boxes.open(root, size, title) else {
         return;
     };
 
     for (id, [x, y, width, height]) in PLACES {
+        let (y, height) = match id {
+            CHOOSE => (y, height + extra),
+            LEFT | RIGHT => (y + extra, height),
+            _ => (y, height),
+        };
         let place = Value::Rect {
             x,
             y,
@@ -179,24 +257,34 @@ pub fn sync_death_window(
     let record = records.single().ok().and_then(|info| info.stats);
     let highest_level = record.map_or(0, |stats| stats.max_level).max(vitals.level);
     let [left, right] = ways_up(death.cause, highest_level);
-    let lines = [
-        (FALLEN, FALLEN_LINE),
-        (CHOOSE, CHOOSE_LINE),
-        (LEFT, left.0),
-        (RIGHT, right.0),
-    ];
-    for (id, (key, english)) in lines {
-        let words = boxes.tables.ui_strings.get_plain_or(key, english);
-        boxes.write(&drawn, id, words);
+    let word = |(key, english): (&str, &str)| boxes.tables.ui_strings.get_plain_or(key, english);
+    let choose = if at_war {
+        let [wait, itself] = WAR_LINES.map(word);
+        format!("{} {wait}{itself}", word(side.line()))
+    } else {
+        word(CHOOSE_LINE)
+    };
+    let [fallen, left_words, right_words] = [FALLEN_LINE, left.0, right.0].map(word);
+    boxes.write(&drawn, FALLEN, fallen);
+    boxes.write(&drawn, CHOOSE, choose);
+    if let (true, Some(&text)) = (at_war, drawn.text_by_id.get(&CHOOSE)) {
+        let wraps = (TextLayout::justify(Justify::Center), LineHeight::default());
+        boxes.commands.entity(text).insert(wraps);
     }
-    for (id, request) in [(LEFT, left.1), (RIGHT, right.1)] {
-        if let Some(&caption) = drawn.text_by_id.get(&id) {
+    for (id, words, request) in [(LEFT, left_words, left.1), (RIGHT, right_words, right.1)] {
+        boxes.write(&drawn, id, words.clone());
+        let caption = drawn.text_by_id.get(&id).copied();
+        if let Some(caption) = caption {
             let size = FontSize::Px(text_px(CAPTION_PX, hud_scale()));
             let mut caption = boxes.commands.entity(caption);
             let mut font = caption.entry::<TextFont>();
             font.and_modify(move |mut font| font.font_size = size);
         }
-        boxes.button(drawn.by_id[&id], BUTTON_ART).observe(
+        let mut button = boxes.button(drawn.by_id[&id], BUTTON_ART);
+        if let (true, true, Some(caption)) = (at_war, request.is_some(), caption) {
+            button.insert((InteractionDisabled, WayUp { caption, words }));
+        }
+        button.observe(
             move |_: On<Activate>, out: NetOut, mut ask: Ask, mut death: ResMut<PlayerDeath>| {
                 if let Some(request) = &request {
                     out.send(request.clone());
@@ -212,6 +300,45 @@ pub fn sync_death_window(
     // [F OpenVSRO, e404152d5: CIFMessageBox::HandleMessageBoxKey].
     let right = drawn.by_id[&RIGHT];
     boxes.answers(&asked, right, right);
+}
+
+/// The server takes no answer from who has just fallen in the war for a fortress. A notice says how
+/// long that is, once for each second, and so do the buttons that have to wait for it.
+pub fn count_to_the_return(
+    mut deaths: MessageReader<CharacterDied>,
+    death: Res<PlayerDeath>,
+    time: Res<Time>,
+    mut until: Local<Duration>,
+    mut told: Local<u32>,
+    waiting: Query<(Entity, &WayUp), With<InteractionDisabled>>,
+    mut captions: Query<&mut Text>,
+    mut news: NewsTeller,
+    mut commands: Commands,
+) {
+    if death.is_changed() && !death.dead {
+        *until = Duration::ZERO;
+    }
+    let in_war = |died: &CharacterDied| died.death_cause == CharacterDied::FORTRESS_WAR;
+    if deaths.read().any(in_war) {
+        *until = time.elapsed() + WAR_WAIT;
+    }
+    let left = until.saturating_sub(time.elapsed());
+    let left = left.as_secs_f32().ceil() as u32;
+    if std::mem::replace(&mut *told, left) != left && left > 0 {
+        news.tell(News(WAR_WAIT_NOTICE, vec![left.to_string()]));
+    }
+    for (button, way_up) in &waiting {
+        let mut words = way_up.words.clone();
+        if left > 0 {
+            let Row(_, key, english) = WAR_WAIT_NOTICE;
+            words = fill_placeholders(news.text(key, english), &[left]);
+        } else {
+            commands.entity(button).remove::<InteractionDisabled>();
+        }
+        if let Ok(mut caption) = captions.get_mut(way_up.caption) {
+            caption.set_if_neq(Text(words));
+        }
+    }
 }
 
 /// Does the cursor ray hit any of the corpse's parts?
@@ -277,9 +404,12 @@ pub fn cleanup_death_window(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::guild::GuildData;
+
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
+    use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::focus::{HudDialog, HudWindow};
     use crate::plugins::hud::hints::Hints;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
@@ -330,7 +460,12 @@ mod tests {
             ..default()
         })
         .init_resource::<Hints>()
-        .add_systems(Update, sync_death_window);
+        .init_resource::<Time>()
+        .init_resource::<GuildRoster>()
+        .init_resource::<FortressHolders>()
+        .init_resource::<FortressWar>()
+        .add_message::<CharacterDied>()
+        .add_systems(Update, (sync_death_window, count_to_the_return).chain());
         app.update();
         file_comes(&mut app, SECTION, SHOWN);
         app
@@ -365,6 +500,53 @@ mod tests {
             assert_eq!(boxes.iter(world).count(), 0, "{caption}");
             assert!(world.resource::<PlayerDeath>().dead, "still locked");
         }
+    }
+
+    /// The Reds hold the fortress, the Greens defend it with them, and the Blues attack.
+    #[test]
+    fn in_the_war_the_box_says_where_the_side_comes_back_to() {
+        for (guild_id, name, place) in [
+            (1, "Reds", "in front of Gate of Resurrection"),
+            (2, "Greens", "in front of Gate of Fortress inside"),
+            (3, "Blues", "at command post tent"),
+        ] {
+            let mut app = dead(CharacterDied::FORTRESS_WAR, 90);
+            app.insert_resource(FortressHolders::with(6, "Reds", "Hero"))
+                .insert_resource(FortressWar::default().with_defenders([1, 2]));
+            app.world_mut().resource_mut::<GuildRoster>().data = Some(GuildData {
+                guild_id,
+                name: name.into(),
+                ..record()
+            });
+            app.world_mut().resource_mut::<PlayerDeath>().set_changed();
+            app.update();
+            let said = text_on(app.world_mut(), CHOOSE).expect("the box is drawn");
+            assert!(said.contains(place), "{name}: {said}");
+            assert!(said.ends_with("after three minutes."), "{said}");
+        }
+    }
+
+    #[test]
+    fn who_falls_in_the_war_waits_for_the_way_back() {
+        let mut app = dead(CharacterDied::FORTRESS_WAR, 90);
+        app.world_mut().write_message(CharacterDied {
+            death_cause: CharacterDied::FORTRESS_WAR,
+        });
+        let mut button = |app: &mut App, passed: u64| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(passed));
+            app.update();
+            let world = app.world_mut();
+            let button = control(world, LEFT).expect("the box is drawn");
+            let waits = world.get::<InteractionDisabled>(button).is_some();
+            (waits, text_on(world, LEFT).unwrap())
+        };
+        let counts = |left: u32| (true, format!("{left} seconds till resurrection."));
+        assert_eq!(button(&mut app, 0), counts(15));
+        assert_eq!(button(&mut app, 14), counts(1));
+        let specified = "Resurrect at the specified point.".to_string();
+        assert_eq!(button(&mut app, 1).1, specified);
+        assert_eq!(button(&mut app, 0), (false, specified));
     }
 
     #[test]
@@ -454,6 +636,7 @@ impl Plugin for DeathPlugin {
                 Update,
                 (
                     sync_death_window,
+                    count_to_the_return,
                     reopen_death_window_on_corpse_click.run_if(not(pointer_over_ui)),
                 )
                     .run_if(in_state(SceneState::GameWorld)),

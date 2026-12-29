@@ -6,9 +6,10 @@ use packets::agent::quest::{
 };
 
 use super::{
-    after, ask, hero, hero_among, hunt, nothing, take, take_from, talk, with_givers, MERCHANT,
+    after, ask, frames, hero, hero_among, hunt, nothing, take, take_from, talk, with_givers,
+    MERCHANT,
 };
-use crate::features::testing::{enter, frames, on_store, opcodes, unnumbered, wire};
+use crate::features::testing::{enter, on_store, opcodes, unnumbered, wire};
 use crate::quests::tests::given_with;
 use crate::store::Item;
 use crate::world::{SessionId, World};

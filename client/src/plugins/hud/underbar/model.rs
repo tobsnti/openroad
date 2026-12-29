@@ -60,6 +60,11 @@ pub enum SlotAction {
     Action {
         command: u32,
     },
+    /// What a cell of the bar of the summons does, by its number (`CommandSlot::command` in
+    /// `hud::cos_command`). The slot has no summon of its own: it is for the one that is out.
+    Companion {
+        command: u8,
+    },
 }
 
 /// The quickslot bar: 4 pages x 10 slots, 10 more for the space bar, plus the

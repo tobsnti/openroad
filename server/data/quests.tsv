@@ -8,7 +8,8 @@
 #   something else than the client does, or others elsewhere have the same name. A `/` stands
 #   between them as it does there, and a `+` between those that count for the same line. Where a
 #   quest tells ordinary ones, champions and giants apart, they are followed by `=normal`,
-#   `=champion` or `=giant`.
+#   `=champion` or `=giant`. After a `>` stands what they drop for the line, where the quest has
+#   no item of its own for it.
 # texts: the numbers of what is said, or the keys, where they are not in the usual order: the offer,
 #   the offer to one who has done the quest, that it is taken, denied and not done yet, that the bag
 #   is full, that the quest is paid, what the player reads when it is done and when it is taken, and
@@ -58,12 +59,14 @@ QNO_EU_EASTEU_8	-	-	1,1,2,3,4,5,10,12,11,0
 QNO_EU_EASTEU_9	-	-	-
 QNO_EU_EASTEU_10	-	-	-
 QNO_EU_EASTEU_11	->NPC_EU_WITCH	-	-
+QNO_EU_EASTEU_11_1	-	-	1,1,2,3,4,6,7,8,0,0
 QNO_EU_EASTEU_12	-	-	-
 QNO_EU_EASTEU_13	-	-	1,1,0,3,4,0,5,6,0,0
 QNO_EU_EASTEU_14	->NPC_EU_WITCH	-	-
 QNO_EU_EASTEU_15	-	-	-
 QNO_EU_EASTEU_16	-	-	-
 QNO_EU_EASTEU_17	->NPC_EU_WITCH	-	-
+QNO_EU_EASTEU_17_1	-	-	1,1,2,3,4,21,7,8,0,0
 QNO_EU_EASTEU_18	-	-	-
 QNO_EU_PRIEST_1	-	-	-
 QNO_EU_GENERAL_4	-	-	-
@@ -184,6 +187,7 @@ QNO_RM_FLYSHIP1_1	-	-	-
 QNO_RM_FLYSHIP2_1	-	MOB_RM_WINGTRIBE	-
 QNO_RM_SLAVE1_1	-	-	1,6,2,3,4,0,5,7,0,0
 QNO_RM_FLYSHIP1_2	-	-	1,1,2,3,4,5,9,10,0,0
+QNO_RM_FLYSHIP1_3	-	-	1,1,2,3,4,7,8,9,0,0
 QNO_RM_SLAVE1_2	-	-	1,7,2,3,4,0,5,6,0,0
 QNO_RM_SLAVE2_1	-	-	1,6,2,3,4,0,5,7,0,0
 QNO_RM_VILLAGECHIEF_1	-	-	-
@@ -197,6 +201,7 @@ QNO_TQ_FINDFRIEND_2	-	-	-
 QNO_TQ_FINDFRIEND_3	->NPC_CH_KISAENG5	-	-
 QNO_TQ_FINDFRIEND_4	-	-	-
 QNO_TQ_FINDTHIEF_1	-	-	1,1,2,3,4,0,8,10,9,0
+QNO_TQ_FINDTHIEF_2	-	-	1,1,2,3,4,9,10,11,0,0
 QNO_TQ_STONEBOARD_1	-	-	1,1,2,3,4,5,8,10,9,0
 QNO_TQ_STONEBOARD_2	-	-	-
 QNO_TQ_STONEBOARD_3	->NPC_CH_SHAMAN	-	-
@@ -229,6 +234,7 @@ QNO_TQ_GENERALORDER_3	-	-	1,2,3,4,5,0,6,7,0,0
 QNO_TQ_BAEKRYOUNG_1	->NPC_CH_POTION	-	-
 QNO_TQ_BAEKRYOUNG_2	->NPC_CH_MOONSHADOW	-	1>2>3,1>2>3,4,5,6,0,7,0,8,0
 QNO_TQ_BAEKRYOUNG_3	NPC_CH_MOONSHADOW>NPC_CH_POTION	-	-
+QNO_TQ_BAEKRYOUNG_4	-	-	1,1,2,3,4,9,10,11,0,0
 QNO_SD_MA_001	-	-	-
 QNO_SD_MA_002	-	-	-
 QNO_SD_MA_003	-	-	-
@@ -406,3 +412,19 @@ QNO_SD_SU_042	-	MOB_SD_NEPHTHYS_3	1,1,2,3,4,0,5,6,0,7
 QNO_SD_SU_043	-	MOB_SD_HORUS_3	1,1,2,3,4,0,5,6,0,7
 QNO_SD_SU_044	-	MOB_SD_OSIRIS_3	1,1,2,3,4,0,5,6,0,7
 QNO_SD_SU_045	-	-	-
+QNO_EU_ADVENTURER_1	-	-	1,2,3,4,5,0,6,7,0,0
+QNO_WC_WAREHOUSE_W_2	-	-	1,7,2,3,4,0,6,10,0,0
+QNO_WC_WAREHOUSE_W_3	-	-	1,1,2,3,4,5,6,7,0,0
+QNO_CA_WAREHOUSE_1	-	-	1,1,2,3,4,0,6,7,0,0
+QNO_CA_WAREHOUSE_3	-	-	1,2,3,5,6,0,7,9,0,0
+QNO_CA_TREASURE_5	-	-	1,1,2,3,4,8,9>10>11>12>13>15>16,14,0,0
+QNO_CH_HWAN_1_1	-	-	1,1,2,3,4,0,7,9,0,0
+QNO_CH_HWAN_1_2	NPC_CH_GENARAL>NPC_CH_SHAMAN	-	1,1,2,3,4,0,5,0,6,0
+QNO_CH_HWAN_1_3	NPC_CH_SHAMAN>NPC_CH_PRIEST	MOB_TQ_TOMBSTONEGHOST+MOB_TQ_TOMBSTONEGHOST_CLON+MOB_TQ_TOMBSTONEGHOST_CLON2	1,1,2,3,4,0,5,7,6,0
+QNO_CH_HWAN_1_3_1	NPC_CH_PRIEST>NPC_CH_SHAMAN	-	1,1,3,4,5,6,7,9,8,0
+QNO_CH_HWAN_1_4	NPC_CH_SHAMAN>NPC_CH_GENARAL_SW	-	1,1,2,3,7,4,5,0,6,0
+QNO_EU_HWAN_1_1	-	-	1,1,2,3,4,0,7,9,0,0
+QNO_EU_HWAN_1_2	NPC_EU_GENERAL>NPC_EU_WITCH	-	1,1,2,3,4,0,5,0,6,0
+QNO_EU_HWAN_1_3	NPC_EU_WITCH>NPC_CH_PRIEST	MOB_TQ_TOMBSTONEGHOST+MOB_TQ_TOMBSTONEGHOST_CLON+MOB_TQ_TOMBSTONEGHOST_CLON2>ITEM_QNO_CH_HWAN_1_3_01	1,1,2,3,4,0,5,7,6,0
+QNO_EU_HWAN_1_3_1	NPC_CH_PRIEST>NPC_EU_WITCH	-	1,1,3,4,5,6,7,9,8,0
+QNO_EU_HWAN_1_4	NPC_EU_WITCH>NPC_EU_HUNTER	-	1,1,2,3,7,4,5,0,6,0

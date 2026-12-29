@@ -294,9 +294,14 @@ pub(crate) fn plant_tree(app: &mut App, file: &str, controls: &[(&str, i32)]) {
         .expect("the handle is alive");
 }
 
-/// A click of the left button on `entity`, as picking reports it: a frame with
-/// the button down, then one with the click.
+/// A click of the left button on `entity`.
 pub(crate) fn click(app: &mut App, entity: Entity) {
+    click_with(app, entity, PointerButton::Primary);
+}
+
+/// A click of `button` on `entity`, as picking reports it: a frame with the button
+/// down, then one with the click.
+pub(crate) fn click_with(app: &mut App, entity: Entity, button: PointerButton) {
     use bevy::camera::NormalizedRenderTarget;
     use bevy::picking::events::{Pointer, PointerClick, PointerPress};
     use bevy::picking::pointer::Location;
@@ -313,7 +318,7 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
     app.world_mut().trigger(PointerPress {
         entity,
         pointer: pointer.clone(),
-        button: PointerButton::Primary,
+        button,
         hit: hit.clone(),
         count: 1,
     });
@@ -321,7 +326,7 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
     app.world_mut().trigger(PointerClick {
         entity,
         pointer,
-        button: PointerButton::Primary,
+        button,
         hit,
         duration: std::time::Duration::ZERO,
         count: 1,
