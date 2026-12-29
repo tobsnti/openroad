@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::mem;
 
+use packets::agent::guild_mercenary::{MERCENARY_HEALTH, MERCENARY_HIT};
 use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
@@ -129,7 +130,7 @@ fn call(world: &mut World, uid: u32, scroll: u32) {
         away: Vec::new(),
     };
     world.state_mut::<Squads>().0.insert(id, squad);
-    let hp = model_of(world, ref_id).map_or(0, |model| model.max_hp);
+    let hp = trained(world, uid, ref_id).map_or(0, |data| data.max_hp);
     for _ in 0..count {
         come_up(world, uid, ref_id, hp);
     }
@@ -175,11 +176,43 @@ fn model_of(world: &World, ref_id: u32) -> Option<MonsterRef> {
     })
 }
 
+/// The soldier `ref_id` with the abilities that the guild of the character `uid` has given all
+/// of them [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::ApplyOwnerGuildBonus].
+fn trained(world: &World, uid: u32, ref_id: u32) -> Option<MonsterRef> {
+    const MORE: f32 = 1.35;
+
+    let mut data = model_of(world, ref_id)?;
+    let abilities = world.mercenary_abilities(uid);
+    if abilities & MERCENARY_HIT != 0 {
+        data.hit *= MORE;
+        data.parry *= MORE;
+    }
+    if abilities & MERCENARY_HEALTH != 0 {
+        data.max_hp = (data.max_hp as f32 * MORE) as u32;
+    }
+    Some(data)
+}
+
+/// Every second the soldiers that are out have what their guild has given them since, or has
+/// taken away. Their HP stay, if they may have as many.
+fn train(world: &mut World) {
+    let all = world.companions();
+    let soldiers = all.filter(|(_, companion)| companion.kind == CosKind::Fellow);
+    let soldiers =
+        soldiers.map(|(soldier, companion)| (soldier, companion.owner, companion.ref_id));
+    for (soldier, owner, ref_id) in soldiers.collect::<Vec<_>>() {
+        let data = trained(world, owner, ref_id).expect("it came up with them");
+        let companion = world.companion_mut(soldier).expect("just listed");
+        companion.data = data;
+        companion.hp = companion.hp.min(data.max_hp);
+    }
+}
+
 /// A soldier of the model `ref_id` with `hp` HP comes up ahead of the character `uid`, or before
 /// the first wall there. Whoever sees it is shown it (0x3015), and its owner alone is told what
 /// it has (0x30C8).
 fn come_up(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
-    let Some(data) = model_of(world, ref_id) else {
+    let Some(data) = trained(world, uid, ref_id) else {
         return;
     };
     let player = world.player(uid).expect("a soldier has an owner");
@@ -269,12 +302,14 @@ pub(super) fn dies(world: &mut World, soldier: u32) {
     tell_gone(world, owner, soldier);
 }
 
-/// Every second the soldiers whose time is over go, and a squad that has nothing left to say
+/// Every second the soldiers whose time is over go, those that stay are [`train`]ed, and a squad
+/// that has nothing left to say
 /// is forgotten [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::OnTick30s].
 fn tend(world: &mut World) {
     if !fires(world.steps(), STEPS_PER_SECOND) {
         return;
     }
+    train(world);
     let now = unix_now();
     let squads = &mut world.state_mut::<Squads>().0;
     let mut over = Vec::new();
