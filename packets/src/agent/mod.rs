@@ -90,6 +90,7 @@ pub mod prelude {
     pub use crate::agent::stall::*;
     pub use crate::agent::stall_network::*;
     pub use crate::agent::storage::*;
+    pub use crate::agent::wait::*;
     pub use crate::agent::*;
 }
 
