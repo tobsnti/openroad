@@ -76,8 +76,7 @@ pub fn default_stall_title(template: &str, owner_name: &str) -> String {
 
 /// The codes of what the client knows keeps the player from a stall, in the order in which the
 /// original asks for them before it asks for a title [F OpenVSRO, e404152d5: `CGInterface`]:
-/// the suit of a job, the box of alchemy, the change of what it wears. The second is the text
-/// `UIIT_MSG_REINFORCERR_CANNOT_OPEN_FLEAMARKET`, by its name [U].
+/// the suit of a job, the box of alchemy, the change of what it wears.
 const IN_A_SUIT: u16 = 0x3C3B;
 const ALCHEMY_OPEN: u16 = 0x5416;
 const CHANGING: u16 = 0x1834;

@@ -1310,9 +1310,8 @@ const STALL: &[ErrorRow] = &[
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
     },
-    // The client's own refusal of a stall while the box of alchemy is open, which no server sends.
-    // The original names the code and this category for it [F OpenVSRO, e404152d5: `CGInterface`];
-    // the key is the one that says so [U].
+    // The client's own refusal of a stall while the box of alchemy is open, which no server sends
+    // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].
     ErrorRow {
         code: 0x5416,
         shown: Shown::Line,
