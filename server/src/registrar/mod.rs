@@ -32,6 +32,7 @@ use packets::identity;
 use packets::judge::{decode_exact, decode_exact_as};
 use packets::login::BanInfo;
 use packets::{C2s, Packet, S2c, SubKind};
+use sro_textdata::shops::ShopCurrency;
 use sro_textdata::teleport::TeleportInfo;
 
 pub use phases::Phases;
@@ -128,7 +129,9 @@ pub struct Registrar {
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
     guild_name: Option<GuildName>,
+    mercenaries: Option<Mercenaries>,
     earned_buffs: Vec<EarnedBuffs>,
+    purses: HashMap<ShopCurrency, Purse>,
 }
 
 type Run = dyn Fn(&mut World, SessionId, &[u8]) -> Outcome + Send + Sync;
@@ -160,7 +163,12 @@ type StructureStruck = fn(&mut World, u32, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
+type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
+type Purse = (
+    fn(&World, u32, u64) -> Result<(), u16>,
+    fn(&mut World, u32, u64),
+);
 type CargoOf = fn(&World, u32) -> Option<Cargo<'_>>;
 type CargoMut = fn(&mut World, u32) -> Option<&mut Vec<Item>>;
 type RequestBar<P> = fn(&World, u32, &P) -> Option<Vec<Packet>>;
@@ -899,6 +907,14 @@ impl Registrar {
         assert!(other.is_none(), "two modules name the guilds");
     }
 
+    /// How many mercenaries the character `uid` may call with a scroll: `allowed` gives the
+    /// number that its guild lets it call at once, or the code its client is told while it keeps
+    /// the scroll. One module says so.
+    pub fn mercenaries(&mut self, allowed: Mercenaries) {
+        let other = self.mercenaries.replace(allowed);
+        assert!(other.is_none(), "two modules say who may call mercenaries");
+    }
+
     /// Gives characters the buffs of `skills` as long as they earn them: `earned` says which of
     /// them the character `uid` earns now. One module gives a buff.
     pub fn earned_buffs(
@@ -911,6 +927,20 @@ impl Registrar {
             assert!(twice.is_none(), "two modules give the buff {twice:?}");
         }
         self.earned_buffs.push((skills, earned));
+    }
+
+    /// Keeps the `currency` that some goods cost besides gold, such as points: `may` says
+    /// whether the character `uid` can pay `cost` of it now, or the code its client is told.
+    /// `pay` is called when the gold is paid and the goods are in the bag: it takes `cost` and
+    /// tells everyone who has to know. One module has a currency.
+    pub fn purse(
+        &mut self,
+        currency: ShopCurrency,
+        may: fn(&World, uid: u32, cost: u64) -> Result<(), u16>,
+        pay: fn(&mut World, uid: u32, cost: u64),
+    ) {
+        let other = self.purses.insert(currency, (may, pay));
+        assert!(other.is_none(), "two modules have the {currency:?}");
     }
 
     /// Calls `hook` with a character that is gone for good after this action.
@@ -1468,9 +1498,21 @@ impl World {
         name.map_or("", |name| name(self, character))
     }
 
+    /// How many mercenaries the character `uid` may call, or why none, if a module says
+    /// ([`Registrar::mercenaries`]). For the scrolls of the guilds.
+    pub(crate) fn mercenaries(&self, uid: u32) -> Option<Result<u8, u16>> {
+        let allowed = self.registrar().mercenaries;
+        allowed.map(|allowed| allowed(self, uid))
+    }
+
     /// What [`Registrar::earned_buffs`] was told. For the buffs.
     pub(crate) fn earned_buffs(&self) -> Vec<EarnedBuffs> {
         self.registrar().earned_buffs.clone()
+    }
+
+    /// What [`Registrar::purse`] was told of `currency`, if a module has it. For the stores.
+    pub(crate) fn purse(&self, currency: ShopCurrency) -> Option<Purse> {
+        self.registrar().purses.get(&currency).copied()
     }
 
     /// Tells the modules that `character` is gone for good

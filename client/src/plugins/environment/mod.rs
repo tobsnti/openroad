@@ -56,6 +56,7 @@ pub mod lens_flare;
 pub mod light_visibility;
 pub mod options;
 mod precipitation;
+mod rain_rings;
 pub mod reflections;
 pub mod underwater;
 pub mod weather;
@@ -681,7 +682,7 @@ impl Plugin for EnvironmentPlugin {
             // login / character-select forms must not reach them either.
             app.add_systems(
                 Update,
-                environment_hotkeys
+                crate::plugins::dev::environment_keys::environment_hotkeys
                     .run_if(in_state(GameState::Game))
                     .run_if(in_playable_world),
             );
@@ -692,34 +693,6 @@ impl Plugin for EnvironmentPlugin {
 fn advance_time_of_day(time: Res<Time>, mut tod: ResMut<TimeOfDay>) {
     if !tod.paused {
         tod.advance(time.delta_secs());
-    }
-}
-
-fn environment_hotkeys(
-    keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
-    mut settings: ResMut<EnvironmentSettings>,
-    mut tod: ResMut<TimeOfDay>,
-) {
-    if keys.just_pressed(KeyCode::KeyN) {
-        settings.mode = match settings.mode {
-            RenderMode::Vanilla => RenderMode::Pbr,
-            RenderMode::Pbr => RenderMode::Vanilla,
-        };
-    }
-    // Shift+M (bare M opens the world map; P steps the env-reflection
-    // intensity in dev/lighting.rs)
-    if keys.just_pressed(KeyCode::KeyM)
-        && (keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight))
-    {
-        tod.paused = !tod.paused;
-    }
-    // Scrub at a tenth of a day per second while held.
-    let scrub = 0.1 * time.delta_secs();
-    if keys.pressed(KeyCode::KeyK) {
-        tod.t = (tod.t - scrub).rem_euclid(1.0);
-    } else if keys.pressed(KeyCode::KeyL) {
-        tod.t = (tod.t + scrub).rem_euclid(1.0);
     }
 }
 

@@ -26,18 +26,21 @@ use bevy::prelude::*;
 
 use crate::assets::textdata::quest::{conventional_title_key, QuestTable};
 use crate::assets::textdata::questreward::QuestRewardValue;
-use crate::plugins::hud::chat::model::ChatState;
+use crate::core::keys::{KeyAction, KeyActionPressed};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_OPEN, QUEST_NO_TIME_LIMIT,
 };
-use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE};
+use packets::agent::quest::{
+    QuestAbandonResponse, QuestJournalUpdate, QuestNotice, QUEST_UPDATE_ABANDON,
+    QUEST_UPDATE_CHANGE,
+};
 
 /// Which list the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,16 +95,22 @@ impl QuestJournal {
     /// Fold one `0x30D5` into the journal, as the original's handler does: a
     /// quest is added, or changed when it is active, or finished, which takes
     /// it out of the in-progress list and puts its id on the completed one.
-    /// What the original would crash on is dropped with a warning instead. A
-    /// quest that is done again leaves the completed list, as it is after a new
-    /// login; the original has it on both until then `[F OpenVSRO, e404152d5]`.
+    /// What the original would crash on is dropped with a warning instead.
+    ///
+    /// The completed list is the one of a new login. A quest that is done again
+    /// leaves it, and one that is given up goes on it only if it was done before;
+    /// the original has both on it until then `[F OpenVSRO, e404152d5]`.
     pub fn apply_update(&mut self, update: &QuestJournalUpdate, table: Option<&QuestTable>) {
         let id = update.quest_id;
         if update.removes_quest() {
+            let done_before = self
+                .active_quest(id)
+                .is_some_and(|quest| times(quest).0 > 0);
             if let Some(active) = self.active.as_mut() {
                 active.retain(|quest| quest.ref_id != id);
             }
-            if !self.completed.contains(&id) {
+            let done = update.kind != QUEST_UPDATE_ABANDON || done_before;
+            if done && !self.completed.contains(&id) {
                 self.completed.push(id);
             }
             return;
@@ -182,18 +191,15 @@ fn admits(quest: &ActiveQuest, table: Option<&QuestTable>) -> bool {
     timed || !missing
 }
 
-/// The `KeyQuest` shortcut toggles the window, unless the chat input is
-/// capturing keystrokes. Rebindable via the Key Map tab.
+/// The `KeyQuest` shortcut, `Q` unless the player rebound it.
+pub(crate) const QUEST_KEY: KeyAction = KeyAction { option: KEY_QUEST };
+
+/// The quest shortcut toggles the window.
 pub fn toggle_quest(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<QuestWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_QUEST) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(QUEST_KEY)) {
         state.open = !state.open;
     }
 }
@@ -246,6 +252,18 @@ pub fn tell_quest_notices(
     }
 }
 
+/// 0xB0D9: the server did not give a quest up.
+pub fn tell_quest_refusals(
+    mut answers: MessageReader<QuestAbandonResponse>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for answer in answers.read() {
+        if let QuestAbandonResponse::Refused { code } = answer {
+            refusals.write(Refusal::QuestAbandon(u16::from(*code)));
+        }
+    }
+}
+
 /// Forget the character's quests when leaving the world.
 pub fn reset_journal(mut journal: ResMut<QuestJournal>, mut state: ResMut<QuestWindowState>) {
     *journal = QuestJournal::default();
@@ -268,6 +286,8 @@ pub struct QuestDetail {
     /// Titles of the quests this one leads to.
     pub follow_ups: Vec<String>,
     pub reward: Option<QuestRewardValue>,
+    /// Whether it cannot be taken again once it is given up.
+    pub once: bool,
 }
 
 /// The display title for a quest id: the table's title key (or the
@@ -288,8 +308,14 @@ pub fn quest_title<'a>(
     speech(&key).unwrap_or(&row.codename).to_string()
 }
 
+/// How often a quest in progress was done, and how often it can be
+/// `[F OpenVSRO, e404152d5]`.
+fn times(quest: &ActiveQuest) -> (u8, u8) {
+    (quest.achievements & 15, quest.achievements >> 4)
+}
+
 /// What the list of the window calls a quest: its title, and for one in progress
-/// how often it was done and how often it can be `[F OpenVSRO, e404152d5]`.
+/// its [`times`].
 pub fn row_title<'a>(
     journal: &QuestJournal,
     table: Option<&QuestTable>,
@@ -299,8 +325,8 @@ pub fn row_title<'a>(
     let title = quest_title(table, speech, id);
     match journal.active_quest(id) {
         Some(quest) => {
-            let (done, times) = (quest.achievements & 15, quest.achievements >> 4);
-            format!("{title} ({done}/{times})")
+            let (done, most) = times(quest);
+            format!("{title} ({done}/{most})")
         }
         None => title,
     }
@@ -358,6 +384,7 @@ pub fn quest_detail<'a>(
             })
             .collect(),
         reward: reward(id),
+        once: contents.is_some_and(|contents| contents.once),
     }
 }
 
@@ -383,6 +410,7 @@ pub(crate) fn objective_line<'a>(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::textdata::ClientQuestTable;
     use bevy::ecs::system::RunSystemOnce;
@@ -390,7 +418,7 @@ mod test {
     use bytes::Bytes;
     use packets::agent::character_data::{OBJECTIVE_DONE, QUEST_HAS_STATE, QUEST_HAS_TIME};
     use packets::agent::ingame::ServerTime;
-    use packets::agent::quest::QUEST_UPDATE_ADD;
+    use packets::agent::quest::{ABANDON_TALKING, QUEST_UPDATE_ADD, QUEST_UPDATE_END};
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -638,26 +666,37 @@ mod test {
     }
 
     /// A quest the server adds is in progress, a change moves its counter, and
-    /// a finish takes it out and puts its id on the completed list. Kinds 3 and
-    /// 4 are the one branch of the original's handler.
+    /// a finish takes it out and puts its id on the completed list.
     #[test]
     fn an_update_adds_changes_and_finishes_a_quest() {
         let wolves = |counter| active(57, &[("SN_CON_QNO_CH_GENARAL_1_01", &[counter])], &[]);
-        for finish in [3, 4] {
-            let mut journal = QuestJournal {
-                completed: vec![3],
-                active: Some(vec![]),
+        let mut journal = QuestJournal {
+            completed: vec![3],
+            active: Some(vec![]),
+        };
+        journal.apply_update(&update(QUEST_UPDATE_ADD, 57, Some(wolves(0))), None);
+        assert_eq!(journal.active, Some(vec![wolves(0)]));
+        journal.apply_update(&update(QUEST_UPDATE_CHANGE, 57, Some(wolves(3))), None);
+        assert_eq!(journal.active, Some(vec![wolves(3)]));
+        journal.apply_update(&update(QUEST_UPDATE_END, 57, None), None);
+        assert!(journal.ids(QuestTab::InProgress).is_empty());
+        assert_eq!(journal.completed, [3, 57]);
+    }
+
+    #[test]
+    fn a_quest_given_up_is_completed_only_if_it_was_done_before() {
+        for (achievements, completed) in [(0x30, vec![]), (0x31, vec![57])] {
+            let quest = ActiveQuest {
+                achievements,
+                ..active(57, &[], &[])
             };
-            journal.apply_update(&update(QUEST_UPDATE_ADD, 57, Some(wolves(0))), None);
-            assert_eq!(journal.active, Some(vec![wolves(0)]), "kind {finish}");
-            journal.apply_update(&update(QUEST_UPDATE_CHANGE, 57, Some(wolves(3))), None);
-            assert_eq!(journal.active, Some(vec![wolves(3)]), "kind {finish}");
-            journal.apply_update(&update(finish, 57, None), None);
-            assert!(
-                journal.ids(QuestTab::InProgress).is_empty(),
-                "kind {finish}"
-            );
-            assert_eq!(journal.completed, [3, 57], "kind {finish}");
+            let mut journal = QuestJournal {
+                completed: vec![],
+                active: Some(vec![quest]),
+            };
+            journal.apply_update(&update(QUEST_UPDATE_ABANDON, 57, None), None);
+            assert_eq!(journal.active, Some(vec![]));
+            assert_eq!(journal.completed, completed);
         }
     }
 
@@ -820,6 +859,16 @@ mod test {
             lines.len() == 1 && lines[0].contains("quest 220:"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn a_quest_that_is_not_given_up_is_told() {
+        let mut app = hud_app();
+        let code = ABANDON_TALKING;
+        app.world_mut()
+            .write_message(QuestAbandonResponse::Refused { code });
+        app.update();
+        assert_eq!(refusals_told(&mut app), [Refusal::QuestAbandon(5)]);
     }
 
     /// In the real HUD, an update the server sent reaches the journal.

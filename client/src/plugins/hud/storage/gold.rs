@@ -20,7 +20,7 @@ use crate::assets::resinfo::interface_text::Value;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
+use crate::plugins::hud::focus::{EnterConsumed, FocusKeys};
 use crate::plugins::hud::game_window::{art_piece, text_line};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
@@ -215,14 +215,14 @@ pub fn watch_gold_modal(
 /// Enter throws no gold away `[F OpenVSRO, e404152d5: CIFMessageBox::HandleMessageBoxKey]`, and
 /// typed in the box it is not for the chat either.
 pub fn keep_enter_from_throwing(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     modal: Res<GoldModal>,
     fields: Query<(), With<GoldField>>,
     focus: Res<InputFocus>,
     mut consumed: ResMut<EnterConsumed>,
 ) {
     let typed = focus.get().is_some_and(|field| fields.contains(field));
-    if modal.0 == Some(GoldMove::Drop) && typed && enter_pressed(&keys) {
+    if modal.0 == Some(GoldMove::Drop) && typed && keys.enter() {
         consumed.claim();
     }
 }

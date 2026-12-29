@@ -9,9 +9,11 @@ pub struct CharacterInfoPlugin;
 
 impl Plugin for CharacterInfoPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::CharacterInfoState>()
+            .add_key_action(model::CHARACTER_KEY)
             .init_resource::<model::PlayerStats>()
             .add_systems(
                 OnEnter(SceneState::GameWorld),
@@ -21,8 +23,7 @@ impl Plugin for CharacterInfoPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_character_info
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_character_info,
                     model::on_stats_update,
                     model::on_points_update,
                     model::on_experience_stat_points,

@@ -11,7 +11,7 @@ use super::news::{
     title, DISBANDED, ENTERED, EXPELLED, GRADUATED, JOINED, LEFT, NEW_NOTICE, NOTICE_TITLE,
     OFFLINE, ONLINE, OTHER_EXPELLED, OTHER_GRADUATED, OTHER_LEFT,
 };
-use super::{refuse, AcademyRoster};
+use super::{refuse, AcademyRoster, Membership};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::news::{News, NewsTeller, Row};
@@ -20,6 +20,7 @@ pub fn on_academy_update(
     mut reader: MessageReader<AcademyUpdate>,
     vitals: Option<Res<PlayerVitals>>,
     mut roster: ResMut<AcademyRoster>,
+    mut memberships: MessageWriter<Membership>,
     mut refusals: MessageWriter<Refusal>,
     mut news: NewsTeller,
 ) {
@@ -34,8 +35,17 @@ pub fn on_academy_update(
             let (key, english) = title(role);
             news.text(key, english).to_owned()
         };
+        let was_in = roster.0.is_some();
         if let Some(told) = roster.apply(update, own, title) {
             news.tell(told);
+        }
+        let is_in = roster.0.is_some();
+        if is_in != was_in {
+            memberships.write(if is_in {
+                Membership::Entered
+            } else {
+                Membership::Over
+            });
         }
     }
 }

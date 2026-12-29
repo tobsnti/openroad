@@ -11,6 +11,8 @@ mod nickname;
 mod notice;
 mod points;
 mod presence;
+mod recall;
+mod soldiers;
 mod storage;
 mod stored;
 mod union;
@@ -49,6 +51,7 @@ fn refdata() -> RefData {
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
     storage::add_items(&mut refdata);
+    recall::add_scroll(&mut refdata);
     refdata
 }
 

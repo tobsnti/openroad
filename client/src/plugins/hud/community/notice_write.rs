@@ -42,7 +42,7 @@ use crate::plugins::hud::academy::AcademyWindowState;
 use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::community::page;
-use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
+use crate::plugins::hud::focus::{EnterConsumed, FocusKeys};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
@@ -385,12 +385,12 @@ fn spawn_field(
 /// Enter in one of the fields is typed: the contents break the line on it. It
 /// may reach neither the chat nor a question that came up meanwhile.
 pub fn keep_enter_in_the_notice(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     fields: Query<(), With<GuildNoticeWriteField>>,
     focus: Res<InputFocus>,
     mut consumed: ResMut<EnterConsumed>,
 ) {
-    if enter_pressed(&keys) && focus.get().is_some_and(|field| fields.contains(field)) {
+    if keys.enter() && focus.get().is_some_and(|field| fields.contains(field)) {
         consumed.claim();
     }
 }

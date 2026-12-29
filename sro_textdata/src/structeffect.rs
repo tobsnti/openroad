@@ -11,8 +11,8 @@
 //! `#EFFECT <stage> <efp> <x> <y> <z> <rotation> <loop> <when>` lines.
 //!
 //! Measured in the user's copy: 57 blocks, 53 models and 9 effects, all of them in the user's
-//! archives. A gate has a sound for its broken stage and no effect. The rotation is 0 and no
-//! effect has `upgrade`, in every row.
+//! archives. A gate has a sound for its broken stage and no effect. In every row the rotation is
+//! 0, and no effect is `upgrade`.
 
 use std::collections::HashMap;
 

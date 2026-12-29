@@ -8,7 +8,8 @@ and a server of its own to play on.
 </p>
 <p align="center">
   <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch it scene by scene, with sound and music</b></a> ·
-  <a href="https://github.com/tobsnti/openroad/raw/media/gameplay.mp4">Download it</a> ·
+  <a href="https://github.com/tobsnti/openroad/releases/tag/tour">The whole tour in a row</a> ·
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4">The short version</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
 
@@ -22,8 +23,11 @@ and a server of its own to play on.
 Everything in the film is this client on this server, recorded in play with its own sound, up
 to a battle of three hundred. The players of a crowd are bots: they log in over the network,
 like a client. The art and the music come out of the player's own PK2 files; none of it is in
-the source. Film and pictures are renewed with every merge to `main`, and
-[the `media` branch](https://github.com/tobsnti/openroad/tree/media) names the commit they show.
+the source. Films and pictures are renewed with every merge to `main`:
+[the `media` branch](https://github.com/tobsnti/openroad/tree/media) has the pictures and names the
+commit they show, the films are the files of two releases,
+[`scenes`](https://github.com/tobsnti/openroad/releases/tag/scenes) and
+[`tour`](https://github.com/tobsnti/openroad/releases/tag/tour).
 
 ## What works today
 
@@ -367,8 +371,9 @@ SCREENSHOT=/tmp/world.png SCREENSHOT_AFTER=25 SCENE=game cargo run -p client
   writable, `4` no frame came back within 30 s, `101` the client panicked.
 - **Do not commit the output to the source.** A screenshot of this client is the
   user's own PK2 art. A bare filename lands in the gitignored `screenshots/`
-  directory for that reason. The film and the pictures at the top of this page are
-  on the `media` branch, which has no history and can be deleted at any time.
+  directory for that reason. The pictures at the top of this page are on the
+  `media` branch, the films in the releases `scenes` and `tour`. None of them has a
+  history, and all can be deleted at any time.
 
 ## Assets and Legal
 Required PK2 files are expected under `SRO_PATH` or, if unset, `assets/`:

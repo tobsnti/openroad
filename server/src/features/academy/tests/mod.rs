@@ -11,6 +11,7 @@ mod leave;
 mod notice;
 mod presence;
 mod savings;
+mod spend;
 mod stored;
 
 use packets::agent::academy::{
@@ -46,6 +47,7 @@ fn refdata() -> RefData {
         .add_characters(&npc_row(2013, "NPC_CH_WAREHOUSE_M"))
         .unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
+    spend::add_store(&mut refdata);
     refdata
 }
 
@@ -163,12 +165,12 @@ fn restart(mut world: World) -> World {
     on_store(world.take_store(), refdata(), |_| {})
 }
 
-/// The frames about gold, EXP and academies `session` was sent. Others are dropped.
+/// The frames about gold, goods, EXP and academies `session` was sent. Others are dropped.
 fn told(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
     let mut frames = testing::frames(world, session);
     let ours = [
-        0x304E, 0x3056, 0x3080, 0x3C80, 0x3C81, 0x3C82, 0x3C86, 0x3C87, 0x747E, 0xB470, 0xB471,
-        0xB472, 0xB473, 0xB474, 0xB475, 0xB476, 0xB477, 0xB47E, 0xB483,
+        0x304E, 0x3056, 0x3080, 0x3C80, 0x3C81, 0x3C82, 0x3C86, 0x3C87, 0x747E, 0xB034, 0xB470,
+        0xB471, 0xB472, 0xB473, 0xB474, 0xB475, 0xB476, 0xB477, 0xB47E, 0xB483,
     ];
     frames.retain(|(opcode, _)| ours.contains(opcode));
     frames
@@ -233,6 +235,11 @@ fn gone(member: u8, reason: u8) -> (u16, Vec<u8>) {
 /// 0x3C80 type 5 with one field of `member`: `what` and its value.
 fn change(member: u8, what: u8, value: u8) -> (u16, Vec<u8>) {
     update(5, &[member, 0, 0, 0, what, value])
+}
+
+/// 0x3C80 type 5 with the honor points of `member`.
+fn honor(member: u8, points: u8) -> (u16, Vec<u8>) {
+    update(5, &[member, 0, 0, 0, 3, points, 0, 0, 0])
 }
 
 /// 0x3C80: `member` is in the game, or not any more.

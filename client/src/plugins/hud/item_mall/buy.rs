@@ -57,8 +57,8 @@ const VALUE: i32 = 3;
 const CAPTION: i32 = 4;
 const UNIT: i32 = 5;
 
-const NO_ROOM: u16 = 0x1807;
-const NOT_ENOUGH_SILK: u16 = 0x1880;
+pub(super) const NO_ROOM: u16 = 0x1807;
+pub(super) const NOT_ENOUGH_SILK: u16 = 0x1880;
 
 /// The good the player is asked about.
 #[derive(Resource, Default)]
@@ -179,7 +179,7 @@ pub fn ask(
     focus.set(field, FocusCause::Navigated);
 }
 
-fn free_slots(inventory: &Inventory) -> u64 {
+pub(super) fn free_slots(inventory: &Inventory) -> u64 {
     let slots = BAG_FIRST_SLOT..inventory.size();
     slots.filter(|slot| inventory.get(*slot).is_none()).count() as u64
 }

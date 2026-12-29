@@ -7,7 +7,7 @@ use packets::agent::ingame::{
 };
 use packets::agent::prelude::SelectEntityRequest;
 
-use super::{npc, npc_row};
+use super::{building, npc, npc_row, opened_gate, OPENED_GATE};
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::features::testing::{character, frames, opcodes, send, shard, wire};
 use crate::outfit::SUIT_SLOT;
@@ -78,6 +78,11 @@ fn hero(level: u8, gold: u64, position: Position) -> Character {
 /// `hero` in the game, in a world of the teleporters above and their NPCs,
 /// with the fortresses of the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32) {
+    entered_by(LINKS, hero)
+}
+
+/// The same with other `links` of the teleporters.
+fn entered_by(links: &str, hero: Character) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
     for (id, name, fortress) in [
         (SOLDIER, "NPC_CH_SOLDIER_EM1", "xxx"),
@@ -91,7 +96,8 @@ fn entered(hero: Character) -> (World, SessionId, u32) {
     }
     refdata.add_fortresses(FORTRESSES).unwrap();
     refdata.add_npcs(NPCPOS).unwrap();
-    refdata.add_teleports([TELEPORTERS, LINKS, ""]).unwrap();
+    let hole = building(OPENED_GATE, "INS_QUEST_TELEPORT", ["0"; 4], "xxx");
+    refdata.add_teleports([TELEPORTERS, links, &hole]).unwrap();
     add_transport(&mut refdata, "1");
     let (world, cast) = shard(refdata, |_| {}, vec![hero]);
     let (s, uid) = cast[0];
@@ -304,6 +310,40 @@ fn a_transport_goes_along_where_the_link_lets_it() {
     assert_eq!(world.player(uid).unwrap().character.position.region, 25761);
 }
 
+/// The link to the Roc asks for an item, which it takes, for a level and that no suit of a job
+/// is worn (`teleportlink.txt:204`), in this order [F OpenVSRO, e404152d5]. Here the ferry has it.
+#[test]
+fn a_link_may_take_an_item_and_nobody_in_a_suit() {
+    const KEY: u32 = 23973;
+    const TO_THE_ROC: &str =
+        "1\t3\t4\t0\t0\t0\t0\t4\t23973\t0\t5\t23973\t0\t1\t80\t102\t6\t0\t0\t0\t0\t0\n";
+    let suit = Item::one(SUIT_SLOT, SUITS[0]);
+    let keys = Item {
+        count: 2,
+        ..Item::one(20, KEY)
+    };
+    let asked = |level, bag, equipment| {
+        let who = Character {
+            bag,
+            equipment,
+            ..hero(level, 0, by_the_ferry())
+        };
+        let (mut world, s, uid) = entered_by(TO_THE_ROC, who);
+        let ferry = npc(&world, FERRY);
+        let told = ask(&mut world, s, ferry, 2, Some(4), None);
+        let bag = &world.player(uid).unwrap().character.bag;
+        (told, bag.iter().map(|item| item.count).collect::<Vec<_>>())
+    };
+    assert_eq!(asked(80, vec![], vec![]), (refused(0x1C23), vec![]));
+    let too_high = asked(103, vec![keys], vec![suit]);
+    assert_eq!(too_high, (refused(0x1C15), vec![2]));
+    let in_suit = asked(80, vec![keys], vec![suit]);
+    assert_eq!(in_suit, (refused(0x1C24), vec![2]));
+    let (told, bag) = asked(80, vec![keys], vec![]);
+    assert_eq!([&told[0], &told[2]], accepted().each_ref());
+    assert_eq!(bag, [1]);
+}
+
 /// The fee waiver goes by the highest level the character has reached, not
 /// its level now [V original server]: at level 15 after 30 the ferry takes
 /// its 500.
@@ -368,6 +408,42 @@ fn kind_5_past_level_20_is_0x1c20() {
         let at = world.player(uid).unwrap().character.position;
         assert_eq!(at, by_the_soldier());
     }
+}
+
+/// A gate by the soldier that the character `by` opened to the ferry.
+fn opened(world: &mut World, by: &str) -> u32 {
+    opened_gate(world, by, by_the_soldier(), by_the_ferry())
+}
+
+/// Kind 3 takes who opened a gate where that leads, for nothing: nobody else, and to no
+/// other place than its first [F OpenVSRO, e404152d5].
+#[test]
+fn an_opened_gate_takes_its_opener_alone() {
+    let (mut world, s, uid) = entered(hero(30, 100, by_the_soldier()));
+    let (another, own) = (opened(&mut world, "Another"), opened(&mut world, "Hero"));
+    frames(&mut world, s);
+    for (gate, place) in [(another, 0), (own, 1)] {
+        let told = ask(&mut world, s, gate, 3, None, Some(place));
+        assert_eq!(told, refused(2), "place {place}");
+    }
+    let told = ask(&mut world, s, own, 3, None, Some(0));
+    assert_eq!(told[..2], accepted());
+    assert_eq!(world.player(uid).unwrap().character.gold, 100);
+    assert_eq!(arrived(&mut world, s).region, by_the_ferry().region);
+}
+
+/// A transport that is out does not go through: 0x1C10, after `02 01 00`
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn no_transport_goes_through_an_opened_gate() {
+    let (mut world, s, uid, _) = with_transport(by_the_soldier());
+    let gate = opened(&mut world, "Hero");
+    frames(&mut world, s);
+    let told = ask(&mut world, s, gate, 3, None, Some(0));
+    let [first, _] = accepted();
+    assert_eq!(told, [vec![first], refused(0x1C10)].concat());
+    let at = world.player(uid).unwrap().character.position;
+    assert_eq!(at, by_the_soldier());
 }
 
 /// Kind 1 goes to the return point, Jangan's gate (`teleportdata.txt:1`),

@@ -166,21 +166,7 @@ mod tests {
             events: Vec::new(),
         };
         let body = (
-            MovementAnims {
-                stand: AnimationNodeIndex::new(0),
-                run: AnimationNodeIndex::new(1),
-                walk: None,
-                attacks: Vec::new(),
-                damage: Vec::new(),
-                die: None,
-                pickup: None,
-                stun: None,
-                sit: Vec::new(),
-                current: ANIM_TYPE_STAND,
-                stood: true,
-                group: None,
-                costume: None,
-            },
+            MovementAnims::standing(AnimationNodeIndex::new(0), AnimationNodeIndex::new(1)),
             AnimationPlayer::default(),
             AnimationGraphHandle::default(),
             SpawnedFromResource(Handle::default()),

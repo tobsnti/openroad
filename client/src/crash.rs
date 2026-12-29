@@ -119,6 +119,11 @@ mod tests {
     /// other tests that panic may add files too; this one looks for its own.
     #[test]
     fn a_panic_in_a_system_writes_a_report() {
+        // Bevy's PanicHandlerPlugin, which app_start's test builds alongside, wraps the hook it
+        // finds once per process, and on a thread that has formatted a `BevyError` while
+        // panicking it skips the hook it wrapped. Doing that wrap first leaves ours outside it,
+        // whichever of the two tests starts first (gate15, 29.12.2026: no report).
+        App::new().add_plugins(bevy::app::PanicHandlerPlugin);
         let dir = std::env::temp_dir().join(format!("openroad-crash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         install(dir.clone());

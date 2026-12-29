@@ -16,7 +16,8 @@ use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, St
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
-    fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefStartPos, StructureUpgrade,
+    fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefStartPos, RefWorldGroup,
+    StructureUpgrade, WorldGroupSetting,
 };
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
@@ -706,7 +707,7 @@ impl RefData {
                 quests[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = SIEGE_FILES.iter().position(|file| *file == name) {
                 siege[at] = decode_textdata(&std::fs::read(&path)?);
-            } else if name.ends_with(".tsv") {
+            } else if name.ends_with(".tsv") || name == WorldGroupSetting::FILES[0] {
                 exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
         }
@@ -724,9 +725,14 @@ impl RefData {
         data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         let exported = |file: &str| exported.get(file).map_or("", String::as_str);
-        let [worlds, starts] = [RefGameWorld::FILES[0], RefStartPos::FILES[0]].map(exported);
-        data.add_worlds([worlds, starts, &siege[2]])
-            .map_err(std::io::Error::other)?;
+        data.add_worlds([
+            exported(RefGameWorld::FILES[0]),
+            exported(RefStartPos::FILES[0]),
+            &siege[2],
+            exported(RefWorldGroup::FILES[0]),
+            exported(WorldGroupSetting::FILES[0]),
+        ])
+        .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
         data.add_drops(exported).map_err(std::io::Error::other)?;
@@ -1467,7 +1473,7 @@ impl RefData {
     }
 
     /// The worlds of which there are copies, from the tables of [`gameworld::read`].
-    pub fn add_worlds(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+    pub fn add_worlds(&mut self, tables: [&str; 5]) -> Result<(), LoadError> {
         self.worlds = gameworld::read(tables)?;
         Ok(())
     }

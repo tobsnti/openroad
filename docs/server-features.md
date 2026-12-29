@@ -354,7 +354,9 @@ A module that keeps a character in the game says so with `r.bars_logout(barred)`
 code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
-with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`).
+with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
+data asks of who goes there (`LinkRestriction`: a level, an item, no suit, no transport) comes on
+top, and is checked in `server/src/features/travel/teleport.rs`.
 
 ### The structures of a fortress
 
@@ -707,6 +709,14 @@ these functions through `travel/api.rs`:
 When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
+### A gate that a character opens
+
+`world.add_gate(gate)` sets up a gate anywhere, shows it to whoever sees that place, and gives its
+unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened` in
+`server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
+nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
+may be in a copy of a world.
 
 ## Calling characters to a place
 
