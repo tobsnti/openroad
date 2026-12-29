@@ -13,7 +13,6 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
-use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use packets::agent::chat::{WhisperBlockAction, MOST_BLOCKED_WHISPERS};
 
@@ -23,7 +22,8 @@ use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder, WhisperBlocks};
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::name_box::{open_name_box, NameBox};
 use crate::plugins::hud::community::page::{
-    count_text, image, label_static, spawn_row, spawn_tree, spawn_tree_list, text_font, VALUE_COLOR,
+    count_text, image, label_static, spawn_row, spawn_tree, spawn_tree_list, text_font, tip,
+    VALUE_COLOR,
 };
 use crate::plugins::hud::layout::{control, section_with, HudLayouts};
 use crate::plugins::hud::modal_dialog::BoxBuilder;
@@ -63,6 +63,20 @@ const TABS: [(BlockList, &str, &str); 2] = [
     (BlockList::Whispers, "UIIT_STT_GET_WHISPER", "Whisper"),
     (BlockList::Chat, "UIIT_CTL_WARENETWORK_DETAIL_TOTAL", "All"),
 ];
+
+/// The head of the page while it shows a list, and the tooltip of its tab.
+fn about(list: BlockList) -> (&'static str, &'static str) {
+    match list {
+        BlockList::Whispers => (
+            "UIIT_STT_CHATING_SHUT_SAVE_SERVER",
+            "Block whisper (Stored on server)",
+        ),
+        BlockList::Chat => (
+            "UIIT_STT_CHATING_SHUT_SAVE_PC",
+            "Block all chat (Stored on PC)",
+        ),
+    }
+}
 
 /// Which list the page shows, and the name in it whose row was pressed.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
@@ -156,7 +170,12 @@ pub fn update_blocking_page(
         let big = text_font(&fonts, s);
         let tab = commands
             .spawn(image(&asset_server, place, s, art))
-            .insert((BlockingButton::Show(list), Button, Pickable::default()))
+            .insert((
+                BlockingButton::Show(list),
+                Button,
+                tip(ui_strings, about(list)),
+                Pickable::default(),
+            ))
             .with_child(label_static(
                 line,
                 text,
@@ -190,12 +209,8 @@ pub fn update_blocking_page(
     );
 
     let names = view.names(&whispers, &options);
-    let (head, help, count) = match view.list {
+    let (help, count) = match view.list {
         BlockList::Whispers => (
-            (
-                "UIIT_STT_CHATING_SHUT_SAVE_SERVER",
-                "Block whisper (Stored on server)",
-            ),
             (
                 "UIIT_STT_CHATING_SHUT_SAVE_SERVER_HELP",
                 "The server keeps this list for you.",
@@ -204,22 +219,19 @@ pub fn update_blocking_page(
         ),
         BlockList::Chat => (
             (
-                "UIIT_STT_CHATING_SHUT_SAVE_PC",
-                "Block all chat (Stored on PC)",
-            ),
-            (
                 "UIIT_STT_CHATING_SHUT_SAVE_PC_HELP",
                 "This computer keeps this list, and another one does not know it.",
             ),
             format!(": {}", names.len()),
         ),
     };
-    let [head, help] = [head, help].map(|(key, english)| ui_strings.get_or(key, english));
     if let Some(mark) = parts.by_id.get(&HELP) {
-        let about = (TooltipSource(Tooltip::plain(help)), Pickable::default());
-        commands.entity(*mark).insert(about);
+        let help = (tip(ui_strings, help), Pickable::default());
+        commands.entity(*mark).insert(help);
     }
-    for (id, text) in [(HEAD, head.to_string()), (COUNT, count)] {
+    let (head, english) = about(view.list);
+    let head = ui_strings.get_or(head, english).to_string();
+    for (id, text) in [(HEAD, head), (COUNT, count)] {
         if let Some(part) = parts.text_by_id.get(&id) {
             commands.entity(*part).insert(Text::new(text));
         }

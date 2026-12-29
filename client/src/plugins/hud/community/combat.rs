@@ -22,7 +22,7 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::{
-    label_static, spawn_row, spawn_tree, spawn_tree_list, VALUE_COLOR,
+    label_static, spawn_row, spawn_tree, spawn_tree_list, tip, VALUE_COLOR,
 };
 use crate::plugins::hud::community::ui::{tab_art, CommunityPageRoot};
 use crate::plugins::hud::community::war_box::{goal, UNLIMITED};
@@ -164,7 +164,8 @@ pub fn update_combat_page(
         image_mode: NodeImageMode::Stretch,
         ..default()
     };
-    commands.spawn((tab, plate_node(TAB), ChildOf(page)));
+    let about = tip(ui_strings, ("UIIT_CTL_WARSIT_GUILDWAR", "Guild war"));
+    commands.spawn((tab, about, plate_node(TAB), ChildOf(page)));
     let place = (plate_node(PLACE), Pickable::IGNORE, ChildOf(page));
     let place = commands.spawn(place).id();
     // The first section lies under the others, and in each the first control on top.

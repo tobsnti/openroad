@@ -398,11 +398,8 @@ fn spawn_bar_content(
     // Option and Mall all open their windows; nothing here logs a stub any
     // more.
     spawn_image_button(bar, asset_server, MENU_BTN_RECT, "ub_menu_button").observe(on_menu_button);
-    spawn_image_button(bar, asset_server, COMMUNITY_BTN_RECT, "ub_community_button").observe(
-        |_: On<Activate>, mut community: ResMut<CommunityState>| {
-            community.open = !community.open;
-        },
-    );
+    spawn_image_button(bar, asset_server, COMMUNITY_BTN_RECT, "ub_community_button")
+        .observe(|_: On<Activate>, mut community: ResMut<CommunityState>| community.toggle_guild());
     spawn_image_button(bar, asset_server, OPTION_BTN_RECT, "ub_option_button")
         .observe(on_option_button);
     spawn_image_button(bar, asset_server, MALL_BTN_RECT, "ub_mall_button").observe(

@@ -307,7 +307,10 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<crate::plugins::textdata::Tables>()
             .init_resource::<SystemMessageLog>()
-            .init_resource::<CommunityState>()
+            .insert_resource(CommunityState {
+                page: CommunityPage::Letter,
+                ..default()
+            })
             .init_resource::<Letters>()
             .add_message::<FriendUpdate>()
             .add_systems(Update, (on_letter_news, ask_for_letters).chain());
@@ -359,7 +362,8 @@ mod tests {
     #[test]
     fn the_page_follows_the_answers() {
         let mut app = hud_app();
-        app.world_mut().resource_mut::<CommunityState>().open = true;
+        let mut state = app.world_mut().resource_mut::<CommunityState>();
+        state.open_on(CommunityPage::Letter);
         app.world_mut().write_message(LetterListResponse::Letters {
             letters: ["Devi", "Arun"].map(letter).into(),
         });

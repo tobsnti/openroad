@@ -17,6 +17,8 @@ use bevy::text::LineHeight;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 
+use sro_ui::tooltip::{Tooltip, TooltipSource};
+
 use crate::assets::resinfo::interface_text::{font_index_px, Element, InterfaceText};
 use crate::assets::FontAssets;
 use crate::plugins::cos::RiderOf;
@@ -372,6 +374,11 @@ pub(in crate::plugins::hud) fn spawn_list<'a>(
     let place = (x, y, w - side, h);
     let bar = (x + w - side, y + side, side, h - 3.0 * side);
     spawn_scroll_list(page, asset_server, place, bar, ROW_PITCH, s)
+}
+
+/// The tooltip of a control, from its key in the text table.
+pub(super) fn tip(ui_strings: &ClientUiStrings, (key, english): (&str, &str)) -> TooltipSource {
+    TooltipSource(Tooltip::plain(ui_strings.get_or(key, english)))
 }
 
 /// Make `button` one that cannot be pressed, or one that can.

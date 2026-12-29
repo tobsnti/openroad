@@ -720,8 +720,8 @@ mod test {
         })
         .insert_resource(CommunityState {
             open: true,
+            page: CommunityPage::Letter,
             letter_sub: window,
-            ..default()
         })
         .add_systems(
             Update,
