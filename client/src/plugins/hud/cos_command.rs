@@ -118,6 +118,9 @@ struct Face {
 /// One command cell.
 #[derive(Clone, Copy)]
 struct CommandSlot {
+    /// What a quickslot keeps the cell by: 0 information, 1 ride, 2 attack, 3 follow, 4 recall,
+    /// 5 release, 6 stance [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
+    command: u8,
     action: CosBarButton,
     /// The option id of the key that does the same.
     key: u16,
@@ -127,6 +130,7 @@ struct CommandSlot {
 }
 
 const INFO: CommandSlot = CommandSlot {
+    command: 0,
     action: CosBarButton::Info,
     key: KEY_COS_INFO,
     face: Face {
@@ -138,6 +142,7 @@ const INFO: CommandSlot = CommandSlot {
 };
 
 const MOUNT: CommandSlot = CommandSlot {
+    command: 1,
     action: CosBarButton::BoardToggle,
     key: KEY_COS_RIDE,
     face: Face {
@@ -165,6 +170,7 @@ const NO_MOUNT: CommandSlot = CommandSlot {
 
 /// Calls a pet back into its item.
 const RECALL: CommandSlot = CommandSlot {
+    command: 4,
     action: CosBarButton::Unsummon,
     key: KEY_COS_RELEASE,
     face: Face {
@@ -177,6 +183,7 @@ const RECALL: CommandSlot = CommandSlot {
 
 /// Lets a summon go for good.
 const RELEASE: CommandSlot = CommandSlot {
+    command: 5,
     face: Face {
         icon: "cos_cmd_ai_destruction",
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_UNSUMMON",
@@ -186,6 +193,7 @@ const RELEASE: CommandSlot = CommandSlot {
 };
 
 const FOLLOW: CommandSlot = CommandSlot {
+    command: 3,
     action: CosBarButton::Follow,
     key: KEY_COS_FOLLOW,
     face: Face {
@@ -197,6 +205,7 @@ const FOLLOW: CommandSlot = CommandSlot {
 };
 
 const ATTACK: CommandSlot = CommandSlot {
+    command: 2,
     action: CosBarButton::Attack,
     key: KEY_COS_ATTACK,
     face: Face {
@@ -209,6 +218,7 @@ const ATTACK: CommandSlot = CommandSlot {
 
 /// One cell for both modes. It shows the one the pet is in.
 const AI_MODE: CommandSlot = CommandSlot {
+    command: 6,
     action: CosBarButton::AiMode,
     key: KEY_COS_AI_TYPE,
     face: Face {
@@ -233,8 +243,29 @@ fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
     }
 }
 
+/// The cell a COS of `kind` has for the command `command`.
+fn cell_of(kind: CosKind, command: u8) -> Option<&'static CommandSlot> {
+    slots_for(kind).iter().find(|slot| slot.command == command)
+}
+
+/// The cell for `command` of whichever kind has it: the horse has those that a pet has not.
+fn any_cell(command: u8) -> Option<&'static CommandSlot> {
+    [CosKind::Vehicle, CosKind::GrowthPet]
+        .into_iter()
+        .find_map(|kind| cell_of(kind, command))
+}
+
+/// The art of a quickslot with the command `command`, when it is not known which summon is out.
+pub fn companion_art(command: u8) -> Option<String> {
+    any_cell(command).map(|slot| art_path(slot.face))
+}
+
+fn art_path(face: Face) -> String {
+    media_path(&format!("icon/action/{}.ddj", face.icon))
+}
+
 fn icon_art(asset_server: &AssetServer, face: Face) -> Handle<Image> {
-    asset_server.load(media_path(&format!("icon/action/{}.ddj", face.icon)))
+    asset_server.load(art_path(face))
 }
 
 // --- Components ---------------------------------------------------------------
@@ -610,6 +641,19 @@ impl CosBar<'_, '_> {
             self.confirm.as_deref_mut(),
         );
     }
+
+    /// Does what the cell with the number `command` does, if the shown summon has one.
+    /// A horse has no cell for recalling, nor a pet for releasing: the number tells them
+    /// apart where the cells' action does not [F OpenVSRO, e404152d5:
+    /// CNIFUnderMenuBar::UseShortcutSlot].
+    fn press_command(&mut self, command: u8) {
+        let Some((status, _)) = self.shown() else {
+            return;
+        };
+        if let Some(slot) = cell_of(status.kind, command) {
+            self.press(slot.action);
+        }
+    }
 }
 
 fn on_bar_button(activate: On<Activate>, cells: Query<&CosBarCell>, mut bar: CosBar) {
@@ -750,6 +794,18 @@ pub fn cos_command_hotkeys(mut presses: MessageReader<KeyActionPressed>, mut bar
     }
 }
 
+/// A quickslot that holds the command with this number was used. The slot is for the summon
+/// the bar acts on, as the bar's own cell is [F OpenVSRO, e404152d5:
+/// CNIFUnderMenuBar::UseShortcutSlot, CIFCOSManager::RelayToActiveCOSControl].
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompanionOrder(pub u8);
+
+pub fn on_companion_order(mut orders: MessageReader<CompanionOrder>, mut bar: CosBar) {
+    for CompanionOrder(command) in orders.read().copied() {
+        bar.press_command(command);
+    }
+}
+
 pub fn on_cos_order(mut orders: MessageReader<CosOrder>, mut bar: CosBar) {
     for order in orders.read() {
         let Some((status, offensive)) = bar.shown() else {
@@ -842,6 +898,7 @@ impl Plugin for CosCommandPlugin {
         add_cos_keys(app)
             .init_resource::<CosBarSubject>()
             .add_message::<CosOrder>()
+            .add_message::<CompanionOrder>()
             .add_systems(
                 Update,
                 (
@@ -849,6 +906,7 @@ impl Plugin for CosCommandPlugin {
                     update_cos_command_bar,
                     cos_command_hotkeys,
                     on_cos_order,
+                    on_companion_order,
                 )
                     .run_if(crate::scenes::in_playable_world),
             );
@@ -1057,8 +1115,12 @@ mod tests {
             .add_message::<CosCommand>()
             .add_message::<PetCommand>()
             .add_message::<CosOrder>()
+            .add_message::<CompanionOrder>()
             .insert_resource(ActiveCosList(vec![pet_status(kind)]))
-            .add_systems(Update, (cos_command_hotkeys, on_cos_order));
+            .add_systems(
+                Update,
+                (cos_command_hotkeys, on_cos_order, on_companion_order),
+            );
         let world = app.world_mut();
         let monster = world.spawn(NetworkId(909)).id();
         world.insert_resource(SelectedEntity(Some(monster)));
@@ -1135,6 +1197,51 @@ mod tests {
             };
             assert_eq!(said(kind, tell), want, "{order:?} {kind:?}");
         }
+    }
+
+    /// A slot with a command does what the cell with its number does, for the summons that
+    /// have the cell: a horse is not called back, nor is a pet let go.
+    #[test]
+    fn a_slot_does_what_the_cell_of_its_command_does() {
+        use CosKind::{Fellow, GrabPet, GrowthPet, Transport, Vehicle};
+
+        for (command, kind, want) in [
+            (0, Vehicle, "open: Info"),
+            (0, Transport, "open: Inventory"),
+            (0, Fellow, ""),
+            (1, Vehicle, "Board(11)"),
+            (1, GrowthPet, ""),
+            (
+                2,
+                GrowthPet,
+                "Attack { unique_id: 11, target_unique_id: 909 }",
+            ),
+            (2, GrabPet, ""),
+            (3, GrabPet, "Follow(11)"),
+            (3, Vehicle, ""),
+            (4, GrabPet, "Unsummon(11)"),
+            (4, Vehicle, ""),
+            (5, Vehicle, "Unsummon(11)"),
+            (5, Transport, "asked: 11"),
+            (5, GrowthPet, ""),
+            (6, GrowthPet, "SetAiMode { unique_id: 11, offensive: true }"),
+            (6, Vehicle, ""),
+            (7, Vehicle, ""),
+        ] {
+            let tell = |world: &mut World| {
+                world.write_message(CompanionOrder(command));
+            };
+            assert_eq!(said(kind, tell), want, "{command} {kind:?}");
+        }
+    }
+
+    /// Every cell can be put on a slot, and a number no cell has cannot.
+    #[test]
+    fn a_slot_has_art_for_each_cell_and_none_for_a_number_without() {
+        for command in 0..=6 {
+            assert!(companion_art(command).is_some(), "{command}");
+        }
+        assert_eq!(companion_art(7), None);
     }
 
     /// The hint names the key. Query disjointness is only proven at system init,

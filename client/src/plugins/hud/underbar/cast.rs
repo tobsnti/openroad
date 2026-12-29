@@ -7,7 +7,8 @@
 //! `skills::cast::dispatch_casts`. An item slot emits a [`UseItemRequest`];
 //! [`dispatch_item_use`] resolves it against the live inventory + itemdata and
 //! sends the 0x704C ItemUseRequest. An action slot orders what the action window
-//! does as well ([`ActionOrder`]). Fire-and-forget either way: the server's
+//! does as well ([`ActionOrder`]), and a slot with a command for a summon what its
+//! bar does ([`CompanionOrder`]). Fire-and-forget either way: the server's
 //! ack (0xB074.. for skills, 0xB04C for items) is logged/handled elsewhere,
 //! never used to gate UI state. What it does start is the wait before the next
 //! potion of the same kind ([`Wait`]).
@@ -30,6 +31,7 @@ use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::cos_command::CompanionOrder;
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
@@ -88,6 +90,7 @@ pub struct SlotUse<'w> {
     casts: MessageWriter<'w, CastRequest>,
     item_uses: MessageWriter<'w, UseItemRequest>,
     actions: MessageWriter<'w, ActionOrder>,
+    companions: MessageWriter<'w, CompanionOrder>,
 }
 
 impl SlotUse<'_> {
@@ -108,6 +111,9 @@ impl SlotUse<'_> {
             }
             SlotAction::Action { command } => {
                 self.actions.write(ActionOrder(command));
+            }
+            SlotAction::Companion { command } => {
+                self.companions.write(CompanionOrder(command));
             }
         }
     }
