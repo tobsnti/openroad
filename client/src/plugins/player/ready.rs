@@ -71,7 +71,7 @@ fn get_ready(
 #[allow(clippy::too_many_arguments)]
 fn stand_ready(
     time: Res<Time>,
-    mut figures: Query<(Entity, &mut Ready, &Children)>,
+    mut figures: Query<(Entity, &mut Ready, Option<&Children>)>,
     mut bodies: Query<(
         &SpawnedFromResource,
         &AnimationGraphHandle,
@@ -91,6 +91,9 @@ fn stand_ready(
         if over {
             commands.entity(figure).try_remove::<Ready>();
         }
+        let Some(children) = children else {
+            continue;
+        };
         for body in children.iter() {
             let Ok((spawned, graph, mut anims)) = bodies.get_mut(body) else {
                 continue;

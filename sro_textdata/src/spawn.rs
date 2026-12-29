@@ -141,6 +141,7 @@ mod test {
         let gate = GateBuilding {
             codename: "STORE_CH_GATE".to_owned(),
             name_key: "SN_NPC_CH_GATE".to_owned(),
+            kind: 0,
             place: None,
             fortress: None,
         };

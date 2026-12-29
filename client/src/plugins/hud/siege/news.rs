@@ -1,6 +1,7 @@
-//! What the war for the fortresses says to the player in words: its plan, a seal that has fallen
-//! and a structure that is destroyed. The original shows each as a line of the system window and a
-//! notice over the world, the seal as a notice alone [F OpenVSRO, e404152d5].
+//! What the war for the fortresses says to the player in words: its plan, a seal that has fallen,
+//! a structure that is destroyed, and an application for it. The original shows each as a line of
+//! the system window and a notice over the world, the seal and the application as a notice alone
+//! [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use packets::agent::siege::{LastName, SiegeUpdate};
@@ -50,6 +51,36 @@ const CAMP_DESTROYED: Row = Row(
     "[%s] of Guild [%s] is destroyed.",
 );
 
+/// The texts of an application that was made or taken back, to attack and to defend. The
+/// original tells the first for both sides when one is made, and as a notice alone
+/// [F OpenVSRO, e404152d5]. Deviation (ADR 0009): the defence has a text of its own in the
+/// player's data and says what the guild did, and the line stays in the window after the notice
+/// has gone.
+const APPLIED: [Row; 2] = [
+    Row(
+        Shown::Both,
+        "UIIT_MSG_FORT_OFFICIAL_WARAPPLY_COMPLETE",
+        "[%s] Your application for occupation is completed.",
+    ),
+    Row(
+        Shown::Both,
+        "UIIT_MSG_FORT_OFFICIAL_UNIONAPPLY_COMPLETE",
+        "[%s] Your application for defending is completed.",
+    ),
+];
+const WITHDRAWN: [Row; 2] = [
+    Row(
+        Shown::Both,
+        "UIIT_MSG_FORT_OFFICIAL_WARAPPLY_CANCEL",
+        "[%s] The application for occupation is cancelled.",
+    ),
+    Row(
+        Shown::Both,
+        "UIIT_MSG_FORT_OFFICIAL_UNIONAPPLY_CANCEL",
+        "[%s] The application for defending is cancelled.",
+    ),
+];
+
 pub(super) fn tell_war_news(
     mut reader: MessageReader<SiegeUpdate>,
     war: Res<FortressWar>,
@@ -76,6 +107,12 @@ fn news_of(update: &SiegeUpdate, war: &FortressWar, tables: &Tables) -> Option<N
         SiegeUpdate::WarEndsInOneMinute => said(BEFORE_END, 1),
         SiegeUpdate::WarEnds => Some(News(ENDED, Vec::new())),
         SiegeUpdate::SealBroken { .. } => Some(News(SEAL_BROKEN, Vec::new())),
+        SiegeUpdate::Applied { fortress_id, side } => {
+            Some(application_news(tables, *fortress_id, *side, APPLIED))
+        }
+        SiegeUpdate::Withdrawn { fortress_id, side } => {
+            Some(application_news(tables, *fortress_id, *side, WITHDRAWN))
+        }
         SiegeUpdate::StructureChanged {
             fortress_id,
             place,
@@ -88,6 +125,13 @@ fn news_of(update: &SiegeUpdate, war: &FortressWar, tables: &Tables) -> Option<N
         }
         _ => None,
     }
+}
+
+/// An application, by the name of its fortress and the row of its side: 0 attacks the fortress
+/// and 1 defends it.
+fn application_news(tables: &Tables, fortress_id: u32, side: u8, rows: [Row; 2]) -> News {
+    let name = super::fortress_name(tables, fortress_id).unwrap_or_default();
+    News(rows[usize::from(side != 0)], vec![name.to_owned()])
 }
 
 /// A structure that is destroyed. A command post is told by its state 0, and with the name of its
@@ -107,12 +151,15 @@ fn structure_news(tables: &Tables, ref_id: u32, state: u16, guild: &LastName) ->
 
 #[cfg(test)]
 mod tests {
+    use sro_textdata::names::TextdataNames;
+    use sro_textdata::Table;
+
     use super::*;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::assets::textdata::test_row;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::toast::ShowToast;
-    use crate::plugins::textdata::ClientCharacterData;
+    use crate::plugins::textdata::{ClientCharacterData, ClientTextNames};
 
     const GATE: u32 = 70;
     const POST: u32 = 71;
@@ -193,6 +240,35 @@ mod tests {
         let guild_and_post = vec!["Reds".to_owned(), "POST_ONE".to_owned()];
         let post = News(CAMP_DESTROYED, guild_and_post);
         assert_eq!(told(changed(4, 0, Some("Reds"))), Some(post));
+    }
+
+    /// An application is told by the name of its fortress, in the words of its side.
+    #[test]
+    fn an_application_is_told_by_its_fortress_and_in_the_words_of_its_side() {
+        let row = "1\t1\tFORTRESS_JANGAN\t????\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL\t";
+        let names = [(
+            "SN_FORTRESS_JANGAN".to_owned(),
+            "Jangan Fortress".to_owned(),
+        )];
+        let tables = Tables {
+            fortresses: Table::parse(row).expect("a row of siegefortress.txt"),
+            text_names: ClientTextNames::from_table(TextdataNames(names.into())),
+            ..default()
+        };
+        let told = |update| news_of(&update, &FortressWar::default(), &tables);
+        let fortress = || vec!["Jangan Fortress".to_owned()];
+        let applied = |side| SiegeUpdate::Applied {
+            fortress_id: 1,
+            side,
+        };
+        let withdrawn = |side| SiegeUpdate::Withdrawn {
+            fortress_id: 1,
+            side,
+        };
+        assert_eq!(told(applied(0)), Some(News(APPLIED[0], fortress())));
+        assert_eq!(told(applied(1)), Some(News(APPLIED[1], fortress())));
+        assert_eq!(told(withdrawn(0)), Some(News(WITHDRAWN[0], fortress())));
+        assert_eq!(told(withdrawn(1)), Some(News(WITHDRAWN[1], fortress())));
     }
 
     /// The seal is a notice alone, a structure that is destroyed a line of the window too.

@@ -49,6 +49,13 @@
 //! the wrong widget. Giving them a reader therefore means extending the
 //! quick-state widget to three more categories first, which is a HUD change and
 //! not an options one; documented rather than faked here.
+//!
+//! The two warnings 2019/2020 are `Backing::Extra`. The original has a box for
+//! each and a level of its own that is not in its data; here both rows step the
+//! one `hud.low_vitals_caution_percent` that the overlays of HP and MP read (off,
+//! then 10 to 50 %), and `settings::extras` keeps the choice. A deviation
+//! (ADR 0009): the player picks the level instead of the game, and HP and MP
+//! cannot be switched apart until their readers look at the two ids.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -57,8 +64,10 @@ use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::wheel_way;
 use crate::plugins::options_beginner_mark::{on_click, MarkRow};
+use crate::plugins::settings::extras::Extra;
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::attach_tooltip;
@@ -278,6 +287,9 @@ fn row_tooltip(ui_strings: &ClientUiStrings, label_key: &str) -> Option<String> 
 enum Backing {
     /// A system reads this id today.
     Live,
+    /// Steps a value of `config.yaml` for the player ([`Extra`]): the row says
+    /// what is in effect, and the box is on while that is above 0.
+    Extra(Extra),
     /// Stored and persisted, but nothing consumes it yet.
     Inert,
     /// No option but the beginner's mark of the own character, see [`MarkRow`].
@@ -368,17 +380,19 @@ const GAME_SET_ROWS: [ToggleRow; 8] = [
         english: "Monster Condition",
         backing: Backing::Inert,
     },
+    // Two rows of the original, one value here: the overlays of both read
+    // `hud.low_vitals_caution_percent`, so either row steps it.
     ToggleRow {
         id: Some(2019),
         key: "UIIT_STT_CAUTION_HP",
         english: "HP Warning",
-        backing: Backing::Inert,
+        backing: Backing::Extra(Extra::CautionPercent),
     },
     ToggleRow {
         id: Some(2020),
         key: "UIIT_STT_CAUTION_MP",
         english: "MP Warning",
-        backing: Backing::Inert,
+        backing: Backing::Extra(Extra::CautionPercent),
     },
     // The warning *tone* has a label and a tooltip but no id in the documented
     // 2001..=2028 range.
@@ -819,7 +833,15 @@ fn spawn_toggle_row(
         _ => None,
     };
     let live = live_id.is_some();
-    let color = if live { LABEL_COLOR } else { LABEL_INERT };
+    let extra = match row.backing {
+        Backing::Extra(extra) => Some(extra),
+        _ => None,
+    };
+    let color = if live || extra.is_some() {
+        LABEL_COLOR
+    } else {
+        LABEL_INERT
+    };
 
     // The hit target is the whole row, not the 16x16 box: vanilla's checkbox is
     // under the WCAG 2.2 AA minimum, and widening only the click area changes no
@@ -855,6 +877,14 @@ fn spawn_toggle_row(
             Pickable::default(),
         ));
         entity.observe(on_click);
+    } else if let Some(extra) = extra {
+        entity.insert((
+            GameExtra(extra),
+            Button,
+            Hovered::default(),
+            Pickable::default(),
+        ));
+        entity.observe(on_extra_activate);
     } else {
         entity.insert(Pickable::IGNORE);
     }
@@ -877,6 +907,11 @@ fn spawn_toggle_row(
             abs(ROW_LABEL_DRAWN),
             Pickable::IGNORE,
         ));
+
+        if let Some(extra) = extra {
+            spawn_extra_cells(slot, font, art, extra);
+            return;
+        }
 
         // The prototype's second static column (`ROW_MARK`).
         spawn_state_column(slot, font, ui_strings, live_id, options);
@@ -1024,6 +1059,115 @@ pub(crate) fn refresh_game_toggles(
         let next = state_text(&ui_strings, toggle_on(&options, column.id));
         if text.0 != next {
             text.0 = next;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rows that step a value of `config.yaml`
+//
+// The state text and the box of such a row are no toggle of the options: they
+// show what is in effect (`Extra::get`), whoever put it there. A click saves the
+// next step (`Extra::step`), and `settings::extras::apply_extras` lays it over
+// the config on the next frame.
+// ---------------------------------------------------------------------------
+
+/// On the row, its state text and its box, so one system finds all three.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct GameExtra(Extra);
+
+/// The state text and the box of an [`Extra`] row. Both start empty:
+/// [`refresh_game_extras`] reads the value in effect, which the spawner cannot.
+fn spawn_extra_cells(
+    slot: &mut RelatedSpawnerCommands<ChildOf>,
+    font: &Handle<Font>,
+    art: &CheckboxArt,
+    extra: Extra,
+) {
+    slot.spawn((
+        GameExtra(extra),
+        Text::new(String::new()),
+        TextFont {
+            font: font.clone().into(),
+            font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
+            ..default()
+        },
+        TextColor(LABEL_COLOR),
+        abs(ROW_MARK_DRAWN),
+        Pickable::IGNORE,
+    ));
+    slot.spawn((
+        GameExtra(extra),
+        ImageNode {
+            image: art.off.clone(),
+            ..default()
+        },
+        abs(ROW_CHECKBOX_DRAWN),
+        Pickable::IGNORE,
+    ));
+}
+
+/// The original's word for off, else the number with its unit.
+fn extra_text(ui_strings: &ClientUiStrings, extra: Extra, value: f32) -> String {
+    if value > 0.0 {
+        format!("{value:.0}{}", extra.unit())
+    } else {
+        state_text(ui_strings, false)
+    }
+}
+
+fn on_extra_activate(
+    activate: On<Activate>,
+    rows: Query<&GameExtra>,
+    config: Res<ClientConfig>,
+    mut options: ResMut<GameOptions>,
+) {
+    if let Ok(row) = rows.get(activate.entity) {
+        row.0.step(&mut options, &config);
+    }
+}
+
+/// The Default button of this tab takes back the choices of these rows too. They
+/// are kept in `extras`, outside the `gameplay` group the button replaces, so
+/// they would stand otherwise.
+pub(crate) fn reset_extras(options: &mut GameOptions) {
+    for row in NAME_VIEW_ROWS
+        .iter()
+        .chain(GAME_SET_ROWS.iter())
+        .chain(COMMUNITY_ROWS.iter())
+    {
+        if let Backing::Extra(extra) = row.backing {
+            options.extras.remove(extra.key());
+        }
+    }
+}
+
+/// Repaints the rows of [`Extra`]s from the value in effect. Every frame and
+/// compare-first, like the Video pane's config rows: the value moves under the
+/// window when Cancel or Default takes a choice back, and a row that has just
+/// been spawned has no text yet.
+pub(crate) fn refresh_game_extras(
+    config: Res<ClientConfig>,
+    asset_server: Res<AssetServer>,
+    tables: Res<Tables>,
+    mut boxes: Query<(&GameExtra, &mut ImageNode)>,
+    mut states: Query<(&GameExtra, &mut Text)>,
+) {
+    for (row, mut image) in &mut boxes {
+        let art = if row.0.get(&config) > 0.0 {
+            CHECKBOX_ON
+        } else {
+            CHECKBOX_OFF
+        };
+        let wanted: Handle<Image> = asset_server.load(art);
+        if image.image != wanted {
+            image.image = wanted;
+        }
+    }
+    for (row, mut text) in &mut states {
+        let wanted = extra_text(&tables.ui_strings, row.0, row.0.get(&config));
+        if text.0 != wanted {
+            text.0 = wanted;
         }
     }
 }
@@ -1426,5 +1570,37 @@ mod test {
             ROW_CHECKBOX_DRAWN.0 + ROW_CHECKBOX_DRAWN.2,
             GAME_SET_VIEWPORT.2 - SCROLLBAR_W
         );
+    }
+
+    /// The two warnings are the rows that step a config value, and they step the
+    /// same one: the overlays of HP and of MP read a single level.
+    #[test]
+    fn the_two_warnings_step_the_one_level_the_overlays_read() {
+        let stepped: Vec<(Option<u16>, Extra)> = GAME_SET_ROWS
+            .iter()
+            .filter_map(|row| match row.backing {
+                Backing::Extra(extra) => Some((row.id, extra)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            stepped,
+            vec![
+                (Some(2019), Extra::CautionPercent),
+                (Some(2020), Extra::CautionPercent),
+            ]
+        );
+    }
+
+    /// The state column says the original's word for off, else the number.
+    #[test]
+    fn an_extra_row_says_off_or_the_number() {
+        let strings = ClientUiStrings::default();
+        let extra = Extra::CautionPercent;
+        assert_eq!(
+            extra_text(&strings, extra, 0.0),
+            state_text(&strings, false)
+        );
+        assert_eq!(extra_text(&strings, extra, 30.0), "30%");
     }
 }

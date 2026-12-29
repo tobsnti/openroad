@@ -140,6 +140,11 @@ impl CosKind {
             CosKind::Captured | CosKind::Follower | CosKind::Assaulter
         )
     }
+
+    /// `TypeID4` 5: a guild's mercenary, which no item calls and no command steers.
+    pub fn is_mercenary(self) -> bool {
+        self == CosKind::Fellow
+    }
 }
 
 /// The COS inventory is paged **28 slots per page**: the body's slot byte goes

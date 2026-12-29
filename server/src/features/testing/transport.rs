@@ -61,6 +61,16 @@ pub(crate) fn add_trade_good(refdata: &mut RefData) {
     refdata.add_items(&row(161, &good)).unwrap();
 }
 
+/// A trade good of the special sale (3-3-8-2), beside the [`TRADE_GOOD`] of the others.
+pub(crate) const SPECIAL_GOOD: u32 = 2148;
+
+/// Adds the [`SPECIAL_GOOD`].
+pub(crate) fn add_special_good(refdata: &mut RefData) {
+    let id = SPECIAL_GOOD.to_string();
+    let good = [(1, &*id), (9, "3"), (10, "3"), (11, "8"), (12, "2")];
+    refdata.add_items(&row(161, &good)).unwrap();
+}
+
 /// The character of `who`, a trader or a thief, calls a transport. It gets a scroll for
 /// that in a slot no test has anything in, and does it in a trader's suit, as a thief may
 /// only on a battlefield. The transport's unique id.

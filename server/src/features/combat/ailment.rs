@@ -267,15 +267,32 @@ struct Running {
     takes_at: u64,
 }
 
-/// Whether the row of `skill`, which deals no damage, has a state to bring and nothing that
-/// is not read, so that nobody pays for a skill that does less than its row says.
+/// Whether the row of `skill`, which deals no damage, brings a state or a threat and has
+/// nothing that is not read, so that nobody pays for a skill that does less than its row says.
 pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
-    let brings = |key| KINDS.iter().any(|kind| kind.key == key);
-    let read = |key| brings(key) || matches!(key, "tant" | "efr" | "getv" | "reqi");
+    let state = |key| KINDS.iter().any(|kind| kind.key == key);
+    let brings = |key| state(key) || matches!(key, "tant" | "tnt2");
+    let read = |key| brings(key) || matches!(key, "pwtt" | "efr" | "getv" | "reqi");
     let row = refdata.skill(skill);
     row.is_some_and(|row| {
         row.params().any(|(key, _)| brings(key)) && row.params().all(|(key, _)| read(key))
     })
+}
+
+/// What `uid` takes of a hit with `skill`, in percent: more while it has a state of the mask
+/// in that skill's `'atca'` [F OpenVSRO, e404152d5].
+pub(super) fn taken(world: &World, uid: u32, skill: u32) -> u32 {
+    let row = world.refdata().skill(skill);
+    let Some(&[mask, more]) = row.and_then(|row| row.param("atca")) else {
+        return 100;
+    };
+    let sufferer = world.state::<Ailments>().of.get(&uid);
+    let named = |r: &Running| i64::from(r.kind.ailment.bit()) & mask != 0;
+    if sufferer.is_some_and(|sufferer| sufferer.running.iter().any(named)) {
+        100 + more as u32
+    } else {
+        100
+    }
 }
 
 /// `struck` hits of `by` landed on `uid`, or on the mount under it, with the states of
@@ -719,7 +736,13 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     if world.monster(uid).is_none() {
         blow::bled(world, uid, state.by, BARS_SOURCE_AILMENT);
     } else if counts {
-        lost(world, state.by, uid, damage, BARS_SOURCE_AILMENT);
+        lost(
+            world,
+            state.by,
+            uid,
+            &blow::Toll::plain(damage),
+            BARS_SOURCE_AILMENT,
+        );
     } else {
         tell_hp(world, uid, BARS_SOURCE_AILMENT);
     }

@@ -245,8 +245,11 @@ fn hatch(world: &mut World, at: At, waited: u64) {
         *having += 1;
         let more = *having < nest.count;
         let party = party_comes(world, at);
-        let (data, tactics) = next(&nest, row, party, world.chance());
-        let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
+        let (data, mut tactics) = next(&nest, row, party, world.chance());
+        let guest = guest(world, at.0, &data);
+        tactics.aggressive &= guest.is_none();
+        let (ref_id, data) = guest.unwrap_or((nest.ref_id, data));
+        let uid = world.place_monster(ref_id, up).expect("it has a row");
         let monster = world.monster_mut(uid).expect("it was just placed");
         (monster.home, monster.nest) = (home, Some(at.1));
         (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
@@ -327,6 +330,22 @@ fn next(nest: &Nest, row: MonsterRef, party: bool, chance: &mut Rng) -> (Monster
     };
     let party = if party && row.level >= from { PARTY } else { 0 };
     (row.of_rarity(class | party), tactics)
+}
+
+/// Who comes up in `layer` in place of `champion`, if it is one and a module has a guest for it
+/// ([`crate::registrar::Registrar::guest`]). The guest is an ordinary monster that attacks nobody
+/// of itself, but one for a party if the champion was. The original has guests only in the worlds
+/// that anybody can come back to [F OpenVSRO, e404152d5].
+fn guest(world: &mut World, layer: Layer, champion: &MonsterRef) -> Option<(u32, MonsterRef)> {
+    if layer != Layer::SHARED || champion.rarity & 0xf != CHAMPION {
+        return None;
+    }
+    let registrar = world.registrar();
+    let guests = registrar.guests().iter();
+    let mut coming = guests.filter(|guest| (guest.comes)(world));
+    let guest = coming.next().filter(|_| world.chance().bool())?;
+    let row = world.refdata().monster(guest.ref_id)?;
+    Some((guest.ref_id, row.of_rarity(champion.rarity & 0xf0)))
 }
 
 /// Where a monster of `nest` comes up: in any direction, at 70 % in the outer

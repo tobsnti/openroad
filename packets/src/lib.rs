@@ -518,6 +518,9 @@ packets! {
     // The remaining-time refresh for a running buff. A u8 sub-type selects the
     // body; an unknown one is kept whole (see BuffRemainTime).
     0x3206 => BuffRemainTime { s2c },
+    // How long until a penalty is over, or until the next visit to a world
+    // that allows one every few hours (agent/wait.rs).
+    0x320C => WaitUpdate { s2c },
 
     // GM commands (e.g. /invisible).
     0x7010 => GmCommand { c2s, rate: Action },
@@ -551,6 +554,9 @@ packets! {
     0xB515 => QuestRewardResponse { s2c },
     0x70D9 => QuestAbandonRequest { c2s, rate: Action },
     0xB0D9 => QuestAbandonResponse { s2c },
+    0x30DA => QuestGatheringBegin { s2c },
+    0x70DB => QuestGatheringCancelRequest { c2s, rate: Action },
+    0xB0DB => QuestGatheringCancelResponse { s2c },
 
     // Free battle (agent/cape.rs).
     0x7516 => CapeRequest { c2s, rate: Action },

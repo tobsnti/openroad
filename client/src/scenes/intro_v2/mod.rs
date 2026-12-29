@@ -40,6 +40,7 @@ pub mod fade;
 pub mod login_form;
 pub mod login_window;
 pub mod net;
+pub mod open_options;
 pub mod region_select;
 pub mod scene_data;
 pub mod server_select;
@@ -160,6 +161,7 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(crate::plugins::net::plugin::networking_enabled),
                     // Show a connect failure if one is already pending on entry.
                     net::surface_gateway_error,
+                    open_options::open_options_once,
                 )
                     .chain(),
             )

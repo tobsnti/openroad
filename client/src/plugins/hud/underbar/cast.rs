@@ -24,12 +24,16 @@ use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::reverse_return::REVERSE_RETURN;
+use crate::features::storage_room::MORE_ROOM;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::appearance_change::OTHER_LOOKS;
+use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
@@ -37,6 +41,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
 use crate::plugins::textdata::Tables;
@@ -260,8 +265,12 @@ pub fn dispatch_item_use(
     time: Res<Time>,
     tables: Res<Tables>,
     summoned: Res<ActiveCosList>,
+    casts: Query<&Cast>,
+    places: FreePlaces,
+    mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
+    let held = casts.iter().any(Cast::holds_items);
     let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok((inventory, ailments)) = players.single() else {
@@ -285,7 +294,16 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        if is_used_here(row.code_name()) || type_ids == GLOBAL_CHAT {
+        if is_used_here(row.code_name())
+            || matches!(type_ids, GLOBAL_CHAT | OTHER_LOOKS | MORE_ROOM)
+        {
+            continue;
+        }
+        if held && !matches!(type_ids, (3, 3, 1 | 2, _)) {
+            continue;
+        }
+        // The box that asks where the reverse return scroll leads uses it, with the answer.
+        if type_ids == REVERSE_RETURN && request.target_slot.is_none() {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);
@@ -305,10 +323,11 @@ pub fn dispatch_item_use(
         // Adding the bias here would land 13 slots past the item, and the same
         // holds for `target_slot`.
         //
-        // `WithTarget` for what a COS gets, `WithSlot` when the caller named a
-        // target item (the revival flow), else `Simple` — the no-tail class the
-        // underbar can drive (potions, pills, plain scrolls). `WithName` is sent
-        // by the box in which the player writes it (`hud::global_chat`).
+        // `WithTarget` for what a COS gets, `WithPlace` for what builds in a
+        // fortress, `WithSlot` when the caller named a target item (the revival
+        // flow), else `Simple` — the no-tail class the underbar can drive
+        // (potions, pills, plain scrolls). `WithName` is sent by the box in which
+        // the player writes it (`hud::global_chat`).
         let (t1, t2, t3, t4) = type_ids;
         let type_id = pack_type_id(t1, t2, t3, t4);
         let slot = item.slot;
@@ -322,6 +341,18 @@ pub fn dispatch_item_use(
                 },
                 Err(key) => {
                     uses.log.tell(tables.ui_strings.get_or(key, key));
+                    continue;
+                }
+            },
+            ((3, 3, 3, 8), _) => match places.for_item(&tables, row) {
+                Some((fortress, place)) => ItemUseRequest::WithPlace {
+                    slot,
+                    type_id,
+                    fortress,
+                    place,
+                },
+                None => {
+                    refusals.write(NO_PLACE);
                     continue;
                 }
             },
@@ -394,12 +425,15 @@ mod tests {
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::cast_gauge::tests::gathering;
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     const HP: u32 = 5;
     const MP: u32 = 12;
+    const SCROLL: u32 = 61;
 
-    /// The potion or cure 3/3/`tid3`/`tid4` with these first four params.
+    /// The potion, cure or scroll 3/3/`tid3`/`tid4` with these first four params.
     fn potion(tid3: u32, tid4: u32, params: [u32; 4]) -> ItemDataRow {
         let mut fields = vec![String::from("0"); 161];
         for (field, id) in (9..).zip([3, 3, tid3, tid4]) {
@@ -443,11 +477,14 @@ mod tests {
         }
     }
 
-    /// A player with an HP potion in slot 13 and an MP potion in slot 14, connected.
+    /// A player with an HP potion in slot 13, an MP potion in slot 14 and a scroll in slot 15,
+    /// connected.
     fn thirsty() -> App {
-        let kinds = [(HP, 13, 1), (MP, 14, 2)];
-        let rows =
-            kinds.map(|(ref_id, _, kind)| (ref_id as i32, potion(1, kind, [120, 0, 120, 0])));
+        let kinds = [(HP, 13, (1, 1)), (MP, 14, (1, 2)), (SCROLL, 15, (3, 1))];
+        let rows = kinds.map(|(ref_id, _, (tid3, tid4))| {
+            let row = potion(tid3, tid4, [120, 0, 120, 0]);
+            (ref_id as i32, row)
+        });
         let tables = Tables {
             item_data: ClientItemData::from_data(ItemData(rows.into())),
             ..default()
@@ -477,6 +514,7 @@ mod tests {
             .init_resource::<ItemUseGate>()
             .init_resource::<ActiveCosList>()
             .init_resource::<SystemMessageLog>()
+            .init_resource::<WorldOrigin>()
             .add_message::<UseItemRequest>()
             .add_message::<ItemUseResponse>()
             .add_message::<Refusal>()
@@ -521,6 +559,22 @@ mod tests {
         assert_eq!(drunk_after(&mut app, 1), [13, 14]);
         let log = app.world().resource::<SystemMessageLog>();
         assert_eq!(log.iter().count(), 0);
+    }
+
+    #[test]
+    fn a_gathering_allows_potions_and_cures_alone() {
+        let mut app = thirsty();
+        let used = |app: &mut App| {
+            app.world_mut().write_message(UseItemRequest {
+                ref_id: SCROLL,
+                slot: None,
+                target_slot: None,
+            });
+            drunk_after(app, 0)
+        };
+        assert_eq!(used(&mut app), [15, 13, 14]);
+        app.world_mut().spawn(gathering());
+        assert_eq!(used(&mut app), [13, 14]);
     }
 
     /// With a horse only, a potion is for the horse and food for nobody.
