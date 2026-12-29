@@ -15,6 +15,7 @@ mod consignment;
 mod cos;
 mod exchange;
 pub(crate) mod festival;
+mod firework;
 mod friends;
 pub(crate) mod gm;
 mod guide;
@@ -69,6 +70,7 @@ fn register(r: &mut Registrar) {
     cos::register(r);
     exchange::register(r);
     festival::register(r);
+    firework::register(r);
     friends::register(r);
     gm::register(r);
     guide::register(r);

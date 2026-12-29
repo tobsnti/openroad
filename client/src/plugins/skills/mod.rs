@@ -22,6 +22,7 @@ pub mod book;
 pub mod cast;
 mod falcon;
 mod falling;
+mod firework;
 pub mod ground;
 mod item_use;
 pub mod sounds;
@@ -181,7 +182,11 @@ impl Plugin for SkillsPlugin {
             .add_systems(Update, (preload_skill_models, book::index_skill_groups))
             .add_systems(
                 Update,
-                (ground::show_skill_objects, item_use::show_used_items)
+                (
+                    ground::show_skill_objects,
+                    item_use::show_used_items,
+                    firework::go_off,
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(Update, sounds::play_delayed_sounds.run_if(in_skill_scenes))
