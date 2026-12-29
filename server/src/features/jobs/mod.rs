@@ -4,6 +4,7 @@
 //! order, is the original's. It rises in its job by what it learns there, and is paid for it.
 
 mod alias;
+pub(crate) mod api;
 mod den;
 mod earnings;
 mod experience;
