@@ -37,6 +37,10 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x3103, "SiegeAuthorityUpdate"),
     // The client slows a body by the mask of its ailments in 0x3057.
     (0x3200, "EntityHwanSpeedUpdate"),
+    // The window and the sign of the war for the shrines, which come next.
+    (0xB4DF, "ShrineWarResponse"),
+    (0xB4E0, "ShrinePointsResponse"),
+    (0x34E1, "ShrineSignUpdate"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

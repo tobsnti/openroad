@@ -2616,7 +2616,7 @@ pub enum NoticeUpdate {
 
 /// Since when a shrine counts for its side and when it opens, each by month, day, hour and
 /// minute.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
 pub struct ShrineTimes {
     pub since: [u8; 4],
     pub opens: [u8; 4],

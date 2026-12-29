@@ -867,6 +867,13 @@ packets! {
     0x30E8 => TradeStageUpdate { s2c },
     0x34D5 => SafeTradeUpdate { s2c },
 
+    // The shrines of Egypt, for which those guilds are at war (agent/shrine.rs).
+    0x74DF => ShrineWarRequest { c2s, rate: Action },
+    0x74E0 => ShrinePointsRequest { c2s, rate: Action },
+    0xB4DF => ShrineWarResponse { s2c },
+    0xB4E0 => ShrinePointsResponse { s2c },
+    0x34E1 => ShrineSignUpdate { s2c },
+
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },
     0x74D4 => GoodsRatesRequest { c2s, rate: Action },

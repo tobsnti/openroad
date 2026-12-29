@@ -727,6 +727,20 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 | `0x30E8` | TradeStageUpdate | S→C | wired | `u8`: how much the goods on the player's transport count, 0 to 5 stars, to that player alone |
 | `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]` |
 
+### The war for the shrines of Egypt
+
+Both sides of the job guilds fight for them, the traders and the hunters on one, the thieves on
+the other (`packets/src/agent/shrine.rs`). What everyone is told of it comes with `0x300C`. No
+capture has one of these `[F OpenVSRO, e404152d5]`.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x74DF` | ShrineWarRequest | C→S | experimental | how do both sides stand: `00`, `u32` unique id of an NPC of the job guilds; or `01`, asked with the sign |
+| `0xB4DF` | ShrineWarResponse | S→C | experimental | it opens the window: `00`, then for the shrine of Anubis and for that of Haroeris `u8` whom it is open for (0 nobody, 1 traders and hunters, 2 thieves, 3 all), `u8` month, day, hour and minute since when, the same for when it opens, `u32` points of the traders and hunters, `u32` points of the thieves; or `01`, `u8` why not (`shrine_error`) |
+| `0x74E0` | ShrinePointsRequest | C→S | experimental | no body; every ten seconds while the window is open |
+| `0xB4E0` | ShrinePointsResponse | S→C | experimental | the points of both sides as above, for the one shrine and then the other |
+| `0x34E1` | ShrineSignUpdate | S→C | experimental | `u8`: whether the sign that opens the window is there |
+
 ## Trade between the towns
 
 What the traders of the towns pay for the goods of other towns (`packets/src/agent/market.rs`).
