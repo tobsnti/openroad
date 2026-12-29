@@ -34,10 +34,16 @@
 //! "In range" is derived, not guessed — a member is in range when an entity
 //! with their name is spawned near us.
 //!
-//! Deliberately not built here: the per-slot `CIFBuffViewer` (one of only three
-//! in the corpus, and its own widget), and the `qpt_grope_select` selection
-//! frame, which needs a party-member-to-target join this board does not own
-//! yet. The board also carries no level and no masteries — see `refresh`.
+//! What a member in sight wears stands under the slot, where vanilla's
+//! `GDR_QPS_PARTY_BUFF:CIFBuffViewer` has it (`ifquickpartyslot.txt`, `32,39`):
+//! the skill buffs in one row of six small icons, the ailments in a row of six
+//! under it. The option "Quick Party View Buff Status" turns them off. With them
+//! on, the slots stand further apart, to leave the room.
+//!
+//! Deliberately not built here: the `qpt_grope_select` selection frame, which
+//! needs a party-member-to-target join this board does not own yet, and the
+//! tooltips of the icons. The board also carries no level and no masteries, see
+//! `compute_quick_party_views`.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -130,6 +136,19 @@ const BUFFS_OPTION: u16 = 2009;
 /// Icons in a row. A slot holds one row of buffs and one of ailments
 /// [F OpenVSRO, e404152d5: CIFQuickPartySlot::ShowBuffs].
 const EFFECT_COLUMNS: usize = 6;
+/// Where the buff viewer of a slot starts (`GDR_QPS_PARTY_BUFF`, `ifquickpartyslot.txt`).
+const EFFECTS_LEFT: f32 = 32.0;
+const EFFECTS_TOP: f32 = 39.0;
+/// An icon is 12 px in a cell of 15 [F OpenVSRO, e404152d5: CIFQuickPartySlot::ShowBuffs].
+/// The row of ailments starts 2 px under the row of buffs, or at the top when there
+/// are no buffs [F OpenVSRO, e404152d5: CIFBuffViewer::ArrangeBuffSlots].
+const EFFECT_ICON: f32 = 12.0;
+const EFFECT_CELL: f32 = 15.0;
+const EFFECT_ROW_GAP: f32 = 2.0;
+/// With the buffs shown the slots stand 73 apart, which leaves the room for the two rows
+/// [F OpenVSRO, e404152d5: CIFQuickPartyWnd::RefreshQuickPartySlots]. Without them the
+/// board keeps its own [`SLOT_PITCH`].
+const SLOT_PITCH_WITH_BUFFS: f32 = 73.0;
 
 // --- State ------------------------------------------------------------------
 
@@ -165,6 +184,15 @@ pub struct QuickMpFill(pub usize);
 /// `true` = the HP overlay, `false` = the MP one.
 #[derive(Component)]
 pub struct QuickCaution(pub usize, pub bool);
+/// The buff viewer of a slot. Its icons are made again when what they were made from, `shown`
+/// (the buffs and then the ailments), is not what the member wears now. `scale` is the one
+/// the slot was built with, so that the icons agree with it.
+#[derive(Component)]
+pub struct QuickEffects {
+    row: usize,
+    scale: f32,
+    shown: (Vec<String>, Vec<String>),
+}
 #[derive(Component)]
 pub struct QuickLockButton;
 
@@ -182,6 +210,8 @@ struct SlotView {
     far_away: bool,
     low_hp: bool,
     low_mp: bool,
+    /// Where the slot starts under the top of the board, in vanilla pixels.
+    top: f32,
     /// The icons of the skill buffs and of the ailments of a member in sight, none out of
     /// sight or with the switch off.
     buffs: Vec<String>,
@@ -294,6 +324,20 @@ fn spawn_slot_children(
         )
     };
 
+    // The buff viewer is the first control of the file.
+    slot.spawn((
+        QuickEffects {
+            row,
+            scale: s,
+            shown: default(),
+        },
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(EFFECTS_LEFT * s),
+            top: px(EFFECTS_TOP * s),
+            ..default()
+        },
+    ));
     slot.spawn((
         QuickPortrait(row),
         img(Q_PORTRAIT, format!("{ART_QUICK}qpt_face.ddj")),
@@ -429,6 +473,11 @@ pub fn compute_quick_party_views(
     let caution = config.hud.low_vitals_caution_percent as f32 / 100.0;
     let local_name = local.single().ok().map(|name| name.0.as_str());
     let shows_effects = toggle_on(&options, BUFFS_OPTION);
+    let pitch = if shows_effects {
+        SLOT_PITCH_WITH_BUFFS
+    } else {
+        SLOT_PITCH
+    };
 
     // Index the spawned entities by name once. The lookup below used to scan
     // every `RemoteEntity`'s `DisplayName` with string equality *per member*, so
@@ -450,7 +499,8 @@ pub fn compute_quick_party_views(
 
     views.0 = quick_party_rows(&roster, local_name)
         .iter()
-        .map(|member| {
+        .enumerate()
+        .map(|(slot, member)| {
             member.map(|member| {
                 let name = member.name.clone().unwrap_or_default();
                 // The party wire and the entity stream share no id: a member's
@@ -486,6 +536,7 @@ pub fn compute_quick_party_views(
                     },
                     european: row_char.is_some_and(|row| row.code_name().starts_with("CHAR_EU")),
                     name,
+                    top: slot as f32 * pitch,
                     buffs,
                     ailments,
                 }
@@ -531,7 +582,10 @@ pub fn refresh_quick_party(
     views: Res<QuickPartyViews>,
     time: Res<Time>,
     asset_server: Res<AssetServer>,
-    mut slots: Query<(&QuickPartySlot, &mut Visibility)>,
+    mut slots: Query<
+        (&QuickPartySlot, &mut Visibility, &mut Node),
+        (Without<QuickHpFill>, Without<QuickMpFill>),
+    >,
     mut names: Query<(&QuickName, &mut Text)>,
     mut hp: Query<(&QuickHpFill, &mut Node)>,
     mut mp: Query<(&QuickMpFill, &mut Node), Without<QuickHpFill>>,
@@ -582,8 +636,15 @@ pub fn refresh_quick_party(
     // Unconditional writes here held `ui_layout_system` at a measured
     // 1.88 ms/frame across three capture windows (docs/perf-baselines.md), on a
     // board whose eight slots change a few times a minute.
-    for (slot, mut visibility) in slots.iter_mut() {
-        visibility.set_if_neq(visible(view(slot.0).is_some()));
+    for (slot, mut visibility, mut node) in slots.iter_mut() {
+        let shown = view(slot.0);
+        visibility.set_if_neq(visible(shown.is_some()));
+        if let Some(shown) = shown {
+            let top = px(shown.top * s);
+            if node.top != top {
+                node.top = top;
+            }
+        }
     }
     for (marker, mut text) in names.iter_mut() {
         // Compared before the clone, so an unchanged name allocates nothing.
@@ -658,6 +719,52 @@ pub fn refresh_quick_party(
         if lit && image.rect != Some(frame) {
             image.rect = Some(frame);
         }
+    }
+}
+
+/// Make the icons of a buff viewer again when what its member wears has changed, and not
+/// before: they stand as long as the buffs and ailments they were made from do.
+pub fn refresh_quick_party_effects(
+    views: Res<QuickPartyViews>,
+    asset_server: Res<AssetServer>,
+    mut viewers: Query<(Entity, &mut QuickEffects)>,
+    mut commands: Commands,
+) {
+    for (viewer, mut effects) in viewers.iter_mut() {
+        let view = views.0.get(effects.row).and_then(|view| view.as_ref());
+        let buffs = view.map_or(&[][..], |view| view.buffs.as_slice());
+        let ailments = view.map_or(&[][..], |view| view.ailments.as_slice());
+        if effects.shown.0 == buffs && effects.shown.1 == ailments {
+            continue;
+        }
+        let s = effects.scale;
+        let ailments_top = EFFECT_ROW_GAP + if buffs.is_empty() { 0.0 } else { EFFECT_CELL };
+        commands
+            .entity(viewer)
+            .despawn_related::<Children>()
+            .with_children(|icons| {
+                for (top, row) in [(0.0, buffs), (ailments_top, ailments)] {
+                    for (column, art) in row.iter().enumerate() {
+                        icons.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(column as f32 * EFFECT_CELL * s),
+                                top: px(top * s),
+                                width: px(EFFECT_ICON * s),
+                                height: px(EFFECT_ICON * s),
+                                ..default()
+                            },
+                            ImageNode {
+                                image: asset_server.load(art.clone()),
+                                image_mode: NodeImageMode::Stretch,
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                        ));
+                    }
+                }
+            });
+        effects.shown = (buffs.to_vec(), ailments.to_vec());
     }
 }
 
@@ -741,7 +848,7 @@ fn on_slot_click(
             enabled: true,
         },
     ];
-    let y = BOARD_TOP + slot.0 as f32 * SLOT_PITCH;
+    let y = BOARD_TOP + row.top;
     spawn_context_menu(
         &mut commands,
         &asset_server,
@@ -845,8 +952,13 @@ impl Plugin for QuickPartyPlugin {
             .add_systems(
                 Update,
                 (
-                    // Chained: the painter reads what the compute pass wrote.
-                    (compute_quick_party_views, refresh_quick_party).chain(),
+                    // Chained: the painters read what the compute pass wrote.
+                    (
+                        compute_quick_party_views,
+                        refresh_quick_party,
+                        refresh_quick_party_effects,
+                    )
+                        .chain(),
                     pick_quick_party_menu_row,
                     select_member.run_if(not(text_field_focused)),
                 )
@@ -877,6 +989,7 @@ mod tests {
         schedule.add_systems((
             compute_quick_party_views,
             refresh_quick_party,
+            refresh_quick_party_effects,
             pick_quick_party_menu_row,
         ));
         schedule
@@ -1003,9 +1116,8 @@ mod tests {
         assert_eq!(effect_icons(None, None), (vec![], vec![]));
     }
 
-    /// The party of Me, Anna and Bert, with Anna in sight under a buff and a burn.
-    fn party_world() -> World {
-        let mut world = World::new();
+    /// The party of Me, Anna and Bert, with Anna in sight under a buff and a burn. Gives Anna.
+    fn seat_the_party(world: &mut World) -> Entity {
         let config = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config.example");
         let config = ClientConfig::from_file(config.to_str().expect("the example path is utf-8"));
         world.insert_resource(config.expect("config.example.yaml matches ClientConfig"));
@@ -1021,34 +1133,136 @@ mod tests {
             ..default()
         });
         world.spawn((Player, DisplayName("Me".to_string())));
-        world.spawn((
-            RemoteEntity::Player,
-            DisplayName("Anna".to_string()),
-            ActiveBuffs(vec![a_buff(Some("buff".to_string()))]),
-            EntityAilments(BadStatus(Ailment::Burn.bit())),
-        ));
+        let buff = a_buff(Some("media://icon/skill/buff.ddj".to_string()));
         world
+            .spawn((
+                RemoteEntity::Player,
+                DisplayName("Anna".to_string()),
+                ActiveBuffs(vec![buff]),
+                EntityAilments(BadStatus(Ailment::Burn.bit())),
+            ))
+            .id()
     }
 
-    /// A member shows what he wears when he is in sight and the switch of the options is on.
+    /// With the switch of the options on, a member in sight shows what he wears and the
+    /// slots stand far enough apart for it. With the switch off, nobody shows anything.
     #[test]
-    fn a_member_in_sight_shows_what_he_wears_unless_the_switch_is_off() {
-        let worn = |world: &mut World| {
+    fn the_switch_decides_on_the_icons_and_the_room_for_them() {
+        let seen = |world: &mut World| {
             world
                 .run_system_cached(compute_quick_party_views)
                 .expect("it runs");
             let views = &world.resource::<QuickPartyViews>().0;
-            let worn = views.iter().flatten();
-            let worn = worn.map(|view| (view.name.clone(), view.buffs.len(), view.ailments.len()));
-            worn.collect::<Vec<_>>()
+            let seen = views.iter().flatten();
+            let seen = seen.map(|view| (view.buffs.len() + view.ailments.len(), view.top));
+            seen.collect::<Vec<_>>()
         };
-        let mut world = party_world();
-        let both = [("Anna".to_string(), 1, 1), ("Bert".to_string(), 0, 0)];
-        assert_eq!(worn(&mut world), both);
+        let mut world = World::new();
+        seat_the_party(&mut world);
+        // Anna is in sight and Bert is not.
+        assert_eq!(seen(&mut world), [(2, 0.0), (0, 73.0)]);
 
         let mut options = world.resource_mut::<GameOptions>();
         options.gameplay.toggles.insert(BUFFS_OPTION, false);
-        let none = [("Anna".to_string(), 0, 0), ("Bert".to_string(), 0, 0)];
-        assert_eq!(worn(&mut world), none);
+        assert_eq!(seen(&mut world), [(0, 0.0), (0, 44.0)]);
+    }
+
+    /// An app that makes the icons of two slots, the viewers of rows 0 and 1.
+    fn painter_app() -> (App, [Entity; 2]) {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<QuickPartyViews>();
+        let viewers = [0, 1].map(|row| {
+            let viewer = QuickEffects {
+                row,
+                scale: 1.0,
+                shown: default(),
+            };
+            app.world_mut().spawn(viewer).id()
+        });
+        (app, viewers)
+    }
+
+    /// The art and the place of each icon under `viewer`, in the order they were made.
+    fn icons_of(app: &App, viewer: Entity) -> Vec<(Handle<Image>, Val, Val)> {
+        let world = app.world();
+        let icons = world.entity(viewer).get::<Children>();
+        let icons: Vec<Entity> = icons.map_or(Vec::new(), |icons| icons.iter().collect());
+        let icon = |entity: Entity| {
+            let art = world.get::<ImageNode>(entity).expect("an image");
+            let place = world.get::<Node>(entity).expect("a node");
+            (art.image.clone(), place.left, place.top)
+        };
+        icons.into_iter().map(icon).collect()
+    }
+
+    /// The ailments stand 2 px under the buffs, and in the first row when there are none.
+    #[test]
+    fn the_ailments_stand_under_the_buffs() {
+        let (mut app, [viewer, _]) = painter_app();
+        app.add_systems(Update, refresh_quick_party_effects);
+        let mut wear = |buffs: &[&str], ailments: &[&str]| {
+            let icons = |names: &[&str]| -> Vec<String> {
+                names.iter().map(|name| name.to_string()).collect()
+            };
+            let view = SlotView {
+                buffs: icons(buffs),
+                ailments: icons(ailments),
+                ..default()
+            };
+            app.world_mut().resource_mut::<QuickPartyViews>().0 = vec![Some(view)];
+            app.update();
+            let places = icons_of(&app, viewer).into_iter();
+            places.map(|(_, left, top)| (left, top)).collect::<Vec<_>>()
+        };
+        let at = |left: f32, top: f32| (px(left), px(top));
+        let with_buffs = [at(0.0, 0.0), at(15.0, 0.0), at(0.0, 17.0)];
+        assert_eq!(wear(&["a", "b"], &["c"]), with_buffs);
+        assert_eq!(wear(&[], &["c"]), [at(0.0, 2.0)]);
+    }
+
+    /// The icons under a slot follow what the member wears: Anna has two, one goes when its
+    /// effect ends, and none is left with the switch of the options off or with Anna out of
+    /// sight.
+    #[test]
+    fn the_icons_under_a_slot_follow_what_the_member_wears() {
+        let (mut app, [under_anna, under_bert]) = painter_app();
+        let anna = seat_the_party(app.world_mut());
+        app.add_systems(
+            Update,
+            (compute_quick_party_views, refresh_quick_party_effects).chain(),
+        );
+        let arts = |app: &App, viewer| {
+            let icons = icons_of(app, viewer).into_iter();
+            icons.map(|(art, ..)| art).collect::<Vec<_>>()
+        };
+
+        app.update();
+        let server = app.world().resource::<AssetServer>();
+        let buff: Handle<Image> = server.load("media://icon/skill/buff.ddj");
+        let burn: Handle<Image> = server.load(Ailment::Burn.icon_path());
+        assert_eq!(arts(&app, under_anna), [buff.clone(), burn]);
+        assert!(arts(&app, under_bert).is_empty());
+
+        app.world_mut().entity_mut(anna).remove::<EntityAilments>();
+        app.update();
+        assert_eq!(arts(&app, under_anna), [buff]);
+
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(BUFFS_OPTION, false);
+        app.update();
+        assert!(arts(&app, under_anna).is_empty());
+
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(BUFFS_OPTION, true);
+        app.update();
+        assert_eq!(arts(&app, under_anna).len(), 1);
+        app.world_mut().despawn(anna);
+        app.update();
+        assert!(arts(&app, under_anna).is_empty());
     }
 }
