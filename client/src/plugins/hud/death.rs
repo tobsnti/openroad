@@ -532,7 +532,7 @@ mod tests {
         app.world_mut().write_message(CharacterDied {
             death_cause: CharacterDied::FORTRESS_WAR,
         });
-        let mut button = |app: &mut App, passed: u64| {
+        let button = |app: &mut App, passed: u64| {
             let mut time = app.world_mut().resource_mut::<Time>();
             time.advance_by(Duration::from_secs(passed));
             app.update();

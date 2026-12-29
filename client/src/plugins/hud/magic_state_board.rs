@@ -485,7 +485,7 @@ mod test {
     use super::*;
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::net::out::tests::queued;
+    use crate::net::out::queued;
     use crate::plugins::hud::consignment::model::Ticket;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes};
     use crate::plugins::hud::store::for_good::{NO, SECTION, SHOWN, YES};
