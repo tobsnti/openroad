@@ -215,6 +215,12 @@ pub struct AudioOptions {
     pub fx_enabled: bool,
     #[serde(default = "default_true")]
     pub env_enabled: bool,
+    /// openroad's own: scales the three channels together, on the same 0..=100
+    /// scale. The original has no such control and its file no id for one, so
+    /// it is saved in `user_settings.yaml` only. 100 leaves the channels as
+    /// they are.
+    #[serde(default = "default_master_volume")]
+    pub master_volume: u32,
 }
 
 /// Background music, `SROptionSet.dat` id 1001 = **30**.
@@ -233,6 +239,10 @@ fn default_fx_volume() -> u32 {
 fn default_env_volume() -> u32 {
     50
 }
+/// Unity: the master leaves the three channels as the original plays them.
+fn default_master_volume() -> u32 {
+    100
+}
 fn default_true() -> bool {
     true
 }
@@ -246,6 +256,7 @@ impl Default for AudioOptions {
             bgm_enabled: true,
             fx_enabled: true,
             env_enabled: true,
+            master_volume: default_master_volume(),
         }
     }
 }
@@ -254,7 +265,7 @@ impl AudioOptions {
     /// `PlaybackSettings` for looping BGM, or `None` when BGM is muted.
     pub fn bgm_playback(&self) -> Option<PlaybackSettings> {
         self.bgm_enabled
-            .then(|| PlaybackSettings::LOOP.with_volume(Self::gain(self.bgm_volume)))
+            .then(|| PlaybackSettings::LOOP.with_volume(self.gain(self.bgm_volume)))
     }
 
     /// The same looping BGM settings, but **always** produced — muted BGM is
@@ -274,13 +285,13 @@ impl AudioOptions {
     /// The BGM gain on its own, independent of the enable toggle: an apply
     /// system needs the intended volume even while the sink is paused.
     pub fn bgm_gain(&self) -> Volume {
-        Self::gain(self.bgm_volume)
+        self.gain(self.bgm_volume)
     }
 
     /// `PlaybackSettings` for a one-shot sound effect, or `None` when FX is muted.
     pub fn fx_playback(&self) -> Option<PlaybackSettings> {
         self.fx_enabled
-            .then(|| PlaybackSettings::DESPAWN.with_volume(Self::gain(self.fx_volume)))
+            .then(|| PlaybackSettings::DESPAWN.with_volume(self.gain(self.fx_volume)))
     }
 
     /// Looping settings for a zone-ambience bed, always produced: like BGM
@@ -296,7 +307,7 @@ impl AudioOptions {
 
     /// The environment gain on its own, for the same reason as `bgm_gain`.
     pub fn env_gain(&self) -> Volume {
-        Self::gain(self.env_volume)
+        self.gain(self.env_volume)
     }
 
     /// `PlaybackSettings` for a one-shot ambient, or `None` while the
@@ -315,8 +326,12 @@ impl AudioOptions {
     /// keeps a hand-edited `config.yaml` from amplifying past unity gain,
     /// which is the mastered file level; the slider itself is the user's
     /// control, so 100 is not lowered to some "safer" default.
-    fn gain(volume: u32) -> Volume {
-        Volume::Linear((volume as f32 / 100.0).clamp(0.0, 1.0))
+    ///
+    /// Every channel's gain is its volume times the master's; a master of 100
+    /// multiplies by exactly 1, so the channels sound as before.
+    fn gain(&self, volume: u32) -> Volume {
+        let master = self.master_volume.min(100) as f32 / 100.0;
+        Volume::Linear((volume as f32 / 100.0 * master).clamp(0.0, 1.0))
     }
 }
 
@@ -435,6 +450,12 @@ pub struct GameOptions {
     pub audio: AudioOptions,
     #[serde(default)]
     pub gameplay: GameplayOptions,
+    /// What the player chose for values of `config.yaml` that rows of the options
+    /// window step, by the value's path (`settings::extras`). Not in the
+    /// original's file, and not under `gameplay`: rows of any tab may step one.
+    /// Empty leaves every one of them to `config.yaml`.
+    #[serde(default)]
+    pub extras: BTreeMap<String, f32>,
     #[serde(default)]
     pub keymap: KeyMapOptions,
     /// The Camera pane's sight mode (#379). Not in `OptionSet.csv`'s tab
@@ -832,6 +853,38 @@ mod tests {
         let mut audio = AudioOptions::default();
         audio.bgm_volume = 150;
         assert_eq!(audio.bgm_playback().unwrap().volume.to_linear(), 1.0);
+    }
+
+    /// The master multiplies all three channels, and the shipped 100 changes
+    /// none of them. A value over 100 is held at 100, like the channels.
+    #[test]
+    fn the_master_scales_every_channel_and_a_hundred_leaves_them_alone() {
+        let mut audio = AudioOptions::default();
+        assert_eq!(audio.master_volume, 100);
+        assert_eq!(audio.bgm_gain().to_linear(), 0.3);
+
+        audio.bgm_volume = 50;
+        audio.fx_volume = 50;
+        audio.env_volume = 50;
+        audio.master_volume = 50;
+        let fx = audio.fx_playback().unwrap().volume;
+        for gain in [audio.bgm_gain(), audio.env_gain(), fx] {
+            assert_eq!(gain.to_linear(), 0.25);
+        }
+
+        audio.master_volume = 0;
+        assert_eq!(audio.bgm_gain().to_linear(), 0.0);
+        audio.master_volume = 250;
+        assert_eq!(audio.bgm_gain().to_linear(), 0.5);
+    }
+
+    /// A file written before the master existed plays as it did.
+    #[test]
+    fn an_older_file_without_the_master_reads_as_a_hundred() {
+        let options: GameOptions =
+            serde_yaml::from_str("audio:\n  bgm_volume: 40\n").expect("an older file reads");
+        assert_eq!(options.audio.bgm_volume, 40);
+        assert_eq!(options.audio.master_volume, 100);
     }
 
     /// Muted BGM is a *paused sink*, not a missing entity (#647): the sink has

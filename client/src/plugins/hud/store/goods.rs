@@ -25,6 +25,7 @@ use packets::agent::inventory::{
 use packets::agent::market::GoodsPricesUpdate;
 use packets::agent::pet::CosKind;
 
+use super::closing::BargainSale;
 use super::model::{record_buyback, StoreState};
 use super::ui::{QuantityPrompt, StoreCarry, StoreCarryData, StoreWindowRoot, Trade};
 use crate::assets::resinfo::interface_text::Value;
@@ -33,7 +34,9 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::combo_box::{ComboBox, EntryPicked};
 use crate::plugins::hud::cos::carry::CosCarry;
 use crate::plugins::hud::cos::inventory::{CosGridCell, ShownBag};
+use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::state::{Cos, CosState};
+use crate::plugins::hud::cos_command::CosBarSubject;
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
@@ -209,6 +212,25 @@ pub fn on_goods_prices(
     prices
         .0
         .extend(named.map(|good| (good.item, good.price.into())));
+}
+
+/// The store of a trader opens with the bag of the transport, and not with the player's own
+/// `[F OpenVSRO, e404152d5: CGInterface]`.
+pub fn open_transport_bag(
+    mut opened: MessageReader<OpenStore>,
+    summons: Res<CosState>,
+    mut subject: ResMut<CosBarSubject>,
+    mut window: ResMut<CosWindowState>,
+) {
+    let of_traders = opened.read().filter(|store| store.bargains.is_some());
+    if of_traders.count() == 0 {
+        return;
+    }
+    if let Some(transport) = summons.first_of_kind(CosKind::Transport) {
+        subject.0 = Some(transport.unique_id);
+        window.open = true;
+        window.page = CosPage::Inventory;
+    }
 }
 
 /// Who buys at the store, and the bags that what is bought can be let go over.
@@ -539,6 +561,7 @@ pub fn on_goods_traded(
     mut pets: ResMut<CosState>,
     mut store: ResMut<StoreState>,
     mut trading: ResMut<Trading>,
+    mut sale: ResMut<BargainSale>,
     out: NetOut,
 ) {
     for answer in answers.read() {
@@ -559,6 +582,9 @@ pub fn on_goods_traded(
                     warn!("store: goods nobody asked for, of tab {tab} and slot {slot}");
                     continue;
                 };
+                if is_for_a_sale(&tables.item_data, deal.good) {
+                    sale.bought = true;
+                }
                 let class = tables.item_data.item_class(deal.good);
                 let data = ItemTypeData::new_item(class, *quantity, 0);
                 if let (Some(data), Some(&slot)) = (data, destinations.first()) {
@@ -674,7 +700,6 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cos::pet::test::pet;
     use crate::plugins::cos::{ActiveCosList, RiderState};
-    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::message_box::testing::{
         box_app, control, file_comes, file_comes_in, text_on, type_into,
     };
@@ -684,6 +709,8 @@ mod tests {
     /// It costs 100, and in the table a trader pays 90 for it.
     const GOOD: u32 = 7;
     const POTION: u32 = 8;
+    /// Another good, which is only sold at times.
+    const BARGAIN: u32 = 9;
     const PET: u32 = 11;
     const TRADER: u32 = 3;
     const BUY: Way = Way::Buy { tab: 1, slot: 4 };
@@ -703,13 +730,13 @@ mod tests {
 
     /// The player stands at the store of a trader, with a COS that has 20 goods in its slot 2.
     fn fill(world: &mut World, kind: CosKind) {
-        let row = |tid3: &str| {
+        let row = |tid3: &str, tid4: &str| {
             let mut fields = vec![String::from("0"); 161];
             let values = [
                 (9, "3"),
                 (10, "3"),
                 (11, tid3),
-                (12, "1"),
+                (12, tid4),
                 (17, "1"),
                 (26, "100"),
                 (31, "90"),
@@ -719,7 +746,12 @@ mod tests {
             }
             test_row(fields)
         };
-        let rows = ItemData([(GOOD as i32, row("8")), (POTION as i32, row("1"))].into());
+        let rows = [
+            (GOOD as i32, row("8", "1")),
+            (POTION as i32, row("1", "1")),
+            (BARGAIN as i32, row("8", "2")),
+        ];
+        let rows = ItemData(rows.into());
         world.insert_resource(Tables {
             item_data: ClientItemData::from_data(rows),
             ..default()
@@ -846,6 +878,7 @@ mod tests {
         fill(app.world_mut(), CosKind::Transport);
         app.insert_resource(DealPrompt(Some(deal(way, most, stack))))
             .init_resource::<Trading>()
+            .init_resource::<BargainSale>()
             .add_message::<InventoryOperationResponse>()
             .add_systems(
                 Update,
@@ -937,6 +970,56 @@ mod tests {
             for id in [OK, STOP] {
                 assert_eq!(control(app.world_mut(), id), None, "no box is left");
             }
+        }
+    }
+
+    /// The player buys no more of those for a while, and the store asks before it closes.
+    #[test]
+    fn a_store_knows_who_has_bought_bargain_goods() {
+        for (good, is_bargain) in [(GOOD, false), (BARGAIN, true)] {
+            let (mut app, _peer) = asked(BUY, 9, 200, "1");
+            let mut prompt = app.world_mut().resource_mut::<DealPrompt>();
+            prompt.0.as_mut().expect("the deal").good = good;
+            press(&mut app, OK);
+            let bought = InventoryOperationResult::BuyIntoPet {
+                cos_unique_id: PET,
+                tab: 1,
+                slot: 4,
+                destinations: vec![3],
+                quantity: 1,
+            };
+            answered(&mut app, Some(bought));
+            let sale = app.world().resource::<BargainSale>();
+            assert_eq!(sale.bought, is_bargain, "good {good}");
+        }
+    }
+
+    #[test]
+    fn the_store_of_a_trader_opens_with_the_bag_of_the_transport() {
+        use CosKind::{GrabPet, Transport};
+        for (kind, bargains, opens) in [
+            (Transport, Some(false), true),
+            (Transport, None, false),
+            (GrabPet, Some(false), false),
+        ] {
+            let mut world = World::new();
+            let cos = vec![pet(kind, 0)];
+            world.insert_resource(CosState { cos });
+            world.init_resource::<CosBarSubject>();
+            world.init_resource::<CosWindowState>();
+            world.init_resource::<Messages<OpenStore>>();
+            let npc = Entity::PLACEHOLDER;
+            world.write_message(OpenStore { npc, bargains });
+
+            world
+                .run_system_once(open_transport_bag)
+                .expect("the system runs");
+            let case = format!("{kind:?}, bargain goods {bargains:?}");
+            let subject = world.resource::<CosBarSubject>().0;
+            assert_eq!(subject, opens.then_some(PET), "{case}");
+            let window = world.resource::<CosWindowState>();
+            assert_eq!(window.open, opens, "{case}");
+            assert_eq!(window.page == CosPage::Inventory, opens, "{case}");
         }
     }
 

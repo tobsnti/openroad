@@ -1,4 +1,5 @@
-//! Options -> Audio pane (`OptionsTab::Audio`): three volume groups.
+//! Options -> Audio pane (`OptionsTab::Audio`): three volume groups, and a master
+//! of ours under them.
 //!
 //! Idea: this is the most completely specified pane in the options window and
 //! the last empty one. `ifoption_audio.txt` declares 18 blocks = **3 groups x
@@ -15,8 +16,10 @@
 //! | checkbox | `CIFCheckBox` | `325,42,16,16` | `325,106,..` | `325,170,..` |
 //!
 //! Note what is *not* here: there is no voice channel, and no `*VOICE*` key
-//! exists anywhere in `textuisystem.txt`. Three is the whole feature, so a
-//! fourth would be non-original behaviour (`docs/re/ui/options-audio.md` §8.5).
+//! exists anywhere in `textuisystem.txt`. Three is the whole original feature,
+//! so a fourth *channel* would be non-original behaviour
+//! (`docs/re/ui/options-audio.md` §8.5); the master below is not one, see
+//! deviation 4.
 //!
 //! **All three channels are live.** `AudioOptions::bgm_playback_settings` and
 //! `fx_playback` are read at every playback site (#373/#478) and by
@@ -38,6 +41,13 @@
 //! 3. The whole row drags the slider and the whole mute strip toggles it:
 //!    vanilla's 44x12 button and 16x16 checkbox are both under the WCAG 2.2 AA
 //!    24x24 target minimum (§8.7). No vanilla geometry moves.
+//! 4. A fourth group under the three, **Master Volume (openroad)**, scales them
+//!    together (`AudioOptions::master_volume`). The original has no such control.
+//!    It is not a channel: it carries no mute, plays nothing itself, and at its
+//!    shipped 100 the three sound as the original's do. It repeats the groups'
+//!    rects one pitch further down, wears the colour `options_video.rs` gives
+//!    its own rows, and the pane is one group taller than the data's 219
+//!    ([`PANE_H`]).
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -46,6 +56,7 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::options_video::OPENROAD_COLOR;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
@@ -60,6 +71,9 @@ const TRACK_ART: &str = "media://interface/option/opt_volume.ddj";
 
 /// Group pitch, verified identical across all six control columns.
 const GROUP_PITCH: f32 = 64.0;
+/// The pane's height: the data's 219 (`ifoption.txt:148`, three groups) and the
+/// one more group of ours.
+pub(crate) const PANE_H: f32 = 219.0 + GROUP_PITCH;
 /// First group's y for each control, pane-local. Groups 2 and 3 are these
 /// plus one and two [`GROUP_PITCH`]s.
 const FRAME_XYWH: (f32, f32, f32, f32) = (11.0, 10.0, 342.0, 62.0);
@@ -99,21 +113,35 @@ pub(crate) enum AudioChannel {
     /// `UIIT_STT_ENVIRONMENT`, ids 21/18/15. Consumed by the zone ambience
     /// (`plugins::zone_ambience`, #772).
     Environment,
+    /// Ours, no channel of the original: scales the three above. No key, no
+    /// mute.
+    Master,
 }
 
 impl AudioChannel {
-    /// Top to bottom, which is also `_BGM` / `_EFF` / `_ENV`.
+    /// The original's three, top to bottom, which is also `_BGM` / `_EFF` / `_ENV`.
     pub(crate) const ALL: [AudioChannel; 3] = [
         AudioChannel::Bgm,
         AudioChannel::Effect,
         AudioChannel::Environment,
     ];
 
-    fn label(self) -> (&'static str, &'static str) {
+    /// The groups the pane shows: the three, and the master of ours under them.
+    pub(crate) const PANE: [AudioChannel; 4] = [
+        AudioChannel::Bgm,
+        AudioChannel::Effect,
+        AudioChannel::Environment,
+        AudioChannel::Master,
+    ];
+
+    /// The heading's key in `textuisystem.txt`, if the original has one, and the
+    /// English text for when it is not loaded.
+    fn label(self) -> (Option<&'static str>, &'static str) {
         match self {
-            AudioChannel::Bgm => ("UIIT_STT_BGMSETTING", "Background Music"),
-            AudioChannel::Effect => ("UIIT_STT_EFFSETTING", "Sound Effect"),
-            AudioChannel::Environment => ("UIIT_STT_ENVIRONMENT", "Environment"),
+            AudioChannel::Bgm => (Some("UIIT_STT_BGMSETTING"), "Background Music"),
+            AudioChannel::Effect => (Some("UIIT_STT_EFFSETTING"), "Sound Effect"),
+            AudioChannel::Environment => (Some("UIIT_STT_ENVIRONMENT"), "Environment"),
+            AudioChannel::Master => (None, "Master Volume (openroad)"),
         }
     }
 
@@ -121,9 +149,10 @@ impl AudioChannel {
     /// (BGM), `_02` (FX), `_03` (environment), textuisystem :990-992. The
     /// block is in channel order here — unlike the video and setting blocks,
     /// which are not — and the
-    /// strings name their channel, so the mapping is not an inference.
-    fn tooltip(self) -> (&'static str, &'static str) {
-        match self {
+    /// strings name their channel, so the mapping is not an inference. The
+    /// master of ours has none.
+    fn tooltip(self) -> Option<(&'static str, &'static str)> {
+        let help = match self {
             AudioChannel::Bgm => (
                 "UIIT_STT_AUDIO_TTDESC_01",
                 "Can select the background music, remove the sound, and turn the volume.",
@@ -136,7 +165,9 @@ impl AudioChannel {
                 "UIIT_STT_AUDIO_TTDESC_03",
                 "Can select the environment sound, remove the sound, and turn the volume.",
             ),
-        }
+            AudioChannel::Master => return None,
+        };
+        Some(help)
     }
 
     /// Whether a change to this channel reaches any audio in this build.
@@ -153,6 +184,7 @@ impl AudioChannel {
             AudioChannel::Bgm => audio.bgm_volume,
             AudioChannel::Effect => audio.fx_volume,
             AudioChannel::Environment => audio.env_volume,
+            AudioChannel::Master => audio.master_volume,
         }
     }
 
@@ -162,7 +194,14 @@ impl AudioChannel {
             AudioChannel::Bgm => audio.bgm_volume = value,
             AudioChannel::Effect => audio.fx_volume = value,
             AudioChannel::Environment => audio.env_volume = value,
+            AudioChannel::Master => audio.master_volume = value,
         }
+    }
+
+    /// The master has no mute strip: turning it to 0 is silence enough, and the
+    /// three below it keep theirs.
+    fn has_mute(self) -> bool {
+        self != AudioChannel::Master
     }
 
     pub(crate) fn enabled(self, audio: &AudioOptions) -> bool {
@@ -170,6 +209,7 @@ impl AudioChannel {
             AudioChannel::Bgm => audio.bgm_enabled,
             AudioChannel::Effect => audio.fx_enabled,
             AudioChannel::Environment => audio.env_enabled,
+            AudioChannel::Master => true,
         }
     }
 
@@ -178,6 +218,7 @@ impl AudioChannel {
             AudioChannel::Bgm => audio.bgm_enabled = !audio.bgm_enabled,
             AudioChannel::Effect => audio.fx_enabled = !audio.fx_enabled,
             AudioChannel::Environment => audio.env_enabled = !audio.env_enabled,
+            AudioChannel::Master => {}
         }
     }
 }
@@ -217,17 +258,24 @@ pub(crate) fn spawn_audio_pane(
     let off: Handle<Image> = asset_server.load(CHECK_OFF);
     let on: Handle<Image> = asset_server.load(CHECK_ON);
 
-    for (index, channel) in AudioChannel::ALL.into_iter().enumerate() {
+    for (index, channel) in AudioChannel::PANE.into_iter().enumerate() {
         let live = channel.is_live();
-        let text_color = if live { LABEL_COLOR } else { INERT_COLOR };
+        let text_color = if channel == AudioChannel::Master {
+            OPENROAD_COLOR
+        } else if live {
+            LABEL_COLOR
+        } else {
+            INERT_COLOR
+        };
 
         let mut frame = offset(FRAME_XYWH, index);
         frame.border = UiRect::all(Val::Px(1.0));
         pane.spawn((frame, BorderColor::all(FRAME_BORDER), Pickable::IGNORE));
 
         let (key, english) = channel.label();
+        let heading = key.map_or(english, |key| ui_strings.get_or(key, english));
         let mut label = pane.spawn((
-            Text::new(ui_strings.get_or(key, english).to_string()),
+            Text::new(heading.to_string()),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
@@ -244,8 +292,9 @@ pub(crate) fn spawn_audio_pane(
         // select the background music, remove the sound, and turn the volume" —
         // slider *and* mute together), so it hangs on the heading rather than on
         // one of the two controls.
-        let (tip_key, tip_english) = channel.tooltip();
-        attach_tooltip(&mut label, ui_strings.get_or(tip_key, tip_english));
+        if let Some((tip_key, tip_english)) = channel.tooltip() {
+            attach_tooltip(&mut label, ui_strings.get_or(tip_key, tip_english));
+        }
 
         pane.spawn((
             ImageNode {
@@ -262,9 +311,11 @@ pub(crate) fn spawn_audio_pane(
         ));
 
         spawn_slider(pane, channel, index, live, &options.audio);
-        spawn_mute(
-            pane, font, ui_strings, channel, index, live, &off, &on, options,
-        );
+        if channel.has_mute() {
+            spawn_mute(
+                pane, font, ui_strings, channel, index, live, &off, &on, options,
+            );
+        }
     }
 }
 
@@ -446,7 +497,7 @@ mod tests {
     fn every_channel_has_its_own_tooltip_from_the_audio_block() {
         let mut keys = Vec::new();
         for channel in AudioChannel::ALL {
-            let (key, english) = channel.tooltip();
+            let (key, english) = channel.tooltip().expect("the original's three carry help");
             let number = key
                 .strip_prefix("UIIT_STT_AUDIO_TTDESC_")
                 .unwrap_or_else(|| panic!("{key} is not from the AUDIO_TTDESC block"))
@@ -502,7 +553,7 @@ mod tests {
     fn there_are_exactly_three_channels_and_none_is_a_voice_channel() {
         assert_eq!(AudioChannel::ALL.len(), 3);
         for channel in AudioChannel::ALL {
-            let (key, _) = channel.label();
+            let key = channel.label().0.expect("the original's three have a key");
             assert!(!key.contains("VOICE"), "{key} invents a voice channel");
         }
     }
@@ -522,12 +573,12 @@ mod tests {
     /// here would silently cross two channels' volumes.
     #[test]
     fn every_channel_reads_and_writes_its_own_field() {
-        for channel in AudioChannel::ALL {
+        for channel in AudioChannel::PANE {
             let mut audio = AudioOptions::default();
             channel.set_volume(&mut audio, 42);
 
             assert_eq!(channel.volume(&audio), 42);
-            for other in AudioChannel::ALL {
+            for other in AudioChannel::PANE {
                 if other != channel {
                     assert_eq!(channel.volume(&audio), 42);
                     assert_ne!(other.volume(&audio), 42, "{other:?} moved with {channel:?}");
@@ -552,6 +603,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The master is a fourth group and nothing more: under the three, inside the
+    /// pane (the data's 219 and one group of ours), with no mute strip and no
+    /// string of the original's.
+    #[test]
+    fn the_master_is_a_fourth_group_under_the_three_without_a_mute() {
+        let pane = AudioChannel::PANE;
+        assert_eq!(pane[..3], AudioChannel::ALL);
+        assert_eq!(pane[3], AudioChannel::Master);
+        assert!(!AudioChannel::Master.has_mute());
+        assert!(AudioChannel::ALL.iter().all(|channel| channel.has_mute()));
+        assert!(AudioChannel::Master.label().0.is_none());
+        assert!(AudioChannel::Master.tooltip().is_none());
+
+        assert_eq!(PANE_H, 219.0 + GROUP_PITCH);
+        assert!(FRAME_XYWH.1 + GROUP_PITCH * 3.0 + FRAME_XYWH.3 <= PANE_H);
     }
 
     /// The fill is what the player reads the volume off, so it has to track

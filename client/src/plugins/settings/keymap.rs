@@ -703,12 +703,13 @@ pub(crate) mod tests {
     /// reading it inside the file's own `#[cfg(test)]` block, would mark the id
     /// consumed and silence the dead-wire check for it — and such mentions are
     /// plentiful (`hud/autopotion/model.rs`, `hud/underbar/menu_popup.rs`). So
-    /// line comments are blanked and everything from the first `#[cfg(test)]`
-    /// is cut off (test modules sit at file end throughout this crate).
+    /// line comments are blanked and everything from the first test module on
+    /// is cut off (they sit at file end throughout this crate). One function
+    /// that only tests use hides nothing: the code after it ships.
     pub(crate) fn shipping_code(text: &str) -> String {
-        let body = text
-            .split_once("#[cfg(test)]")
-            .map_or(text, |(shipping, _)| shipping);
+        let test_module =
+            regex::Regex::new(r"#\[cfg\(test\)\]\s+(pub(\(\w+\))?\s+)?mod\s").unwrap();
+        let body = test_module.split(text).next().unwrap_or(text);
         body.lines()
             .map(|line| match line.find("//") {
                 // Crude on purpose: a `//` inside a string literal truncates
@@ -729,9 +730,16 @@ pub(crate) mod tests {
         let file = "fn f() { let _ = 1; }\n\
                     // KEY_QUEST is mentioned here\n\
                     #[cfg(test)]\n\
-                    mod tests { use super::KEY_HELP; }\n";
+                    fn sample() {}\n\
+                    fn g() { let _ = 2; }\n\
+                    #[cfg(test)]\n\
+                    pub(crate) mod tests { use super::KEY_HELP; }\n";
         let code = shipping_code(file);
         assert!(code.contains("let _ = 1"), "real code survives");
+        assert!(
+            code.contains("let _ = 2"),
+            "also after a function for tests"
+        );
         assert!(!code.contains("KEY_QUEST"), "a comment is not a call site");
         assert!(!code.contains("KEY_HELP"), "a test is not a call site");
     }

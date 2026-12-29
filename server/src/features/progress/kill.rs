@@ -211,6 +211,12 @@ fn rarity_factor(monster: &MonsterRef) -> f32 {
     }
 }
 
+/// How much of what a monster of the level `monster` has is left for a character of this
+/// `level`: the first of the [`level_factors`].
+pub(crate) fn level_rate(level: u8, monster: u8) -> f32 {
+    level_factors(level, monster).0
+}
+
 /// The two factors of the gap from the character's level to the monster's.
 /// The first takes off: 0.9 for a monster 4 to 6 levels below, from 7 below
 /// 0.15 less per level, from 11 above 0.02 less per level, never under 0.1.

@@ -25,6 +25,7 @@ pub use sro_textdata::questreward;
 pub use sro_textdata::regiontitles;
 pub use sro_textdata::shops;
 pub mod siegefortressreward;
+pub mod siegeplaces;
 pub use sro_textdata::skilldata;
 pub mod skilleffect;
 pub use sro_textdata::skillgroup;

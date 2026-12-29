@@ -1,0 +1,12 @@
+# When the special goods are on sale: every row is a period that comes round each day. For the
+# first 30 minutes of a period the sale is only announced, then the goods are sold until the
+# period ends. The rows are the four of SCHEDULE_DEF_SPECIAL_GOODS_SELL in the shard database
+# of the vSRO server, daily at 13:30, 16:30, 19:30 and 22:30 for 3600 seconds each
+# [V Shard, _Schedule, ScheduleDefineIdx 3]. The original counts the times by the clock of the
+# machine its server runs on, here they are UTC.
+#
+# start	seconds
+13:30	3600
+16:30	3600
+19:30	3600
+22:30	3600

@@ -31,7 +31,7 @@ use super::leap;
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, Cast, MonsterRef, Passives, RefData};
 use crate::store::{Character, Position};
-use crate::values::{self, int_balance};
+use crate::values::{self, int_balance, str_balance};
 
 /// The original's draws are `rand()`, 0 to 32767.
 const RAND_MAX: u32 = 32767;
@@ -184,7 +184,7 @@ pub(crate) fn hitter(
         (
             v.phy_base,
             boosts.on(Value::PhyDamage, 0.0),
-            balance(f32::from(stats.0), c.max_level),
+            str_balance(f32::from(stats.0), c.max_level),
         )
     };
     let growth = skill
@@ -265,8 +265,13 @@ pub(crate) fn roll(
         return (vec![NOTHING; usize::from(skill.hits)], 0);
     }
     let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
-    if skill.harmless.is_some() {
-        let kind = DamageValue::KIND_NORMAL | DamageValue::STATES_ALONE | berserk;
+    if skill.harmless {
+        let alone = if skill.states {
+            DamageValue::STATES_ALONE
+        } else {
+            0
+        };
+        let kind = DamageValue::KIND_NORMAL | alone | berserk;
         let value = DamageValue { kind, amount: 0 };
         let hit = SkillPartDamage {
             killing_blow: false,
@@ -488,15 +493,6 @@ fn draw(rng: &mut Rng) -> f32 {
     rng.u32(..=RAND_MAX) as f32 / RAND_MAX as f32
 }
 
-/// The STR balance of a character with `strength` whose highest level is
-/// `max_level`: STR plus 16 plus 2 a level past the first, over 6/7 of 56 plus
-/// 7 a level past the first, 1.2 at most.
-fn balance(strength: f32, max_level: u8) -> f32 {
-    let past = f32::from(max_level) - 1.0;
-    let due = (past * 7.0 + 56.0) * (6.0 / 7.0);
-    ((strength + 16.0 + 2.0 * past) / due).clamp(0.0, 1.2)
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, HashMap};
@@ -593,7 +589,7 @@ mod tests {
             hit: f32::from(hit),
             aim: 0.0,
             level: levels.0,
-            balance: balance(f32::from(strength), levels.1),
+            balance: str_balance(f32::from(strength), levels.1),
             percent: f32::from(percent),
             bonus: f32::from(bonus),
             critical: if critical { 100 } else { 0 },

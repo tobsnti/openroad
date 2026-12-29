@@ -102,9 +102,9 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 16 | Act Option | |
 | 17 | Obj Path | ✔ directory of the emitted object |
 | 18 | ObjName | ✔ `.efp` particle or `.bsr` model (bow arrow: `cha_arrow_normal.bsr`) |
-| 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`) |
+| 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`): the effect is where the bone is and turns with it. After `@` or `#` it does not turn with it. `*` is no bone but the top of the character, in 191 rows [F OpenVSRO, e404152d5] |
 | 20 | StartOffset | ✔ `x,y,z` in SRO units |
-| 21 | TargetBone | (unparsed) |
+| 21 | TargetBone | ✔(`*`) the top of the target, in 6 rows; the names of bones in 171 rows are unparsed |
 | 22 | TargetOffset | ✔ where at the target something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |

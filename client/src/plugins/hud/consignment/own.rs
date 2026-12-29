@@ -13,6 +13,7 @@ use super::model::{Consignment, Page};
 use super::ui::{button, ConsignmentWindow, Rest, Row};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::alchemy::model::AlchemyState;
 use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{end_carry, DragGhost};
@@ -162,8 +163,16 @@ pub fn put_drop_on_page(
     }
 }
 
-fn on_leave(_: On<Activate>, state: Res<Consignment>, mut question: ResMut<Question>) {
-    if state.can_leave() {
+fn on_leave(
+    _: On<Activate>,
+    state: Res<Consignment>,
+    alchemy: Res<AlchemyState>,
+    mut question: ResMut<Question>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    if alchemy.open {
+        refusals.write(Refusal::Consignment(0x700A));
+    } else if state.can_leave() {
         *question = Question::Leave;
     }
 }
@@ -226,5 +235,31 @@ mod tests {
 
         state.waiting.extend(std::iter::repeat_n(sword, ROWS));
         assert_eq!(of(1, &state), Err(No::Full));
+    }
+
+    /// `[F OpenVSRO, e404152d5: CNIFOpenMarketRegistrationWnd::OnRegisterClicked]`
+    #[test]
+    fn goods_stay_while_the_alchemy_window_is_open() {
+        for open in [true, false] {
+            let mut world = World::new();
+            let mut state = Consignment::default();
+            state.waiting.push(ConsignmentOffer {
+                slot: 13,
+                pieces: 1,
+                ref_id: 1,
+                kind: 0,
+                price: 300,
+            });
+            world.insert_resource(state);
+            world.init_resource::<Question>();
+            world.init_resource::<AlchemyState>();
+            world.resource_mut::<AlchemyState>().open = open;
+            world.init_resource::<Messages<Refusal>>();
+            let entity = world.spawn_empty().observe(on_leave).id();
+            world.trigger(Activate { entity });
+
+            assert_eq!(*world.resource::<Question>() == Question::Leave, !open);
+            assert_eq!(world.resource::<Messages<Refusal>>().is_empty(), !open);
+        }
     }
 }

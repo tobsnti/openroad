@@ -24,9 +24,12 @@ mod falcon;
 mod falling;
 mod firework;
 pub mod ground;
+pub mod hold;
 mod item_use;
+mod keep;
 pub mod sounds;
 pub mod status;
+pub mod tempo;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
 /// short-lived projectile finds them already resident instead of losing the
@@ -241,9 +244,10 @@ impl Plugin for SkillsPlugin {
                     status::expire_buffs,
                     (
                         status::sync_ailment_effects,
-                        status::pace_ailing_bodies,
+                        (tempo::on_action_speed, tempo::pace_bodies).chain(),
                         status::tint_ailing_bodies,
                         berserk::show_berserk,
+                        keep::show_kept,
                     ),
                 )
                     .run_if(in_skill_scenes),
@@ -252,7 +256,7 @@ impl Plugin for SkillsPlugin {
             // animated bone chain right before this frame's propagation.
             .add_systems(
                 PostUpdate,
-                cast::orient_aimed_bone_effects
+                (cast::orient_aimed_bone_effects, hold::hang_over_heads)
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),
             );
