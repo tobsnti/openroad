@@ -24,6 +24,7 @@ use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse};
 use packets::identity::Service;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::storage_room::MORE_ROOM;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::ActiveCosList;
@@ -286,7 +287,9 @@ pub fn dispatch_item_use(
             );
             continue;
         };
-        if is_used_here(row.code_name()) || matches!(type_ids, GLOBAL_CHAT | OTHER_LOOKS) {
+        if is_used_here(row.code_name())
+            || matches!(type_ids, GLOBAL_CHAT | OTHER_LOOKS | MORE_ROOM)
+        {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);

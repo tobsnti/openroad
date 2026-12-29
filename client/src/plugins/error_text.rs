@@ -637,6 +637,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
     },
+    ErrorRow {
+        code: 0x18FE,
+        shown: Shown::Line,
+        key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
+        fallback: "Limit is reached, unable to use it.",
+    },
 ];
 
 /// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
