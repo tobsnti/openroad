@@ -2,6 +2,7 @@
 //! clients, and the rules around it. No capture has a stall: what is expected
 //! here is the original's [F OpenVSRO, 3fd41c714].
 
+mod decoration;
 mod network;
 
 use bytes::Bytes;
