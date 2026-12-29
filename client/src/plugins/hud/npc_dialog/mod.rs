@@ -22,6 +22,7 @@ impl Plugin for NpcDialogPlugin {
 
         app.init_resource::<model::NpcDialogState>()
             .init_resource::<crate::plugins::net::job::OwnTrade>()
+            .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()

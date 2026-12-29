@@ -4,9 +4,12 @@ use std::net::TcpStream;
 
 use bevy::time::TimeUpdateStrategy;
 use bevy::ui_widgets::Activate;
+use bytes::BytesMut;
+use packets::agent::ingame::{DesertGateUsers, SelectEntityResponse, SethGateUsers};
 use sro_ui::gauge::Gauge;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
+use super::gate::{DESERT_GATES, SETH_GATE};
 use super::sign::ShrineSign;
 use super::window::{
     ShrineBar, ShrineText, ShrineWindow, CONTENT_SIZE, LAYOUT, LEAST_SHARE, PERIOD, THIEVES, TIME,
@@ -15,6 +18,7 @@ use super::window::{
 use super::*;
 use crate::assets::textdata::characterdata::CharacterData;
 use crate::assets::textdata::names::TextdataNames;
+use crate::assets::textdata::teleport::TeleportTable;
 use crate::assets::textdata::test_row;
 use crate::assets::twodt::testing::{record, window as twodt_file};
 use crate::assets::twodt::{Jmxv2dtType, TwoDtAsset};
@@ -26,7 +30,9 @@ use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{DialogLine, NpcSpeechScroll};
 use crate::plugins::hud::window_smoke::{hud_app, reached};
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
-use crate::plugins::textdata::{ClientCharacterData, ClientTextNames, ClientUiStrings, Tables};
+use crate::plugins::textdata::{
+    ClientCharacterData, ClientTeleport, ClientTextNames, ClientUiStrings, Tables,
+};
 
 const GREEN: &str = "interface\\ifcommon\\com_green_grad_gage.ddj";
 
@@ -161,6 +167,11 @@ fn talk_to(app: &mut App, npc: Entity, code_name: &str) {
     let rows = CharacterData([(26800, test_row(fields))].into());
     let world = app.world_mut();
     world.resource_mut::<Tables>().character_data = ClientCharacterData::from_table(rows);
+    open_talk(app, npc);
+}
+
+fn open_talk(app: &mut App, npc: Entity) {
+    let world = app.world_mut();
     world.insert_resource(SelectedEntity(Some(npc)));
     let (page, offers) = (DialogPage::Options, Vec::new());
     world.insert_resource(NpcDialogState::Open { npc, page, offers });
@@ -175,6 +186,85 @@ fn talk_lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
     let children = boxes.single(world).expect("one window").iter();
     let lines = children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
     lines.unzip()
+}
+
+/// The refs of the buildings of the gates in the player's data: the two of the desert, Seth's, and
+/// the gate of Jangan, which tells nothing.
+const HUNTERS_REF: u32 = 27751;
+const THIEVES_REF: u32 = 27752;
+const SETH_REF: u32 = 27759;
+const JANGAN_REF: u32 = 2094;
+
+/// The four gates are in the data, each with one place it leads to.
+fn gates_in_data(app: &mut App) {
+    let gates = [
+        (HUNTERS_REF, DESERT_GATES[0]),
+        (THIEVES_REF, DESERT_GATES[1]),
+        (SETH_REF, SETH_GATE),
+        (JANGAN_REF, "STORE_CH_GATE"),
+    ];
+    let teleporter = |id: u32, name: &str, owner: u32| {
+        format!("1\t{id}\t{name}\t{owner}\tSN_ZONE\t25000\t0\t0\t0\t0\t0\t0\t1\n")
+    };
+    let link = |source: u32| format!("1\t{source}\t8\t0\t0\t0\t0\t2{}\n", "\t0".repeat(15));
+    let mut teleporters = teleporter(8, "GATE_TD", 2197);
+    let (mut links, mut buildings) = (String::new(), String::new());
+    for (id, (owner, code_name)) in (1..).zip(gates) {
+        teleporters += &teleporter(id, code_name, owner);
+        links += &link(id);
+        buildings += &format!("1\t{owner}\t{code_name}\t????\txxx\tSN_{code_name}\txxx\t0\n");
+    }
+    let table = TeleportTable::parse(&teleporters, &links, &buildings).expect("rows");
+    app.world_mut().resource_mut::<Tables>().teleport = ClientTeleport::from_table(table);
+}
+
+/// The player talks to the gate whose building has this ref.
+fn talk_at_gate(app: &mut App, npc: Entity, owner: u32) {
+    app.world_mut().entity_mut(npc).insert(CharacterRef(owner));
+    open_talk(app, npc);
+}
+
+/// The server answers the selection of the gate NPC 7 with the numbers it tells, and no options.
+fn gate_tells(app: &mut App, numbers: impl FnOnce(&mut BytesMut)) {
+    let mut tail = BytesMut::new();
+    numbers(&mut tail);
+    tail.extend_from_slice(&[0]);
+    let tail = tail.freeze();
+    let answer = SelectEntityResponse {
+        result: 1,
+        unique_id: 7,
+        tail,
+    };
+    app.world_mut().write_message(answer);
+    app.update();
+    app.update();
+}
+
+fn desert_tells(app: &mut App, hunter_side: u16, thief_side: u16) {
+    let users = DesertGateUsers {
+        hunter_side,
+        thief_side,
+    };
+    gate_tells(app, |tail| users.write(tail));
+}
+
+/// Everything the window says below the greeting: the notes, then the lines.
+fn talk_words(app: &mut App) -> Vec<String> {
+    let world = app.world_mut();
+    let mut boxes = world.query_filtered::<&Children, With<NpcSpeechScroll>>();
+    let mut texts = world.query::<&Text>();
+    let children = boxes.single(world).expect("one window").iter();
+    let words = children.filter_map(|child| Some(texts.get(world, child).ok()?.0.clone()));
+    words.skip(1).collect()
+}
+
+/// The player presses a line of the talk.
+fn press(app: &mut App, line: usize) {
+    let (lines, _) = talk_lines(app);
+    app.world_mut().trigger(Activate {
+        entity: lines[line],
+    });
+    app.update();
 }
 
 fn windows(app: &mut App) -> usize {
@@ -440,4 +530,52 @@ fn the_menu_of_another_npc_has_not() {
     let npc = spawn_npc(&mut app);
     talk_to(&mut app, npc, "NPC_CH_DOCTOR");
     assert_eq!(talk_lines(&mut app).1, ["1. End conversation."]);
+}
+
+/// From thirty players on, the gates of the desert tell how they are split: the share of the
+/// traders and the hunters in whole percent, rounded down, and the thieves have what is left.
+#[test]
+fn the_gates_of_the_desert_tell_how_the_players_are_split() {
+    let (mut app, _server) = game();
+    let npc = spawn_npc(&mut app);
+    gates_in_data(&mut app);
+    let (places, end) = ("1. Select teleport area", "2. End conversation.");
+    for owner in [HUNTERS_REF, THIEVES_REF] {
+        talk_at_gate(&mut app, npc, owner);
+        desert_tells(&mut app, 19, 10);
+        assert_eq!(talk_words(&mut app), [places, end]);
+        desert_tells(&mut app, 20, 10);
+        let split = "Traders / Hunters 66%\nThieves 34%";
+        assert_eq!(talk_words(&mut app), [split, places, end]);
+    }
+    talk_at_gate(&mut app, npc, JANGAN_REF);
+    desert_tells(&mut app, 20, 10);
+    assert_eq!(talk_words(&mut app), [places, end]);
+}
+
+/// The gate of Seth tells how many are in its temple and how many may be above the places it
+/// leads to, and not on the page before. The numbers are gone when the player asks for the way.
+#[test]
+fn the_gate_of_seth_tells_how_many_are_inside_above_the_places() {
+    let (mut app, _server) = game();
+    let npc = spawn_npc(&mut app);
+    gates_in_data(&mut app);
+    talk_at_gate(&mut app, npc, SETH_REF);
+    let users = SethGateUsers {
+        inside: 3,
+        room: 32,
+    };
+    gate_tells(&mut app, |tail| users.write(tail));
+    assert_eq!(
+        talk_words(&mut app),
+        ["1. Select teleport area", "2. End conversation."]
+    );
+
+    press(&mut app, 0);
+    let (place, end) = ("1. Teleport to [GATE_TD]area.", "2. End conversation.");
+    let inside = "[number of people inside] 3 / 32";
+    assert_eq!(talk_words(&mut app), [inside, place, end]);
+
+    press(&mut app, 0);
+    assert_eq!(talk_words(&mut app), [place, end]);
 }

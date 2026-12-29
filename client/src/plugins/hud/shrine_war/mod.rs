@@ -1,5 +1,6 @@
 //! The war of the job guilds for the shrines of Egypt, as the player meets it: a window that shows
-//! how both sides stand at the two shrines, and the sign that asks for it `[F OpenVSRO, e404152d5]`.
+//! how both sides stand at the two shrines, the sign that asks for it, and what the gates of the
+//! temples tell of the players there `[F OpenVSRO, e404152d5]`.
 //!
 //! Idea: whatever the server says is written to one resource, [`ShrineWar`], and the window
 //! ([`window`]) and the sign ([`sign`]) only show that. So the numbers of an answer, of a poll and
@@ -7,7 +8,10 @@
 //!
 //! The server answers with how both sides stand when the player asks, at an NPC of the guilds or at
 //! the sign, and that opens the window. While it is open it asks for the points every ten seconds.
+//! What the gates tell is no part of that. It is kept in [`GateUsers`], which the window of the NPC
+//! reads.
 
+mod gate;
 mod sign;
 mod window;
 
@@ -26,6 +30,8 @@ use packets::agent::shrine::{
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::scenes::SceneState;
+
+pub(in crate::plugins::hud) use gate::GateUsers;
 
 /// How often the open window asks for the points.
 const POINTS_EVERY: Duration = Duration::from_secs(10);
@@ -77,7 +83,9 @@ impl Plugin for ShrineWarPlugin {
             window::show,
         );
         app.init_resource::<ShrineWar>()
+            .init_resource::<GateUsers>()
             .add_systems(Update, told.chain().run_if(super::hud_scenes))
+            .add_systems(Update, gate::on_gate_answer.run_if(super::hud_scenes))
             .add_systems(OnExit(SceneState::GameWorld), forget);
     }
 }
@@ -183,6 +191,7 @@ fn ask_for_points(
     }
 }
 
-fn forget(mut war: ResMut<ShrineWar>) {
+fn forget(mut war: ResMut<ShrineWar>, mut gates: ResMut<GateUsers>) {
     *war = ShrineWar::default();
+    *gates = GateUsers::default();
 }

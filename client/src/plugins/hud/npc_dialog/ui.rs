@@ -50,7 +50,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
-use crate::plugins::hud::shrine_war;
+use crate::plugins::hud::shrine_war::{self, GateUsers};
 use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
@@ -166,6 +166,7 @@ pub fn sync_dialog_window(
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
     trade: Res<OwnTrade>,
+    gates: Res<GateUsers>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -186,7 +187,12 @@ pub fn sync_dialog_window(
     let job_changed = job_guild.is_some() && own.as_ref().is_some_and(|own| own.is_changed());
     let keeper_lines = KeeperLines::of(&academy_roster, &vitals);
     let academy_changed = std::mem::replace(&mut *had_lines, keeper_lines) != keeper_lines;
-    if !(state.is_changed() || guild_changed || job_changed || academy_changed) {
+    if !(state.is_changed()
+        || guild_changed
+        || job_changed
+        || academy_changed
+        || gates.is_changed())
+    {
         return;
     }
     let own_job = own.as_ref().and_then(|own| own.job.as_ref());
@@ -336,6 +342,18 @@ pub fn sync_dialog_window(
                         Text::new(format_template(&ui(key, fallback), &numbers)),
                         font.clone(),
                         TextColor(NOTE_COLOR),
+                        Pickable::IGNORE,
+                    ));
+                }
+                if let Some(notes) = gates.notes(codename, page, ui_strings) {
+                    content.spawn((
+                        Text::new(notes),
+                        font.clone(),
+                        TextColor(NOTE_COLOR),
+                        Node {
+                            margin: UiRect::bottom(px(ROW * s)),
+                            ..default()
+                        },
                         Pickable::IGNORE,
                     ));
                 }
@@ -586,6 +604,7 @@ fn on_dialog_line(
     mut jobs: MessageWriter<JobLine>,
     mut academy: MessageWriter<FoundAcademy>,
     mut trade_info: MessageWriter<OpenTradeInfo>,
+    mut gates: ResMut<GateUsers>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -625,6 +644,7 @@ fn on_dialog_line(
                     destination_id: Some(destination),
                     extra: None,
                 });
+                *gates = GateUsers::default();
             }
         }
         DialogAction::Option(TalkOption::Storage) => {
@@ -819,7 +839,8 @@ mod test {
     ) -> Vec<(u16, Vec<u8>)> {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
-        app.add_message::<OpenStore>()
+        app.init_resource::<GateUsers>()
+            .add_message::<OpenStore>()
             .add_message::<OpenStorage>()
             .add_message::<GuildLine>()
             .add_message::<JobLine>()
