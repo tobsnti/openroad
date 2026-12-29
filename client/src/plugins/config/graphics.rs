@@ -1015,9 +1015,10 @@ impl Default for FogGraphicsSettings {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct WeatherGraphicsSettings {
-    /// Snow settles on flat ground while it snows and melts after it stops
-    /// (`environment::snow_cover`). On by default because the user asked for
-    /// it (2026-12-28 20:36); `false` is the original's bare ground.
+    /// Snow settles on flat ground and on roofs while it snows and melts after
+    /// it stops (`environment::snow_cover`). On by default because the user
+    /// asked for it (2026-12-28 20:36); `false` keeps both bare, as the
+    /// original does.
     pub snow_cover: bool,
 }
 
