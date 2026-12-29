@@ -95,7 +95,7 @@ mod tests {
 
     use super::*;
     use crate::assets::bsr::resource::SroResource;
-    use crate::assets::textdata::skilleffect::EffectPhase;
+    use crate::assets::textdata::skilleffect::{EffectPhase, Hold};
     use crate::plugins::skills::cast::move_skill_projectiles;
 
     fn rock(speed: f32) -> SkillEmission {
@@ -105,9 +105,11 @@ mod tests {
             act_type: "AT_TARGET".to_string(),
             efp_path: "res/mob/roc/skill_small_stone1.bsr".to_string(),
             start_bone: None,
+            hold: Hold::Along,
             start_offset: Vec3::new(20.0, 200.0, 15.0),
             impact_efp: None,
             target_offset: Vec3::new(20.0, 0.0, 15.0),
+            over_target: false,
             arc: None,
             mov_delay_ms: 500,
             mov_speed: speed,
