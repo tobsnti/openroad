@@ -8,8 +8,7 @@ use packets::agent::shrine::{
 };
 
 use super::openings::{times, Openings, Seen};
-use super::tables::{Standing, Standings};
-use super::{standing, Shrine};
+use super::{standing, Shrine, Standing, Standings};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
 use crate::features::testing::{
