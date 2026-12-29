@@ -374,11 +374,11 @@ fn on_drop_confirm_button(
 /// holds (`use_on_item::cancel_armed_item`) — and claim the press, so the same
 /// Escape does not also close a window behind the dialog it just dismissed.
 pub fn cancel_drop_confirm(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: crate::plugins::hud::focus::FocusKeys,
     mut confirm: ResMut<DropConfirm>,
     mut consumed: ResMut<crate::plugins::hud::focus::EscConsumed>,
 ) {
-    if !crate::plugins::hud::focus::esc_pressed(&keys) || confirm.prompt.is_none() {
+    if !keys.esc() || confirm.prompt.is_none() {
         return;
     }
     if !consumed.claim() {
