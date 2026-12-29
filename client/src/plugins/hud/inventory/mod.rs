@@ -20,6 +20,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
 
+use crate::core::keys::KeyAppExt;
 use crate::plugins::cursor::pointer_over_ui;
 
 /// Self-registration for the inventory window (#558). The HUD registry holds one line per
@@ -31,6 +32,7 @@ impl Plugin for InventoryPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<model::InventoryState>()
+            .add_key_action(model::INVENTORY_KEY)
             .init_resource::<paperdoll::PaperDollYaw>()
             .init_resource::<paperdoll::TriedLooks>()
             .init_resource::<use_on_item::PendingItemUse>()
@@ -61,8 +63,7 @@ impl Plugin for InventoryPlugin {
                 // group rather than growing one.
                 (
                     (
-                        model::toggle_inventory
-                            .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                        model::toggle_inventory,
                         use_on_item::cancel_armed_item,
                         use_on_item::sync_use_on_item_confirm,
                         model::on_gold_update,

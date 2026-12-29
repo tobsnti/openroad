@@ -208,19 +208,8 @@ mod tests {
     fn body() -> impl Bundle {
         let node = |clip: u32| AnimationNodeIndex::new(clip as usize);
         let anims = MovementAnims {
-            stand: node(0),
-            run: node(0),
-            walk: None,
-            attacks: Vec::new(),
-            damage: Vec::new(),
-            die: None,
-            pickup: None,
-            stun: None,
             sit: CLIPS.map(|clip| (clip, node(clip))).to_vec(),
-            current: 0,
-            stood: true,
-            group: None,
-            costume: None,
+            ..MovementAnims::standing(node(0), node(0))
         };
         (anims, AnimationPlayer::default())
     }

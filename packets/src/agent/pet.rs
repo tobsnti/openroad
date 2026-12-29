@@ -53,6 +53,7 @@ use crate::Message;
 use bytes::{BufMut, Bytes, BytesMut};
 
 use crate::agent::character_data::{write_item_section, InventoryItem, ItemClassResolver};
+use crate::agent::ingame::empty_packet;
 use crate::region::is_dungeon;
 
 use sro_macro::ByteSize;
@@ -746,6 +747,14 @@ pub const PET_SETTINGS_TYPE_CASH: u8 = 2;
 pub struct PetUnsummonRequest {
     pub unique_id: u32,
 }
+
+/// 0x725A — client → server, no body: the guild's mercenaries of the player are let go, all
+/// of them, as the button of their window asks [F OpenVSRO, e404152d5:
+/// CIFCOSCommand::ExecuteCommand, CGObjPC::OnReleaseMercenariesReq].
+#[derive(Message, Clone, Debug, Default, PartialEq)]
+pub struct MercenariesReleaseRequest;
+
+empty_packet!(MercenariesReleaseRequest);
 
 /// 0xB116 — the unsummon ack `[V original handler]`. Success is **empty**: the COS
 /// itself goes away via 0x30C9 arm 1, not through this packet. As with

@@ -32,6 +32,8 @@ pub(crate) fn insert_widget(
         Kind::Radio => entity.insert(RadioGroup),
         // no input: drawn by `spawn_node` ([`crate::gauge`])
         Kind::Gauge => return,
+        // its text child is the input (`spawn_node`)
+        Kind::Edit => return,
     };
     let Some((path, image)) = art else {
         return;
@@ -271,6 +273,7 @@ mod test {
                 ("Check", 48),
                 ("Close", 6),
                 ("DropDown", 2),
+                ("Edit", 69),
                 ("Gauge", 63),
                 ("Radio", 11)
             ]

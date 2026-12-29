@@ -18,10 +18,9 @@ use packets::agent::prelude::{
     ReceiveExperience,
 };
 
-use crate::plugins::hud::chat::model::ChatState;
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::settings::keymap::KEY_CHARACTER;
-use crate::plugins::settings::options::GameOptions;
 
 /// Open/closed state of the character info window (C key).
 #[derive(Resource, Default)]
@@ -39,18 +38,17 @@ pub struct PlayerStats {
     pub stat_points: u16,
 }
 
-/// Toggle with the `KeyCharacter` shortcut (unless the chat input is capturing
-/// keys). Rebindable via the options window's Key Map tab; C by default.
+/// The `KeyCharacter` shortcut, `C` unless the player rebound it.
+pub(crate) const CHARACTER_KEY: KeyAction = KeyAction {
+    option: KEY_CHARACTER,
+};
+
+/// The character shortcut toggles the window.
 pub fn toggle_character_info(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<CharacterInfoState>,
 ) {
-    let Some(key) = options.key_for(KEY_CHARACTER) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(CHARACTER_KEY)) {
         state.open = !state.open;
     }
 }

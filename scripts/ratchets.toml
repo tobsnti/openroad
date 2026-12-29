@@ -51,7 +51,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = 'Val::Px\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 471
+grenze = 467
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -73,7 +73,7 @@ name = "bsn_fensterbau"
 gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bbsn!'
-grenze = 46
+grenze = 45
 ziel = 0
 herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }
@@ -152,6 +152,22 @@ ziel = 1
 herkunft = "A4 §7 D3; PLAN M0.9"
 pflanze = { datei = "sro_net/src/x.rs", zeile = "pub enum Handshake {" }
 
+# Animation type ids beside `core::animation`, the one place that turns what a
+# body does into its clip (KONZEPT/06 6.6.1); the ids themselves stay in
+# assets/bsr/resource.rs. Left: plugins/player, skills/falcon.rs and the
+# library build of commands/mod.rs.
+[[ratsche]]
+name = "anim_type"
+gruppe = "welt"
+glob = "client/src/**/*.rs"
+regex = '\bANIM_TYPE_\w+'
+ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
+bis_testmodul = true
+grenze = 81
+ziel = 0
+herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
+
 # Rows of the opcode table without identity columns (packets/src/identity.rs).
 [[ratsche]]
 name = "opcode_ohne_richtung"
@@ -203,6 +219,22 @@ grenze = 0
 ziel = 0
 herkunft = "A3 §4 (31 Huellen); C-BESCHLUSS L-3; PLAN M1.13"
 pflanze = { datei = "client/src/plugins/textdata.rs", zeile = "app.init_resource::<ClientX>();" }
+
+# Media paths built by hand beside `sro_textdata::media_path`, the one way from a
+# path in the data to an asset (KONZEPT/06 6.6.1): the bare prefix, or a format
+# string that starts with it. Counted at the string, so no line break hides one.
+[[ratsche]]
+name = "media_pfad"
+gruppe = "welt"
+glob = "**/*.rs"
+regex = '"media://(?:"|[^"]*\{)'
+ohne = ["sro_textdata/**", "sro_ui/**"]
+bis_testmodul = true
+grenze = 54
+ziel = 0
+herkunft = "61 in 32 files on 07225a8b8 (arch/m3-7a-login) and 233e1d2d1, 64 in 35 on 9bbdafbe6 (zug15); KONZEPT/06 6.6.1 (45 there)"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = 'let path = format!("media://icon/{name}.ddj");' }
+
 # Windows that build from the old `.2dt` record API instead of the layout
 # tree. They move with their group's window wave; no new window takes it up.
 [[ratsche]]
@@ -229,10 +261,32 @@ ziel = 0
 herkunft = "89 places in 76 files, 25.12.2026; client/src/plugins/hud/layer.rs"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "GlobalZIndex(50)," }
 
+# Systems that read the keyboard themselves instead of a KeyMap action
+# (`core::keys::add_key_action`). The keymap and the one system that asks it
+# are the readers; dev keys are dev. Enter, Escape and modifiers move to their
+# owners with the call sites. Also not counted: the options pane, which reads
+# any key to bind it (the keymap's other half); the input watchdog, which
+# releases the modifiers macOS never reports as let go (it writes the input,
+# it reads no shortcut); the test scenes; Print Screen, which takes a picture
+# while the player types too and which Windows reports only when it is let go;
+# and Enter on the login form, where a focused button takes Enter itself and
+# only Numpad Enter is left to it, which `FocusKeys::enter()` does not tell apart.
+[[ratsche]]
+name = "tasten_direkt"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = 'ButtonInput<KeyCode>'
+ohne = ["client/src/core/keys.rs", "client/src/plugins/settings/keymap.rs", "client/src/plugins/dev/**", "client/src/plugins/options_input_tab.rs", "client/src/plugins/input_watchdog.rs", "client/src/scenes/testing/**", "client/src/plugins/print_screen.rs", "client/src/scenes/intro_v2/net.rs"]
+bis_testmodul = true
+grenze = 2
+ziel = 0
+herkunft = "A3 §4 (>= 21 Direktleser); PLAN M3.3b; 54 in 40 files at 233e1d2d1, 51 after inventory, character, map, 42 after action, autopotion, shortcuts, mouse slot"
+pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn toggle(keys: Res<ButtonInput<KeyCode>>) {}" }
+
 # Packet tests with fixed bytes that do not name where the bytes come from
 # (ADR-0017 no. 5): a `Witness:` line in the test's doc comment, form as in
 # packets/src/agent/guild.rs. Counted per test; existing tests are not marked in bulk.
-# Escape is read in one place (`sro_ui::focus::esc_pressed`), so a reader
+# Escape is read in one place (`sro_ui::focus::FocusKeys`), so a reader
 # cannot leave the chain that decides which stage takes the press.
 
 [[ratsche]]
@@ -267,7 +321,21 @@ glob = "packets/src/**/*.rs"
 regex = '(?:&|vec!)\[\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)(?:u8)?\s*[,\]]|\[\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)(?:u8)?\s*,\s*(?:0x[0-9A-Fa-f]+|\d+|b\x27(?:[^\x27\\]|\\.)+\x27)|b\x22[^\x22]*\\x|\(\x22(?:[0-9a-fA-F]{2} ?){2,}\x22\)'
 je_test = true
 marke = "Witness:"
-grenze = 343
+grenze = 342
 ziel = 0
 herkunft = "ADR-0017 Nr. 5; PLAN M1.17 (Zeugenart-Ratsche); 366 von 509 Tests am Stand c4e27b48"
 pflanze = { datei = "packets/src/x.rs", zeile = "#[test]\nfn reads() { decode(&[1, 2]); }" }
+
+# Sounds that start beside `audio_events::spawn_sound`, the one place that
+# applies channel and gain (KONZEPT/06 6.6.1); where a file comes from stays
+# with each source. Left: combat/orbs.rs and the intro_v2 scene.
+[[ratsche]]
+name = "audio_player"
+gruppe = "welt"
+glob = "client/src/**/*.rs"
+regex = '\bAudioPlayer(?:::new)?\('
+bis_testmodul = true
+grenze = 6
+ziel = 1
+herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }

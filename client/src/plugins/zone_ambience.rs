@@ -32,6 +32,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::zonesound::{Ambient, TimeOfDay as AmbientPhase, ZoneSound};
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::environment::celestial::is_night;
 use crate::plugins::environment::TimeOfDay;
 use crate::plugins::player_place::PlayerPlace;
@@ -161,12 +162,10 @@ pub fn update_zone_ambience(
     let beds = ambients.iter().filter(|a| a.is_continuous());
     let mut bed_count = 0;
     for bed in beds {
-        commands.spawn((
-            AudioPlayer::new(asset_server.load(bed.asset_path())),
-            options.audio.env_playback_settings(),
-            ZoneAmbienceBed,
-            Name::from("Zone Ambience Bed"),
-        ));
+        let sound = Sound::new(asset_server.load(bed.asset_path()), Channel::AmbientBed);
+        if let Some(mut playing) = spawn_sound(&mut commands, &options.audio, sound) {
+            playing.insert((ZoneAmbienceBed, Name::from("Zone Ambience Bed")));
+        }
         bed_count += 1;
     }
     info!(
@@ -191,36 +190,16 @@ pub fn fire_scheduled_ambients(
     let now = time.elapsed_secs();
     // A muted channel still advances the schedule (same reasoning as the
     // animation-sound cursor): unmuting must not dump every missed one-shot.
-    let playback = options.audio.env_oneshot();
     let mut rng = rand::rng();
     for entry in state.scheduled.iter_mut() {
         if now < entry.next_at {
             continue;
         }
-        if let Some(playback) = playback {
-            commands.spawn((
-                AudioPlayer::new(asset_server.load(entry.path.clone())),
-                playback,
-                Name::new(format!("zone ambience: {}", entry.path)),
-            ));
+        let sound = Sound::new(asset_server.load(entry.path.clone()), Channel::Ambient);
+        if let Some(mut playing) = spawn_sound(&mut commands, &options.audio, sound) {
+            playing.insert(Name::new(format!("zone ambience: {}", entry.path)));
         }
         entry.next_at = next_at(entry.min_secs, entry.max_secs, now, rng.random::<f32>());
-    }
-}
-
-/// Carries the live Environment slider/checkbox onto the playing beds — the
-/// row that until now was read by nothing (#772).
-pub fn apply_zone_ambience_options(
-    options: Res<GameOptions>,
-    mut sinks: Query<&mut AudioSink, With<ZoneAmbienceBed>>,
-) {
-    for mut sink in sinks.iter_mut() {
-        sink.set_volume(options.audio.env_gain());
-        if options.audio.env_enabled {
-            sink.play();
-        } else {
-            sink.pause();
-        }
     }
 }
 
@@ -247,10 +226,6 @@ impl Plugin for ZoneAmbiencePlugin {
                 Update,
                 (update_zone_ambience, fire_scheduled_ambients)
                     .run_if(in_state(SceneState::GameWorld)),
-            )
-            .add_systems(
-                PreUpdate,
-                apply_zone_ambience_options.run_if(crate::plugins::settings::live::options_changed),
             );
     }
 }

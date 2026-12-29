@@ -39,7 +39,9 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
+use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
@@ -63,7 +65,6 @@ use crate::plugins::player::motion_lock::MoveOrders;
 use crate::plugins::player::steer::Bound;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 
 /// The page extent the four sub-frames tile: `0,240,364,117` is the last row,
@@ -321,7 +322,7 @@ pub fn spawn_action_window(
                 ));
                 if let Some(command) = command {
                     slot.insert(ImageNode {
-                        image: asset_server.load(format!("media://{}", command.icon)),
+                        image: asset_server.load(media_path(&command.icon)),
                         image_mode: NodeImageMode::Stretch,
                         ..default()
                     });
@@ -712,23 +713,18 @@ fn spawn_outline(
     }
 }
 
-/// `KeyAction` (id 3004, `A` by default) toggles the panel.
-///
-/// The panel has been built and registered since #307 and its own caption
-/// reads "Action ( A )" (`textuisystem.txt:2254`), but nothing read the
-/// binding: the Key Map tab offered the key and the press did nothing. Same
-/// shape as every other window shortcut (`party::model::toggle_party`) —
-/// rebindable through the tab, and silent while the chat input is capturing.
+/// The `KeyAction` shortcut (id 3004), `A` unless the player rebound it; the
+/// panel's own caption reads "Action ( A )" (`textuisystem.txt:2254`).
+pub(crate) const ACTION_PANEL_KEY: KeyAction = KeyAction {
+    option: KEY_ACTION_PANEL,
+};
+
+/// The action shortcut toggles the panel.
 pub fn toggle_action_window(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<crate::plugins::hud::chat::model::ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<ActionWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_ACTION_PANEL) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(ACTION_PANEL_KEY)) {
         state.open = !state.open;
     }
 }
@@ -771,49 +767,29 @@ mod test {
     use super::*;
     use crate::plugins::cos::RiderState;
     use crate::plugins::hud::alchemy::model::AlchemyState;
-    use crate::plugins::hud::chat::model::ChatState;
     use crate::plugins::hud::underbar::carry::SlotDrag;
     use crate::plugins::hud::underbar::menu_popup::test::init_row_targets;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
+    use crate::plugins::settings::options::GameOptions;
 
     /// The panel was built, registered and reachable only from the under-bar
-    /// menu: `A` was offered by the Key Map tab and did nothing. It must also
-    /// stay quiet while the chat input is capturing keys.
+    /// menu: `A` was offered by the Key Map tab and did nothing.
     #[test]
-    fn the_shortcut_toggles_the_panel_but_not_while_chat_is_capturing() {
+    fn the_shortcut_toggles_the_panel() {
         let mut app = App::new();
-        app.init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ChatState>()
-            .init_resource::<GameOptions>()
-            .init_resource::<ActionWindowState>()
+        app.init_resource::<ActionWindowState>()
+            .add_message::<KeyActionPressed>()
             .add_systems(Update, toggle_action_window);
-
-        // Bound explicitly, so this asserts the panel's behaviour rather than
-        // the contents of a table it does not own.
-        assert!(app
-            .world_mut()
-            .resource_mut::<GameOptions>()
-            .bind_key(KEY_ACTION_PANEL, KeyCode::KeyA));
-
-        // `reset` before `press`: a key already held records no just_pressed.
-        let press = |app: &mut App| {
-            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keys.reset(KeyCode::KeyA);
-            keys.press(KeyCode::KeyA);
+        for open in [true, false] {
+            app.world_mut().write_message(KeyActionPressed {
+                option: KEY_ACTION_PANEL,
+            });
             app.update();
-        };
-
-        press(&mut app);
-        assert!(app.world().resource::<ActionWindowState>().open);
-        press(&mut app);
-        assert!(!app.world().resource::<ActionWindowState>().open);
-
-        app.world_mut().resource_mut::<ChatState>().input_open = true;
-        press(&mut app);
-        assert!(!app.world().resource::<ActionWindowState>().open);
+            assert_eq!(app.world().resource::<ActionWindowState>().open, open);
+        }
     }
 
     /// The shipped default resolves the panel's key without any binding of its
@@ -1143,6 +1119,7 @@ impl Plugin for ActionPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<ActionWindowState>()
+            .add_key_action(ACTION_PANEL_KEY)
             .add_message::<ActionOrder>()
             .add_systems(OnEnter(SceneState::GameWorld), spawn_action_window)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_action_window)
@@ -1150,11 +1127,7 @@ impl Plugin for ActionPlugin {
             .add_systems(
                 Update,
                 (
-                    // The guard belongs to the toggle alone: on the tuple it
-                    // would also stop the visibility system, so the panel would
-                    // freeze open while a text field has focus.
-                    toggle_action_window
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    toggle_action_window,
                     apply_action_window_visibility,
                     carry_out,
                 )

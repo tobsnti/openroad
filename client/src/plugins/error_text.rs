@@ -29,6 +29,8 @@ pub enum Refusal {
     SkillWithdrawal(u16),
     Stall(u16),
     Interaction(u16),
+    Fortress(u16),
+    FortressReturn(u16),
     Logout(u16),
     Guild(u16),
     Action(u16),
@@ -56,6 +58,8 @@ impl Refusal {
             Refusal::SkillWithdrawal(code) => (SKILL_WITHDRAWAL, code),
             Refusal::Stall(code) => (STALL, code),
             Refusal::Interaction(code) => (INTERACTION, code),
+            Refusal::Fortress(code) => (FORTRESS, code),
+            Refusal::FortressReturn(code) => (FORTRESS_RETURN, code),
             Refusal::Logout(code) => (LOGOUT, code),
             Refusal::Guild(code) => (GUILD, code),
             Refusal::Action(code) => (ACTION, code),
@@ -711,6 +715,30 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
     },
     ErrorRow {
+        code: 0x1C1A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ENTRANCE_FORTRESS_FAIL_01",
+        fallback: "It is not allowed to enter the fortress wearing the uniform indicating your job.",
+    },
+    ErrorRow {
+        code: 0x1C1B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_04",
+        fallback: "There are too many people inside the fortress, so you can't enter. Retry later.",
+    },
+    ErrorRow {
+        code: 0x1C1C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ENTRANCE_FORTRESS_FAIL_02",
+        fallback: "The fortress-owning guild member or the guild members applied for the fortress war are only allowed to enter the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x1C1E,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ETC_ERR_CANT_ENTER_5MINBEFORE",
+        fallback: "It is allowed to enter the fortress five minutes after temporarily occupying the fortress.",
+    },
+    ErrorRow {
         code: 0x1C20,
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
@@ -740,6 +768,109 @@ const INTERACTION: &[ErrorRow] = &[
         key: "UIIT_MSG_INSTANCEDUNGEON_ERROR_MSG_02",
         fallback:
             "You are already inside of instance dungeon. Therefore unable to enter other dungeon.",
+    },
+];
+
+/// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
+/// the application for the war and of the tax; the codes of the other requests come with them.
+/// The original's server refuses a request that went to the wrong official with 0x283A, which
+/// the original's client has no text for [F OpenVSRO, e404152d5].
+const FORTRESS: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET",
+        fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x2807,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_ONLYGUILDMASTER_ACTION",
+        fallback: "The action is allowed to the chief of the guild only.",
+    },
+    ErrorRow {
+        code: 0x2808,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_01",
+        fallback: "Business relevant to tax is not allowed in this period.",
+    },
+    ErrorRow {
+        code: 0x280B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_NOTJOINGUILD",
+        fallback: "You haven't joined the guild.",
+    },
+    ErrorRow {
+        code: 0x280C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_TOOLESSGUILDLV",
+        fallback: "The guild level is insufficient.",
+    },
+    ErrorRow {
+        code: 0x280D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_TOOLESSGUILDMB",
+        fallback: "Number of the guild member is insufficient.",
+    },
+    ErrorRow {
+        code: 0x280F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
+        fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x2810,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_03",
+        fallback: "You have already applied for the fortress war.",
+    },
+    ErrorRow {
+        code: 0x2811,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_ALREADYPOSSESSFORT",
+        fallback: "The guild member owns a fortress.",
+    },
+    ErrorRow {
+        code: 0x2812,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_WRONGALLIANCE",
+        fallback: "Wrong alliance relation",
+    },
+    ErrorRow {
+        code: 0x2814,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_02",
+        fallback: "It is not the period for application for fortress war.",
+    },
+    ErrorRow {
+        code: 0x2815,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_02",
+        fallback: "Incorrect tax rate",
+    },
+    ErrorRow {
+        code: 0x2838,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_03",
+        fallback: "You are not allowed to change the tax rate to an identical rate.",
+    },
+];
+
+/// Category 31 — the way back to the fortress that the guild holds, refused by 0xB05D. The
+/// refusal that a vSRO server gave to a probe, 1 [V capture, peer vSRO], has no text in the
+/// original either.
+const FORTRESS_RETURN: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x7C06,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_02",
+        fallback: "Cannot return to the fortress wearing the uniform indicating your job.",
+    },
+    ErrorRow {
+        code: 0x7C07,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_03",
+        fallback: "Cannot return to the fortress if there is no occupied fortress.",
     },
 ];
 
@@ -872,6 +1003,42 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
         fallback: "Can only be used within music play area.",
+    },
+    ErrorRow {
+        code: 0x303E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_DEFGUILD",
+        fallback: "It is allowed to attack the defending guild only.",
+    },
+    ErrorRow {
+        code: 0x303F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_ATTGUILD",
+        fallback: "It is allowed to attack the siege guild only.",
+    },
+    ErrorRow {
+        code: 0x3040,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTDESTROYGUARD",
+        fallback: "It is not allowed to attack the heart of the fortress since all of the guard towers forming the seal has not been destroyed.",
+    },
+    ErrorRow {
+        code: 0x3041,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ONLYPERIODFORT",
+        fallback: "It is not allowed to attack the fortress structures in any period other than the fortress war.",
+    },
+    ErrorRow {
+        code: 0x3042,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_WRONGTARGET",
+        fallback: "Invalid target",
+    },
+    ErrorRow {
+        code: 0x3046,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_DELAYTIME",
+        fallback: "It is not allowed to attack the heart of the fortress, since the seal of the heart is now being released.",
     },
 ];
 
@@ -1671,6 +1838,30 @@ const NOTICE: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_END",
         fallback: "Special trader shops with Bargain goods has ended.",
+    },
+    ErrorRow {
+        code: 0x0C10,
+        shown: Shown::Both,
+        key: "UIIT_TQ_F4_TELEPORT_OPEN",
+        fallback: "Gate of Sarin Tribe has opened.",
+    },
+    ErrorRow {
+        code: 0x0C11,
+        shown: Shown::Both,
+        key: "UIIT_TQ_F4_TELEPORT_CLOSE",
+        fallback: "Gate of Sarin Tribe has closed.",
+    },
+    ErrorRow {
+        code: 0x0C12,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_APPEAR",
+        fallback: "Gate of Roc Ruler is now open.",
+    },
+    ErrorRow {
+        code: 0x0C13,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_DISAPPEAR",
+        fallback: "Gate of Roc Ruler is now close.",
     },
 ];
 

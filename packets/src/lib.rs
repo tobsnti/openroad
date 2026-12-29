@@ -848,6 +848,7 @@ packets! {
     0x7116 => PetUnsummonRequest { c2s, rate: Action },
     0x7117 => PetRenameRequest { c2s, rate: Action },
     0x7420 => PetSettingsChangeRequest { c2s, rate: Action },
+    0x725A => MercenariesReleaseRequest { c2s, rate: Action },
 
     // The guilds of the jobs (agent/job.rs).
     0x70E1 => JobJoinRequest { c2s, rate: Action },
