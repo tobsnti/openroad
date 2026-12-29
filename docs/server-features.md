@@ -569,17 +569,21 @@ What else a character hears as it selects an NPC, and what comes of leaving it:
 ```rust
 r.greeting(greeting); // fn(&World, uid: u32, npc: u32) -> Vec<u8>
 r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
+r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 ```
 
 - The bytes of all modules end the answer to the selection.
 - `on_talk_end` is called when a talk ends, or the time at a menu such as a store, and before
   the character hears of it. Who only selected the NPC did neither.
+- `on_npcs` is called when the client of a character was just shown an NPC, as it came into the
+  game or near to one (`server/src/features/quest/marks.rs`).
 
 ## Which quests there are
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop, or a visit to an NPC.
+A line of its journal is a `Task`: kills, pieces of what monsters drop or of what the use of an item
+gives, a visit to an NPC, or a trial.
 
 To give another quest that asks for one of these:
 
@@ -588,7 +592,10 @@ To give another quest that asks for one of these:
    monsters. If it names none, the quest sends to the other NPC that the description names, and that
    one pays for it. The items of the quest are then what the first one hands over for it.
 2. If it sends to several, or back, add a row for each visit to `server/data/quest_visits.tsv`: what
-   the NPC takes and gives, and the numbers of what it says.
+   the NPC takes and gives, and the numbers of what it says. If it sends into a world of its own,
+   add a row to `server/data/quest_trials.tsv`: who fights there, where and for how long. If the
+   character has to use an item for it, add a row to `server/data/quest_tools.tsv`: who has that
+   item, where it works and what comes of it.
 3. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
    what they name is not in the world. It also fails if the quest follows one that is not in the
@@ -610,9 +617,33 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
+An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
+`server/data/quest_takers.tsv` has another level, or a country that the character has to be from.
+Nobody gets one who has 33 already (`MOST` in `journal.rs`).
+
+What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
+0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
+that is still too hard. `marks.rs` works the mark out from `matter`, one for each NPC, and sends what
+changed at the end of a step. Whatever changes what `matter` says of a character calls
+`marks::look_again`. The maps of the client show the NPCs that the journal names for the quest which
+the player has selected (`target_npcs` in `journal::record`).
+
 An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
 can come back.
+
+For a trial (`trial.rs`) the NPC sends the character into a copy of a world, where a strong monster
+comes up and others help it. The world has the code name of the quest with `INS_` before it. The
+clock starts when the client has loaded the copy. The trial is passed when the strong monster is
+dead, or when the character still lives when the time is up. Whoever dies there can ask the NPC
+again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
+given.
+
+Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
+with the quest, and that the character uses. It gives a piece, at once or after a time that the
+client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
+the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
+bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
@@ -839,6 +870,9 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item that is thrown at another character is registered with `r.thrown(ref_id, at)`, by its
   own number and not by its kind: `at` gives the unique id of the one it hits, whose client shows
   the rest (`server/src/features/hunt/bomb.rs`).
+- An item whose module has its own words for why it cannot be used now is registered with
+  `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
+  used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - 0x305C names the one on whom the client shows the item at work: who uses it, the COS that it is

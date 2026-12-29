@@ -9,8 +9,8 @@ use packets::agent::quest::{
 };
 
 use super::{
-    ask, change, choose, claim, done, hero_among, hunt, last_word, menu, nothing, take, talk,
-    talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
+    ask, change, choose, claim, done, hero_among, hunt, last_word, menu, nothing, notice, take,
+    talk, talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
 };
 use crate::features::testing::{opcodes, unnumbered, wire};
 use crate::quests::tests::{given_errand, given_round, given_search, given_tale};
@@ -22,6 +22,8 @@ const LETTER: u32 = 3950;
 const PARCEL: u32 = 3951;
 /// What the trader Tina answers the letter with.
 const ANSWERS: [u32; 2] = [3952, 3953];
+/// The hunt for wolves in the menu of Tina.
+const HER_OWN: &str = "SN_QNO_EU_CONS_5";
 
 /// A hero that took the quest of the soldier, and what its client was told.
 fn sent(refdata: RefData) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
@@ -58,11 +60,6 @@ fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
     }
 }
 
-fn notice(number: &str) -> (u16, Vec<u8>) {
-    let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
-    wire(QuestNotice { text })
-}
-
 /// The NPC says the text `number`, to which the hero can only answer with `answer`.
 fn page(number: &str, answer: &str) -> (u16, Vec<u8>) {
     let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
@@ -85,8 +82,8 @@ fn a_letter_is_paid_by_who_gets_it() {
     talk(&mut world, s);
     assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
     choose(&mut world, s, 0);
-    let quests = menu("SN_NPC_EU_SPECIAL_QS", &["SN_QNO_CH_SOLDIER_EA1_1"]);
-    let offered = [(0xB046, vec![1, 2]), quests];
+    let quests = ["SN_QNO_CH_SOLDIER_EA1_1", HER_OWN];
+    let offered = [(0xB046, vec![1, 2]), menu("SN_NPC_EU_SPECIAL_QS", &quests)];
     assert_eq!(talk_to(&mut world, s, HUNTRESS), offered);
     let ready = QuestRewardOffer {
         quest: 5,
@@ -117,12 +114,17 @@ fn a_full_bag_gets_no_letter() {
     assert_ne!(choose(&mut world, s, 0), [last_word("04")]);
 }
 
+/// Tina offers only her own quest.
 #[test]
 fn without_the_letter_there_is_nothing_to_say() {
     let (mut world, s, uid, _) = sent(given_errand());
     let bag = &mut world.player_mut(uid).unwrap().character.bag;
     bag.retain(|item| item.ref_id != LETTER);
-    assert_eq!(talk_to(&mut world, s, HUNTRESS), [nothing()]);
+    let offered = [
+        (0xB046, vec![1, 2]),
+        menu("SN_NPC_EU_SPECIAL_QS", &[HER_OWN]),
+    ];
+    assert_eq!(talk_to(&mut world, s, HUNTRESS), offered);
 }
 
 #[test]

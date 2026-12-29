@@ -81,6 +81,7 @@ pub struct Registrar {
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
+    npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
@@ -322,6 +323,12 @@ pub(crate) enum ItemUse {
     },
     /// The item is thrown at somebody ([`Registrar::thrown`]).
     Thrown { at: ThrownAt },
+    /// The module says why it cannot be used, and whether it is used up
+    /// ([`Registrar::item_tells`]).
+    Tells {
+        may: fn(&mut World, u32, u32) -> Result<bool, u16>,
+        used: fn(&mut World, u32, u32),
+    },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -665,6 +672,12 @@ impl Registrar {
         self.zones.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character whose client was just shown an NPC, as
+    /// it came into the game or near to one.
+    pub fn on_npcs(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.npcs.push(hook);
+    }
+
     /// What falls from a monster besides its loot: `drops` gives it for the
     /// `monster` that the last hit of the character `killer` killed, each item
     /// with the unique id of the character it is kept for. The quests do so;
@@ -968,6 +981,18 @@ impl Registrar {
     pub fn thrown(&mut self, ref_id: u32, at: fn(&World, uid: u32) -> Result<u32, u16>) {
         let other = self.thrown.insert(ref_id, at);
         assert!(other.is_none(), "two modules throw the item {ref_id}");
+    }
+
+    /// As [`Registrar::item_use`], for an item whose module tells the player in its own words
+    /// why it cannot be used now, such as the tool of a quest. `may` says whether one of it
+    /// is used up, too.
+    pub fn item_tells(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&mut World, uid: u32, ref_id: u32) -> Result<bool, u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32),
+    ) {
+        self.add_item_use(kind, ItemUse::Tells { may, used });
     }
 
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
@@ -1315,6 +1340,14 @@ impl World {
     pub(crate) fn walked_into(&mut self, uid: u32, zone: &str) {
         for hook in &self.registrar().zones {
             hook(self, uid, zone);
+        }
+    }
+
+    /// Tells the modules that the client of the character `uid` was shown an NPC
+    /// ([`Registrar::on_npcs`]).
+    pub(crate) fn npcs_shown(&mut self, uid: u32) {
+        for hook in &self.registrar().npcs {
+            hook(self, uid);
         }
     }
 

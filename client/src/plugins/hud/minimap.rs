@@ -178,8 +178,7 @@ const DOT_POOL_SIZE: usize = 64;
 /// share the entity-dot pool: a member out of view still draws, as a rim
 /// arrow, whereas an entity out of view is simply culled.
 const PARTY_POOL_SIZE: usize = 8;
-/// Sized to the eight distinct quest marks the capture shows one server
-/// placing (`packet_dump/0x30d6.log`, 294 bodies / 8 targets).
+/// More than any quest of the data has NPCs.
 const QUEST_POOL_SIZE: usize = 8;
 /// An academy has room for eight, and the player is one of them.
 const ACADEMY_POOL_SIZE: usize = 7;
@@ -1183,10 +1182,10 @@ struct MarkerSignPlacement {
 }
 
 /// Draw the pooled [`MapMarkers`] kinds on the minimap — the party roster
-/// (EP-14.4), that of the academy and the server's quest marks (`0x30D6`).
+/// (EP-14.4), that of the academy and the NPCs of the selected quest.
 ///
 /// Positions come from `world_map::model`, which folds `PartyRoster`,
-/// `AcademyRoster` and `QuestMarks` into `MapMarkers` in the minimap's own
+/// `AcademyRoster` and `QuestJournal` into `MapMarkers` in the minimap's own
 /// mirrored-X global convention (`(-sro.x, sro.z)`), including the rule that a member or target
 /// inside a dungeon has no overworld position and is skipped. Which kinds draw
 /// here, and with what art, is `SIGN_POOLS`; a kind without a pool (the
@@ -1246,8 +1245,8 @@ pub fn update_minimap_marker_signs(
             // seconds, and that of the academy rarer still — which is why the
             // dot visibly trailed a member standing right beside you while your
             // own arrow moved smoothly. The join is the name, the same one the
-            // producer uses to leave the local player out. A quest mark is a
-            // fixed target and has nothing live to prefer.
+            // producer uses to leave the local player out. An NPC of a quest
+            // stands still.
             let (mx, mz) = if pool.kind != MarkerKind::Quest {
                 nearby
                     .iter()

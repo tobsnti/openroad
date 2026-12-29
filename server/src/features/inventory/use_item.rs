@@ -90,7 +90,7 @@ enum Use {
     Scroll(u64, Destination),
     /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
-    /// The same for an item that stays in the bag.
+    /// The same for an item that stays in the bag, which is given to the module.
     Stays(fn(&mut World, u32, Item), Item),
     /// The same for an item that is used on this: a slot, or a COS.
     On(fn(&mut World, u32, u32, u32), u32),
@@ -245,6 +245,10 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
                 Use::With(used)
             }
             ItemUse::Thrown { at } => Use::Thrown(at(world, uid)?),
+            ItemUse::Tells { may, used } => match may(world, uid, ref_id)? {
+                true => Use::Module(used),
+                false => return Ok((ref_id, held.count, Use::Module(used))),
+            },
         },
     };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;
