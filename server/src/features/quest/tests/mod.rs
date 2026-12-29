@@ -5,6 +5,7 @@ mod gather;
 mod gifts;
 mod marks;
 mod party;
+mod tools;
 mod trial;
 mod visits;
 
@@ -119,6 +120,12 @@ fn menu(text: &str, entries: &[&str]) -> (u16, Vec<u8>) {
 fn last_word(number: &str) -> (u16, Vec<u8>) {
     let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
     menu(&text, &["SN_TALK_COMMON_OK"])
+}
+
+/// The client shows the text `number` of the hunt over the world.
+fn notice(number: &str) -> (u16, Vec<u8>) {
+    let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
+    wire(QuestNotice { text })
 }
 
 /// The NPC has nothing to talk about.

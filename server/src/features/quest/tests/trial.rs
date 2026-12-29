@@ -63,11 +63,6 @@ fn told(world: &mut World, session: SessionId, seconds: u64) -> Vec<(u16, Vec<u8
     told
 }
 
-fn notice(number: &str) -> (u16, Vec<u8>) {
-    let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
-    wire(QuestNotice { text })
-}
-
 /// The client shows that so many `minutes` are left.
 fn time_left(minutes: u32) -> (u16, Vec<u8>) {
     let packed = minutes << 20;

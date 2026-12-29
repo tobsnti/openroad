@@ -9,8 +9,8 @@ use packets::agent::quest::{
 };
 
 use super::{
-    ask, change, choose, claim, done, hero_among, hunt, last_word, menu, nothing, take, talk,
-    talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
+    ask, change, choose, claim, done, hero_among, hunt, last_word, menu, nothing, notice, take,
+    talk, talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
 };
 use crate::features::testing::{opcodes, unnumbered, wire};
 use crate::quests::tests::{given_errand, given_round, given_search, given_tale};
@@ -58,11 +58,6 @@ fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
         target_npcs: npcs.to_vec(),
         ..hunt()
     }
-}
-
-fn notice(number: &str) -> (u16, Vec<u8>) {
-    let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
-    wire(QuestNotice { text })
 }
 
 /// The NPC says the text `number`, to which the hero can only answer with `answer`.

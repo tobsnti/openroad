@@ -187,26 +187,26 @@ fn call(world: &mut World, uid: u32, models: &[(u32, u8)]) {
     }
 }
 
-/// The work that is done shows, and the monsters whose time is up leave.
+/// The monsters whose time is up leave, and who is done with its work gets what comes of
+/// it, on its way to another place not before it is there.
 fn tick(world: &mut World) {
     let now = world.steps();
-    let tools = world.state_mut::<Tools>();
-    let works = tools.works.extract_if(.., |_, work| work.ends <= now);
-    let works: Vec<(u32, Work)> = works.collect();
-    let gone = tools
-        .called
-        .extract_if(.., |_, called| called.leaves <= now);
+    let called = &mut world.state_mut::<Tools>().called;
+    let gone = called.extract_if(.., |_, called| called.leaves <= now);
     let gone: Vec<(u32, Called)> = gone.collect();
     for (monster, _) in gone {
         take_away(world, monster);
     }
-    for (character, work) in works {
-        let its = |player: &(u32, &Player)| player.1.character.id == character;
-        // A teleport gives it another unique id.
-        let player = world.players().find(its).map(|(uid, _)| uid);
-        if let Some(uid) = player {
-            done(world, uid, work.tool);
-        }
+    let works = world.state::<Tools>().works.iter();
+    let due = works.filter(|(_, work)| work.ends <= now);
+    let due: Vec<(u32, u32)> = due.map(|(by, work)| (*by, work.tool)).collect();
+    for (by, tool) in due {
+        let its = |player: &(u32, &Player)| player.1.character.id == by;
+        let Some(uid) = world.players().find(its).map(|(uid, _)| uid) else {
+            continue;
+        };
+        world.state_mut::<Tools>().works.remove(&by);
+        done(world, uid, tool);
     }
 }
 
