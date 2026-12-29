@@ -506,8 +506,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop, a visit to an NPC, or a
-trial.
+A line of its journal is a `Task`: kills, pieces of what monsters drop or of what the use of an item
+gives, a visit to an NPC, or a trial.
 
 To give another quest that asks for one of these:
 
@@ -517,7 +517,9 @@ To give another quest that asks for one of these:
    one pays for it. The items of the quest are then what the first one hands over for it.
 2. If it sends to several, or back, add a row for each visit to `server/data/quest_visits.tsv`: what
    the NPC takes and gives, and the numbers of what it says. If it sends into a world of its own,
-   add a row to `server/data/quest_trials.tsv`: who fights there, where and for how long.
+   add a row to `server/data/quest_trials.tsv`: who fights there, where and for how long. If the
+   character has to use an item for it, add a row to `server/data/quest_tools.tsv`: who has that
+   item, where it works and what comes of it.
 3. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
    what they name is not in the world. It also fails if the quest follows one that is not in the
@@ -560,6 +562,12 @@ clock starts when the client has loaded the copy. The trial is passed when the s
 dead, or when the character still lives when the time is up. Whoever dies there can ask the NPC
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
+
+Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
+with the quest, and that the character uses. It gives a piece, at once or after a time that the
+client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
+the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
+bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
@@ -767,6 +775,9 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item for which the player also chooses or writes something is registered with
   `r.item_with`. Both functions get the whole request then: the words for all players are in it
   (`server/src/features/chat/global.rs`).
+- An item whose module has its own words for why it cannot be used now is registered with
+  `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
+  used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
