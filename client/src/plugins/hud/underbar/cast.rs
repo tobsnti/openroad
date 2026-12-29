@@ -30,6 +30,7 @@ use crate::plugins::cos::ActiveCosList;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
+use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::skill_window::model::SkillTreeRace;
@@ -261,8 +262,10 @@ pub fn dispatch_item_use(
     time: Res<Time>,
     tables: Res<Tables>,
     summoned: Res<ActiveCosList>,
+    casts: Query<&Cast>,
     mut uses: ItemUses,
 ) {
+    let held = casts.iter().any(Cast::holds_items);
     let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok((inventory, ailments)) = players.single() else {
@@ -287,6 +290,9 @@ pub fn dispatch_item_use(
             continue;
         };
         if is_used_here(row.code_name()) || [GLOBAL_CHAT, RECALL, CREST].contains(&type_ids) {
+            continue;
+        }
+        if held && !matches!(type_ids, (3, 3, 1 | 2, _)) {
             continue;
         }
         let wait = uses.gate.waits.get(&type_ids);
@@ -394,12 +400,14 @@ mod tests {
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::cast_gauge::tests::gathering;
     use crate::plugins::textdata::ClientItemData;
 
     const HP: u32 = 5;
     const MP: u32 = 12;
+    const SCROLL: u32 = 61;
 
-    /// The potion or cure 3/3/`tid3`/`tid4` with these first four params.
+    /// The potion, cure or scroll 3/3/`tid3`/`tid4` with these first four params.
     fn potion(tid3: u32, tid4: u32, params: [u32; 4]) -> ItemDataRow {
         let mut fields = vec![String::from("0"); 161];
         for (field, id) in (9..).zip([3, 3, tid3, tid4]) {
@@ -441,11 +449,14 @@ mod tests {
         }
     }
 
-    /// A player with an HP potion in slot 13 and an MP potion in slot 14, connected.
+    /// A player with an HP potion in slot 13, an MP potion in slot 14 and a scroll in slot 15,
+    /// connected.
     fn thirsty() -> App {
-        let kinds = [(HP, 13, 1), (MP, 14, 2)];
-        let rows =
-            kinds.map(|(ref_id, _, kind)| (ref_id as i32, potion(1, kind, [120, 0, 120, 0])));
+        let kinds = [(HP, 13, (1, 1)), (MP, 14, (1, 2)), (SCROLL, 15, (3, 1))];
+        let rows = kinds.map(|(ref_id, _, (tid3, tid4))| {
+            let row = potion(tid3, tid4, [120, 0, 120, 0]);
+            (ref_id as i32, row)
+        });
         let tables = Tables {
             item_data: ClientItemData::from_data(ItemData(rows.into())),
             ..default()
@@ -519,6 +530,22 @@ mod tests {
         assert_eq!(drunk_after(&mut app, 1), [13, 14]);
         let log = app.world().resource::<SystemMessageLog>();
         assert_eq!(log.iter().count(), 0);
+    }
+
+    #[test]
+    fn a_gathering_allows_potions_and_cures_alone() {
+        let mut app = thirsty();
+        let used = |app: &mut App| {
+            app.world_mut().write_message(UseItemRequest {
+                ref_id: SCROLL,
+                slot: None,
+                target_slot: None,
+            });
+            drunk_after(app, 0)
+        };
+        assert_eq!(used(&mut app), [15, 13, 14]);
+        app.world_mut().spawn(gathering());
+        assert_eq!(used(&mut app), [13, 14]);
     }
 
     /// With a horse only, a potion is for the horse and food for nobody.

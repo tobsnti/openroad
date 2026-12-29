@@ -23,22 +23,23 @@
 //! rendered — the original has them, so hiding them would be its own drift —
 //! but dimmed and marked, per the "no fake controls" rule.
 
-use bevy::camera::{Hdr, RenderTarget};
+use bevy::camera::{Exposure, Hdr, RenderTarget};
 use bevy::picking::hover::Hovered;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
-use bevy::window::Monitor;
+use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::graphics::{FoliageMode, RenderMode, RenderScale, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::settings::options::{GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Page-local geometry, all `[V]` from `resinfo/ifoption_video.txt`.
 const BOARD_X: f32 = 12.0;
@@ -69,6 +70,12 @@ const LIST_H: f32 = 191.0;
 /// Row pitch of the 4th-gen slot list; the classic tree carries no pitch, and
 /// the row inventory there is `[U]`.
 const ROW_H: f32 = 22.0;
+/// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
+/// (`ifverticalscroll.txt`).
+const BAR: f32 = 16.0;
+/// The name column of a row. The value column keeps its 132 px, so the bar takes
+/// its width from this column, which was 196.
+const NAME_W: f32 = 180.0;
 
 /// Every text in the pane takes its size from the tree: all eight blocks of the
 /// live `APPLY_UI_4TH` branch carry `FontIndex=0` — the two profile tabs
@@ -182,6 +189,10 @@ enum Requirement {
     /// drops the whole reflection term (`map::water_material`), so there is
     /// nothing for the row to switch there.
     HighWater,
+    /// The bloom switch of the config. [`apply_bloom_option`] leaves the
+    /// cameras alone while it is off, as the presets low and medium and a
+    /// `config.yaml` can have it.
+    BloomSwitch,
 }
 
 impl Requirement {
@@ -191,6 +202,7 @@ impl Requirement {
             Requirement::Always => true,
             Requirement::PbrLighting => config.graphics.render_mode == RenderMode::Pbr,
             Requirement::HighWater => config.graphics.water.quality == WaterQuality::High,
+            Requirement::BloomSwitch => config.graphics.bloom.enabled,
         }
     }
 
@@ -203,6 +215,7 @@ impl Requirement {
             Requirement::Always => None,
             Requirement::PbrLighting => Some("needs PBR lighting"),
             Requirement::HighWater => Some("water detail is low"),
+            Requirement::BloomSwitch => Some("disabled in config"),
         }
     }
 }
@@ -579,6 +592,31 @@ const DETAIL_ROWS: [DetailRow; 13] = [
 /// Id of the bloom row within a profile bank.
 const BLOOM_ID: u16 = 11;
 
+/// What a live row holds while its bank has nothing saved for it: on. A fresh
+/// profile is empty, and the cameras show bloom then.
+const LIVE_ROW_DEFAULT: u16 = 1;
+
+/// The value of live row `id` in `bank`. The readout, the click and
+/// [`apply_bloom_option`] all read it here, so they cannot disagree about a row
+/// nobody has touched.
+fn live_row_value(bank: &GraphicProfile, id: u16) -> u16 {
+    bank.quality.get(&id).copied().unwrap_or(LIVE_ROW_DEFAULT)
+}
+
+/// Flips live row `id` of `bank`.
+fn toggle_live_row(bank: &mut GraphicProfile, id: u16) {
+    let current = live_row_value(bank, id);
+    bank.quality.insert(id, u16::from(current == 0));
+}
+
+/// The bank of `profile`.
+fn bank_of(options: &GameOptions, profile: GraphicProfileTab) -> &GraphicProfile {
+    match profile {
+        GraphicProfileTab::One => &options.video.graphic1,
+        GraphicProfileTab::Two => &options.video.graphic2,
+    }
+}
+
 /// The original's hover help for the quality rows: `UIIT_STT_VIDIO_TTDESC_*`
 /// (textuisystem :968-984, **17** strings). The key block is spelled
 /// `VIDIO`, not `VIDEO` — a typo in the original's own data, and the reason a
@@ -719,18 +757,28 @@ pub(crate) fn spawn_video_pane(
         BRIGHTNESS_LABEL_Y,
         LABEL_COLOR,
     );
-    // Brightness is a 5-step enum (textuisystem 946-950), not a 0..255 scalar
-    // — but nothing in this client applies it, so the raw value is shown
-    // rather than a word implying it took effect.
+    // Five steps (see `BRIGHTNESS_STEPS`); a click takes the next, round.
     let mut brightness = spawn_value_text(
         pane,
         &font,
-        &format!("{} (not applied)", profile.brightness),
+        &brightness_word(ui_strings, profile.brightness),
         BRIGHTNESS_VALUE_Y,
-        UNBACKED_COLOR,
+        VALUE_COLOR,
     );
-    // `UIIT_STT_VIDIO_TTDESC_02` (textuisystem :969). The control is inert, so
-    // the help text is the only thing it can honestly offer.
+    brightness.insert((BrightnessValue, Button, Hovered::default()));
+    brightness.observe(
+        move |_activate: On<Activate>,
+              panes: Query<&VideoPane>,
+              mut options: ResMut<GameOptions>| {
+            let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
+            let bank = match profile {
+                GraphicProfileTab::One => &mut options.video.graphic1,
+                GraphicProfileTab::Two => &mut options.video.graphic2,
+            };
+            bank.brightness = next_brightness(bank.brightness);
+        },
+    );
+    // `UIIT_STT_VIDIO_TTDESC_02` (textuisystem :969).
     attach_tooltip(
         &mut brightness,
         ui_strings.get_or(
@@ -800,30 +848,33 @@ pub(crate) fn spawn_video_pane(
     }
 
     // The detail list. The original scrolls it; the 12-slot pool in the
-    // 4th-gen tree is a viewport height, not the row inventory, so all 13
-    // named rows are laid out and the list clips.
-    pane.spawn((
-        Node {
-            position_type: PositionType::Absolute,
-            left: Val::Px(LIST_X),
-            top: Val::Px(LIST_Y),
-            width: Val::Px(LIST_W),
-            height: Val::Px(LIST_H),
-            flex_direction: FlexDirection::Column,
-            overflow: Overflow::clip(),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.2)),
-        Pickable::IGNORE,
-    ))
-    .with_children(|list| {
-        for row in &DETAIL_ROWS {
-            spawn_detail_row(list, &font, ui_strings, row, options);
-        }
-        for row in EXTRA_ROWS {
-            spawn_extra_row(list, &font, row);
-        }
-    });
+    // 4th-gen tree is a viewport height, not the row inventory, so all rows
+    // are laid out and the wheel and the bar move them, as in the Key Map pane.
+    let place = (LIST_X, LIST_Y, LIST_W - BAR, LIST_H);
+    let bar = (LIST_X + LIST_W - BAR, LIST_Y + BAR, BAR, LIST_H - 3.0 * BAR);
+    let rows_h = (DETAIL_ROWS.len() + EXTRA_ROWS.len()) as f32 * ROW_H;
+    spawn_scroll_list(pane, asset_server, place, bar, ROW_H, 1.0)
+        .insert(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.2)))
+        .with_children(|list| {
+            // as high as its rows, which the list itself would squeeze to its own height
+            list.spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    height: px(rows_h),
+                    flex_direction: FlexDirection::Column,
+                    ..default()
+                },
+                Pickable::IGNORE,
+            ))
+            .with_children(|rows| {
+                for row in &DETAIL_ROWS {
+                    spawn_detail_row(rows, &font, ui_strings, row, options);
+                }
+                for row in EXTRA_ROWS {
+                    spawn_extra_row(rows, &font, row);
+                }
+            });
+        });
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,6 +1111,7 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
             width: Val::Percent(100.0),
             height: Val::Px(ROW_H),
             flex_direction: FlexDirection::Row,
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(Val::Px(4.0)),
             ..default()
@@ -1085,7 +1137,7 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
             },
             TextColor(OPENROAD_COLOR),
             Node {
-                width: Val::Px(196.0),
+                width: Val::Px(NAME_W),
                 ..default()
             },
             Pickable::IGNORE,
@@ -1139,6 +1191,7 @@ fn spawn_detail_row(
             width: Val::Percent(100.0),
             height: Val::Px(ROW_H),
             flex_direction: FlexDirection::Row,
+            flex_shrink: 0.0,
             align_items: AlignItems::Center,
             padding: UiRect::horizontal(Val::Px(4.0)),
             ..default()
@@ -1177,8 +1230,7 @@ fn spawn_detail_row(
                     GraphicProfileTab::One => &mut options.video.graphic1,
                     GraphicProfileTab::Two => &mut options.video.graphic2,
                 };
-                let current = bank.quality.get(&id).copied().unwrap_or(1);
-                bank.quality.insert(id, u16::from(current == 0));
+                toggle_live_row(bank, id);
             },
         );
     }
@@ -1199,7 +1251,7 @@ fn spawn_detail_row(
             },
             TextColor(if live { LABEL_COLOR } else { UNBACKED_COLOR }),
             Node {
-                width: Val::Px(196.0),
+                width: Val::Px(NAME_W),
                 ..default()
             },
             Pickable::IGNORE,
@@ -1228,15 +1280,35 @@ fn spawn_detail_row(
 /// What a row shows. Backed rows render their state; unbacked ones say so
 /// instead of borrowing a value word from the original's vocabulary.
 fn row_value_text(row: &DetailRow, options: &GameOptions, profile: GraphicProfileTab) -> String {
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    let value = bank.quality.get(&row.id).copied().unwrap_or_default();
+    let value = live_row_value(bank_of(options, profile), row.id);
     match row.backing {
         Backing::Live => if value == 0 { "Off" } else { "On" }.to_string(),
         // filled from the config by `refresh_config_rows`
         Backing::Config => String::new(),
+    }
+}
+
+/// What a live row needs besides its own value.
+fn live_row_requires(id: u16) -> Requirement {
+    match id {
+        BLOOM_ID => Requirement::BloomSwitch,
+        _ => Requirement::Always,
+    }
+}
+
+/// What a live row shows in the pane: its value, and the condition in the way
+/// if there is one, as [`config_row_text`] does for the rows of the config.
+fn live_row_text(
+    row: &DetailRow,
+    options: &GameOptions,
+    profile: GraphicProfileTab,
+    config: &ClientConfig,
+) -> String {
+    let text = row_value_text(row, options, profile);
+    let requires = live_row_requires(row.id);
+    match requires.unmet_note() {
+        Some(note) if !requires.met(config) => format!("{text} ({note})"),
+        _ => text,
     }
 }
 
@@ -1316,6 +1388,8 @@ fn spawn_value_text<'a>(
 ///   control), and `silkcfg.dat` holds a single pair (800x600). So the modes
 ///   come from `bevy::window::Monitor::video_modes` — real device values,
 ///   which is the opposite of inventing a table.
+///
+/// What it shows is [`shown_size`].
 fn spawn_resolution_control(
     pane: &mut ChildSpawnerCommands,
     font: &Handle<Font>,
@@ -1373,6 +1447,19 @@ fn resolution_text(width: u32, height: u32) -> String {
     format!("{width} x {height}")
 }
 
+/// The size the row shows: the one the player chose, else the window's own.
+/// Until a size is chosen the bank holds the shipped pair, 1920x1080, which says
+/// nothing about the window ([`GraphicProfile::chosen_size`]).
+///
+/// A click still steps from the stored pair, not from what is shown here:
+/// stepping from the window's size would reach the shipped pair, which means
+/// "not chosen", so the row would show the window again and never get further.
+fn shown_size(bank: &GraphicProfile, window: Option<(u32, u32)>) -> (u32, u32) {
+    bank.chosen_size()
+        .or(window)
+        .unwrap_or((bank.width, bank.height))
+}
+
 /// Every distinct resolution the attached monitors report, ascending.
 ///
 /// The monitor's own `physical_size` is included because a platform may report
@@ -1410,31 +1497,14 @@ fn next_resolution(modes: &[(u32, u32)], current: (u32, u32)) -> Option<(u32, u3
     }
 }
 
-/// Recolors the profile tabs and rewrites every row value when the selected
-/// profile changes.
+/// Recolors the profile tabs when the selected profile changes.
 pub(crate) fn apply_profile_tab(
     panes: Query<&VideoPane, Changed<VideoPane>>,
-    options: Res<GameOptions>,
     mut labels: Query<(&ProfileTabLabel, &mut TextColor)>,
-    // `Without<ResolutionValue>` is not cosmetic: the resolution readout is a
-    // `RowValue` too, so without it the two `&mut Text` queries overlap and
-    // Bevy's access check panics the whole schedule at startup (B0001).
-    // `refresh_row_values` below is filtered the same way.
-    mut values: Query<(&RowValue, &mut Text), (Without<ProfileTabLabel>, Without<ResolutionValue>)>,
-    mut resolution: Query<&mut Text, With<ResolutionValue>>,
 ) {
     let Some(pane) = panes.iter().next() else {
         return;
     };
-    // The two banks keep their own resolution (ids 503/504 vs 603/604), so the
-    // readout follows the tab like every quality row does.
-    let bank = match pane.profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    for mut text in resolution.iter_mut() {
-        *text = Text::new(resolution_text(bank.width, bank.height));
-    }
     for (label, mut color) in labels.iter_mut() {
         color.0 = if label.0 == pane.profile {
             ACTIVE_PROFILE_COLOR
@@ -1442,40 +1512,66 @@ pub(crate) fn apply_profile_tab(
             VALUE_COLOR
         };
     }
-    for (value, mut text) in values.iter_mut() {
-        let Some(row) = DETAIL_ROWS.iter().find(|r| r.id == value.id) else {
-            continue;
-        };
-        *text = Text::new(row_value_text(row, &options, pane.profile));
-    }
 }
 
-/// Rewrites row values after an edit, so a click shows its effect.
+/// Keeps the readouts that are not the config's showing what is in effect, in
+/// the bank of the selected tab: the two banks keep their own resolution (ids
+/// 503/504 vs 603/604), so a readout follows the tab like every quality row.
+///
+/// Every frame, like [`refresh_extra_rows`]: what a readout says also moves
+/// with the config (the bloom switch), which `options` does not tell of.
 pub(crate) fn refresh_row_values(
     options: Res<GameOptions>,
+    config: Res<ClientConfig>,
+    tables: Res<Tables>,
     panes: Query<&VideoPane>,
-    mut values: Query<(&RowValue, &mut Text), Without<ResolutionValue>>,
-    mut resolution: Query<&mut Text, With<ResolutionValue>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    // The `Without`s are not cosmetic: without them the `&mut Text` queries
+    // overlap and Bevy's access check panics the whole schedule at startup
+    // (B0001).
+    mut values: Query<
+        (&RowValue, &mut Text, &mut TextColor),
+        (Without<ResolutionValue>, Without<BrightnessValue>),
+    >,
+    mut resolution: Query<&mut Text, (With<ResolutionValue>, Without<BrightnessValue>)>,
+    mut brightness: Query<&mut Text, (With<BrightnessValue>, Without<ResolutionValue>)>,
 ) {
-    if !options.is_changed() {
-        return;
-    }
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    let wanted = resolution_text(bank.width, bank.height);
+    let bank = bank_of(&options, profile);
+    let window = windows
+        .iter()
+        .next()
+        .map(|w| (w.physical_width(), w.physical_height()));
+    let (width, height) = shown_size(bank, window);
     for mut text in resolution.iter_mut() {
+        let wanted = resolution_text(width, height);
         if text.0 != wanted {
-            *text = Text::new(wanted.clone());
+            *text = Text::new(wanted);
         }
     }
-    for (value, mut text) in values.iter_mut() {
+    for mut text in brightness.iter_mut() {
+        let wanted = brightness_word(&tables.ui_strings, bank.brightness);
+        if text.0 != wanted {
+            *text = Text::new(wanted);
+        }
+    }
+    for (value, mut text, mut color) in values.iter_mut() {
         let Some(row) = DETAIL_ROWS.iter().find(|r| r.id == value.id) else {
             continue;
         };
-        *text = Text::new(row_value_text(row, &options, profile));
+        let wanted = live_row_text(row, &options, profile, &config);
+        if text.0 != wanted {
+            *text = Text::new(wanted);
+        }
+        // dimmed while the condition is unmet, as in `refresh_config_rows`
+        let wanted = if live_row_requires(row.id).met(&config) {
+            VALUE_COLOR
+        } else {
+            UNBACKED_COLOR
+        };
+        if color.0 != wanted {
+            color.0 = wanted;
+        }
     }
 }
 
@@ -1508,11 +1604,7 @@ pub(crate) fn apply_bloom_option(
         return;
     }
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    let on = bank.quality.get(&BLOOM_ID).copied().unwrap_or(1) != 0;
+    let on = live_row_value(bank_of(&options, profile), BLOOM_ID) != 0;
 
     for (entity, target, scaled) in cameras.iter() {
         if !shows_the_world(target, scaled) {
@@ -1537,9 +1629,154 @@ pub(crate) fn apply_bloom_option(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Brightness
+//
+// `GDR_OPT_VIDEO_SP_BR` is a combo box of five steps (`ifoption_video.txt:44`).
+// What the original does with the byte it stores (ids 502/602) is `[U]`: the real
+// `SROptionSet.dat` measured holds 0 in both banks, and the picture most likely
+// goes through the gamma ramp of the display. Here a step is the exposure of the
+// world cameras.
+// ---------------------------------------------------------------------------
+
+/// The five steps of the control, in the order and with the words of
+/// textuisystem :946-950 `[V]`.
+const BRIGHTNESS_STEPS: [(&str, &str); 5] = [
+    ("UIIT_STT_VERY_DARK", "Very Dark"),
+    ("UIIT_STT_DARK", "Dark"),
+    ("UIIT_STT_NORMAL", "Normal"),
+    ("UIIT_STT_LIGHT", "Bright"),
+    ("UIIT_STT_VERY_LIGHT", "Very bright"),
+];
+
+/// The step that leaves the picture as it is.
+const BRIGHTNESS_NORMAL: usize = 2;
+
+/// How many stops brighter than Normal each step makes the picture (a stop is a
+/// doubling of the light). `[U]`: five steps like the original's combo box and
+/// its byte (ids 502/602), symmetric around Normal, the size of a step chosen
+/// by eye until a film shows them.
+const BRIGHTNESS_EV: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+
+/// The step a stored byte stands for. 0 is the byte of a profile nobody has
+/// touched, and every saved `user_settings.yaml` holds it, so it is Normal:
+/// counted from 0, the steps would turn every saved profile dark. 1..=5 are the
+/// steps in order. A byte that cannot be a step is Normal too, so an imported
+/// `SROptionSet.dat` can never make the picture black.
+fn brightness_step(byte: u8) -> usize {
+    let step = usize::from(byte).wrapping_sub(1);
+    if step < BRIGHTNESS_STEPS.len() {
+        step
+    } else {
+        BRIGHTNESS_NORMAL
+    }
+}
+
+/// The byte that stands for `step`.
+fn brightness_byte(step: usize) -> u8 {
+    step as u8 + 1
+}
+
+/// The byte of the step after the one `byte` stands for, round.
+fn next_brightness(byte: u8) -> u8 {
+    brightness_byte((brightness_step(byte) + 1) % BRIGHTNESS_STEPS.len())
+}
+
+/// The word of the step `byte` stands for, from the player's textuisystem.
+fn brightness_word(ui_strings: &ClientUiStrings, byte: u8) -> String {
+    let (key, english) = BRIGHTNESS_STEPS[brightness_step(byte)];
+    ui_strings.get_or(key, english).to_string()
+}
+
+/// The exposure the step asks of the world cameras; `None` for Normal, which is
+/// the cameras' own.
+fn brightness_exposure(byte: u8) -> Option<Exposure> {
+    let stops = BRIGHTNESS_EV[brightness_step(byte)];
+    (stops != 0.0).then(|| Exposure {
+        ev100: Exposure::default().ev100 - stops,
+    })
+}
+
+/// Marks the brightness value text, so [`refresh_row_values`] can rewrite it.
+#[derive(Component)]
+pub(crate) struct BrightnessValue;
+
+/// Lays the brightness step of the bank in force over the world cameras, as
+/// their exposure. It scales what the cameras light: the ground, the buildings,
+/// the characters. What is drawn unlit keeps its colours: the sky, the water,
+/// the effects and the UI.
+///
+/// Every frame with a compare, unlike [`apply_bloom_option`]: a camera comes
+/// with each scene, after the last change of the options, and the saved step
+/// has to reach it. Normal removes the component, which gives the camera its
+/// own exposure back.
+pub(crate) fn apply_brightness_option(
+    options: Res<GameOptions>,
+    panes: Query<&VideoPane>,
+    cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>, Option<&Exposure>), With<Camera3d>>,
+    mut commands: Commands,
+) {
+    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
+    let wanted = brightness_exposure(bank_of(&options, profile).brightness);
+    for (entity, target, scaled, exposure) in cameras.iter() {
+        if !shows_the_world(target, scaled) || exposure.map(|e| e.ev100) == wanted.map(|e| e.ev100)
+        {
+            continue;
+        }
+        match wanted {
+            Some(exposure) => {
+                commands.entity(entity).insert(exposure);
+            }
+            None => {
+                commands.entity(entity).remove::<Exposure>();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::hud::window_smoke::layout_app;
+    use bevy::camera::ImageRenderTarget;
+    use bevy::ui::ComputedNode;
+    use bevy::window::WindowRef;
+
+    /// The whole pane, laid out.
+    fn laid_out() -> App {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        let assets = app.world().resource::<AssetServer>().clone();
+        let (strings, options) = (ClientUiStrings::default(), GameOptions::default());
+        let mut commands = app.world_mut().commands();
+        commands
+            .spawn(Node::default())
+            .with_children(|pane| spawn_video_pane(pane, &assets, &strings, &options));
+        app.world_mut().flush();
+        app.update();
+        app
+    }
+
+    /// The list shows nine of its 18 rows. The others, among them the preset,
+    /// the render scale and the grass, have to be there at their full height,
+    /// for the wheel and the bar to reach them.
+    #[test]
+    fn the_detail_list_scrolls_through_all_its_rows() {
+        let mut app = laid_out();
+        let world = app.world_mut();
+        let mut nodes = world.query::<(&Node, &ComputedNode)>();
+        let (_, list) = nodes
+            .iter(world)
+            .find(|(node, _)| node.overflow == Overflow::scroll_y())
+            .expect("one list scrolls");
+        assert_eq!(list.size().y, LIST_H);
+        let rows = (DETAIL_ROWS.len() + EXTRA_ROWS.len()) as f32;
+        assert_eq!(list.content_size().y, rows * ROW_H);
+        let squeezed = nodes
+            .iter(world)
+            .filter(|(node, computed)| node.height == Val::Px(ROW_H) && computed.size().y != ROW_H)
+            .count();
+        assert_eq!(squeezed, 0, "rows squeezed below their height");
+    }
 
     /// The resolution is a *control*. The pure stepper must
     /// visit every mode the monitor offers and come back — a combo box that
@@ -1788,6 +2025,135 @@ mod tests {
             row_value_text(bloom, &options, GraphicProfileTab::Two),
             "Off"
         );
+    }
+
+    /// A profile nobody has touched is empty, and the cameras show bloom then.
+    /// The row said Off, and the first click turned bloom off with the row
+    /// still saying Off.
+    #[test]
+    fn a_fresh_profile_shows_bloom_on_and_the_first_click_turns_it_off() {
+        let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
+        let mut options = GameOptions::default();
+        let shown = |options: &GameOptions| row_value_text(bloom, options, GraphicProfileTab::One);
+        assert_eq!(shown(&options), "On");
+        toggle_live_row(&mut options.video.graphic1, BLOOM_ID);
+        assert_eq!(shown(&options), "Off");
+        toggle_live_row(&mut options.video.graphic1, BLOOM_ID);
+        assert_eq!(shown(&options), "On");
+    }
+
+    /// With the bloom switch off in the config (the presets low and medium have
+    /// it so) the row changes nothing, and says what stands in its way.
+    #[test]
+    fn bloom_that_the_config_switches_off_says_so() {
+        let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
+        let options = GameOptions::default();
+        let shown =
+            |config: &ClientConfig| live_row_text(bloom, &options, GraphicProfileTab::One, config);
+        let mut config = test_config();
+        config.graphics.bloom.enabled = true;
+        assert_eq!(shown(&config), "On");
+        config.graphics.bloom.enabled = false;
+        assert_eq!(shown(&config), "On (disabled in config)");
+    }
+
+    /// Until a size is chosen the bank holds 1920x1080, and the row showed that
+    /// whatever the window was. It shows the window's size then, and the chosen
+    /// one after.
+    #[test]
+    fn the_resolution_row_shows_the_window_until_a_size_is_chosen() {
+        let mut bank = GraphicProfile::default();
+        assert_eq!(shown_size(&bank, Some((1440, 900))), (1440, 900));
+        assert_eq!(shown_size(&bank, None), (1920, 1080), "no window to ask");
+        (bank.width, bank.height) = (2560, 1440);
+        assert_eq!(shown_size(&bank, Some((1440, 900))), (2560, 1440));
+    }
+
+    /// Every step reads back as itself, and five clicks go round.
+    #[test]
+    fn the_brightness_stepper_goes_round_its_five_steps() {
+        for step in 0..BRIGHTNESS_STEPS.len() {
+            assert_eq!(brightness_step(brightness_byte(step)), step);
+        }
+        let mut byte = brightness_byte(0);
+        let mut seen = Vec::new();
+        for _ in 0..BRIGHTNESS_STEPS.len() {
+            seen.push(brightness_step(byte));
+            byte = next_brightness(byte);
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 4]);
+        assert_eq!(byte, brightness_byte(0));
+    }
+
+    /// Every profile saved before this control did anything holds 0, and none
+    /// of them may change its look. What cannot be a step is Normal as well.
+    #[test]
+    fn a_byte_that_is_no_step_is_normal() {
+        assert_eq!(GraphicProfile::default().brightness, 0);
+        for byte in [0, 6, 100, 255] {
+            assert_eq!(brightness_step(byte), BRIGHTNESS_NORMAL, "byte {byte}");
+            assert!(brightness_exposure(byte).is_none(), "byte {byte}");
+        }
+        assert!(brightness_exposure(brightness_byte(BRIGHTNESS_NORMAL)).is_none());
+    }
+
+    /// More light is a lower EV100: from the dark end to the bright end the
+    /// exposure goes down through the cameras' own at Normal.
+    #[test]
+    fn brighter_steps_have_a_lower_ev100() {
+        let own = Exposure::default().ev100;
+        let ev100: Vec<f32> = (0..BRIGHTNESS_STEPS.len())
+            .map(|step| brightness_exposure(brightness_byte(step)).map_or(own, |e| e.ev100))
+            .collect();
+        assert!(ev100.windows(2).all(|pair| pair[0] > pair[1]), "{ev100:?}");
+        assert_eq!(ev100[BRIGHTNESS_NORMAL], own);
+    }
+
+    /// The step reaches the cameras that show the world, and only those: the
+    /// portrait draws into an image of its own. Normal gives the camera its
+    /// own exposure back.
+    #[test]
+    fn the_brightness_step_sets_the_exposure_of_the_world_cameras() {
+        let mut app = App::new();
+        app.init_resource::<GameOptions>()
+            .add_systems(Update, apply_brightness_option);
+        let world = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Window(WindowRef::Primary),
+            ))
+            .id();
+        let portrait_image = Handle::<Image>::default();
+        let portrait = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Image(ImageRenderTarget::from(portrait_image)),
+            ))
+            .id();
+        let ev100 = |app: &App, camera| app.world().get::<Exposure>(camera).map(|e| e.ev100);
+
+        app.update();
+        assert_eq!(ev100(&app, world), None, "nobody has touched the profile");
+
+        let brightest = brightness_byte(BRIGHTNESS_STEPS.len() - 1);
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .video
+            .graphic1
+            .brightness = brightest;
+        app.update();
+        assert_eq!(ev100(&app, world), Some(Exposure::default().ev100 - 1.0));
+        assert_eq!(ev100(&app, portrait), None);
+
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .video
+            .graphic1
+            .brightness = 0;
+        app.update();
+        assert_eq!(ev100(&app, world), None);
     }
 
     /// The grass rows are openroad additions, and #366 is the reason: the

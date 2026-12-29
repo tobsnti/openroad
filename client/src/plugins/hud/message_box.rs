@@ -160,15 +160,25 @@ impl MessageBoxes<'_, '_> {
         controls: &[Element],
         wanted: impl Fn(i32) -> bool,
     ) -> LayoutEntities {
-        let s = hud_scale();
         let part = self
             .commands
             .spawn((
-                abs_node((0.0, down, on.size.0, on.size.1), s),
+                plate_node((0.0, down, on.size.0, on.size.1)),
                 Pickable::IGNORE,
                 ChildOf(on.plate),
             ))
             .id();
+        self.draw_on(part, controls, wanted)
+    }
+
+    /// Draw them on a node that is no box, where the file has them.
+    pub fn draw_on(
+        &mut self,
+        part: Entity,
+        controls: &[Element],
+        wanted: impl Fn(i32) -> bool,
+    ) -> LayoutEntities {
+        let s = hud_scale();
         let shown = controls
             .iter()
             .filter(|control| id_of(control).is_some_and(&wanted));

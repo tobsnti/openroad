@@ -56,6 +56,7 @@ fn spawn_edge_marks(mut commands: Commands, cameras: Query<Entity, With<Camera2d
         },
         layer::STANDING,
         UiTargetCamera(camera),
+        Pickable::IGNORE,
     ));
 }
 

@@ -408,7 +408,8 @@ pub enum TerrainLightingMode {
 }
 
 impl TerrainRenderParams {
-    /// GPU layout: three vec4s — `[0]` = lightmap UV scale.xy + offset.zw,
+    /// GPU layout: the first three vec4s of binding 6 (the fourth is
+    /// [`TerrainSnowCover`]'s) — `[0]` = lightmap UV scale.xy + offset.zw,
     /// `[1].x` = lighting mode as float (the shader branches on `< 0.5`),
     /// `[1].yzw` + `[2].xy` = the splat repeat factors for codes 0..32,
     /// `[2].z` = lightmap strength (1 = multiply baked lightmap into albedo,
@@ -433,6 +434,30 @@ impl TerrainRenderParams {
         ]
     }
 }
+
+/// Snow lying on the ground: `terrain_params[3]`, behind the three vec4s of
+/// [`TerrainRenderParams`]. Its own resource with its own write
+/// (`write_terrain_snow`) because the weather owns it, not the config: the
+/// config and render-debug rebuilds replace that whole struct and would wipe
+/// it. Written by `environment::snow_cover`.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+#[extract_app(RenderApp)]
+pub struct TerrainSnowCover {
+    /// How much has settled: 0 = bare ground, as in the original, up to 1.
+    pub amount: f32,
+    /// The ground tile the snow is drawn with, a `tile2d.ifo` id.
+    pub tile: u16,
+}
+
+impl TerrainSnowCover {
+    /// `.x` = amount (the shader skips the cover at 0), `.y` = tile id.
+    fn to_gpu(&self) -> [f32; 4] {
+        [self.amount, f32::from(self.tile), 0.0, 0.0]
+    }
+}
+
+/// Byte offset of [`TerrainSnowCover`] in the params buffer: `terrain_params[3]`.
+const SNOW_COVER_OFFSET: u64 = 3 * 16;
 
 /// The shared render-world buffer behind [`TerrainRenderParams`], bound by
 /// every splat material's bind group (binding 6).
@@ -469,10 +494,12 @@ impl Plugin for TerrainAmbientRatioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainAmbientRatio>()
             .init_resource::<TerrainRenderParams>()
+            .init_resource::<TerrainSnowCover>()
             .init_resource::<crate::assets::tile_layers::TerrainTileLayers>()
             .add_plugins((
                 ExtractResourcePlugin::<TerrainAmbientRatio>::default(),
                 ExtractResourcePlugin::<TerrainRenderParams>::default(),
+                ExtractResourcePlugin::<TerrainSnowCover>::default(),
                 ExtractResourcePlugin::<TerrainTileArrays>::default(),
             ))
             .add_systems(
@@ -503,7 +530,11 @@ impl Plugin for TerrainAmbientRatioPlugin {
             )
             .add_systems(
                 Render,
-                (write_terrain_ambient_ratio, write_terrain_params)
+                (
+                    write_terrain_ambient_ratio,
+                    write_terrain_params,
+                    write_terrain_snow,
+                )
                     .in_set(RenderSystems::PrepareResources),
             );
     }
@@ -591,9 +622,11 @@ fn init_terrain_ambient_ratio_buffer(mut commands: Commands, render_device: Res<
 }
 
 fn init_terrain_params_buffer(mut commands: Commands, render_device: Res<RenderDevice>) {
+    let mut params = TerrainRenderParams::default().to_gpu().to_vec();
+    params.extend(TerrainSnowCover::default().to_gpu());
     let buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
         label: "terrain_render_params_shared_buffer".into(),
-        contents: bytemuck::cast_slice(&TerrainRenderParams::default().to_gpu()),
+        contents: bytemuck::cast_slice(&params),
         usage: BufferUsages::COPY_DST | BufferUsages::UNIFORM,
     });
     commands.insert_resource(TerrainRenderParamsBuffer(buffer));
@@ -609,6 +642,23 @@ fn write_terrain_params(
     };
     if params.is_changed() {
         queue.write_buffer(&buffer.0, 0, bytemuck::cast_slice(&params.to_gpu()));
+    }
+}
+
+fn write_terrain_snow(
+    snow: Option<Res<TerrainSnowCover>>,
+    buffer: Option<Res<TerrainRenderParamsBuffer>>,
+    queue: Res<RenderQueue>,
+) {
+    let (Some(snow), Some(buffer)) = (snow, buffer) else {
+        return;
+    };
+    if snow.is_changed() {
+        queue.write_buffer(
+            &buffer.0,
+            SNOW_COVER_OFFSET,
+            bytemuck::cast_slice(&snow.to_gpu()),
+        );
     }
 }
 
@@ -802,8 +852,8 @@ impl AsBindGroup for TerrainBlockSplatMaterial {
                     view_dimension: TextureViewDimension::D2,
                 },
             ),
-            // 6: shared global terrain render params (3 x vec4)
-            fragment(6, uniform_binding(48)),
+            // 6: shared global terrain render params (4 x vec4, the last the snow cover)
+            fragment(6, uniform_binding(64)),
             fragment(7, tile_array_binding()),
             fragment(8, tile_array_binding()),
             fragment(9, tile_array_binding()),
@@ -958,6 +1008,21 @@ mod tests {
         }
         .to_gpu();
         assert_eq!(off[..11], full[..11]);
+    }
+
+    /// The snow cover sits right behind the twelve config floats, where the
+    /// shader reads `terrain_params[3]`, and starts bare: the startup write
+    /// must not change a pixel either.
+    #[test]
+    fn the_snow_cover_rides_in_the_fourth_vec4_and_starts_bare() {
+        let params = TerrainRenderParams::default().to_gpu();
+        assert_eq!(std::mem::size_of_val(&params) as u64, SNOW_COVER_OFFSET);
+        assert_eq!(TerrainSnowCover::default().to_gpu(), [0.0; 4]);
+        let cover = TerrainSnowCover {
+            amount: 0.5,
+            tile: 104,
+        };
+        assert_eq!(cover.to_gpu(), [0.5, 104.0, 0.0, 0.0]);
     }
 
     /// The config word is deserialized into this very enum, so the three
