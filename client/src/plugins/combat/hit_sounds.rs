@@ -42,7 +42,7 @@ impl FighterItem<'_, '_> {
         self.kind.is_none_or(|kind| *kind == RemoteEntity::Player)
     }
 
-    fn is_berserk(&self) -> bool {
+    pub(super) fn is_berserk(&self) -> bool {
         self.body == Some(&BodyState(BODY_STATE_BERSERK))
     }
 
