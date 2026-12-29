@@ -11,9 +11,10 @@
 //! the owner's nameplate (`plugins::hud::nameplates`), and how he sits there is
 //! with the other postures (`plugins::player::sit`).
 //!
-//! What stands there is the model of the owner's race ([`StallModel`]), as a
-//! child of the owner. `decoration_id` names an item whose model stands there
-//! instead, 0 for none [F OpenVSRO, 3fd41c714]; it is **carried, not drawn**.
+//! What stands there is the model of the item that `decoration_id` names, the booth that its owner
+//! bought in the item mall; where it names none, or none that is known, the model of the owner's
+//! race ([`StallModel`]). It is a child of the owner
+//! [F OpenVSRO, e404152d5: `CICUser::SetStallOpen`].
 
 use bevy::prelude::*;
 
@@ -22,13 +23,14 @@ use packets::agent::stall::{EntityStallCreate, EntityStallDestroy, EntityStallTi
 use crate::assets::textdata::characterdata::CharacterDataRow;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::textdata::Tables;
 
 /// Present on an entity that is running a player stall.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct StallOwner {
     /// The stall's title, as the server sent it. Shown over the owner.
     pub title: String,
-    /// See the module note.
+    /// The item whose model stands in place of the race's, 0 for none.
     pub decoration_id: u32,
 }
 
@@ -51,11 +53,18 @@ impl StallModel {
 #[derive(Component)]
 struct StallStand;
 
+/// The model of the item `decoration_id`, if there is such an item and it has one.
+fn booth_model(tables: &Tables, decoration_id: u32) -> Option<String> {
+    let item = tables.item_data.get(&i32::try_from(decoration_id).ok()?)?;
+    item.resource_path()
+}
+
 /// The model comes and goes with the stall.
 fn show_stands(
-    opened: Query<(Entity, &StallModel, Has<MirroredResource>), Added<StallOwner>>,
+    opened: Query<(Entity, &StallOwner, &StallModel, Has<MirroredResource>), Added<StallOwner>>,
     mut closed: RemovedComponents<StallOwner>,
     stands: Query<(Entity, &ChildOf), With<StallStand>>,
+    tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
@@ -66,11 +75,15 @@ fn show_stands(
             }
         }
     }
-    for (owner, model, mirrored) in opened.iter() {
+    for (owner, stall, model, mirrored) in opened.iter() {
+        let booth = tables
+            .as_deref()
+            .and_then(|t| booth_model(t, stall.decoration_id));
+        let model = booth.unwrap_or_else(|| model.0.to_owned());
         let mut stand = commands.spawn((
             Name::from("stall"),
             StallStand,
-            UnloadedResource(asset_server.load(model.0)),
+            UnloadedResource(asset_server.load(model)),
             Transform::default(),
             Visibility::default(),
             ChildOf(owner),
@@ -161,7 +174,10 @@ impl Plugin for StallEntitiesPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
+    use crate::plugins::textdata::ClientItemData;
 
     fn app_with_entity(unique_id: u32) -> (App, Entity) {
         let mut app = App::new();
@@ -244,6 +260,48 @@ mod test {
         });
         app.update();
         assert!(app.world().get::<StallOwner>(entity).is_none());
+    }
+
+    /// A stall stands in the booth that its owner used, and in the model of its race where the
+    /// owner used none or the item is not known.
+    #[test]
+    fn the_stand_is_the_booth_of_the_decoration() {
+        let race = "data://res/item/china/item/cj_store.bsr";
+        for (decoration_id, stands_in) in [
+            (3847, "booth_mob_mangyang.bsr"),
+            (0, "cj_store.bsr"),
+            (3848, "cj_store.bsr"),
+        ] {
+            let mut columns = vec![String::from("0"); 161];
+            columns[52] = "item\\Avatar\\booth_mob_mangyang.bsr".into();
+            let item_data = ItemData([(3847, test_row(columns))].into());
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                AssetPlugin::default(),
+                NetworkEntitiesPlugin,
+                StallEntitiesPlugin,
+            ))
+            .init_asset::<crate::assets::bsr::resource::SroResource>()
+            .insert_resource(Tables {
+                item_data: ClientItemData::from_data(item_data),
+                ..default()
+            });
+            app.world_mut().spawn((NetworkId(4242), StallModel(race)));
+            app.world_mut().write_message(EntityStallCreate {
+                unique_id: 4242,
+                title: "Shop".to_string(),
+                decoration_id,
+            });
+            app.update();
+
+            let mut stands = app
+                .world_mut()
+                .query_filtered::<&UnloadedResource, With<StallStand>>();
+            let stand = stands.single(app.world()).expect("one stand");
+            let path = stand.0.path().map(ToString::to_string).unwrap_or_default();
+            assert!(path.ends_with(stands_in), "{decoration_id}: {path}");
+        }
     }
 
     /// The model stands with its owner while the stall is open, and only then.

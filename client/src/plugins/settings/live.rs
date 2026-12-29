@@ -230,7 +230,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                `texture_detail` above. `lens_flare`, `effect_quality`, \
                `objects.animate` and `view.character_distance` are live \
                (environment::lens_flare, effects::apply_effect_quality, \
-               animation_culling, map::view_range::cull_distant_characters). \
+               animation_culling, map::view_range::cull_distant_characters); \
+               so is `fireworks` (environment::fireworks reads it each frame). \
                `animation_lod` is live too (animation_lod reads it each \
                frame); `gpu_only_culling` reaches regions loaded afterwards \
                (gpu_culling). \
@@ -284,8 +285,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                settable: `video.preset_override` in user_settings.yaml, read \
                by main before ClientConfig::load so the chosen layer goes \
                under config.yaml — restart-only by construction, and the row \
-               says so. Brightness is the one control in the pane with no \
-               feature behind it, and it says so there",
+               says so. Brightness is not in the config: the step of the \
+               profile is laid over the exposure of the world cameras every \
+               frame (options_video::apply_brightness_option)",
     },
     SettingsGroup {
         field: "hud",

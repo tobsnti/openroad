@@ -30,6 +30,7 @@ use crate::plugins::hud::inventory::model::{body_wrapper, remove_attached_item};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::player::Player;
+use crate::plugins::skills::hold::hold;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
@@ -370,6 +371,7 @@ fn show_capes(
                 Visibility::default(),
                 ChildOf(who),
             ));
+            hold(&mut glow, row);
             if mirrored {
                 glow.insert(MirroredResource);
             }

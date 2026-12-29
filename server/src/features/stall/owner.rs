@@ -11,7 +11,7 @@ use packets::Packet;
 
 use super::network::in_town;
 use super::state::{NewWare, Stall, Stalls, NOT_TRADABLE};
-use super::{is_busy, listing, tell_everyone_at, BUSY, DECORATION};
+use super::{decoration, is_busy, listing, tell_everyone_at, BUSY};
 use crate::features::combat::api::break_off;
 use crate::features::movement::api::rise;
 use crate::held::held_item;
@@ -67,7 +67,7 @@ fn open(world: &mut World, session: SessionId, request: StallCreateRequest) -> R
         let shown = EntityStallCreate {
             unique_id: uid,
             title: stall.title().to_owned(),
-            decoration_id: DECORATION,
+            decoration_id: decoration::of(world, uid),
         };
         world.state_mut::<Stalls>().open(uid, stall);
         let observers = world.observers(uid);

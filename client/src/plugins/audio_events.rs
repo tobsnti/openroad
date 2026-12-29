@@ -37,7 +37,10 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
 use crate::plugins::net::entities::NetworkEntities;
@@ -118,6 +121,11 @@ const NEARLY_BROKEN: (&str, &str) = ("UI", "SND_EQDANGER");
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
 /// `UI / SND_POTION` -> `ui\itpotiondrink.wav` (80).
 const POTION: (&str, &str) = ("UI", "SND_POTION");
+/// `UI / SND_WARNING` -> `ui\Biff.wav` (80), described as a warning beep
+/// (`…/textdata/effectsound.txt:69`; `resinfo/effectsound.txt:64` agrees). That
+/// the game pane's "Warning Sound" row (`UIIT_STT_CAUTION_SOUND`) means this
+/// handle rests on the two names alone [U].
+const WARNING: (&str, &str) = ("UI", "SND_WARNING");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
 /// the class).
 const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
@@ -151,6 +159,8 @@ impl Plugin for AudioEventsPlugin {
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
                 play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
+                // The warning reads the HUD's vitals instead, gated the same way.
+                play_caution_sound.run_if(resource_exists::<PlayerVitals>),
             ),
         )
         .add_systems(
@@ -499,6 +509,39 @@ fn play_potion_sound(
     );
 }
 
+/// Whether a gauge has just fallen to the warning: one beep per drop, HP and MP
+/// each on its own. Whether the original repeats it while the value stays low
+/// is [U].
+fn fell(was: [bool; 2], now: [bool; 2]) -> bool {
+    (now[0] && !was[0]) || (now[1] && !was[1])
+}
+
+/// `SND_WARNING` when HP or MP falls to the warning the overlays show
+/// ([`PlayerVitals::low`]), unless `hud.low_vitals_caution_sound` is off.
+fn play_caution_sound(
+    vitals: Res<PlayerVitals>,
+    config: Res<ClientConfig>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut was_low: Local<[bool; 2]>,
+    mut commands: Commands,
+) {
+    let low = vitals.low(config.hud.low_vitals_caution_percent);
+    let beep = fell(*was_low, low) && config.hud.low_vitals_caution_sound;
+    *was_low = low;
+    let Some(tables) = tables.filter(|_| beep) else {
+        return;
+    };
+    play(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(WARNING),
+    );
+}
+
 /// `event1` of the `ITEM / SND_EQUIP` rows for a weapon, from its `TypeID4`.
 ///
 /// **Ours, and the reason is written down**: the table keys its 38 equip rows
@@ -537,6 +580,18 @@ fn equip_event1(type_ids: (u32, u32, u32, u32)) -> Option<&'static str> {
     }
 }
 
+/// `event1` of the `ITEM / SND_EQUIP` row of a worn item: the class of a weapon, or for the suit of
+/// a job the piece of clothes that the table has it ring as: the trader's the shoes, the thief's
+/// the robe, the hunter's the gauntlet [V PK2, effectsound.txt].
+fn equip_kind(row: &ItemDataRow) -> Option<&'static str> {
+    match row.suit() {
+        Some(1) => Some("TRADER"),
+        Some(2) => Some("THIEF"),
+        Some(3) => Some("HUNTER"),
+        _ => equip_event1(row.type_ids()?),
+    }
+}
+
 /// `SND_EQUIP` on 0x3038, local
 /// character only — the packet is broadcast for every entity in sight.
 fn play_equip_sound(
@@ -559,11 +614,7 @@ fn play_equip_sound(
         if !is_local {
             continue;
         }
-        let Some(event1) = items
-            .get(&(msg.ref_id as i32))
-            .and_then(|row| row.type_ids())
-            .and_then(equip_event1)
-        else {
+        let Some(event1) = items.get(&(msg.ref_id as i32)).and_then(equip_kind) else {
             continue;
         };
         play(
@@ -602,6 +653,9 @@ mod test {
         "\tUI\tSND_REPAIR\t-\t-\t-\t-\t0\tui\\\titRepair_c.wav\t80\trepair\t\r\n",
         "\tUI\tSND_ELIXIR_USE\t-\t-\t-\t-\t0\tui\\\tElixir_Use.wav\t50\telixir\t\r\n",
         "\tITEM\tSND_EQUIP\t-\tTSWORD\t-\t-\t0\tui\\\titPolearm.wav\t80\tequip\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tTRADER\t-\t-\t0\tui\\\titShoes.wav\t80\tsuit\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tTHIEF\t-\t-\t0\tui\\\titRobe.wav\t80\tsuit\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tHUNTER\t-\t-\t0\tui\\\titGauntlet.wav\t80\tsuit\t\r\n",
     );
 
     fn table() -> EffectSoundTable {
@@ -709,6 +763,15 @@ mod test {
         assert!(drunk(&used(0x08EC)));
         assert!(!drunk(&used(0x09EC)));
         assert!(!drunk(&ItemUseResponse::Error { code: 0x185B }));
+    }
+
+    /// One beep per drop of each gauge, none while it stays low or recovers.
+    #[test]
+    fn the_warning_beeps_once_per_drop_of_each_gauge() {
+        assert!(fell([false, false], [true, false]));
+        assert!(!fell([true, false], [true, false]));
+        assert!(fell([true, false], [true, true]));
+        assert!(!fell([true, true], [false, true]));
     }
 
     /// The click still sounds — and both variants can, which `first()` would
@@ -830,6 +893,40 @@ mod test {
         assert!(INTRO_FALLBACK_SOUNDS
             .iter()
             .any(|(_, handle, path)| *handle == "SND_ERROR" && *path == row.path));
+    }
+
+    /// The suit of a job rings as the piece of clothes that the table keys its job by, and a weapon
+    /// as before. The thief's suit rings the robe.
+    #[test]
+    fn a_suit_rings_as_the_table_keys_its_job() {
+        let row = |type_ids: [u32; 4]| {
+            let mut fields = vec![String::from("0"); 161];
+            for (column, id) in (9..).zip(type_ids) {
+                fields[column] = id.to_string();
+            }
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let suits = [[3, 1, 7, 1], [3, 1, 7, 2], [3, 1, 7, 3], [3, 1, 6, 8]];
+        let kinds = suits.map(|type_ids| equip_kind(&row(type_ids)));
+        assert_eq!(
+            kinds,
+            [
+                Some("TRADER"),
+                Some("THIEF"),
+                Some("HUNTER"),
+                Some("TSWORD")
+            ]
+        );
+
+        let t = table();
+        let file = |kind: Option<&'static str>| {
+            let address = SoundAddress::new("ITEM", "SND_EQUIP").with_events([kind, None, None]);
+            t.first(&address).map(|row| row.path.clone())
+        };
+        let files = kinds.map(file);
+        let wanted = ["itshoes", "itrobe", "itgauntlet", "itpolearm"];
+        let wanted = wanted.map(|name| Some(format!("prim/snd/ui/{name}.wav")));
+        assert_eq!(files, wanted);
     }
 
     #[test]

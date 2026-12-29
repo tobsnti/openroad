@@ -8,6 +8,7 @@
 //! `ClientConfig` group (#647).
 
 pub mod edit_session;
+pub mod extras;
 pub mod keymap;
 pub mod live;
 pub mod options;

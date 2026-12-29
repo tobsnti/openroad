@@ -2,11 +2,13 @@
 //! of the account, wherever the player is `[F OpenVSRO, e404152d5: CIFOpenMarketAlramGuide,
 //! CNIFOpenMarketAlramWnd, CNIFOpenMarketAlramSlot]`.
 //!
-//! The mark has the second place of the row under the minimap, beside that of a new letter. It
-//! pulses once a good was sold or nobody bought it in time, until the player looks at the list.
+//! The mark stands among those at the edge of the screen ([`edge_marks`]). It glows once a good
+//! was sold or nobody bought it in time, until the player looks at the list.
+//!
+//! [`edge_marks`]: crate::plugins::hud::edge_marks
 
 use bevy::prelude::*;
-use bevy::ui::{ScrollPosition, UiTargetCamera};
+use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::Activate;
 use packets::agent::consignment::{
     consignment_state, ConsignedGood, ConsignmentListResponse, ConsignmentUpdate,
@@ -15,22 +17,16 @@ use sro_layout::tree::{Art, LayoutNode};
 
 use super::model::{now, Consignment};
 use super::ui::{button, name};
-use crate::plugins::hud::edge_marks::pulse;
+use crate::plugins::hud::edge_marks::{mark, Calm, EdgeMarks};
 use crate::plugins::hud::file_window::{small_font, FileWindows};
-use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::rect_of;
-use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::textdata::Tables;
-use crate::scenes::SceneState;
 
-/// The second place of the row, from the top right corner of the screen.
-const LEFT: f32 = -90.0;
-const TOP: f32 = 180.0;
-const SIDE: f32 = 40.0;
-
-const MARK_DDJ: &str = "media://icon/etc/sell_icon_1.ddj";
-/// Lies over the mark, and comes and goes.
-const GLOW_DDJ: &str = "media://icon/etc/sell_icon_2.ddj";
+/// The mark, and its glow.
+const MARK_ART: [&str; 2] = [
+    "media://icon/etc/sell_icon_1.ddj",
+    "media://icon/etc/sell_icon_2.ddj",
+];
 
 const LAYOUT: &str = "media://res_ui/open_market_2.2dt";
 /// What the frame of the window leaves of the 339 x 331 in the file.
@@ -100,9 +96,6 @@ pub struct Notice {
 pub struct TicketMark;
 
 #[derive(Component)]
-pub struct TicketGlow;
-
-#[derive(Component)]
 pub struct NoticeWindow;
 
 /// The rows go in here, each like this one of the file.
@@ -135,7 +128,7 @@ pub fn show_mark(
     state: Res<Consignment>,
     notice: Res<Notice>,
     asset_server: Res<AssetServer>,
-    cameras: Query<Entity, With<Camera2d>>,
+    rows: Query<Entity, With<EdgeMarks>>,
     marks: Query<Entity, With<TicketMark>>,
     mut commands: Commands,
 ) {
@@ -145,60 +138,31 @@ pub fn show_mark(
         }
         return;
     }
-    let Some(camera) = cameras.iter().next().filter(|_| marks.is_empty()) else {
+    let there = marks.iter().next();
+    let Some(row) = rows.iter().next() else {
         return;
     };
-    let picture = |path: &'static str| {
-        let image = ImageNode {
-            image: asset_server.load(path),
-            image_mode: NodeImageMode::Stretch,
-            ..default()
-        };
-        (plate_node((0.0, 0.0, SIDE, SIDE)), image, Pickable::IGNORE)
-    };
-    let corner = Node {
-        position_type: PositionType::Absolute,
-        right: Val::ZERO,
-        top: Val::ZERO,
-        ..default()
-    };
-    commands
-        .spawn((
+    if there.is_some() && !notice.is_changed() {
+        return;
+    }
+    let ticket = there.unwrap_or_else(|| {
+        let ticket = (
             TicketMark,
             Name::from("Consignment Ticket Mark"),
-            corner,
-            layer::STANDING,
-            UiTargetCamera(camera),
-            DespawnOnExit(SceneState::GameWorld),
-        ))
-        .with_children(|corner| {
-            corner
-                .spawn((
-                    button(),
-                    plate_node((LEFT, TOP, SIDE, SIDE)),
-                    children![picture(MARK_DDJ), (TicketGlow, picture(GLOW_DDJ))],
-                ))
-                .observe(|_: On<Activate>, mut notice: ResMut<Notice>| {
-                    notice.open = true;
-                    notice.unseen = false;
-                });
-        });
-}
-
-pub fn pulse_mark(
-    time: Res<Time>,
-    notice: Res<Notice>,
-    mut glows: Query<&mut ImageNode, With<TicketGlow>>,
-) {
-    let alpha = match notice.unseen {
-        true => pulse(time.elapsed_secs()),
-        false => 0.0,
-    };
-    for mut glow in &mut glows {
-        let color = glow.color.with_alpha(alpha);
-        if glow.color != color {
-            glow.color = color;
-        }
+            mark(&asset_server, MARK_ART),
+            ChildOf(row),
+        );
+        let look = |_: On<Activate>, mut notice: ResMut<Notice>| {
+            notice.open = true;
+            notice.unseen = false;
+        };
+        commands.spawn(ticket).observe(look).id()
+    });
+    let mut ticket = commands.entity(ticket);
+    if notice.unseen {
+        ticket.remove::<Calm>();
+    } else {
+        ticket.insert(Calm);
     }
 }
 
@@ -307,23 +271,23 @@ pub fn list_goods(
         let mut plate = pattern.0.clone();
         (plate.rect.x, plate.rect.y) = (0, at * PITCH);
         let (parent, _) = files.spawn(&plate, list);
-        for mut part in plate.children {
-            let head = match row {
-                Row::Head(group, _) if part.id == FOLD => Some(group),
-                Row::Good(_) if part.id == FOLD => continue,
-                _ => None,
+        // **Ours**: a press anywhere on a head folds it, not on its button alone.
+        if let Row::Head(group, _) = row {
+            let fold = move |_: On<Activate>, mut notice: ResMut<Notice>| {
+                notice.unfolded = (notice.unfolded != Some(group)).then_some(group);
             };
-            if head.is_some() && head == notice.unfolded {
-                part.art = Art::Image(UNFOLDED_ART.to_owned());
+            let mut head = files.commands.entity(parent);
+            head.insert(button()).observe(fold);
+        }
+        for mut part in plate.children {
+            match row {
+                Row::Good(_) if part.id == FOLD => continue,
+                Row::Head(group, _) if part.id == FOLD && notice.unfolded == Some(group) => {
+                    part.art = Art::Image(UNFOLDED_ART.to_owned());
+                }
+                _ => {}
             }
-            let (control, text) = files.spawn(&part, parent);
-            if let Some(group) = head {
-                let fold = move |_: On<Activate>, mut notice: ResMut<Notice>| {
-                    notice.unfolded = (notice.unfolded != Some(group)).then_some(group);
-                };
-                let mut control = files.commands.entity(control);
-                control.insert(button()).observe(fold);
-            }
+            let (_, text) = files.spawn(&part, parent);
             let words = words(&files.tables, part.id, &row, most_goods);
             let (Some(text), Some(words)) = (text, words) else {
                 continue;
@@ -402,8 +366,8 @@ mod tests {
             let mut marks = app.world_mut().query_filtered::<Entity, With<TicketMark>>();
             let mark = marks.iter(app.world()).next()?;
             assert!(app.world().resource::<Notice>().unseen);
-            let button = app.world().get::<Children>(mark)?[0];
-            app.world_mut().trigger(Activate { entity: button });
+            assert!(!app.world().entity(mark).contains::<Calm>());
+            app.world_mut().trigger(Activate { entity: mark });
             app.update();
             assert_eq!(marks.iter(app.world()).count(), 0, "the list is there");
             let notice = std::mem::take(&mut *app.world_mut().resource_mut::<Notice>());

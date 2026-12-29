@@ -39,8 +39,10 @@ fn a_guild_goes_back_to_its_fortress_and_not_again_for_ten_minutes() {
     assert_eq!(asks(&mut world, hero, 0), refusal(1));
 
     send(&mut world, hero, SiegeReturnRequest { fortress_id: 1 });
-    let what = WaitUpdate::FORTRESS;
-    let waits = wire(WaitUpdate::Again { what, seconds: 600 });
+    let waits = wire(WaitUpdate::Penalty {
+        penalty: WaitUpdate::FORTRESS,
+        seconds: 600,
+    });
     assert!(frames(&mut world, hero).contains(&waits));
     let uid = arrive(&mut world, hero);
     let at = world.player(uid).unwrap().character.position;

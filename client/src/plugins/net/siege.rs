@@ -1,14 +1,16 @@
 //! Which guild holds which fortress (`0x385F`): of all of them when the character comes into
 //! the world, and of one when a guild takes it. The banner of a fortress town and the world map
 //! say it. The war for them is kept too, as far as the notices and the counters of the player
-//! need it.
+//! need it, and what an official of the fortresses says of the application for it.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use bevy::prelude::*;
 use packets::agent::siege::{FortressStatus, SiegeUpdate};
-use packets::agent::siege_request::{SiegeResponse, SiegeReturnResponse};
+use packets::agent::siege_request::{
+    OwnApplication, PlanTime, SiegeDone, SiegeResponse, SiegeReturnResponse,
+};
 
 use crate::plugins::error_text::Refusal;
 
@@ -177,6 +179,67 @@ fn on_war_update(
     }
 }
 
+/// What an official of the fortresses has told of the next war and of the application for it
+/// (0xB05E 6 to 8), for the window that shows it. `None` while that window is closed: the plan
+/// opens it and its close clears it.
+#[derive(Resource, Default, Clone, Debug, PartialEq)]
+pub struct FortressApplication(pub Option<Application>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Application {
+    /// When the next war is, and when its applications are taken. `None` without a plan: the
+    /// server then sends zeros.
+    pub war: Option<[PlanTime; 2]>,
+    pub applications: Option<[PlanTime; 2]>,
+    /// What the guild of the player applied for.
+    pub own: Option<OwnApplication>,
+}
+
+fn span(from: &PlanTime, to: &PlanTime) -> Option<[PlanTime; 2]> {
+    let zero = PlanTime::default();
+    (*from != zero || *to != zero).then(|| [from.clone(), to.clone()])
+}
+
+/// The plan, and the application of the guild, are those of the last answer. A yes to an
+/// application or to taking it back changes that application, and only in an open window.
+fn on_application(
+    mut answers: MessageReader<SiegeResponse>,
+    mut application: ResMut<FortressApplication>,
+) {
+    for answer in answers.read() {
+        let SiegeResponse::Done(done) = answer else {
+            continue;
+        };
+        let shown = application.0.clone();
+        let now = match done {
+            SiegeDone::Application {
+                war_begins,
+                war_ends,
+                applications_open,
+                applications_close,
+                own,
+            } => Some(Application {
+                war: span(war_begins, war_ends),
+                applications: span(applications_open, applications_close),
+                own: own.clone(),
+            }),
+            SiegeDone::Applied { fortress_id, side } => {
+                let own = OwnApplication {
+                    fortress_id: *fortress_id,
+                    side: *side,
+                };
+                shown.map(|shown| Application {
+                    own: Some(own),
+                    ..shown
+                })
+            }
+            SiegeDone::Withdrawn { .. } => shown.map(|shown| Application { own: None, ..shown }),
+            _ => continue,
+        };
+        application.set_if_neq(FortressApplication(now));
+    }
+}
+
 /// What a fortress refuses is told as the original tells it, by the group of its table that the
 /// answer belongs to: 30 for a request, 31 for the way back. The answers that say yes are for the
 /// windows of the fortress.
@@ -197,22 +260,24 @@ fn on_refusals(
     }
 }
 
-/// Owns [`FortressHolders`] and [`FortressWar`]. The list comes before there is a HUD.
+/// Owns [`FortressHolders`], [`FortressWar`] and [`FortressApplication`]. The list comes before
+/// there is a HUD.
 pub struct SiegePlugin;
 
 impl Plugin for SiegePlugin {
     fn build(&self, app: &mut App) {
+        let read = (on_siege_update, on_war_update, on_refusals, on_application);
         app.init_resource::<FortressHolders>()
             .init_resource::<FortressWar>()
+            .init_resource::<FortressApplication>()
             .add_message::<Refusal>()
-            .add_systems(Update, (on_siege_update, on_war_update, on_refusals));
+            .add_systems(Update, read);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use packets::agent::siege::StructureStatus;
-    use packets::agent::siege_request::SiegeDone;
 
     use super::*;
     use crate::plugins::error_text::refusals_told;
@@ -391,5 +456,66 @@ mod tests {
         assert_eq!(war.structure_at(1, 3), Some(102));
         assert_eq!(war.structure_at(1, 4), None, "it is not listed any more");
         assert_eq!(war.structure_at(6, 3), Some(200));
+    }
+
+    fn at(month: u8, day: u8, hour: u8) -> PlanTime {
+        PlanTime {
+            month,
+            day,
+            hour,
+            minute: 0,
+        }
+    }
+
+    /// What the app holds of the application once an official has said `done`.
+    fn told(app: &mut App, done: SiegeDone) -> Option<Application> {
+        app.world_mut().write_message(SiegeResponse::Done(done));
+        app.update();
+        app.world().resource::<FortressApplication>().0.clone()
+    }
+
+    /// The plan opens what an official tells, a yes to an application or to taking it back
+    /// changes the application in it, and without a plan there are no times.
+    #[test]
+    fn an_official_tells_the_plan_and_what_the_guild_applied_for() {
+        let mut app = app();
+        let applied = SiegeDone::Applied {
+            fortress_id: 6,
+            side: 1,
+        };
+        assert_eq!(told(&mut app, applied.clone()), None, "nothing is open");
+
+        let plan = SiegeDone::Application {
+            war_begins: at(1, 7, 20),
+            war_ends: at(1, 7, 21),
+            applications_open: at(1, 1, 0),
+            applications_close: at(1, 6, 20),
+            own: None,
+        };
+        let shown = told(&mut app, plan).expect("the plan opens it");
+        assert_eq!(shown.war, Some([at(1, 7, 20), at(1, 7, 21)]));
+        assert_eq!(shown.applications, Some([at(1, 1, 0), at(1, 6, 20)]));
+        assert_eq!(shown.own, None);
+
+        let own = OwnApplication {
+            fortress_id: 6,
+            side: 1,
+        };
+        assert_eq!(told(&mut app, applied).and_then(|it| it.own), Some(own));
+        let withdrawn = SiegeDone::Withdrawn {
+            fortress_id: 6,
+            side: 1,
+        };
+        assert_eq!(told(&mut app, withdrawn).and_then(|it| it.own), None);
+
+        let none = SiegeDone::Application {
+            war_begins: PlanTime::default(),
+            war_ends: PlanTime::default(),
+            applications_open: PlanTime::default(),
+            applications_close: PlanTime::default(),
+            own: Some(OwnApplication::default()),
+        };
+        let shown = told(&mut app, none).expect("the plan opens it");
+        assert_eq!((shown.war, shown.applications), (None, None));
     }
 }

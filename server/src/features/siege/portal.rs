@@ -97,9 +97,9 @@ fn tell(world: &mut World, uid: u32) {
     let Some(session) = world.session_of(uid).filter(|_| wait > 0) else {
         return;
     };
-    let update = WaitUpdate::Again {
-        what: WaitUpdate::FORTRESS,
-        seconds: u32::try_from(wait).expect("ten minutes at most"),
+    let update = WaitUpdate::Penalty {
+        penalty: WaitUpdate::FORTRESS,
+        seconds: i32::try_from(wait).expect("ten minutes at most"),
     };
     world.send(session, Packet::WaitUpdate(update));
 }

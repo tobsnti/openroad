@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
-use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap};
+use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
 use bevy_asset_loader::prelude::{ConfigureLoadingState, LoadingStateAppExt, LoadingStateConfig};
@@ -27,6 +27,7 @@ pub mod assets;
 mod events;
 pub mod foliage;
 pub mod objects;
+mod sun_shadow;
 pub mod terrain;
 pub mod view_range;
 pub mod water_hq_material;
@@ -80,6 +81,7 @@ impl Plugin for MapPlugin {
                 OnExit(GameState::Loading),
                 (setup_terrain_mesh, setup_lighting),
             )
+            .add_systems(Update, sun_shadow::follow_the_zoom)
             // The per-system run conditions skip the load-state polling
             // entirely once streaming settles: `TerrainLoadState` is removed
             // when a region completes and `LoadingCompound`/`LoadingResources`
@@ -340,7 +342,11 @@ pub fn generate_water_normal_mips(
     commands.remove_resource::<WaterNormalMapImage>();
 }
 
-pub fn setup_lighting(mut commands: Commands, config: Res<crate::plugins::config::ClientConfig>) {
+pub fn setup_lighting(
+    mut commands: Commands,
+    config: Res<crate::plugins::config::ClientConfig>,
+    rig: Res<crate::plugins::camera::CameraRig>,
+) {
     commands.insert_resource(GlobalAmbientLight {
         color: Color::WHITE,
         brightness: 100.0,
@@ -354,11 +360,12 @@ pub fn setup_lighting(mut commands: Commands, config: Res<crate::plugins::config
     commands.insert_resource(ClearColor(terrain::rendering::FOG_COLOR.into()));
 
     // Shadows come from config (`graphics.shadows`), scoped down: few, short
-    // cascades — huge distances spread the map thin (see the
+    // cascades laid around the character (`sun_shadow`, which keeps them on
+    // the zoom) — huge distances spread the map thin (see the
     // `ShadowSettings::distance` doc). PBR-mode only: vanilla disables the
     // Sun's shadow maps outright (`environment::apply_render_mode`), so this
-    // cascade config is simply inert there, not rescoped — the cascade COUNT
-    // is never changed at runtime because growing `bounds.len()` on a live
+    // cascade config is simply inert there. Only its bounds move — the cascade
+    // COUNT is never changed at runtime because growing `bounds.len()` on a live
     // light panics in bevy_light's `check_dir_light_mesh_visibility` (the
     // issue-#207 mechanism — stale per-thread queues sized for the old count
     // are indexed unconditionally).
@@ -382,12 +389,7 @@ pub fn setup_lighting(mut commands: Commands, config: Res<crate::plugins::config
             },
             ..default()
         },
-        CascadeShadowConfigBuilder {
-            num_cascades: shadows.cascades.clamp(1, 4),
-            maximum_distance: shadows.distance.max(1.0),
-            ..default()
-        }
-        .build(),
+        sun_shadow::cascades(shadows.cascades.clamp(1, 4), shadows.distance, rig.distance),
         Transform::from_rotation(Quat::from_rotation_x(-PI / 4.)),
         crate::plugins::environment::sun_visibility(render_mode),
         crate::plugins::environment::Sun,

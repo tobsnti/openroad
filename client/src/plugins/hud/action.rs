@@ -602,12 +602,13 @@ fn on_fortress_wait(
 ) {
     const FORTRESS: u8 = WaitUpdate::FORTRESS;
     for update in waits.read() {
-        if let WaitUpdate::Again {
-            what: FORTRESS,
+        if let WaitUpdate::Penalty {
+            penalty: FORTRESS,
             seconds,
-        } = update
+        } = *update
         {
-            wait.0 = time.elapsed() + Duration::from_secs((*seconds).into());
+            let left = u64::try_from(seconds).unwrap_or(0);
+            wait.0 = time.elapsed() + Duration::from_secs(left);
         }
     }
 }
@@ -1267,9 +1268,10 @@ mod test {
             order(&mut app),
             (vec![(0x705D, vec![6, 0, 0, 0])], Vec::new())
         );
-        let what = WaitUpdate::FORTRESS;
-        app.world_mut()
-            .write_message(WaitUpdate::Again { what, seconds: 600 });
+        app.world_mut().write_message(WaitUpdate::Penalty {
+            penalty: WaitUpdate::FORTRESS,
+            seconds: 600,
+        });
         assert_eq!(order(&mut app), (Vec::new(), refused(TOO_SOON)));
     }
 

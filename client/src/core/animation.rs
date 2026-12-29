@@ -8,7 +8,10 @@
 //! engine, a type the preferred group (the class of the weapon) lacks comes
 //! from the group "default", the rule of `SroResource::find_animation`.
 
-use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK};
+use crate::assets::bsr::resource::{
+    ANIM_TYPE_ATTACKS, ANIM_TYPE_IDLE, ANIM_TYPE_RUN, ANIM_TYPE_SIT, ANIM_TYPE_SIT_DOWN,
+    ANIM_TYPE_STAND, ANIM_TYPE_STAND_UP, ANIM_TYPE_VENDOR, ANIM_TYPE_WALK,
+};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 
 /// What a body does, as far as the choice of its clip goes.
@@ -16,10 +19,50 @@ use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 pub enum Act {
     /// Standing still: the loop a body starts with.
     Stand,
+    /// On its way: the run loop. Nothing stands in for it; a falcon flies with
+    /// it (`plugins/skills/falcon.rs`).
+    Run,
+    /// A blow of its own: the first swing of a basic attack. Nothing stands in
+    /// for it either; a falcon strikes with it.
+    Strike,
     /// What its wearer plays, by the type of the wearer's clip: wings beat
     /// with the one who wears them. A piece stands for what it has no clip
     /// for (ours, `plugins/player/wings.rs`).
     Follow(u32),
+    /// A move now and then while standing: the one the caller drew, an index
+    /// below [`IDLE_MOVES`], and else the first (`plugins/player/idle.rs`).
+    Idle(usize),
+    /// Sitting down on the ground (`plugins/player/sit.rs`). Nothing stands
+    /// in for it, nor for the three that follow.
+    SitDown,
+    /// Sitting there, for as long as it sits.
+    Sit,
+    /// Getting up from the ground.
+    StandUp,
+    /// Keeping a stall, until it closes.
+    KeepStall,
+}
+
+/// How many idle moves [`Act::Idle`] draws from.
+pub const IDLE_MOVES: usize = ANIM_TYPE_IDLE.len();
+
+impl Act {
+    /// The animation types that play this act, in the order they stand in
+    /// for each other: the first one the body has a clip for plays.
+    pub fn anim_types(self) -> impl Iterator<Item = u32> {
+        let (first, instead) = match self {
+            Act::Stand => (ANIM_TYPE_STAND, None),
+            Act::Run => (ANIM_TYPE_RUN, None),
+            Act::Strike => (ANIM_TYPE_ATTACKS[0], None),
+            Act::Follow(theirs) => (theirs, Some(ANIM_TYPE_STAND)),
+            Act::Idle(pick) => (ANIM_TYPE_IDLE[pick % IDLE_MOVES], Some(ANIM_TYPE_IDLE[0])),
+            Act::SitDown => (ANIM_TYPE_SIT_DOWN, None),
+            Act::Sit => (ANIM_TYPE_SIT, None),
+            Act::StandUp => (ANIM_TYPE_STAND_UP, None),
+            Act::KeepStall => (ANIM_TYPE_VENDOR, None),
+        };
+        std::iter::once(first).chain(instead)
+    }
 }
 
 /// Which of a body's animation groups its clip may come from.
@@ -46,10 +89,7 @@ pub fn resolve_clip<'l>(
     input: &AnimInput<'_>,
 ) -> Option<&'l AnimationLibraryEntry> {
     let of = |anim_type| first_clip(library, input.group, anim_type);
-    match input.act {
-        Act::Stand => of(ANIM_TYPE_STAND),
-        Act::Follow(theirs) => of(theirs).or_else(|| of(ANIM_TYPE_STAND)),
-    }
+    input.act.anim_types().find_map(of)
 }
 
 /// The first clip of `anim_type` among the groups `group` lets count.
@@ -148,6 +188,22 @@ mod tests {
                 resolve_clip(&body, &input).map(|clip| (clip.group.as_str(), clip.anim_type));
             assert_eq!(clip, played, "{group:?} over {clips:?}");
         }
+    }
+
+    /// A body that lacks the idle move it drew does the first one.
+    #[test]
+    fn a_body_without_the_drawn_idle_move_does_the_first() {
+        let [first, _, third] = ANIM_TYPE_IDLE;
+        let body = library_of(&[("default", first), ("default", third)]);
+        let played = |pick| {
+            let input = AnimInput {
+                group: GroupSel::Default,
+                act: Act::Idle(pick),
+            };
+            resolve_clip(&body, &input).map(|clip| clip.anim_type)
+        };
+        assert_eq!(played(2), Some(third));
+        assert_eq!(played(1), Some(first));
     }
 
     /// The gait -> animation-type mapping is the whole of #275's walk wiring:

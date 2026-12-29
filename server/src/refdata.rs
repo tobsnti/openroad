@@ -269,9 +269,11 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
-    /// What its hits threaten a monster with, 1 and its `'tant'`, if they deal no damage but
-    /// bring states alone: it has no `'att'` [F OpenVSRO, e404152d5].
-    pub harmless: Option<u32>,
+    /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
+    pub harmless: bool,
+    /// Whether they can leave a state ([`SkillDataRow::leaves_states`]).
+    pub states: bool,
+    pub taunt: Taunt,
     /// The share of the attack one hit deals, in percent (`'att'`, second).
     pub percent: u16,
     /// What it adds to the least and the most attack (`'att'`, third and
@@ -305,6 +307,28 @@ pub struct AttackSkill {
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
     pub curse: Option<Curse>,
+}
+
+/// How much more an attack threatens a monster than its hits deal, by its `'tant'` or
+/// `'tnt2'`: `percent` more and `adds`, to which `'pwtt'` adds `weapon` percent of the weapon
+/// ([`crate::values::weapon_threat`]) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Taunt {
+    pub percent: u32,
+    pub adds: u32,
+    pub weapon: u32,
+}
+
+impl Taunt {
+    /// What hits that `dealt` so much each threaten a monster with. Each raises again what
+    /// those before threatened with, and one that deals nothing counts as 1
+    /// [F OpenVSRO, e404152d5].
+    pub fn threat(self, dealt: impl IntoIterator<Item = u32>) -> u32 {
+        let more = 1.0 + f64::from(self.percent) / 100.0;
+        dealt.into_iter().fold(0, |before, dealt| {
+            (f64::from((before + dealt).max(1)) * more) as u32 + self.adds
+        })
+    }
 }
 
 /// How an attack goes on that hits nobody itself, but is on each of its targets from its cast
@@ -860,6 +884,12 @@ impl RefData {
         matches!(class, ItemClass::Expendable { tid3: 8, .. })
     }
 
+    /// Whether item `ref_id` is of the special goods (3-3-8-2), the trade goods of the sale.
+    pub fn is_special_good(&self, ref_id: u32) -> bool {
+        let class = self.items.item_class(ref_id);
+        matches!(class, ItemClass::Expendable { tid3: 8, tid4: 2 })
+    }
+
     pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
         self.items.0.get(&i32::try_from(ref_id).ok()?)
     }
@@ -1186,7 +1216,7 @@ impl RefData {
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
-            .filter(|skill| skill.harmless.is_none())
+            .filter(|skill| !skill.harmless)
             .collect()
     }
 
@@ -1529,15 +1559,16 @@ impl RefData {
         Ok(())
     }
 
-    /// What monsters resist, from the exported tables; `text` as for
-    /// [`RefData::add_drops`]. The rows of the monsters come before
-    /// ([`RefData::add_characters`]).
+    /// What monsters, companions and mounts resist, from the exported tables; `text` as for
+    /// [`RefData::add_drops`]. Their rows come before ([`RefData::add_characters`]).
     pub fn add_resists<'a>(&mut self, text: impl Fn(&str) -> &'a str) -> Result<(), LoadError> {
         let characters = Table::<RefObjChar>::parse(text(RefObjChar::FILES[0]))?;
         let models = Table::<RefObjCommon>::parse(text(RefObjCommon::FILES[0]))?;
-        for (&id, monster) in &mut self.monsters {
+        let monsters = self.monsters.iter_mut();
+        let creatures = monsters.chain(&mut self.companions).chain(&mut self.mounts);
+        for (&id, creature) in creatures {
             let row = models.get(id).and_then(|model| characters.get(model.link));
-            monster.resists = row.copied().unwrap_or_default();
+            creature.resists = row.copied().unwrap_or_default();
         }
         Ok(())
     }
@@ -1880,13 +1911,14 @@ fn passives(row: &SkillDataRow) -> Passives {
 
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    let taunt = u32::try_from(row.param_after("tant").unwrap_or(0)).ok()?;
     let leaps = row.param_arg("tele", 1).map(|far| far as f32);
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        harmless: row.param("att").is_none().then_some(1 + taunt),
+        harmless: row.param("att").is_none(),
+        states: row.leaves_states(),
+        taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
@@ -1903,6 +1935,16 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         area: area(row, 1),
         curse: curse(row),
     })
+}
+
+fn taunt(row: &SkillDataRow) -> Taunt {
+    let key = if row.carries("tant") { "tant" } else { "tnt2" };
+    let arg = |key, n| row.param_arg(key, n).unwrap_or(0) as u32;
+    Taunt {
+        percent: arg(key, 1),
+        adds: arg(key, 0),
+        weapon: arg("pwtt", 0),
+    }
 }
 
 fn curse(row: &SkillDataRow) -> Option<Curse> {
@@ -2094,7 +2136,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
-            harmless: None,
+            harmless: false,
             percent: 60,
             critical: true,
             dru: true,
@@ -2110,7 +2152,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
-            harmless: None,
+            harmless: false,
             percent: 150,
             critical: true,
             dru: true,
@@ -2167,7 +2209,7 @@ mod tests {
             },
             chain: None,
             hits: 1,
-            harmless: None,
+            harmless: false,
             percent: 143,
             adds: (15.0, 18.0),
             critical: true,
@@ -2208,7 +2250,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 2,
-            harmless: None,
+            harmless: false,
             percent: 60,
             critical: true,
             dru: true,
@@ -2232,7 +2274,7 @@ mod tests {
                 ..Cast::default()
             },
             hits: 1,
-            harmless: None,
+            harmless: false,
             percent: 117,
             critical: true,
             dru: true,

@@ -82,7 +82,7 @@ fn a_session_that_stops_reading_is_cut_off() {
         );
     }
     assert_eq!(world.take_events(), vec![Event::Overflowed(s)]);
-    assert!(world.take_frames(s).is_empty(), "the session is gone");
+    assert!(world.take_frames(s).is_empty());
 }
 
 /// The original client logs in right after the handshake; a session that has
