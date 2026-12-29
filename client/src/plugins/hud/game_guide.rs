@@ -40,9 +40,9 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 use std::collections::HashSet;
 
-use crate::assets::FontAssets;
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::gameguide::{GuideKind, GuideNode};
+use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::hints::Hints;
 use crate::plugins::hud::scale::{hud_scale, text_px};
