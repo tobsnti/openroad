@@ -194,6 +194,8 @@ all its timers, or the end of one session with what `on_leave` does.
   `world.log_item_of_guild(number, (uid, guild), &mut item)` or `world.log_gold_of_guild`. Where
   no number of the original is known, the module takes one that it gives to nothing and says so
   (`server/src/features/guild/storage.rs`).
+- A module with a log of its own keeps the lines of the running action as its state and hands
+  them out in `Persist::changed`, as the jobs do (`server/src/features/jobs/log.rs`).
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
 - What a module keeps, such as a party, a countdown or an open question, ends with the process,
