@@ -17,16 +17,21 @@
 //! (`fn tab(..) -> impl Bundle`, `fn label(..)`, rect math) which take no
 //! system parameters at all. Threading a `f32` through every one of them is a
 //! far larger diff than the value is worth, and it would still not be a single
-//! source. So the value lives here, is seeded and refreshed from
-//! `config.hud.hud_scale` by [`apply_hud_scale`] on the same
-//! `resource_changed::<ClientConfig>` path every other live setting uses
-//! (`plugins::settings::live`), and is read with [`hud_scale`].
+//! source. So the value lives here, is seeded from `config.hud.hud_scale` by
+//! [`apply_hud_scale`] on the same `resource_changed::<ClientConfig>` path
+//! every other live setting uses (`plugins::settings::live`), and is read with
+//! [`hud_scale`].
 //!
-//! A change lands on the next spawn of a surface: the windows compute their
-//! geometry while they are built, so already-open windows keep the scale they
-//! were built with until they are reopened.
+//! # A change while the game runs
+//!
+//! The windows compute their geometry while they are built, and the HUD bars
+//! are built once, when the world is entered. So the global is seeded once and
+//! then stays; a later value goes into Bevy's `UiScale` as its ratio to the
+//! seed, and every surface, open or not, follows on the next frame without
+//! being rebuilt. The next start seeds the new value and `UiScale` is 1 again.
 
 use bevy::prelude::*;
+use bevy::ui::UiScale;
 pub use sro_ui::node::text_px;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -60,11 +65,34 @@ pub fn set_hud_scale(scale: f32) {
     HUD_SCALE.store(scale.to_bits(), Ordering::Relaxed);
 }
 
-/// Seeds the global at boot and follows later `config.yaml` edits — one path
-/// for both, because `resource_changed` is true on the frame the resource is
-/// inserted (`plugins::settings::live`).
-pub fn apply_hud_scale(config: Res<ClientConfig>) {
-    set_hud_scale(config.hud.hud_scale);
+/// The `UiScale` that takes the HUD from the scale it was built with to the
+/// one asked for, or `None` for a value `set_hud_scale` would refuse.
+pub fn ui_scale_for(wanted: f32, seeded: f32) -> Option<f32> {
+    (wanted.is_finite() && wanted > 0.0).then_some(wanted / seeded)
+}
+
+/// Seeds the global at boot and follows later edits through `UiScale` — one
+/// system for both, because `resource_changed` is true on the frame the
+/// resource is inserted (`plugins::settings::live`).
+///
+/// Until the next start, a text size is the rounded size of the seed times the
+/// ratio, so it no longer lands on a whole pixel (`text_px`); that is accepted
+/// for the time between the change and the restart.
+pub fn apply_hud_scale(
+    config: Res<ClientConfig>,
+    mut seeded: Local<Option<f32>>,
+    mut ui_scale: ResMut<UiScale>,
+) {
+    let wanted = config.hud.hud_scale;
+    let Some(seed) = *seeded else {
+        set_hud_scale(wanted);
+        *seeded = Some(hud_scale());
+        return;
+    };
+    match ui_scale_for(wanted, seed) {
+        Some(ratio) => ui_scale.0 = ratio,
+        None => warn!("ignoring hud.hud_scale = {wanted}: it must be finite and > 0"),
+    }
 }
 
 pub struct HudScalePlugin;
@@ -142,6 +170,24 @@ mod test {
             assert_eq!(hud_scale(), 2.25, "{bad} was accepted");
         }
         set_hud_scale(restore);
+    }
+
+    /// A later value reaches every surface through `UiScale`, as its ratio to
+    /// the seed; a refused one changes nothing.
+    #[test]
+    fn a_later_scale_is_its_ratio_to_the_seed() {
+        assert_eq!(ui_scale_for(3.0, DEFAULT_HUD_SCALE), Some(2.0));
+        assert_eq!(
+            ui_scale_for(DEFAULT_HUD_SCALE, DEFAULT_HUD_SCALE),
+            Some(1.0)
+        );
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                ui_scale_for(bad, DEFAULT_HUD_SCALE),
+                None,
+                "{bad} was accepted"
+            );
+        }
     }
 
     /// The defect this exists for: at the shipped scale every odd design size

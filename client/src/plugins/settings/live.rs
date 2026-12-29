@@ -293,10 +293,11 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         note: "toast_seconds, low_vitals_caution_percent and \
                region_banner_seconds are read from Res<ClientConfig> in the \
                systems that use them, so they follow a change immediately; \
-               skill_window_native_grid and hud_scale are read while a window \
-               is built (hud_scale via plugins::hud::scale, seeded and \
-               refreshed by apply_hud_scale), so they follow on the next open \
-               of that window",
+               hud_scale too, as UiScale (plugins::hud::scale::apply_hud_scale \
+               seeds the windows' scale once at boot and puts a later value \
+               into UiScale as its ratio to the seed); \
+               skill_window_native_grid is read while a window is built, so \
+               it follows on the next open of that window",
     },
     SettingsGroup {
         field: "input",
