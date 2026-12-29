@@ -1,14 +1,16 @@
 //! What is seen on who uses an item (0x305C), such as the splash of a potion.
 //!
 //! The kind of an item picks rows of `skilleffect.txt`. One of another kind has rows under its
-//! own code name, or shows nothing [F OpenVSRO, e404152d5]. Two things of the original are
-//! missing: `itemeffect.txt`, which goes first and in the user's data names the Nasrun dresses
-//! alone, and the object that a firework (3/3/6) is.
+//! own code name, or shows nothing. A firework (3/3/6) has such rows too, but they are not seen
+//! on who uses it ([`firework`]) [F OpenVSRO, e404152d5]. One thing of the original is missing:
+//! `itemeffect.txt`, which goes first and in the user's data names the Nasrun dresses alone.
 
 use bevy::prelude::*;
 use packets::agent::prelude::ItemUseEffect;
 
+use super::firework;
 use super::status::spawn_buff_auras;
+use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::textdata::skilleffect::SkillEntry;
 use crate::commands::SkeletonBinding;
 use crate::plugins::net::entities::NetworkEntities;
@@ -30,22 +32,17 @@ fn rows_of_kind(type_ids: (u32, u32, u32, u32)) -> Option<&'static str> {
     }
 }
 
-/// What the use of the item `ref_id` shows.
-fn rows(tables: &Tables, ref_id: u32) -> Option<&SkillEntry> {
-    let item = tables.item_data.get(&(ref_id as i32))?;
-    let type_ids = item.type_ids()?;
-    if matches!(type_ids, (3, 3, 6, _)) {
-        return None;
-    }
+/// What the use of the `item` shows on who uses it.
+fn rows<'a>(tables: &'a Tables, item: &ItemDataRow) -> Option<&'a SkillEntry> {
     let effects = &tables.skill_effects;
-    let of_kind = rows_of_kind(type_ids).and_then(|rows| effects.get(rows));
+    let of_kind = rows_of_kind(item.type_ids()?).and_then(|rows| effects.get(rows));
     of_kind.or_else(|| effects.get(item.code_name()))
 }
 
 pub(super) fn show_used_items(
     mut used: MessageReader<ItemUseEffect>,
     net: Res<NetworkEntities>,
-    children: Query<&Children>,
+    users: Query<(&GlobalTransform, Option<&Children>)>,
     skeletons: Query<&SkeletonBinding>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
@@ -53,9 +50,17 @@ pub(super) fn show_used_items(
 ) {
     for used in used.read() {
         let who = net.get(used.unique_id);
-        let children = who.and_then(|who| children.get(who).ok());
+        let who = who.and_then(|who| users.get(who).ok());
+        let item = tables.item_data.get(&(used.ref_id as i32));
+        let Some(((place, children), item)) = who.zip(item) else {
+            continue;
+        };
+        if matches!(item.type_ids(), Some((3, 3, 6, _))) {
+            firework::light(item, place, &asset_server, &mut commands);
+            continue;
+        }
         let body = children.and_then(|of| of.iter().find(|child| skeletons.contains(*child)));
-        if let Some((rows, body)) = rows(&tables, used.ref_id).zip(body) {
+        if let Some((rows, body)) = rows(&tables, item).zip(body) {
             spawn_buff_auras(rows, body, &skeletons, &asset_server, &mut commands);
         }
     }
@@ -68,7 +73,9 @@ mod tests {
     use bevy::app::TaskPoolPlugin;
     use bevy::asset::AssetPlugin;
 
+    use super::firework::Firework;
     use super::*;
+    use crate::assets::bsr::resource::SroResource;
     use crate::assets::efp::JMXVEFF;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
@@ -117,37 +124,44 @@ mod tests {
     #[test]
     fn the_kind_of_an_item_goes_before_its_name() {
         let tables = tables();
-        let shown = |ref_id| rows(&tables, ref_id).map(|rows| rows.aniset.codename.as_str());
+        let shown = |ref_id: u32| {
+            let item = tables.item_data.get(&(ref_id as i32)).unwrap();
+            rows(&tables, item).map(|rows| rows.aniset.codename.as_str())
+        };
         assert_eq!(shown(HERB), Some("SYSTEM_HPPOTION"));
         assert_eq!(shown(LONGER_BERSERK), Some("SYSTEM_RETURNSCROLL"));
         assert_eq!(shown(BERSERK), Some("ITEM_ETC_E080723_HWAN_POTION"));
         assert_eq!(shown(GRASS), None);
-        assert_eq!(shown(FIREWORK), None);
     }
 
+    /// The splash of the herb is on the player, the firework beside.
     #[test]
     fn another_player_is_seen_drinking() {
         let mut app = App::new();
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
             .init_asset::<JMXVEFF>()
+            .init_asset::<SroResource>()
             .init_resource::<NetworkEntities>()
             .insert_resource(tables())
             .add_message::<ItemUseEffect>()
             .add_systems(Update, show_used_items);
-        let other = app.world_mut().spawn(NetworkId(7)).id();
+        let other = app.world_mut().spawn((NetworkId(7), Transform::default()));
+        let other = other.id();
         let body = SkeletonBinding {
             bones: HashMap::new(),
             bind_poses: HashMap::new(),
         };
         let body = app.world_mut().spawn((body, ChildOf(other))).id();
-        for (unique_id, seen) in [(8, 0), (7, 1)] {
-            app.world_mut().write_message(ItemUseEffect {
-                unique_id,
-                ref_id: HERB,
-            });
+        for (unique_id, ref_id, seen, lit) in
+            [(8, FIREWORK, 0, 0), (7, FIREWORK, 0, 1), (7, HERB, 1, 1)]
+        {
+            let used = ItemUseEffect { unique_id, ref_id };
+            app.world_mut().write_message(used);
             app.update();
             let on_it = app.world().get::<Children>(body);
             assert_eq!(on_it.map_or(0, |on_it| on_it.len()), seen);
+            let mut fireworks = app.world_mut().query::<&Firework>();
+            assert_eq!(fireworks.iter(app.world()).count(), lit);
         }
     }
 }
