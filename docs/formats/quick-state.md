@@ -7,8 +7,8 @@ numbers below are read from the v1.188 data. The rules for who has a bar and whe
 
 ## Windows — `Media.pk2/resinfo/ifquickstatewnd.txt`, `ifquickstatehalfwnd.txt`
 
-One section `Create` each, of size 0×0. `ginterface.txt` gives the register size: 76×12 for
-`CIFQuickStateWnd` (ID 420) and 76×8 for `CIFQuickStateHalfWnd` (ID 421). Controls, in window space:
+One section `Create` each, of size 0×0. `ginterface.txt` gives the register size (`:25-43`: 76×12 for
+`CIFQuickStateWnd`, ID 420; `:6-24`: 76×8 for `CIFQuickStateHalfWnd`, ID 421). Controls, in window space:
 
 | File | Control | Type | ID | Rect | Art |
 |---|---|---|---|---|---|
