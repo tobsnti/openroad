@@ -121,6 +121,8 @@ pub struct Registrar {
     /// By the type of the request, each a [`RequestBar`] of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
+    festivals: Vec<Festival>,
+    guests: Vec<Guest>,
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
@@ -183,6 +185,23 @@ type RequestBar<P> = fn(&World, u32, &P) -> Option<Vec<Packet>>;
 /// The value of the dimension `logout` while a character counts down to it
 /// (`server/data/msgfilter.tsv`).
 pub(crate) const COUNTS_DOWN: u8 = 4;
+
+/// What goes on only on some days of the year ([`Registrar::festival`]).
+pub struct Festival {
+    pub name: &'static str,
+    /// The first and the last of its days, each a month and a day of it. The last may lie in
+    /// the next year.
+    pub days: [(u32, u32); 2],
+    /// Begins it, or ends it.
+    pub turn: fn(&mut World, bool),
+}
+
+/// A monster that comes up in place of others ([`Registrar::guest`]).
+pub struct Guest {
+    pub ref_id: u32,
+    /// Whether it comes at the moment.
+    pub comes: fn(&World) -> bool,
+}
 
 /// What others know of a guild ([`Registrar::guilds`]).
 pub struct KnownGuild<'a> {
@@ -782,6 +801,29 @@ impl Registrar {
         self.silences.push(silenced);
     }
 
+    /// The operator can have `festival` held, at once or on its days
+    /// (`server/src/features/festival/`).
+    pub fn festival(&mut self, festival: Festival) {
+        let name = festival.name;
+        let other = self.festivals.iter().any(|other| other.name == name);
+        assert!(!other, "two festivals are called {name}");
+        self.festivals.push(festival);
+    }
+
+    /// `guest` comes up in place of every other champion. Any hit takes one HP off it, and it has
+    /// no loot but what [`Self::drops`] gives [F OpenVSRO, e404152d5].
+    pub fn guest(&mut self, guest: Guest) {
+        self.guests.push(guest);
+    }
+
+    pub(crate) fn guests(&self) -> &[Guest] {
+        &self.guests
+    }
+
+    pub(crate) fn festivals(&self) -> &[Festival] {
+        &self.festivals
+    }
+
     /// Who shares what it picks up: `sharers` gives the unique ids of the
     /// characters in the game that share it with the character `uid`, itself
     /// among them and first who has the first turn, or `None` where it keeps it.
@@ -1256,6 +1298,13 @@ impl World {
         for hook in &self.registrar().zones {
             hook(self, uid, zone);
         }
+    }
+
+    /// Whether the monsters `ref_id` are guests ([`Registrar::guest`]).
+    pub(crate) fn is_guest(&self, ref_id: u32) -> bool {
+        let registrar = self.registrar();
+        let mut guests = registrar.guests.iter();
+        guests.any(|guest| guest.ref_id == ref_id)
     }
 
     /// What the character `uid` can talk about with the NPC `npc`

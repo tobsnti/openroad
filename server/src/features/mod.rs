@@ -14,6 +14,7 @@ pub(crate) mod combat;
 mod consignment;
 mod cos;
 mod exchange;
+pub(crate) mod festival;
 mod firework;
 mod friends;
 pub(crate) mod gm;
@@ -38,6 +39,7 @@ mod quest;
 mod settings;
 pub(crate) mod siege;
 pub(crate) mod sky;
+mod snowmen;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -67,6 +69,7 @@ fn register(r: &mut Registrar) {
     consignment::register(r);
     cos::register(r);
     exchange::register(r);
+    festival::register(r);
     firework::register(r);
     friends::register(r);
     gm::register(r);
@@ -95,6 +98,7 @@ fn register(r: &mut Registrar) {
     siege::register(r);
     skill_object::register(r);
     sky::register(r);
+    snowmen::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);

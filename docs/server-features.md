@@ -396,13 +396,27 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
-snow <on|off>
+festival [<name> <on|off|calendar>]
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
-`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
-everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
-from trading or from speaking for a while:
+`notice` is read by everyone in the game, as a game master's notice is.
+
+`festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
+and says which of them go on.
+
+| Name | Days | What it does |
+|---|---|---|
+| `snow` | 24 December to 1 January | It snows everywhere. `snow on` is short for `festival snow on`. |
+| `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
+| `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
+
+With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
+`OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
+begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
+what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
+
+`penalty` keeps an account from logging in, from trading or from speaking for a while:
 
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).

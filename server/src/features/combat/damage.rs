@@ -106,6 +106,8 @@ pub(crate) struct Guard {
     pub walled: bool,
     /// Whether a hit may pass its defense ([`Hitter::pierces`]).
     pub pierceable: bool,
+    /// Any hit takes one HP off it ([`crate::registrar::Registrar::guest`]).
+    pub frail: bool,
 }
 
 impl Guard {
@@ -152,6 +154,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         falls: None,
         walled: false,
         pierceable: true,
+        frail: false,
     }
 }
 
@@ -303,7 +306,7 @@ pub(crate) fn roll(
         if let Some((h, guard)) = imbue {
             amount += hit(h, &met(guard), false, rng) * u32::from(skill.imbued) / 100;
         }
-        let amount = takes(amount);
+        let amount = takes(if guard.frail { 1 } else { amount });
         *hp = hp.saturating_sub(amount);
         dealt += amount;
         let kind = berserk
@@ -397,6 +400,7 @@ pub(crate) fn guard(
         falls: None,
         walled: false,
         pierceable: false,
+        frail: false,
     }
 }
 
@@ -428,6 +432,9 @@ pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
 /// What a blow of a fixed `power` deals: neither luck nor the level of who strikes counts
 /// [F OpenVSRO, e404152d5].
 pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
+    if guard.frail {
+        return 1;
+    }
     let hitter = Hitter {
         attack: (power, power),
         hit: 0.0,
@@ -753,6 +760,7 @@ mod tests {
                     falls: None,
                     walled: false,
                     pierceable: false,
+                    frail: false,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
@@ -1022,6 +1030,7 @@ mod tests {
             let guard = Guard {
                 defense,
                 pierceable,
+                frail: false,
                 ..guard
             };
             let (mut dice, mut rng) = (Dice::default(), Rng::with_seed(7));
