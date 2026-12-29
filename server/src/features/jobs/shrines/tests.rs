@@ -10,7 +10,7 @@ use packets::agent::shrine::{
 
 use super::hall::side_is_full;
 use super::openings::{times, Openings, Seen};
-use super::{standing, Shrine, Standing, Standings, HALL};
+use super::{credit, standing, Shrine, Standing, Standings, HALL};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
 use crate::features::testing::fight::monster_row;
@@ -737,4 +737,29 @@ fn the_temple_of_seth_ends_with_the_shrine() {
     assert_eq!(gate_to_seth(&world), None);
     let back = world.player(uid).unwrap().character.position;
     assert_eq!((back.layer, back.region), (Layer::SHARED, HALL));
+}
+
+/// The points of a quest go to the side of the suit that its character wears: Hero, in the suit
+/// of a trader, earns for the traders and the hunters, Kiro, in that of the thieves, for the
+/// thieves. Rin has the job of a trader but no suit on, and earns for nobody. Selkis takes none,
+/// and nobody is told.
+#[test]
+fn the_points_of_a_quest_go_to_the_side_of_the_suit() {
+    let (mut world, who) = desert();
+    let [hero, kiro, rin, _] = who;
+    frames(&mut world, hero.0);
+    for (uid, shrine, earned) in [
+        (hero.1, Shrine::Anubis, 5),
+        (kiro.1, Shrine::Anubis, 3),
+        (hero.1, Shrine::Haroeris, 2),
+        (rin.1, Shrine::Anubis, 9),
+        (hero.1, Shrine::Selkis, 7),
+        (hero.1, Shrine::Anubis, 4),
+    ] {
+        credit(&mut world, uid, shrine as u8, earned);
+    }
+    assert_eq!(standing(&world, Shrine::Anubis).points, points(9, 3));
+    assert_eq!(standing(&world, Shrine::Haroeris).points, points(2, 0));
+    assert_eq!(standing(&world, Shrine::Selkis).points, points(0, 0));
+    assert!(frames(&mut world, hero.0).is_empty());
 }
