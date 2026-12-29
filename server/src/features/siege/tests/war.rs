@@ -6,7 +6,7 @@ use packets::agent::ingame::{
 };
 use packets::agent::siege::LastName;
 
-use super::structures::{built, structure, GATE, HEART, INSIDE, TOWER};
+use super::structures::{built, structure, GATE, HEART, INSIDE, OUTSIDE, TOWER};
 use super::*;
 use crate::features::siege::war::{begin, end};
 use crate::features::testing::fight::{attack, over, refused};
@@ -209,7 +209,7 @@ fn a_fortress_falls_to_the_guild_that_did_the_most_to_its_heart() {
         assert_eq!(whole.hp, whole.data.max_hp);
     }
     let hero = (hero.0, arrive(&mut world, hero.0));
-    assert_eq!(region(&world, hero.0), REGION);
+    assert_eq!(region(&world, hero.0), OUTSIDE);
     assert_eq!(region(&world, zoe.0), INSIDE);
     let barred = |world: &World| [hero, zoe].map(|who| world.gate_barred(who.1, INNER_GATE));
     assert_eq!(barred(&world), [Some(0x1C1E), None]);

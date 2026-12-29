@@ -13,11 +13,13 @@ use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{announce, applications, defenders, defends, hold, holder, kin, status, structures};
-use super::{tell_all, tell_everybody, tell_those_in, those_in};
+use super::{announce, applications, defenders, defends, hold, holder, kin, rise, status};
+use super::{structures, tell_all, tell_everybody, tell_those_in, those_in};
+use crate::features::combat::api::rise_at;
 use crate::features::travel::api::{arrival, start_teleport};
 use crate::outfit::in_suit;
 use crate::registrar::Registrar;
+use crate::store::Position;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::World;
 
@@ -120,7 +122,7 @@ pub fn end(world: &mut World) -> bool {
     }
     tell_everybody(world, SiegeUpdate::WarEnds);
     for fortress in fortresses(world) {
-        oust(world, fortress, defends);
+        oust(world, fortress, defends, in_town);
     }
     applications::clear(world);
     let taken = war
@@ -177,7 +179,7 @@ fn tick(world: &mut World) {
     }
     for fortress in fortresses(world) {
         if now == from + OUST_STEPS {
-            oust(world, fortress, is_holders);
+            oust(world, fortress, is_holders, in_town);
             tell_defenders(world, fortress);
         }
         if (now - from) % LIST_STEPS == 0 {
@@ -270,12 +272,12 @@ fn fall(world: &mut World, fortress: u32) {
         tell_all(world, uid);
     }
     structures::renew(world, fortress);
-    oust(world, fortress, defends);
+    oust(world, fortress, defends, rise::outside);
     tell_defenders(world, fortress);
 }
 
 /// Whether the character is of the guild that holds the fortress.
-fn is_holders(world: &World, uid: u32, fortress: u32) -> bool {
+pub(super) fn is_holders(world: &World, uid: u32, fortress: u32) -> bool {
     let holder = holder(world, fortress);
     holder.is_some() && world.guild_of(uid) == holder
 }
@@ -304,25 +306,37 @@ fn defenders_of(world: &World, fortress_id: u32) -> SiegeUpdate {
     }
 }
 
-/// Whoever is in the fortress and not of those that stay stands before the teleporter of its town.
-fn oust(world: &mut World, fortress: u32, stays: fn(&World, u32, u32) -> bool) {
-    let refdata = world.refdata();
-    let row = refdata.fortresses().iter().find(|row| row.id == fortress);
-    let teleports = refdata.teleports();
-    let gate = row.and_then(|row| {
-        // Blanks follow some of these names in the user's data.
-        let is_it = |point: &TeleportInfo| point.codename.trim_end() == row.gate_codename;
-        let (id, _) = teleports.info.iter().find(|(_, point)| is_it(point))?;
-        arrival(teleports, *id)
-    });
-    let Some(before) = gate else {
-        return;
-    };
+/// Whoever is in the fortress and not of those that stay is put out of it, to where `to` says.
+/// The dead get up there.
+fn oust(
+    world: &mut World,
+    fortress: u32,
+    stays: fn(&World, u32, u32) -> bool,
+    to: fn(&mut World, u32) -> Option<Position>,
+) {
     let inside = those_in(world, fortress);
     let out: Vec<u32> = inside.filter(|uid| !stays(world, *uid, fortress)).collect();
     for uid in out {
-        start_teleport(world, uid, before);
+        let Some(to) = to(world, fortress) else {
+            return;
+        };
+        if world.player(uid).is_some_and(|player| player.dead) {
+            rise_at(world, uid, to);
+        } else {
+            start_teleport(world, uid, to);
+        }
     }
+}
+
+/// Before the teleporter of the town that the fortress is by.
+fn in_town(world: &mut World, fortress: u32) -> Option<Position> {
+    let refdata = world.refdata();
+    let row = refdata.fortresses().iter().find(|row| row.id == fortress)?;
+    let teleports = refdata.teleports();
+    // Blanks follow some of these names in the user's data.
+    let is_it = |point: &TeleportInfo| point.codename.trim_end() == row.gate_codename;
+    let (id, _) = teleports.info.iter().find(|(_, point)| is_it(point))?;
+    arrival(teleports, *id)
 }
 
 /// In a war, those in one fortress are foes unless they are of one guild or one union

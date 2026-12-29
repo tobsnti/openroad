@@ -379,6 +379,11 @@ that have applied for it (0x705E). The admin command `war <minutes>` begins one 
 `war end` ends it before its time. `applications <on|off>` lets guilds apply, and
 `apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
 
+Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
+it and its union by the gates in it, an attacker around the command post of its guild or else before
+the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
+lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
+
 ## What the operator can do
 
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
