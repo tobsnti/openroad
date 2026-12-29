@@ -213,6 +213,7 @@ pub fn close_guild_questions(
         Some(Question::GuildName { .. }) => true,
         Some(Question::Guild(action)) => action.npc().is_some(),
         Some(Question::Job { .. }) => true,
+        Some(Question::Fortress { .. }) => true,
         Some(Question::Academy(AcademyAction::Found { .. })) => true,
         _ => false,
     };
