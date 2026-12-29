@@ -86,6 +86,12 @@ pub struct HudSettings {
     /// (`docs/re/ui/hud-player-mini-info.md` §9), so this is a knob, not a
     /// constant; `0` (the default) keeps the overlays off entirely.
     pub low_vitals_caution_percent: u8,
+    /// Beep (`UI / SND_WARNING`) when HP or MP falls to
+    /// [`Self::low_vitals_caution_percent`], once per drop. That threshold is
+    /// `0` by default and switches the warning off entirely; this switch only
+    /// turns off the sound, for whoever wants the overlays. The original's
+    /// default is [U].
+    pub low_vitals_caution_sound: bool,
     /// Seconds the name of a part of the world stays up when the player comes
     /// into it, 3 in the original [F OpenVSRO, e404152d5]; `0` disables it.
     pub region_banner_seconds: f32,
@@ -169,6 +175,7 @@ impl Default for HudSettings {
         Self {
             skill_window_native_grid: true,
             low_vitals_caution_percent: 0,
+            low_vitals_caution_sound: true,
             region_banner_seconds: 3.0,
             toast_seconds: 4.0,
             hud_scale: crate::plugins::hud::scale::DEFAULT_HUD_SCALE,
