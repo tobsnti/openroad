@@ -868,9 +868,10 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 | `0x70C6` | PetTerminateRequest | C→S | wired | `{u32}`. Dismisses a horse or a transport [F OpenVSRO, e404152d5] |
 | `0x70C7` | TransportSellRequest | C→S | experimental | `{u32 npc_unique_id, u8 kind}`: a transport is sold to a stable, always as kind 3 [F OpenVSRO, e404152d5] |
 | `0x70CB` | PetMountRequest | C→S | wired | `{u8 mount_state, u32 cos_unique_id}` — **byte first**. Previously wired as a `[U]` 4-byte guess, which was wrong in both width and order; `packet_dump/c2s/0x70cb.log` recorded those probes. The vSRO server took their first byte, `6B`, for the state and let the rider off: any state but 1 dismounts |
-| `0x7116` | PetUnsummonRequest | C→S | wired | `{u32}`. Dismisses an attack or a pick pet. For the fifth kind (`tid4` 5) the original sends `0x725A` without a body, which is not modelled [F OpenVSRO, e404152d5] |
+| `0x7116` | PetUnsummonRequest | C→S | wired | `{u32}`. Dismisses an attack or a pick pet. For the fifth kind (`tid4` 5), the guild's mercenary, the original sends `0x725A` [F OpenVSRO, e404152d5] |
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
+| `0x725A` | MercenariesReleaseRequest | C→S | wired | empty. Lets go all of the guild's mercenaries of the player; the answer is a `0x30C9` arm 1 for each, and `0xB25A` only for a refusal, which this path never has [F OpenVSRO, e404152d5] |
 
 Of `0x30CA` only the job is used; nothing asks yet whether the owner is a murderer.
 `0x70C0` stays unwired: the original's server ignores it [F OpenVSRO, e404152d5].

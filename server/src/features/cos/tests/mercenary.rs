@@ -1,0 +1,285 @@
+//! The guild's mercenaries: what a scroll calls, how long they stay, and where they are while
+//! their owner is not there.
+
+use packets::agent::entity_spawn::SpawnKind;
+use packets::agent::guild::GuildCreateRequest;
+use packets::agent::pet::{CosKind, MercenariesReleaseRequest};
+use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
+
+use super::super::mercenary::squad_mut;
+use crate::clock::unix_now;
+use crate::features::guild::soldiers::raise_to;
+use crate::features::testing::client::select;
+use crate::features::testing::scene::itemdata;
+use crate::features::testing::{
+    character, enter, frames, npc, npc_row, opcodes, record, row, send, shard, steps, teleport,
+    wire, MODEL,
+};
+use crate::refdata::RefData;
+use crate::store::{Character, Item};
+use crate::tick::STEPS_PER_SECOND;
+use crate::world::{SessionId, World};
+
+/// ITEM_ETC_GUILD_CH_SOLDIER1_SCROLL and the European one of the first kind, with the
+/// soldier rows each names: the first row of the kind, and its row at level 20, whose id
+/// is 19 more. The rows have the HP of the first and, from the user's data, the people.
+const CHINESE_SCROLL: u32 = 9280;
+const EUROPEAN_SCROLL: u32 = 10385;
+const CHINESE: u32 = 9524;
+const EUROPEAN: u32 = 17950;
+const LEVEL_20_HP: u32 = 30_000;
+/// The slots the scrolls lie in, and the type word of a scroll in the request.
+const SLOT: u8 = 0x17;
+const EUROPEAN_SLOT: u8 = 0x18;
+const SCROLL_WORD: u16 = 0x0E6C;
+
+fn refdata() -> RefData {
+    let mut refdata = itemdata();
+    let scrolls = [
+        (
+            CHINESE_SCROLL,
+            "ITEM_ETC_GUILD_CH_SOLDIER1_SCROLL",
+            "COS_GUILD_CH_SOLDIER1_001",
+        ),
+        (
+            EUROPEAN_SCROLL,
+            "ITEM_ETC_GUILD_EU_SOLDIER1_SCROLL",
+            "COS_GUILD_EU_SOLDIER1_001",
+        ),
+    ];
+    let scrolls = scrolls.map(|(id, name, soldier)| {
+        let id = id.to_string();
+        let type_ids = [(9, "3"), (10, "3"), (11, "12"), (12, "1")];
+        let rest = [(1, &*id), (2, name), (118, "20"), (119, soldier)];
+        row(161, &[&type_ids[..], &rest[..]].concat())
+    });
+    refdata.add_items(&scrolls.join("\n")).unwrap();
+    let kinds = [
+        (CHINESE, "COS_GUILD_CH_SOLDIER1", "0"),
+        (EUROPEAN, "COS_GUILD_EU_SOLDIER1", "1"),
+    ];
+    let soldiers = kinds.map(|(first, name, people)| {
+        let rows = [(1, "1", "1000"), (20, "20", "30000")];
+        rows.map(|(level, text, hp)| {
+            let id = (first + level - 1).to_string();
+            let own = format!("{name}_{level:03}");
+            let first_name = format!("{name}_001");
+            let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "5")];
+            let rest = [(1, &*id), (2, &*own), (4, &*first_name), (14, people)];
+            let body = [(46, "20"), (47, "50"), (50, "4"), (57, text), (59, hp)];
+            row(105, &[&type_ids[..], &rest[..], &body[..]].concat())
+        })
+        .join("\n")
+    });
+    refdata.add_characters(&soldiers.join("\n")).unwrap();
+    refdata
+        .add_characters(&npc_row(2021, "NPC_CH_GENARAL_SP"))
+        .unwrap();
+    refdata
+        .add_npcs("2021\t25000\t990.0\t0.0\t1419.0\r\n")
+        .unwrap();
+    refdata
+}
+
+/// Hero, who has founded a guild of level `level` at the general of Jangan and has two scrolls
+/// of the Chinese and one of the European kind, Ada, who has a scroll and no guild, and Kiro,
+/// who looks on.
+fn scene(level: u8) -> (World, [(SessionId, u32); 3]) {
+    let rich = |name: &str, x: f32, bag: Vec<Item>| Character {
+        level: 20,
+        max_level: 20,
+        gold: 1_000_000,
+        bag,
+        ..character(name, x, 1419.0)
+    };
+    let hero_bag = vec![
+        Item::new(SLOT, CHINESE_SCROLL, 2),
+        Item::new(EUROPEAN_SLOT, EUROPEAN_SCROLL, 1),
+    ];
+    let cast = vec![
+        rich("Hero", 969.0, hero_bag),
+        rich("Ada", 975.0, vec![Item::new(SLOT, CHINESE_SCROLL, 1)]),
+        character("Kiro", 979.0, 1419.0),
+    ];
+    let (mut world, who) = shard(refdata(), |_| {}, cast);
+    let general = npc(&world, 2021);
+    let (hero, uid) = who[0];
+    select(&mut world, hero, general);
+    let name = "OpenRoad".to_owned();
+    send(
+        &mut world,
+        hero,
+        GuildCreateRequest {
+            npc_unique_id: general,
+            name,
+        },
+    );
+    raise_to(&mut world, uid, level);
+    for (session, _) in &who {
+        frames(&mut world, *session);
+    }
+    (world, [who[0], who[1], who[2]])
+}
+
+/// The client of `session` reads the scroll in `slot`; what it is sent.
+fn read(world: &mut World, session: SessionId, slot: u8) -> Vec<(u16, Vec<u8>)> {
+    frames(world, session);
+    send(
+        world,
+        session,
+        ItemUseRequest::Simple {
+            slot,
+            type_id: SCROLL_WORD,
+        },
+    );
+    frames(world, session)
+}
+
+/// The refusal that a client is sent for a scroll it read.
+fn refused(code: u16) -> (u16, Vec<u8>) {
+    wire(ItemUseResponse::Error { code })
+}
+
+/// The unique ids of the soldiers of the character `uid`, and their HP.
+fn soldiers(world: &World, uid: u32) -> Vec<(u32, u32)> {
+    let all = world.companions_of(uid);
+    let soldiers = all.filter(|(_, soldier)| soldier.kind == CosKind::Fellow);
+    soldiers
+        .map(|(soldier, companion)| (soldier, companion.hp))
+        .collect()
+}
+
+/// A guild of level 4 lets its master call three, of its own level and people, and the scroll
+/// is used up. Whoever sees them is shown them with the guild and the model of their owner.
+#[test]
+fn a_scroll_calls_as_many_soldiers_as_the_guild_may_at_the_level_of_the_master() {
+    let (mut world, [(hero, uid), (_, _), (kiro, _)]) = scene(4);
+    let sent = read(&mut world, hero, SLOT);
+    let called = soldiers(&world, uid);
+    let kinds: Vec<_> = world
+        .companions_of(uid)
+        .map(|(_, c)| (c.kind, c.ref_id))
+        .collect();
+    assert_eq!(kinds, [(CosKind::Fellow, CHINESE + 19); 3]);
+    assert!(called.iter().all(|(_, hp)| *hp == LEVEL_20_HP));
+    let told = opcodes(&sent);
+    assert_eq!(told.iter().filter(|opcode| **opcode == 0x30C8).count(), 3);
+    assert_eq!(told[..2], [0xB04C, 0x305C]);
+    let bag = &world.player(uid).unwrap().character.bag;
+    assert_eq!(
+        bag.iter().map(|item| item.count).collect::<Vec<_>>(),
+        [1, 1]
+    );
+
+    let seen = record(&mut world, kiro, called[0].0);
+    let SpawnKind::Cos {
+        kind,
+        owner_name,
+        owner_bytes,
+        owner_uid,
+        ..
+    } = seen.kind
+    else {
+        panic!("{seen:?} is no companion");
+    };
+    assert_eq!(kind, CosKind::Fellow);
+    assert_eq!(owner_name.as_deref(), Some("OpenRoad"));
+    assert_eq!(owner_bytes, Some((4, Some(0), Some(MODEL))));
+    assert_eq!(owner_uid, Some(uid));
+}
+
+/// Hero's guild is of level 2, Ada has none, and the European scroll is for the other people.
+#[test]
+fn a_scroll_is_refused_to_who_is_no_master_of_a_guild_of_level_3_or_has_the_wrong_people() {
+    let (mut world, [(hero, uid), (ada, _), _]) = scene(2);
+    assert_eq!(read(&mut world, hero, SLOT), [refused(5)]);
+    assert_eq!(read(&mut world, ada, SLOT), [refused(0x18CB)]);
+    raise_to(&mut world, uid, 3);
+    assert_eq!(read(&mut world, hero, EUROPEAN_SLOT), [refused(0x18D2)]);
+    assert!(soldiers(&world, uid).is_empty());
+    assert!(read(&mut world, hero, SLOT).len() > 1);
+    assert_eq!(soldiers(&world, uid).len(), 1);
+}
+
+/// While soldiers are out no more come, and for 20 minutes after the call none either.
+#[test]
+fn a_second_call_waits_until_the_soldiers_are_gone_and_the_time_after_the_first_is_over() {
+    let (mut world, [(hero, uid), ..]) = scene(3);
+    read(&mut world, hero, SLOT);
+    assert_eq!(read(&mut world, hero, SLOT), [refused(0x18C9)]);
+    send(&mut world, hero, MercenariesReleaseRequest);
+    assert!(soldiers(&world, uid).is_empty());
+    assert_eq!(read(&mut world, hero, SLOT), [refused(0x18BF)]);
+    let lock = squad_mut(&mut world, uid).unwrap().locked_until;
+    assert!(
+        (unix_now() + 1190..=unix_now() + 1200).contains(&lock),
+        "{lock}"
+    );
+    squad_mut(&mut world, uid).unwrap().locked_until = unix_now();
+    read(&mut world, hero, SLOT);
+    assert_eq!(soldiers(&world, uid).len(), 1);
+}
+
+/// The scroll says 20 minutes. The owner is told that they are gone, and whoever saw them.
+#[test]
+fn the_soldiers_go_when_their_time_is_over() {
+    let (mut world, [(hero, uid), (_, _), (kiro, _)]) = scene(4);
+    read(&mut world, hero, SLOT);
+    let ends = squad_mut(&mut world, uid).unwrap().ends.unwrap();
+    assert!(
+        (unix_now() + 1190..=unix_now() + 1200).contains(&ends),
+        "{ends}"
+    );
+    frames(&mut world, kiro);
+    steps(&mut world, STEPS_PER_SECOND);
+    assert_eq!(soldiers(&world, uid).len(), 3);
+    squad_mut(&mut world, uid).unwrap().ends = Some(unix_now());
+    steps(&mut world, STEPS_PER_SECOND);
+    assert!(soldiers(&world, uid).is_empty());
+    let told = opcodes(&frames(&mut world, hero));
+    assert_eq!(told.iter().filter(|opcode| **opcode == 0x30C9).count(), 3);
+    let seen = opcodes(&frames(&mut world, kiro));
+    assert_eq!(seen.iter().filter(|opcode| **opcode == 0x3016).count(), 3);
+}
+
+/// One falls and its body lies there for a while, the others stay.
+#[test]
+fn a_soldier_that_is_struck_dead_is_gone_for_its_owner_and_the_others_stay() {
+    let (mut world, [(hero, uid), ..]) = scene(4);
+    read(&mut world, hero, SLOT);
+    let called = soldiers(&world, uid);
+    world.companion_mut(called[0].0).unwrap().hp = 0;
+    steps(&mut world, 1);
+    let told = opcodes(&frames(&mut world, hero));
+    assert_eq!(told.iter().filter(|opcode| **opcode == 0x30C9).count(), 1);
+    steps(&mut world, 6 * STEPS_PER_SECOND);
+    let left: Vec<u32> = soldiers(&world, uid)
+        .iter()
+        .map(|(soldier, _)| *soldier)
+        .collect();
+    assert_eq!(left, [called[1].0, called[2].0]);
+}
+
+/// Hero leaves for another place and for the night, and the soldiers that live come along with
+/// what they have left.
+#[test]
+fn the_soldiers_come_along_through_a_teleport_and_a_logout() {
+    let (mut world, [(hero, uid), ..]) = scene(4);
+    read(&mut world, hero, SLOT);
+    let called = soldiers(&world, uid);
+    world.companion_mut(called[0].0).unwrap().hp = 123;
+    world.companion_mut(called[1].0).unwrap().hp = 0;
+    let uid = teleport(&mut world, hero, 400.0, 1419.0);
+    let mut hp: Vec<u32> = soldiers(&world, uid).iter().map(|(_, hp)| *hp).collect();
+    hp.sort_unstable();
+    assert_eq!(hp, [123, LEVEL_20_HP]);
+    let first = soldiers(&world, uid)[0].0;
+    world.companion_mut(first).unwrap().hp = 7;
+
+    world.disconnect(hero);
+    assert_eq!(world.companions().count(), 0);
+    let (_, uid) = enter(&mut world, "Hero");
+    let mut hp: Vec<u32> = soldiers(&world, uid).iter().map(|(_, hp)| *hp).collect();
+    hp.sort_unstable();
+    assert_eq!(hp, [7, LEVEL_20_HP]);
+}
