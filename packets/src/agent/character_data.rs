@@ -3028,7 +3028,7 @@ mod test {
     fn a_pets_item_tells_what_it_was_given_for_a_time() {
         let growth = CosExtra {
             kind: CosExtra::SKILL,
-            id: 30_563,
+            id: 29_726,
             seconds: 1_800,
             status: None,
         };
