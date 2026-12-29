@@ -126,8 +126,8 @@ pub enum SpawnKind {
     },
     /// A gate, a tower or another structure of a fortress [F OpenVSRO, e404152d5].
     /// `place` is the number of its place in `eventzonedata`, `state` its bits
-    /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post it is,
-    /// by number and name.
+    /// [`STRUCTURE_DESTROYED`] and [`STRUCTURE_OPEN`]. `guild` is whose command post or
+    /// barricade it is, by number and name.
     SiegeStructure {
         hp: u32,
         place: u32,
