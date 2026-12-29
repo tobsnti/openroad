@@ -758,7 +758,8 @@ impl Registrar {
     }
 
     /// What the character `uid` hears of the NPC `npc` as it selects it, by their unique ids:
-    /// the bytes `greeting` gives stand behind what the NPC offers (0xB045).
+    /// the bytes `greeting` gives stand behind what the NPC offers (0xB045), and in front of what
+    /// a gate building offers [F OpenVSRO, e404152d5].
     pub fn greeting(&mut self, greeting: fn(&World, uid: u32, npc: u32) -> Vec<u8>) {
         self.greetings.push(greeting);
     }

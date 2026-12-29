@@ -2,23 +2,27 @@
 
 use packets::agent::ingame::{NoticeUpdate, TeleportRequest, TeleportResponse};
 use packets::agent::job::{Job, JobProgress};
+use packets::agent::prelude::SelectEntityRequest;
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
     ShrineStand, ShrineWarRequest, ShrineWarResponse,
 };
 
+use super::hall::side_is_full;
 use super::openings::{times, Openings, Seen};
 use super::{standing, Shrine, Standing, Standings, HALL};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     arrive, character, frames, npc, npc_row, send, shard, steps, teleport, wire,
 };
 use crate::features::travel::api::start_teleport;
 use crate::gameworld::{GameWorld, GatePlace, Gates};
 use crate::layer::Layer;
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
-use crate::store::{Character, Position};
+use crate::store::{Character, Item, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::timetable::Timetable;
 use crate::world::{SessionId, World};
@@ -33,6 +37,16 @@ const SMITH: u32 = 2003;
 /// Hero, a trader, and Kiro, a thief, who were both at level 105 once, Rin, who was too and has no
 /// job, and Ovid, a trader who was at 104. No shrine is open, and none opens in the next hours.
 fn war() -> (World, [(SessionId, u32); 4]) {
+    let cast = [("Hero", 105), ("Kiro", 105), ("Rin", 105), ("Ovid", 104)];
+    let cast = cast.map(|(name, max_level)| Character {
+        max_level,
+        ..character(name, 969.0, 1419.0)
+    });
+    war_of(cast, &[(0, Job::Trader), (1, Job::Thief), (3, Job::Trader)])
+}
+
+/// The world of [`war`] for `cast`, of whom the ones in `jobs` have the job.
+fn war_of(cast: [Character; 4], jobs: &[(usize, Job)]) -> (World, [(SessionId, u32); 4]) {
     let mut refdata = RefData::default();
     for (id, name) in [
         (TRADERS, "NPC_SD_M_AREA_MERCHANT"),
@@ -44,25 +58,42 @@ fn war() -> (World, [(SessionId, u32); 4]) {
         refdata.add_npcs(&place).unwrap();
     }
     temples(&mut refdata);
-    let cast = [("Hero", 105), ("Kiro", 105), ("Rin", 105), ("Ovid", 104)];
-    let cast = cast.map(|(name, max_level)| Character {
-        max_level,
-        ..character(name, 969.0, 1419.0)
-    });
+    add_suits(&mut refdata);
     let (mut world, who) = shard(refdata, |_| {}, cast.to_vec());
     let who: [(SessionId, u32); 4] = who.try_into().expect("four came in");
     let new = JobProgress {
         level: 1,
         experience: 0,
     };
-    for (at, job) in [(0, Job::Trader), (1, Job::Thief), (3, Job::Trader)] {
-        has_job(&mut world, who[at].1, job, new);
+    for (at, job) in jobs {
+        has_job(&mut world, who[*at].1, *job, new);
     }
     for shrine in Shrine::ALL {
         began(&mut world, shrine, 180);
         stands(&mut world, shrine, Standing::default());
     }
     (world, who)
+}
+
+/// Hero, a trader in the suit of one, Kiro, a thief in that of the thieves, Rin, a trader with no
+/// suit, and Ada, who has no job and no suit: all at level 105, by the gate in the desert.
+fn desert() -> (World, [(SessionId, u32); 4]) {
+    let dressed = |name, suit: Option<usize>| Character {
+        level: 105,
+        max_level: 105,
+        equipment: suit
+            .map(|job| Item::one(SUIT_SLOT, SUITS[job]))
+            .into_iter()
+            .collect(),
+        ..character(name, 969.0, 1419.0)
+    };
+    let cast = [
+        dressed("Hero", Some(0)),
+        dressed("Kiro", Some(1)),
+        dressed("Rin", None),
+        dressed("Ada", None),
+    ];
+    war_of(cast, &[(0, Job::Trader), (1, Job::Thief), (2, Job::Trader)])
 }
 
 /// The temples, by the numbers of their worlds and their regions, in the order of their gates in
@@ -107,11 +138,33 @@ fn temples(refdata: &mut RefData) {
         };
         refdata.worlds.insert(id, temple);
     }
-    let mut row = vec!["0"; 58];
-    (row[0], row[1], row[2], row[5]) = ("1", "27760", "INS_TEMPLE_TELEPORT", "SN_TEMPLE_GATE");
-    row[55] = "xxx";
-    refdata.add_teleports(["", "", &row.join("\t")]).unwrap();
+    let buildings = [
+        building("27760", "INS_TEMPLE_TELEPORT", ["0"; 4]),
+        building("27751", DESERT_GATE, ["25000", "980", "0", "1419"]),
+    ];
+    let buildings = buildings.join("\n");
+    let points = [DESERT_POINTS, DESERT_LINKS, buildings.as_str()];
+    refdata.add_teleports(points).unwrap();
 }
+
+/// A `teleportbuilding.txt` row: its model, its code name and where it stands (region and three
+/// numbers), the model being nowhere with `"0"`.
+fn building(owner: &str, codename: &str, place: [&str; 4]) -> String {
+    let mut row = vec!["0"; 58];
+    (row[0], row[1], row[2], row[5]) = ("1", owner, codename, "SN_GATE");
+    (row[41], row[43], row[44], row[45]) = (place[0], place[1], place[2], place[3]);
+    row[55] = "xxx";
+    row.join("\t")
+}
+
+/// The gate in the desert for the traders and the hunters, and the point in the hall that it leads
+/// to, and the link between them, as the user's data has them (`teleportdata.txt:173`,
+/// `teleportlink.txt:217`): level 105 and no transport.
+const DESERT_GATE: &str = "STORE_DESERT_MERCHANT_HUNTER_GATE";
+const DESERT_POINTS: &str = "1\t171\tGATE_DESERT_MERCHANT_HUNTER_GATE\t27751\tSN_ZONE_21836_9\t25000\t980\t0\t1419\t0\t0\t0\t1\n\
+     1\t173\tGATE_TEMPLE_MERCHANT_HUNTER_GATE\t0\tSN_ZONE_21837_1\t-32752\t-4027\t58\t-3717\t10\t0\t0\t1\n";
+const DESERT_LINKS: &str =
+    "1\t171\t173\t0\t0\t0\t0\t1\t105\t999\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n";
 
 /// The one period of `shrine`, of two hours, began `minutes` ago.
 fn began(world: &mut World, shrine: Shrine, minutes: u64) {
@@ -448,4 +501,69 @@ fn a_server_that_starts_during_an_opening_puts_its_temples_up() {
     assert_eq!(gate_of(&world, 2), None);
     steps(&mut world, STEPS_PER_SECOND);
     assert!(gate_of(&world, 2).is_some());
+}
+
+/// What the client of `session` is told when it asks to be taken through the gate in the desert
+/// into the hall.
+fn through_the_desert_gate(world: &mut World, session: SessionId) -> Vec<Frame> {
+    frames(world, session);
+    let (gate, _) = world.gates().find(|(_, g)| g.ref_id == 27751).unwrap();
+    let request = TeleportRequest {
+        npc_unique_id: gate,
+        kind: 2,
+        destination_id: Some(173),
+        extra: None,
+    };
+    send(world, session, request);
+    frames(world, session)
+}
+
+/// Whoever wears the suit of a trader or a hunter goes through the gate for them into the hall.
+/// A thief's suit is of the other gate, and with no suit one is not let in at all.
+#[test]
+fn the_gate_in_the_desert_takes_who_wears_the_suit_of_its_side_into_the_hall() {
+    let (mut world, [hero, kiro, rin, _]) = desert();
+    let refused = |code| [wire(TeleportResponse::Status { code })];
+    assert_eq!(through_the_desert_gate(&mut world, kiro.0), refused(0x1C2F));
+    assert_eq!(through_the_desert_gate(&mut world, rin.0), refused(0x1C2E));
+    assert_eq!(through_the_desert_gate(&mut world, hero.0)[..2], accepted());
+    let uid = arrive(&mut world, hero.0);
+    let there = world.player(uid).unwrap().character.position;
+    assert_eq!((there.region, there.layer), (HALL, Layer::SHARED));
+}
+
+/// Neither side may be 70 of each 100 in the hall and the temples from 30 characters on, and a
+/// side that is is turned away.
+#[test]
+fn a_side_that_fills_the_hall_is_turned_away() {
+    let (traders, thieves) = (Some(Job::Trader), Some(Job::Thief));
+    for (traders_and_hunters, thieves_in, suit, full) in [
+        (21, 9, traders, true),
+        (20, 10, traders, false),
+        (9, 21, thieves, true),
+        (9, 21, traders, false),
+        (6, 1, traders, false),
+        (21, 9, None, false),
+    ] {
+        let told = side_is_full(traders_and_hunters, thieves_in, suit);
+        assert_eq!(told, full, "{traders_and_hunters} to {thieves_in}");
+    }
+}
+
+/// Whoever selects a gate in the desert is told how many of each side are in the hall.
+#[test]
+fn a_gate_in_the_desert_says_how_many_of_each_side_are_in_the_temples() {
+    let (mut world, mut who) = desert();
+    let gate = world.gates().find(|(_, g)| g.ref_id == 27751).unwrap().0;
+    for at in [0, 1, 2] {
+        let there = Position::at(HALL, -4027.0, 58.0, -3717.0);
+        assert!(start_teleport(&mut world, who[at].1, there));
+        who[at].1 = arrive(&mut world, who[at].0);
+    }
+    let ada = who[3].0;
+    frames(&mut world, ada);
+    send(&mut world, ada, SelectEntityRequest { unique_id: gate });
+    let counts = [2u16, 1].map(u16::to_le_bytes).concat();
+    let answer = [&[1][..], &gate.to_le_bytes(), &counts, &[1, 8]].concat();
+    assert_eq!(frames(&mut world, ada), [(0xB045, answer)]);
 }

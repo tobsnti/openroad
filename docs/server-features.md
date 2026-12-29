@@ -478,8 +478,15 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   its temples up again. The monsters in them are those of the nests of their worlds, which the
   server has only with `refgame_world.tsv` (`docs/shard-export.md`). It is all in
   `server/src/features/jobs/shrines/worlds.rs`, with the gates built on `r.passage` (see above).
-- **Not there yet:** the way into the hall from the desert, the boss Haroeris and the temple of
-  Seth behind him, and the quests that bring points (`server/src/features/jobs/shrines/`).
+- The way into the hall is the link of the user's data from a gate in the desert, one for the
+  traders and the hunters and one for the thieves, with its level of 105 and its ban on a
+  transport. On top, the hall asks for a job suit, the one of the gate's side, no mount and no
+  cape (0x1C2E, 0x1C30, 0x1C2B, 0x1C2F), and it takes nobody of a side that is 70 of each 100 of
+  those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
+  selects it how many of each side are there, in the two numbers that its client reads first
+  (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
+- **Not there yet:** the boss Haroeris and the temple of Seth behind him, and the quests that
+  bring points (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
 
