@@ -506,7 +506,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop, or a visit to an NPC.
+A line of its journal is a `Task`: kills, pieces of what monsters drop, a visit to an NPC, or a
+trial.
 
 To give another quest that asks for one of these:
 
@@ -515,7 +516,8 @@ To give another quest that asks for one of these:
    monsters. If it names none, the quest sends to the other NPC that the description names, and that
    one pays for it. The items of the quest are then what the first one hands over for it.
 2. If it sends to several, or back, add a row for each visit to `server/data/quest_visits.tsv`: what
-   the NPC takes and gives, and the numbers of what it says.
+   the NPC takes and gives, and the numbers of what it says. If it sends into a world of its own,
+   add a row to `server/data/quest_trials.tsv`: who fights there, where and for how long.
 3. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
    what they name is not in the world. It also fails if the quest follows one that is not in the
@@ -537,8 +539,9 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
-An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `talk.rs`), and to nobody
-who has 33 already (`MOST` in `journal.rs`).
+An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
+`server/data/quest_takers.tsv` has another level, or a country that the character has to be from.
+Nobody gets one who has 33 already (`MOST` in `journal.rs`).
 
 What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
@@ -550,6 +553,13 @@ the player has selected (`target_npcs` in `journal::record`).
 An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
 can come back.
+
+For a trial (`trial.rs`) the NPC sends the character into a copy of a world, where a strong monster
+comes up and others help it. The world has the code name of the quest with `INS_` before it. The
+clock starts when the client has loaded the copy. The trial is passed when the strong monster is
+dead, or when the character still lives when the time is up. Whoever dies there can ask the NPC
+again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
+given.
 
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more

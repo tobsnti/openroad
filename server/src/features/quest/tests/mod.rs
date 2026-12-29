@@ -5,6 +5,7 @@ mod gather;
 mod gifts;
 mod marks;
 mod party;
+mod trial;
 mod visits;
 
 use packets::agent::character_data::{
@@ -21,7 +22,7 @@ use super::journal::Journals;
 use crate::features::testing::{
     self, character, enter, loading, npc, on_store, opcodes, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::{given, given_again, given_apart, given_with};
+use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
 use crate::store::{AccountId, Character};
 use crate::world::{SessionId, World};
@@ -163,6 +164,16 @@ fn an_npc_offers_its_quest_from_ten_levels_below_it_on() {
         let (mut world, s, _) = hero(level);
         let answered = talk_to(&mut world, s, MERCHANT);
         assert_eq!(answered, answer, "level {level}");
+    }
+}
+
+/// The list has another level or a country for some. The hero is a Chinese of level 5.
+#[test]
+fn a_quest_can_be_for_a_level_and_a_country() {
+    for (taker, gives) in [("5\t0", true), ("6\t-", false), ("5\t1", false)] {
+        let (mut world, s, _) = hero_among(with_givers(given_to(taker)), 5);
+        let answered = talk(&mut world, s);
+        assert_eq!(answered != [nothing()], gives, "{taker}");
     }
 }
 
