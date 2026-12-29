@@ -185,7 +185,7 @@ impl Plugin for GameScenePlugin {
 /// post-join stream (celestial position + character data). Reset on each entry
 /// to `GameWorld`.
 #[derive(Resource, Default)]
-struct LocalPlayer {
+pub(crate) struct LocalPlayer {
     /// Server-assigned in-world unique id. Set by whichever of `CharacterData`
     /// (0x3013, id embedded before the spawn position) or `CelestialPosition`
     /// (0x3020) resolves it first.
