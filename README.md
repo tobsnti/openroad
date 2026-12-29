@@ -9,7 +9,7 @@ and a server of its own to play on.
 <p align="center">
   <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch it scene by scene, with sound and music</b></a> ·
   <a href="https://github.com/tobsnti/openroad/releases/tag/tour">The whole tour in a row</a> ·
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4">The short version</a> ·
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4">The newest film</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
 
@@ -33,19 +33,20 @@ commit they show, the films are the files of two releases,
 
 | | |
 |---|---|
-| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain and snow, the name of every area as you walk in, minimap and world map |
+| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow, the name of every area as you walk in, minimap and world map |
 | **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
-| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a sound for every skill, hit and block, hits that show on the body, levelling up, death and resurrection |
+| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, a sound for every skill, hit and block, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
-| **Quests** | 194 of them, with log, counters, rewards and shared progress in a party |
-| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans |
-| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels and a shared storage, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other |
+| **Quests** | 390 of them, with log, counters, rewards and shared progress in a party, and hints for new players |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, a mall for silk with a basket |
+| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, wars and elections, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
+| **Fortresses** | On the operator's command the fight begins: gates, towers and the heart can be broken, and the guild that hurts the heart most owns the fortress |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars and safe trips for traders, and a list of the best |
 | **Companions** | Horse, a wolf that fights, grows and listens to your words, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
-**Not there yet:** fortress war. Some European skills are missing. This is early development:
+**Not there yet:** the rest of the fortress war: signing up, a timetable, taxes and upgrades. Some European skills are missing. This is early development:
 expect rough edges.
 
 The client is not tied to our server. Against a real vSRO server, login, character select,
