@@ -1608,6 +1608,24 @@ const GUILD: &[ErrorRow] = &[
         fallback: "The current name is invalid because it includes special or invalid letters",
     },
     ErrorRow {
+        code: GUILD_TOO_LOW_FOR_ABILITIES,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: GUILD_TWO_ABILITIES,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_OVER",
+        fallback: "Only 2 abilities can be added to a mercenary, so no more can be added.",
+    },
+    ErrorRow {
+        code: GUILD_HAS_THE_ABILITY,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_SELECT_ERROR",
+        fallback: "The ability has already been added. Choose another ability.",
+    },
+    ErrorRow {
         code: 0x4C60,
         shown: Shown::Both,
         key: "UIIT_STT_ERR_COMMON_TOO_FAR",
@@ -1635,6 +1653,10 @@ pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
 pub const GUILD_NO_STAKE: u16 = 0x4C43;
 /// A nickname has more than 12 letters, or some that no name may have.
 pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
+/// A guild below level 4 gives its mercenaries no abilities.
+pub const GUILD_TOO_LOW_FOR_ABILITIES: u16 = 0x4C52;
+pub const GUILD_TWO_ABILITIES: u16 = 0x4C53;
+pub const GUILD_HAS_THE_ABILITY: u16 = 0x4C54;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses

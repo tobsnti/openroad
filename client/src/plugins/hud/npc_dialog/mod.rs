@@ -5,6 +5,7 @@ pub mod guild_level;
 pub mod guild_name;
 pub mod job;
 pub mod job_alias;
+pub mod mercenaries;
 pub mod model;
 pub mod ranking;
 pub mod trade_info;
@@ -56,6 +57,7 @@ impl Plugin for NpcDialogPlugin {
                     (
                         academy::on_found_academy,
                         guild::on_guild_line,
+                        mercenaries::on_mercenary_line,
                         job::on_job_line,
                         job::on_reward,
                         former_jobs::show_former_jobs,

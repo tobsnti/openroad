@@ -36,6 +36,7 @@ use packets::agent::guild_leadership::{
     GuildGpHistoryRequest, GuildMasterTransferAck, GuildMasterTransferRequest,
     GuildNicknameRequest,
 };
+use packets::agent::guild_mercenary::GuildMercenaryAbilityRequest;
 use packets::agent::guild_union::{
     UnionData, UnionExpelRequest, UnionInviteRequest, UnionLeaveRequest,
 };
@@ -267,6 +268,9 @@ pub enum GuildAction {
     Nickname { member_id: u32, nickname: String },
     /// 0x7501 — ask what the guild's points went for.
     AskHistory { npc: u32 },
+    /// 0x7259 — give all mercenaries this ability, or for 0 take away what they have: the master's
+    /// alone.
+    Strengthen { npc: u32, ability: u8 },
     /// 0x7103 — make the member of this number the master: the master's alone.
     HandOver { npc: u32, member_id: u32 },
     /// 0x7105 — have the guild elect a new master.
@@ -292,6 +296,7 @@ impl GuildAction {
             | GuildAction::AskPrize { npc }
             | GuildAction::FetchPrize { npc, .. }
             | GuildAction::AskHistory { npc }
+            | GuildAction::Strengthen { npc, .. }
             | GuildAction::HandOver { npc, .. }
             | GuildAction::StartElection { npc }
             | GuildAction::Vote { npc, .. } => Some(*npc),
@@ -369,6 +374,10 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
         }),
         GuildAction::AskHistory { npc } => out.send(GuildGpHistoryRequest {
             npc_unique_id: *npc,
+        }),
+        GuildAction::Strengthen { npc, ability } => out.send(GuildMercenaryAbilityRequest {
+            npc_unique_id: *npc,
+            ability: *ability,
         }),
         GuildAction::HandOver { npc, member_id } => out.send(GuildMasterTransferRequest {
             npc_unique_id: *npc,
@@ -542,6 +551,7 @@ impl Plugin for GuildPlugin {
                         election::on_election_updates,
                         election::on_election_acks,
                         update::on_guild_update,
+                        update::on_mercenary_abilities,
                         crest::on_crest_updates,
                     )
                         .chain(),
@@ -574,6 +584,7 @@ mod tests {
         GuildElectionRoster, GuildElectionStartAck, GuildElectionUpdate, GuildElectionVoteAck,
         GuildNicknameAck, GuildNicknameUpdate,
     };
+    use packets::agent::guild_mercenary::GuildMercenaryAbilityAck;
     use packets::agent::guild_union::{UnionExpelAck, UnionInviteAck, UnionLeaveAck};
     use packets::agent::guild_war::{
         GuildWarEndAck, GuildWarInfo, GuildWarPrizeAck, GuildWarRewardAck, GuildWarStartAck,
@@ -638,6 +649,7 @@ mod tests {
             .add_message::<GuildPromoteAck>()
             .add_message::<GuildDonateAck>()
             .add_message::<GuildUpdate>()
+            .add_message::<GuildMercenaryAbilityAck>()
             .add_message::<UnionData>()
             .add_message::<UnionInviteAck>()
             .add_message::<UnionLeaveAck>()
@@ -759,6 +771,10 @@ mod tests {
                 choice: 3,
             }),
             [(0x7107, vec![7, 0, 0, 0, 42, 0, 0, 0, 3])]
+        );
+        assert_eq!(
+            sent(GuildAction::Strengthen { npc: 7, ability: 4 }),
+            [(0x7259, vec![7, 0, 0, 0, 4])]
         );
     }
 
