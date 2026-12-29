@@ -8,6 +8,8 @@
 //! the war for them ([`war`]), or by the admin command `fortress`.
 
 pub(crate) mod api;
+mod build;
+mod officers;
 mod structures;
 mod tables;
 #[cfg(test)]
@@ -24,6 +26,8 @@ use crate::world::{SessionId, World};
 pub(crate) fn register(r: &mut Registrar) {
     r.persist::<Holders>("siege", &[include_str!("migrations/0001_holders.sql")]);
     r.on_enter(tell_all);
+    build::register(r);
+    officers::register(r);
     structures::register(r);
     war::register(r);
 }
@@ -71,8 +75,18 @@ pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
 /// The guild with the number `guild` holds the fortress from now on, and everybody is told.
 fn hold(world: &mut World, fortress_id: u32, guild: u32) {
     let holders = &mut world.state_mut::<Holders>().0;
+    let before = holders.get(fortress_id).map(|holder| holder.0);
     holders.insert(fortress_id, Holder(guild));
     announce(world, fortress_id);
+    if let Some(before) = before.filter(|before| !holds(world, *before)) {
+        officers::dismiss(world, before);
+    }
+}
+
+/// Whether the guild with this number holds a fortress.
+fn holds(world: &World, guild: u32) -> bool {
+    let mut holders = world.state::<Holders>().0.iter();
+    holders.any(|(_, holder)| holder.0 == guild)
 }
 
 /// Everybody is told which guild has taken the fortress.

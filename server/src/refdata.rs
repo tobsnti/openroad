@@ -17,7 +17,7 @@ use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
     fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefStartPos, RefWorldGroup,
-    WorldGroupSetting,
+    StructureUpgrade, WorldGroupSetting,
 };
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
@@ -76,10 +76,11 @@ const COLLECTION_FILES: [&str; 2] = ["collectionbook_theme.txt", "collectionbook
 
 /// The tables of what stands in the fortresses: its places, the worlds of those, and the
 /// settings of the worlds (`sro_textdata::gameworld`).
-const SIEGE_FILES: [&str; 3] = [
+const SIEGE_FILES: [&str; 4] = [
     "eventzonedata.txt",
     "gameworlddata.txt",
     "gameworldconfigdata.txt",
+    "siegestructupgradedata.txt",
 ];
 
 /// A place in a fortress at which a structure stands or can be built.
@@ -92,6 +93,8 @@ pub struct SiegePlace {
     pub name: String,
     /// What stands there at first, a model of characterdata.
     pub structure: u32,
+    /// What a player builds it up to, if one can.
+    pub next: Option<u32>,
 }
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
@@ -653,7 +656,7 @@ impl RefData {
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
-        let mut siege: [String; 3] = Default::default();
+        let mut siege: [String; 4] = Default::default();
         let mut exported = HashMap::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
@@ -1647,13 +1650,14 @@ impl RefData {
         self.fortresses.rows()
     }
 
-    /// The places in the fortresses for structures, from the three tables of [`SIEGE_FILES`] in
+    /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in
     /// that order. The rows of the fortresses, of the structures and of the regions come before
     /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
-    pub fn add_siege_places(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
-        let [zones, worlds, settings] = tables;
+    pub fn add_siege_places(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
+        let [zones, worlds, settings, upgrades] = tables;
         let zones = Table::<EventZone>::parse(zones)?;
         let (worlds, settings) = (Table::parse(worlds)?, Table::parse(settings)?);
+        let upgrades = Table::<StructureUpgrade>::parse(upgrades)?;
         let rows = self.characters.0.iter();
         let rows = rows.filter(|(_, row)| row.structure_kind().is_some());
         let structures: HashMap<&str, u32> = rows
@@ -1676,6 +1680,10 @@ impl RefData {
                 fortress_id: id_of(fortress)?,
                 name: zone.name.clone(),
                 structure: *structures.get(zone.object.as_str())?,
+                next: upgrades.rows().iter().find_map(|row| {
+                    let next = structures.get(row.next.as_str()).copied();
+                    next.filter(|_| row.object == zone.object)
+                }),
             })
         };
         let places = zones.rows().iter().filter_map(place).collect();

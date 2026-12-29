@@ -1,5 +1,7 @@
 //! Who hears of the holders of the fortresses, with two characters by the NPC for guilds.
 
+mod build;
+mod officers;
 mod structures;
 mod war;
 

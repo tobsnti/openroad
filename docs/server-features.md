@@ -369,6 +369,10 @@ state says that it is destroyed. The module that has the structures says so with
   it may. It is asked before every basic attack.
 - `struck` is called when a hit has taken HP of the structure, with how many.
 
+Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
+fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
+free again.
+
 Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
 fortresses, and `war end` ends it before its time.
 
@@ -446,10 +450,12 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ### Its guild
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
-guild and `world.known_guild(number)` for what others know of one: its name, its master and its
-union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
-each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
-the guild of a character in the game, and all clients are told (0x385F).
+guild and `world.known_guild(number)` for what others know of one: its name, its master, its
+union and its members (`Registrar::guilds`). The fortresses do, which keep the number of the guild
+that holds each (`server/src/features/siege/`). The post that a member has in the war for one is
+kept by the guild, and `world.set_siege_post(guild, character, post)` changes it. The admin
+command `fortress <id> <uid>` gives a fortress to the guild of a character in the game, and all
+clients are told (0x385F).
 
 ## What a character's own client is told of it
 
