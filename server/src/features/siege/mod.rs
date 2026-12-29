@@ -26,7 +26,7 @@ use packets::agent::siege::{FortressStatus, SiegeUpdate};
 use packets::Packet;
 
 use crate::persist::Kept;
-use crate::registrar::{KnownGuild, Registrar};
+use crate::registrar::{KnownGuild, Registrar, WarPart};
 use crate::world::{SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -99,6 +99,14 @@ fn hold(world: &mut World, fortress_id: u32, guild: u32) {
 fn holds(world: &World, guild: u32) -> bool {
     let mut holders = world.state::<Holders>().0.iter();
     holders.any(|(_, holder)| holder.0 == guild)
+}
+
+/// The part of the guild with this number in the war. That another guild of its union has one
+/// gives it none [F OpenVSRO, e404152d5].
+fn part(world: &World, guild: u32) -> Option<WarPart> {
+    let holds = holds(world, guild);
+    let is_on = war::is_on(world);
+    (holds || applications::of(world, guild).is_some()).then_some(WarPart { holds, is_on })
 }
 
 /// Everybody is told which guild has taken the fortress.
