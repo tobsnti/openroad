@@ -185,7 +185,7 @@ pub(crate) fn spawn_emission<'a>(
             handle: asset_server.load(format!("particles://{}", emission.efp_path)),
             timer: Timer::from_seconds(0.0, TimerMode::Once),
         },
-        Transform::from_translation(emission.start_offset),
+        Transform::from_translation(emission.start_offset).with_rotation(emission.turn),
         Visibility::Inherited,
         Name::new(format!("skill effect: {}", emission.efp_path)),
         ChildOf(anchor.unwrap_or(wrapper)),

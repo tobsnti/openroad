@@ -13,7 +13,7 @@
 //! The file is UTF-16LE with BOM and tab-separated like the other textdata
 //! files; `none` marks empty fields and `//` starts a comment row.
 
-use bevy::math::Vec3;
+use bevy::math::{Quat, Vec3};
 use bevy::prelude::{Color, Resource};
 use std::collections::HashMap;
 
@@ -116,6 +116,8 @@ pub struct SkillEmission {
     pub hold: Hold,
     /// Offset relative to the attach bone, in SRO resource units.
     pub start_offset: Vec3,
+    /// The turn that something on its caster has there (`Rotate`, col 24).
+    pub turn: Quat,
     /// Second effect object (`ObjName2`, col 23): what a flying object bursts
     /// into where it lands. `particles://` path.
     pub impact_efp: Option<String>,
@@ -358,6 +360,18 @@ fn parse_vec3(value: &str) -> Vec3 {
     }
 }
 
+/// Up to 360 the degrees of `value` turn x towards z, the next 360 turn y towards z, and all
+/// after them x towards y.
+fn parse_turn(value: &str) -> Quat {
+    let degrees: i32 = value.trim().parse().unwrap_or(0);
+    let past = |whole: i32| ((degrees - whole) as f32).to_radians();
+    match degrees {
+        ..=360 => Quat::from_rotation_y(-past(0)),
+        361..=720 => Quat::from_rotation_x(past(360)),
+        _ => Quat::from_rotation_z(past(720)),
+    }
+}
+
 fn parse_phase(value: &str) -> EffectPhase {
     match value {
         "SHOT" => EffectPhase::Shot,
@@ -510,6 +524,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
             hold,
             start_offset: parse_vec3(field(&row, 20)),
+            turn: parse_turn(field(&row, 24)),
             impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
@@ -831,6 +846,30 @@ mod tests {
         let falcon = &table.skills[0].emissions[0];
         assert!(falcon.mover);
         assert_eq!(falcon.efp_path, "res/npc/animal/blackhawk.bsr");
+    }
+
+    #[test]
+    fn the_degrees_of_a_row_say_which_way_its_effect_is_turned() {
+        let skill = "SKILL_CH_SWORD_CHAIN_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let turns = [
+            ("0", [1.0, 2.0, 3.0]),
+            ("90", [-3.0, 2.0, 1.0]),
+            ("360", [1.0, 2.0, 3.0]),
+            ("450", [1.0, -3.0, 2.0]),
+            ("810", [-2.0, 1.0, 3.0]),
+            ("990", [2.0, -1.0, 3.0]),
+        ];
+        for (degrees, expected) in turns {
+            let cut = [(1, skill), (2, "SHOT"), (18, "cut.efp"), (24, degrees)];
+            let cut = row(&cut, 28);
+            let content =
+                format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{cut}\n");
+            let table = parse_skilleffect(&content).unwrap();
+            let turned = table.skills[0].emissions[0].turn * Vec3::new(1.0, 2.0, 3.0);
+            let expected = Vec3::from(expected);
+            assert!(turned.abs_diff_eq(expected, 1e-5), "{degrees}: {turned}");
+        }
     }
 
     #[test]

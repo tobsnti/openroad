@@ -107,7 +107,7 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 21 | TargetBone | ✔(`*`) the top of the target, in 6 rows; the names of bones in 171 rows are unparsed |
 | 22 | TargetOffset | ✔ where at the target something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
-| 24 | Rotate | degrees; 90 on the nocked READY arrow, 0 on the flying one (unparsed) |
+| 24 | Rotate | ✔ degrees that an effect on its caster is turned by, in the frame of its bone: up to 360 from x towards z, the next 360 from y towards z, all after them from x towards y. So 810 is a quarter turn about the line ahead, and 990 the same the other way. In 262 rows: the cuts of swords and daggers, the smoke of guardians, balloons, the arrow in the hand. What flies or stands at the target is not turned, though 7 rows say so [F OpenVSRO, e404152d5] |
 | 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon. Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees), `SCT_EFFECT_SCALE`, `SCT_CHAR_SCALE`, `SCT_MAT` |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
@@ -118,10 +118,7 @@ Directional `.efp`s are authored along their own local **+Z** while `.bsr`
 models face **−Z** like character bodies — see the authoring-convention note
 in `efp-jmxveff.md` and the `shot_rotation`/`model_shot_rotation` helpers in
 `client/src/plugins/skills/cast.rs`. Effect rows carry no per-row aim data;
-the shot frame comes entirely from caster→target geometry. Col 24 `Rotate`
-is a static extra rotation (its only prominent use is the 90° nocked arrow)
-and col 14 `MovTypeSpeed` the authored projectile speed; both are candidates
-for future parsing.
+the shot frame comes entirely from caster→target geometry.
 
 Verification sample (`SKILL_CH_BOW_CRITICAL_A`, "Anti Devil Bow - Missile"):
 aniset row carries `DamageEfp = hiteffect\hit_3_critical.efp`, arrow tail
@@ -186,7 +183,6 @@ take the third. And it makes the offset of what stands larger for a taller targe
   Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
   speed, and the `MovTypeSpeed` delay arg is used only for `AT_TARGET`,
   `AT_TARGET_F` and `AT_DMG_POS` rows and for the sound of a row.
-- Effectset col 24 `Rotate` (static extra rotation) is unparsed.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35
   unverified tags; top truncators by CH row count: `fz` 210, `bl` 133,
   `kb` 126, `bu` 123, `ko` 87, `sl` 86, `da` 85, `br` 72, `onff` 65, `es` 61.

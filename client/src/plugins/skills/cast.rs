@@ -2150,9 +2150,9 @@ pub fn spawn_cast_effects(
                     // hand bone; orientation is held in WORLD space by
                     // AimedBoneEffect (model frame: the shaft is authored
                     // along −Z, so −Z tracks the target through the draw) —
-                    // static bone-frame corrections (HAND_GRIP, the unparsed
-                    // effectset col 24 Rotate=90) proved uncalibratable
-                    // against the twisted draw-hand frame.
+                    // static bone-frame corrections (HAND_GRIP, the `turn` of
+                    // its row) proved uncalibratable against the twisted
+                    // draw-hand frame.
                     // MirroredResource: the bone chain above carries the
                     // character's `scale.x = -1` (negative determinant), so
                     // the arrow's winding must be reversed or backface
@@ -2305,7 +2305,7 @@ pub fn spawn_cast_effects(
                     timer: Timer::from_seconds(delay, TimerMode::Once),
                 },
                 TimedEffect::new(delay + lifetime),
-                Transform::from_translation(emission.start_offset),
+                Transform::from_translation(emission.start_offset).with_rotation(emission.turn),
                 Visibility::Inherited,
                 name,
                 ChildOf(caster_bone(&emission.start_bone)),
@@ -2563,7 +2563,8 @@ mod tests {
     }
 
     /// One thing falls beside the target and bursts where it lands. Another stands there, at
-    /// an offset that turns with the target. Each waits as long as its row says.
+    /// an offset that turns with the target. Each waits as long as its row says. The cut is on
+    /// the caster, turned as its row says.
     #[test]
     fn a_skill_sets_things_on_its_target() {
         let row = |cells: &[(usize, &str)]| {
@@ -2588,8 +2589,14 @@ mod tests {
             (20, "0,50,0"),
             (22, "0,5,8"),
         ]);
+        let cut = row(&[
+            (13, "AT_ONE_FOLLOW"),
+            (18, "cut.efp"),
+            (20, "0,10,-12"),
+            (24, "810"),
+        ]);
         let sheet = format!(
-            "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{rock}\n{dust}",
+            "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{rock}\n{dust}\n{cut}",
             "\t".repeat(24)
         );
         let mut app = App::new();
@@ -2635,9 +2642,16 @@ mod tests {
         });
         let dust = (700, Vec3::new(8.0, 5.0, 50.0));
         let burst = (1300, Vec3::new(-10.0, 0.0, 50.0));
+        let cut = (500, Vec3::new(0.0, 10.0, -12.0));
         let mut effects: Vec<_> = effects.collect();
         effects.sort_by_key(|(begins, _)| *begins);
-        assert_eq!(effects, [dust, burst]);
+        assert_eq!(effects, [cut, dust, burst]);
+
+        let mut on_caster = world.query_filtered::<(&Transform, &ChildOf), With<DelayedEffect>>();
+        let (cut, on) = on_caster.single(world).unwrap();
+        assert_eq!(on.parent(), caster);
+        let turned = cut.rotation * Vec3::X;
+        assert!(turned.abs_diff_eq(Vec3::Y, 1e-5), "{turned}");
         assert_eq!(world.query::<&DelayedSound>().iter(world).count(), 1);
     }
 
