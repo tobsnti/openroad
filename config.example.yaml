@@ -243,6 +243,11 @@ graphics:
     # value of 100 is half-strength at ~6.7 degrees — a hot disc rather than a
     # glow, which is what made it look specular. Lower = broader.
     sun_scattering_exponent: 30.0
+  # Weather looks the original does not have. snow_cover: snow settles on flat
+  # ground while it snows (the zone's snow or the winter event) and melts within
+  # a minute after it stops; false keeps the ground bare, as v1.188 does. Live.
+  weather:
+    snow_cover: true
   # How far the world is streamed, fogged and drawn, in world units (one region
   # is 1920). The defaults are the distances the client has always used, and
   # like the original they are fog-bound: the fog fades in from 3840 and is

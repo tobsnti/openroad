@@ -148,8 +148,11 @@ var lightmap_tex: texture_2d<f32>;
 //            Was an extra sun-shadow darkening that had been dead (always 0)
 //            since vanilla stopped casting the Sun's shadow maps; the slot was
 //            kept for the next parameter rather than reworking this layout.
+//   [3]    = snow cover (`TerrainSnowCover`, written apart from the rest):
+//            .x = how much snow has settled, 0 = bare ground (the original) .. 1;
+//            .y = the ground tile it is drawn with; .zw unused.
 @group(constants::MATERIAL_BIND_GROUP) @binding(6)
-var<uniform> terrain_params: array<vec4<f32>, 3>;
+var<uniform> terrain_params: array<vec4<f32>, 4>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7)
 var tile_array_1: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8)
@@ -270,6 +273,23 @@ fn fragment(
     let slope = slope_projection(in.world_normal, height, dheight);
 
     var color = sample_splat(region_x, region_z, dground_dx, dground_dy, slope);
+    // Snow cover (`environment::snow_cover`): flat ground blends towards the snow tile; the
+    // cover thins with the slope and is gone where `SLOPE_START` calls the ground steep, so a
+    // cliff keeps its rock. Before the lightmap, so the snow keeps the baked shadows. The tile
+    // repeats like the common splat code 16.
+    let snow = terrain_params[3].x;
+    if snow > 0.0 {
+        let up = abs(normalize(in.world_normal)).y;
+        let cover = snow * saturate((up - SLOPE_START) / (1.0 - SLOPE_START));
+        let scale = 1.0 / (BLOCK_SIZE * get_splat_scale(16u));
+        let white = sample_tile(
+            u32(terrain_params[3].y),
+            ground * scale,
+            dground_dx * scale,
+            dground_dy * scale,
+        );
+        color = vec4(mix(color.rgb, white.rgb, cover), color.a);
+    }
     // Modulate the ground albedo by the baked lightmap before lighting: shadowed ground stays dark
     // under any dynamic sun/ambient, adding SRO's static baked shadows as an albedo/occlusion layer.
     // [2].z is lightmap_enabled as a hard 0.0/1.0 (never fractional — see

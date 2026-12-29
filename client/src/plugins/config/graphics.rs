@@ -64,6 +64,9 @@ pub struct GraphicsSettings {
     pub dungeon: DungeonGraphicsSettings,
     #[serde(default)]
     pub fog: FogGraphicsSettings,
+    /// Weather looks beyond the original's — see [`WeatherGraphicsSettings`].
+    #[serde(default)]
+    pub weather: WeatherGraphicsSettings,
     /// View, fog and cull distances — see [`ViewSettings`].
     #[serde(default)]
     pub view: ViewSettings,
@@ -1007,6 +1010,23 @@ impl Default for FogGraphicsSettings {
     }
 }
 
+/// Weather looks the original does not have (`graphics.weather`), each a
+/// stated deviation under ADR-0009 with `false` as the way back. Live.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(default)]
+pub struct WeatherGraphicsSettings {
+    /// Snow settles on flat ground while it snows and melts after it stops
+    /// (`environment::snow_cover`). On by default because the user asked for
+    /// it (2026-12-28 20:36); `false` is the original's bare ground.
+    pub snow_cover: bool,
+}
+
+impl Default for WeatherGraphicsSettings {
+    fn default() -> Self {
+        Self { snow_cover: true }
+    }
+}
+
 /// How far the overworld is streamed, fogged and drawn (`graphics.view`),
 /// all in world units. Derived and clamped into
 /// [`crate::plugins::map::view_range::ViewRange`], which is what the
@@ -1310,12 +1330,14 @@ impl Default for PackFoliageSettings {
 }
 
 /// Dynamic sun shadows via Bevy's cascaded shadow maps, **PBR mode only**
-/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — the
-/// original has none beyond the baked terrain lightmap — gap #9 in
+/// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
-/// EP-28.10 is a measured `make perf` budget). The render-debug panel's
-/// `enable_shadows` toggles them live on top of this master switch, still
-/// PBR-mode only.
+/// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
+/// lightmap, the original has a shadow row with three steps where this switch
+/// has two: no shadow, shadows simplified to circles, and detailed ones
+/// (`UIIT_STT_NONE`, `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). The
+/// render-debug panel's `enable_shadows` toggles them live on top of this
+/// master switch, still PBR-mode only.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct ShadowSettings {
