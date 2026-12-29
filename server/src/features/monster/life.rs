@@ -30,7 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_open(settle);
     r.on_close(clear);
     r.on_kill(|world, _, uid| fell(world, uid));
-    r.on_catch(clear_away);
+    r.on_dismiss(clear_away);
     r.timer(Stage::World, tend);
 }
 
@@ -190,7 +190,7 @@ fn tend(world: &mut World) {
 }
 
 /// Monster `uid` is no more, dead or alive, and who knows it is told (0x3016).
-pub(crate) fn take_away(world: &mut World, uid: u32) {
+pub(super) fn take_away(world: &mut World, uid: u32) {
     fight::end(world, uid);
     combat::forget(world, uid);
     for session in world.observers(uid) {

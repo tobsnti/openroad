@@ -79,7 +79,7 @@ pub(crate) fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> 
         monster: target,
     };
     world.broadcast(&world.observers(target), Packet::MonsterCaught(caught));
-    world.caught(target);
+    world.dismiss(target);
     world.add_companion(Companion {
         owner: uid,
         summoner: 0,
