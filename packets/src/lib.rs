@@ -556,6 +556,7 @@ packets! {
     0x70D9 => QuestAbandonRequest { c2s, rate: Action },
     0xB0D9 => QuestAbandonResponse { s2c },
     0x30DA => QuestGatheringBegin { s2c },
+    0x30DC => QuestCatchResult { s2c },
     0x70DB => QuestGatheringCancelRequest { c2s, rate: Action },
     0xB0DB => QuestGatheringCancelResponse { s2c },
 
