@@ -125,6 +125,9 @@ fn replace_master(
     if guild.election.is_some() {
         return Err(PERMISSION_DENIED);
     }
+    if world.guild_in_war(number) {
+        return Err(CANT_HAND_OVER_IN_SIEGE);
+    }
     let mut ids = guild.members.iter().map(|m| m.member_id);
     let new = ids.position(|id| id == request.member_id);
     take_over(world, number, new.ok_or(NO_SUCH_MEMBER)?);
