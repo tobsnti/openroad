@@ -342,9 +342,60 @@ pub const ABANDON_NOT_ALLOWED: u8 = 4;
 /// The character talks to an NPC.
 pub const ABANDON_TALKING: u8 = 5;
 
+/// 0x30DA — server → client: the character gathers something for `quest`, and the
+/// client's gauge runs for so long.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestGatheringBegin {
+    pub quest: u32,
+    pub seconds: u8,
+}
+
+/// 0x70DB — client → server: the player stops gathering for `quest`.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct QuestGatheringCancelRequest {
+    pub quest: u32,
+}
+
+/// 0xB0DB — server → client: the answer to a [`QuestGatheringCancelRequest`].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum QuestGatheringCancelResponse {
+    #[sro_packet(value = 1)]
+    Cancelled { quest: u32 },
+    /// 1 for a quest there is not, 2 for one that does not run. The original client
+    /// has one text for both.
+    #[sro_packet(value = 2)]
+    Refused { code: u8 },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
+    #[test]
+    fn gathering_begins_and_is_cancelled() {
+        let begin = QuestGatheringBegin {
+            quest: 5,
+            seconds: 10,
+        };
+        let wire = Bytes::from_static(b"\x05\0\0\0\x0A");
+        assert_eq!(QuestGatheringBegin::try_from(wire).unwrap(), begin);
+        let stop = QuestGatheringCancelRequest { quest: 5 };
+        assert_eq!(&Bytes::from(stop)[..], [5, 0, 0, 0]);
+        for (wire, answer) in [
+            (
+                &b"\x01\x05\0\0\0"[..],
+                QuestGatheringCancelResponse::Cancelled { quest: 5 },
+            ),
+            (
+                &b"\x02\x02"[..],
+                QuestGatheringCancelResponse::Refused { code: 2 },
+            ),
+        ] {
+            let read = QuestGatheringCancelResponse::try_from(Bytes::from_static(wire));
+            assert_eq!(read.unwrap(), answer);
+        }
+    }
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture has one.
     #[test]

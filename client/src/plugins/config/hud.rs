@@ -138,15 +138,6 @@ pub struct HudSettings {
     /// control references them**, so the original's cadence lives in its code
     /// and is unrecoverable. Lower is faster; `0` freezes on frame 0.
     pub icon_effect_frame_ms: f32,
-    /// **Fallback** length for the cast/delay gauge, in seconds.
-    ///
-    /// No longer the source of truth: an item's cast time is in its own itemdata
-    /// row (column 119, milliseconds — `[V]`, see
-    /// `crate::plugins::hud::cast_gauge`), so this only covers a cast we cannot
-    /// attribute to an item at all. It stays at the shortest measured return,
-    /// because a bar that finishes early and waits beats one still crawling when
-    /// the action fires.
-    pub cast_gauge_seconds: f32,
     /// Seconds the quickslot arm indicator (`ub_slot_arrow.ddj`) stays at full
     /// opacity after a slot is used, before it fades out and the slot disarms.
     ///
@@ -181,7 +172,6 @@ impl Default for HudSettings {
             toast_original_warning_color: false,
             hide_statup_when_empty: true,
             icon_effect_frame_ms: crate::plugins::hud::inventory::ui::DEFAULT_ICON_EFFECT_FRAME_MS,
-            cast_gauge_seconds: crate::plugins::hud::cast_gauge::CAST_GAUGE_SECONDS,
             quickslot_arm_hold_seconds: 2.5,
             quickslot_arm_fade_seconds: 0.5,
             party: PartySettings::default(),
