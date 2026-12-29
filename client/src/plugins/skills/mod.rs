@@ -24,6 +24,7 @@ mod falcon;
 mod falling;
 pub mod ground;
 mod item_use;
+mod keep;
 pub mod sounds;
 pub mod status;
 
@@ -239,6 +240,7 @@ impl Plugin for SkillsPlugin {
                         status::pace_ailing_bodies,
                         status::tint_ailing_bodies,
                         berserk::show_berserk,
+                        keep::show_kept,
                     ),
                 )
                     .run_if(in_skill_scenes),
