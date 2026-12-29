@@ -1,13 +1,10 @@
 //! Quest reward tables: `refqusetreward.txt` (note the original's typo) and
 //! `refquestrewarditems.txt`.
 //!
-//! Idea: the reward UI's mode is a **data** switch, not a UI variant. Column 7
-//! of `refqusetreward.txt` is `SelectionCnt`: `0` in 678 of the 695 data rows
-//! (receive every listed item) and `1` in 17 (pick exactly one); the corpus
-//! never carries a value above 1. `refquestrewarditems.txt` then lists the
-//! per-quest reward rows — for a `SelectionCnt=1` quest those rows are the
-//! candidate pool (at most 14 in this corpus), for a `SelectionCnt=0` quest
-//! they are all granted.
+//! Idea: how a quest gives its items is **data**, not two windows. The character
+//! gets every item that `refquestrewarditems.txt` lists for the quest (678 of the
+//! 695 data rows), or chooses one of them (17, with at most 14 items). Where the
+//! items are of both countries, it sees those of its own.
 //!
 //! Neither file has a header row, so only the columns are read that a second
 //! source names: the client's own reward texts do for gold and experience
@@ -20,9 +17,14 @@ use std::collections::HashMap;
 
 use crate::{LoadError, Row, Table};
 
-/// A row of `refqusetreward.txt`. Column 7 is `SelectionCnt`; columns 10 and
-/// 11 **[V]** are gold and experience, named against the client's *own*
-/// pre-rendered reward text (`SN_PAYCON_*` in `textquest_otherstring.txt`):
+/// A row of `refqusetreward.txt`. Where column 18 is 1, the original server gives only
+/// what the character has chosen. Its client looks at the items only where column 6 is
+/// 1, and then at their country where column 7 is [F OpenVSRO, e404152d5]. Column 5,
+/// how many items it lets the player choose, disagrees with column 18 in two rows
+/// (`QNO_EU_EASTEU_5`, `QNO_TQ_BAEKRYOUNG_17`).
+///
+/// Columns 10 and 11 **[V]** are gold and experience, named against the client's
+/// *own* pre-rendered reward text (`SN_PAYCON_*` in `textquest_otherstring.txt`):
 /// `[10]` appears in its quest's reward sentence in 399 of the 402 rows where
 /// it is non-zero, `[11]` in 502 of 610, and every miss inspected is the
 /// text's thousands separator (`186,120` for `186120`), not a disagreement.
@@ -37,13 +39,16 @@ use crate::{LoadError, Row, Table};
 pub struct QuestRewardRow {
     #[row(key)]
     pub quest: u32,
-    #[row(skip = 6)]
-    pub selection: u32,
+    #[row(skip = 5)]
+    pub looks_at_items: bool,
+    pub looks_at_country: bool,
     #[row(skip = 2)]
     pub gold: u64,
     pub exp: u64,
     pub skill_exp: u64,
     pub skill_points: u32,
+    #[row(skip = 4)]
+    pub choose_one: bool,
 }
 
 /// A row of `refquestrewarditems.txt`: quest id, item codename, count.
@@ -57,9 +62,17 @@ pub struct QuestRewardItemRow {
     pub count: u32,
 }
 
-/// Per-quest `SelectionCnt` (`true` = the player picks exactly one).
+/// How each quest gives its items.
 #[derive(Debug, Clone, Default)]
-pub struct QuestRewardModes(pub HashMap<u32, bool>);
+pub struct QuestRewardModes(pub HashMap<u32, QuestRewardMode>);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct QuestRewardMode {
+    /// The character gets one of the items, which it chooses, and not all.
+    pub choose_one: bool,
+    /// It sees only the items of its own country.
+    pub own_country: bool,
+}
 
 /// What a quest pays (columns 10 to 13).
 #[derive(Debug, Clone, Default)]
@@ -111,13 +124,19 @@ pub struct QuestRewardItem {
 impl QuestRewardModes {
     pub fn parse(content: &str) -> Result<Self, LoadError> {
         let rows = Table::<QuestRewardRow>::parse(content)?.into_rows();
-        let modes = rows.into_iter().map(|row| (row.quest, row.selection > 0));
+        let modes = rows.into_iter().map(|row| {
+            let mode = QuestRewardMode {
+                choose_one: row.choose_one,
+                own_country: row.looks_at_items && row.looks_at_country,
+            };
+            (row.quest, mode)
+        });
         Ok(QuestRewardModes(modes.collect()))
     }
 
-    /// `true` when the quest's reward is a choose-one pick.
-    pub fn choose_one(&self, quest: u32) -> bool {
-        self.0.get(&quest).copied().unwrap_or(false)
+    /// How `quest` gives its items; all of them if the table does not have it.
+    pub fn get(&self, quest: u32) -> QuestRewardMode {
+        self.0.get(&quest).copied().unwrap_or_default()
     }
 }
 
@@ -148,32 +167,43 @@ impl QuestRewardItems {
 mod test {
     use super::*;
 
-    /// Real rows from `refqusetreward.txt`: `QNO_CH_SMITH_1` (id 3) is a
-    /// receive-all quest and `QNO_CH_SHAMAN_1` (id 9) is one of the 17
-    /// pick-one quests — the two shapes the mode switch has to separate.
+    /// What stands behind the pay in the rows of both tests.
+    const REST: &str = "0\txxx\t0\t0";
+
+    /// Real rows from `refqusetreward.txt`: a hunt that gives its items to all, one of the
+    /// weapons of both countries, one of two scrolls that are for all, and two rings.
     #[test]
-    fn selection_cnt_decides_the_mode() {
-        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\t0\r\n\
-                       9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\t0\t0\r\n\
-                       //comment";
-        let modes = QuestRewardModes::parse(content).unwrap();
-        assert_eq!(modes.0.len(), 2);
-        assert!(!modes.choose_one(3), "678 quests receive every item");
-        assert!(modes.choose_one(9), "17 quests pick exactly one");
-        // an unknown quest is not a picker
-        assert!(!modes.choose_one(12345));
+    fn the_columns_tell_how_a_quest_gives_its_items() {
+        let content = format!(
+            "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\t0\t{REST}\t0\r\n\
+             9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\t0\t0\t{REST}\t1\r\n\
+             167\tQNO_EU_EASTEU_5\t1\t1\t1\t0\t0\t1\t0\t0\t0\t5100\t1800\t0\t{REST}\t1\r\n\
+             311\tQNO_TQ_BAEKRYOUNG_17\t1\t1\t1\t1\t1\t0\t0\t0\t0\t6740100\t0\t0\t{REST}\t0\r\n\
+             //comment"
+        );
+        let modes = QuestRewardModes::parse(&content).unwrap();
+        let mode = |choose_one, own_country| QuestRewardMode {
+            choose_one,
+            own_country,
+        };
+        let known = [3, 9, 167, 311].map(|quest| modes.get(quest));
+        let told = [(false, false), (true, true), (true, false), (false, false)];
+        assert_eq!(known, told.map(|(one, own)| mode(one, own)));
+        assert_eq!(modes.get(12345), QuestRewardMode::default());
     }
 
     /// The columns of what a quest pays, on four rows that the client's own
     /// reward text agrees with.
     #[test]
     fn what_a_quest_pays_comes_from_columns_ten_to_thirteen() {
-        let content = "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\t0\r\n\
-                       11\tQNO_CH_GENARAL_SP_1\t1\t1\t0\t0\t0\t0\t0\t0\t0\t14500\t0\t0\r\n\
-                       154\tQNO_EU_CONS_5\t1\t1\t0\t0\t0\t0\t0\t0\t950\t4160\t1500\t0\r\n\
-                       426\tQNO_SD_NO_003\t1\t1\t0\t0\t0\t0\t0\t0\t9362\t28015403\t0\t1600\r\n\
-                       //comment";
-        let values = QuestRewardValues::parse(content).unwrap();
+        let content = format!(
+            "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\t0\t{REST}\t0\r\n\
+             11\tQNO_CH_GENARAL_SP_1\t1\t1\t1\t0\t0\t0\t0\t0\t0\t14500\t0\t0\t{REST}\t0\r\n\
+             154\tQNO_EU_CONS_5\t1\t1\t0\t0\t0\t0\t0\t0\t950\t4160\t1500\t0\t{REST}\t0\r\n\
+             426\tQNO_SD_NO_003\t1\t1\t0\t0\t0\t0\t0\t0\t9362\t28015403\t0\t1600\t{REST}\t0\r\n\
+             //comment"
+        );
+        let values = QuestRewardValues::parse(&content).unwrap();
         assert_eq!(
             values.get(3),
             Some(QuestRewardValue {
