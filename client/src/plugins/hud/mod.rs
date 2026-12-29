@@ -84,6 +84,7 @@ pub mod quest_mini;
 pub mod quest_reward;
 pub mod quest_reward_confirm;
 pub mod quick_party;
+pub mod recall;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
@@ -227,6 +228,7 @@ impl Plugin for HudPlugin {
                 global_chat::GlobalChatPlugin,
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
+                recall::RecallPlugin,
                 worn_gear::WornGearPlugin,
             ),
             (

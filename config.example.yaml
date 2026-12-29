@@ -599,13 +599,6 @@ hud:
   # lives in its code and is unrecoverable — hence a knob, not a constant.
   # Lower is faster; 0 freezes on the first frame.
   icon_effect_frame_ms: 50.0
-  # FALLBACK length for the cast/delay gauge (return scrolls and other long
-  # actions), in seconds. Not normally used: an item's cast time comes from its
-  # own itemdata row (column 119, in milliseconds), so a 30s scroll fills over
-  # 30s and a 1s "high speed" scroll over 1s. This only covers a cast the client
-  # cannot attribute to an item. Kept at the shortest measured return, since a
-  # bar that finishes early and waits beats one still crawling when you teleport.
-  cast_gauge_seconds: 15.4
   # How long the quickslot arm ring (ub_slot_arrow.ddj, GDR_QS_INIDCTION) stays
   # on the last-used slot before fading out and disarming it. The ring is real
   # vanilla art but no resinfo control carries a dwell, so the original's timing
