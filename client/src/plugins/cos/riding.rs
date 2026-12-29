@@ -26,7 +26,8 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
 use packets::agent::prelude::{
-    PetActionRequest, PetMountRequest, PetTerminateRequest, PetUnsummonRequest,
+    MercenariesReleaseRequest, PetActionRequest, PetMountRequest, PetTerminateRequest,
+    PetUnsummonRequest,
 };
 use packets::identity::Service;
 
@@ -504,6 +505,10 @@ pub fn handle_cos_commands(
                         ecs.entity(cos_entity).despawn();
                     }
                     list_mut.push(uid);
+                } else if status.kind.is_mercenary() {
+                    // A guild's mercenaries go all at once, by a request without a body
+                    // [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
+                    out.send(MercenariesReleaseRequest);
                 } else if status.kind.is_rideable() {
                     // Horses and transports have a packet of their own
                     // [F OpenVSRO, e404152d5].
