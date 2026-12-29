@@ -84,8 +84,12 @@ With the drop tables, monsters drop items as the original's do
 and a plus drawn for each piece. Without them, there are only gold, whose
 amounts are in the client's `levelgold.txt` too, and the elixirs and return
 scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
-amounts are those of `levelgold.txt`, and its chances are in the code. It does
-not read `refaiskill.tsv` yet.
+amounts are those of `levelgold.txt`, and its chances are in the code.
+
+With `refaiskill.tsv`, a monster casts its attacks and its calls for helpers
+when their time has come (`server/src/features/monster/special.rs`). Without it,
+it draws them like its other attacks. The server does not cast the buffs of the
+table yet, nor the skills that change a monster's shape.
 
 With the last two of the first table, a monster keeps its share off of each
 state that a hit brings (`server/src/features/combat/ailment.rs`). Without them
