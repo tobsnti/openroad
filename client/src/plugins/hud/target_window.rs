@@ -622,6 +622,36 @@ fn buff_icons(icons: impl IntoIterator<Item = Option<String>>) -> Vec<String> {
     icons.into_iter().flatten().collect()
 }
 
+/// Rebuild `row` as one picture of `side` for each of `icons`, in order. The buff row of the
+/// target window and the viewer of the pet mini info draw their rows with it.
+pub fn fill_icon_row(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    row: Entity,
+    icons: &[String],
+    side: Val,
+) {
+    commands
+        .entity(row)
+        .despawn_related::<Children>()
+        .with_children(|row| {
+            for icon in icons {
+                row.spawn((
+                    Node {
+                        width: side,
+                        height: side,
+                        ..default()
+                    },
+                    ImageNode {
+                        image: asset_server.load(icon.clone()),
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                ));
+            }
+        });
+}
+
 /// Fill the `CIFBuffViewer` row from the selected target's live
 /// [`ActiveBuffs`] — the list 0xB0BD/0xB072 keep current, seeded from the
 /// spawn record (`skills::status::apply_network_buffs`). It used to read the
@@ -671,25 +701,7 @@ pub fn update_target_buff_row(
         .cloned()
         .chain(ailments.ailments().map(ailment_icon))
         .collect();
-    commands
-        .entity(row)
-        .despawn_related::<Children>()
-        .with_children(|row| {
-            for icon in icons {
-                row.spawn((
-                    Node {
-                        width: side,
-                        height: side,
-                        ..default()
-                    },
-                    ImageNode {
-                        image: asset_server.load(icon),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                ));
-            }
-        });
+    fill_icon_row(&mut commands, &asset_server, row, &icons, side);
     *shown = (wanted, ailments.0);
 }
 

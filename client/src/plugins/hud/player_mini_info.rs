@@ -2279,6 +2279,12 @@ impl Plugin for PlayerMiniInfoPlugin {
                         crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
                         crate::plugins::hud::pet_mini_info::refresh_pet_vitals,
                         crate::plugins::hud::pet_mini_info::show_pet_picture,
+                        // once a second, as the original's viewer is
+                        crate::plugins::hud::pet_mini_info::refresh_pet_mini_effects.run_if(
+                            bevy::time::common_conditions::on_timer(
+                                std::time::Duration::from_secs(1),
+                            ),
+                        ),
                     ),
                     refresh_mini_info.run_if(mini_info_needs_refresh),
                 )
