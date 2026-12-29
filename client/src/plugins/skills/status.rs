@@ -39,6 +39,7 @@ use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::player::{Player, PlayerCommands};
 use crate::plugins::skills::cast::SkillSwingStarted;
+use crate::plugins::skills::hold::hold;
 use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::textdata::Tables;
 
@@ -179,7 +180,7 @@ pub(crate) fn spawn_emission<'a>(
         binding.bones.get(bone).copied()
     };
     let anchor = skeletons.get(wrapper).ok().and_then(bone);
-    commands.spawn((
+    let mut effect = commands.spawn((
         DelayedEffect {
             handle: asset_server.load(format!("particles://{}", emission.efp_path)),
             timer: Timer::from_seconds(0.0, TimerMode::Once),
@@ -188,7 +189,9 @@ pub(crate) fn spawn_emission<'a>(
         Visibility::Inherited,
         Name::new(format!("skill effect: {}", emission.efp_path)),
         ChildOf(anchor.unwrap_or(wrapper)),
-    ))
+    ));
+    hold(&mut effect, emission);
+    effect
 }
 
 /// Spawn a buff's ACT_S burst + ACT_L loop emissions on `wrapper`, with their

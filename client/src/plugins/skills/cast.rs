@@ -32,11 +32,13 @@ use crate::plugins::error_text::{
     Refusal, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
 };
 use crate::plugins::foes::Foes;
+use crate::plugins::hud::head::Head;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
 use crate::plugins::skills::falling::Fall;
+use crate::plugins::skills::hold::hold;
 use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
@@ -1901,7 +1903,7 @@ pub fn spawn_cast_effects(
     mut started: MessageReader<SkillSwingStarted>,
     tables: Res<Tables>,
     skeletons: Query<&SkeletonBinding>,
-    transforms: Query<&GlobalTransform>,
+    bodies: Query<Head>,
     others: Query<&RemoteEntity>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
@@ -1915,15 +1917,24 @@ pub fn spawn_cast_effects(
             );
             continue;
         };
-        let caster_pos = transforms
+        let caster_pos = bodies
             .get(swing.owner)
-            .map(|gt| gt.translation())
+            .map(|caster| caster.feet.translation())
             .unwrap_or_default();
-        let target = swing.target.and_then(|target| transforms.get(target).ok());
-        let target_pos = target.map(|gt| gt.translation());
+        let target = swing.target.and_then(|target| bodies.get(target).ok());
+        let target_pos = target.as_ref().map(|target| target.feet.translation());
         // What stands at the target is off it in the directions of the target.
-        let turn = target.map(|gt| gt.rotation()).unwrap_or_default();
-        let off_target = |emission: &SkillEmission| turn * (emission.target_offset * SRO_MIRROR);
+        let off_target = |emission: &SkillEmission| {
+            target.as_ref().map_or(Vec3::ZERO, |target| {
+                let top = target.over(0.0) - target.feet.translation();
+                let from = if emission.over_target {
+                    top
+                } else {
+                    Vec3::ZERO
+                };
+                from + target.feet.rotation() * (emission.target_offset * SRO_MIRROR)
+            })
+        };
         let caster_bone = |bone: &Option<String>| {
             skeletons
                 .get(swing.wrapper)
@@ -2299,6 +2310,7 @@ pub fn spawn_cast_effects(
                 name,
                 ChildOf(caster_bone(&emission.start_bone)),
             ));
+            hold(&mut cmd, emission);
             // one-shot phases get a precise lifetime once the asset loads
             if !looping {
                 cmd.insert((
