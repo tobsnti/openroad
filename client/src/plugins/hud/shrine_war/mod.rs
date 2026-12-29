@@ -1,0 +1,161 @@
+//! The war of the job guilds for the shrines of Egypt, as the player meets it: a window that shows
+//! how both sides stand at the two shrines `[F OpenVSRO, e404152d5]`.
+//!
+//! Idea: whatever the server says is written to one resource, [`ShrineWar`], and the window
+//! ([`window`]) only shows that. So the numbers of an answer, of a poll and of a notice come to the
+//! same place, and the window reads no packet itself.
+//!
+//! The server answers with how both sides stand when the player asks at an NPC of the guilds, and
+//! that opens the window. While it is open it asks for the points every ten seconds.
+
+mod window;
+
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use bevy::prelude::*;
+use packets::agent::ingame::{NoticeUpdate, ShrineTimes};
+use packets::agent::shrine::{
+    shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
+    ShrineStand, ShrineWarResponse,
+};
+
+use crate::net::out::NetOut;
+use crate::plugins::error_text::Refusal;
+use crate::scenes::SceneState;
+
+/// How often the open window asks for the points.
+const POINTS_EVERY: Duration = Duration::from_secs(10);
+
+/// The text of message 7206 of the original's category 13: only members of the side may ask.
+const OTHER_SIDE_TEXT: u16 = 0x1C26;
+
+/// How both sides stand at the two shrines of the window, the shrine of Anubis first. A shrine that
+/// the server has not told of has no entry, and its plate keeps what it said.
+#[derive(Resource, Default)]
+pub struct ShrineWar {
+    shrines: [Option<ShrineStand>; 2],
+    open: bool,
+}
+
+pub struct ShrineWarPlugin;
+
+impl Plugin for ShrineWarPlugin {
+    fn build(&self, app: &mut App) {
+        let told = (
+            on_stand,
+            on_points,
+            on_notice,
+            on_sign,
+            ask_for_points,
+            window::sync_window,
+            window::show,
+        );
+        app.init_resource::<ShrineWar>()
+            .add_systems(Update, told.chain().run_if(super::hud_scenes))
+            .add_systems(OnExit(SceneState::GameWorld), forget);
+    }
+}
+
+/// 0xB4DF: how both sides stand, which opens the window; or why the player may not ask.
+fn on_stand(
+    mut answers: MessageReader<ShrineWarResponse>,
+    mut war: ResMut<ShrineWar>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for answer in answers.read() {
+        match answer {
+            ShrineWarResponse::Stand { anubis, haroeris } => {
+                war.shrines = [Some(*anubis), Some(*haroeris)];
+                war.open = true;
+            }
+            ShrineWarResponse::Refused {
+                code: shrine_error::OTHER_SIDE,
+            } => {
+                refusals.write(Refusal::Interaction(OTHER_SIDE_TEXT));
+            }
+            ShrineWarResponse::Refused { .. } => {}
+        }
+    }
+}
+
+/// 0xB4E0: the points as they are now. A shrine without an entry takes none.
+fn on_points(mut answers: MessageReader<ShrinePointsResponse>, mut war: ResMut<ShrineWar>) {
+    for answer in answers.read() {
+        let points = [answer.anubis, answer.haroeris];
+        for (stand, points) in war.shrines.iter_mut().zip(points) {
+            if let Some(stand) = stand {
+                stand.points = points;
+            }
+        }
+    }
+}
+
+/// 0x300C: whom a shrine is open for, and since when it counts for that side and when it opens.
+/// Only the first two shrines are in the window. One that the window has not been told of yet
+/// starts from zeros.
+fn on_notice(mut notices: MessageReader<NoticeUpdate>, mut war: ResMut<ShrineWar>) {
+    for notice in notices.read() {
+        let (shrine, side, times) = match notice {
+            NoticeUpdate::ShrineOpens {
+                shrine,
+                side,
+                times,
+            } => (shrine, side, *times),
+            NoticeUpdate::ShrineSide { shrine, side } => (shrine, side, None),
+            _ => continue,
+        };
+        let Some(entry) = war.shrines.get_mut(usize::from(*shrine)) else {
+            continue;
+        };
+        let stand = entry.get_or_insert_with(blank);
+        stand.side = *side;
+        if let Some(times) = times {
+            stand.times = times;
+        }
+    }
+}
+
+fn blank() -> ShrineStand {
+    let times = ShrineTimes {
+        since: [0; 4],
+        opens: [0; 4],
+    };
+    let points = ShrinePoints::default();
+    ShrineStand {
+        side: 0,
+        times,
+        points,
+    }
+}
+
+/// 0x34E1: when the sign goes, what the window knew goes with it. The next answer fills it again.
+fn on_sign(mut signs: MessageReader<ShrineSignUpdate>, mut war: ResMut<ShrineWar>) {
+    for _ in signs.read().filter(|sign| !sign.shown) {
+        war.shrines = [None; 2];
+    }
+}
+
+/// An open window asks for the points every ten seconds, counted from when it opened.
+fn ask_for_points(
+    war: Res<ShrineWar>,
+    time: Res<Time<Real>>,
+    mut waited: Local<Duration>,
+    out: NetOut,
+) {
+    if !war.open {
+        *waited = Duration::ZERO;
+        return;
+    }
+    *waited += time.delta();
+    if *waited >= POINTS_EVERY {
+        *waited = Duration::ZERO;
+        out.send(ShrinePointsRequest);
+    }
+}
+
+fn forget(mut war: ResMut<ShrineWar>) {
+    *war = ShrineWar::default();
+}

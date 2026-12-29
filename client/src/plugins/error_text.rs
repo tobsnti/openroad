@@ -820,8 +820,9 @@ const NOT_TO_THE_ROC: &str =
     "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
 
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
-/// (0x703E) and their kin. The rows are the codes with a text that the original
-/// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
+/// the other side refuses. The rows are the codes with a text that the original
+/// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
 /// `0x1C0F`) have none in the original either.
 const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
@@ -937,6 +938,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_QUEST_ROC_CANNOT_ENTRANCE",
         fallback: NOT_TO_THE_ROC,
+    },
+    ErrorRow {
+        code: 0x1C26,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_MENU_ERROR_UNIONMEMBER",
+        fallback: "Only members are able to use this.",
     },
     ErrorRow {
         code: 0x1C31,

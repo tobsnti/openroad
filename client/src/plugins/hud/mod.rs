@@ -88,6 +88,7 @@ pub mod recall;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
+pub mod shrine_war;
 pub mod siege;
 pub mod skill_window;
 pub mod slot;
@@ -235,6 +236,8 @@ impl Plugin for HudPlugin {
                 recall::RecallPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
+                // How both sides stand in the war of the job guilds for the shrines of Egypt.
+                shrine_war::ShrineWarPlugin,
             ),
             (
                 // What serves all windows and is none itself.
