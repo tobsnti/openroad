@@ -51,7 +51,7 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
-use crate::plugins::hud::magic_state_board::{BuffIcon, GaugeSource};
+use crate::plugins::hud::magic_state_board::{Bearer, BuffIcon, GaugeSource};
 use crate::plugins::hud::message_box::place;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::{spawn_scroll_list, turn_wheel, Lists};
@@ -1920,6 +1920,22 @@ fn remaining_line(seconds: u32, ui_strings: &ClientUiStrings) -> String {
     }
 }
 
+/// The ranks of the soldiers of a fortress, whose names stand without a level as those of what
+/// the item mall has for pets do [F OpenVSRO, e404152d5: CIFBuffViewer::BuildBuffTooltip].
+const RANKS: [&str; 6] = [
+    "SN_SKILL_ASSAULTING_SOILDER",
+    "SN_SKILL_ELITE_ASSAULTING_SOILDER",
+    "SN_SKILL_CENTURION",
+    "SN_SKILL_ASSAULTING_LEADER",
+    "SN_SKILL_ELITE_IMPERIAL_GUARD",
+    "SN_SKILL_COMBAT_COMMANDER",
+];
+
+/// Whether the buff with the name `key` has one level alone, which its hint leaves out.
+fn is_without_level(key: &str) -> bool {
+    key.starts_with("SN_SKILL_MALL_PET_") || RANKS.contains(&key)
+}
+
 pub fn update_skill_tooltip(
     mut commands: Commands,
     cells: Query<(&SkillCell, &Hovered)>,
@@ -1954,6 +1970,7 @@ pub fn update_skill_tooltip(
         ub_special,
         quickslots,
         buff_icons,
+        others,
         player_status,
         (consignment, trade),
         (points, roster),
@@ -1965,7 +1982,8 @@ pub fn update_skill_tooltip(
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
         Res<QuickSlots>,
-        Query<(&BuffIcon, &Hovered)>,
+        Query<(&BuffIcon, Option<&Bearer>, &Hovered)>,
+        Query<&ActiveBuffs>,
         Query<
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
@@ -1993,274 +2011,283 @@ pub fn update_skill_tooltip(
     // a hovered branch badge shows the series' own title + description; a
     // hovered skill cell adds the next rung's requirements (unmet in red)
     // and its SP cost (red when the wallet is short)
-    let (title_line, description, req_lines, cost_line, cost_affordable) =
-        if let Some((cell, _)) = cells.iter().find(|(_, hovered)| hovered.get()) {
-            let group_id = cell.group_id;
-            let level = book.learned_level(group_id);
-            let shown = book
-                .learned
-                .get(&group_id)
-                .map(|l| l.skill_id)
-                .or_else(|| {
-                    index
-                        .ladders
-                        .get(&group_id)
-                        .and_then(|ladder| ladder.first().copied())
-                })
-                .and_then(|id| skill_data.get(&id));
-            // unlearned ladders show the study text (col 65, what learning
-            // buys) like vanilla's learn tooltip; learned ones the TT_DESC
-            let description = shown
-                .and_then(|row| {
-                    let study = (level == 0)
-                        .then(|| row.study_key().and_then(|key| names.name(key)))
-                        .flatten();
-                    study.or_else(|| row.tooltip_key().and_then(|key| names.name(key)))
-                })
-                .unwrap_or("")
-                .to_string();
-            let passive = shown.is_some_and(|row| !row.is_castable());
-            let kind = if passive {
-                format!(" ({})", text("PARAM_PASSIVE_SKILL", "passive"))
-            } else {
-                String::new()
-            };
-            let next = index
-                .next_level_id(&book, group_id)
-                .and_then(|id| skill_data.get(&id));
-            // the shown rung's MP/HP cost then its stat lines (damage /
-            // crit / duration …) lead the panel, the next rung's
-            // requirements follow
-            let mut req_lines: Vec<(String, bool)> = shown
-                .map(|row| consume_lines(row, &ui_strings))
-                .unwrap_or_default();
-            req_lines.extend(
-                shown
-                    .map(|row| row.stat_lines(skill, text))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|line| (line, true)),
-            );
-            let heading = match level {
-                0 => text("PARAM_CONDITION_OF_LEARN", "To learn it"),
-                _ => text("PARAM_CONDITION_OF_NEXT_LEVEL", "For the next level"),
-            };
-            req_lines.extend(next.map(|_| (heading.to_string(), true)));
-            req_lines.extend(next.into_iter().flat_map(|next| {
-                book::learn_requirements(next, &book, stats.sheet.as_ref())
-                    .into_iter()
-                    .map(|(req, met)| {
-                        let line = match req {
-                            LearnReq::Mastery { mastery, required } => format!(
-                                "{} : {} {lv} {required}",
-                                text("PARAM_MASTERY_LEVEL", "Mastery level"),
-                                mastery_name(mastery, &masteries, &ui_strings)
-                            ),
-                            LearnReq::Strength { required } => {
-                                format!("{} : {required}", text("PARAM_STR", "Str"))
-                            }
-                            LearnReq::Intelligence { required } => {
-                                format!("{} : {required}", text("PARAM_INT", "Int"))
-                            }
-                            LearnReq::Skill { group_id, level } => format!(
-                                "{} : {} {lv} {level}",
-                                text("PARAM_REQ_PREV_SKILL", "Required skill"),
-                                prereq_skill_name(group_id, &index, &skill_data, &names)
-                            ),
-                        };
-                        (line, met)
-                    })
-                    .collect::<Vec<_>>()
-            }));
-            let (cost, affordable) = match next.map(|row| row.sp_cost()) {
-                Some(sp) => (
-                    format!("{} : {sp}", text("PARAM_REQ_SP", "Required skill points")),
-                    progress.skill_points >= sp,
-                ),
-                None => ("Maximum level".to_string(), true),
-            };
-            (
-                format!("{}  {lv} {level}{kind}", cell.display_name),
-                description,
-                req_lines,
-                cost,
-                affordable,
-            )
-        } else if let Some((badge, _)) = badges.iter().find(|(_, hovered)| hovered.get()) {
-            (
-                badge.title.clone(),
-                badge.description.clone(),
-                Vec::new(),
-                String::new(),
-                true,
-            )
-        } else if let Some(SlotAction::Skill { ref_id }) = ub_cells
-            .iter()
-            .find(|(_, hovered)| hovered.get())
-            .and_then(|(cell, _)| quickslots.visible(cell.0))
+    let (title_line, description, req_lines, cost_line, cost_affordable) = if let Some((cell, _)) =
+        cells.iter().find(|(_, hovered)| hovered.get())
+    {
+        let group_id = cell.group_id;
+        let level = book.learned_level(group_id);
+        let shown = book
+            .learned
+            .get(&group_id)
+            .map(|l| l.skill_id)
             .or_else(|| {
-                ub_special
-                    .iter()
-                    .find(|hovered| hovered.get())
-                    .and_then(|_| quickslots.special)
+                index
+                    .ladders
+                    .get(&group_id)
+                    .and_then(|ladder| ladder.first().copied())
             })
-        {
-            // a hovered underbar skill slot: name + level + description +
-            // stat lines (items carry no tooltip data yet)
-            let Some(shown) = skill_data.get(&(ref_id as i32)) else {
-                if root.display != Display::None {
-                    root.display = Display::None;
-                }
-                req_cache.clear();
-                return;
-            };
-            let display_name = shown
-                .name_key()
-                .and_then(|key| names.name(key))
-                .unwrap_or(shown.code_name())
-                .to_string();
-            let level = book.learned_level(shown.group_id());
-            let description = shown
-                .tooltip_key()
-                .and_then(|key| names.name(key))
-                .unwrap_or("")
-                .to_string();
-            let mut stats: Vec<(String, bool)> = consume_lines(shown, &ui_strings);
-            let lines = shown.stat_lines(skill, text);
-            stats.extend(lines.into_iter().map(|line| (line, true)));
-            (
-                format!("{display_name}  {lv} {level}"),
-                description,
-                stats,
-                String::new(),
-                true,
-            )
-        } else if let Some(icon) = buff_icons
-            .iter()
-            .find(|(_, hovered)| hovered.get())
-            .map(|(icon, _)| icon)
-        {
-            // a hovered magic-state-board icon: buff name + remaining time
-            // (whole seconds, so the panel diff rebuilds once per second) +
-            // the buff's stat lines; an ailment says what it does
-            let (mut effect, mut power) = (None, None);
-            let (title, remaining, row) = match &icon.0 {
-                GaugeSource::Buff(codename) => {
-                    let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
-                        buffs?.0.iter().find(|buff| &buff.codename == codename)
-                    });
-                    let remaining = buff.map_or(0.0, |buff| buff.timer.remaining_secs());
-                    // the level cast: all levels of a skill share the codename
-                    let row = buff
-                        .and_then(|buff| buff.skill_id)
-                        .and_then(|id| skill_data.get(&(id as i32)));
-                    // whom a link of the player holds, for several look the same
-                    let partner = buff.and_then(|buff| buff.partner.as_ref());
-                    let partner = partner.map_or(String::new(), |name| format!(": {name}"));
-                    let title = row
-                        .map(|r| {
-                            let name = r
-                                .name_key()
-                                .and_then(|key| names.name(key))
-                                .unwrap_or(r.code_name());
-                            format!("{name}  {lv} {}{partner}", r.basic_level())
-                        })
-                        .unwrap_or_else(|| codename.clone());
-                    (title, remaining, row)
-                }
-                GaugeSource::Stunned => (
-                    "Stunned".to_string(),
-                    player_status
-                        .single()
-                        .ok()
-                        .and_then(|(_, stunned, _)| stunned)
-                        .map(|s| s.0.remaining_secs())
-                        .unwrap_or(0.0),
-                    None,
-                ),
-                GaugeSource::Frozen => (
-                    "Frozen".to_string(),
-                    player_status
-                        .single()
-                        .ok()
-                        .and_then(|(_, _, frozen)| frozen)
-                        .map(|f| f.0.remaining_secs())
-                        .unwrap_or(0.0),
-                    None,
-                ),
-                GaugeSource::Ailment(ailment) => {
-                    let own = ailments.get(*ailment);
-                    let left = own.map_or(f32::NAN, |own| own.left(time.elapsed()).as_secs_f32());
-                    let tip = own_ailments::tip(*ailment, own, ui_strings);
-                    (effect, power) = (Some(tip.effect), tip.power);
-                    (tip.title, left, None)
-                }
-                GaugeSource::SafeTrade => {
-                    let key = "UIIT_STT_SAFETRADE_PROGRESS";
-                    let text = ui_strings.get_or(key, "Safe trade is in progress.");
-                    (text.to_string(), f32::NAN, None)
-                }
-                GaugeSource::BargainWait => {
-                    let key = "UIIT_STT_ICON_SPECIALITY_TIME";
-                    let text = ui_strings.get_or(key, "Repurchase Time For Bargain Goods");
-                    let left = trade.bargain_wait(time.elapsed()).unwrap_or_default();
-                    (text.to_string(), left.as_secs_f32(), None)
-                }
-                GaugeSource::ConsignmentTicket => {
-                    let ticket = consignment.ticket;
-                    let name = |id| item_name(&tables.item_data, names, id);
-                    let title = ticket.map(|ticket| name(ticket.ref_id));
-                    let left = ticket.map_or(0.0, |ticket| ticket.left() as f32);
-                    (title.unwrap_or_default(), left, None)
-                }
-                GaugeSource::Academy(from) => {
-                    let left = points.get(*from).map(|points| points.left(time.elapsed()));
-                    let left = left.unwrap_or_default().as_secs_f32();
-                    (academy_points::title(*from, ui_strings), left, None)
-                }
-                GaugeSource::ItemEffect(item) => {
-                    let left = effects.get(*item).map(|one| one.left(time.elapsed()));
-                    let left = left.unwrap_or_default().as_secs_f32();
-                    (item_name(&tables.item_data, names, *item), left, None)
-                }
-            };
-            // NaN marks "no duration on the wire" — omit the line rather than
-            // print a made-up 0s.
-            //
-            // For a server-timed buff this number is the 0x3206 remaining time
-            // (`skills::status::apply_network_buffs`), and it counts down with
-            // time spent in the game rather than with the clock — a buff with
-            // 37 h left does not end 37 h from now unless they are all played.
-            let power = power.into_iter().map(|line| (line, true));
-            let mut lines: Vec<_> = power.collect();
-            if !remaining.is_nan() {
-                lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
-            }
-            if let GaugeSource::Academy(from) = &icon.0 {
-                let points = points.get(*from).into_iter();
-                let of_points = points.flat_map(|p| academy_points::lines(p, &roster, ui_strings));
-                lines.extend(of_points.map(|line| (line, true)));
-            }
-            lines.extend(
-                row.map(|r| r.stat_lines(skill, text))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|line| (line, true)),
-            );
-            let description = row
-                .and_then(|r| r.tooltip_key())
-                .and_then(|key| names.name(key))
-                .map(str::to_string);
-            let description = effect.or(description).unwrap_or_default();
-            (title, description, lines, String::new(), true)
+            .and_then(|id| skill_data.get(&id));
+        // unlearned ladders show the study text (col 65, what learning
+        // buys) like vanilla's learn tooltip; learned ones the TT_DESC
+        let description = shown
+            .and_then(|row| {
+                let study = (level == 0)
+                    .then(|| row.study_key().and_then(|key| names.name(key)))
+                    .flatten();
+                study.or_else(|| row.tooltip_key().and_then(|key| names.name(key)))
+            })
+            .unwrap_or("")
+            .to_string();
+        let passive = shown.is_some_and(|row| !row.is_castable());
+        let kind = if passive {
+            format!(" ({})", text("PARAM_PASSIVE_SKILL", "passive"))
         } else {
+            String::new()
+        };
+        let next = index
+            .next_level_id(&book, group_id)
+            .and_then(|id| skill_data.get(&id));
+        // the shown rung's MP/HP cost then its stat lines (damage /
+        // crit / duration …) lead the panel, the next rung's
+        // requirements follow
+        let mut req_lines: Vec<(String, bool)> = shown
+            .map(|row| consume_lines(row, &ui_strings))
+            .unwrap_or_default();
+        req_lines.extend(
+            shown
+                .map(|row| row.stat_lines(skill, text))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|line| (line, true)),
+        );
+        let heading = match level {
+            0 => text("PARAM_CONDITION_OF_LEARN", "To learn it"),
+            _ => text("PARAM_CONDITION_OF_NEXT_LEVEL", "For the next level"),
+        };
+        req_lines.extend(next.map(|_| (heading.to_string(), true)));
+        req_lines.extend(next.into_iter().flat_map(|next| {
+            book::learn_requirements(next, &book, stats.sheet.as_ref())
+                .into_iter()
+                .map(|(req, met)| {
+                    let line = match req {
+                        LearnReq::Mastery { mastery, required } => format!(
+                            "{} : {} {lv} {required}",
+                            text("PARAM_MASTERY_LEVEL", "Mastery level"),
+                            mastery_name(mastery, &masteries, &ui_strings)
+                        ),
+                        LearnReq::Strength { required } => {
+                            format!("{} : {required}", text("PARAM_STR", "Str"))
+                        }
+                        LearnReq::Intelligence { required } => {
+                            format!("{} : {required}", text("PARAM_INT", "Int"))
+                        }
+                        LearnReq::Skill { group_id, level } => format!(
+                            "{} : {} {lv} {level}",
+                            text("PARAM_REQ_PREV_SKILL", "Required skill"),
+                            prereq_skill_name(group_id, &index, &skill_data, &names)
+                        ),
+                    };
+                    (line, met)
+                })
+                .collect::<Vec<_>>()
+        }));
+        let (cost, affordable) = match next.map(|row| row.sp_cost()) {
+            Some(sp) => (
+                format!("{} : {sp}", text("PARAM_REQ_SP", "Required skill points")),
+                progress.skill_points >= sp,
+            ),
+            None => ("Maximum level".to_string(), true),
+        };
+        (
+            format!("{}  {lv} {level}{kind}", cell.display_name),
+            description,
+            req_lines,
+            cost,
+            affordable,
+        )
+    } else if let Some((badge, _)) = badges.iter().find(|(_, hovered)| hovered.get()) {
+        (
+            badge.title.clone(),
+            badge.description.clone(),
+            Vec::new(),
+            String::new(),
+            true,
+        )
+    } else if let Some(SlotAction::Skill { ref_id }) = ub_cells
+        .iter()
+        .find(|(_, hovered)| hovered.get())
+        .and_then(|(cell, _)| quickslots.visible(cell.0))
+        .or_else(|| {
+            ub_special
+                .iter()
+                .find(|hovered| hovered.get())
+                .and_then(|_| quickslots.special)
+        })
+    {
+        // a hovered underbar skill slot: name + level + description +
+        // stat lines (items carry no tooltip data yet)
+        let Some(shown) = skill_data.get(&(ref_id as i32)) else {
             if root.display != Display::None {
                 root.display = Display::None;
             }
-            // force a repaint of the requirement lines on the next hover
             req_cache.clear();
             return;
         };
+        let display_name = shown
+            .name_key()
+            .and_then(|key| names.name(key))
+            .unwrap_or(shown.code_name())
+            .to_string();
+        let level = book.learned_level(shown.group_id());
+        let description = shown
+            .tooltip_key()
+            .and_then(|key| names.name(key))
+            .unwrap_or("")
+            .to_string();
+        let mut stats: Vec<(String, bool)> = consume_lines(shown, &ui_strings);
+        let lines = shown.stat_lines(skill, text);
+        stats.extend(lines.into_iter().map(|line| (line, true)));
+        (
+            format!("{display_name}  {lv} {level}"),
+            description,
+            stats,
+            String::new(),
+            true,
+        )
+    } else if let Some((icon, bearer, _)) = buff_icons.iter().find(|(_, _, hovered)| hovered.get())
+    {
+        // a hovered icon of the magic state board, or of the effects on a pet or on
+        // the target: buff name + remaining time
+        // (whole seconds, so the panel diff rebuilds once per second) +
+        // the buff's stat lines; an ailment says what it does
+        let (mut effect, mut power) = (None, None);
+        let (title, remaining, row) = match &icon.0 {
+            GaugeSource::Buff(codename) => {
+                let buffs = match bearer {
+                    Some(bearer) => others.get(bearer.body).ok(),
+                    None => player_status.single().ok().and_then(|(buffs, _, _)| buffs),
+                };
+                let mut buffs = buffs.into_iter().flat_map(|buffs| &buffs.0);
+                let buff = buffs.find(|buff| &buff.codename == codename);
+                let is_told = bearer.is_none_or(|bearer| bearer.is_own_pet);
+                let remaining = match buff {
+                    _ if !is_told => f32::NAN,
+                    Some(buff) => buff.timer.remaining_secs(),
+                    None => 0.0,
+                };
+                // the level cast: all levels of a skill share the codename
+                let row = buff
+                    .and_then(|buff| buff.skill_id)
+                    .and_then(|id| skill_data.get(&(id as i32)));
+                // whom a link of the player holds, for several look the same
+                let partner = buff.and_then(|buff| buff.partner.as_ref());
+                let partner = partner.map_or(String::new(), |name| format!(": {name}"));
+                let title = row
+                    .map(|r| {
+                        let key = r.name_key();
+                        let name = key.and_then(|key| names.name(key));
+                        let name = name.unwrap_or(r.code_name());
+                        match key {
+                            Some(key) if is_without_level(key) => name.to_string(),
+                            _ => format!("{name}  {lv} {}{partner}", r.basic_level()),
+                        }
+                    })
+                    .unwrap_or_else(|| codename.clone());
+                (title, remaining, row)
+            }
+            GaugeSource::Stunned => (
+                "Stunned".to_string(),
+                player_status
+                    .single()
+                    .ok()
+                    .and_then(|(_, stunned, _)| stunned)
+                    .map(|s| s.0.remaining_secs())
+                    .unwrap_or(0.0),
+                None,
+            ),
+            GaugeSource::Frozen => (
+                "Frozen".to_string(),
+                player_status
+                    .single()
+                    .ok()
+                    .and_then(|(_, _, frozen)| frozen)
+                    .map(|f| f.0.remaining_secs())
+                    .unwrap_or(0.0),
+                None,
+            ),
+            GaugeSource::Ailment(ailment) => {
+                let own = ailments.get(*ailment).filter(|_| bearer.is_none());
+                let left = own.map_or(f32::NAN, |own| own.left(time.elapsed()).as_secs_f32());
+                let tip = own_ailments::tip(*ailment, own, ui_strings);
+                (effect, power) = (Some(tip.effect), tip.power);
+                (tip.title, left, None)
+            }
+            GaugeSource::SafeTrade => {
+                let key = "UIIT_STT_SAFETRADE_PROGRESS";
+                let text = ui_strings.get_or(key, "Safe trade is in progress.");
+                (text.to_string(), f32::NAN, None)
+            }
+            GaugeSource::BargainWait => {
+                let key = "UIIT_STT_ICON_SPECIALITY_TIME";
+                let text = ui_strings.get_or(key, "Repurchase Time For Bargain Goods");
+                let left = trade.bargain_wait(time.elapsed()).unwrap_or_default();
+                (text.to_string(), left.as_secs_f32(), None)
+            }
+            GaugeSource::ConsignmentTicket => {
+                let ticket = consignment.ticket;
+                let name = |id| item_name(&tables.item_data, names, id);
+                let title = ticket.map(|ticket| name(ticket.ref_id));
+                let left = ticket.map_or(0.0, |ticket| ticket.left() as f32);
+                (title.unwrap_or_default(), left, None)
+            }
+            GaugeSource::Academy(from) => {
+                let left = points.get(*from).map(|points| points.left(time.elapsed()));
+                let left = left.unwrap_or_default().as_secs_f32();
+                (academy_points::title(*from, ui_strings), left, None)
+            }
+            GaugeSource::ItemEffect(item) => {
+                let left = effects.get(*item).map(|one| one.left(time.elapsed()));
+                let left = left.unwrap_or_default().as_secs_f32();
+                (item_name(&tables.item_data, names, *item), left, None)
+            }
+        };
+        // NaN marks "no duration on the wire" — omit the line rather than
+        // print a made-up 0s.
+        //
+        // For a server-timed buff this number is the 0x3206 remaining time
+        // (`skills::status::apply_network_buffs`), and it counts down with
+        // time spent in the game rather than with the clock — a buff with
+        // 37 h left does not end 37 h from now unless they are all played.
+        let power = power.into_iter().map(|line| (line, true));
+        let mut lines: Vec<_> = power.collect();
+        if !remaining.is_nan() {
+            lines.push((remaining_line(remaining.ceil() as u32, &ui_strings), true));
+        }
+        if let GaugeSource::Academy(from) = &icon.0 {
+            let points = points.get(*from).into_iter();
+            let of_points = points.flat_map(|p| academy_points::lines(p, &roster, ui_strings));
+            lines.extend(of_points.map(|line| (line, true)));
+        }
+        lines.extend(
+            row.map(|r| r.stat_lines(skill, text))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|line| (line, true)),
+        );
+        let description = row
+            .and_then(|r| r.tooltip_key())
+            .and_then(|key| names.name(key))
+            .map(str::to_string);
+        let description = effect.or(description).unwrap_or_default();
+        (title, description, lines, String::new(), true)
+    } else {
+        if root.display != Display::None {
+            root.display = Display::None;
+        }
+        // force a repaint of the requirement lines on the next hover
+        req_cache.clear();
+        return;
+    };
 
     if let Ok(mut text) = title.single_mut() {
         if text.0 != title_line {

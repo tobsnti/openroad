@@ -101,6 +101,14 @@ pub enum GaugeSource {
 #[derive(Component)]
 pub struct BuffIcon(pub GaugeSource);
 
+/// On an icon of an effect that is not the player's: who has it.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub struct Bearer {
+    pub body: Entity,
+    /// How long an effect still lasts is told of the player's own pets alone (0x3206).
+    pub is_own_pet: bool,
+}
+
 /// The state the current board children were built for.
 #[derive(Default, PartialEq)]
 pub struct BoardSignature {
