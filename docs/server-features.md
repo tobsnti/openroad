@@ -446,8 +446,8 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ### Its guild
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
-guild and `world.known_guild(number)` for what others know of one: its name, its master and its
-union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
+guild and `world.known_guild(number)` for what others know of one: its name, its master, its
+union and the crests of both (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
 each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
 the guild of a character in the game, and all clients are told (0x385F).
 
@@ -734,8 +734,9 @@ r.item_use((3, 3, 1, 1), may, used);
   it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
   the pet itself.
 - An item for which the player also chooses or writes something is registered with
-  `r.item_with`. Both functions get the whole request then: the words for all players are in it
-  (`server/src/features/chat/global.rs`).
+  `r.item_with`. Both functions get the whole request then, behind the item's number: the words
+  for all players are in it (`server/src/features/chat/global.rs`), or the picture of a crest
+  (`server/src/features/guild/crest.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
