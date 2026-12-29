@@ -392,6 +392,11 @@ graphics:
   # original's Lens Flare option). Cheap; hidden when terrain or a building
   # blocks the sun. Applies live.
   # lens_flare: true
+  # Fireworks over the town you stand in: new_year | always | off. new_year
+  # launches them from five minutes before to half an hour after midnight on
+  # New Year's Eve by the server's clock, always whenever you are in a town, off
+  # never: v1.188 only has the firework items a player fires. Applies live.
+  fireworks: new_year
   # Water shader tier: high | low.
   #
   # high (default) is the current look — a transmissive material with real
