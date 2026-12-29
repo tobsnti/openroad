@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+use std::ops::Range;
+
 use bevy::asset::Handle;
-use bevy::math::{Quat, Vec3};
+use bevy::math::{Quat, Vec3, Vec4};
 use bevy::prelude::{Component, Entity};
 
 use crate::assets::ban::BanAsset;
@@ -7,10 +10,10 @@ use crate::assets::efp::format::{
     EeParameter, EeSourceData, EfController, EfStoredObject, EffectCommand, ViewMode,
 };
 use crate::assets::efp::{normalize_effect_path, JMXVEFF};
-use crate::plugins::effects::material::SroEffectMaterial;
+use crate::plugins::effects::spawn::EmitParams;
 
-/// Frame rate of effect timelines (frames in `NodeTimeline`, emitter frame
-/// counts, per-frame velocities). Exe RE confirmed: the EasyFX sim steps on
+/// Frame rate of effect timelines (program rows, emitter frame counts,
+/// per-frame velocities). Exe RE confirmed: the EasyFX sim steps on
 /// a fixed 50 ms accumulator (producer 0xbc1490, const 50.0) — 20 fps.
 pub const EFFECT_FPS: f32 = 20.0;
 
@@ -50,28 +53,37 @@ pub struct EffectSimPaused;
 #[derive(Component)]
 pub struct OneShotEffect;
 
-/// How long a node instance lives.
+/// How long a particle lives. The number is the length of its program in
+/// frames.
+///
+/// [F OpenVSRO, e404152d5]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Lifespan {
-    /// Lives until the effect root is despawned.
+    /// The effect itself: its frames run on until it is despawned.
     WhileRootLives,
-    /// Despawns after this many seconds.
-    Once(f32),
-    /// Age wraps at `period` seconds. `respawn` marks synthetic loops
-    /// (0-length-timeline nodes emulating the original's whole-effect
-    /// replay): their wrap snaps the node back to its spawn state so
-    /// integrated velocity can't drift it away across cycles. Authored
-    /// NormalTimeLoopLife loops keep their state.
-    Loop { period: f32, respawn: bool },
+    /// Never dies. After its first frame it stays on the second for good.
+    Endless(u32),
+    /// Dies at the end of its program.
+    Once(u32),
+    /// Starts its program over, keeping its place and its speed.
+    Loop(u32),
+    /// Dead and no longer drawn, but particles it emitted are still alive and
+    /// may follow it, so it moves on until the last of them is gone.
+    Retired(u32),
 }
 
-/// One live instance of an `EfStoredObject` node.
+/// One live instance of an `EfStoredObject` node, or the effect itself, the
+/// first in every line of emission.
 #[derive(Component)]
 pub struct EffectNode {
     pub handle: Handle<JMXVEFF>,
     pub node: usize,
-    pub age: f32,
-    /// The effect frame it was born on, counted on the app's clock (`age` wraps on loops). The
+    /// The step of its life it is on, and the seconds it has been on it.
+    pub step: u32,
+    pub rest: f32,
+    /// How many steps are new since the last frame, `step` the last of them.
+    pub due: u32,
+    /// The effect frame it was born on, counted on the app's clock. The
     /// youngest particles draw first.
     pub born: u32,
     pub lifespan: Lifespan,
@@ -79,61 +91,99 @@ pub struct EffectNode {
 }
 
 impl EffectNode {
+    pub fn advance(&mut self, seconds: f32) {
+        let seconds = self.rest + seconds;
+        self.due = (seconds * EFFECT_FPS) as u32;
+        self.step += self.due;
+        self.rest = seconds - self.due as f32 / EFFECT_FPS;
+    }
+
+    /// The steps it has yet to run, none after the end of its program.
+    pub fn due_steps(&self) -> Range<u32> {
+        let steps = (self.step + 1).saturating_sub(self.due)..self.step + 1;
+        match self.lifespan {
+            Lifespan::Once(length) | Lifespan::Retired(length) => {
+                steps.start..steps.end.min(length)
+            }
+            _ => steps,
+        }
+    }
+
+    /// The frame of its program on a step of its life.
+    pub fn frame(&self, step: u32) -> u32 {
+        match self.lifespan {
+            Lifespan::Endless(_) => step.min(1),
+            Lifespan::Loop(length) => step % length.max(1),
+            _ => step,
+        }
+    }
+
+    /// Seconds since its birth.
+    pub fn age(&self) -> f32 {
+        self.step as f32 / EFFECT_FPS + self.rest
+    }
+
+    /// Seconds into its program.
+    pub fn time(&self) -> f32 {
+        match self.lifespan {
+            Lifespan::Endless(_) if self.step > 0 => 1.0 / EFFECT_FPS,
+            _ => self.frame(self.step) as f32 / EFFECT_FPS + self.rest,
+        }
+    }
+
     /// Normalized life fraction in [0, 1] used to sample keyframe graphs.
     pub fn life_frac(&self) -> f32 {
         match self.lifespan {
-            Lifespan::Once(duration)
-            | Lifespan::Loop {
-                period: duration, ..
-            } if duration > f32::EPSILON => (self.age / duration).clamp(0.0, 1.0),
-            _ => self.age.clamp(0.0, 1.0),
+            Lifespan::WhileRootLives => 0.0,
+            Lifespan::Endless(length)
+            | Lifespan::Once(length)
+            | Lifespan::Loop(length)
+            | Lifespan::Retired(length) => {
+                (self.time() * EFFECT_FPS / length.max(1) as f32).clamp(0.0, 1.0)
+            }
         }
     }
 }
 
-/// Emission state for nodes with a StaticEmit controller/source. The node's
-/// children act as particle templates instead of being instantiated directly.
-/// Alive counts, emission credit, and the reuse pool are kept per child
-/// *slot*: every emission tick feeds each template up to the shared
-/// `max_alive` cap, so multi-part effects (a flame's 7 part-templates)
-/// render all parts simultaneously instead of cycling one global slot
-/// through them.
+/// What a particle emits: a group for every child of its node that has a
+/// StaticEmit, timed by the frames of this particle's own program. The effect
+/// itself carries the group of the root node.
 ///
-/// The pacing model is the exe-traced original (worker 0xc84e70): emission
-/// is evaluated once per *effect frame*; on frames where
-/// `(frame - start) % period == 0` each slot's accumulator gains
-/// `spawn_rate`, clamped at `max_alive`, and the integer part it crosses is
-/// the number of particles spawned. A dying particle refunds 1.0 credit.
+/// [F OpenVSRO, e404152d5]
 #[derive(Component)]
 pub struct EffectEmitter {
-    /// Next effect frame to evaluate (frames since spawn / loop restart).
-    pub frame: u32,
-    /// Emission parameters, resolved once at spawn (they're static template
-    /// data — recomputing them per frame walked the controller/emitter
-    /// lists for every emitter).
-    pub params: crate::plugins::effects::spawn::EmitParams,
-    /// Live emitted particles per child slot.
-    pub alive: Vec<u32>,
-    /// Emission accumulator per child slot: alive count + fractional credit.
-    pub acc: Vec<f32>,
-    /// Expired leaf particles parked for reuse, keyed by child slot.
-    /// Recycling instead of despawn/respawn eliminates the constant entity
-    /// and material-asset churn of steady-state ambient emitters.
-    pub pool: Vec<(usize, Entity)>,
+    pub groups: Vec<EffectGroup>,
+    /// Particles it emitted that are not gone yet.
+    pub alive: u32,
 }
 
-/// Marks an emitted particle with the emitter that counts it as alive and
-/// the emitter child slot it occupies (index into the node's children list).
-#[derive(Component, Clone, Copy)]
+/// The particles one node gets from one source. On frames where
+/// `(frame - start) % period == 0` the credit gains `rate`, clamped at
+/// `max_alive`, and the whole numbers it crosses are the particles emitted. A
+/// dying particle gives its 1.0 back.
+pub struct EffectGroup {
+    /// The node the particles are instances of.
+    pub node: usize,
+    pub params: EmitParams,
+    pub credit: f32,
+}
+
+/// The source that emitted this particle, and the group it counts in.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EmittedBy {
     pub emitter: Entity,
-    pub slot: usize,
+    pub group: usize,
 }
 
-/// An expired emitted leaf particle parked in its emitter's pool: hidden and
-/// excluded from the per-frame effect systems until the emitter re-arms it.
+/// A dead particle parked in the effect's [`EffectPool`]: hidden and excluded
+/// from the per-frame effect systems until the next of its node is emitted.
 #[derive(Component)]
 pub struct PooledParticle;
+
+/// The parked particles of an effect by node. Steady emitters would otherwise
+/// spawn and despawn an entity for every particle.
+#[derive(Component, Default)]
+pub struct EffectPool(pub HashMap<usize, Vec<Entity>>);
 
 /// Per-effect playback-rate multiplier on an effect root (`< 1.0` slows its
 /// animation). Used to calm the continuously-looping rare-item aura without
@@ -278,30 +328,17 @@ pub struct EffectProgramCache {
     pub motion: Vec<ProgramSlot>,
     pub scale: GraphBinding,
     pub diffuse: GraphBinding,
-    /// The node's TextureSlide source, if any (implies a private uv
-    /// material). Nodes carry the command twice — a parameter-only copy
+    /// The node's TextureSlide source, if any. Nodes carry the command twice — a parameter-only copy
     /// (grid cols/rows/rate) and one with the pre-baked per-frame cell
     /// array; the baked copy is preferred.
     pub uv: Option<SourceRef>,
-    /// SetGraphRandomScale (exe RE, interpreter case 78): while its window
-    /// is active the node's scale is the effect's shared BlendScaleGraph
-    /// evaluated at a fresh uniform-random parameter every effect frame,
-    /// replacing the regular scale graph. The serialized u32 payload is a
-    /// dead editor pointer; without a non-empty BlendScaleGraph global the
-    /// command is a no-op, so it only binds when one exists.
-    pub random_scale: Option<RandomScaleBinding>,
+    /// What a roll of SetGraphRandomScale picks from: the effect's shared
+    /// BlendScaleGraph, if it has keys. The serialized u32 payload is a dead
+    /// editor pointer.
+    pub random_scale: GraphBinding,
     /// Resolved BAN controller animation — replaces a per-frame controller
     /// scan + path-normalize String allocation + HashMap lookup.
     pub ban: Option<Handle<BanAsset>>,
-}
-
-/// See [`EffectProgramCache::random_scale`].
-#[derive(Clone, Copy)]
-pub struct RandomScaleBinding {
-    /// `node.global_params[param]` is the shared BlendScaleGraph.
-    pub param: u16,
-    /// Frames the re-roll executes on.
-    pub schedule: Schedule,
 }
 
 impl EffectProgramCache {
@@ -331,7 +368,6 @@ impl EffectProgramCache {
         let mut diffuse = GraphBinding::None;
         let mut uv = None;
         let mut uv_baked = false;
-        let mut random_scale_schedule = None;
         for sref in refs.iter() {
             let Some(source) = sref.resolve(node) else {
                 continue;
@@ -353,6 +389,7 @@ impl EffectProgramCache {
                 | C::Force(_)
                 | C::ConeForce(_)
                 | C::Attraction(_)
+                | C::SetGraphRandomScale(_)
                 | C::SetBanPos(_)
                 | C::SetBanRot(_) => {
                     // Commands whose schedule never fires are skipped, like
@@ -379,9 +416,6 @@ impl EffectProgramCache {
                     uv = Some(*sref);
                     uv_baked = !slide.frames.is_empty();
                 }
-                C::SetGraphRandomScale(_) if random_scale_schedule.is_none() => {
-                    random_scale_schedule = schedule(source, len);
-                }
                 _ => {}
             }
         }
@@ -390,18 +424,15 @@ impl EffectProgramCache {
         // with empty graphs (matching the runtime's early return). Global
         // tier: the runtime's find_map skips params whose sample is None,
         // which is static (empty blend); probe with t=0 to replicate.
+        let shared = node.global_params.iter().position(|(_, p)| {
+            matches!(p, EeParameter::BlendScaleGraph(blend) if blend.sample(0.0, |a, _, _| a).is_some())
+        });
+        let random_scale =
+            shared.map_or(GraphBinding::None, |i| GraphBinding::GlobalParam(i as u16));
         if scale.is_none() {
-            if let Some(i) = node
-                .controllers
-                .iter()
-                .position(|c| matches!(c, EfController::ScaleGraph { .. }))
-            {
-                scale = GraphBinding::Controller(i as u16);
-            } else if let Some(i) = node.global_params.iter().position(|(_, p)| {
-                matches!(p, EeParameter::BlendScaleGraph(blend) if blend.sample(0.0, |a, _, _| a).is_some())
-            }) {
-                scale = GraphBinding::GlobalParam(i as u16);
-            }
+            let mut controllers = node.controllers.iter();
+            let own = controllers.position(|c| matches!(c, EfController::ScaleGraph { .. }));
+            scale = own.map_or(random_scale, |i| GraphBinding::Controller(i as u16));
         }
         if diffuse.is_none() {
             if let Some(i) = node
@@ -416,19 +447,6 @@ impl EffectProgramCache {
                 diffuse = GraphBinding::GlobalParam(i as u16);
             }
         }
-
-        let random_scale = random_scale_schedule.and_then(|schedule| {
-            node.global_params
-                .iter()
-                .position(|(_, p)| {
-                    matches!(p, EeParameter::BlendScaleGraph(blend)
-                        if blend.sample(0.0, |a, _, _| a).is_some())
-                })
-                .map(|i| RandomScaleBinding {
-                    param: i as u16,
-                    schedule,
-                })
-        });
 
         let ban = node
             .controllers
@@ -467,10 +485,8 @@ pub struct EffectMotion {
     pub spin_axis: Vec3,
     pub spin_deg: f32,
     pub spin_deg_vel: f32,
-    /// Next effect frame the program simulation evaluates (frames since
-    /// spawn / loop restart) — commands execute on their scheduled frames
-    /// exactly once, like the original's per-frame row lists.
-    pub sim_frame: u32,
+    /// Where on the graph SetGraphRandomScale last picked the size.
+    pub size_roll: Option<f32>,
 }
 
 impl Default for EffectMotion {
@@ -484,7 +500,7 @@ impl Default for EffectMotion {
             spin_axis: Vec3::Y,
             spin_deg: 0.0,
             spin_deg_vel: 0.0,
-            sim_frame: 0,
+            size_roll: None,
         }
     }
 }
@@ -505,16 +521,25 @@ impl EffectMotion {
 /// A rendered node. The animated diffuse-graph tint travels as a packed
 /// ARGB `MeshTag` (unpacked in sro_effect.wesl), so materials stay immutable
 /// and are shared per (texture, blend) — per-frame material writes would
-/// re-prepare every material's bind group and defeat batching. Only
-/// TextureSlide nodes keep a private material whose `uv_offset_scale`
-/// uniform is animated.
+/// re-prepare every material's bind group and defeat batching.
 #[derive(Component)]
 pub struct EffectVisual {
-    /// Private material of a TextureSlide node; None = shared cached material.
-    pub uv_material: Option<Handle<SroEffectMaterial>>,
     /// Last tint written to the `MeshTag`, packed 0xAARRGGBB (sRGB bytes).
     pub last_argb: u32,
-    pub last_uv: bevy::math::Vec4,
+    pub last_uv: Vec4,
+    /// The scale of what is drawn. Particles that follow this one do not
+    /// inherit it.
+    pub size: Vec3,
+}
+
+impl Default for EffectVisual {
+    fn default() -> Self {
+        Self {
+            last_argb: u32::MAX,
+            last_uv: Vec4::new(0.0, 0.0, 1.0, 1.0),
+            size: Vec3::ONE,
+        }
+    }
 }
 
 /// Billboard orientation mode for rendered plates.

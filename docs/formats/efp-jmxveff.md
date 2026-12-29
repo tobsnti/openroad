@@ -35,7 +35,7 @@ The tree is stored flat and reconstructed by index, not by nesting.
 | `Emitters` | `EESourceData` list |
 | `Lifetime` | optional `EESourceData` |
 | `Programs` | `EESourceData` list — the command timeline |
-| `Timeline` | node timing |
+| `Timeline` | which particles this node's particles follow (below) |
 | `ViewMode` | `None`, `Billboard`, `VBillboard`, `YBillboard` |
 | `Resource` | `EEResource` — texture, mesh and animation paths |
 
@@ -77,6 +77,81 @@ A command's parameter shape is a function of its name — see
 `command_from_name` in `format.rs`, which is where the name-to-payload mapping
 actually lives.
 
+## Emission
+
+Every node with a `StaticEmit` emits particles of itself. A node without one
+never shows. The effect emits the root node, and each particle of a node emits
+each of the node's children. So a child node comes once per particle of its
+parent, not once per effect. What one particle emits of one node is a burst.
+
+`StaticEmit` holds four ints and a float: first frame, number of frames, period,
+most alive, and rate. The frames are those of the particle that emits. Inside
+the window, on every frame that the period divides, the burst's credit grows by
+the rate, up to the most that may be alive. Each whole number the credit crosses
+is a particle, and each death takes one off again. With a period, a number of
+frames or a most of 0 nothing comes.
+
+A particle starts at the place and with the turning of the one that emitted it,
+at size 1 and white. Its program starts on the very frame it was emitted, and so
+does what it emits itself.
+
+The `Lifetime` command says how a particle ends, `ProgramLen` how many frames it
+has:
+
+- `NormalTimeExtinct`: it dies after the last frame. If the effect plays on and
+  on, the particles of the root node start over instead.
+- `NormalTimeLoop`: it starts over.
+- `NeverExtinct`: it never dies. After frame 0 it stays on frame 1, so its graphs
+  stand still and it emits only on these two frames.
+
+Starting over leaves its place and its speed as they are. A dead particle is not
+drawn any more, but it moves on for as long as one that it emitted is alive,
+since that one may follow it.
+
+[F OpenVSRO, e404152d5]
+
+## Timeline: what a particle follows
+
+Without a timeline a particle would stay where it was emitted. A depth counts
+steps up the line of emission: 0 follows nothing, 1 the particle that emitted
+this one, 2 the one that emitted that. Past the first particle it is the effect.
+
+| bytes | meaning |
+|---|---|
+| 1 | another node follows this one's turning |
+| 1 | another node follows this one's place |
+| 4 | depth of the particle whose turning swings this one's place around it |
+| 4 | depth of the particle whose turning its orientation follows; -1: it starts upright |
+| 4 | depth of the particle that turns its flight |
+| 1 | it turns by itself |
+| 4 | depth of the particle whose place it follows |
+| 1 | its shape turns by itself |
+
+3,298 of 75,450 nodes follow the place of a particle two or more steps up.
+
+openroad hangs a particle on the one whose place it follows, so it also takes
+over that one's turning. The original keeps the two apart.
+
+[F OpenVSRO, e404152d5]
+
+## Trails
+
+A node drawn with `LinkPipe`, `LinkDPipe` or `LinkObj` shows no particles. Each
+burst is one ribbon through the places of its living particles, the oldest
+first:
+
+- `LinkPipe`: a uniform cubic B-spline with doubled ends, three points per
+  segment. The ribbon faces the camera.
+- `LinkDPipe`: straight from place to place. The ribbon faces the camera.
+- `LinkObj`: the same curve as `LinkPipe`, but its width lies along the y axis of
+  each particle.
+
+Half the width is the x of the particle's size, and its colour is that of the
+ribbon at this place. The whole texture lies once along the ribbon. A
+`TextureSlide` has no effect on it.
+
+[F OpenVSRO, e404152d5]
+
 ## Draw order
 
 The original draws an effect's particles youngest first. Particles born in the
@@ -99,16 +174,15 @@ is gathered across that pass. All other particles only test depth.
 `client/src/assets/efp/draw_order.rs` holds this rule and
 `client/src/plugins/effects/instanced.rs` applies it every frame. There,
 neighbours that only add light may trade places, which gives the same picture in
-fewer draws. Trails (`LinkPipe`) are still sorted on their own.
+fewer draws. Trails are drawn after all of them, those of one look as one mesh.
 
 [F OpenVSRO, e404152d5]
 
 ## Known constants
 
-The slack between a node's timeline ints and its view-mode source is **6 bytes**,
-measured in **75,450 of 75,450 nodes** across the 3,738-file corpus. An earlier
-note claiming other values also occur was refuted — no such file exists in the
-corpus.
+The timeline ends with **6 bytes** after its three ints, measured in **75,450 of
+75,450 nodes** across the 3,738-file corpus. An earlier note claiming other
+values also occur was refuted — no such file exists in the corpus.
 
 ## Corpus re-verification (openroad, 2026-08-12)
 

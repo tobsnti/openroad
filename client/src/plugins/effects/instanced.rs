@@ -19,8 +19,7 @@
 //! (and against water) as before. Modeled on Bevy's
 //! `custom_shader_instancing` example, minus its mesh bind group: the per-
 //! instance world matrix comes from the instance buffer, so the camera keeps
-//! indirect drawing. Ribbon trails keep the `Material` path (their mesh is
-//! rebuilt per node anyway).
+//! indirect drawing. Bands keep the `Material` path (trail.rs).
 
 use std::ops::Range;
 
@@ -61,8 +60,8 @@ const SHADER_PATH: &str = "shaders/sro_effect_instanced.wesl";
 
 /// The render half of an instanced effect node: which mesh and (shared)
 /// material its instance is drawn with. Replaces `Mesh3d` + `MeshMaterial3d`
-/// on effect plates/meshes; the tint stays in the node's `MeshTag` and the
-/// TextureSlide UV in its `EffectVisual::last_uv`.
+/// on effect plates/meshes; the tint stays in the node's `MeshTag`, the
+/// TextureSlide UV and the size in its `EffectVisual`.
 #[derive(Component, Clone)]
 pub struct EffectInstanced {
     pub mesh: Handle<Mesh>,
@@ -199,6 +198,7 @@ fn gather_effect_instances(
             if !inherited.get() {
                 return;
             }
+            let size = visual.map_or(Vec3::ONE, |visual| visual.size);
             per_thread.borrow_local_mut().push(GatheredInstance {
                 root: node.root,
                 birth: (node.born, instanced.slot.place, entity),
@@ -207,7 +207,8 @@ fn gather_effect_instances(
                 material: instanced.material.id(),
                 layers: layers.cloned(),
                 instance: EffectInstance {
-                    world_from_local: global.to_matrix().to_cols_array_2d(),
+                    world_from_local: (global.to_matrix() * Mat4::from_scale(size))
+                        .to_cols_array_2d(),
                     uv_offset_scale: visual.map_or(DEFAULT_UV, |v| v.last_uv.to_array()),
                     tint: tag.value,
                     _pad: [0; 3],
@@ -775,9 +776,11 @@ mod tests {
             EffectNode {
                 handle: Handle::default(),
                 node,
-                age: 0.0,
+                step: 0,
+                rest: 0.0,
+                due: 0,
                 born,
-                lifespan: Lifespan::Once(1.0),
+                lifespan: Lifespan::Once(20),
                 root,
             },
             GlobalTransform::from_xyz(0.0, 0.0, z),
