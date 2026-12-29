@@ -25,7 +25,7 @@ use crate::companion::Task;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise};
 use crate::monster::Pace;
-use crate::refdata::{AttackSkill, MonsterRef};
+use crate::refdata::{AttackSkill, MonsterRef, Taunt};
 use crate::registrar::{Death, Registrar};
 use crate::tick::{steps, Stage};
 use crate::walk::distance;
@@ -178,6 +178,8 @@ fn step(world: &mut World) {
 #[derive(Default)]
 pub(super) struct Toll {
     pub dealt: u32,
+    /// What they threaten a monster with ([`Taunt::threat`]).
+    pub threat: u32,
     /// The MP they cost it ([`Shares::by_mp`]).
     mp: u32,
     pub counted: Hits,
@@ -189,13 +191,16 @@ impl Toll {
     pub(super) fn plain(dealt: u32) -> Self {
         Toll {
             dealt,
+            threat: dealt,
             ..Toll::default()
         }
     }
 
-    pub(super) fn new(dealt: u32, hits: &[SkillPartDamage], shares: Shares) -> Self {
+    pub(super) fn new(dealt: u32, hits: &[SkillPartDamage], shares: Shares, taunt: Taunt) -> Self {
+        let each = hits.iter().filter_map(SkillPartDamage::value);
         Toll {
             dealt,
+            threat: taunt.threat(each.map(|value| value.amount)),
             counted: Hits::from(hits),
             mp: shares.paid,
             parts: shares.parts(),
@@ -313,7 +318,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     *target::hp(world, target) = hp;
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
-    let toll = Toll::new(dealt, &hits, shares);
+    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -337,7 +342,7 @@ fn landed(world: &mut World, blow: &Blow, toll: Toll) {
     if world.monster(uid).is_none() {
         hurt(world, uid, blow.skill.cast.skill, toll, blow.by);
     } else if toll.dealt > 0 {
-        attack::lost(world, blow.by, uid, toll.dealt, BARS_SOURCE_DAMAGE);
+        attack::lost(world, blow.by, uid, &toll, BARS_SOURCE_DAMAGE);
     }
 }
 

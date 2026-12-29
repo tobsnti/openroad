@@ -21,6 +21,7 @@ mod sight;
 mod skill;
 mod stance;
 mod stun;
+mod taunt;
 mod wall;
 mod weaken;
 mod wear;
