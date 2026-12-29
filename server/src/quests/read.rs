@@ -1,6 +1,7 @@
-//! How the quests are read from the user's files and from the two lists.
+//! How the quests are read from the user's files and from our own lists.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::str::FromStr;
 
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
@@ -9,14 +10,20 @@ use sro_textdata::quest::{QuestRow, QuestTable};
 use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
-use super::{Goal, Quest, Speech, Stack, Task, Text, Visit, HEARTS};
+use super::{Foe, Goal, Quest, Speech, Stack, Task, Text, Tool, Trial, Visit, HEARTS};
+use crate::store::Position;
 use crate::tsv;
 
-/// The quests of `list` that the tables have, and [`HEARTS`], by their numbers, with
-/// the ways of `visits`. A quest whose texts leave something open is an error, like a
-/// row that does not read.
+/// How many levels below that of a quest a character can take it, if no list says
+/// something else. The original has a number for each quest, and this one for most of
+/// them [F OpenVSRO, e404152d5].
+const EARLY: u8 = 10;
+
+/// The quests of `list` that the tables have, and [`HEARTS`], by their numbers, with what
+/// the other lists say of them. A quest whose texts leave something open is an error, like
+/// a row that does not read.
 pub(crate) fn read(
-    [list, visits]: [&str; 2],
+    [list, visits, trials, takers, tools]: [&str; 5],
     tables: [&str; 8],
     characters: &CharacterData,
     items: &ItemData,
@@ -31,6 +38,9 @@ pub(crate) fn read(
         characters,
         items,
         visits: BTreeMap::new(),
+        trials: BTreeMap::new(),
+        takers: BTreeMap::new(),
+        tools: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -39,6 +49,18 @@ pub(crate) fn read(
     for line in tsv::lines(visits) {
         let [quest, visit @ ..] = tsv::columns::<9>(line);
         tables.visits.entry(quest).or_default().push(visit);
+    }
+    for line in tsv::lines(trials) {
+        let [quest, trial @ ..] = tsv::columns::<13>(line);
+        tables.trials.insert(quest, trial);
+    }
+    for line in tsv::lines(takers) {
+        let [quest, taker @ ..] = tsv::columns::<3>(line);
+        tables.takers.insert(quest, taker);
+    }
+    for line in tsv::lines(tools) {
+        let [quest, tool @ ..] = tsv::columns::<13>(line);
+        tables.tools.entry(quest).or_default().push(tool);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(list).map(entry).collect();
     let mut given = Vec::new();
@@ -80,6 +102,30 @@ fn listed(column: &str) -> Option<&str> {
     Some(column).filter(|column| *column != "-")
 }
 
+/// The parts of a `column` of a list, which `between` stands between.
+fn parts(column: &str, between: char) -> impl Iterator<Item = &str> {
+    listed(column)
+        .into_iter()
+        .flat_map(move |parts| parts.split(between))
+}
+
+/// The number that a `column` of a list is.
+fn whole<T: FromStr>(column: &str) -> Result<T, String> {
+    let number = column.parse();
+    number.map_err(|_| format!("{column} is no number"))
+}
+
+/// The place in a `column` of a list, which has its region, where in it that is, and `N`
+/// numbers more, with a space between them.
+fn place<const N: usize>(column: &str) -> Option<(Position, [f32; N])> {
+    let (region, numbers) = column.split_once(' ')?;
+    let numbers: Result<Vec<f32>, _> = numbers.split(' ').map(str::parse).collect();
+    let numbers = numbers.ok()?;
+    let (&[x, y, z], more) = numbers.split_first_chunk()?;
+    let place = Position::at(region.parse().ok()?, x, y, z);
+    Some((place, more.try_into().ok()?))
+}
+
 struct Tables<'a> {
     quests: QuestTable,
     rewards: Table<QuestRewardRow>,
@@ -87,8 +133,12 @@ struct Tables<'a> {
     texts: TextdataNames,
     characters: &'a CharacterData,
     items: &'a ItemData,
-    /// The rows of the list of visits, by the code names of the quests.
+    /// The rows of the lists of visits, trials, takers and tools, by the code names of
+    /// the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
+    trials: BTreeMap<&'a str, [&'a str; 12]>,
+    takers: BTreeMap<&'a str, [&'a str; 2]>,
+    tools: BTreeMap<&'a str, Vec<[&'a str; 12]>>,
 }
 
 impl Tables<'_> {
@@ -110,9 +160,12 @@ impl Tables<'_> {
         let npc = self.giver(row, entry.npc)?;
         let mut payer = entry.payer.map_or(Ok(npc), |code| self.npc(code))?;
         let mut visits = self.visits(code)?;
+        let trial = self.trial(code)?;
+        let tools = self.tools(code)?;
         // Without a monster it asks for the way to another NPC, who pays for it.
         let hunted = entry.monsters.or(self.hunted(row)?);
-        if hunted.is_none() && visits.is_empty() {
+        let other = visits.is_empty() && trial.is_none() && tools.is_empty();
+        if hunted.is_none() && other {
             if entry.payer.is_none() {
                 payer = self.other(row, npc)?;
             }
@@ -125,16 +178,27 @@ impl Tables<'_> {
             visits.insert(1, visit);
         }
         let way = visits.values().find(|visit| visit.npc == payer);
+        let texts = self.talk(code, entry.texts, way)?;
+        let visits = visits
+            .into_iter()
+            .map(|(line, visit)| (line, Task::Visit(visit)));
+        let trial = trial.map(|(line, trial)| (line, Task::Trial(trial)));
+        let tools = tools.into_iter();
+        let tools = tools.map(|(line, tool)| (line, Task::Tool(tool)));
+        let tasks = visits.chain(trial).chain(tools).collect();
+        let (from, country) = self.taker(row)?;
         let quest = Quest {
             id,
             code: code.to_owned(),
             level: row.required_level,
+            from,
+            country,
             times: times.ok_or_else(|| format!("how often is {often:?}"))?,
             once: contents.once,
             npc,
             payer,
-            texts: self.talk(code, entry.texts, way)?,
-            goals: self.goals(row, &after, entry.monsters, visits)?,
+            texts,
+            goals: self.goals(row, &after, entry.monsters, tasks)?,
             after,
             gold: reward.gold,
             exp: exp(reward.exp)?,
@@ -194,6 +258,14 @@ impl Tables<'_> {
         Ok(gifts)
     }
 
+    /// The item with the code name `name`.
+    fn item(&self, name: &str) -> Result<u32, String> {
+        let mut rows = self.items.0.iter();
+        let row = rows.find(|(_, row)| row.code_name() == name);
+        row.and_then(|(id, _)| u32::try_from(*id).ok())
+            .ok_or_else(|| format!("there is no item {name}"))
+    }
+
     /// `left` pieces of the item `name`, by the slots they take.
     fn stacks(&self, name: &str, mut left: u32) -> Result<Vec<Stack>, String> {
         let mut rows = self.items.0.iter();
@@ -250,14 +322,124 @@ impl Tables<'_> {
         visits.collect()
     }
 
-    /// The items in a `column` of the list of visits, with a `/` between them and a
+    /// The trial that the list has for the quest `code`, and the number of its goal.
+    fn trial(&self, code: &str) -> Result<Option<(u8, Trial)>, String> {
+        let Some(row) = self.trials.get(code) else {
+            return Ok(None);
+        };
+        let [line, open, enter, suit, waits, foe, helper, every, lasts, half, lost, takes] = *row;
+        let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
+        let time = |column: &str| {
+            let time: Result<u32, _> = column.parse();
+            time.map_err(|_| format!("the time {column}"))
+        };
+        let trial = Trial {
+            world: format!("INS_{code}"),
+            open: time(open)? * 60_000,
+            enter: self.key(code, enter)?,
+            suit: match listed(suit) {
+                Some(suit) => Some(self.key(code, suit)?),
+                None => None,
+            },
+            waits: time(waits)?,
+            foe: self.foe(foe)?,
+            helper: match listed(helper) {
+                Some(helper) => Some((self.foe(helper)?, time(every)?)),
+                None => None,
+            },
+            lasts: time(lasts)? * 60,
+            half: self.key(code, half)?,
+            lost: self.key(code, lost)?,
+            takes: self.parcel(takes)?,
+        };
+        Ok(Some((line, trial)))
+    }
+
+    /// The monster in a `column` of the list of trials: its code name, the region and
+    /// the place there, and how far from it it comes up at least and at most, with a
+    /// space between them.
+    fn foe(&self, column: &str) -> Result<Foe, String> {
+        let read = || {
+            let (code, at) = column.split_once(' ')?;
+            let (place, away) = place(at)?;
+            let model = *self.monster(code).ok()?.first()?;
+            Some(Foe { model, place, away })
+        };
+        read().ok_or_else(|| format!("no monster comes up as {column}"))
+    }
+
+    /// The tools that the list has for the quest `code`, by the numbers of their goals.
+    fn tools(&self, code: &str) -> Result<BTreeMap<u8, Tool>, String> {
+        let rows = self.tools.get(code).into_iter().flatten();
+        let tools = rows.map(|row| {
+            let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, again, full] =
+                *row;
+            let (name, _) = item.split_once('=').unwrap_or((item, "1"));
+            let given = match listed(monsters) {
+                Some(_) => Vec::new(),
+                None => self.parcel(item)?,
+            };
+            let monsters = parts(monsters, '+').map(|code| self.monster(code));
+            let monsters: Result<Vec<_>, String> = monsters.collect();
+            let places = parts(places, '/').map(|column| {
+                let place = place(column).map(|(place, [reach])| (place, reach));
+                place.ok_or_else(|| format!("no place is {column}"))
+            });
+            let calls = parts(calls, '+').map(|call| {
+                let (code, count) = call.split_once('=').unwrap_or((call, "1"));
+                Ok((self.monster(code)?[0], whole(count)?))
+            });
+            let calls: Result<_, String> = calls.collect();
+            let texts: Vec<&str> = texts.split(',').collect();
+            let texts: Result<[&str; 4], _> = texts.try_into();
+            let texts = texts.map_err(|texts| format!("{} texts of a tool", texts.len()))?;
+            let text = |said: &str| (said != "0").then(|| self.key(code, said)).transpose();
+            let [elsewhere, enough, failed, no_room] = texts.map(text);
+            let say =
+                |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
+            let tool = Tool {
+                item: self.item(name)?,
+                monsters: monsters?.concat(),
+                given,
+                places: places.collect::<Result<_, _>>()?,
+                calls: calls?,
+                piece: self.item(piece)?,
+                chance: whole(chance)?,
+                bad: listed(bad).map(|bad| self.item(bad)).transpose()?,
+                seconds: whole(seconds)?,
+                elsewhere: elsewhere?,
+                enough: enough?,
+                no_room: no_room?,
+                failed: failed?,
+                again: say(again)?,
+                full: say(full)?,
+            };
+            if !tool.again.is_empty() && tool.full.is_empty() {
+                return Err(format!("nobody says that there is no room for {name}"));
+            }
+            Ok((whole(line)?, tool))
+        });
+        tools.collect()
+    }
+
+    /// The level that a character needs to take the quest of `row`, and the country that
+    /// it has to be from, if not from any.
+    fn taker(&self, row: &QuestRow) -> Result<(u8, Option<u8>), String> {
+        let Some([level, country]) = self.takers.get(row.codename.as_str()) else {
+            return Ok((row.required_level.saturating_sub(EARLY), None));
+        };
+        let number = |column: &str| {
+            let number: Result<u8, _> = column.parse();
+            number.map_err(|_| format!("who takes it is {column}"))
+        };
+        Ok((number(level)?, listed(country).map(number).transpose()?))
+    }
+
+    /// The items in a `column` of a list, with a `/` between them and a
     /// `=` before how many there are, if it is not one.
     fn parcel(&self, column: &str) -> Result<Vec<Stack>, String> {
         let mut parcel = Vec::new();
-        for item in listed(column)
-            .into_iter()
-            .flat_map(|items| items.split('/'))
-        {
+        for item in parts(column, '/') {
             let (name, count) = item.split_once('=').unwrap_or((item, "1"));
             let count: u32 = count.parse().map_err(|_| format!("how many is {item}"))?;
             parcel.extend(self.stacks(name, count)?);
@@ -268,14 +450,24 @@ impl Tables<'_> {
     /// What is `said` of the quest `code` in a list: the numbers of its texts, 0 for
     /// "Next", or the whole key of one.
     fn speech(&self, code: &str, said: &str) -> Result<Speech, String> {
-        let key = |said: &str| match said.parse() {
-            Ok(0) => Some("SN_TALK_COMMON_NEXT".to_owned()),
-            Ok(number) => Some(talk_key(code, number)).filter(|key| self.has_text(key)),
-            Err(_) => Some(said.to_owned()).filter(|key| self.has_text(key)),
+        let key = |said| match said {
+            "0" => Ok("SN_TALK_COMMON_NEXT".to_owned()),
+            said => self.key(code, said),
         };
-        let speech: Option<Speech> = said.split('>').map(key).collect();
-        let speech = speech.filter(|speech| speech.len() % 2 == 1);
-        speech.ok_or_else(|| format!("its NPC does not say {said}"))
+        let speech: Result<Speech, String> = said.split('>').map(key).collect();
+        match speech? {
+            speech if speech.len() % 2 == 1 => Ok(speech),
+            _ => Err(format!("its NPC does not say {said}")),
+        }
+    }
+
+    /// The key of the text `said` of the quest `code` in a list: its number, or the key
+    /// itself.
+    fn key(&self, code: &str, said: &str) -> Result<String, String> {
+        let number = said.parse();
+        let key = number.map_or_else(|_| said.to_owned(), |number| talk_key(code, number));
+        let key = Some(key).filter(|key| self.has_text(key));
+        key.ok_or_else(|| format!("it has no text {said}"))
     }
 
     fn has_text(&self, key: &str) -> bool {
@@ -287,33 +479,53 @@ impl Tables<'_> {
         row: &QuestRow,
         after: &BTreeSet<u32>,
         listed: Option<&str>,
-        mut visits: BTreeMap<u8, Visit>,
+        mut tasks: BTreeMap<u8, Task>,
     ) -> Result<Vec<Goal>, String> {
         let contents = self.quests.contents(&row.codename);
-        let lines = &contents.ok_or("it has no lines")?.objective_keys;
+        let keys = &contents.ok_or("it has no lines")?.objective_keys;
+        let lines: Result<Vec<&str>, String> = keys.iter().map(|key| self.line(key)).collect();
+        let lines = lines?;
         let hunts: Vec<&str> = (1..)
-            .zip(lines)
-            .filter(|(number, _)| !visits.contains_key(number))
-            .map(|(_, line)| line.as_str())
+            .zip(&lines)
+            .filter(|(number, _)| !tasks.contains_key(number))
+            .map(|(_, line)| *line)
             .collect();
         let mut hunts = self.hunts(row, after, listed, &hunts)?.into_iter();
         let mut goals = Vec::new();
-        for (number, line) in (1..).zip(lines) {
-            self.text(Some(line))?;
-            let goal = match visits.remove(&number) {
-                Some(visit) => Goal {
-                    line: line.clone(),
-                    task: Task::Visit(visit),
-                    count: 1,
+        for (number, line) in (1..).zip(&lines) {
+            let goal = match tasks.remove(&number) {
+                Some(task) => Goal {
+                    line: (*line).to_owned(),
+                    count: match task {
+                        Task::Tool(_) => self.pieces(line)?,
+                        _ => 1,
+                    },
+                    task,
                 },
                 None => hunts.next().expect("every other line has a goal"),
             };
             goals.push(goal);
         }
-        match visits.keys().next() {
+        match tasks.keys().next() {
             Some(line) => Err(format!("it has no line {line}")),
             None => Ok(goals),
         }
+    }
+
+    /// The `key` of a line as the texts have it: some of them lack its number `_01`.
+    fn line<'k>(&self, key: &'k str) -> Result<&'k str, String> {
+        let bare = key.strip_suffix("_01").unwrap_or(key);
+        let mut keys = [key, bare].into_iter();
+        let line = keys.find(|key| self.has_text(key));
+        line.ok_or_else(|| format!("no text for {key}"))
+    }
+
+    /// How many pieces the `line` asks for. "Collect manho's wedding ring" is one.
+    fn pieces(&self, line: &str) -> Result<u32, String> {
+        let text = self.text(Some(line))?;
+        let one = !text.contains(|c: char| c.is_ascii_digit());
+        let count = if one { Some(1) } else { count(text) };
+        count.ok_or_else(|| format!("{line} says no number"))
     }
 
     /// The goals with these `lines`, which ask for kills or for what monsters drop.
@@ -340,9 +552,15 @@ impl Tables<'_> {
                 .collect();
         }
         let mut rarities = Vec::new();
+        let mut drops = Vec::new();
         let monsters: Result<Vec<_>, _> = match listed {
             Some(groups) => {
                 let groups = groups.split('/').map(|group| {
+                    let (group, drop) = match group.split_once('>') {
+                        Some((group, item)) => (group, Some(self.item(item)?)),
+                        None => (group, None),
+                    };
+                    drops.push(drop);
                     let (codes, rarity) = rarity(group)?;
                     rarities.push(rarity);
                     let monsters: Result<Vec<_>, _> =
@@ -370,21 +588,27 @@ impl Tables<'_> {
             let (lines, monsters) = (lines.len(), monsters.len());
             return Err(format!("it has {lines} lines for {monsters} monsters"));
         }
-        if !hunt && items.len() < lines.len() {
-            let (lines, items) = (lines.len(), items.len());
-            return Err(format!("it has {lines} lines for {items} items"));
-        }
         let mut goals = Vec::new();
         for (at, (&line, monsters)) in lines.iter().zip(monsters).enumerate() {
             let own = line.strip_prefix("SN_CON_").and_then(|line| {
                 let own = number(line.strip_prefix(row.codename.as_str())?);
                 items.iter().find(|(of, _)| own == Some(*of))
             });
-            let item = own.or(items.get(at)).map(|(_, item)| *item);
-            let text = self.text(Some(line))?;
-            // "Collect manho's wedding ring" is one.
-            let one = item.is_some() && !text.contains(|c: char| c.is_ascii_digit());
-            let count = if one { Some(1) } else { count(text) };
+            let drop = match lines.len() {
+                1 => drops.iter().flatten().next(),
+                _ => drops.get(at).and_then(Option::as_ref),
+            };
+            let own = own.or(items.get(at)).map(|(_, item)| item);
+            let item = drop.or(own).copied();
+            if !hunt && item.is_none() {
+                return Err(format!("nothing drops for {line}"));
+            }
+            let count = match item {
+                Some(_) => self.pieces(line)?,
+                None => {
+                    count(self.text(Some(line))?).ok_or_else(|| format!("{line} says no number"))?
+                }
+            };
             let rarity = rarities.get(at).copied().flatten();
             goals.push(Goal {
                 line: line.to_owned(),
@@ -392,7 +616,7 @@ impl Tables<'_> {
                     Some(item) => Task::Gather { monsters, item },
                     None => Task::Hunt { monsters, rarity },
                 },
-                count: count.ok_or_else(|| format!("{line} says no number"))?,
+                count,
             });
         }
         Ok(goals)

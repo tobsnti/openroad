@@ -245,7 +245,8 @@ impl World {
     pub(crate) fn tell_owner_job(&mut self, owner: u32) {
         let job = job_state(job_of(self, owner));
         let own = self.companions_of(owner);
-        let own = own.filter(|(_, companion)| companion.kind != CosKind::GrabPet);
+        let own = own.map(|(uid, companion)| (uid, companion.kind));
+        let own = own.filter(|(_, kind)| *kind != CosKind::GrabPet && !kind.is_of_a_quest());
         for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
             let state = PetStateUpdate {
                 unique_id: uid,

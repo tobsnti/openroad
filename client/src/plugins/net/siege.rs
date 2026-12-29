@@ -41,6 +41,13 @@ impl FortressHolders {
         (!holder.guild.is_empty()).then_some(holder)
     }
 
+    /// The fortress that the guild of this name holds.
+    pub fn held_by(&self, guild: &str) -> Option<u32> {
+        let mut all = self.0.iter();
+        all.find(|(_, holder)| holder.guild == guild)
+            .map(|(id, _)| *id)
+    }
+
     #[cfg(test)]
     pub fn with(fortress_id: u32, guild: &str, master: &str) -> Self {
         let [guild, master] = [guild, master].map(str::to_owned);

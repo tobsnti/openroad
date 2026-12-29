@@ -71,14 +71,17 @@ pub(crate) fn update(world: &mut World, moved: &[u32]) {
                 hide(world, theirs, uid);
             }
         }
-        update_placed(world, session, here);
+        if update_placed(world, session, here) {
+            world.npcs_shown(uid);
+        }
     }
 }
 
 /// The same for NPCs and monsters, which are only seen, by the character of
 /// `session` in the square `here`. They come and go in groups, as the vSRO server
 /// sends them (every NPC and monster record in 0x3019) [V capture, peer vSRO].
-fn update_placed(world: &mut World, session: SessionId, here: Square) {
+/// Whether an NPC came.
+fn update_placed(world: &mut World, session: SessionId, here: Square) -> bool {
     let near: BTreeSet<u32> = seen_from(here)
         .flat_map(|square| world.placed_in(square).iter().copied())
         .collect();
@@ -93,7 +96,9 @@ fn update_placed(world: &mut World, session: SessionId, here: Square) {
         .filter(|uid| !world.knows(session, *uid))
         .map(|uid| (uid, placed_record(world, uid)))
         .collect();
+    let npcs = new.iter().any(|(uid, _)| world.npc(*uid).is_some());
     world.show_group(session, new);
+    npcs
 }
 
 /// What shows the character `uid`: the spawn of what it rides, which its own

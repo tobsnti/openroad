@@ -83,7 +83,7 @@ fn text_of(tables: &Tables, notice: &NoticeUpdate) -> Option<String> {
         NoticeUpdate::WorldEnds { minutes } => {
             in_minutes("UIIT_MSG_EGYPT_DUNGEON_DESTROY_ALARM", minutes)
         }
-        NoticeUpdate::ShrineCloses { shrine, minutes } => {
+        NoticeUpdate::ShrineSoon { shrine, minutes } => {
             let text = in_minutes("UIIT_MSG_EGYPT_SHRINE_ENTRANCE_ALARM", minutes)?;
             Some(text.replacen("%s", &shrine_name(tables, *shrine)?, 1))
         }
@@ -285,7 +285,7 @@ mod tests {
             side,
             times: None,
         };
-        let closes = NoticeUpdate::ShrineCloses {
+        let soon = NoticeUpdate::ShrineSoon {
             shrine: 0,
             minutes: 5,
         };
@@ -294,7 +294,7 @@ mod tests {
             (NoticeUpdate::RocRages { minutes: 5 }, Some("In [5] Mins")),
             (NoticeUpdate::RocRages { minutes: 0 }, Some("Started")),
             (NoticeUpdate::RocRages { minutes: 0xFF }, Some("Advanced")),
-            (closes, Some("[A]/[B]: 5 left")),
+            (soon, Some("[A]/[B]: 5 left")),
             (opens(0, 1), Some("Traders / Hunters: [A]/[B]")),
             (opens(1, 0), Some("All not: [C]")),
             (NoticeUpdate::Text { key }, Some("C")),

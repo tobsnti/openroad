@@ -143,6 +143,7 @@ pub struct GraphicsSettings {
     /// material runs. Facing the Jangan West waterfall the opaque pass shaded
     /// ~10M fragments for a 2M-pixel screen (map objects stacked behind each
     /// other, drawn in no particular depth order) — ~3.5 ms of GPU time.
+    /// Bodies come and go at once with it (`plugins::player::fade`).
     #[serde(default)]
     pub depth_prepass: bool,
     /// Bevy's bindless material slabs (`StandardMaterial` and friends binding their textures
