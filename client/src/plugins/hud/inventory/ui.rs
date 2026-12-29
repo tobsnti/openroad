@@ -1633,8 +1633,15 @@ pub(super) struct EquipCriteria {
     /// character's. Anything but a suit passes.
     pub job_ok: bool,
     /// Of the [`MASTERIES`] the item names, in their order, whether the
-    /// character has learned it to the level asked.
+    /// character has learned it to the level asked: what the lines of the
+    /// tooltip are coloured by. One that is not learned is not met there, not
+    /// even at level 0 [F OpenVSRO, e404152d5].
     pub masteries: [Option<bool>; 6],
+    /// Whether the masteries are no obstacle to wearing the item: it names
+    /// none, or the character has one of them to the level asked. One that is
+    /// not learned counts as level 0, as the server counts it, so the basic
+    /// armour of the Europeans is for anybody.
+    pub mastered: bool,
     /// The item's required sex against the character's. Universal items
     /// (`gender() == None`) always pass.
     pub sex_ok: bool,
@@ -1648,19 +1655,14 @@ impl EquipCriteria {
         level_ok: true,
         job_ok: true,
         masteries: [None; 6],
+        mastered: true,
         sex_ok: true,
         family_ok: true,
     };
 
-    /// Whether the masteries are no obstacle: the item names none, or the
-    /// character has one of them, as the server asks it.
-    pub fn mastered(self) -> bool {
-        self.masteries.iter().all(Option::is_none) || self.masteries.contains(&Some(true))
-    }
-
     /// Whether the item can be equipped as things stand.
     pub fn all_met(self) -> bool {
-        self.level_ok && self.job_ok && self.mastered() && self.sex_ok && self.family_ok
+        self.level_ok && self.job_ok && self.mastered && self.sex_ok && self.family_ok
     }
 }
 
@@ -1699,13 +1701,20 @@ pub(super) fn equip_criteria(
     let job_ok = !row
         .job_level()
         .is_some_and(|(_, least)| who.job_level < least);
-    // A mastery that the character has not learned is not met at any level,
-    // not even at 0 [F OpenVSRO, e404152d5].
-    let masteries = MASTERIES.map(|(id, ..)| {
+    let learned = |id: u32| who.masteries.and_then(|book| book.get(&id)).copied();
+    let asked = MASTERIES.map(|(id, ..)| {
         let (_, least) = row.requirements().find(|(kind, _)| *kind == id)?;
-        let learned = who.masteries.and_then(|book| book.get(&id));
-        Some(learned.is_some_and(|level| *level >= least))
+        Some((id, least))
     });
+    // The line of a mastery that is not learned is red at any level, level 0 too, ...
+    let masteries = asked.map(|named| {
+        let (id, least) = named?;
+        Some(learned(id).is_some_and(|level| level >= least))
+    });
+    // ... but to wear the item it has level 0, and one of them is enough
+    // [F OpenVSRO, e404152d5].
+    let enough = |(id, least)| learned(id).unwrap_or(0) >= least;
+    let mastered = asked.iter().all(Option::is_none) || asked.iter().flatten().copied().any(enough);
     // Universal items (`gender() == None`) fit either sex.
     let sex_ok = match (row.gender(), who.sex) {
         (Some(item_sex), Some(player_sex)) => item_sex == player_sex,
@@ -1737,6 +1746,7 @@ pub(super) fn equip_criteria(
         level_ok,
         job_ok,
         masteries,
+        mastered,
         sex_ok,
         family_ok,
     }
@@ -2487,6 +2497,7 @@ mod test {
                 level_ok: false,
                 job_ok: true,
                 masteries: [None; 6],
+                mastered: true,
                 sex_ok: false,
                 family_ok: true
             }
@@ -2529,31 +2540,39 @@ mod test {
         assert_eq!([0, 2, 3, 4].map(met), [false, false, true, true]);
     }
 
-    /// Light armour of the Europeans, for warriors and rogues of mastery level 20 and for clerics.
-    /// One of them is enough, and a mastery that is not learned is not met at any level.
+    /// Armour of the Europeans for warriors or rogues of mastery level 20, and the basic one of
+    /// the same classes, which asks level 0. One of the masteries is enough. One that is not
+    /// learned counts as level 0 for wearing it, as the server counts it, and is not met in its line.
     #[test]
     fn of_the_masteries_an_item_names_one_is_enough() {
         let item_data = ClientItemData::default();
         let inventory = Inventory::default();
-        let mut fields = criteria_fields((3, 1, 10, 3), 1, None);
-        let asked = [(513, 20), (515, 20), (518, 0)];
-        for (place, (id, least)) in (34..).step_by(2).zip(asked) {
-            (fields[place], fields[place + 1]) = (id.to_string(), least.to_string());
-        }
-        let armour: ItemDataRow = crate::assets::textdata::test_row(fields);
-        let by = |learned: &[(u32, u32)]| {
+        let armour = |least: u32| {
+            let mut fields = criteria_fields((3, 1, 10, 3), 0, None);
+            for (place, id) in [(34, 513), (36, 515)] {
+                (fields[place], fields[place + 1]) = (id.to_string(), least.to_string());
+            }
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let by = |armour: &ItemDataRow, learned: &[(u32, u32)]| {
             let learned: HashMap<u32, u32> = learned.iter().copied().collect();
             let who = Profile {
                 masteries: Some(&learned),
                 ..who(50, None)
             };
-            equip_criteria(&armour, who, &item_data, &inventory)
+            equip_criteria(armour, who, &item_data, &inventory)
         };
-        let rogue = by(&[(515, 20)]);
-        let named = [Some(false), None, Some(true), None, None, Some(false)];
-        assert_eq!((rogue.masteries, rogue.all_met()), (named, true));
-        assert!(!by(&[(515, 19), (514, 90)]).all_met());
-        assert!(by(&[(518, 0)]).all_met());
+
+        let basic = by(&armour(0), &[]);
+        let red = [Some(false), None, Some(false), None, None, None];
+        assert_eq!((basic.masteries, basic.all_met()), (red, true));
+
+        let trained = armour(20);
+        let rogue = by(&trained, &[(515, 20)]);
+        let one = [Some(false), None, Some(true), None, None, None];
+        assert_eq!((rogue.masteries, rogue.all_met()), (one, true));
+        assert!(!by(&trained, &[]).all_met());
+        assert!(!by(&trained, &[(515, 19), (514, 90)]).all_met());
     }
 
     /// A sword of 42 points for level 20.
@@ -2586,6 +2605,38 @@ mod test {
         assert_eq!(mark(20, 6), SlotMark::WornOut);
         assert_eq!(mark(20, 0), SlotMark::Broken);
         assert_eq!(mark(19, 0), SlotMark::Unusable);
+    }
+
+    /// The basic armour of the Europeans names its masteries at level 0, and the server counts one
+    /// that is not learned as level 0: who has learned none may wear it, and the slot says so. For
+    /// an armour of level 20 he needs the mastery.
+    #[test]
+    fn the_slot_of_a_basic_armour_is_not_marked_for_who_has_learned_no_mastery() {
+        let mut app = inventory_app();
+        app.init_resource::<PlayerProgress>();
+        let armour = |least: u32| {
+            let mut fields = criteria_fields((3, 1, 10, 3), 0, None);
+            (fields[34], fields[35]) = ("515".into(), least.to_string());
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let items = [(7, armour(0)), (8, armour(20))].into();
+        let items = crate::assets::textdata::itemdata::ItemData(items);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
+        let marks = |app: &mut App| {
+            [7, 8].map(|ref_id| {
+                let piece = item(BAG_FIRST_SLOT, ref_id);
+                let marked = move |wearer: Wearer| wearer.mark(Some(&piece), &default());
+                app.world_mut().run_system_once(marked).unwrap()
+            })
+        };
+        assert_eq!(marks(&mut app), [SlotMark::None, SlotMark::Unusable]);
+
+        let book = SkillBook {
+            masteries: [(515, 20)].into(),
+            ..default()
+        };
+        app.insert_resource(book);
+        assert_eq!(marks(&mut app), [SlotMark::None, SlotMark::None]);
     }
 
     /// Non-equipment meets everything by construction — that is what keeps the

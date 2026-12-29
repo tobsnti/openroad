@@ -1278,13 +1278,14 @@ mod test {
     }
 
     /// A European armour names the masteries it is for, and a line is red unless the character has
-    /// that mastery to the level asked.
+    /// learned that mastery to the level asked: the line of level 0 too, which the server lets
+    /// anybody wear.
     #[test]
     fn an_armour_tells_the_masteries_it_is_for() {
         let (mut app, root) = tooltip_app(None);
         let mut columns = vec![String::from("0"); 161];
         let kind = [(9, 3), (10, 1), (11, 10), (12, 3), (14, 1), (33, 1)];
-        let asked = [(34, 513), (35, 20), (36, 515), (37, 20)];
+        let asked = [(34, 513), (35, 20), (36, 515), (37, 20), (38, 518), (39, 0)];
         for (column, value) in kind.into_iter().chain(asked) {
             columns[column] = value.to_string();
         }
@@ -1300,9 +1301,15 @@ mod test {
             prices: Vec::new(),
         };
         app.update();
-        let warrior = color_of(&app, root, "Mastery level: Warrior Mastery 20");
-        let rogue = color_of(&app, root, "Mastery level: Rogue Mastery 20");
-        assert_eq!([warrior, rogue], [WARN_COLOR, TEXT_COLOR]);
+        let line = |(name, level): (&str, u32)| {
+            color_of(
+                &app,
+                root,
+                &format!("Mastery level: {name} Mastery {level}"),
+            )
+        };
+        let colors = [("Warrior", 20), ("Rogue", 20), ("Cleric", 0)].map(line);
+        assert_eq!(colors, [WARN_COLOR, TEXT_COLOR, WARN_COLOR]);
     }
 
     /// The colour of the line of the panel that says `text`.
