@@ -415,9 +415,9 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     }
     // On its way to its place, it goes on to it, unless the target walks.
     let reaches = gap.trunc() <= reach && level && (walks || !moving);
-    if skill.calls || reaches {
+    if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        if skill.calls {
+        if skill.is_for_itself() {
             special::call(world, uid, &skill);
         } else {
             combat::strike(world, uid, fight.target.uid, skill);

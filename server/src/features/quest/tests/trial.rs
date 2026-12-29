@@ -1,7 +1,5 @@
 //! A trial sends the hero into a world of its own, against the clock.
 
-use packets::agent::ingame::ServerTime;
-
 use super::*;
 use crate::features::testing::arrive;
 use crate::features::testing::transport::{add_suits, SUITS};
@@ -10,7 +8,6 @@ use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::quests::tests::given_trial;
 use crate::store::{Item, Position};
-use crate::tick::STEPS_PER_SECOND;
 
 /// The foe of the hero, and who comes to help it.
 const WOLF: u32 = 5854;
@@ -53,24 +50,6 @@ fn inside() -> (World, SessionId, u32) {
     let uid = arrive(&mut world, s);
     frames(&mut world, s);
     (world, s, uid)
-}
-
-/// What the client of `session` is told of its quests in the next `seconds`.
-fn told(world: &mut World, session: SessionId, seconds: u64) -> Vec<(u16, Vec<u8>)> {
-    steps(world, seconds * STEPS_PER_SECOND);
-    let mut told = frames(world, session);
-    told.retain(|(opcode, _)| [0x30D5, 0x30EC].contains(opcode));
-    told
-}
-
-/// The client shows that so many `minutes` are left.
-fn time_left(minutes: u32) -> (u16, Vec<u8>) {
-    let packed = minutes << 20;
-    let blocks = ActiveQuest {
-        time_remain: Some(ServerTime { packed }),
-        ..Default::default()
-    };
-    change(5, 0x04, blocks)
 }
 
 /// The trial is passed, and the soldier pays for it.

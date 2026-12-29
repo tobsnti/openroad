@@ -10,7 +10,9 @@ use sro_textdata::quest::{QuestRow, QuestTable};
 use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
-use super::{Foe, Goal, Quest, Speech, Stack, Task, Text, Tool, Trial, Visit, HEARTS};
+use super::{
+    Foe, Goal, Quest, Speech, Stack, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+};
 use crate::store::Position;
 use crate::tsv;
 
@@ -23,7 +25,7 @@ const EARLY: u8 = 10;
 /// the other lists say of them. A quest whose texts leave something open is an error, like
 /// a row that does not read.
 pub(crate) fn read(
-    [list, visits, trials, takers, tools]: [&str; 5],
+    [list, visits, trials, takers, tools, catches]: [&str; 6],
     tables: [&str; 8],
     characters: &CharacterData,
     items: &ItemData,
@@ -41,6 +43,7 @@ pub(crate) fn read(
         trials: BTreeMap::new(),
         takers: BTreeMap::new(),
         tools: BTreeMap::new(),
+        catches: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -61,6 +64,10 @@ pub(crate) fn read(
     for line in tsv::lines(tools) {
         let [quest, tool @ ..] = tsv::columns::<13>(line);
         tables.tools.entry(quest).or_default().push(tool);
+    }
+    for line in tsv::lines(catches) {
+        let [quest, catch @ ..] = tsv::columns::<10>(line);
+        tables.catches.entry(quest).or_default().push(catch);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(list).map(entry).collect();
     let mut given = Vec::new();
@@ -133,12 +140,13 @@ struct Tables<'a> {
     texts: TextdataNames,
     characters: &'a CharacterData,
     items: &'a ItemData,
-    /// The rows of the lists of visits, trials, takers and tools, by the code names of
-    /// the quests.
+    /// The rows of the lists of visits, trials, takers, tools and catches, by the code
+    /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
     trials: BTreeMap<&'a str, [&'a str; 12]>,
     takers: BTreeMap<&'a str, [&'a str; 2]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 12]>>,
+    catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
 }
 
 impl Tables<'_> {
@@ -158,14 +166,18 @@ impl Tables<'_> {
         }
 
         let npc = self.giver(row, entry.npc)?;
-        let mut payer = entry.payer.map_or(Ok(npc), |code| self.npc(code))?;
+        let mut payer = entry.payer.map_or(Ok(npc), |code| self.model(code))?;
         let mut visits = self.visits(code)?;
         let trial = self.trial(code)?;
-        let tools = self.tools(code)?;
+        let trial = trial.map(|(line, trial)| (line, Task::Trial(trial)));
+        let tools = self.tools(code)?.into_iter();
+        let tools = tools.map(|(line, tool)| (line, Task::Tool(tool)));
+        let traps = self.traps(code)?.into_iter();
+        let traps = traps.map(|(line, trap)| (line, Task::Catch(trap)));
+        let mut tasks: BTreeMap<u8, Task> = trial.into_iter().chain(tools).chain(traps).collect();
         // Without a monster it asks for the way to another NPC, who pays for it.
         let hunted = entry.monsters.or(self.hunted(row)?);
-        let other = visits.is_empty() && trial.is_none() && tools.is_empty();
-        if hunted.is_none() && other {
+        if hunted.is_none() && visits.is_empty() && tasks.is_empty() {
             if entry.payer.is_none() {
                 payer = self.other(row, npc)?;
             }
@@ -179,13 +191,8 @@ impl Tables<'_> {
         }
         let way = visits.values().find(|visit| visit.npc == payer);
         let texts = self.talk(code, entry.texts, way)?;
-        let visits = visits
-            .into_iter()
-            .map(|(line, visit)| (line, Task::Visit(visit)));
-        let trial = trial.map(|(line, trial)| (line, Task::Trial(trial)));
-        let tools = tools.into_iter();
-        let tools = tools.map(|(line, tool)| (line, Task::Tool(tool)));
-        let tasks = visits.chain(trial).chain(tools).collect();
+        let visits = visits.into_iter();
+        tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
         let (from, country) = self.taker(row)?;
         let quest = Quest {
             id,
@@ -305,7 +312,7 @@ impl Tables<'_> {
                 |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
             let (says, last) = says.split_once('|').unwrap_or((says, "-"));
             let visit = Visit {
-                npc: self.npc(npc)?,
+                npc: self.model(npc)?,
                 takes: self.parcel(takes)?,
                 gives: self.parcel(gives)?,
                 says: say(says)?,
@@ -395,12 +402,10 @@ impl Tables<'_> {
             let texts = texts.map_err(|texts| format!("{} texts of a tool", texts.len()))?;
             let text = |said: &str| (said != "0").then(|| self.key(code, said)).transpose();
             let [elsewhere, enough, failed, no_room] = texts.map(text);
-            let say =
-                |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
             let tool = Tool {
                 item: self.item(name)?,
                 monsters: monsters?.concat(),
-                given,
+                supply: self.supply(code, given, [again, full, "-"])?,
                 places: places.collect::<Result<_, _>>()?,
                 calls: calls?,
                 piece: self.item(piece)?,
@@ -411,15 +416,56 @@ impl Tables<'_> {
                 enough: enough?,
                 no_room: no_room?,
                 failed: failed?,
-                again: say(again)?,
-                full: say(full)?,
             };
-            if !tool.again.is_empty() && tool.full.is_empty() {
-                return Err(format!("nobody says that there is no room for {name}"));
-            }
             Ok((whole(line)?, tool))
         });
         tools.collect()
+    }
+
+    /// The traps that the list has for the quest `code`, by the numbers of their goals.
+    fn traps(&self, code: &str) -> Result<BTreeMap<u8, Trap>, String> {
+        let rows = self.catches.get(code).into_iter().flatten();
+        let traps = rows.map(|row| {
+            let [line, given, monster, captive, minutes, texts, says @ ..] = *row;
+            let texts = texts.split(',').map(|said| self.key(code, said));
+            let texts: Result<Vec<String>, String> = texts.collect();
+            let texts: Result<[String; 8], _> = texts?.try_into();
+            let texts = texts.map_err(|texts| format!("{} texts of a trap", texts.len()))?;
+            let [escaped, has_one, other, ten, five, over, died, owner_died] = texts;
+            let trap = Trap {
+                supply: self.supply(code, self.parcel(given)?, says)?,
+                monster: self.monster(monster)?[0],
+                captive: self.model(captive)?,
+                minutes: whole(minutes)?,
+                escaped,
+                has_one,
+                other,
+                ten,
+                five,
+                over,
+                died,
+                owner_died,
+            };
+            Ok((whole(line)?, trap))
+        });
+        traps.collect()
+    }
+
+    /// What the NPC of the quest `code` hands over, the `things`, and what a list has it say
+    /// to do so once more, that there is no room for them, and that it did today.
+    fn supply(&self, code: &str, things: Vec<Stack>, says: [&str; 3]) -> Result<Supply, String> {
+        let say = |column| listed(column).map_or(Ok(Speech::new()), |said| self.speech(code, said));
+        let [again, full, tomorrow] = says.map(say);
+        let supply = Supply {
+            things,
+            again: again?,
+            full: full?,
+            tomorrow: tomorrow?,
+        };
+        if !supply.again.is_empty() && supply.full.is_empty() {
+            return Err("nobody says that there is no room for what is given again".to_owned());
+        }
+        Ok(supply)
     }
 
     /// The level that a character needs to take the quest of `row`, and the country that
@@ -729,7 +775,7 @@ impl Tables<'_> {
     /// has its code name, else the one whose name is in its text.
     fn giver(&self, row: &QuestRow, listed: Option<&str>) -> Result<u32, String> {
         if let Some(code) = listed {
-            return self.npc(code);
+            return self.model(code);
         }
         let quest = row.codename.as_str();
         let own = quest.rsplit_once('_').map_or(quest, |(npc, _)| npc);
@@ -750,11 +796,11 @@ impl Tables<'_> {
         self.named(named.ok_or("its description names no NPC")?, Some(giver))
     }
 
-    /// The NPC with the code name `code`.
-    fn npc(&self, code: &str) -> Result<u32, String> {
+    /// The NPC or the captive with the code name `code`.
+    fn model(&self, code: &str) -> Result<u32, String> {
         match self.models(|row| row.code_name() == code)[..] {
-            [npc] => Ok(npc),
-            _ => Err(format!("there is no NPC {code}")),
+            [model] => Ok(model),
+            _ => Err(format!("there is no {code}")),
         }
     }
 

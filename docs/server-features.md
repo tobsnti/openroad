@@ -672,6 +672,13 @@ client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the
 the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
+Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
+traps, and the character throws one at the monster that it has selected. The trap is gone then,
+whether it holds or not (0x30DC). A caught monster follows the character, which has some minutes to
+bring it to the NPC. When the time is up, or one of the two dies, it is gone, and the character can
+catch another. It does not come along to another place. Who has no traps left gets new ones, with
+some quests only once a day of the world.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
 is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).

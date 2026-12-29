@@ -13,8 +13,7 @@ use packets::agent::quest::{
 };
 
 use super::foe::come_up;
-use super::talk::{self, Matter};
-use super::{journal, visit};
+use super::{catch, journal};
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
 use crate::quests::{Foe, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
@@ -66,12 +65,6 @@ struct Called {
     leaves: u64,
 }
 
-/// The tool of `quest` that is for the goal `number`.
-pub(super) fn of(quest: &Quest, number: u8) -> Option<&Tool> {
-    let mut goals = journal::goals(quest);
-    goals.find(|(goal, _)| *goal == number)?.1.tool()
-}
-
 /// The tool that `item` is for the character `uid` as long as it needs more pieces, and
 /// the quest that asks for them.
 fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
@@ -114,8 +107,11 @@ fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
 }
 
 /// Whether one of the tools `item` is gone when the character `uid` uses it now. If it
-/// cannot, its client is told why.
+/// cannot, its client is told why. A trap is thrown here, for that says whether it is gone.
 fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
+    if let Some(thrown) = catch::throw(world, uid, item) {
+        return thrown;
+    }
     let text = match can(world, uid, item) {
         Ok(tool) => return Ok(!tool.stays()),
         Err(text) => text.to_owned(),
@@ -232,24 +228,8 @@ fn stop(
     Ok(())
 }
 
-/// The character `uid` heard all that the NPC has to say of the quest `id`, and gets the
-/// tool once more.
-pub(super) fn refill(world: &mut World, uid: u32, id: u32) {
-    let tool = match talk::matter_with(world, uid, id) {
-        Some((quest, Matter::Refill(goal))) => of(quest, goal).cloned(),
-        _ => None,
-    };
-    let Some(tool) = tool else {
-        return crate::talk::dismiss(world, uid);
-    };
-    match visit::hand_over(world, uid, &tool.given) {
-        true => crate::talk::dismiss(world, uid),
-        false => talk::last_word(world, uid, tool.full.last().cloned()),
-    }
-}
-
 /// The client of the character `uid` shows the `text`, if there is one.
-fn tell(world: &mut World, uid: u32, text: Option<String>) {
+pub(super) fn tell(world: &mut World, uid: u32, text: Option<String>) {
     if let (Some(text), Some(session)) = (text, world.session_of(uid)) {
         world.send(session, QuestNotice { text }.into());
     }
