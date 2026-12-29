@@ -430,7 +430,7 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
 - **Not there yet:** the shrines themselves with their gates, and the quests that bring points
-  (`server/src/features/shrines/`).
+  (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
 

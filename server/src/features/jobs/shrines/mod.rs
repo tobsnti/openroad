@@ -4,8 +4,8 @@
 //! A third one opens for all. Whoever is in one of the guilds and was at level 105 sees at
 //! its masters in the hall in front of them how both sides stand.
 //!
-//! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points and what
-//! they decided for the last opening.
+//! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points,
+//! and what they decided for the last opening.
 //!
 //! **Not there yet:** the shrines themselves and their gates, and the quests that bring points.
 
@@ -23,7 +23,7 @@ use packets::Packet;
 
 use self::openings::{times, Openings, Seen};
 use self::tables::{Standing, Standings};
-use super::jobs::api::guild_of;
+use super::{career, character};
 use crate::clock::unix_now;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
@@ -31,7 +31,10 @@ use crate::tick::Stage;
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.persist::<Standings>("shrines", &[include_str!("migrations/0001_shrines.sql")]);
+    r.persist::<Standings>(
+        "shrines",
+        &[include_str!("../migrations/shrines/0001_shrines.sql")],
+    );
     r.state::<Openings>();
     r.state::<Seen>();
     r.on_start(openings::run);
@@ -81,8 +84,9 @@ fn ask(world: &mut World, session: SessionId, request: ShrineWarRequest) -> Resu
 /// Whether the character `uid` is told how both sides stand, or the code of the refusal. At an
 /// NPC that is one of its own side.
 fn may_ask(world: &World, uid: u32, request: &ShrineWarRequest) -> Result<(), u8> {
-    let job = guild_of(world, uid).ok_or(shrine_error::NO_JOB)?;
-    if most_level(world, uid) < LEAST_LEVEL {
+    let job = career(world, character(world, uid).id).job;
+    let job = job.ok_or(shrine_error::NO_JOB)?;
+    if character(world, uid).max_level < LEAST_LEVEL {
         return Err(shrine_error::LEVEL_TOO_LOW);
     }
     let ShrineWarRequest::Npc { unique_id } = *request else {
@@ -121,7 +125,7 @@ fn refresh(world: &mut World, session: SessionId, _: ShrinePointsRequest) -> Res
 /// The character `uid` came into the game or to another place of it: its client hears whether
 /// the sign that opens the window is there (0x34E1).
 fn show_sign(world: &mut World, uid: u32) {
-    if most_level(world, uid) < LEAST_LEVEL {
+    if character(world, uid).max_level < LEAST_LEVEL {
         return;
     }
     let shown = place(world, uid).is_some_and(|name| name.starts_with("INS_TEMPLE_"));
@@ -129,12 +133,6 @@ fn show_sign(world: &mut World, uid: u32) {
         let sign = ShrineSignUpdate { shown };
         world.send(session, Packet::ShrineSignUpdate(sign));
     }
-}
-
-fn most_level(world: &World, uid: u32) -> u8 {
-    let player = world.player(uid);
-    let player = player.expect("a character in the game has a player");
-    player.character.max_level
 }
 
 /// The code name of the world of which there are copies that the character `uid` is in.

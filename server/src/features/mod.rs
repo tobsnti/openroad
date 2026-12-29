@@ -35,7 +35,6 @@ mod posture;
 pub(crate) mod progress;
 mod quest;
 mod settings;
-mod shrines;
 pub(crate) mod siege;
 pub(crate) mod sky;
 mod stall;
@@ -91,7 +90,6 @@ fn register(r: &mut Registrar) {
     quest::register(r);
     question::register(r);
     settings::register(r);
-    shrines::register(r);
     siege::register(r);
     skill_object::register(r);
     sky::register(r);

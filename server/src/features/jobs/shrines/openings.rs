@@ -14,7 +14,7 @@ use crate::timetable::{Period, Timetable};
 use crate::tsv::{columns, lines};
 use crate::world::{SessionId, World};
 
-const PERIODS: &str = include_str!("../../../data/shrine_openings.tsv");
+const PERIODS: &str = include_str!("../../../../data/shrine_openings.tsv");
 
 /// When the shrines open, in the order of [`Shrine::ALL`].
 pub(super) struct Openings(pub(super) [Timetable; 3]);
