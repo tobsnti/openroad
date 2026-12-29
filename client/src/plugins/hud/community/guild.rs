@@ -34,7 +34,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::community::members::MembersHost;
 use crate::plugins::hud::community::page::{caption, label_static, text_font};
 use crate::plugins::hud::community::rights::RightsHost;
-use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line};
+use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line, tiles};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::level::GuildLevel;
@@ -65,8 +65,8 @@ const PAGE_SIZE: (f32, f32) = (451.0, 320.0);
 // --- §GuildInfo — header block, `ifguild.txt:65-353` (15 controls) ----------
 
 /// `GDR_GUILD_INFO_GUILD_MARK` (`:219`, Rect `144,16,0,0`) — art-sized
-/// `gil_mark01.ddj`, measured 16x16. The emblem is server art in vanilla; we
-/// draw the default plate until an emblem source exists.
+/// `gil_mark01.ddj`, measured 16x16. It is this mark for every guild: the original draws a
+/// guild's own crest beside its name and on the map only `[F OpenVSRO, e404152d5: CNIFGuildWnd]`.
 const MARK_POS: (f32, f32) = (144.0, 16.0);
 const MARK_SIZE: (f32, f32) = (16.0, 16.0);
 const MARK_DDJ: &str = "media://interface/guild/gil_mark01.ddj";
@@ -361,19 +361,7 @@ pub fn spawn_guild_page(
     });
 
     // GDR_GUILD_BG — the tiled plate under the notice strip.
-    page.spawn((
-        abs_node(BG_RECT, s),
-        ImageNode {
-            image: asset_server.load(BG_TILE_DDJ),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
+    page.spawn(tiles(asset_server, BG_RECT, s, BG_TILE_DDJ));
 
     // GDR_GUILD_FRAME — the frameg01_wnd_ ring around the body.
     let (fx, fy, fw, fh) = FRAME_RECT;
@@ -563,19 +551,7 @@ pub fn spawn_guild_page(
                 (NOTICE_BG02_RECT, NOTICE_BG02_DDJ),
                 (NOTICE_BG01_RECT, BG_TILE_DDJ),
             ] {
-                pane.spawn((
-                    abs_node(rect, s),
-                    ImageNode {
-                        image: asset_server.load(ddj),
-                        image_mode: NodeImageMode::Tiled {
-                            tile_x: true,
-                            tile_y: true,
-                            stretch_value: s,
-                        },
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
+                pane.spawn(tiles(asset_server, rect, s, ddj));
             }
             pane.spawn((
                 GuildNoticeField::Body,
