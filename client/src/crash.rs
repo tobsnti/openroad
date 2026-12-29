@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
+use bevy::app::{PanicHandlerPlugin, PluginGroupBuilder};
 use bevy::prelude::*;
 
 use crate::plugins::dev::build_info::build_label;
@@ -37,6 +38,20 @@ pub fn install(dir: PathBuf) {
         }
         previous(info);
     }));
+}
+
+/// Leaves [`install`]'s hook the only one, so its place against Bevy's does
+/// not matter. Natively Bevy's `PanicHandlerPlugin` wraps the hook it finds
+/// and skips it on a thread that formatted a `BevyError` while panicking: the
+/// report would be missing. Without the plugin only its shorter output for
+/// that case goes. In the browser the plugin sets `console_error_panic_hook`,
+/// so it stays there.
+pub fn without_panic_handler(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
+    if cfg!(target_arch = "wasm32") {
+        plugins
+    } else {
+        plugins.disable::<PanicHandlerPlugin>()
+    }
 }
 
 /// Keeps the scene for the hook.

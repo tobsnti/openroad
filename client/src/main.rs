@@ -472,9 +472,10 @@ fn main() {
     assets::m::block_splat_material::TILE_ANISOTROPY
         .store(anisotropy, std::sync::atomic::Ordering::Relaxed);
     // `performance`: task pool size and pipelined rendering
-    let mut engine = DefaultPlugins.build().set(bevy::app::TaskPoolPlugin {
-        task_pool_options: config.performance.task_pool_options(),
-    });
+    let mut engine =
+        crash::without_panic_handler(DefaultPlugins.build()).set(bevy::app::TaskPoolPlugin {
+            task_pool_options: config.performance.task_pool_options(),
+        });
     if config.performance.pipelined_rendering
         == plugins::config::performance::PipelinedRendering::Off
     {
