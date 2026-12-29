@@ -17,6 +17,8 @@ pub trait People: Send + Sync + 'static {
     /// ([`super::char_create_screen_window`]).
     const SCREEN: WindowId;
     const BUTTONS: WindowId;
+    /// Its customize panel ([`super::char_custom_window`]).
+    const CUSTOM: WindowId;
 }
 
 pub struct China;
@@ -27,6 +29,7 @@ impl People for China {
     const EXPLAIN: WindowId = WindowId("char_create_explain_china");
     const SCREEN: WindowId = WindowId("char_create_screen_china");
     const BUTTONS: WindowId = WindowId("char_create_buttons_china");
+    const CUSTOM: WindowId = WindowId("char_create_custom_china");
 }
 
 impl People for Europe {
@@ -34,19 +37,23 @@ impl People for Europe {
     const EXPLAIN: WindowId = WindowId("char_create_explain_europe");
     const SCREEN: WindowId = WindowId("char_create_screen_europe");
     const BUTTONS: WindowId = WindowId("char_create_buttons_europe");
+    const CUSTOM: WindowId = WindowId("char_create_custom_europe");
 }
 
-/// The windows of the people picked as `race`, in the order they are opened.
-pub fn windows_of(race: Race) -> [WindowId; 3] {
+/// The windows of a people.
+fn windows<P: People>() -> [WindowId; 4] {
+    [P::SCREEN, P::BUTTONS, P::CUSTOM, P::EXPLAIN]
+}
+
+/// The windows of the people picked as `race`.
+pub fn windows_of(race: Race) -> [WindowId; 4] {
     match race {
-        Race::Chinese => [China::SCREEN, China::BUTTONS, China::EXPLAIN],
-        Race::European => [Europe::SCREEN, Europe::BUTTONS, Europe::EXPLAIN],
+        Race::Chinese => windows::<China>(),
+        Race::European => windows::<Europe>(),
     }
 }
 
 /// The windows of both peoples, to close them all.
-pub fn all_windows() -> [WindowId; 6] {
-    let [a, b, c] = windows_of(Race::Chinese);
-    let [d, e, f] = windows_of(Race::European);
-    [a, b, c, d, e, f]
+pub fn all_windows() -> impl Iterator<Item = WindowId> {
+    windows::<China>().into_iter().chain(windows::<Europe>())
 }
