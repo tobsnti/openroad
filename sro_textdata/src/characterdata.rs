@@ -220,8 +220,7 @@ pub enum StructureKind {
 }
 
 impl CharacterDataRow {
-    /// The path of the model, a `.bsr` or a `.cpd`. Haroeris and Seth have one for each of
-    /// their shapes, and come in the first [F OpenVSRO, e404152d5].
+    /// The path of the model, a `.bsr` or a `.cpd`.
     ///
     /// `None` when the row has no own model — the
     /// column is `xxx`/blank for summon clones and invisible helpers (e.g.
@@ -229,11 +228,15 @@ impl CharacterDataRow {
     /// produced spurious `Path not found: res/xxx` errors, so callers skip
     /// the model when this is `None` (the entity still spawns, indexed).
     pub fn resource_path(&self) -> Option<String> {
-        let path = self.resource_path.split(',').next()?;
-        if path.is_empty() || path == "xxx" {
-            return None;
-        }
-        Some(format!("data://res/{}", path.replace("\\", "/")))
+        self.resource_paths().next()
+    }
+
+    /// The same for each of its shapes. Haroeris and Seth have several, and come in the first
+    /// [F OpenVSRO, e404152d5].
+    pub fn resource_paths(&self) -> impl Iterator<Item = String> + '_ {
+        let paths = self.resource_path.split(',');
+        let paths = paths.filter(|path| !matches!(*path, "" | "xxx"));
+        paths.map(|path| format!("data://res/{}", path.replace('\\', "/")))
     }
 
     /// The row's size as a plain multiplier: `Scale` is a percentage with 100 =
