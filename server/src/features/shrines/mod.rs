@@ -34,6 +34,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.persist::<Standings>("shrines", &[include_str!("migrations/0001_shrines.sql")]);
     r.state::<Openings>();
     r.state::<Seen>();
+    r.on_start(openings::run);
     r.timer(Stage::Timers, openings::run);
     r.handle(ask, Phases::GAME);
     r.handle(refresh, Phases::GAME);

@@ -35,7 +35,7 @@ impl Default for Openings {
 
 /// The last moment that [`run`] saw, in seconds since 1970.
 #[derive(Default)]
-pub(super) struct Seen(Option<u64>);
+pub(super) struct Seen(pub(super) Option<u64>);
 
 /// How many minutes before a shrine opens those in front of it are told [F OpenVSRO, e404152d5].
 const WARNINGS: [u8; 3] = [30, 10, 5];
@@ -43,7 +43,7 @@ const WARNINGS: [u8; 3] = [30, 10, 5];
 /// The hall in front of the shrines.
 const HALL: &str = "INS_TEMPLE_DEFAULT";
 
-/// Once a second.
+/// Once a second, and when the server starts, before anybody is in the game.
 pub(super) fn run(world: &mut World) {
     if !fires(world.steps(), STEPS_PER_SECOND) {
         return;
