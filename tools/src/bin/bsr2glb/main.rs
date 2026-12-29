@@ -260,6 +260,13 @@ fn write_output(path: &Path, glb: &[u8]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, HashSet};
+    use std::panic::AssertUnwindSafe;
+
+    use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
+    use sro_textdata::nest::{RefNest, RefTactics};
+    use sro_textdata::{decode_textdata, Row, Table};
+
     use super::*;
 
     /// End-to-end conversion against the real game data: converts one
@@ -342,6 +349,72 @@ mod tests {
                 glb_bytes.len()
             );
         }
+    }
+
+    /// The client shows a creature once the last file of its model is there. So all of them are:
+    /// for every row of the player's `characterdata` that has a model, and every monster that a
+    /// nest sets has one.
+    /// `cargo test -p tools --bin bsr2glb every_creature -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the player's textdata (OPENROAD_TEXTDATA_DIR) and unpacked Data.pk2 (SRO_UNPACKED_DIR)"]
+    fn every_creature_has_a_model_with_all_its_files() {
+        let dir = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+        let tables = dir("OPENROAD_TEXTDATA_DIR");
+        let source = DirSource::open(&dir("SRO_UNPACKED_DIR").join("Data"));
+
+        let shards = CharacterDataRow::FILES.iter().map(|file| {
+            let bytes = std::fs::read(tables.join(file)).expect(file);
+            CharacterData::parse_shard(&decode_textdata(&bytes)).unwrap()
+        });
+        let creatures = CharacterData(shards.flat_map(|shard| shard.0).collect());
+        let nests = Table::<RefNest>::load(tables.as_path()).unwrap();
+        let tactics = Table::<RefTactics>::load(tables.as_path()).unwrap();
+        let nests = nests.rows().iter();
+        let of_nests = nests.filter_map(|nest| tactics.get(nest.tactics));
+        let of_nests: HashSet<_> = of_nests.map(|tactics| tactics.monster as i32).collect();
+
+        let mut models = BTreeMap::new();
+        let mut failures = Vec::new();
+        for (id, creature) in creatures.iter() {
+            let name = creature.code_name();
+            if let Some(model) = creatures.model_path(creature) {
+                models.insert(model, name);
+            } else if of_nests.contains(id) {
+                failures.push(format!("{name}: no model"));
+            }
+        }
+        for (model, name) in &models {
+            let path = model.trim_start_matches("data://");
+            let checked = std::panic::catch_unwind(AssertUnwindSafe(|| whole(&source, path)));
+            if let Err(e) = checked.unwrap_or_else(|_| Err("parser panicked".to_string())) {
+                failures.push(format!("{name}, {model}: {e}"));
+            }
+        }
+        println!("{} creatures, {} models", creatures.len(), models.len());
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Whether every file is there of a `.bsr`, or of all in a `.cpd`.
+    fn whole(source: &dyn Source, path: &str) -> Result<(), String> {
+        if path.ends_with(".cpd") {
+            let bytes = source.read(path).ok_or("not found")?;
+            let compound = sro_formats::cpd::parse(&bytes).map_err(|e| e.to_string())?;
+            let mut parts = compound.resources.iter();
+            return parts.try_for_each(|part| whole(source, &part.to_string_lossy()));
+        }
+        let model = bundle::load(source, path, false)?;
+        let mut colours = model.parsed.material_sets.iter();
+        let textures = model.materials.values();
+        let mut textures = textures.filter_map(|material| material.texture_key.as_ref());
+        if model.meshes.iter().all(Option::is_some)
+            && model.animations.iter().all(Option::is_some)
+            && model.skeleton.is_some() == model.parsed.skeleton.is_some()
+            && colours.all(|set| source.read(&set.path.to_string_lossy()).is_some())
+            && textures.all(|texture| model.textures.contains_key(texture))
+        {
+            return Ok(());
+        }
+        Err(format!("{path} lacks a file"))
     }
 
     /// Re-parses a produced FBX with fbxcel and checks the object graph:

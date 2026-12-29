@@ -82,26 +82,9 @@ impl ClientCharacterData {
         self.0.as_ref()
     }
 
-    /// The `.bsr` model path for a row, following the `OrgObjCode` reference
-    /// when the row has no own model (`xxx`): summon clones/variants reuse
-    /// their base object's model (e.g. the water ghost slave renders the
-    /// water ghost model). Bounded chase guards against a reference cycle.
+    /// See [`CharacterData::model_path`].
     pub fn model_path(&self, row: &CharacterDataRow) -> Option<String> {
-        if let Some(path) = row.resource_path() {
-            return Some(path);
-        }
-        let Some(cd) = &self.0 else {
-            return None;
-        };
-        let mut base_code = row.org_obj_code()?.to_string();
-        for _ in 0..4 {
-            let base = cd.values().find(|r| r.code_name() == &base_code)?;
-            if let Some(path) = base.resource_path() {
-                return Some(path);
-            }
-            base_code = base.org_obj_code()?.to_string();
-        }
-        None
+        self.0.as_ref()?.model_path(row)
     }
 }
 
