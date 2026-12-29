@@ -1,15 +1,17 @@
-//! Snow that settles on the ground while it snows (`graphics.weather.snow_cover`).
+//! Snow that settles on the ground and on roofs while it snows
+//! (`graphics.weather.snow_cover`).
 //!
 //! **Ours**, a wanted deviation (ADR-0009) the user asked for on 2026-12-28: the
 //! original lets the flakes fall through the ground ([`super::precipitation`]) and
-//! the ground stays bare. `false` gives that back.
+//! the ground and the roofs stay bare. `false` gives that back.
 //!
 //! Idea: no texture and no pass of its own. The ground shader already holds every
 //! tile `tile2d.ifo` defines, the Karakorum snow among them
 //! (`assets::m::tile_arrays`), so a cover is two numbers — how much has settled,
 //! and which tile is snow — in the shared terrain params ([`TerrainSnowCover`]).
 //! The shader blends flat ground towards that tile and leaves slopes their own
-//! (`terrain_splat.wesl`).
+//! (`terrain_splat.wesl`). Buildings that bring a light picture take the same
+//! cover and tile into their own shader ([`super::daylight`]).
 //!
 //! It snows when [`Weather`] says so: the zone's snow (`0x3809`) and the winter
 //! event (`0x34BA`) both end up there.

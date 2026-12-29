@@ -21,6 +21,8 @@ struct Daylight {
     sun: vec4<f32>,
     // xyz: the way to the sun
     to_sun: vec4<f32>,
+    // x: how much snow has settled (`TerrainSnowCover`), 0 = none, as in the original, up to 1
+    snow: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
@@ -29,6 +31,15 @@ var light_picture: texture_2d<f32>;
 var light_picture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var<storage, read> daylight: Daylight;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103)
+var snow_tile: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104)
+var snow_tile_sampler: sampler;
+
+// Snow lies as on the ground (`terrain_splat.wesl`): its tile repeats once per 80 units (splat
+// code 16), and it thins out with the slope until none is left at 60 degrees (`SLOPE_START`).
+const SNOW_REPEAT: f32 = 80.0;
+const SLOPE_START: f32 = 0.5;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -42,6 +53,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
+
+    // Snow cover (`environment::snow_cover`): what faces up turns towards the snow tile, laid on
+    // from above. In the base colour, so it shows in both render modes and the light picture's
+    // shadows lie on it too. The derivatives are taken here, in uniform control flow.
+    let ground = vec2(-in.world_position.x, in.world_position.z) / SNOW_REPEAT;
+    let dground_dx = dpdx(ground);
+    let dground_dy = dpdy(ground);
+    if daylight.snow.x > 0.0 {
+        let up = normalize(in.world_normal).y;
+        let cover = daylight.snow.x * saturate((up - SLOPE_START) / (1.0 - SLOPE_START));
+        let white = textureSampleGrad(snow_tile, snow_tile_sampler, ground, dground_dx, dground_dy);
+        let base = pbr_input.material.base_color;
+        pbr_input.material.base_color = vec4<f32>(mix(base.rgb, white.rgb, cover), base.a);
+    }
 
     let baked = textureSample(light_picture, light_picture_sampler, in.uv_b).rgb;
     var shown = vec3<f32>(0.0);

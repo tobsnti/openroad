@@ -244,8 +244,9 @@ graphics:
     # glow, which is what made it look specular. Lower = broader.
     sun_scattering_exponent: 30.0
   # Weather looks the original does not have. snow_cover: snow settles on flat
-  # ground while it snows (the zone's snow or the winter event) and melts within
-  # a minute after it stops; false keeps the ground bare, as v1.188 does. Live.
+  # ground and on roofs while it snows (the zone's snow or the winter event) and
+  # melts within a minute after it stops; false keeps both bare, as v1.188 does.
+  # Live.
   weather:
     snow_cover: true
   # How far the world is streamed, fogged and drawn, in world units (one region
