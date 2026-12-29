@@ -29,7 +29,7 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
-use bevy::window::Monitor;
+use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
@@ -1378,6 +1378,8 @@ fn spawn_value_text<'a>(
 ///   control), and `silkcfg.dat` holds a single pair (800x600). So the modes
 ///   come from `bevy::window::Monitor::video_modes` — real device values,
 ///   which is the opposite of inventing a table.
+///
+/// What it shows is [`shown_size`].
 fn spawn_resolution_control(
     pane: &mut ChildSpawnerCommands,
     font: &Handle<Font>,
@@ -1433,6 +1435,19 @@ pub(crate) struct ResolutionValue;
 
 fn resolution_text(width: u32, height: u32) -> String {
     format!("{width} x {height}")
+}
+
+/// The size the row shows: the one the player chose, else the window's own.
+/// Until a size is chosen the bank holds the shipped pair, 1920x1080, which says
+/// nothing about the window ([`GraphicProfile::chosen_size`]).
+///
+/// A click still steps from the stored pair, not from what is shown here:
+/// stepping from the window's size would reach the shipped pair, which means
+/// "not chosen", so the row would show the window again and never get further.
+fn shown_size(bank: &GraphicProfile, window: Option<(u32, u32)>) -> (u32, u32) {
+    bank.chosen_size()
+        .or(window)
+        .unwrap_or((bank.width, bank.height))
 }
 
 /// Every distinct resolution the attached monitors report, ascending.
@@ -1499,6 +1514,7 @@ pub(crate) fn refresh_row_values(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
     panes: Query<&VideoPane>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     // `Without<ResolutionValue>` is not cosmetic: without it the two `&mut Text`
     // queries overlap and Bevy's access check panics the whole schedule at
     // startup (B0001).
@@ -1507,10 +1523,15 @@ pub(crate) fn refresh_row_values(
 ) {
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
     let bank = bank_of(&options, profile);
-    let wanted = resolution_text(bank.width, bank.height);
+    let window = windows
+        .iter()
+        .next()
+        .map(|w| (w.physical_width(), w.physical_height()));
+    let (width, height) = shown_size(bank, window);
     for mut text in resolution.iter_mut() {
+        let wanted = resolution_text(width, height);
         if text.0 != wanted {
-            *text = Text::new(wanted.clone());
+            *text = Text::new(wanted);
         }
     }
     for (value, mut text, mut color) in values.iter_mut() {
@@ -1906,6 +1927,18 @@ mod tests {
         assert_eq!(shown(&config), "On");
         config.graphics.bloom.enabled = false;
         assert_eq!(shown(&config), "On (disabled in config)");
+    }
+
+    /// Until a size is chosen the bank holds 1920x1080, and the row showed that
+    /// whatever the window was. It shows the window's size then, and the chosen
+    /// one after.
+    #[test]
+    fn the_resolution_row_shows_the_window_until_a_size_is_chosen() {
+        let mut bank = GraphicProfile::default();
+        assert_eq!(shown_size(&bank, Some((1440, 900))), (1440, 900));
+        assert_eq!(shown_size(&bank, None), (1920, 1080), "no window to ask");
+        (bank.width, bank.height) = (2560, 1440);
+        assert_eq!(shown_size(&bank, Some((1440, 900))), (2560, 1440));
     }
 
     /// The grass rows are openroad additions, and #366 is the reason: the
