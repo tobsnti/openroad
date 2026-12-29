@@ -15,7 +15,7 @@ use std::f32::consts::TAU;
 use packets::agent::quest::QuestNotice;
 
 use super::talk::{matter_with, Matter};
-use super::{journal, news, quest};
+use super::{journal, quest};
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
 use crate::nest::Tactics;
@@ -188,8 +188,11 @@ fn there(world: &World, layer: Layer, id: u32) -> Vec<u32> {
 
 /// The clients of the characters `there` show `text`.
 fn tell(world: &mut World, there: &[u32], text: &str) {
-    for session in there.iter().filter_map(|uid| world.session_of(*uid)).collect::<Vec<_>>() {
-        world.send(session, QuestNotice { text: text.to_owned() }.into());
+    for uid in there {
+        if let Some(session) = world.session_of(*uid) {
+            let text = text.to_owned();
+            world.send(session, QuestNotice { text }.into());
+        }
     }
 }
 
@@ -197,10 +200,7 @@ fn tell(world: &mut World, there: &[u32], text: &str) {
 /// the quest `id`.
 fn time_left(world: &mut World, there: &[u32], id: u32, seconds: u32) {
     for uid in there {
-        let told = quest(world, id).map(|quest| news::clock(quest, seconds / 60));
-        if let Some((session, told)) = world.session_of(*uid).zip(told) {
-            world.send(session, told);
-        }
+        journal::time_left(world, *uid, id, seconds / 60);
     }
 }
 

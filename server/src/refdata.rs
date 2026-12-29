@@ -716,8 +716,7 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
-        let lists = [quests::LIST, quests::VISITS];
-        data.add_quests(lists, quests.each_ref().map(String::as_str))
+        data.add_quests(quests::LISTS, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_siege_places(siege.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
@@ -769,11 +768,10 @@ impl RefData {
         self.collection_book.place_of(code)
     }
 
-    /// The quests of `lists`, [`quests::LIST`] and [`quests::VISITS`] or others, from
-    /// the eight tables of [`QUEST_FILES`] in that order. The rows of the monsters, the
-    /// NPCs and the items come before ([`RefData::add_characters`],
-    /// [`RefData::add_items`]).
-    pub fn add_quests(&mut self, lists: [&str; 2], tables: [&str; 8]) -> Result<(), String> {
+    /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
+    /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
+    /// come before ([`RefData::add_characters`], [`RefData::add_items`]).
+    pub fn add_quests(&mut self, lists: [&str; 4], tables: [&str; 8]) -> Result<(), String> {
         self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
         Ok(())
     }

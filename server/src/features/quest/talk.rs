@@ -6,7 +6,7 @@
 //! function and nothing has to be kept between them.
 
 use super::journal::{self, Journals};
-use super::{quest, reward, text, turns, visit};
+use super::{quest, reward, text, trial, turns, visit};
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
@@ -34,14 +34,10 @@ pub(super) enum Matter {
     Visited(u8),
 }
 
-/// How many levels below that of a quest a character can take it. The original has a number
-/// for each quest, and this one for most of them [F OpenVSRO, e404152d5].
-const EARLY: u8 = 10;
-
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
-/// anything. It gives a quest to who is at most [`EARLY`] levels below it and can do it
-/// again or for the first time, once those that come before are done. Without what it is
-/// to be brought it has nothing to say.
+/// anything. It gives a quest to who has the level for it and is of its country, and can do
+/// it again or for the first time, once those that come before are done. A trial needs its
+/// world, too. Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
@@ -52,7 +48,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
         let next = quest.after.iter().all(|before| times(*before) > 0);
         let lost = journal.is_some_and(|journal| journal.lost.contains(&quest.id));
-        let can = left && next && !lost && character.level + EARLY >= quest.level;
+        let country = world.refdata().country(character.ref_id);
+        let fits = character.level >= quest.from && [None, country].contains(&quest.country);
+        let place = |(_, trial)| trial::place(world, trial).is_some();
+        let can = left && next && !lost && fits && quest.trial().is_none_or(place);
         let offer = match alone && quest.is_hunt() {
             true => Matter::Alone,
             false => Matter::Offer {
@@ -124,6 +123,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
         return talk::dismiss(world, uid);
     };
     let (room, pays) = (reward::has_room(world, uid, id), quest.pays());
+    let enter = quest.trial().map(|(_, trial)| trial.enter.clone());
     let speech = speech(quest, matter, room);
     let said = |at: usize| speech.get(at).cloned();
     let (words, answer) = (said(2 * page), said(2 * page + 1));
@@ -144,6 +144,10 @@ fn open(world: &mut World, uid: u32, about: u32) {
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
         Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
         Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
+        Matter::Running => match enter {
+            Some(enter) => vec![Entry::new(enter, trial::enter, id)],
+            None => return last_word(world, uid, words),
+        },
         _ => return last_word(world, uid, words),
     };
     say(world, uid, words, entries);

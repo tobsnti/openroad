@@ -17,7 +17,7 @@ use packets::agent::quest::{
 use packets::Packet;
 
 use super::marks::look_again;
-use super::news::news;
+use super::news::{self, news};
 use super::{quest, text};
 use crate::persist::Kept;
 use crate::quests::{Goal, Quest, Text};
@@ -171,7 +171,7 @@ pub(super) fn record(quest: &Quest, times: u32, counts: &[u32]) -> ActiveQuest {
     });
     let mut record = ActiveQuest {
         ref_id: quest.id,
-        achievements: times.min(15) as u8 | quest.times << 4,
+        achievements: often(quest, times),
         quest_type: QUEST_HAS_STATE | QUEST_HAS_OBJECTIVES,
         state: Some(TAKEN),
         objectives: objectives.collect(),
@@ -194,6 +194,12 @@ pub(super) fn record(quest: &Quest, times: u32, counts: &[u32]) -> ActiveQuest {
         record.quest_type |= QUEST_HAS_NPCS;
     }
     record
+}
+
+/// How often a character did `quest`, which are `times`, and how often it can, as the
+/// client is told.
+pub(super) fn often(quest: &Quest, times: u32) -> u8 {
+    times.min(15) as u8 | quest.times << 4
 }
 
 /// The character `uid` takes the quest `id`.
@@ -244,6 +250,18 @@ pub(super) fn advance(world: &mut World, uid: u32, id: u32, change: impl Fn(&Que
         world.send(session, packet);
     }
     look_again(world, uid);
+}
+
+/// The client of the character `uid` is told that it has `minutes` left for the quest
+/// `id`.
+pub(super) fn time_left(world: &mut World, uid: u32, id: u32, minutes: u32) {
+    let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
+        return;
+    };
+    let journal = world.state::<Journals>().0.get(player.character.id);
+    let times = journal.map_or(0, |journal| journal.times(id));
+    let (session, told) = (player.session, news::time_left(quest, times, minutes));
+    world.send(session, told);
 }
 
 /// The quest `id`, which the character `uid` took, is finished.
