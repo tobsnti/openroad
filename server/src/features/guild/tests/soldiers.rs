@@ -135,7 +135,7 @@ fn who_cannot_strengthen_the_mercenaries_is_told_why() {
 #[test]
 fn the_abilities_outlive_the_server() {
     let (mut world, ..) = guild();
-    roster::guild_mut(&mut world, 1).mercenaries = MERCENARY_HEALTH;
+    world.act(|world| roster::guild_mut(world, 1).mercenaries = MERCENARY_HEALTH);
     let world = restart(world);
     assert_eq!(roster::guild(&world, 1).mercenaries, MERCENARY_HEALTH);
 }
