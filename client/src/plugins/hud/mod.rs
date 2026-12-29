@@ -91,6 +91,7 @@ pub mod shortcuts;
 pub mod siege;
 pub mod skill_window;
 pub mod slot;
+pub mod splat;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
@@ -235,6 +236,7 @@ impl Plugin for HudPlugin {
                 recall::RecallPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
+                splat::SplatPlugin,
             ),
             (
                 // What serves all windows and is none itself.

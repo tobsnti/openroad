@@ -43,6 +43,9 @@ const SCROLL_WORKS: u16 = 0x185D;
 /// The refusal of a return scroll for a murderer [F OpenVSRO, e404152d5].
 const MURDERER: u16 = 0x1875;
 
+/// The refusal of a return scroll in the war for a fortress [F OpenVSRO, e404152d5].
+const IN_A_WAR: u16 = 0x18EB;
+
 /// The refusal of a return scroll for who has a transport out. The one to the
 /// thieves' den takes it along [F OpenVSRO, e404152d5].
 const HAS_TRANSPORT: u16 = 0x185E;
@@ -93,13 +96,16 @@ enum Use {
     On(fn(&mut World, u32, u32, u32), u32),
     /// The same for an item whose request the module is given.
     With(fn(&mut World, u32, u32, ItemUseRequest)),
+    /// Nothing but what this one's client shows.
+    Thrown(u32),
 }
 
 /// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
 /// that stays; anything else is refused with the client's code for it. A return scroll starts working before
 /// the answer, a potion heals after the effect, as at the vSRO server
-/// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
-/// knows the user; the captures show only the user's own [U]. Behind it the
+/// (`0x305c.log:13`, `0x3057.log:724`). The effect is seen on the user, on the COS that
+/// the item is for [F OpenVSRO, e404152d5] or on whom it is thrown at, and goes to every client
+/// that knows that one; the captures show only the user's own [U]. Behind it the
 /// user is told that a used-up item is gone (`0xb034.log`, seven of seven,
 /// always kind 2) [V capture, peer vSRO].
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
@@ -116,11 +122,13 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 type_id,
             };
             world.send(session, Packet::ItemUseResponse(used));
-            let effect = Packet::ItemUseEffect(ItemUseEffect {
-                unique_id: uid,
-                ref_id,
-            });
-            let observers = world.observers(uid);
+            let unique_id = match (usage, &request) {
+                (Use::Thrown(at), _) => at,
+                (Use::On(_, cos), ItemUseRequest::WithTarget { .. }) => cos,
+                _ => uid,
+            };
+            let effect = Packet::ItemUseEffect(ItemUseEffect { unique_id, ref_id });
+            let observers = world.observers(unique_id);
             world.broadcast(&observers, effect);
             if remaining == 0 {
                 let gone = InventoryOperationResponse {
@@ -131,7 +139,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
             match usage {
-                Use::Scroll(..) => {}
+                Use::Scroll(..) | Use::Thrown(_) => {}
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
@@ -215,6 +223,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
         Some(_) if world.is_murderer(uid) => return Err(MURDERER),
+        Some(_) if world.in_war(uid) => return Err(IN_A_WAR),
         Some(ms) if reverse => Use::Scroll(ms, leads_back(world, uid, request.target())?),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
@@ -235,6 +244,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
                 may(world, uid, ref_id, request)?;
                 Use::With(used)
             }
+            ItemUse::Thrown { at } => Use::Thrown(at(world, uid)?),
             ItemUse::Tells { may, used } => match may(world, uid, ref_id)? {
                 true => Use::Module(used),
                 false => return Ok((ref_id, held.count, Use::Module(used))),

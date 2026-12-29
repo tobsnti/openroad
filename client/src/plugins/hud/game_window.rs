@@ -290,6 +290,9 @@ pub struct GameWindow {
     /// [`GameWindowStyle::close_button`] `false` — the bag and equipment
     /// trees declare no close button.
     pub close_button: Option<Entity>,
+    /// The caption on the title band, for a window that is about something else at
+    /// times. `None` when the shell was spawned without one.
+    pub title: Option<Entity>,
 }
 
 impl GameWindow {
@@ -444,6 +447,7 @@ pub fn spawn_game_window_with(
 
     let mut content = None;
     let mut close_button = None;
+    let mut caption = None;
     commands.entity(root).with_children(|window| {
         // the 8-piece frame ring: fixed corners, stretched mids and sides,
         // drawn at the art's full extents (which reach under the content).
@@ -515,7 +519,7 @@ pub fn spawn_game_window_with(
                 // an empty caption is real data, not a missing string:
                 // `GDR_MAINPOPUP` declares one, so it gets no text node
                 if !title.is_empty() {
-                    bar.spawn((
+                    let text = bar.spawn((
                         Text::new(title.to_string()),
                         TextFont {
                             font: fonts.two.clone().into(),
@@ -532,6 +536,7 @@ pub fn spawn_game_window_with(
                         },
                         Pickable::IGNORE,
                     ));
+                    caption = Some(text.id());
                 }
                 if style.close_button {
                     let close_style = ImageButtonStyle {
@@ -627,6 +632,7 @@ pub fn spawn_game_window_with(
         root,
         content: content.expect("content spawned"),
         close_button,
+        title: caption,
     }
 }
 

@@ -6,6 +6,7 @@
 
 use std::f32::consts::TAU;
 
+use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
@@ -26,6 +27,7 @@ const FROM_POST: f32 = 250.0;
 
 pub(super) fn register(r: &mut Registrar) {
     r.war_dead(in_war, comes_back);
+    r.bars_logout(|world, uid| in_war(world, uid).then_some(LOGOUT_ERROR_IN_BATTLE));
 }
 
 fn in_war(world: &World, uid: u32) -> bool {
@@ -40,14 +42,19 @@ fn fortress_of(world: &World, uid: u32) -> Option<u32> {
 fn comes_back(world: &mut World, uid: u32) -> Option<Position> {
     let fortress = fortress_of(world, uid)?;
     if war::is_holders(world, uid, fortress) {
-        let gates = gates_in(world.refdata(), fortress, HOLDERS_GATE);
-        return before_one_of(world, gates);
+        return holders_gate(world, fortress);
     }
     if defends(world, uid, fortress) {
         let gates = gates_in(world.refdata(), fortress, GATE);
         return before_one_of(world, gates);
     }
     by_the_post(world, uid, fortress).or_else(|| outside(world, fortress))
+}
+
+/// Before the gate by which the guild that holds the fortress comes back.
+pub(super) fn holders_gate(world: &mut World, fortress: u32) -> Option<Position> {
+    let gates = gates_in(world.refdata(), fortress, HOLDERS_GATE);
+    before_one_of(world, gates)
 }
 
 /// Somewhere around the command post that the guild of the character has in the fortress.

@@ -25,7 +25,7 @@ use packets::Packet;
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
 use crate::features::jobs::{earned, has_job, pot};
-use crate::features::npc::special::{self, Period, Phase, Sale};
+use crate::features::npc::special::{self, Phase, Sale};
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, found_party, frames, on_store, row, send, shard, steps, unnumbered, wire,
@@ -36,6 +36,7 @@ use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::talk::occupation;
 use crate::tick::STEPS_PER_SECOND;
+use crate::timetable::{Period, Timetable};
 use crate::world::{Player, SessionId, World};
 
 type Frame = (u16, Vec<u8>);
@@ -142,7 +143,7 @@ impl Town {
         };
         let rin = character("Rin", 969.0, 1419.0);
         let (mut world, cast) = shard(refdata, stand_in, vec![hero, kiro, rin]);
-        world.state_mut::<Sale>().periods.clear();
+        special::began(&mut world, 90);
         let (hero, kiro, rin) = (cast[0], cast[1], cast[2]);
         transport_is_out(&mut world, kiro, vec![silk(0, 1)]);
         let transport = transport_is_out(&mut world, hero, vec![]);
@@ -833,13 +834,10 @@ fn who_comes_into_the_game_in_its_lock_hears_for_how_long_it_lasts() {
 /// over. One that begins before midnight goes on after it.
 #[test]
 fn the_sale_goes_through_its_periods_every_day() {
-    let period = |start: u32| Period {
-        start,
-        length: 3600,
-    };
-    let sale = Sale {
-        periods: vec![period(12 * 3600), period(23 * 3600 + 30 * 60)],
-    };
+    let sale = Sale(Timetable(vec![
+        Period::read("12:00", "3600"),
+        Period::read("23:30", "3600"),
+    ]));
     let at = |day: u64, hour: u64, minute: u64| (day * 24 + hour) * 3600 + minute * 60;
     for (when, phase) in [
         (at(5, 11, 59), Phase::Closed),

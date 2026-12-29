@@ -190,7 +190,7 @@ dispatcher.
 | `0x3201` | AmmoLeft | S→C | wired | `u16`: how many arrows or bolts are left in the other hand, after each shot [F OpenVSRO, e404152d5] |
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
-| `0x300C` | NoticeUpdate | S→C | wired | `u16` code, then `[F OpenVSRO, e404152d5]`: `0x0C05` `u32` ref id, a unique monster appeared (captured); `0x0C06` `u32` ref id and a name, who killed it; `0x0C14` `u8` minutes until the Roc goes berserk (0 now, 0xFF once more); `0x0C15` `u8` minutes until it leaves; `0x0C16` the key of a text; `0x0C17` `u8` shrine, `u8` minutes until it closes; `0x0C18` `u8` shrine, `u8` side it opens for, and for the first two shrines `u8` month, day, hour and minute twice, since when it counts for the side and when it opens (the third is captured); `0x0C19` `u8` shrine, `u8` side, without a word; `0x0C1A` `u8` minutes until the copy of a world ends; `0x0C1B` `u16` world that the leader of the party chose; `0x0C1C` `u8` place (1 toast, 2 system messages) and the key of a text. Any other code comes alone and is told in the original's words. Our server sends `0x0C01`, a thief may not bring its transport into a town, `0x0C04`, who rides does not walk into a dungeon, `0x0C05`, `0x0C06` and `0x0C1A`, and to everybody `0x0C08`, a period of the sale of the special goods begins, `0x0C09`, 30 minutes later the goods are on sale, and `0x0C0A`, the sale is over |
+| `0x300C` | NoticeUpdate | S→C | wired | `u16` code, then `[F OpenVSRO, e404152d5]`: `0x0C05` `u32` ref id, a unique monster appeared (captured); `0x0C06` `u32` ref id and a name, who killed it; `0x0C14` `u8` minutes until the Roc goes berserk (0 now, 0xFF once more); `0x0C15` `u8` minutes until it leaves; `0x0C16` the key of a text; `0x0C17` `u8` shrine, `u8` minutes until it opens; `0x0C18` `u8` shrine, `u8` side it opens for, and for the first two shrines `u8` month, day, hour and minute twice, since when it counts for the side and when it opens (the third is captured); `0x0C19` `u8` shrine, `u8` side, without a word; `0x0C1A` `u8` minutes until the copy of a world ends; `0x0C1B` `u16` world that the leader of the party chose; `0x0C1C` `u8` place (1 toast, 2 system messages) and the key of a text. Any other code comes alone and is told in the original's words. Our server sends `0x0C01`, a thief may not bring its transport into a town, `0x0C04`, who rides does not walk into a dungeon, `0x0C05`, `0x0C06` and `0x0C1A`, and to everybody `0x0C08`, a period of the sale of the special goods begins, `0x0C09`, 30 minutes later the goods are on sale, and `0x0C0A`, the sale is over |
 | `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 3 = by another character, 4 = by a monster [F OpenVSRO, e404152d5] |
 | `0x30D1` | FalconStrike | S→C | wired | the falcon of an archer strikes: `{u32 buff, u32 target, u16 damage}`, 0x8000 if the target dies [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
@@ -284,7 +284,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a named entity ([U], no body seen); any other sub-type, and any body that does not end where its fields do, is kept whole |
-| `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
+| `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`: 5 for the way back to the fortress of its guild), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
 
@@ -733,6 +733,20 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 | `0x30E6` | JobProgressUpdate | S→C | wired | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
 | `0x30E8` | TradeStageUpdate | S→C | wired | `u8`: how much the goods on the player's transport count, 0 to 5 stars, to that player alone |
 | `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]`. With special goods on its transport it has none: `40` as its talk ends, and as it picks some up `[F OpenVSRO, e404152d5]` |
+
+### The war for the shrines of Egypt
+
+Both sides of the job guilds fight for them, the traders and the hunters on one, the thieves on
+the other (`packets/src/agent/shrine.rs`). What everyone is told of it comes with `0x300C`. No
+capture has one of these `[F OpenVSRO, e404152d5]`.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x74DF` | ShrineWarRequest | C→S | experimental | how do both sides stand: `00`, `u32` unique id of an NPC of the job guilds; or `01`, asked with the sign |
+| `0xB4DF` | ShrineWarResponse | S→C | experimental | it opens the window: `00`, then for the shrine of Anubis and for that of Haroeris `u8` whom it is open for (0 nobody, 1 traders and hunters, 2 thieves, 3 all), `u8` month, day, hour and minute since when, the same for when it opens, `u32` points of the traders and hunters, `u32` points of the thieves; or `01`, `u8` why not (`shrine_error`) |
+| `0x74E0` | ShrinePointsRequest | C→S | experimental | no body; every ten seconds while the window is open |
+| `0xB4E0` | ShrinePointsResponse | S→C | experimental | the points of both sides as above, for the one shrine and then the other |
+| `0x34E1` | ShrineSignUpdate | S→C | experimental | `u8`: whether the sign that opens the window is there |
 
 ## Trade between the towns
 

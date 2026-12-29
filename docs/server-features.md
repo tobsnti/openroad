@@ -390,6 +390,10 @@ it and its union by the gates in it, an attacker around the command post of its 
 the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
 lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
 
+In the war nobody in a fortress uses a return scroll, logs out or changes its cape. Whose connection
+ends there is at its return point when it comes back. A member of the guild that holds a fortress
+goes back to it from anywhere, once in ten minutes (0x705D, `siege/portal.rs`).
+
 ## What the operator can do
 
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
@@ -411,6 +415,7 @@ and says which of them go on.
 | `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
 | `fireworks` | 31 December and 1 January | One monster in ten leaves a firework, which its owner can light (right click). |
 | `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
+| `halloween` | 20 October to 3 November | So does a ghost, who falls after 13 hits. He may leave a candy, and So-Ok has a gift for each. Most are bombs: whom one hits in a town has egg, paint, dust or a cobweb all over the screen for two seconds. |
 
 With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
 `OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
@@ -444,6 +449,26 @@ a quest to be done first, for every good they take or give (`server/src/features
   the character did not finish. Of several modules one is enough. A quest that none gives holds
   nobody up. None of the five is given yet, so these traders deal with everybody.
 - The lock is kept in memory. A restart of the server ends it.
+
+## The war for the shrines of Egypt
+
+`server/data/shrine_openings.tsv` lists the periods of the day in which the shrines open. They work
+like those of the sale above: 30 minutes of notice, then a shrine is open until the period ends.
+`server/src/timetable.rs` reads both tables. It is there for whatever else comes round every day.
+
+- Two shrines are open for one side of the job guilds: the traders and the hunters, or the thieves.
+  It is the side that earned more points for the shrine since it opened last. If both have as many,
+  the shrine is open for all. Then both begin with none again. The third shrine is always open for
+  all.
+- Everybody in the game is told when a shrine opens and for whom, and when it closes (0x300C).
+  Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
+  5 minutes before one opens.
+- A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
+  its own side in the hall or with a sign on its screen (0x34E1).
+- The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
+  what opened in the meantime is decided at once.
+- **Not there yet:** the shrines themselves with their gates, and the quests that bring points
+  (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
 
@@ -842,11 +867,16 @@ r.item_use((3, 3, 1, 1), may, used);
   for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
   (`server/src/features/guild/crest.rs`), or the looks that the character gets
   (`server/src/features/lobby/looks.rs`).
+- An item that is thrown at another character is registered with `r.thrown(ref_id, at)`, by its
+  own number and not by its kind: `at` gives the unique id of the one it hits, whose client shows
+  the rest (`server/src/features/hunt/bomb.rs`).
 - An item whose module has its own words for why it cannot be used now is registered with
   `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
   used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
+- 0x305C names the one on whom the client shows the item at work: who uses it, the COS that it is
+  used on, or who is hit.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
   (`server/src/features/combat/death.rs`): its `may` refuses the living.
 

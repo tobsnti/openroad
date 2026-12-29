@@ -524,9 +524,11 @@ fn on_toggle(
     }
 }
 
-/// What a chat command tells the summon the bar shows.
+/// What is told the summon the bar shows from elsewhere: by a chat command, by its slot.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CosOrder {
+    /// Open or shut its window.
+    Window,
     Ride,
     Attack,
     Follow,
@@ -545,6 +547,7 @@ impl CosOrder {
     fn cell(self, kind: CosKind, offensive: bool) -> Option<CosBarButton> {
         let pet = kind.is_pet();
         match self {
+            CosOrder::Window => Some(CosBarButton::Info),
             CosOrder::Ride => Some(CosBarButton::BoardToggle),
             CosOrder::Attack => Some(CosBarButton::Attack),
             CosOrder::Follow => Some(CosBarButton::Follow),
@@ -1106,6 +1109,7 @@ mod tests {
         use CosKind::{GrabPet, GrowthPet, Transport, Vehicle};
 
         for (order, kind, want) in [
+            (CosOrder::Window, GrowthPet, "open: Info"),
             (CosOrder::Ride, Vehicle, "Board(11)"),
             (CosOrder::Ride, GrowthPet, ""),
             (
