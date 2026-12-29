@@ -602,16 +602,46 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item is unusable.",
     },
     ErrorRow {
+        code: 0x18BF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
+        fallback: "Still have time to reuse the item.",
+    },
+    ErrorRow {
         code: 0x18C4,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
         fallback: "You are not qualified to purchase the item.",
     },
     ErrorRow {
+        code: 0x18C5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_LACK_GP",
+        fallback: "Item cannot be purchased due to lack of guild points.",
+    },
+    ErrorRow {
+        code: 0x18C9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_SAME_SUMMON_LIMIT",
+        fallback: "A different mercenary cannot be summoned at the moment because a guild mercenary has already been summoned.",
+    },
+    ErrorRow {
         code: 0x18CA,
         shown: Shown::Line,
         key: "UIIT_MSG_JOBITEM_WEAR_ERR_RIDE",
         fallback: "When using transport/movement methods you cannot equip/unequip job items.",
+    },
+    ErrorRow {
+        code: 0x18CB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_NOT_RIGHT",
+        fallback: "You do not have the authority to purchase or use.",
+    },
+    ErrorRow {
+        code: 0x18D2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_RACE_DIFFERENT",
+        fallback: "Only guild mercenaries the same race as guild master can be summoned.",
     },
     ErrorRow {
         code: 0x18D3,
@@ -1562,6 +1592,12 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_ERROR_NAME_GRANT_SPECIAL_LETTER",
         fallback: "The current name is invalid because it includes special or invalid letters",
+    },
+    ErrorRow {
+        code: 0x4C55,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_LEAVE_MASTER_ERROR",
+        fallback: "When guild mercenary is summoned, guild master cannot pass its authority.",
     },
     ErrorRow {
         code: 0x4C60,

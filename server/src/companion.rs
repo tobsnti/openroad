@@ -100,6 +100,13 @@ impl World {
         self.companions().filter(own)
     }
 
+    /// Whether `uid` is a guild's mercenary, whom the monsters take for no foe [F OpenVSRO,
+    /// e404152d5: CGObjMob::IsEnemyDefault].
+    pub(crate) fn is_mercenary(&self, uid: u32) -> bool {
+        let companion = self.companion(uid);
+        companion.is_some_and(|companion| companion.kind == CosKind::Fellow)
+    }
+
     /// The character that `uid` is, or that the companion `uid` belongs to: what a
     /// companion does counts for it.
     pub(crate) fn master(&self, uid: u32) -> u32 {

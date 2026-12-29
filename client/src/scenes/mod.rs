@@ -45,6 +45,7 @@ mod ground_item;
 pub mod intro_v2;
 pub mod loading_screen;
 mod robber;
+mod soldier;
 mod testing;
 pub mod world_debug_scene;
 pub mod world_scene;
