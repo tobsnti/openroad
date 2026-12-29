@@ -196,7 +196,7 @@ fn tell(world: &mut World, there: &[u32], text: &str) {
 /// the quest `id`.
 fn time_left(world: &mut World, there: &[u32], id: u32, seconds: u32) {
     for uid in there {
-        journal::time_left(world, *uid, id, seconds / 60);
+        journal::time_left(world, *uid, id, Some(seconds / 60));
     }
 }
 

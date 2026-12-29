@@ -1,6 +1,7 @@
 //! A character plays a quest in-process.
 
 mod abandon;
+mod catch;
 mod gather;
 mod gifts;
 mod hearts;
@@ -13,6 +14,7 @@ mod visits;
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
+use packets::agent::ingame::ServerTime;
 use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience, TalkRequest};
 use packets::agent::quest::{
     QuestJournalUpdate, QuestNotice, QuestRewardOffer, QuestRewardRequest, TalkMenu,
@@ -27,6 +29,7 @@ use crate::features::testing::{
 use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
 use crate::store::{AccountId, Character};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
 /// The soldier Iyang, who gives the hunt for weasels. It is of level 3.
@@ -314,6 +317,28 @@ fn line(quest: ActiveQuest) -> (u16, Vec<u8>) {
         ..Default::default()
     };
     change(quest.ref_id, 0x10, blocks)
+}
+
+/// The client shows that so many `minutes` are left for the hunt.
+fn time_left(minutes: u32) -> (u16, Vec<u8>) {
+    limit(minutes << 20)
+}
+
+/// The time for the hunt is `packed`, as the client reads it.
+fn limit(packed: u32) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        time_remain: Some(ServerTime { packed }),
+        ..Default::default()
+    };
+    change(5, 0x04, blocks)
+}
+
+/// What the client of `session` is told of its quests in the next `seconds`.
+fn told(world: &mut World, session: SessionId, seconds: u64) -> Vec<(u16, Vec<u8>)> {
+    steps(world, seconds * STEPS_PER_SECOND);
+    let mut told = frames(world, session);
+    told.retain(|(opcode, _)| [0x30D5, 0x30EC].contains(opcode));
+    told
 }
 
 /// The quest `id` is done, and the NPC to go to is `npc`.

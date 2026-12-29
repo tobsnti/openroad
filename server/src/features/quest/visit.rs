@@ -7,14 +7,18 @@ use super::gather::hand_in;
 use super::journal::{self, DONE};
 use super::talk::{self, Matter};
 use crate::features::inventory::api::give;
-use crate::quests::{Quest, Stack, Visit};
+use crate::quests::{Quest, Stack, Supply, Visit};
 use crate::store::Item;
 use crate::world::World;
 
 /// The visit of `quest` that is the goal `number`.
 pub(super) fn of(quest: &Quest, number: u8) -> Option<&Visit> {
-    let mut goals = journal::goals(quest);
-    goals.find(|(goal, _)| *goal == number)?.1.visit()
+    journal::goal(quest, number)?.visit()
+}
+
+/// What the NPC hands over for the goal `number` of `quest`.
+pub(super) fn supply(quest: &Quest, number: u8) -> Option<&Supply> {
+    journal::goal(quest, number)?.supply()
 }
 
 /// Whether the `bag` has all of these `things`.
@@ -38,6 +42,26 @@ pub(super) fn hand_over(world: &mut World, uid: u32, things: &[Stack]) -> bool {
         give(world, uid, Item::new(0, item, count)).expect("there is room");
     }
     true
+}
+
+/// The character `uid` heard all that the NPC has to say of the quest `id`, and gets once
+/// more what it has none left of.
+pub(super) fn refill(world: &mut World, uid: u32, id: u32) {
+    let due = match talk::matter_with(world, uid, id) {
+        Some((quest, Matter::Refill(goal))) => supply(quest, goal).map(|supply| (goal, supply)),
+        _ => None,
+    };
+    let Some((goal, supply)) = due.map(|(goal, supply)| (goal, supply.clone())) else {
+        return crate::talk::dismiss(world, uid);
+    };
+    if !hand_over(world, uid, &supply.things) {
+        return talk::last_word(world, uid, supply.full.last().cloned());
+    }
+    let today = journal::today(world);
+    journal::advance(world, uid, id, |_, deeds| {
+        deeds.insert(goal, today);
+    });
+    crate::talk::dismiss(world, uid);
 }
 
 /// The character `uid` heard all that the NPC has to say for the quest `id`. The NPC
