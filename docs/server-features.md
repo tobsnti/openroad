@@ -450,6 +450,26 @@ a quest to be done first, for every good they take or give (`server/src/features
   nobody up. None of the five is given yet, so these traders deal with everybody.
 - The lock is kept in memory. A restart of the server ends it.
 
+## The war for the shrines of Egypt
+
+`server/data/shrine_openings.tsv` lists the periods of the day in which the shrines open. They work
+like those of the sale above: 30 minutes of notice, then a shrine is open until the period ends.
+`server/src/timetable.rs` reads both tables. It is there for whatever else comes round every day.
+
+- Two shrines are open for one side of the job guilds: the traders and the hunters, or the thieves.
+  It is the side that earned more points for the shrine since it opened last. If both have as many,
+  the shrine is open for all. Then both begin with none again. The third shrine is always open for
+  all.
+- Everybody in the game is told when a shrine opens and for whom, and when it closes (0x300C).
+  Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
+  5 minutes before one opens.
+- A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
+  its own side in the hall or with a sign on its screen (0x34E1).
+- The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
+  what opened in the meantime is decided at once.
+- **Not there yet:** the shrines themselves with their gates, and the quests that bring points
+  (`server/src/features/jobs/shrines/`).
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can
