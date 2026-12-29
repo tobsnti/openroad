@@ -964,6 +964,24 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Unable to move. Level requirement does not match.",
     },
     ErrorRow {
+        code: 0x1C2D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_04",
+        fallback: "Team ratio does not match. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_03",
+        fallback: "Character is not wearing Job suit. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_02",
+        fallback: "Has no right to move on.",
+    },
+    ErrorRow {
         code: 0x1C30,
         shown: Shown::Line,
         key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_RIDE",
