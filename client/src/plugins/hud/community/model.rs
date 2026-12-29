@@ -81,8 +81,17 @@ pub enum LetterSubWindow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Receivers {
     One(String),
-    /// Members of the player's guild, by name.
-    Guild(Vec<String>),
+    /// Some of a group, by name.
+    Many(LetterGroup, Vec<String>),
+}
+
+/// Whom a letter to many can go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LetterGroup {
+    /// The members of the player's guild.
+    Guild,
+    /// The masters of the guilds in its union.
+    Union,
 }
 
 /// Open/closed state and page selection of the community window.
@@ -95,22 +104,39 @@ pub struct CommunityState {
 }
 
 impl Default for CommunityState {
-    /// The data has no selection key at all, so whichever page the shell opens
-    /// on is a code-side choice rather than a vanilla default. Mail is the
-    /// retained one: it was picked when it was the only page with a body, and
-    /// Guild rendering too is no reason to move it, because the entry points
-    /// that mean a specific page now say so — the under-bar menu's Guild row
-    /// sets `page` before it opens the shell (`underbar/menu_popup.rs`).
+    /// The original's community window starts on the friends [F OpenVSRO, e404152d5].
     fn default() -> Self {
         Self {
             open: false,
-            page: CommunityPage::Letter,
+            page: CommunityPage::Friend,
             letter_sub: LetterSubWindow::None,
         }
     }
 }
 
 impl CommunityState {
+    /// Open the window on the guild's page, or close it: the original's guild window
+    /// [F OpenVSRO, e404152d5].
+    pub fn toggle_guild(&mut self) {
+        self.page = CommunityPage::Guild;
+        self.open = !self.open;
+    }
+
+    /// Open the window on the friends, or on the blocked or the letters where one of
+    /// those was the last page, or close it: the original's community window.
+    pub fn toggle_community(&mut self) {
+        use CommunityPage::{Guild, GuildRelations, WarState};
+        if matches!(self.page, Guild | GuildRelations | WarState) {
+            self.page = CommunityPage::Friend;
+        }
+        self.open = !self.open;
+    }
+
+    /// Open the window on this page.
+    pub fn open_on(&mut self, page: CommunityPage) {
+        (self.open, self.page) = (true, page);
+    }
+
     /// The window is up, with this page in it.
     pub fn shows(&self, page: CommunityPage) -> bool {
         self.open && self.page == page
@@ -127,5 +153,36 @@ mod test {
     fn page_ids_match_ifcommunity() {
         let ids: Vec<u16> = CommunityPage::ALL.iter().map(|p| p.id()).collect();
         assert_eq!(ids, vec![10, 11, 12, 13, 14, 15]);
+    }
+
+    /// The guild's entry always starts on the guild's page. The other one keeps its own
+    /// last page, and starts on the friends after a page of the guild.
+    #[test]
+    fn each_entry_opens_on_its_own_pages() {
+        let mut state = CommunityState::default();
+        for (last, guild, community) in [
+            (
+                CommunityPage::WarState,
+                CommunityPage::Guild,
+                CommunityPage::Friend,
+            ),
+            (
+                CommunityPage::Letter,
+                CommunityPage::Guild,
+                CommunityPage::Letter,
+            ),
+        ] {
+            let entries: [(fn(&mut CommunityState), CommunityPage); 2] = [
+                (CommunityState::toggle_guild, guild),
+                (CommunityState::toggle_community, community),
+            ];
+            for (toggle, first) in entries {
+                state.page = last;
+                toggle(&mut state);
+                assert!(state.shows(first), "{last:?}");
+                toggle(&mut state);
+                assert!(!state.open);
+            }
+        }
     }
 }

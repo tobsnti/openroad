@@ -6,12 +6,12 @@ use packets::agent::chat::WhisperBlockAction::{self, Block, Unblock};
 use packets::agent::chat::{WhisperBlockRequest, WhisperBlockResponse};
 use packets::agent::prelude::ChatRequest;
 
-use super::announce;
 use super::blocked::Blocked;
 use super::flood::Spoken;
+use super::{announce, have_say};
 use crate::features::testing::{
-    character, empty_shard, enter, frames, loading, on_store, own_record, send, shard, steps,
-    teleport,
+    character, empty_shard, enter, frames, loading, npc, npc_row, on_store, own_record, send,
+    shard, steps, teleport,
 };
 use crate::refdata::RefData;
 use crate::set_gm_level;
@@ -122,6 +122,32 @@ fn a_notice_is_a_game_masters() {
         assert_eq!(frames(&mut world, session), [notice.clone()]);
     }
     assert!(frames(&mut world, c).is_empty());
+}
+
+/// An NPC says a text by its key, as type 13 with its unique id, to whoever sees it. Witness:
+/// [F OpenVSRO, e404152d5: CGObjChar::SendProxyChat].
+#[test]
+fn an_npc_says_a_text_to_whoever_sees_it() {
+    let mut refdata = RefData::default();
+    let smith = npc_row(2003, "NPC_CH_SMITH");
+    refdata.add_characters(&smith).unwrap();
+    let place = "2003\t25000\t990.0\t0.0\t1419.0\r\n";
+    refdata.add_npcs(place).unwrap();
+    let mut far = standing("Far");
+    far.position.region += 2;
+    let (mut world, cast) = shard(refdata, |_| {}, vec![standing("Hero"), far]);
+    let [(a, _), (b, _)] = cast[..] else {
+        panic!("two characters");
+    };
+    let mut line = vec![0x0D];
+    line.extend(npc(&world, 2003).to_le_bytes());
+    line.extend(b"\x08\x00SN_HALLO");
+    world.act(|world| {
+        assert!(have_say(world, 2003, "SN_HALLO"));
+        assert!(!have_say(world, 2005, "SN_HALLO"));
+    });
+    assert_eq!(frames(&mut world, a), [(0x3026, line)]);
+    assert!(frames(&mut world, b).is_empty());
 }
 
 /// Of a long line 128 characters are passed on, and "..." behind them

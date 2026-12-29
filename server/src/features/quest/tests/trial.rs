@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::features::testing::arrive;
-use crate::features::testing::transport::{add_suits, SUITS};
+use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
@@ -125,13 +125,19 @@ fn who_dies_has_another_try() {
 }
 
 #[test]
-fn nobody_goes_into_a_trial_in_a_job_suit() {
+fn nobody_goes_into_a_trial_in_a_job_suit_or_with_a_transport() {
     let mut refdata = with_world();
-    add_suits(&mut refdata);
+    add_transport(&mut refdata, "99");
     let (mut world, s, uid) = candidate(refdata);
+    let stays = [(0xB04B, vec![1]), notice("09")];
     let worn = &mut world.player_mut(uid).unwrap().character.equipment;
     worn.push(Item::one(SUIT_SLOT, SUITS[0]));
-    assert_eq!(go(&mut world, s), [(0xB04B, vec![1]), notice("09")]);
+    assert_eq!(go(&mut world, s), stays);
+
+    let worn = &mut world.player_mut(uid).unwrap().character.equipment;
+    worn.clear();
+    transport_is_out(&mut world, (s, uid), Vec::new());
+    assert_eq!(go(&mut world, s), stays);
 }
 
 #[test]

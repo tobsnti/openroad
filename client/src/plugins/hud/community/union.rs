@@ -7,9 +7,6 @@
 //! The list goes by the numbers of the guilds until a press on its head sorts it by
 //! the name or by the level. A press on a row picks the guild that the lower box and
 //! "Expel" are about [F OpenVSRO, e404152d5].
-//!
-//! **Stated deviation (ADR 0009).** The list draws no scroll bar, since it has room for
-//! every guild of a union.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -21,12 +18,12 @@ use packets::agent::guild_union::UnionGuild;
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
-use crate::plugins::hud::community::page::{race_mark, spawn_row, spawn_tree, SelectedPlayer};
+use crate::plugins::hud::community::page::{
+    pressed_row, race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
+};
 use crate::plugins::hud::community::relations::{RelationsHalf, PAGE_FILE};
 use crate::plugins::hud::community::ui::CommunityPageRoot;
-use crate::plugins::hud::layout::{
-    control, control_rect, section_with, spawn_controls, HudLayouts,
-};
+use crate::plugins::hud::layout::{spawn_controls, HudLayouts};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
@@ -111,6 +108,10 @@ const BUTTONS: [(i32, UnionButton); 5] = [
     (82, UnionButton::Leave),
     (83, UnionButton::Expel),
 ];
+
+/// What scrolls; its children are the rows.
+#[derive(Component)]
+struct UnionList;
 
 /// A row, by the number of its guild.
 #[derive(Component)]
@@ -240,16 +241,13 @@ pub fn update_union_page(
         }
     }
 
-    let (Some(list), Some(rect)) = (
-        parts.by_name.get(LIST),
-        section_with(union_tree, LIST).and_then(|section| control(section, LIST)),
-    ) else {
+    let list = spawn_tree_list(&mut commands, &asset_server, (union_tree, LIST), place, s);
+    let Some(list) = list else {
         return;
     };
-    let (.., width, _) = control_rect(rect);
+    commands.entity(list.0).insert(UnionList);
     for (row, guild) in guilds.iter().enumerate() {
         let is = |other: Option<&UnionGuild>| other == Some(guild);
-        let list = (*list, width);
         let row = spawn_row(&mut commands, &asset_server, list, row, is(picked), s)
             .insert(UnionRow(guild.guild_id))
             .observe(on_union_row)
@@ -279,8 +277,7 @@ pub fn update_union_page(
 }
 
 fn on_union_row(mut press: On<PointerPress>, rows: Query<&UnionRow>, mut view: ResMut<UnionView>) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }
@@ -404,11 +401,10 @@ mod test {
 
     fn rows(app: &mut App) -> Vec<(Entity, u32)> {
         let world = app.world_mut();
-        let mut lists = world.query::<(&Name, &Children)>();
-        let mut lists = lists.iter(world);
-        let (_, rows) = lists.find(|(name, _)| name.as_str() == LIST).unwrap();
+        let mut lists = world.query_filtered::<&Children, With<UnionList>>();
+        let rows = lists.iter(world).flat_map(|rows| rows.iter());
         let row = |row| Some((row, world.get::<UnionRow>(row)?.0));
-        rows.iter().filter_map(row).collect()
+        rows.filter_map(row).collect()
     }
 
     fn numbers(app: &mut App) -> Vec<u32> {

@@ -10,6 +10,7 @@
 //! this module without touching the JMXVEFF asset or spawn API.
 
 pub mod components;
+pub mod emission;
 pub mod instanced;
 pub mod material;
 pub mod rare;
@@ -85,31 +86,6 @@ impl Default for EffectLdrAdditive {
     }
 }
 
-/// Leaf self-emission policy: with `global` on, EVERY effect's leaf
-/// StaticEmit nodes self-emit their authored particle
-/// counts, thinned by `density`. Default ON — the original engine's
-/// StaticEmit is an unconditional effect-level source (exe RE), and
-/// treating leaf emitters as single plates makes their whole effect replay
-/// its envelope once per loop (the talisman "starts and dies after ~1s"
-/// report: its steady glow IS 5+5+20 staggered wisp copies). The
-/// render-debug toggle (`leaf_emit_global`) remains the live A/B off
-/// switch; emission counts stay bounded by the authored `max_alive` caps
-/// plus particle pooling.
-#[derive(Resource)]
-pub struct LeafEmitPolicy {
-    pub global: bool,
-    pub density: f32,
-}
-
-impl Default for LeafEmitPolicy {
-    fn default() -> Self {
-        Self {
-            global: true,
-            density: 1.0,
-        }
-    }
-}
-
 /// Share of each emitter's authored particle cap that may be alive at once
 /// (`graphics.effect_quality`; the original's Effect Quality option). Fewer
 /// live particles means less simulation on the CPU and less blended
@@ -166,7 +142,7 @@ fn apply_effect_quality(
 
 /// Global effect playback-rate multiplier: `< 1.0` slows every effect's
 /// simulation uniformly — node ages (graphs, lifespans, loops), emission
-/// pacing, program scheduling, velocity/rotation integration, trail aging.
+/// pacing, program scheduling, velocity/rotation integration.
 /// The calibration dial against the original client (render-debug field
 /// `effect_time_scale`); 1.0 = the exe-derived 20 fps timebase as-is.
 #[derive(Resource)]
@@ -188,7 +164,6 @@ impl Plugin for EffectsPlugin {
             .init_resource::<EffectMeshes>()
             .init_resource::<EffectMaterials>()
             .init_resource::<EffectsEnabled>()
-            .init_resource::<LeafEmitPolicy>()
             .init_resource::<EffectAdditiveIntensity>()
             .init_resource::<EffectLdrAdditive>()
             .init_resource::<EffectPlaybackSpeed>()
@@ -209,13 +184,13 @@ impl Plugin for EffectsPlugin {
                 (
                     spawn::sync_animation_effects,
                     spawn::start_delayed_effects,
-                    spawn::instantiate_effects,
+                    emission::instantiate_effects,
                     systems::rebuild_program_caches,
                     systems::cull_effect_simulation,
                     systems::toggle_night_only_effects,
-                    systems::tick_effect_nodes,
-                    systems::emit_particles,
+                    emission::tick_effect_nodes,
                     systems::run_programs,
+                    emission::emit_particles,
                     systems::sample_graphs,
                 )
                     .chain()

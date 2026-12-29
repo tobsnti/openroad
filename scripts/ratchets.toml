@@ -39,7 +39,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 430
+grenze = 424
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -67,7 +67,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 211
+grenze = 208
 ziel = 0
 herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
@@ -234,7 +234,7 @@ glob = "**/*.rs"
 regex = '"media://(?:"|[^"]*\{)'
 ohne = ["sro_textdata/**", "sro_ui/**"]
 bis_testmodul = true
-grenze = 51
+grenze = 49
 ziel = 0
 herkunft = "61 in 32 files on 07225a8b8 (arch/m3-7a-login) and 233e1d2d1, 64 in 35 on 9bbdafbe6 (zug15); KONZEPT/06 6.6.1 (45 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = 'let path = format!("media://icon/{name}.ddj");' }

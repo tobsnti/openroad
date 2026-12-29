@@ -406,12 +406,17 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
+say <character> <text key>
 festival [<name> <on|off|calendar>]
 mission <number> <uid>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
 `notice` is read by everyone in the game, as a game master's notice is.
+
+`say` has every NPC and monster of that number in `characterdata` say a text of the players' own
+files. Whoever sees one reads it in the chat and over its head, such as the Tiger Girl's
+`say 1954 SN_TALK_QNO_RM_OLDWOMAN_6_17`.
 
 `festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
 and says which of them go on.
@@ -680,8 +685,8 @@ is passed over. Some quests are only for such a party: their NPC says so (`Text:
 
 An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
-nothing, and the character can come back later. A quest that lets the character choose between
-items cannot be given yet.
+nothing, and the character can come back later. With some quests the character chooses one of the
+items, and gets nothing without a choice.
 
 A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
 it goes out of the bag.

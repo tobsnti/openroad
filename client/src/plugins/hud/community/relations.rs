@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::InterfaceText;
+use crate::plugins::hud::community::page::tip;
 use crate::plugins::hud::community::ui::tab_art;
 use crate::plugins::hud::layout::{section_with, spawn_controls};
 use crate::plugins::hud::modal_dialog::plate_node;
@@ -24,10 +25,20 @@ pub enum RelationsHalf {
     Hostile,
 }
 
-/// The tabs: their art, and how far they stand from the left edge.
-const TABS: [(RelationsHalf, &str, f32); 2] = [
-    (RelationsHalf::Union, "gil_union_sub_tab", 13.0),
-    (RelationsHalf::Hostile, "gil_hostility_sub_tab", 91.0),
+/// The tabs: their art, how far they stand from the left edge, and their tooltip.
+const TABS: [(RelationsHalf, &str, f32, (&str, &str)); 2] = [
+    (
+        RelationsHalf::Union,
+        "gil_union_sub_tab",
+        13.0,
+        ("UIIT_STT_GUILD_RESPECT_ALLY", "Union"),
+    ),
+    (
+        RelationsHalf::Hostile,
+        "gil_hostility_sub_tab",
+        91.0,
+        ("UIIT_STT_GUILD_RESPECT_WAR", "Hostility"),
+    ),
 ];
 
 #[derive(Component)]
@@ -65,15 +76,23 @@ impl RelationsHalf {
         };
         draw(commands, TILE);
         // before the half, whose frame covers their foot
-        for (half, art, x) in TABS {
+        for (half, art, x, about) in TABS {
             let image = ImageNode {
                 image: tab_art(asset_server, art, half == self),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             };
             let place = plate_node((x, 6.0, 76.0, 28.0));
+            let about = tip(ui_strings, about);
             commands
-                .spawn((RelationsTab(half), Button, place, image, ChildOf(page)))
+                .spawn((
+                    RelationsTab(half),
+                    Button,
+                    place,
+                    image,
+                    about,
+                    ChildOf(page),
+                ))
                 .observe(on_tab);
         }
         let drawn = draw(commands, self.place());
