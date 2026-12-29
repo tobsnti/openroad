@@ -34,6 +34,7 @@ use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
 use crate::plugins::combat::{FaceTarget, TimedEffect};
+use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
 use crate::plugins::net::entities::RemoteMovement;
@@ -167,7 +168,7 @@ pub fn expire_status_effects(
 /// Spawn `emission` on `wrapper`, anchored to its authored bone (pelvis/waist/hand)
 /// with the raw offset, inheriting the single character mirror — the same recipe as
 /// `cast::spawn_cast_effects` and the always-on effect path; falls back to
-/// the wrapper when the bone is unnamed.
+/// the wrapper when the bone is unnamed. The balloons and the flag of a buff are models.
 pub(crate) fn spawn_emission<'a>(
     emission: &SkillEmission,
     wrapper: Entity,
@@ -180,16 +181,22 @@ pub(crate) fn spawn_emission<'a>(
         binding.bones.get(bone).copied()
     };
     let anchor = skeletons.get(wrapper).ok().and_then(bone);
+    let file = &emission.efp_path;
     let mut effect = commands.spawn((
-        DelayedEffect {
-            handle: asset_server.load(format!("particles://{}", emission.efp_path)),
-            timer: Timer::from_seconds(0.0, TimerMode::Once),
-        },
         Transform::from_translation(emission.start_offset).with_rotation(emission.turn),
         Visibility::Inherited,
-        Name::new(format!("skill effect: {}", emission.efp_path)),
+        Name::new(format!("skill effect: {file}")),
         ChildOf(anchor.unwrap_or(wrapper)),
     ));
+    if file.ends_with(".bsr") {
+        let model = asset_server.load(format!("data://{file}"));
+        effect.insert((UnloadedResource(model), MirroredResource));
+    } else {
+        effect.insert(DelayedEffect {
+            handle: asset_server.load(format!("particles://{file}")),
+            timer: Timer::from_seconds(0.0, TimerMode::Once),
+        });
+    }
     hold(&mut effect, emission);
     effect
 }
@@ -852,11 +859,43 @@ pub fn tint_ailing_bodies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::assets::efp::JMXVEFF;
     use crate::assets::textdata::test_row;
     use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
+    use crate::plugins::textdata::ClientSkillEffects;
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
+
+    /// A balloon of the item mall, which is a model, and the glow of a power on a weapon.
+    #[test]
+    fn a_buff_shows_a_model_or_an_effect() {
+        let sheet = ClientSkillEffects::from_emissions(&[
+            ["BALLOON", "ACT_L", "balloon.bsr", "none"],
+            ["POWER", "ACT_L", "power.efp", "none"],
+        ]);
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<SroResource>()
+            .init_asset::<JMXVEFF>();
+        let world = app.world_mut();
+        let body = world.spawn_empty().id();
+        let show = move |skeletons: Query<&SkeletonBinding>,
+                         assets: Res<AssetServer>,
+                         mut commands: Commands| {
+            ["BALLOON", "POWER"].map(|skill| {
+                let entry = sheet.get(skill).unwrap();
+                spawn_buff_auras(entry, body, &skeletons, &assets, &mut commands)[0]
+            })
+        };
+        let shown = world.run_system_once(show).unwrap();
+        world.flush();
+        let is_model = |of: Entity| world.get::<UnloadedResource>(of).is_some();
+        let is_effect = |of: Entity| world.get::<DelayedEffect>(of).is_some();
+        assert_eq!(shown.map(is_model), [true, false]);
+        assert_eq!(shown.map(is_effect), [false, true]);
+    }
 
     /// A burning body goes from one of its colours to the other and back, a
     /// second each way. An effect on it keeps its own.

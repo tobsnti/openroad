@@ -101,7 +101,7 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 15 | Param | ✔(arc) first number = the `MOV_UPR` arc size (player bows 40–60, catapults/bosses 200–500; straight rows are all `0,0,0`, a few UPR rows author 0 → client derives from distance). Playtest-calibrated reading: an initial vertical **speed** (units/s), apex = `Param·T/4` over flight time T (≈5 units for bows at T = 0.35 s) — direct height and height/4 both read far too steep; exact exe semantics unverified |
 | 16 | Act Option | |
 | 17 | Obj Path | ✔ directory of the emitted object |
-| 18 | ObjName | ✔ `.efp` particle or `.bsr` model (bow arrow: `cha_arrow_normal.bsr`) |
+| 18 | ObjName | ✔ `.efp` particle or `.bsr` model (bow arrow: `cha_arrow_normal.bsr`). 26 buffs hang a balloon on their body and 2 a flag |
 | 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`): the effect is where the bone is and turns with it. After `@` or `#` it does not turn with it. `*` is no bone but the top of the character, in 191 rows [F OpenVSRO, e404152d5] |
 | 20 | StartOffset | ✔ `x,y,z` in SRO units |
 | 21 | TargetBone | ✔(`*`) the top of the target, in 6 rows; the names of bones in 171 rows are unparsed |
