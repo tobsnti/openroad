@@ -36,6 +36,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0009_war_records.sql"),
         include_str!("migrations/0010_last_seen.sql"),
         include_str!("migrations/0011_crests.sql"),
+        include_str!("migrations/0012_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
     r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown);
@@ -69,6 +70,8 @@ pub(super) struct Guild {
     /// The election of another master, if one runs ([`super::election`]). Not stored.
     pub election: Option<Election>,
     pub storage: Storage,
+    /// What the mercenaries are good at, bits of [`packets::agent::guild_mercenary`].
+    pub mercenaries: u8,
     /// What the points went for, the last at the end ([`super::history`]).
     pub spent: Vec<Spending>,
     /// Who has the storage open. Not stored.
@@ -164,6 +167,7 @@ pub(super) fn found(world: &mut World, uid: u32, name: String) -> u32 {
         seen: BTreeMap::new(),
         election: None,
         storage: Storage::default(),
+        mercenaries: 0,
         spent: Vec::new(),
         open_to: None,
         union: None,
@@ -349,7 +353,7 @@ impl Guild {
             notice: self.notice.clone(),
             message: self.message.clone(),
             crest: self.crest.revision(),
-            mercenary_attr: 0,
+            mercenary_attr: self.mercenaries,
             member_count: self.members.len() as u8,
             members: self.members.clone(),
             elections: election.map(|e| e.shown(number, step)).collect(),

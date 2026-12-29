@@ -21,7 +21,16 @@ static GUILDS: Table = Table {
     name: "guilds",
     key: 1,
     columns: &[
-        "id", "name", "level", "points", "notice", "message", "gold", "union_id", "prize",
+        "id",
+        "name",
+        "level",
+        "points",
+        "notice",
+        "message",
+        "gold",
+        "union_id",
+        "prize",
+        "mercenaries",
     ],
     unique: &["name"],
 };
@@ -101,6 +110,7 @@ impl Record for Guild {
             self.storage.gold.into(),
             self.union.unwrap_or(0).into(),
             self.prize.into(),
+            self.mercenaries.into(),
         ];
         rows.add(&GUILDS, guild);
         add_items(rows, (GUILD_STORAGE, id), &self.storage.items);
@@ -208,6 +218,7 @@ impl Persist for Guilds {
                 open_to: None,
                 union: Some(row.take()?).filter(|union| *union != 0),
                 prize: row.take()?,
+                mercenaries: row.take()?,
                 members: Vec::new(),
                 seen: BTreeMap::new(),
                 election: None,

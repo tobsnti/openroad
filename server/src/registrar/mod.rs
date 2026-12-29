@@ -128,7 +128,7 @@ pub struct Registrar {
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
     guild_name: Option<GuildName>,
-    mercenaries: Option<Mercenaries>,
+    mercenaries: Option<(Mercenaries, Abilities)>,
     earned_buffs: Vec<EarnedBuffs>,
     purses: HashMap<ShopCurrency, Purse>,
 }
@@ -162,6 +162,7 @@ type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
+type Abilities = fn(&World, u32) -> u8;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
 type Purse = (
     fn(&World, u32, u64) -> Result<(), u16>,
@@ -908,9 +909,10 @@ impl Registrar {
 
     /// How many mercenaries the character `uid` may call with a scroll: `allowed` gives the
     /// number that its guild lets it call at once, or the code its client is told while it keeps
-    /// the scroll. One module says so.
-    pub fn mercenaries(&mut self, allowed: Mercenaries) {
-        let other = self.mercenaries.replace(allowed);
+    /// the scroll. What they are good at is `abilities`, bits of
+    /// [`packets::agent::guild_mercenary`]. One module says so.
+    pub fn mercenaries(&mut self, allowed: Mercenaries, abilities: Abilities) {
+        let other = self.mercenaries.replace((allowed, abilities));
         assert!(other.is_none(), "two modules say who may call mercenaries");
     }
 
@@ -1492,8 +1494,14 @@ impl World {
     /// How many mercenaries the character `uid` may call, or why none, if a module says
     /// ([`Registrar::mercenaries`]). For the scrolls of the guilds.
     pub(crate) fn mercenaries(&self, uid: u32) -> Option<Result<u8, u16>> {
-        let allowed = self.registrar().mercenaries;
-        allowed.map(|allowed| allowed(self, uid))
+        let guild = self.registrar().mercenaries;
+        guild.map(|(allowed, _)| allowed(self, uid))
+    }
+
+    /// What the mercenaries of the character `uid` are good at ([`Registrar::mercenaries`]).
+    pub(crate) fn mercenary_abilities(&self, uid: u32) -> u8 {
+        let guild = self.registrar().mercenaries;
+        guild.map_or(0, |(_, abilities)| abilities(self, uid))
     }
 
     /// What [`Registrar::earned_buffs`] was told. For the buffs.

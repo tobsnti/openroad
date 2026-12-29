@@ -15,6 +15,7 @@ pub mod guide;
 pub mod guild;
 pub mod guild_crest;
 pub mod guild_leadership;
+pub mod guild_mercenary;
 pub mod guild_storage;
 pub mod guild_union;
 pub mod guild_war;
@@ -67,6 +68,7 @@ pub mod prelude {
     pub use crate::agent::guild::*;
     pub use crate::agent::guild_crest::*;
     pub use crate::agent::guild_leadership::*;
+    pub use crate::agent::guild_mercenary::*;
     pub use crate::agent::guild_storage::*;
     pub use crate::agent::guild_union::*;
     pub use crate::agent::guild_war::*;

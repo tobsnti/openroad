@@ -20,6 +20,8 @@ pub(super) const NO_SUCH_WAR: u16 = 2;
 pub(super) const WAR_ON_ONESELF: u16 = 3;
 /// The guild, or who gives, would have more points than the original counts.
 pub(super) const TOO_MANY_POINTS: u16 = 2;
+/// The mercenaries have two abilities, or none to lose.
+pub(super) const ABILITIES_STAY: u16 = 2;
 /// There is a crest already, or none to delete.
 pub(super) const CREST_STAYS: u16 = 2;
 /// The client has no text for it.
@@ -105,6 +107,9 @@ pub(super) const RIGHT_IN_USE: u16 = 0x4C4C;
 pub(super) const NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// The client has no text for it.
 pub(super) const TOO_LOW_FOR_NICKNAMES: u16 = 0x4C51;
+/// For the abilities of the mercenaries.
+pub(super) const TOO_LOW_FOR_ABILITIES: u16 = 0x4C52;
+pub(super) const HAS_THE_ABILITY: u16 = 0x4C54;
 /// The target wears the suit of a job.
 pub(super) const TARGET_IN_SUIT: u16 = 0x4C56;
 pub(super) const FOUNDER_IN_SUIT: u16 = 0x4C57;
