@@ -834,6 +834,13 @@ unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened`
 nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
 may be in a copy of a world.
 
+A gate that a module puts up for others, such as those of the shrines, has no `opened`. The module
+says where it leads and who gets through with `r.passage(passage)`, a function from the character
+and the gate to a `Passage`, or to `None` for a gate that is not its own. The `ways` are the places
+that the client is told of when it selects the gate, and it asks for one of them by its number.
+`barred` is the code that a character is refused with, if the module does not let it through. A
+copy of a world that a way leads into has its own say (`travel::api::may_enter`).
+
 ## Calling characters to a place
 
 A scroll that calls others to its user belongs to the feature that knows whom it calls, such as

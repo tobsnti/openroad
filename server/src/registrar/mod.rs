@@ -120,6 +120,7 @@ pub struct Registrar {
     hang_up: Option<fn(&mut World, u32)>,
     suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
+    passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
     /// By the type of the request, each a [`RequestBar`] of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
@@ -281,6 +282,17 @@ pub enum CaptiveLost {
     Died,
     /// Its owner was.
     OwnerDied,
+}
+
+/// Where a gate that a module put up leads one character, and whether it may go
+/// ([`Registrar::passage`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passage {
+    /// The places that the client is told of when it selects the gate, in the order in which it
+    /// names them.
+    pub ways: Vec<Position>,
+    /// Why the character may not go through, if it may not: the code its request is refused with.
+    pub barred: Option<u16>,
 }
 
 /// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
@@ -819,6 +831,14 @@ impl Registrar {
     /// `to`, if none may: the code its request is refused with.
     pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
         self.gate_bars.push(barred);
+    }
+
+    /// `passage` says where the gate `gate`, a gate building that the module put up with
+    /// [`World::add_gate`], leads the character `uid`, or `None` if the gate is not its own. The
+    /// gate offers that to the client, which asks for one of the ways by its place in the list
+    /// [F OpenVSRO, e404152d5]. Of several modules the first that knows the gate answers.
+    pub fn passage(&mut self, passage: fn(&World, uid: u32, gate: u32) -> Option<Passage>) {
+        self.passages.push(passage);
     }
 
     /// `barred` says why and until when an account may not log in, if it may not: what its
@@ -1507,6 +1527,14 @@ impl World {
         let registrar = self.registrar();
         let mut bars = registrar.gate_bars.iter();
         bars.find_map(|barred| barred(self, uid, to))
+    }
+
+    /// Where the gate `gate` leads the character `uid`, if a module put it up
+    /// ([`Registrar::passage`]).
+    pub(crate) fn passage(&self, uid: u32, gate: u32) -> Option<Passage> {
+        let registrar = self.registrar();
+        let mut passages = registrar.passages.iter();
+        passages.find_map(|passage| passage(self, uid, gate))
     }
 
     /// Why and until when `account` may not log in, if a module minds

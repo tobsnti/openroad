@@ -5,7 +5,8 @@
 use bytes::{BufMut, BytesMut};
 use packets::agent::prelude::SelectEntityResponse;
 
-use crate::placed::{Gate, Opened};
+use crate::placed::{Gate, PASSAGE};
+use crate::store::Position;
 use crate::world::World;
 
 /// The teleport gates whose selection the original client reads with more
@@ -24,23 +25,33 @@ const SPECIAL: [&str; 4] = [
 /// NPC ([`crate::refdata::RefData::in_listed_fortress`]). The original writes
 /// a building's services so [V original server]; in the user's data the
 /// seven town gates offer 7 and 8, `STORE_TD_GATE` 9, 45 buildings 8 and two
-/// none. A gate that a character opened says where it leads after that
+/// none. A gate that a character opened, or that a module put up
+/// ([`crate::registrar::Registrar::passage`]), says where it leads after that
 /// ([`way`]). `None` for a gate of [`SPECIAL`].
-pub(crate) fn selection(world: &World, uid: u32, gate: &Gate) -> Option<SelectEntityResponse> {
+pub(crate) fn selection(
+    world: &World,
+    character: u32,
+    uid: u32,
+    gate: &Gate,
+) -> Option<SelectEntityResponse> {
     let owner = i32::try_from(gate.ref_id).ok()?;
     let building = world.refdata().teleports().buildings.get(&owner)?;
     if SPECIAL.contains(&building.codename.as_str()) {
         return None;
     }
-    let services = gate.services(world.refdata().teleports());
+    let passage = world.passage(character, uid);
+    let mut services = gate.services(world.refdata().teleports());
+    services.extend(passage.as_ref().map(|_| PASSAGE));
     let mut tail = BytesMut::new();
     tail.put_u8(u8::try_from(services.len()).expect("four services at most"));
     tail.put_slice(&services);
     if world.refdata().in_listed_fortress(gate.ref_id) {
         tail.put_u16_le(0);
     }
-    if let Some(opened) = &gate.opened {
-        way(&mut tail, opened);
+    match (&gate.opened, &passage) {
+        (Some(opened), _) => way(&mut tail, &[opened.to]),
+        (None, Some(passage)) => way(&mut tail, &passage.ways),
+        (None, None) => {}
     }
     Some(SelectEntityResponse {
         result: 1,
@@ -49,14 +60,17 @@ pub(crate) fn selection(world: &World, uid: u32, gate: &Gate) -> Option<SelectEn
     })
 }
 
-/// The places that a gate leads to: their number, then each by its kind. The one there is
-/// here has kind 2, its region and three whole numbers; kind 1 would name a teleport point,
+/// The places that a gate leads to: their number, then each by its kind. The ones there are
+/// here have kind 2, their region and three whole numbers; kind 1 would name a teleport point,
 /// and 0 be nothing [F OpenVSRO, e404152d5].
-fn way(tail: &mut BytesMut, opened: &Opened) {
+fn way(tail: &mut BytesMut, to: &[Position]) {
     const PLACE: u8 = 2;
-    tail.put_slice(&[1, PLACE]);
-    tail.put_u16_le(opened.to.region);
-    for along in [opened.to.x, opened.to.y, opened.to.z] {
-        tail.put_i32_le(along as i32);
+    tail.put_u8(u8::try_from(to.len()).expect("a handful of places"));
+    for place in to {
+        tail.put_u8(PLACE);
+        tail.put_u16_le(place.region);
+        for along in [place.x, place.y, place.z] {
+            tail.put_i32_le(along as i32);
+        }
     }
 }
