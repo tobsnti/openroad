@@ -4,16 +4,16 @@
 //!
 //! What such a pet carries the pets say ([`World::cargo`]), and what a trader pays
 //! is up to [`market`]. A good keeps who bought it, and whoever else has it can sell it
-//! only to who buys robbed goods.
+//! only to who buys robbed goods. What the goods of the special sale and some of the
+//! traders ask besides is up to [`special`].
 
 use std::iter;
 
-use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::inventory::{CargoBuyRequest, CargoSellRequest, InventoryOperationResult};
 use packets::agent::job::Job;
 
 use super::shop::{good_at, STORE_OPTION};
-use super::{character, market, selling};
+use super::{character, market, selling, special};
 use crate::features::inventory::api::{
     in_slot, operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NOT_POSSIBLE, NO_AMOUNT, NO_ROOM,
 };
@@ -40,8 +40,6 @@ const MORE_THAN_A_STACK: u16 = 0x1815;
 /// Traders take goods and nothing else, and nobody else takes goods.
 const TAKES_NO_SUCH: u16 = 0x1845;
 const LEVEL_TOO_LOW: u16 = 0x184E;
-/// Some goods are sold only in a sale on certain days, and this server has none.
-const NO_SALE: u16 = 0x18AF;
 /// The character wears no suit of a trader or has no transport pet.
 const NO_TRADER: u16 = 0x1860;
 const PET_TOO_FAR: u16 = 0x1865;
@@ -57,6 +55,7 @@ struct Opened(Vec<(u32, u32)>);
 /// The character `uid` opens the trade with `npc`.
 pub(super) fn open(world: &mut World, uid: u32, npc: u32) {
     world.state_mut::<Opened>().0.push((uid, npc));
+    special::renew(world, uid);
 }
 
 /// Who opened the trade hears what the trader pays, a step later: the client forgets
@@ -68,12 +67,6 @@ fn name_prices(world: &mut World) {
         let session = world.session_of(uid);
         market::tell(world, session.as_slice(), prices);
     }
-}
-
-/// Whether item `item` is a good that is sold only in a sale.
-fn is_special(refdata: &RefData, item: u32) -> bool {
-    let class = refdata.items().item_class(item);
-    class == ItemClass::Expendable { tid3: 8, tid4: 2 }
 }
 
 /// The refusals come in the original's order.
@@ -93,6 +86,7 @@ fn buy(
         return Err(NO_AMOUNT);
     }
     let good = good_at(world, uid, npc, tab, slot)?;
+    let trader = world.npc(npc).map_or(0, |npc| npc.ref_id);
     let refdata = world.refdata();
     if !refdata.is_trade_good(good.item) {
         return Err(OTHER_BAG);
@@ -105,9 +99,7 @@ fn buy(
     if c.level < LEVEL {
         return Err(LEVEL_TOO_LOW);
     }
-    if is_special(refdata, good.item) {
-        return Err(NO_SALE);
-    }
+    special::may_buy(world, uid, trader, good.item)?;
     if !cargo.in_reach {
         return Err(PET_TOO_FAR);
     }
@@ -124,12 +116,16 @@ fn buy(
         bought_by: c.id,
         ..Item::new(lands, good.item, quantity)
     };
+    let of_the_sale = refdata.is_special_good(good.item);
     world.number(&mut bought);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     cargo.push(bought);
     let player = world.player_mut(uid).expect("it buys something");
     player.character.gold -= cost;
     tell_gold(world, uid, 0);
+    if of_the_sale {
+        special::bought(world, uid);
+    }
     Ok(InventoryOperationResult::BuyIntoPet {
         cos_unique_id: pet,
         tab,
@@ -210,7 +206,7 @@ pub(super) fn shared(world: &World, uid: u32, profit: u64, paid: u64) -> (u64, V
 }
 
 /// Whether the trader takes `item` of the character `uid`: a good only from who bought it,
-/// unless it buys robbed ones.
+/// unless it buys robbed ones, and from none whose quest with a trader of the sale is not done.
 pub(super) fn takes(world: &World, uid: u32, trader: u32, item: &Item) -> Result<(), u16> {
     let refdata = world.refdata();
     let offers = options(refdata, trader);
@@ -220,9 +216,11 @@ pub(super) fn takes(world: &World, uid: u32, trader: u32, item: &Item) -> Result
     }
     let c = character(world, uid);
     let in_reach = world.cargo(uid).is_some_and(|cargo| cargo.in_reach);
+    let quest = special::may_sell(world, uid, trader);
     match worn_suit(refdata, c) {
         None | Some(Job::Hunter) => Err(NOT_POSSIBLE),
         _ if !trades => Err(TAKES_NO_SUCH),
+        _ if quest.is_err() => quest,
         _ if item.bought_by != c.id && !offers.contains(&ROBBED_GOODS) => Err(NOT_ITS_OWN),
         _ if !in_reach => Err(PET_TOO_FAR),
         _ => Ok(()),

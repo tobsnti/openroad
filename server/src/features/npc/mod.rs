@@ -9,6 +9,7 @@ mod repair;
 mod room;
 mod selling;
 mod shop;
+mod special;
 mod storage;
 mod tables;
 mod talk;
@@ -27,6 +28,7 @@ pub(crate) fn register(r: &mut Registrar) {
     room::register(r);
     selling::register(r);
     shop::register(r);
+    special::register(r);
     storage::register(r);
     talk::register(r);
     teleporter::register(r);

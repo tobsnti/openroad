@@ -412,6 +412,22 @@ from trading or from speaking for a while:
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
 
+## The sale of the special goods
+
+The goods 3-3-8-2, fifteen of them, are sold only in the periods of the day that
+`server/data/special_goods_sale.tsv` lists: each has a start in UTC and a length in seconds. A
+period is only announced for its first 30 minutes, and then the goods are on sale until it ends. Who
+bought some waits ten minutes from the end of its talk for more, and its client is told for how
+many seconds (0x320C), also as it comes into the game in the lock. Everybody in the game is told when
+a period begins, when the goods are on sale and when it is over (0x300C). Five of the traders ask for
+a quest to be done first, for every good they take or give (`server/src/features/npc/special.rs`).
+
+- The quest module says whether a quest is still to do: `r.quest_to_do(to_do)`, a function from the
+  character and the code name of the quest to a bool, true for a quest that the module gives and
+  the character did not finish. Of several modules one is enough. A quest that none gives holds
+  nobody up. None of the five is given yet, so these traders deal with everybody.
+- The lock is kept in memory. A restart of the server ends it.
+
 ## Items for a quest or an event
 
 An item with the TypeIDs 3, 3, 9 is for one character. A party does not share it, and nobody can
@@ -596,10 +612,12 @@ where its rider is.
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 - `world.cargo(uid)` is the bag of a character's transport, ridden or not. Its `scale` says how
   much the trade goods in it count for that character, and `stage()` makes 0 to 5 of that.
+  `has_special_goods(refdata)` says whether goods of the special sale are among them.
 
 Who has trade goods on a transport is robbed (`server/src/features/monster/raid.rs`). Robbers
 are monsters with a side (`MonsterRef::side`), and `outfit::is_robbed_by` is the one rule for
-whom they go for and who may strike them.
+whom they go for and who may strike them. Special goods bring more of them, and no safe trade
+goes with them (`server/src/features/jobs/safe_trade.rs`).
 
 ## What runs beside a character
 

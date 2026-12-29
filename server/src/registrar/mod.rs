@@ -43,6 +43,7 @@ use crate::filter::{Answer, Filter};
 use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
+use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
 use crate::tick::Stage;
@@ -83,6 +84,7 @@ pub struct Registrar {
     rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
+    quests_to_do: Vec<QuestToDo>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
@@ -143,6 +145,7 @@ type Timer = fn(&mut World);
 type Hook = fn(&mut World, u32);
 type Drops = fn(&mut World, u32, u32) -> Vec<(u32, Item)>;
 type Wants = fn(&World, u32, u32) -> bool;
+type QuestToDo = fn(&World, u32, &str) -> bool;
 type Topics = fn(&World, u32, u32) -> Vec<Entry>;
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
@@ -210,6 +213,12 @@ impl Cargo<'_> {
     pub(crate) fn stage(&self) -> u8 {
         const ABOVE: [u32; 5] = [0, 510, 918, 1428, 2142];
         ABOVE.map(|below| u8::from(self.scale > below)).iter().sum()
+    }
+
+    /// Whether special goods (3-3-8-2) are among the goods in it.
+    pub(crate) fn has_special_goods(&self, refdata: &RefData) -> bool {
+        let mut items = self.items.iter();
+        items.any(|item| refdata.is_special_good(item.ref_id))
     }
 }
 
@@ -641,6 +650,14 @@ impl Registrar {
     /// `ref_id`. Of several modules one is enough, and without any nobody may.
     pub fn wants(&mut self, wants: fn(&World, uid: u32, ref_id: u32) -> bool) {
         self.wants.push(wants);
+    }
+
+    /// Whether the character `uid` still has the quest with the code name `quest` to do: `to_do`
+    /// says so of a quest that its module gives and the character did not finish. Of several
+    /// modules one is enough. A quest that none gives holds nobody up. The traders of the special
+    /// goods ask for it.
+    pub fn quest_to_do(&mut self, to_do: fn(&World, uid: u32, quest: &str) -> bool) {
+        self.quests_to_do.push(to_do);
     }
 
     /// Calls `hook` when the character `uid` has `more` of the item `ref_id` in
@@ -1504,6 +1521,14 @@ impl World {
         let registrar = self.registrar();
         let mut modules = registrar.wants.iter();
         modules.any(|wants| wants(self, uid, ref_id))
+    }
+
+    /// Whether a module says that the character `uid` still has the quest with the code name
+    /// `quest` to do ([`Registrar::quest_to_do`]). For the traders of the special goods.
+    pub(crate) fn has_quest_to_do(&self, uid: u32, quest: &str) -> bool {
+        let registrar = self.registrar();
+        let mut modules = registrar.quests_to_do.iter();
+        modules.any(|to_do| to_do(self, uid, quest))
     }
 
     /// Tells the modules that the character `uid` has `more` of the item `ref_id`

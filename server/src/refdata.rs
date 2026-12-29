@@ -884,6 +884,12 @@ impl RefData {
         matches!(class, ItemClass::Expendable { tid3: 8, .. })
     }
 
+    /// Whether item `ref_id` is of the special goods (3-3-8-2), the trade goods of the sale.
+    pub fn is_special_good(&self, ref_id: u32) -> bool {
+        let class = self.items.item_class(ref_id);
+        matches!(class, ItemClass::Expendable { tid3: 8, tid4: 2 })
+    }
+
     pub(crate) fn item(&self, ref_id: u32) -> Option<&ItemDataRow> {
         self.items.0.get(&i32::try_from(ref_id).ok()?)
     }

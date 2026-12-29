@@ -2997,8 +2997,9 @@ pub const TALK_OPTION_WITH_EXTRA: u8 = 0x0C;
 /// 0xB046 — server → client answer to [`TalkRequest`], read as the original
 /// reads it [V original handler]: result 1 is followed by the talk option and,
 /// for option 0x0C only, one byte more; result 2 by a u16 code; any other
-/// result by nothing. The dialog itself is not in this answer. What the extra
-/// byte means is [U].
+/// result by nothing. The dialog itself is not in this answer. The extra byte
+/// is 1 while the special goods (3-3-8-2) are on sale, else 0: the original
+/// server sends its flag of that sale [F OpenVSRO, e404152d5].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum TalkResponse {
     Success { talk_id: u8, extra: Option<u8> },
