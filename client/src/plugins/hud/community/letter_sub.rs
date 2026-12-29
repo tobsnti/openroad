@@ -41,7 +41,7 @@ use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, Shown, LETTER_NOT_SENT};
 use crate::plugins::hud::community::letter_guild::GuildLetter;
 use crate::plugins::hud::community::model::{
-    CommunityPage, CommunityState, LetterSubWindow, Receivers,
+    CommunityPage, CommunityState, LetterGroup, LetterSubWindow, Receivers,
 };
 use crate::plugins::hud::community::page::{caption, label_static, text_font, ROW_PITCH};
 use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
@@ -263,10 +263,17 @@ pub fn apply_letter_sub_window(
                                     );
                                     name.is_empty().then_some(field)
                                 }
-                                Receivers::Guild(_) => {
-                                    let key = "UIIT_MSG_LETTERERR_GUILD";
-                                    let members = ui_strings.get_or(key, "Guild member");
-                                    plate.spawn(line(SENDER_RECT, members));
+                                Receivers::Many(group, _) => {
+                                    let (key, fallback) = match group {
+                                        LetterGroup::Guild => {
+                                            ("UIIT_MSG_LETTERERR_GUILD", "Guild member")
+                                        }
+                                        LetterGroup::Union => {
+                                            ("UIIT_MSG_LETTERERR_UNION", "Union guild master")
+                                        }
+                                    };
+                                    let group = ui_strings.get_or(key, fallback);
+                                    plate.spawn(line(SENDER_RECT, group));
                                     None
                                 }
                             };
@@ -474,9 +481,8 @@ fn leave_letter_window(
     }
 }
 
-/// "Send". The window does not wait for the answer. After a letter to the guild
-/// the list of its members is open again, with no name ticked
-/// [F OpenVSRO, e404152d5].
+/// "Send". The window does not wait for the answer. After a letter to a group its
+/// list is open again, with no name ticked [F OpenVSRO, e404152d5].
 fn send_letter(
     _: On<Activate>,
     receiver: Query<&EditableText, With<LetterReceiverInput>>,
@@ -504,13 +510,17 @@ fn send_letter(
         Receivers::One(receiver) => {
             out.send(LetterSendRequest { receiver, text });
         }
-        Receivers::Guild(receivers) => {
+        Receivers::Many(group, receivers) => {
+            let kind = match group {
+                LetterGroup::Guild => letter_group::GUILD,
+                LetterGroup::Union => letter_group::UNION,
+            };
             out.send(LetterGroupRequest {
-                kind: letter_group::GUILD,
+                kind,
                 receivers,
                 text,
             });
-            guild_letter.0 = Some(default());
+            guild_letter.0 = Some((group, default()));
         }
     }
     state.letter_sub = LetterSubWindow::None;
@@ -523,7 +533,7 @@ fn send_letter(
 fn refusal(to: &Receivers, text: &str) -> Option<(Shown, &'static str, &'static str)> {
     let name = match to {
         Receivers::One(name) => Some(name),
-        Receivers::Guild(_) => None,
+        Receivers::Many(..) => None,
     };
     if name.is_some_and(|name| name.is_empty()) {
         let key = "UIIT_MSG_LETTERERR_IDWRITE";
@@ -625,9 +635,9 @@ mod test {
         }
     }
 
-    fn guild_window() -> LetterSubWindow {
+    fn window_to_many(group: LetterGroup) -> LetterSubWindow {
         LetterSubWindow::Write {
-            to: Receivers::Guild(vec!["Abel".into(), "Rina".into()]),
+            to: Receivers::Many(group, vec!["Abel".into(), "Rina".into()]),
             text: String::new(),
         }
     }
@@ -791,21 +801,23 @@ mod test {
         assert_eq!(window(&app), &LetterSubWindow::None);
     }
 
-    /// A letter to the guild is one letter with the names in it, and like any
-    /// other it needs a text. After it the members can be ticked anew.
+    /// A letter to a group is one letter with the names in it, and like any other it
+    /// needs a text. After it the group can be ticked anew.
     #[test]
-    fn a_letter_to_the_guild_goes_out_once() {
-        let mut app = letter_app(guild_window());
-        press(&mut app, LetterSubButton::Send);
-        assert!(sent(&mut app).is_empty());
-        assert_eq!(app.world().resource::<GuildLetter>().0, None);
-        fill::<LetterContentsInput>(&mut app, "Hi");
-        press(&mut app, LetterSubButton::Send);
-        let letter = b"\x01\x02\x04\0Abel\x04\0Rina\x02\0Hi".to_vec();
-        assert_eq!(sent(&mut app), [(0x730C, letter)]);
-        assert_eq!(window(&app), &LetterSubWindow::None);
-        let ticked = &app.world().resource::<GuildLetter>().0;
-        assert_eq!(ticked, &Some(default()));
+    fn a_letter_to_many_goes_out_once() {
+        for (group, kind) in [(LetterGroup::Guild, 1), (LetterGroup::Union, 2)] {
+            let mut app = letter_app(window_to_many(group));
+            press(&mut app, LetterSubButton::Send);
+            assert!(sent(&mut app).is_empty());
+            assert_eq!(app.world().resource::<GuildLetter>().0, None);
+            fill::<LetterContentsInput>(&mut app, "Hi");
+            press(&mut app, LetterSubButton::Send);
+            let letter = [&[kind][..], b"\x02\x04\0Abel\x04\0Rina\x02\0Hi"].concat();
+            assert_eq!(sent(&mut app), [(0x730C, letter)]);
+            assert_eq!(window(&app), &LetterSubWindow::None);
+            let list = &app.world().resource::<GuildLetter>().0;
+            assert_eq!(list, &Some((group, default())));
+        }
     }
 
     /// The window goes with its page and comes back with it, and what was typed
@@ -817,7 +829,7 @@ mod test {
             |state| state.page = CommunityPage::Friend,
         ];
         for leave in ways {
-            for open in [write_window(""), guild_window()] {
+            for open in [write_window(""), window_to_many(LetterGroup::Guild)] {
                 let names_one = open == write_window("");
                 let mut app = letter_app(open);
                 if names_one {
@@ -852,7 +864,7 @@ mod test {
                 .update();
             app.world().resource::<EnterConsumed>().0
         };
-        for open in [write_window(""), guild_window()] {
+        for open in [write_window(""), window_to_many(LetterGroup::Guild)] {
             let mut app = letter_app(open);
             let (contents, _) = field::<LetterContentsInput>(&mut app);
             for _ in 0..2 {

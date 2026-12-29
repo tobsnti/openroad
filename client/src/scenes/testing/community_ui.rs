@@ -17,7 +17,7 @@ use crate::plugins::hud::community::letter_guild::{GuildLetter, GuildLetterTick}
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
 use crate::plugins::hud::community::model::{
-    CommunityPage, CommunityState, LetterSubWindow, Receivers,
+    CommunityPage, CommunityState, LetterGroup, LetterSubWindow, Receivers,
 };
 use crate::plugins::hud::community::ui::{spawn_community_window, CommunityWindowRoot};
 use crate::plugins::net::guild::GuildRoster;
@@ -118,7 +118,7 @@ fn seed_mock_guild(mut roster: ResMut<GuildRoster>, mut state: ResMut<CommunityS
         elections: vec![],
     });
     state.letter_sub = LetterSubWindow::Write {
-        to: Receivers::Guild(vec!["Solveig".into(), "Baekho".into()]),
+        to: Receivers::Many(LetterGroup::Guild, vec!["Solveig".into(), "Baekho".into()]),
         text: "The caravan to Hotan leaves at nine.".into(),
     };
 }
@@ -129,7 +129,7 @@ fn tick_two_members(
     mut guild_letter: ResMut<GuildLetter>,
 ) {
     if drawn.is_empty() {
-        guild_letter.0 = Some([2, 3].into());
+        guild_letter.0 = Some((LetterGroup::Guild, [2, 3].into()));
     }
 }
 

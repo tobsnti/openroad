@@ -81,8 +81,17 @@ pub enum LetterSubWindow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Receivers {
     One(String),
-    /// Members of the player's guild, by name.
-    Guild(Vec<String>),
+    /// Some of a group, by name.
+    Many(LetterGroup, Vec<String>),
+}
+
+/// Whom a letter to many can go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LetterGroup {
+    /// The members of the player's guild.
+    Guild,
+    /// The masters of the guilds in its union.
+    Union,
 }
 
 /// Open/closed state and page selection of the community window.

@@ -11,12 +11,9 @@
 //! (`docs/re/ui/mail-letter-window.md` §3): v1.188 mail has **no attachment
 //! slot and no gold field**, and **no subject/title field**, in either UI
 //! generation. Mail is sender + body. Nothing here adds either.
-//!
-//! **Stated deviation (ADR 0009).** "Union msg" cannot be pressed: there is no union yet.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::ServerTime;
@@ -28,7 +25,7 @@ use crate::plugins::hud::community::letter_guild::{
     open_guild_letter, spawn_guild_letter, GuildLetter, GuildLetterButton,
 };
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
-use crate::plugins::hud::community::model::{CommunityState, LetterSubWindow};
+use crate::plugins::hud::community::model::{CommunityState, LetterGroup, LetterSubWindow};
 use crate::plugins::hud::community::page::{
     bar, bar_art, caption, count_text, image, race_mark, spawn_base, spawn_command, spawn_count,
     spawn_list, text_font, value, HEADER_CAP_RIGHT, HEADER_CAP_RIGHT_DDJ, LIST_RECT, ROW_HEIGHT,
@@ -130,8 +127,12 @@ pub fn spawn_letter_page(
             0 => button.observe(write_letter),
             1 => button.observe(read_letter),
             2 => button.observe(delete_letter),
-            3 => button.insert(GuildLetterButton).observe(open_guild_letter),
-            _ => button.insert(InteractionDisabled),
+            3 => button
+                .insert(GuildLetterButton(LetterGroup::Guild))
+                .observe(open_guild_letter),
+            _ => button
+                .insert(GuildLetterButton(LetterGroup::Union))
+                .observe(open_guild_letter),
         };
     }
     spawn_guild_letter(page, asset_server, s);
