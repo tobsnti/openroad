@@ -43,8 +43,8 @@
 //!
 //! Deliberately not built here: the `qpt_grope_select` selection frame, which
 //! needs a party-member-to-target join this board does not own yet, and the
-//! tooltips of the icons. The board also carries no level and no masteries, see
-//! `compute_quick_party_views`.
+//! tooltips of the icons and of the marks of the masteries. The board also
+//! carries no level, see `compute_quick_party_views`.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -68,7 +68,7 @@ use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_wid
 use crate::plugins::hud::layer;
 use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::party::model::{
-    member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
+    mastery_icons, member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::{DisplayName, EntityAilments, EntityVitals, RemoteEntity};
@@ -120,6 +120,10 @@ const Q_HP: (f32, f32, f32, f32) = (42.0, 24.0, 76.0, 4.0);
 const Q_MP: (f32, f32, f32, f32) = (42.0, 30.0, 76.0, 4.0);
 const Q_EFFECT_HP: (f32, f32, f32, f32) = (54.0, 24.0, 64.0, 32.0);
 const Q_EFFECT_MP: (f32, f32, f32, f32) = (54.0, 30.0, 64.0, 32.0);
+
+/// The marks of the two masteries of a member stand under the picture. The code of the original
+/// makes them, so the file has none [F OpenVSRO, e404152d5: CIFQuickPartySlot::OnCreate].
+const Q_MASTERIES: [(f32, f32, f32, f32); 2] = [(-3.0, 39.0, 17.0, 17.0), (15.0, 39.0, 17.0, 17.0)];
 
 /// The lock stands at the left edge of the screen, 7 px over the first slot
 /// [F OpenVSRO, e404152d5: CIFQuickPartyWnd::OnCreate].
@@ -184,6 +188,9 @@ pub struct QuickStatus(pub usize);
 pub struct QuickRaceMark(pub usize);
 #[derive(Component)]
 pub struct QuickCrown(pub usize);
+/// The mark of a mastery: the row of the slot, and which of the two it is.
+#[derive(Component)]
+pub struct QuickMastery(pub usize, pub usize);
 #[derive(Component)]
 pub struct QuickHpFill(pub usize);
 #[derive(Component)]
@@ -215,6 +222,8 @@ struct SlotView {
     far_away: bool,
     low_hp: bool,
     low_mp: bool,
+    /// The icons of the two masteries, see [`mastery_icons`].
+    masteries: [Option<String>; 2],
     /// The icons of the skill buffs and of the ailments of a member in sight, none out of
     /// sight or with the switch off.
     buffs: Vec<String>,
@@ -345,6 +354,18 @@ fn spawn_slot_children(
         img(Q_STATUS, format!("{ART_QUICK}qpt_face_faraway.ddj")),
         Visibility::Hidden,
     ));
+    for (index, rect) in Q_MASTERIES.into_iter().enumerate() {
+        slot.spawn((
+            QuickMastery(row, index),
+            abs_node(rect, s),
+            ImageNode {
+                image_mode: NodeImageMode::Stretch,
+                ..default()
+            },
+            Visibility::Hidden,
+            Pickable::IGNORE,
+        ));
+    }
     slot.spawn((
         QuickRaceMark(row),
         img(Q_RACE, format!("{ART_COMMON}com_kindred_china16.ddj")),
@@ -527,6 +548,7 @@ pub fn compute_quick_party_views(
                         PartyPortraitSource::Race | PartyPortraitSource::None => None,
                     },
                     european: row_char.is_some_and(|row| row.code_name().starts_with("CHAR_EU")),
+                    masteries: mastery_icons(member, &tables.mastery_data),
                     name,
                     buffs,
                     ailments,
@@ -740,6 +762,25 @@ pub fn refresh_quick_party(
         // frames where the animation lands on the same cell.
         if lit && image.rect != Some(frame) {
             image.rect = Some(frame);
+        }
+    }
+}
+
+/// Show the marks of the masteries that the members have learned.
+pub fn refresh_quick_party_masteries(
+    views: Res<QuickPartyViews>,
+    asset_server: Res<AssetServer>,
+    mut marks: Query<(&QuickMastery, &mut ImageNode, &mut Visibility)>,
+) {
+    for (&QuickMastery(row, index), mut image, mut visibility) in &mut marks {
+        let view = views.0.get(row).and_then(|view| view.as_ref());
+        let icon = view.and_then(|view| view.masteries[index].as_ref());
+        visibility.set_if_neq(visible(icon.is_some()));
+        if let Some(icon) = icon {
+            let art = asset_server.load(icon);
+            if image.image != art {
+                image.image = art;
+            }
         }
     }
 }
@@ -980,6 +1021,7 @@ impl Plugin for QuickPartyPlugin {
                         compute_quick_party_views,
                         place_quick_party_slots,
                         refresh_quick_party,
+                        refresh_quick_party_masteries,
                         refresh_quick_party_effects,
                     )
                         .chain(),
@@ -1014,6 +1056,7 @@ mod tests {
             compute_quick_party_views,
             place_quick_party_slots,
             refresh_quick_party,
+            refresh_quick_party_masteries,
             refresh_quick_party_effects,
             pick_quick_party_menu_row,
         ));
@@ -1230,6 +1273,30 @@ mod tests {
             (art.image.clone(), place.left, place.top)
         };
         icons.into_iter().map(icon).collect()
+    }
+
+    /// A member with one mastery shows one mark, and a free slot shows none.
+    #[test]
+    fn a_member_shows_a_mark_for_each_mastery_he_has() {
+        let (mut app, _) = painter_app();
+        app.add_systems(Update, refresh_quick_party_masteries);
+        let marks = [0, 1].map(|index| {
+            let mark = (QuickMastery(0, index), ImageNode::default());
+            app.world_mut().spawn((mark, Visibility::Hidden)).id()
+        });
+        let mut shown = |view: Option<SlotView>| {
+            app.world_mut().resource_mut::<QuickPartyViews>().0 = vec![view];
+            app.update();
+            marks.map(|mark| *app.world().get::<Visibility>(mark).expect("a mark"))
+        };
+        let masteries = [Some("media://icon/mastery.ddj".to_string()), None];
+        let one_learned = SlotView {
+            masteries,
+            ..default()
+        };
+        let one = [Visibility::Inherited, Visibility::Hidden];
+        assert_eq!(shown(Some(one_learned)), one);
+        assert_eq!(shown(None), [Visibility::Hidden; 2]);
     }
 
     /// The ailments stand 2 px under the buffs, and in the first row when there are none.
