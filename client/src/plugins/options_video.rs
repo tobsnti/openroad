@@ -189,6 +189,10 @@ enum Requirement {
     /// drops the whole reflection term (`map::water_material`), so there is
     /// nothing for the row to switch there.
     HighWater,
+    /// The bloom switch of the config. [`apply_bloom_option`] leaves the
+    /// cameras alone while it is off, as the presets low and medium and a
+    /// `config.yaml` can have it.
+    BloomSwitch,
 }
 
 impl Requirement {
@@ -198,6 +202,7 @@ impl Requirement {
             Requirement::Always => true,
             Requirement::PbrLighting => config.graphics.render_mode == RenderMode::Pbr,
             Requirement::HighWater => config.graphics.water.quality == WaterQuality::High,
+            Requirement::BloomSwitch => config.graphics.bloom.enabled,
         }
     }
 
@@ -210,6 +215,7 @@ impl Requirement {
             Requirement::Always => None,
             Requirement::PbrLighting => Some("needs PBR lighting"),
             Requirement::HighWater => Some("water detail is low"),
+            Requirement::BloomSwitch => Some("disabled in config"),
         }
     }
 }
@@ -585,6 +591,31 @@ const DETAIL_ROWS: [DetailRow; 13] = [
 
 /// Id of the bloom row within a profile bank.
 const BLOOM_ID: u16 = 11;
+
+/// What a live row holds while its bank has nothing saved for it: on. A fresh
+/// profile is empty, and the cameras show bloom then.
+const LIVE_ROW_DEFAULT: u16 = 1;
+
+/// The value of live row `id` in `bank`. The readout, the click and
+/// [`apply_bloom_option`] all read it here, so they cannot disagree about a row
+/// nobody has touched.
+fn live_row_value(bank: &GraphicProfile, id: u16) -> u16 {
+    bank.quality.get(&id).copied().unwrap_or(LIVE_ROW_DEFAULT)
+}
+
+/// Flips live row `id` of `bank`.
+fn toggle_live_row(bank: &mut GraphicProfile, id: u16) {
+    let current = live_row_value(bank, id);
+    bank.quality.insert(id, u16::from(current == 0));
+}
+
+/// The bank of `profile`.
+fn bank_of(options: &GameOptions, profile: GraphicProfileTab) -> &GraphicProfile {
+    match profile {
+        GraphicProfileTab::One => &options.video.graphic1,
+        GraphicProfileTab::Two => &options.video.graphic2,
+    }
+}
 
 /// The original's hover help for the quality rows: `UIIT_STT_VIDIO_TTDESC_*`
 /// (textuisystem :968-984, **17** strings). The key block is spelled
@@ -1189,8 +1220,7 @@ fn spawn_detail_row(
                     GraphicProfileTab::One => &mut options.video.graphic1,
                     GraphicProfileTab::Two => &mut options.video.graphic2,
                 };
-                let current = bank.quality.get(&id).copied().unwrap_or(1);
-                bank.quality.insert(id, u16::from(current == 0));
+                toggle_live_row(bank, id);
             },
         );
     }
@@ -1240,15 +1270,35 @@ fn spawn_detail_row(
 /// What a row shows. Backed rows render their state; unbacked ones say so
 /// instead of borrowing a value word from the original's vocabulary.
 fn row_value_text(row: &DetailRow, options: &GameOptions, profile: GraphicProfileTab) -> String {
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    let value = bank.quality.get(&row.id).copied().unwrap_or_default();
+    let value = live_row_value(bank_of(options, profile), row.id);
     match row.backing {
         Backing::Live => if value == 0 { "Off" } else { "On" }.to_string(),
         // filled from the config by `refresh_config_rows`
         Backing::Config => String::new(),
+    }
+}
+
+/// What a live row needs besides its own value.
+fn live_row_requires(id: u16) -> Requirement {
+    match id {
+        BLOOM_ID => Requirement::BloomSwitch,
+        _ => Requirement::Always,
+    }
+}
+
+/// What a live row shows in the pane: its value, and the condition in the way
+/// if there is one, as [`config_row_text`] does for the rows of the config.
+fn live_row_text(
+    row: &DetailRow,
+    options: &GameOptions,
+    profile: GraphicProfileTab,
+    config: &ClientConfig,
+) -> String {
+    let text = row_value_text(row, options, profile);
+    let requires = live_row_requires(row.id);
+    match requires.unmet_note() {
+        Some(note) if !requires.met(config) => format!("{text} ({note})"),
+        _ => text,
     }
 }
 
@@ -1422,31 +1472,14 @@ fn next_resolution(modes: &[(u32, u32)], current: (u32, u32)) -> Option<(u32, u3
     }
 }
 
-/// Recolors the profile tabs and rewrites every row value when the selected
-/// profile changes.
+/// Recolors the profile tabs when the selected profile changes.
 pub(crate) fn apply_profile_tab(
     panes: Query<&VideoPane, Changed<VideoPane>>,
-    options: Res<GameOptions>,
     mut labels: Query<(&ProfileTabLabel, &mut TextColor)>,
-    // `Without<ResolutionValue>` is not cosmetic: the resolution readout is a
-    // `RowValue` too, so without it the two `&mut Text` queries overlap and
-    // Bevy's access check panics the whole schedule at startup (B0001).
-    // `refresh_row_values` below is filtered the same way.
-    mut values: Query<(&RowValue, &mut Text), (Without<ProfileTabLabel>, Without<ResolutionValue>)>,
-    mut resolution: Query<&mut Text, With<ResolutionValue>>,
 ) {
     let Some(pane) = panes.iter().next() else {
         return;
     };
-    // The two banks keep their own resolution (ids 503/504 vs 603/604), so the
-    // readout follows the tab like every quality row does.
-    let bank = match pane.profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    for mut text in resolution.iter_mut() {
-        *text = Text::new(resolution_text(bank.width, bank.height));
-    }
     for (label, mut color) in labels.iter_mut() {
         color.0 = if label.0 == pane.profile {
             ACTIVE_PROFILE_COLOR
@@ -1454,40 +1487,49 @@ pub(crate) fn apply_profile_tab(
             VALUE_COLOR
         };
     }
-    for (value, mut text) in values.iter_mut() {
-        let Some(row) = DETAIL_ROWS.iter().find(|r| r.id == value.id) else {
-            continue;
-        };
-        *text = Text::new(row_value_text(row, &options, pane.profile));
-    }
 }
 
-/// Rewrites row values after an edit, so a click shows its effect.
+/// Keeps the readouts that are not the config's showing what is in effect, in
+/// the bank of the selected tab: the two banks keep their own resolution (ids
+/// 503/504 vs 603/604), so a readout follows the tab like every quality row.
+///
+/// Every frame, like [`refresh_extra_rows`]: what a readout says also moves
+/// with the config (the bloom switch), which `options` does not tell of.
 pub(crate) fn refresh_row_values(
     options: Res<GameOptions>,
+    config: Res<ClientConfig>,
     panes: Query<&VideoPane>,
-    mut values: Query<(&RowValue, &mut Text), Without<ResolutionValue>>,
+    // `Without<ResolutionValue>` is not cosmetic: without it the two `&mut Text`
+    // queries overlap and Bevy's access check panics the whole schedule at
+    // startup (B0001).
+    mut values: Query<(&RowValue, &mut Text, &mut TextColor), Without<ResolutionValue>>,
     mut resolution: Query<&mut Text, With<ResolutionValue>>,
 ) {
-    if !options.is_changed() {
-        return;
-    }
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
+    let bank = bank_of(&options, profile);
     let wanted = resolution_text(bank.width, bank.height);
     for mut text in resolution.iter_mut() {
         if text.0 != wanted {
             *text = Text::new(wanted.clone());
         }
     }
-    for (value, mut text) in values.iter_mut() {
+    for (value, mut text, mut color) in values.iter_mut() {
         let Some(row) = DETAIL_ROWS.iter().find(|r| r.id == value.id) else {
             continue;
         };
-        *text = Text::new(row_value_text(row, &options, profile));
+        let wanted = live_row_text(row, &options, profile, &config);
+        if text.0 != wanted {
+            *text = Text::new(wanted);
+        }
+        // dimmed while the condition is unmet, as in `refresh_config_rows`
+        let wanted = if live_row_requires(row.id).met(&config) {
+            VALUE_COLOR
+        } else {
+            UNBACKED_COLOR
+        };
+        if color.0 != wanted {
+            color.0 = wanted;
+        }
     }
 }
 
@@ -1520,11 +1562,7 @@ pub(crate) fn apply_bloom_option(
         return;
     }
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
-    let on = bank.quality.get(&BLOOM_ID).copied().unwrap_or(1) != 0;
+    let on = live_row_value(bank_of(&options, profile), BLOOM_ID) != 0;
 
     for (entity, target, scaled) in cameras.iter() {
         if !shows_the_world(target, scaled) {
@@ -1838,6 +1876,36 @@ mod tests {
             row_value_text(bloom, &options, GraphicProfileTab::Two),
             "Off"
         );
+    }
+
+    /// A profile nobody has touched is empty, and the cameras show bloom then.
+    /// The row said Off, and the first click turned bloom off with the row
+    /// still saying Off.
+    #[test]
+    fn a_fresh_profile_shows_bloom_on_and_the_first_click_turns_it_off() {
+        let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
+        let mut options = GameOptions::default();
+        let shown = |options: &GameOptions| row_value_text(bloom, options, GraphicProfileTab::One);
+        assert_eq!(shown(&options), "On");
+        toggle_live_row(&mut options.video.graphic1, BLOOM_ID);
+        assert_eq!(shown(&options), "Off");
+        toggle_live_row(&mut options.video.graphic1, BLOOM_ID);
+        assert_eq!(shown(&options), "On");
+    }
+
+    /// With the bloom switch off in the config (the presets low and medium have
+    /// it so) the row changes nothing, and says what stands in its way.
+    #[test]
+    fn bloom_that_the_config_switches_off_says_so() {
+        let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
+        let options = GameOptions::default();
+        let shown =
+            |config: &ClientConfig| live_row_text(bloom, &options, GraphicProfileTab::One, config);
+        let mut config = test_config();
+        config.graphics.bloom.enabled = true;
+        assert_eq!(shown(&config), "On");
+        config.graphics.bloom.enabled = false;
+        assert_eq!(shown(&config), "On (disabled in config)");
     }
 
     /// The grass rows are openroad additions, and #366 is the reason: the
