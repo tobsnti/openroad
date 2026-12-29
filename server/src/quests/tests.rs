@@ -248,10 +248,25 @@ pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
     refdata(tables().map(|table| table.replace(said, instead))).unwrap()
 }
 
+/// The three quests and [`HEARTS`], as the user's data has it.
+pub(crate) fn given_hearts() -> RefData {
+    let mut tables = tables();
+    let keys = format!("SN_{HEARTS}\tSN_PAY_{HEARTS}\txxx\tSN_PAYCON_{HEARTS}\tSN_NN_{HEARTS}");
+    tables[0] += &format!("1\t29\t{HEARTS}\t20\t<KOR>\t{keys}\tSN_NC_{HEARTS}\t\n");
+    let none = ["xxx"; 7].join("\t");
+    tables[1] += &format!("{HEARTS}\t<KOR>\t0\txxx\t1\tSN_CON_{HEARTS}\t{none}\t0\txxx\txxx\t0\n");
+    refdata(tables).unwrap()
+}
+
 /// The row of an item of which a slot holds 250.
 fn item(id: &str, code: &str) -> String {
+    item_by(id, code, "250")
+}
+
+/// The row of an item of which a slot holds `most`.
+fn item_by(id: &str, code: &str, most: &str) -> String {
     let kind = [(9, "3"), (10, "3"), (11, "9")];
-    let more = [(1, id), (2, code), (13, "180000"), (21, "1"), (57, "250")];
+    let more = [(1, id), (2, code), (13, "180000"), (21, "1"), (57, most)];
     row(161, &[&kind[..], &more].concat())
 }
 
@@ -272,6 +287,12 @@ fn listed([list, visits]: [&str; 2], tables: [String; 8]) -> Result<RefData, Str
         ("3953", "ITEM_QNO_EU_SPECIAL_1_02"),
     ] {
         data.add_items(&item(id, code)).unwrap();
+    }
+    for (id, code, most) in [
+        ("3673", "ITEM_QSP_ALL_POTION_1_01", "5"),
+        ("3674", "ITEM_QSP_ALL_POTION_1_02", "50"),
+    ] {
+        data.add_items(&item_by(id, code, most)).unwrap();
     }
     for (id, code, kind) in [
         ("2010", "NPC_CH_SPECIAL", "2"),
@@ -412,8 +433,9 @@ fn the_users_quests_can_be_given() {
     let apart = ["=normal", "=champion", "=giant"];
     let tells_apart = |line: &&str| apart.iter().any(|rarity| line.contains(rarity));
     let listed = tsv::lines(LIST).filter(|line| champions || !tells_apart(line));
-    assert_eq!(quests.len(), listed.count());
-    for quest in quests {
+    let (hearts, others): (Vec<_>, Vec<_>) = quests.iter().partition(|quest| quest.code == HEARTS);
+    assert_eq!((hearts.len(), others.len()), (1, listed.count()));
+    for quest in others {
         let code = quest.code.as_str();
         let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
         assert!(quest.after.iter().all(given), "{code} follows another");
