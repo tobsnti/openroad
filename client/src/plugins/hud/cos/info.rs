@@ -529,7 +529,6 @@ pub fn apply_cos_info(
     mut hp_fill: Query<&mut Node, (With<CosHpFill>, Without<CosHgpFill>, Without<CosExpFill>)>,
     mut exp_fill: Query<&mut Node, (With<CosExpFill>, Without<CosHgpFill>, Without<CosHpFill>)>,
 ) {
-    let ui_strings = &tables.ui_strings;
     let char_data = &tables.character_data;
     let level_data = &tables.level_data;
     let cos = shown.get();
@@ -573,12 +572,7 @@ pub fn apply_cos_info(
     for (field, mut text, mut color) in values.iter_mut() {
         let value = match (field, cos) {
             (_, None) => String::new(),
-            // Vanilla's own placeholder, not a blank: an unnamed pet reads
-            // "No name" here, the same string the original defaults this plate
-            // to (`crate::plugins::cos::spawn::COS_NO_NAME_KEY`).
-            (CosInfoField::Name, Some(cos)) => {
-                crate::plugins::cos::spawn::pet_display_name(cos.name(), &ui_strings)
-            }
+            (CosInfoField::Name, Some(cos)) => cos.shown_name(&tables),
             (CosInfoField::Level, Some(_)) => {
                 level.map(|level| level.to_string()).unwrap_or_default()
             }
