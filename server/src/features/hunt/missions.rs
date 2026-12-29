@@ -204,6 +204,10 @@ fn done(world: &mut World, missions: &[Mission], mission: &Mission, uid: u32) {
         }
     };
     let before = world.state_mut::<Missions>().0.insert(id, anew);
+    if before.as_ref().is_some_and(|before| before.ends.is_some()) {
+        // the original client leaves a reward alone that it has already
+        tell_over(world, id);
+    }
     send_away(world, before.and_then(|before| before.brought));
     let stand = match mission.shown {
         true => MissionStand::Goal { count: 0, goal },

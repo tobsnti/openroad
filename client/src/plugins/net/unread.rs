@@ -38,7 +38,6 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB4E0, "ShrinePointsResponse"),
     (0x34E1, "ShrineSignUpdate"),
     // The window of the winter missions, which comes next.
-    (0x34F2, "ServerMission"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

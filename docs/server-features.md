@@ -424,8 +424,9 @@ With `calendar` a festival begins and ends by itself on its days, which are thos
 begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
 what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
 
-While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2),
-but it does not show them yet.
+While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2).
+It tells when one begins, is done or ends. A small window at the top right counts the snowmen, and a mark
+at the edge of the screen closes it and opens it again. More experience has a sign next to the buffs.
 
 | Number | What counts | How many it takes | What it brings |
 |---|---|---|---|
