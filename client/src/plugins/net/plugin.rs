@@ -147,8 +147,8 @@ pub struct GatewayServiceDisconnected;
 
 /// Opcodes the original client receives and deliberately discards, so ours must
 /// not report them as unhandled. `0x2110`'s branch in the original's receive loop
-/// skips the whole body without reading a byte (`sro_client.exe 00842ff0:90-92`)
-/// and it appears in none of its registration tables; there is no layout to wire.
+/// skips the whole body without reading a byte, and it appears in none of its
+/// registration tables; there is no layout to wire.
 const KNOWN_IGNORED_OPCODES: &[u16] = &[0x2110];
 
 /// Decode and emit one received packet, or log why it could not be.
@@ -513,9 +513,9 @@ mod tests {
     use crate::plugins::net::agent::AgentConnectionBundle;
     use crate::plugins::net::unread::DECODED_UNREAD;
 
-    /// `0x2110` is received and dropped by the original without reading its body
-    /// (`00842ff0:90-92`), so it must be listed as known-and-ignored rather than
-    /// wired — and it must stay out of the `packets!` macro.
+    /// `0x2110` is received and dropped by the original without reading its body,
+    /// so it must be listed as known-and-ignored rather than wired — and it must
+    /// stay out of the `packets!` macro.
     #[test]
     fn known_ignored_opcodes_cover_0x2110_and_it_stays_unwired() {
         assert!(KNOWN_IGNORED_OPCODES.contains(&0x2110));

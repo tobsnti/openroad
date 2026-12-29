@@ -1588,7 +1588,7 @@ mod tests {
 // claim was last measured before the #454 body fix. A typed request cannot
 // express the negative control the experiment needs (an opcode the server has
 // no handler for at all), so this sends a frame built by hand: opcode + body
-// bytes, encryption flag 0, exactly like the original's FUN_00841780(op, 0).
+// bytes, encryption flag 0, exactly like the original's own sender.
 //
 // It starts `NETCHECK_PROBE_DELAY` seconds after the world join (default 5),
 // sends the frames in order, and logs the wire bytes with a millisecond

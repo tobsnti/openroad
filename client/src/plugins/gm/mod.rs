@@ -149,10 +149,10 @@ fn dispatch_slash_commands(
 }
 
 /// itemdata `TypeID1` of the item family — the original's own gate on
-/// `/makeitem`'s first argument (`0x005484xx`, `tid & 0x1C == 0x0C`).
+/// `/makeitem`'s first argument (`tid & 0x1C == 0x0C`).
 const ITEM_TYPE_ID1: u32 = 3;
 /// itemdata `TypeID2` of the stackable (ETC) family, which is the branch the
-/// original clamps the count on (`0x00538410`, `tid & 0x60 == 0x60`).
+/// original clamps the count on (`tid & 0x60 == 0x60`).
 const ETC_TYPE_ID2: u32 = 3;
 
 /// Which table a command's first argument names, for the error message.
