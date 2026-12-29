@@ -167,6 +167,7 @@ impl Plugin for CommunityPlugin {
                     guild::update_guild_info,
                     guild::update_guild_notice,
                     hostile::update_hostile_guilds,
+                    letter::cover_letters,
                     letter::update_letter_list,
                     members::update_guild_members,
                     rights::update_guild_rights,

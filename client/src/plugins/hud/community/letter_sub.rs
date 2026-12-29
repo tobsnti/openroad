@@ -52,7 +52,7 @@ use crate::plugins::hud::community::page::{
 use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, tiles, BLACKSQUARE_PIECE};
 use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{spawn_modal_frame, MODAL_SCRIM};
+use crate::plugins::hud::modal_dialog::spawn_modal_frame;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
@@ -211,12 +211,13 @@ pub fn apply_letter_sub_window(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(MODAL_SCRIM),
+            // The player goes on with the game around the letter.
+            Pickable::IGNORE,
             layer::QUESTION,
             UiTargetCamera(camera),
         ))
-        .with_children(|scrim| {
-            scrim
+        .with_children(|screen| {
+            screen
                 .spawn((
                     TabGroup::modal(),
                     Node {

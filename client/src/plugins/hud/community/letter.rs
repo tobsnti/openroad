@@ -80,6 +80,10 @@ pub struct LetterRowBar {
     pub piece: &'static str,
 }
 
+/// Lies over the page while a letter is open.
+#[derive(Component)]
+pub struct LetterCover;
+
 /// The `GDR_LETTER_NUMBER` readout.
 #[derive(Component)]
 pub struct LetterCountText;
@@ -136,6 +140,29 @@ pub fn spawn_letter_page(
         };
     }
     spawn_guild_letter(page, asset_server, s);
+
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    page.spawn((LetterCover, whole, Visibility::Hidden));
+}
+
+/// Nothing on the page can be pressed while a letter is open over it. The rest of the screen
+/// can [F OpenVSRO, e404152d5].
+pub fn cover_letters(
+    state: Res<CommunityState>,
+    mut covers: Query<&mut Visibility, With<LetterCover>>,
+) {
+    let cover = match state.letter_sub {
+        LetterSubWindow::None => Visibility::Hidden,
+        _ => Visibility::Inherited,
+    };
+    for mut shown in &mut covers {
+        shown.set_if_neq(cover);
+    }
 }
 
 /// `25-12-25 Afternoon 01:47`: the hours after 12 count anew, and the one after
@@ -287,6 +314,36 @@ pub fn update_letter_list(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::community::letter_sub::LetterSubRoot;
+    use crate::plugins::hud::community::model::CommunityPage;
+    use crate::plugins::hud::window_smoke::hud_app;
+
+    /// A letter lies over its page alone: the page cannot be pressed, the rest of the
+    /// screen can.
+    #[test]
+    fn an_open_letter_covers_its_page_alone() {
+        let mut app = hud_app();
+        let mut cover = |letter_sub| {
+            *app.world_mut().resource_mut::<CommunityState>() = CommunityState {
+                open: true,
+                page: CommunityPage::Letter,
+                letter_sub,
+            };
+            app.update();
+            let world = app.world_mut();
+            let mut covers = world.query_filtered::<&Visibility, With<LetterCover>>();
+            *covers.single(world).unwrap()
+        };
+        assert_eq!(cover(LetterSubWindow::None), Visibility::Hidden);
+        let letter = LetterSubWindow::Read {
+            sender: "Rina".into(),
+            text: "See you at the gate.".into(),
+        };
+        assert_eq!(cover(letter), Visibility::Inherited);
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<&Pickable, With<LetterSubRoot>>();
+        assert_eq!(roots.single(world).unwrap(), &Pickable::IGNORE);
+    }
 
     /// The heads of the columns lie side by side up to the strip's cap, and a
     /// row's cells inside its plate.
