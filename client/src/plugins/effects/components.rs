@@ -61,8 +61,6 @@ pub struct OneShotEffect;
 pub enum Lifespan {
     /// The effect itself: its frames run on until it is despawned.
     WhileRootLives,
-    /// Never dies. After its first frame it stays on the second for good.
-    Endless(u32),
     /// Dies at the end of its program.
     Once(u32),
     /// Starts its program over, keeping its place and its speed.
@@ -112,8 +110,7 @@ impl EffectNode {
     /// The frame of its program on a step of its life.
     pub fn frame(&self, step: u32) -> u32 {
         match self.lifespan {
-            Lifespan::Endless(_) => step.min(1),
-            Lifespan::Loop(length) => step % length.max(1),
+            Lifespan::Loop(length) => step % length,
             _ => step,
         }
     }
@@ -125,21 +122,15 @@ impl EffectNode {
 
     /// Seconds into its program.
     pub fn time(&self) -> f32 {
-        match self.lifespan {
-            Lifespan::Endless(_) if self.step > 0 => 1.0 / EFFECT_FPS,
-            _ => self.frame(self.step) as f32 / EFFECT_FPS + self.rest,
-        }
+        self.frame(self.step) as f32 / EFFECT_FPS + self.rest
     }
 
     /// Normalized life fraction in [0, 1] used to sample keyframe graphs.
     pub fn life_frac(&self) -> f32 {
         match self.lifespan {
             Lifespan::WhileRootLives => 0.0,
-            Lifespan::Endless(length)
-            | Lifespan::Once(length)
-            | Lifespan::Loop(length)
-            | Lifespan::Retired(length) => {
-                (self.time() * EFFECT_FPS / length.max(1) as f32).clamp(0.0, 1.0)
+            Lifespan::Once(length) | Lifespan::Loop(length) | Lifespan::Retired(length) => {
+                (self.time() * EFFECT_FPS / length as f32).min(1.0)
             }
         }
     }

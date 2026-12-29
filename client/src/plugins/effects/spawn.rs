@@ -387,21 +387,17 @@ fn frames_until_gone(effect: &EfStoredEffect, node: usize, source_frames: u32) -
 }
 
 /// The lifespan of a particle by the lifetime command of its node.
-/// NeverExtinct is also the serialized default. `starts_over` is the root
-/// node of an effect that plays on and on: it comes anew instead of dying.
+/// `starts_over` is the root node of an effect that plays on and on: it comes
+/// anew instead of dying. No node that emits is NeverExtinct (3,730 files).
 ///
 /// [F OpenVSRO, e404152d5]
 pub fn lifespan_of(node: &EfStoredObject, starts_over: bool) -> Lifespan {
     let length = node_program_len(node);
-    let mut controllers = node.controllers.iter();
-    if controllers.any(|c| matches!(c, EfController::NormalTimeLoopLife)) {
-        return Lifespan::Loop(length);
-    }
-    match node.lifetime.as_ref().map(|lifetime| &lifetime.command) {
-        Some(EffectCommand::NormalTimeLoop) => Lifespan::Loop(length),
-        Some(EffectCommand::NormalTimeExtinct) if starts_over => Lifespan::Loop(length),
-        Some(EffectCommand::NormalTimeExtinct) => Lifespan::Once(length),
-        _ => Lifespan::Endless(length),
+    let lifetime = node.lifetime.as_ref().map(|lifetime| &lifetime.command);
+    if starts_over || matches!(lifetime, Some(EffectCommand::NormalTimeLoop)) {
+        Lifespan::Loop(length)
+    } else {
+        Lifespan::Once(length)
     }
 }
 

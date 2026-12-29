@@ -100,9 +100,8 @@ has:
 
 - `NormalTimeExtinct`: it dies after the last frame. If the effect plays on and
   on, the particles of the root node start over instead.
-- `NormalTimeLoop`: it starts over.
-- `NeverExtinct`: it never dies. After frame 0 it stays on frame 1, so its graphs
-  stand still and it emits only on these two frames.
+- `NormalTimeLoop` (259 nodes): it starts over.
+- `NeverExtinct` (130 nodes): only on nodes without a `StaticEmit`.
 
 Starting over leaves its place and its speed as they are. A dead particle is not
 drawn any more, but it moves on for as long as one that it emitted is alive,

@@ -741,20 +741,6 @@ pub mod tests {
     }
 
     #[test]
-    fn what_never_dies_stays_on_its_second_frame() {
-        let endless = EfStoredObject {
-            lifetime: None,
-            ..node([0, 1, 1, 1], 10, &[1, 2])
-        };
-        let (second, third) = (node([1, 1, 1, 3], 50, &[]), node([2, 5, 1, 3], 50, &[]));
-        let mut stage = Stage::once(effect([endless, second, third]));
-        stage.frames(5);
-        assert_eq!(stage.ages(0), [5]);
-        assert_eq!(stage.ages(1), [4, 3, 2]);
-        assert!(stage.ages(2).is_empty());
-    }
-
-    #[test]
     fn of_an_effect_that_plays_on_only_the_first_node_starts_over() {
         let nodes = || effect([node([0, 1, 1, 1], 3, &[1]), node([0, 1, 1, 9], 2, &[])]);
         let (mut lasting, mut once) = (Stage::new(nodes()), Stage::once(nodes()));
@@ -792,7 +778,7 @@ pub mod tests {
             rest: 0.0,
             due: 0,
             born: 0,
-            lifespan: Lifespan::Endless(20),
+            lifespan: Lifespan::Loop(20),
             root,
         };
         let late = world.spawn(late).id();
