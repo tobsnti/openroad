@@ -44,11 +44,7 @@ fn give_tip(
     if !toggle_on(&options, ARE_WANTED) {
         return;
     }
-    let country = match *race {
-        SkillTreeRace::Chinese => 0,
-        SkillTreeRace::European => 1,
-    };
-    let tips = tables.tips.of(country, progress.level);
+    let tips = tables.tips.of(race.country(), progress.level);
     let tip = tips.choose(&mut rand::rng());
     if let Some(text) = tip.and_then(|key| tables.game_guide.text(key)) {
         log.tell(text);
