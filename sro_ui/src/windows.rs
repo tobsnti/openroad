@@ -342,7 +342,8 @@ fn build_windows<S: UiStringsSource>(
                     .map(|e| e.rect)
             }
         };
-        let doc = LayoutDoc::from_resinfo(&file, text);
+        let mut doc = LayoutDoc::from_resinfo(&file, text);
+        doc.fill_parts();
         let found = match places {
             None => doc.windows.into_iter().find(|w| w.section == section),
             Some(places) => {
