@@ -13,6 +13,7 @@
 use std::f32::consts::TAU;
 use std::mem;
 
+use packets::agent::guild_leadership::{GuildMasterTransferAck, GuildMasterTransferRequest};
 use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
@@ -38,6 +39,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.persist::<Squads>("cos_mercenaries", MIGRATIONS);
     r.item_use((3, 3, 12, 1), may_call, call);
     r.handle(release, Phases::GAME);
+    r.bars_request::<GuildMasterTransferRequest>(keeps_the_guild);
     r.timer(Stage::Ai, look);
     r.timer(Stage::Timers, tend);
     r.on_enter(arrives);
@@ -71,6 +73,10 @@ const OTHER_PEOPLE: u16 = 0x18D2;
 const NO_SUCH_SOLDIER: u16 = 0x1811;
 /// Who has soldiers out calls none more [F OpenVSRO, e404152d5: CGObjPC_COSManager::CanSummon].
 const ONE_IS_OUT: u16 = 0x18C9;
+
+/// What a master is told that hands its guild over while the lock holds, as its soldiers are its
+/// own [F OpenVSRO, e404152d5: CGuildManager::RequestB103].
+const HANDS_OVER_WITH_SOLDIERS: u16 = 0x4C55;
 
 /// How long after a call the next is refused, in seconds [F OpenVSRO, e404152d5:
 /// CGObjPC_COSManager::OnCOSJob, CTimedJobManager::AddJob].
@@ -114,6 +120,15 @@ fn may_call(world: &World, uid: u32, scroll: u32) -> Result<(), u16> {
         ),
         (soldier.is_none(), NO_SUCH_SOLDIER),
     ])
+}
+
+/// Who called soldiers does not hand its guild over until the lock on calling more is over.
+fn keeps_the_guild(world: &World, uid: u32, _: &GuildMasterTransferRequest) -> Option<Vec<Packet>> {
+    let owner = world.player(uid)?.character.id;
+    let squad = world.state::<Squads>().0.get(owner)?;
+    let refusal = GuildMasterTransferAck::of(Err(HANDS_OVER_WITH_SOLDIERS));
+    let locked = squad.locked_until > unix_now();
+    locked.then(|| vec![Packet::GuildMasterTransferAck(refusal)])
 }
 
 /// Whether the character `uid` has soldiers in the world.

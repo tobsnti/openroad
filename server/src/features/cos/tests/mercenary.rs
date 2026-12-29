@@ -3,6 +3,7 @@
 
 use packets::agent::entity_spawn::SpawnKind;
 use packets::agent::guild::GuildCreateRequest;
+use packets::agent::guild_leadership::GuildMasterTransferRequest;
 use packets::agent::pet::{CosKind, MercenariesReleaseRequest};
 use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 
@@ -361,4 +362,24 @@ fn the_soldiers_and_the_lock_outlive_a_restart_of_the_server() {
     assert_eq!(hp, [123, LEVEL_20_HP, LEVEL_20_HP]);
     send(&mut world, hero, MercenariesReleaseRequest);
     assert_eq!(read(&mut world, hero, SLOT), [refused(0x18BF)]);
+}
+
+/// Its soldiers are its own, so a master that called them hands its guild over no sooner than
+/// the lock on calling more is over.
+#[test]
+fn a_master_does_not_hand_its_guild_over_while_the_lock_holds() {
+    let (mut world, [(hero, _), ..]) = scene(3);
+    let general = npc(&world, 2021);
+    let hand_over = |world: &mut World| {
+        let request = GuildMasterTransferRequest {
+            npc_unique_id: general,
+            member_id: 99,
+        };
+        send(world, hero, request);
+        frames(world, hero)
+    };
+    let locked = [(0xB103, vec![2, 0x55, 0x4C])];
+    assert_ne!(hand_over(&mut world), locked);
+    read(&mut world, hero, SLOT);
+    assert_eq!(hand_over(&mut world), locked);
 }

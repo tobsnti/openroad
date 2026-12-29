@@ -1594,6 +1594,12 @@ const GUILD: &[ErrorRow] = &[
         fallback: "The current name is invalid because it includes special or invalid letters",
     },
     ErrorRow {
+        code: 0x4C55,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_LEAVE_MASTER_ERROR",
+        fallback: "When guild mercenary is summoned, guild master cannot pass its authority.",
+    },
+    ErrorRow {
         code: 0x4C60,
         shown: Shown::Both,
         key: "UIIT_STT_ERR_COMMON_TOO_FAR",
