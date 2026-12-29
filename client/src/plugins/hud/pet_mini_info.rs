@@ -13,7 +13,8 @@
 //! the attack pet's alone (`TypeID4` 3): a grab pet that is out has no panel.
 //! The warning at low HP blinks on the clock of the player's own warning, and the
 //! buff viewer under the panel shows what the pet's body in the world wears —
-//! the same `ActiveBuffs` and `EntityAilments` the target window's row reads.
+//! the same `ActiveBuffs` and `EntityAilments` the target window's row reads, and
+//! the same pictures, which say under the pointer what they are.
 //!
 //! Where each readout comes from. `CosState` (#656) carries the summoned COS —
 //! its name and its HGP (per-10,000, `0x30C9` type 4). **HP does not ride the
@@ -35,14 +36,16 @@ use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
-use crate::plugins::hud::magic_state_board::ailment_icon;
+use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::player_mini_info::{caution_frame, PlayerMiniInfoRoot};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::format_template;
-use crate::plugins::hud::target_window::fill_icon_row;
+use crate::plugins::hud::target_window::{
+    ailment_pictures, buff_picture, fill_effect_row, EffectIcon, Effects,
+};
 use crate::plugins::net::entities::{EntityAilments, EntityVitals, NetworkEntities};
-use crate::plugins::skills::status::ActiveBuffs;
+use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
 use crate::plugins::textdata::Tables;
 
 // --- Layout constants -------------------------------------------------------
@@ -53,8 +56,13 @@ const PANEL_RECT: (f32, f32, f32, f32) = (53.0, 55.0, 154.0, 40.0);
 const PANEL_ATLAS_RECT: (f32, f32, f32, f32) = (867.0, 71.0, 154.0, 40.0);
 const WINDOW_ATLAS: &str = "media://interface/ifcommon/window_all.ddj";
 
-/// `GDR_PET_MINI_PICTURE:CIFStaticWithPictureClip` `4,4,32,32`.
+/// `GDR_PET_MINI_PICTURE:CIFStaticWithPictureClip` `4,4,32,32`: the icon of the pet, 32 pixels
+/// wide as the control is, with the opacity of the control's own art, `pmi_pet_face.ddj`
+/// [F OpenVSRO, e404152d5: CIFStaticWithPictureClip::DispatchEnabledPhases].
 const PICTURE_RECT: (f32, f32, f32, f32) = (4.0, 4.0, 32.0, 32.0);
+/// That art is a disc 24 wide in the middle of 28 pixels [V PK2], stretched over the control: so
+/// much of the icon is not seen at each side.
+const PICTURE_RIM: f32 = PICTURE_RECT.2 * 2.0 / 28.0;
 /// `GDR_PET_MINI_TXT_NAME:CIFStatic` `44,7,73,13`.
 const NAME_RECT: (f32, f32, f32, f32) = (44.0, 7.0, 73.0, 13.0);
 /// `GDR_PET_MINI_TXT_LEVEL:CIFStatic` `118,7,34,13`.
@@ -86,8 +94,8 @@ const CAUTION: Flipbook = Flipbook {
 /// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateChildrenAndOrder].
 const LOW_HP: f32 = 0.3;
 /// `GDR_PET_MINI_BUFF:CIFBuffViewer` `32,39,0,0` — the buff viewer. A `0,0` size says that it
-/// takes the size of its rows: one of skill buffs, and under it one of ailments, `AILMENT_ROW_GAP`
-/// further down. Each row holds seven pictures of 14 on a pitch of 17
+/// takes the size of its rows: one of skill buffs, and under it one of curses and ailments,
+/// `AILMENT_ROW_GAP` further down. Each row holds seven pictures of 14 on a pitch of 17
 /// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateStatusEffects, CIFBuffViewer::ArrangeBuffSlots].
 const EFFECTS_AREA: Area = (32.0, 39.0, 0.0, 0.0);
 const EFFECT_COLUMNS: usize = 7;
@@ -99,7 +107,8 @@ const AILMENT_ROW_GAP: f32 = 2.0;
 /// number [F OpenVSRO, e404152d5: CIFPetMiniInfo::BindPet].
 const LEVEL_FORMAT: &str = "UIIT_STT_LV_LEVEL";
 
-const NAME_COLOR: Color = Color::srgb(0.92, 0.92, 0.92);
+/// `FontColor="255,255,217,83"` of the level; the name is white [V PK2].
+const LEVEL_COLOR: Color = Color::srgb_u8(255, 217, 83);
 
 // --- Markers ----------------------------------------------------------------
 
@@ -131,12 +140,11 @@ pub struct PetMiniInfoHpFill;
 #[derive(Component)]
 pub struct PetMiniInfoCaution;
 
-/// A row of the buff viewer: the skill buffs of the pet, or under them its ailments.
+/// A row of the buff viewer: the skill buffs of the pet, or under them what ails it.
 #[derive(Component)]
 pub struct PetMiniInfoEffects {
     ailments: bool,
-    /// The pictures it holds.
-    shown: Vec<String>,
+    shown: Option<Effects>,
 }
 
 /// The pet the panel is about. The original binds it to the attack pet alone — `TypeID4` 3, the
@@ -174,16 +182,20 @@ pub fn spawn_pet_mini_info(
                 // A click on the pet is none on the panel of its owner.
                 .observe(|mut click: On<PointerClick>| click.propagate(false))
                 .with_children(|pet| {
+                    let (x, y, width, height) = PICTURE_RECT;
+                    let (rim, rims) = (PICTURE_RIM, 2.0 * PICTURE_RIM);
                     pet.spawn((
                         PetMiniInfoPicture,
-                        abs_node(PICTURE_RECT, s),
-                        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
+                        Node {
+                            border_radius: BorderRadius::MAX,
+                            ..plate_node((x + rim, y + rim, width - rims, height - rims))
+                        },
                         Pickable::IGNORE,
                     ));
                     pet.spawn((
                         PetMiniInfoName,
                         Text::new(""),
-                        TextColor(NAME_COLOR),
+                        TextColor(Color::WHITE),
                         text_line(&fonts, 0, Justify::Left, NAME_RECT),
                     ));
                     // `GDR_PET_MINI_TXT_LEVEL` — the pet's own level off
@@ -191,8 +203,8 @@ pub fn spawn_pet_mini_info(
                     pet.spawn((
                         PetMiniInfoLevel,
                         Text::new(""),
-                        TextColor(NAME_COLOR),
-                        text_line(&fonts, 0, Justify::Right, LEVEL_RECT),
+                        TextColor(LEVEL_COLOR),
+                        text_line(&fonts, 0, Justify::Left, LEVEL_RECT),
                     ));
                     // Both gauges are the shared three-node CIFGauge recipe
                     // (`hud/gauge.rs`, #630): the art is never resized, the
@@ -256,7 +268,7 @@ pub fn spawn_pet_mini_info(
                             viewer.spawn((
                                 PetMiniInfoEffects {
                                     ailments,
-                                    shown: Vec::new(),
+                                    shown: None,
                                 },
                                 Node {
                                     display: Display::None,
@@ -326,8 +338,8 @@ pub fn refresh_pet_mini_info(
 /// The HP gauge and the warning over it. They run every frame rather than on `CosState` change,
 /// because they track the entity's own vitals — which move without any COS packet arriving.
 ///
-/// The warning blinks while HP is a third or less and not none. Its frame is that of the player's
-/// own warning ([`caution_frame`]), so the two are lit in step
+/// The warning blinks while HP is at [`LOW_HP`] or under and not none. Its frame is that of the
+/// player's own warning ([`caution_frame`]), so the two are lit in step
 /// [F OpenVSRO, e404152d5: CIFPetMiniInfo::UpdateChildrenAndOrder].
 pub fn refresh_pet_vitals(
     time: Res<Time>,
@@ -373,27 +385,26 @@ pub fn refresh_pet_vitals(
     }
 }
 
-/// What the body of a pet wears, as the two rows of the original's viewer: the icons of its skill
-/// buffs in the order it holds them, and the ailments the server reports, lowest bit first. A buff
-/// without an icon is left out, and a row stops at [`EFFECT_COLUMNS`]: nothing is added to a full
-/// one [F OpenVSRO, e404152d5: CIFBuffViewer::AddSkillBuff, CIFBuffViewer::AddAbnormalState].
-fn worn_icons(
+/// What the body of a pet wears, as the two rows of the original's viewer: its skill buffs in the
+/// order it holds them, and the curses among them before the ailments the server reports, lowest
+/// bit first. A buff without an icon is left out, and a row stops at [`EFFECT_COLUMNS`]: nothing is
+/// added to a full one
+/// [F OpenVSRO, e404152d5: CIFBuffViewer::AddSkillBuff, CIFBuffViewer::AddAbnormalState].
+fn worn_effects(
     buffs: Option<&ActiveBuffs>,
     ailments: Option<&EntityAilments>,
-) -> (Vec<String>, Vec<String>) {
-    let buffs = buffs
-        .into_iter()
-        .flat_map(|held| held.0.iter())
-        .filter_map(|buff| buff.icon.clone())
-        .take(EFFECT_COLUMNS)
-        .collect();
-    let ailments = ailments
-        .into_iter()
-        .flat_map(|ailing| ailing.0.ailments())
-        .map(ailment_icon)
-        .take(EFFECT_COLUMNS)
-        .collect();
-    (buffs, ailments)
+    is_curse: impl Fn(&BuffInstance) -> bool,
+) -> [Vec<EffectIcon>; 2] {
+    let held = buffs.into_iter().flat_map(|buffs| &buffs.0);
+    let (curses, buffs): (Vec<_>, Vec<_>) = held.partition(|buff| is_curse(buff));
+    let ailments = ailments.map(|ailing| ailing.0).unwrap_or_default();
+    let curses = curses.into_iter().filter_map(buff_picture);
+    let ailing = curses.chain(ailment_pictures(ailments));
+    let buffs = buffs.into_iter().filter_map(buff_picture);
+    [
+        buffs.take(EFFECT_COLUMNS).collect(),
+        ailing.take(EFFECT_COLUMNS).collect(),
+    ]
 }
 
 /// The viewer of the pet: what its body in the world wears, as the rows of pictures. The original
@@ -402,7 +413,8 @@ fn worn_icons(
 pub fn refresh_pet_mini_effects(
     cos: Res<CosState>,
     index: Res<NetworkEntities>,
-    bodies: Query<(Option<&ActiveBuffs>, Option<&EntityAilments>)>,
+    tables: Res<Tables>,
+    bodies: Query<(Entity, Option<&ActiveBuffs>, Option<&EntityAilments>)>,
     mut rows: Query<(Entity, &mut PetMiniInfoEffects, &mut Node)>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
@@ -410,23 +422,36 @@ pub fn refresh_pet_mini_effects(
     let body = attack_pet(&cos)
         .and_then(|pet| index.get(pet.unique_id))
         .and_then(|body| bodies.get(body).ok());
-    let (buffs, ailments) = body
-        .map(|(buffs, ailments)| worn_icons(buffs, ailments))
-        .unwrap_or_default();
+    let is_curse = |buff: &BuffInstance| {
+        let row = buff
+            .skill_id
+            .and_then(|id| tables.skill_data.get(&(id as i32)));
+        row.is_some_and(|row| row.carries("bbuf"))
+    };
+    let worn = body.map(|(body, buffs, ailments)| {
+        let bearer = Bearer {
+            body,
+            is_own_pet: true,
+        };
+        worn_effects(buffs, ailments, is_curse).map(|icons| Effects { bearer, icons })
+    });
     for (row, mut effects, mut node) in rows.iter_mut() {
-        let icons = if effects.ailments { &ailments } else { &buffs };
-        if effects.shown == *icons {
+        let wanted = worn
+            .as_ref()
+            .map(|rows| &rows[usize::from(effects.ailments)]);
+        let wanted = wanted.filter(|effects| !effects.icons.is_empty());
+        if effects.shown.as_ref() == wanted {
             continue;
         }
         // A row with nothing to show takes no room: without skill buffs the ailments stand where
         // they would, 2 below the origin of the viewer.
-        node.display = if icons.is_empty() {
-            Display::None
-        } else {
+        node.display = if wanted.is_some() {
             Display::Flex
+        } else {
+            Display::None
         };
-        fill_icon_row(&mut commands, &asset_server, row, icons, node.height);
-        effects.shown = icons.clone();
+        fill_effect_row(&mut commands, &asset_server, row, wanted, node.height);
+        effects.shown = wanted.cloned();
     }
 }
 
@@ -444,10 +469,15 @@ pub fn show_pet_picture(
     let row = attack_pet(&cos);
     let row = row.and_then(|pet| tables.character_data.get(&(pet.ref_obj_id as i32)));
     let icon = row.and_then(|row| row.icon_path());
+    let (rim, end) = (PICTURE_RIM, PICTURE_RECT.2 - PICTURE_RIM);
     for well in wells.iter() {
         let mut well = commands.entity(well);
         match &icon {
-            Some(path) => well.insert(ImageNode::new(asset_server.load(path.clone()))),
+            Some(path) => well.insert(ImageNode {
+                image: asset_server.load(path.clone()),
+                rect: Some(Rect::new(rim, rim, end, end)),
+                ..default()
+            }),
             None => well.remove::<ImageNode>(),
         };
     }
@@ -457,9 +487,9 @@ pub fn show_pet_picture(
 mod test {
     use super::*;
     use crate::plugins::cos::CosStatus;
+    use crate::plugins::hud::magic_state_board::ailment_icon;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::NetworkId;
-    use crate::plugins::skills::status::BuffInstance;
     use crate::plugins::textdata::ClientUiStrings;
     use bevy::time::TimeUpdateStrategy;
     use packets::agent::pet::{CosBody, CosGrowth};
@@ -577,10 +607,10 @@ mod test {
         assert_eq!(summon(&mut app, vec![grab, attack]), shown);
     }
 
-    /// The warning over the pet's HP is lit at a third of it or less but not with none left, and
-    /// it blinks on the clock of the player's own warning.
+    /// The warning over the pet's HP is lit at three tenths of it or less but not with none left,
+    /// and it blinks on the clock of the player's own warning.
     #[test]
-    fn the_pet_warns_at_a_third_of_its_hp_or_less_but_not_with_none_left() {
+    fn the_pet_warns_at_three_tenths_of_its_hp_or_less_but_not_with_none_left() {
         let mut app = hud_app();
         app.update();
         app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrowthPet, Some(7))];
@@ -673,6 +703,18 @@ mod test {
 
         app.world_mut().resource_mut::<CosState>().cos = vec![pet(1, CosKind::GrabPet, None)];
         assert_eq!(look(&mut app), (vec![], vec![]));
+    }
+
+    /// A curse among the buffs stands with the ailments, and before them.
+    #[test]
+    fn a_curse_stands_before_the_ailments_and_not_among_the_buffs() {
+        let buffs = ActiveBuffs(vec![a_buff("curse"), a_buff("song")]);
+        let burning = EntityAilments(BadStatus(Ailment::Burn.bit()));
+        let is_curse = |buff: &BuffInstance| buff.icon.as_deref() == Some("curse");
+        let [buffs, ailing] = worn_effects(Some(&buffs), Some(&burning), is_curse)
+            .map(|row| row.into_iter().map(|(icon, _)| icon).collect::<Vec<_>>());
+        assert_eq!(buffs, ["song"]);
+        assert_eq!(ailing, ["curse", ailment_icon(Ailment::Burn).as_str()]);
     }
 
     /// The atlas rect is the block's own UVs on the 1024x512 atlas, and it

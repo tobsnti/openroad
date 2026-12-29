@@ -2370,6 +2370,40 @@ pub fn update_skill_tooltip(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::skills::status::BuffInstance;
+
+    /// The server says how long a buff on the player's own pet lasts, and of no other body's.
+    #[test]
+    fn a_hint_names_the_time_of_a_buff_on_the_own_pet_but_not_on_another_body() {
+        const SONG: &str = "SONG";
+        let mut app = hud_app();
+        let song = BuffInstance {
+            codename: SONG.to_string(),
+            timer: Timer::from_seconds(90.0, TimerMode::Once),
+            loop_effects: Vec::new(),
+            icon: None,
+            instance_id: None,
+            skill_id: None,
+            partner: None,
+        };
+        let body = app.world_mut().spawn(ActiveBuffs(vec![song])).id();
+        let mut lines = |is_own_pet| -> Vec<String> {
+            let icon = BuffIcon(GaugeSource::Buff(SONG.to_string()));
+            let bearer = Bearer { body, is_own_pet };
+            let icon = app.world_mut().spawn((icon, bearer, Hovered(true))).id();
+            app.update();
+            let world = app.world_mut();
+            world.despawn(icon);
+            let mut lines = world.query_filtered::<Entity, With<SkillTooltipReqs>>();
+            let lines = lines.single(world).expect("the hint has room for lines");
+            let mut texts = world.query::<(&Text, &ChildOf)>();
+            let texts = texts.iter(world).filter(|(_, of)| of.parent() == lines);
+            texts.map(|(text, _)| text.0.clone()).collect()
+        };
+        assert_eq!(lines(true), ["Remaining time 1 minutes 30 seconds"]);
+        assert_eq!(lines(false), [""; 0]);
+    }
 
     #[test]
     fn a_remaining_time_has_the_units_that_fit_it() {

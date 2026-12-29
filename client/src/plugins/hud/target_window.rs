@@ -1157,8 +1157,19 @@ mod tests {
     /// node for a buff whose skilldata row supplies no icon.
     #[test]
     fn buff_icons_follow_the_list_length_with_no_cap_and_no_padding() {
-        let lookup = |id: u32| (id != 7).then(|| format!("media://icon/{id}.ddj"));
-        let icons = |ids: &[u32]| buff_icons(ids.iter().map(|&id| lookup(id)));
+        let buff = |id: u32| BuffInstance {
+            codename: String::new(),
+            timer: Timer::default(),
+            loop_effects: Vec::new(),
+            icon: (id != 7).then(|| format!("media://icon/{id}.ddj")),
+            instance_id: None,
+            skill_id: None,
+            partner: None,
+        };
+        let icons = |ids: &[u32]| -> Vec<String> {
+            let pictures = ids.iter().filter_map(|&id| buff_picture(&buff(id)));
+            pictures.map(|(icon, _)| icon).collect()
+        };
         assert!(icons(&[]).is_empty());
         assert_eq!(icons(&[1, 2, 3]).len(), 3);
         // the unresolvable id contributes nothing rather than an empty slot
