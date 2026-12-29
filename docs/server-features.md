@@ -380,8 +380,9 @@ fortress a barricade, one that attacks its command post. A destroyed one is gone
 free again.
 
 Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
-(`server/data/fortress_plan.tsv`, or the file that `OPENROAD_FORTRESS_PLAN` names), for the guilds
-that have applied for it (0x705E). The admin command `war <minutes>` begins one at once, and
+(`server/data/fortress_plan.tsv`, every Saturday from 18:00 to 20:00 UTC, or the file that
+`OPENROAD_FORTRESS_PLAN` names), for the guilds that have applied for it (0x705E), which they can
+do at any time by that plan. The admin command `war <minutes>` begins a war at once, and
 `war end` ends it before its time. `applications <on|off>` lets guilds apply, and
 `apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
 

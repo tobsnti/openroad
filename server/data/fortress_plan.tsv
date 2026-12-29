@@ -1,7 +1,8 @@
-# When the wars for the fortresses are, and when guilds apply for them: every week, by the
-# server's clock (UTC). The original keeps these times in its database, so these are ours [U].
-# Each war has the last time for applications that begins before it.
+# When the wars for the fortresses are, and when guilds apply for them: every week, at the times
+# of the original [V Shard, _Schedule], but by UTC and not by the local time of the server. Guilds
+# apply on every day of the week, which is one time here. Each war has the last time for
+# applications that begins before it.
 #
 # kind	day	from	minutes
-applications	Tue	00:00	7200
-war	Sun	19:00	120
+applications	Sun	00:00	10080
+war	Sat	18:00	120
