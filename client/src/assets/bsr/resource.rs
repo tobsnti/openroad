@@ -183,6 +183,10 @@ pub struct SroResource {
 /// [`PrimitiveAnimationTypeData::typ`] for other well-known ids).
 pub const ANIM_TYPE_STAND: u32 = 0;
 
+/// Animation type id of the stance of who fights. Every weapon of a player has one, its own or
+/// that of the "default" group, and of the companions only a few.
+pub const ANIM_TYPE_READY: u32 = 6;
+
 /// Animation type id of the running (moving) animation.
 pub const ANIM_TYPE_RUN: u32 = 7;
 

@@ -11,7 +11,6 @@
 use std::f32::consts::TAU;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::audio::AudioPlayer;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{MeshTag, PrimitiveTopology};
@@ -23,6 +22,7 @@ use rand::Rng;
 use super::rain_rings::{self, Rings};
 use super::weather::Weather;
 use crate::assets::m::TerrainBlock;
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::hud::layer;
@@ -345,10 +345,9 @@ fn strike(
             1 => vec![1.0 + FLASH],
             _ => vec![FLASH, 0.5 + FLASH],
         });
-        if let Some(playback) = options.audio.fx_playback() {
-            let sound = asset_server.load(format!("data://prim/snd/etc/lightning{sound}.wav"));
-            commands.spawn((AudioPlayer::new(sound), playback));
-        }
+        let path = format!("data://prim/snd/etc/lightning{sound}.wav");
+        let thunder = Sound::new(asset_server.load(path), Channel::Effect);
+        spawn_sound(&mut commands, &options.audio, thunder);
     }
     let Ok((mut color, mut visibility)) = light.single_mut() else {
         return;

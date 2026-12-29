@@ -1,0 +1,33 @@
+Interface Text
+// Our layout of the login (KONZEPT/06 §6.4.9, C Nachtrag 44). It copies
+// nothing: each block below names a control of the player's pstitle.txt and
+// gives only its rect (a placement, §6.1.6). The section line is where the
+// window stands, counted from the middle of the screen (WindowPlace::ScreenCenter).
+// Herkunft: [V capture-orig A-02-login.png, 800x600 client, measured 28-12-2026]:
+// the login window stands centred, its top 7 px below the middle of the screen.
+Section = Login,"0,102,288,191","0"
+{
+// Herkunft: pstitle.txt Title has it at 0,0,288,140 already; named to bring it in.
+GDR_STA_LOGINWINDOW:CIFStatic
+{
+Rect=RECT,"0,0,288,140"
+}
+// Herkunft: [V capture-orig A-02-login.png]: Connect 43 px from the window's
+// left edge, 150 px below its top (10 px under the window).
+GDR_BTN_OK:CIFButton
+{
+Rect=RECT,"43,150,91,41"
+}
+// Herkunft: [V capture-orig A-02-login.png]: Exit 152 px from the left edge, same row.
+GDR_BTN_CANCEL:CIFButton
+{
+Rect=RECT,"152,150,91,41"
+}
+// Herkunft: pstitle.txt Title puts it at 540,403,508,172 on a 1600x1200 screen;
+// [V capture-orig A-02-login.png] shows a logo there at half that on 800x600:
+// centred over the window, its top 106 px above the window's.
+GDR_STA_LOGO:CIFStatic
+{
+Rect=RECT,"17,-106,254,86"
+}
+}

@@ -59,7 +59,7 @@ pub(crate) struct Companion {
     pub ref_id: u32,
     pub kind: CosKind,
     pub data: MonsterRef,
-    /// Empty until its owner gives it one.
+    /// Empty until its owner gives it one. A mercenary has the name of its owner's guild.
     pub name: String,
     pub hp: u32,
     /// How full a growth pet is, of 10,000: with 0 it dies.
@@ -110,7 +110,7 @@ impl World {
     /// cannot part with the item.
     pub(crate) fn is_out(&self, item: &Item) -> bool {
         let mut all = self.companions();
-        all.any(|(_, pet)| pet.kind != CosKind::Transport && pet.summoner == item.serial)
+        all.any(|(_, pet)| pet.kind.is_pet() && pet.summoner == item.serial)
     }
 
     /// `companion` comes up where it says it is, and whoever sees that place is
@@ -323,6 +323,19 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
     if let SpawnKind::Cos { pet_name, .. } = &mut kind {
         let open = job_of(world, companion.owner).is_none();
         *pet_name = open.then(|| companion.name.clone());
+    }
+    if let SpawnKind::Cos {
+        kind: CosKind::Fellow,
+        owner_name,
+        owner_bytes,
+        ..
+    } = &mut kind
+    {
+        // A mercenary shows the guild of its owner, and the model of its owner, which its
+        // client dresses it in [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::WriteToStream].
+        *owner_name = Some(companion.name.clone());
+        let model = owner.as_ref().map(|owner| owner.ref_id);
+        *owner_bytes = owner_bytes.map(|(job, murderer, _)| (job, murderer, model));
     }
     let speeds = speeds(world, uid, companion);
     SpawnedEntity {

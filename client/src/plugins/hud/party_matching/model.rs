@@ -11,9 +11,13 @@ use bevy::prelude::*;
 
 use packets::agent::party::{
     PartyMatchCreationResponse, PartyMatchDeleteResponse, PartyMatchEditedResponse,
-    PartyMatchEntry, PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchListResponse,
+    PartyMatchEntry, PartyMatchJoinAck, PartyMatchJoinNotify, PartyMatchJoinRequest,
+    PartyMatchListResponse, PartySetup,
 };
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
+use crate::net::out::NetOut;
+use crate::plugins::hud::party_matching::auto::AutoQueue;
 use crate::plugins::hud::system_message::model::{
     SystemMessageClass, SystemMessageLine, SystemMessageLog,
 };
@@ -22,7 +26,6 @@ use crate::plugins::net::party::{
     party_error_key, report_of, resolve_error_text, PartyRoster, Text,
 };
 use crate::plugins::settings::keymap::KEY_PARTY_MATCH;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Rows the board draws at once — twelve `CIFPartyMatchSlot` blocks, fixed, no
@@ -67,6 +70,19 @@ const REFUSED: Text = (
 pub const NO_REPLY: Text = (
     "UIIT_MSG_PARTYMATCH_JOIN_NOREPLY",
     "The party did not answer your request.",
+);
+
+/// What an auto search says: that it asks a party, that no party took it, and that no entry of
+/// the page fits [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnStartButton,
+/// CNetProcessIn::OnPartyMatchJoinAnswer]. The English is ours, for where no textdata is loaded.
+pub const AUTO_PROGRESS: Text = (
+    "UIIT_MSG_PARTYMATCH_AUTO_PROGRESS",
+    "The auto search asks a party.",
+);
+pub const AUTO_FAILURE: Text = ("UIIT_MSG_PARTYMATCH_AUTO_FAILURE", "No party took you in.");
+pub const NO_RESULT: Text = (
+    "UIIT_MSG_PARTYMATCH_PSEARCH_NORESULT",
+    "No entry of this page fits.",
 );
 
 /// The answers of a leader in 0xB06D.
@@ -151,6 +167,8 @@ pub struct PartyMatchState {
     /// covers a relogin that never saw an ack. A solo listing after a relogin
     /// is identifiable by neither, and simply does not tint.
     pub own_listing: Option<u32>,
+    /// The auto search under way, if there is one.
+    pub auto: AutoQueue,
 }
 
 /// The register dialog's four sections, and the auto dialog's three.
@@ -162,6 +180,9 @@ pub struct MatchForm {
     pub title: String,
     /// Auto-match only: which race to be placed with. `None` = "Open".
     pub race: Option<u8>,
+    /// Auto-match only: whether the party has to share its experience, and its items.
+    pub exp_shared: bool,
+    pub item_shared: bool,
 }
 
 impl Default for MatchForm {
@@ -172,7 +193,25 @@ impl Default for MatchForm {
             level_max: 140,
             title: String::new(),
             race: None,
+            exp_shared: false,
+            item_shared: false,
         }
+    }
+}
+
+impl MatchForm {
+    /// The party mode an entry has to carry to fit the auto form: the two bits of sharing that
+    /// the form sets, and the bit for who may invite as the player's own party mode has it
+    /// [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnStartButton].
+    pub fn wanted_setup(&self, own: PartySetup) -> u8 {
+        let mut setup = own.0 & PartySetup::ANYONE_CAN_INVITE;
+        if self.exp_shared {
+            setup |= PartySetup::EXP_SHARED;
+        }
+        if self.item_shared {
+            setup |= PartySetup::ITEM_SHARED;
+        }
+        setup
     }
 }
 
@@ -226,6 +265,17 @@ impl PartyMatchState {
         }
     }
 
+    /// Whether an auto search may start: nothing of ours is on the board, we are in no party, the
+    /// page lists parties, and no search is under way
+    /// [F OpenVSRO, e404152d5: CIFPartyMatch::OnAutoMatchButton].
+    pub fn can_auto_match(&self, in_party: bool, level: u8) -> bool {
+        self.own_listing.is_none()
+            && !in_party
+            && level > 0
+            && !self.entries.is_empty()
+            && !self.auto.is_active()
+    }
+
     /// The selected entry, if it is still on this page.
     pub fn selected_entry(&self) -> Option<&PartyMatchEntry> {
         let number = self.selected?;
@@ -246,17 +296,17 @@ impl PartyMatchState {
     }
 }
 
-/// `KeyPartyMatch` toggles the board — `E` by default.
+/// The `KeyPartyMatch` shortcut, `E` unless the player rebound it.
+pub(crate) const PARTY_MATCH_KEY: KeyAction = KeyAction {
+    option: KEY_PARTY_MATCH,
+};
+
+/// The party-match shortcut toggles the board.
 pub fn toggle_party_match(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<crate::plugins::hud::chat::model::ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<PartyMatchState>,
 ) {
-    let Some(key) = options.key_for(KEY_PARTY_MATCH) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(PARTY_MATCH_KEY)) {
         state.open = !state.open;
     }
 }
@@ -321,14 +371,20 @@ pub fn on_join_request(
 
 /// 0xB06D — how an application ended, for who applied, and for the leader that took one in.
 /// Every answer ends the wait [F OpenVSRO, e404152d5: CNetProcessIn::OnPartyMatchJoinAnswer].
+/// In an auto search a yes ends it, and a no, no reply or an error asks the next entry. A player
+/// who has come into a party by other means ends it too. That is ours: the original goes on to
+/// the end of its list.
 pub fn on_join_ack(
     mut reader: MessageReader<PartyMatchJoinAck>,
     mut state: ResMut<PartyMatchState>,
     mut log: Option<ResMut<SystemMessageLog>>,
     mut toasts: Option<MessageWriter<ShowToast>>,
     tables: Option<Res<Tables>>,
+    roster: Option<Res<PartyRoster>>,
+    out: NetOut,
 ) {
     let strings = tables.as_deref().map(|t| &t.ui_strings);
+    let in_party = roster.as_deref().is_some_and(PartyRoster::is_active);
     for message in reader.read() {
         info!(
             "party match: 0xB06D result={} join_result={:?} error={:?}",
@@ -344,6 +400,35 @@ pub fn on_join_ack(
             Some(_) => {}
             None => report(&mut log, message.error_code, "join", strings.as_deref()),
         }
+        if !state.auto.is_active() {
+            continue;
+        }
+        match message.join_result {
+            Some(JOIN_ACCEPTED) => state.auto.stop(),
+            Some(JOIN_REFUSED | JOIN_UNANSWERED) | None if in_party => state.auto.stop(),
+            Some(JOIN_REFUSED | JOIN_UNANSWERED) | None => {
+                ask_next(&mut state.auto, &out, &mut log, strings, AUTO_FAILURE)
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// Asks the next entry of an auto search and says so, or says `over` when none is left
+/// [F OpenVSRO, e404152d5: SGInterfaceAutoMatchQueue::ProcessNext].
+pub fn ask_next(
+    auto: &mut AutoQueue,
+    out: &NetOut,
+    log: &mut Option<ResMut<SystemMessageLog>>,
+    strings: Option<&ClientUiStrings>,
+    over: Text,
+) {
+    match auto.next_entry() {
+        Some(number) => {
+            out.send(PartyMatchJoinRequest { number });
+            report_of(log, strings, AUTO_PROGRESS, &[]);
+        }
+        None => report_of(log, strings, over, &[]),
     }
 }
 
@@ -504,6 +589,8 @@ fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
     use packets::agent::party::{
         PartyData, PartyMatchForm, PartyMatchListPage, PartyMemberCore, PartyMemberMask,
         PartySetup, PARTY_PURPOSE_HUNTING,
@@ -922,6 +1009,127 @@ mod tests {
         app.update();
         assert_eq!(notices(&mut app), 0);
         assert_eq!(app.world().resource::<SystemMessageLog>().len(), 1);
+    }
+
+    /// A board whose auto search has asked the first of `numbers`; the rest wait.
+    fn with_search(numbers: &[u32]) -> App {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .init_resource::<SystemMessageLog>()
+            .init_resource::<PartyRoster>()
+            .add_message::<PartyMatchJoinAck>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_join_ack);
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+        state.auto = AutoQueue::new(numbers.to_vec());
+        state.auto.next_entry();
+        app
+    }
+
+    /// What the client sends when the server answers the request, in frames.
+    fn answered(app: &mut App, result: u8, join_result: Option<u16>) -> Vec<(u16, Vec<u8>)> {
+        let error_code = join_result.is_none().then_some(0x2C1C);
+        app.world_mut().write_message(PartyMatchJoinAck {
+            result,
+            join_result,
+            error_code,
+        });
+        app.update();
+        queued::<AgentConnection>(app.world_mut())
+    }
+
+    fn last_line(app: &App) -> Option<String> {
+        let log = app.world().resource::<SystemMessageLog>();
+        log.iter().last().map(|line| line.text.clone())
+    }
+
+    /// A no, no reply and an error each ask the next entry of the search.
+    #[test]
+    fn every_answer_but_a_yes_asks_the_next_entry() {
+        for (result, join_result) in [
+            (1, Some(JOIN_REFUSED)),
+            (1, Some(JOIN_UNANSWERED)),
+            (2, None),
+        ] {
+            let mut app = with_search(&[7, 8]);
+            let sent = answered(&mut app, result, join_result);
+            assert_eq!(sent, [(0x706D, vec![8, 0, 0, 0])]);
+            assert!(app.world().resource::<PartyMatchState>().auto.is_active());
+            assert_eq!(last_line(&app).as_deref(), Some(AUTO_PROGRESS.1));
+        }
+    }
+
+    /// A yes ends the search with entries still waiting.
+    #[test]
+    fn a_yes_ends_the_search() {
+        let mut app = with_search(&[7, 8]);
+        assert!(answered(&mut app, 1, Some(JOIN_ACCEPTED)).is_empty());
+        assert!(!app.world().resource::<PartyMatchState>().auto.is_active());
+
+        assert!(answered(&mut app, 1, Some(JOIN_REFUSED)).is_empty());
+    }
+
+    /// After the last no the search is over, and the player is told that no party took them in.
+    #[test]
+    fn the_last_no_says_that_no_party_took_the_player_in() {
+        let mut app = with_search(&[7]);
+        assert!(answered(&mut app, 1, Some(JOIN_REFUSED)).is_empty());
+        assert!(!app.world().resource::<PartyMatchState>().auto.is_active());
+        assert_eq!(last_line(&app).as_deref(), Some(AUTO_FAILURE.1));
+    }
+
+    /// A player who has come into a party meanwhile is not asked for again.
+    #[test]
+    fn a_party_joined_meanwhile_ends_the_search() {
+        let mut app = with_search(&[7, 8]);
+        let mut roster = app.world_mut().resource_mut::<PartyRoster>();
+        roster.members.push(PartyMemberCore::default());
+        assert!(answered(&mut app, 1, Some(JOIN_REFUSED)).is_empty());
+        assert!(!app.world().resource::<PartyMatchState>().auto.is_active());
+    }
+
+    /// The search starts only for a player who has no entry of their own, is in no party, has a
+    /// level, and sees parties on the page.
+    #[test]
+    fn the_auto_search_starts_only_where_the_original_lets_it() {
+        let mut state = state_with(vec![entry(1, "A", 10, 4)]);
+        assert!(state.can_auto_match(false, 50));
+        assert!(!state.can_auto_match(true, 50), "in a party");
+        assert!(!state.can_auto_match(false, 0), "no level");
+
+        state.own_listing = Some(1);
+        assert!(!state.can_auto_match(false, 50), "an entry of their own");
+        state.own_listing = None;
+
+        state.auto = AutoQueue::new(vec![1]);
+        state.auto.next_entry();
+        assert!(!state.can_auto_match(false, 50), "a search under way");
+        state.auto.stop();
+
+        state.entries.clear();
+        assert!(!state.can_auto_match(false, 50), "nothing on the page");
+    }
+
+    /// The sharing comes from the form, the bit for who may invite from the player's own mode.
+    #[test]
+    fn the_wanted_mode_takes_the_sharing_from_the_form() {
+        let own = PartySetup(PartySetup::EXP_SHARED | PartySetup::ANYONE_CAN_INVITE);
+        let mut form = MatchForm::default();
+        assert_eq!(form.wanted_setup(own), PartySetup::ANYONE_CAN_INVITE);
+
+        form.item_shared = true;
+        assert_eq!(
+            form.wanted_setup(own),
+            PartySetup::ITEM_SHARED | PartySetup::ANYONE_CAN_INVITE
+        );
+
+        form.exp_shared = true;
+        assert_eq!(
+            form.wanted_setup(PartySetup::default()),
+            PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED
+        );
     }
 
     /// Nobody refuses the entry of a leader, or of a player whose party we cannot read.

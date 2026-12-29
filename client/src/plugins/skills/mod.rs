@@ -21,6 +21,7 @@ pub mod berserk;
 pub mod book;
 pub mod cast;
 mod falcon;
+mod falling;
 pub mod ground;
 mod item_use;
 pub mod sounds;
