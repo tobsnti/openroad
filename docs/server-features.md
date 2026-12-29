@@ -680,8 +680,8 @@ is passed over. Some quests are only for such a party: their NPC says so (`Text:
 
 An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
-nothing, and the character can come back later. A quest that lets the character choose between
-items cannot be given yet.
+nothing, and the character can come back later. With some quests the character chooses one of the
+items, and gets nothing without a choice.
 
 A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
 it goes out of the bag.

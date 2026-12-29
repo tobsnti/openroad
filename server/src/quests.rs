@@ -85,6 +85,8 @@ pub struct Quest {
     pub skill_points: u32,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
+    /// What the character gets one of, which it chooses.
+    pub choice: Vec<Stack>,
 }
 
 /// An item and how many pieces of it are in a slot.
@@ -352,7 +354,12 @@ impl Quest {
     /// Whether it gives anything at all.
     pub fn pays(&self) -> bool {
         let value = [self.exp, self.skill_exp, self.skill_points];
-        self.gold > 0 || value.iter().any(|value| *value > 0) || !self.items.is_empty()
+        self.gold > 0 || value.iter().any(|value| *value > 0) || self.slots() > 0
+    }
+
+    /// How many slots of the bag it takes to be paid.
+    pub fn slots(&self) -> usize {
+        self.items.len() + usize::from(!self.choice.is_empty())
     }
 
     /// The NPCs that the character is sent to.
