@@ -58,6 +58,7 @@ use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::{abs_node, text_line};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::party::model::{
     member_vitals, quick_party_rows, we_lead, QUICK_PARTY_ROWS,
 };
@@ -520,7 +521,7 @@ fn effect_icons(
     let ailments: Vec<String> = ailments
         .into_iter()
         .flat_map(|ailing| ailing.0.ailments())
-        .map(|ailment| ailment.icon_path())
+        .map(ailment_icon)
         .take(EFFECT_COLUMNS)
         .collect();
     (buffs, ailments)
@@ -989,13 +990,13 @@ mod tests {
         );
         assert_eq!(
             ailments,
-            [Ailment::Burn.icon_path(), Ailment::Stun.icon_path()]
+            [ailment_icon(Ailment::Burn), ailment_icon(Ailment::Stun)]
         );
 
         let ailing = EntityAilments(BadStatus(0xFF));
         let (_, ailments) = effect_icons(None, Some(&ailing));
         assert_eq!(ailments.len(), EFFECT_COLUMNS);
-        assert_eq!(ailments[0], Ailment::Freezing.icon_path());
+        assert_eq!(ailments[0], ailment_icon(Ailment::Freezing));
         assert_eq!(effect_icons(None, None), (vec![], vec![]));
     }
 
