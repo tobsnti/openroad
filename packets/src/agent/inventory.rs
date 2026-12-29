@@ -2113,6 +2113,8 @@ pub struct InventoryCapacityUpdate {
 
 /// [`InventoryCapacityUpdate::bag`] of the inventory.
 pub const CAPACITY_BAG_INVENTORY: u8 = 1;
+/// The same of the storage.
+pub const CAPACITY_BAG_STORAGE: u8 = 2;
 
 #[cfg(test)]
 mod tests {

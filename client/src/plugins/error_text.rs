@@ -733,6 +733,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_NOT_USE_ITEM",
         fallback: "You are not allowed to use the items.",
     },
+    ErrorRow {
+        code: 0x18FE,
+        shown: Shown::Line,
+        key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
+        fallback: "Limit is reached, unable to use it.",
+    },
 ];
 
 /// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
