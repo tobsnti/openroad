@@ -2,7 +2,7 @@
 //! the hunters are one side, the thieves the other. Two shrines open twice a day, each for the
 //! side that earned more points for it since the last time, or for all if both earned as many.
 //! A third one opens for all. Whoever is in one of the guilds and was at level 105 sees at
-//! its masters in the hall in front of them how both sides stand.
+//! its masters how both sides stand, and by a sign in the shrines and the hall in front of them.
 //!
 //! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points,
 //! and what they decided for the last opening.
@@ -12,6 +12,8 @@
 mod openings;
 #[cfg(test)]
 mod tests;
+
+use std::ops::RangeInclusive;
 
 use packets::agent::job::Job;
 use packets::agent::shrine::{
@@ -141,16 +143,18 @@ fn show_sign(world: &mut World, uid: u32) {
     if character(world, uid).max_level < LEAST_LEVEL {
         return;
     }
-    let shown = place(world, uid).is_some_and(|name| name.starts_with("INS_TEMPLE_"));
+    let shown = SHRINES.contains(&region(world, uid));
     if let Some(session) = world.session_of(uid) {
         let sign = ShrineSignUpdate { shown };
         world.send(session, Packet::ShrineSignUpdate(sign));
     }
 }
 
-/// The code name of the world of which there are copies that the character `uid` is in.
-fn place(world: &World, uid: u32) -> Option<&str> {
-    let layer = world.player(uid)?.character.position.layer;
-    let world = world.refdata().world_of(layer)?;
-    Some(&world.name)
+/// The regions of the shrines and of the hall in front of them [V PK2, gameworldconfigdata.txt].
+const SHRINES: RangeInclusive<u16> = 0x800A..=HALL;
+/// The hall is in the world that all share.
+const HALL: u16 = 0x8010;
+
+fn region(world: &World, uid: u32) -> u16 {
+    character(world, uid).position.region
 }

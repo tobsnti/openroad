@@ -20,7 +20,7 @@ mod friends;
 pub(crate) mod gm;
 mod guide;
 mod guild;
-mod hunt;
+pub(crate) mod hunt;
 pub(crate) mod inventory;
 mod jobs;
 mod letters;

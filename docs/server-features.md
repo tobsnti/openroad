@@ -388,8 +388,13 @@ do at any time by that plan. The admin command `war <minutes>` begins a war at o
 
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
-the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
-lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
+the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
+The dead lie for 15 s, and after 180 s they come back by themselves
+(`server/src/features/combat/death.rs`).
+
+`part` is what a guild has to do with the war: it holds a fortress or has applied for one. As long
+as the war is on, such a guild takes nobody in, loses nobody, keeps its master and stays in its
+union or out of one. In peace too it is not disbanded (`server/src/features/guild/`).
 
 In the war nobody in a fortress uses a return scroll, logs out or changes its cape. Whose connection
 ends there is at its return point when it comes back. A member of the guild that holds a fortress
@@ -402,6 +407,7 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 ```text
 notice <text>
 festival [<name> <on|off|calendar>]
+mission <number> <uid>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
@@ -422,6 +428,20 @@ With `calendar` a festival begins and ends by itself on its days, which are thos
 `OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
 begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
 what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
+
+While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2),
+but it does not show them yet.
+
+| Number | What counts | How many it takes | What it brings |
+|---|---|---|---|
+| 30001 | gifts of So-Ok | 1, and 1 more for each player | half as much EXP and SP-EXP again for everybody, for 30 minutes |
+| 30002 | snowmen that fell | 10, and 10 more for each player | the same, along with that of 30001 |
+| 30003 | that 30002 was done | 2 | the White Knight |
+| 30004 | that 30003 was done | 3 | the Princess |
+
+The two come up near who did the last of it, for the level of that character, and attack nobody of
+themselves. Each goes when the next one comes, or with the festival. `mission` ends the wait: the
+mission `<number>` is done, as if the character `<uid>` had done the rest (`players` names them).
 
 `penalty` keeps an account from logging in, from trading or from speaking for a while:
 
@@ -465,7 +485,7 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
   5 minutes before one opens.
 - A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
-  its own side in the hall or with a sign on its screen (0x34E1).
+  its own side, or in the hall and the shrines with a sign on its screen (0x34E1).
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
 - **Not there yet:** the shrines themselves with their gates, and the quests that bring points

@@ -43,7 +43,7 @@ commit they show, the films are the files of two releases,
 | **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, wars and elections, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
 | **Fortresses** | On the operator's command the fight begins: gates, towers and the heart can be broken, and the guild that hurts the heart most owns the fortress |
 | **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars and safe trips for traders, and a list of the best |
-| **Companions** | Horse, a wolf that fights, grows and listens to your words, a transport and a pet that picks up loot |
+| **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
 **Not there yet:** the rest of the fortress war: signing up, a timetable, taxes and upgrades. Some European skills are missing. This is early development:
