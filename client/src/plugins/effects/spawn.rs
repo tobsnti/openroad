@@ -241,7 +241,7 @@ impl EffectCommandsExt for Commands<'_, '_> {
     }
 }
 
-/// Resolved emission parameters, exe-RE confirmed (worker 0xc84e70):
+/// Resolved emission parameters, exe-RE confirmed (the emission worker):
 /// `ints = [start_frame, window_frames, period_frames, max_alive]` and
 /// `spawn_rate` = particles added per emission tick (fractional part
 /// accumulates). Emission runs on frames `start..start+window` whenever

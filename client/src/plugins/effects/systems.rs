@@ -225,7 +225,7 @@ pub fn tick_effect_nodes(
                         }
                         if let Some(acc) = state.acc.get_mut(slot) {
                             // Death refunds one emission credit (exe: the
-                            // death handler 0xc87a20 does `acc -= 1.0`), so
+                            // death handler does `acc -= 1.0`), so
                             // steady-state streams keep flowing at the cap.
                             *acc = (*acc - 1.0).max(0.0);
                         }
@@ -274,7 +274,7 @@ pub fn tick_effect_nodes(
                     }
                 }
                 // A looping emitter restarts its emission window (exe: the
-                // loop-restart reset 0xc86e99 zeroes the accumulator). Live
+                // loop-restart reset zeroes the accumulator). Live
                 // particles keep their credit so the cap holds across wraps.
                 if is_emitter {
                     if let Ok(mut state) = emitters.get_mut(entity) {
@@ -356,7 +356,7 @@ pub fn emit_particles(
         // `graphics.effect_quality`: every emitter's authored cap, scaled
         let max_alive = ((max_alive as f32 * quality.0).ceil() as u32).max(1);
 
-        // Exe-faithful pacing (worker 0xc84e70): evaluate every effect frame
+        // Exe-faithful pacing (the emission worker): evaluate every effect frame
         // crossed since the last run; on frames inside the emission window
         // where (frame - start) % period == 0, each slot's accumulator gains
         // `rate` (clamped at the cap) and spawns the integer credit crossed.
@@ -500,7 +500,7 @@ fn mirror_axis(axis: Vec3) -> Vec3 {
 }
 
 /// The per-slot emission decision for one effect frame, exe-faithful
-/// (worker 0xc84e70): inside the window `start..start+window`, on frames
+/// (the emission worker): inside the window `start..start+window`, on frames
 /// where `(frame - start) % period == 0`, the accumulator gains `rate`
 /// clamped at the alive cap, and the integer credit crossed is the spawn
 /// count. Returns 0 outside the window / off-period.
@@ -607,7 +607,7 @@ pub fn run_programs(
 
             // Execute program commands on their scheduled effect frames — the
             // original compiles one runtime command per occupied 50 ms row and
-            // runs each row's list once (compiler 0xca9070, executor 0xc84f90).
+            // runs each row's list once (the row compiler and its executor).
             // Frames crossed since the last run are replayed (bounded after a
             // hitch); forces add their FULL authored magnitude per scheduled
             // frame with no dt — that per-frame impulse IS the authored unit.
