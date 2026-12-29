@@ -168,3 +168,107 @@ pub fn on_mercenary_line(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::ui_widgets::Activate;
+    use packets::agent::guild::GuildData;
+
+    use super::*;
+    use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+    use crate::plugins::hud::community::guild::test::record;
+    use crate::plugins::hud::npc_dialog::model::GUILD;
+    use crate::plugins::hud::npc_dialog::ui::DialogLine;
+    use crate::plugins::hud::player_mini_info::PlayerVitals;
+    use crate::plugins::hud::system_message::model::SystemMessageLog;
+    use crate::plugins::hud::window_smoke::hud_app;
+
+    #[test]
+    fn the_npc_names_the_abilities_they_have() {
+        let says = |has| speech(has, &ClientUiStrings::default());
+        assert!(says(NONE).starts_with("Currently there is no additional mercenary ability."));
+        assert!(says(MERCENARY_HIT).contains(" is [Accuracy/parry rate increase]."));
+        let two = says(MERCENARY_DEFENCE | MERCENARY_HEALTH);
+        assert!(two.contains(" are [Defense power increase]/ [Life increase]."));
+    }
+
+    /// The HUD while the master of a guild of `level` talks to the NPC of the unique id 7.
+    fn talking(level: u8) -> App {
+        let mut app = hud_app();
+        let world = app.world_mut();
+        let npc = world.spawn(NetworkId(7)).id();
+        world.insert_resource(SelectedEntity(Some(npc)));
+        world.insert_resource(NpcDialogState::Open {
+            npc,
+            page: DialogPage::Options,
+            offers: vec![GUILD],
+        });
+        world.resource_mut::<PlayerVitals>().name = "Master".into();
+        world.resource_mut::<GuildRoster>().data = Some(GuildData { level, ..record() });
+        app.update();
+        app
+    }
+
+    /// Clicks the line of the NPC's window that reads `label`, and tells what follows from it.
+    fn click(app: &mut App, label: &str) -> (Vec<GuildAction>, Vec<Refusal>) {
+        let world = app.world_mut();
+        let mut lines = world.query_filtered::<(Entity, &Text), With<DialogLine>>();
+        let mut lines = lines.iter(world);
+        let (entity, _) = lines
+            .find(|(_, text)| text.contains(label))
+            .expect("the line");
+        world.trigger(Activate { entity });
+        // The window follows its page a frame later.
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let actions = world.resource_mut::<Messages<GuildAction>>().drain();
+        let actions = actions.collect();
+        let refusals = world.resource_mut::<Messages<Refusal>>().drain();
+        (actions, refusals.collect())
+    }
+
+    #[test]
+    fn the_page_is_for_a_guild_of_level_4() {
+        for (level, opens, refused) in [
+            (3, false, vec![Refusal::Guild(GUILD_TOO_LOW_FOR_ABILITIES)]),
+            (4, true, vec![]),
+        ] {
+            let mut app = talking(level);
+            assert_eq!(click(&mut app, "mercenary"), (vec![], refused), "{level}");
+            let page = app.world().resource::<NpcDialogState>();
+            let is_open = matches!(
+                page,
+                NpcDialogState::Open {
+                    page: DialogPage::Mercenaries,
+                    ..
+                }
+            );
+            assert_eq!(is_open, opens, "{level}");
+        }
+    }
+
+    #[test]
+    fn a_line_asks_for_its_ability_unless_they_cannot_get_it() {
+        let mut app = talking(4);
+        click(&mut app, "mercenary");
+        let asks = |ability| (vec![GuildAction::Strengthen { npc: 7, ability }], vec![]);
+        let reads = |code| (vec![], vec![Refusal::Guild(code)]);
+        let two = MERCENARY_ATTACK | MERCENARY_HIT;
+        for (has, line, follows) in [
+            (NONE, "3. ", asks(MERCENARY_HIT)),
+            (MERCENARY_HIT, "3. ", reads(GUILD_HAS_THE_ABILITY)),
+            (two, "4. ", reads(GUILD_TWO_ABILITIES)),
+            (two, "5. ", asks(NONE)),
+            (NONE, "5. ", (vec![], vec![])),
+        ] {
+            let mut roster = app.world_mut().resource_mut::<GuildRoster>();
+            roster.data.as_mut().expect("the guild").mercenary_attr = has;
+            app.update();
+            assert_eq!(click(&mut app, line), follows, "{line}for {has}");
+        }
+        let log = app.world().resource::<SystemMessageLog>();
+        let told = |text: &str| log.iter().any(|line| line.text.starts_with(text));
+        assert!(told("There is no added mercenary ability"));
+    }
+}
