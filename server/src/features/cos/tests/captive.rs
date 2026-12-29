@@ -9,7 +9,7 @@ use super::super::api::{catch, leads, part_with, Catch};
 use crate::companion::Companion;
 use crate::features::combat::api::kill;
 use crate::features::testing::client::{drop_frames, select};
-use crate::features::testing::fight::{lair, monster_row, MANGNYANG, MONSTERS};
+use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::{
     character, frames, of, opcodes, row, send, shard, steps, teleport, wire,
 };

@@ -13,7 +13,6 @@ use packets::Packet;
 use super::pets::{tell_gone, vanish};
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
-use crate::features::monster::api as monsters;
 use crate::registrar::{CaptiveLost, Registrar};
 use crate::store::Position;
 use crate::walk::distance;
@@ -80,7 +79,7 @@ pub(crate) fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> 
         monster: target,
     };
     world.broadcast(&world.observers(target), Packet::MonsterCaught(caught));
-    monsters::clear_away(world, target);
+    world.caught(target);
     world.add_companion(Companion {
         owner: uid,
         summoner: 0,

@@ -13,7 +13,6 @@ use bytes::Bytes;
 use packets::agent::pet::{
     CosBody, PetData, PetUpdatePayload, PET_UPDATE_BAG, PET_UPDATE_UNSUMMONED,
 };
-use packets::Packet;
 
 use super::pets::{falls, tell, updated, vanish};
 use crate::companion::{Companion, Task};

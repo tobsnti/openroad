@@ -30,6 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_open(settle);
     r.on_close(clear);
     r.on_kill(|world, _, uid| fell(world, uid));
+    r.on_catch(clear_away);
     r.timer(Stage::World, tend);
 }
 
@@ -199,7 +200,7 @@ pub(super) fn take_away(world: &mut World, uid: u32) {
 }
 
 /// Monster `uid` is no more, and its nest has a place again.
-pub(crate) fn clear_away(world: &mut World, uid: u32) {
+fn clear_away(world: &mut World, uid: u32) {
     let nest = nest_of(world, uid);
     take_away(world, uid);
     if let Some(at) = nest {
