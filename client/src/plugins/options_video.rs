@@ -23,7 +23,7 @@
 //! rendered — the original has them, so hiding them would be its own drift —
 //! but dimmed and marked, per the "no fake controls" rule.
 
-use bevy::camera::{Hdr, RenderTarget};
+use bevy::camera::{Exposure, Hdr, RenderTarget};
 use bevy::picking::hover::Hovered;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -39,7 +39,7 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::settings::options::{GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Page-local geometry, all `[V]` from `resinfo/ifoption_video.txt`.
 const BOARD_X: f32 = 12.0;
@@ -757,18 +757,28 @@ pub(crate) fn spawn_video_pane(
         BRIGHTNESS_LABEL_Y,
         LABEL_COLOR,
     );
-    // Brightness is a 5-step enum (textuisystem 946-950), not a 0..255 scalar
-    // — but nothing in this client applies it, so the raw value is shown
-    // rather than a word implying it took effect.
+    // Five steps (see `BRIGHTNESS_STEPS`); a click takes the next, round.
     let mut brightness = spawn_value_text(
         pane,
         &font,
-        &format!("{} (not applied)", profile.brightness),
+        &brightness_word(ui_strings, profile.brightness),
         BRIGHTNESS_VALUE_Y,
-        UNBACKED_COLOR,
+        VALUE_COLOR,
     );
-    // `UIIT_STT_VIDIO_TTDESC_02` (textuisystem :969). The control is inert, so
-    // the help text is the only thing it can honestly offer.
+    brightness.insert((BrightnessValue, Button, Hovered::default()));
+    brightness.observe(
+        move |_activate: On<Activate>,
+              panes: Query<&VideoPane>,
+              mut options: ResMut<GameOptions>| {
+            let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
+            let bank = match profile {
+                GraphicProfileTab::One => &mut options.video.graphic1,
+                GraphicProfileTab::Two => &mut options.video.graphic2,
+            };
+            bank.brightness = next_brightness(bank.brightness);
+        },
+    );
+    // `UIIT_STT_VIDIO_TTDESC_02` (textuisystem :969).
     attach_tooltip(
         &mut brightness,
         ui_strings.get_or(
@@ -1513,13 +1523,18 @@ pub(crate) fn apply_profile_tab(
 pub(crate) fn refresh_row_values(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
+    tables: Res<Tables>,
     panes: Query<&VideoPane>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    // `Without<ResolutionValue>` is not cosmetic: without it the two `&mut Text`
-    // queries overlap and Bevy's access check panics the whole schedule at
-    // startup (B0001).
-    mut values: Query<(&RowValue, &mut Text, &mut TextColor), Without<ResolutionValue>>,
-    mut resolution: Query<&mut Text, With<ResolutionValue>>,
+    // The `Without`s are not cosmetic: without them the `&mut Text` queries
+    // overlap and Bevy's access check panics the whole schedule at startup
+    // (B0001).
+    mut values: Query<
+        (&RowValue, &mut Text, &mut TextColor),
+        (Without<ResolutionValue>, Without<BrightnessValue>),
+    >,
+    mut resolution: Query<&mut Text, (With<ResolutionValue>, Without<BrightnessValue>)>,
+    mut brightness: Query<&mut Text, (With<BrightnessValue>, Without<ResolutionValue>)>,
 ) {
     let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
     let bank = bank_of(&options, profile);
@@ -1530,6 +1545,12 @@ pub(crate) fn refresh_row_values(
     let (width, height) = shown_size(bank, window);
     for mut text in resolution.iter_mut() {
         let wanted = resolution_text(width, height);
+        if text.0 != wanted {
+            *text = Text::new(wanted);
+        }
+    }
+    for mut text in brightness.iter_mut() {
+        let wanted = brightness_word(&tables.ui_strings, bank.brightness);
         if text.0 != wanted {
             *text = Text::new(wanted);
         }
@@ -1608,11 +1629,118 @@ pub(crate) fn apply_bloom_option(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Brightness
+//
+// `GDR_OPT_VIDEO_SP_BR` is a combo box of five steps (`ifoption_video.txt:44`).
+// What the original does with the byte it stores (ids 502/602) is `[U]`: the real
+// `SROptionSet.dat` measured holds 0 in both banks, and the picture most likely
+// goes through the gamma ramp of the display. Here a step is the exposure of the
+// world cameras.
+// ---------------------------------------------------------------------------
+
+/// The five steps of the control, in the order and with the words of
+/// textuisystem :946-950 `[V]`.
+const BRIGHTNESS_STEPS: [(&str, &str); 5] = [
+    ("UIIT_STT_VERY_DARK", "Very Dark"),
+    ("UIIT_STT_DARK", "Dark"),
+    ("UIIT_STT_NORMAL", "Normal"),
+    ("UIIT_STT_LIGHT", "Bright"),
+    ("UIIT_STT_VERY_LIGHT", "Very bright"),
+];
+
+/// The step that leaves the picture as it is.
+const BRIGHTNESS_NORMAL: usize = 2;
+
+/// How many stops brighter than Normal each step makes the picture (a stop is a
+/// doubling of the light). `[U]`: five steps like the original's combo box and
+/// its byte (ids 502/602), symmetric around Normal, the size of a step chosen
+/// by eye until a film shows them.
+const BRIGHTNESS_EV: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+
+/// The step a stored byte stands for. 0 is the byte of a profile nobody has
+/// touched, and every saved `user_settings.yaml` holds it, so it is Normal:
+/// counted from 0, the steps would turn every saved profile dark. 1..=5 are the
+/// steps in order. A byte that cannot be a step is Normal too, so an imported
+/// `SROptionSet.dat` can never make the picture black.
+fn brightness_step(byte: u8) -> usize {
+    let step = usize::from(byte).wrapping_sub(1);
+    if step < BRIGHTNESS_STEPS.len() {
+        step
+    } else {
+        BRIGHTNESS_NORMAL
+    }
+}
+
+/// The byte that stands for `step`.
+fn brightness_byte(step: usize) -> u8 {
+    step as u8 + 1
+}
+
+/// The byte of the step after the one `byte` stands for, round.
+fn next_brightness(byte: u8) -> u8 {
+    brightness_byte((brightness_step(byte) + 1) % BRIGHTNESS_STEPS.len())
+}
+
+/// The word of the step `byte` stands for, from the player's textuisystem.
+fn brightness_word(ui_strings: &ClientUiStrings, byte: u8) -> String {
+    let (key, english) = BRIGHTNESS_STEPS[brightness_step(byte)];
+    ui_strings.get_or(key, english).to_string()
+}
+
+/// The exposure the step asks of the world cameras; `None` for Normal, which is
+/// the cameras' own.
+fn brightness_exposure(byte: u8) -> Option<Exposure> {
+    let stops = BRIGHTNESS_EV[brightness_step(byte)];
+    (stops != 0.0).then(|| Exposure {
+        ev100: Exposure::default().ev100 - stops,
+    })
+}
+
+/// Marks the brightness value text, so [`refresh_row_values`] can rewrite it.
+#[derive(Component)]
+pub(crate) struct BrightnessValue;
+
+/// Lays the brightness step of the bank in force over the world cameras, as
+/// their exposure. It scales what the cameras light: the ground, the buildings,
+/// the characters. What is drawn unlit keeps its colours: the sky, the water,
+/// the effects and the UI.
+///
+/// Every frame with a compare, unlike [`apply_bloom_option`]: a camera comes
+/// with each scene, after the last change of the options, and the saved step
+/// has to reach it. Normal removes the component, which gives the camera its
+/// own exposure back.
+pub(crate) fn apply_brightness_option(
+    options: Res<GameOptions>,
+    panes: Query<&VideoPane>,
+    cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>, Option<&Exposure>), With<Camera3d>>,
+    mut commands: Commands,
+) {
+    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
+    let wanted = brightness_exposure(bank_of(&options, profile).brightness);
+    for (entity, target, scaled, exposure) in cameras.iter() {
+        if !shows_the_world(target, scaled) || exposure.map(|e| e.ev100) == wanted.map(|e| e.ev100)
+        {
+            continue;
+        }
+        match wanted {
+            Some(exposure) => {
+                commands.entity(entity).insert(exposure);
+            }
+            None => {
+                commands.entity(entity).remove::<Exposure>();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::plugins::hud::window_smoke::layout_app;
+    use bevy::camera::ImageRenderTarget;
     use bevy::ui::ComputedNode;
+    use bevy::window::WindowRef;
 
     /// The whole pane, laid out.
     fn laid_out() -> App {
@@ -1939,6 +2067,93 @@ mod tests {
         assert_eq!(shown_size(&bank, None), (1920, 1080), "no window to ask");
         (bank.width, bank.height) = (2560, 1440);
         assert_eq!(shown_size(&bank, Some((1440, 900))), (2560, 1440));
+    }
+
+    /// Every step reads back as itself, and five clicks go round.
+    #[test]
+    fn the_brightness_stepper_goes_round_its_five_steps() {
+        for step in 0..BRIGHTNESS_STEPS.len() {
+            assert_eq!(brightness_step(brightness_byte(step)), step);
+        }
+        let mut byte = brightness_byte(0);
+        let mut seen = Vec::new();
+        for _ in 0..BRIGHTNESS_STEPS.len() {
+            seen.push(brightness_step(byte));
+            byte = next_brightness(byte);
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 4]);
+        assert_eq!(byte, brightness_byte(0));
+    }
+
+    /// Every profile saved before this control did anything holds 0, and none
+    /// of them may change its look. What cannot be a step is Normal as well.
+    #[test]
+    fn a_byte_that_is_no_step_is_normal() {
+        assert_eq!(GraphicProfile::default().brightness, 0);
+        for byte in [0, 6, 100, 255] {
+            assert_eq!(brightness_step(byte), BRIGHTNESS_NORMAL, "byte {byte}");
+            assert!(brightness_exposure(byte).is_none(), "byte {byte}");
+        }
+        assert!(brightness_exposure(brightness_byte(BRIGHTNESS_NORMAL)).is_none());
+    }
+
+    /// More light is a lower EV100: from the dark end to the bright end the
+    /// exposure goes down through the cameras' own at Normal.
+    #[test]
+    fn brighter_steps_have_a_lower_ev100() {
+        let own = Exposure::default().ev100;
+        let ev100: Vec<f32> = (0..BRIGHTNESS_STEPS.len())
+            .map(|step| brightness_exposure(brightness_byte(step)).map_or(own, |e| e.ev100))
+            .collect();
+        assert!(ev100.windows(2).all(|pair| pair[0] > pair[1]), "{ev100:?}");
+        assert_eq!(ev100[BRIGHTNESS_NORMAL], own);
+    }
+
+    /// The step reaches the cameras that show the world, and only those: the
+    /// portrait draws into an image of its own. Normal gives the camera its
+    /// own exposure back.
+    #[test]
+    fn the_brightness_step_sets_the_exposure_of_the_world_cameras() {
+        let mut app = App::new();
+        app.init_resource::<GameOptions>()
+            .add_systems(Update, apply_brightness_option);
+        let world = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Window(WindowRef::Primary),
+            ))
+            .id();
+        let portrait_image = Handle::<Image>::default();
+        let portrait = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Image(ImageRenderTarget::from(portrait_image)),
+            ))
+            .id();
+        let ev100 = |app: &App, camera| app.world().get::<Exposure>(camera).map(|e| e.ev100);
+
+        app.update();
+        assert_eq!(ev100(&app, world), None, "nobody has touched the profile");
+
+        let brightest = brightness_byte(BRIGHTNESS_STEPS.len() - 1);
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .video
+            .graphic1
+            .brightness = brightest;
+        app.update();
+        assert_eq!(ev100(&app, world), Some(Exposure::default().ev100 - 1.0));
+        assert_eq!(ev100(&app, portrait), None);
+
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .video
+            .graphic1
+            .brightness = 0;
+        app.update();
+        assert_eq!(ev100(&app, world), None);
     }
 
     /// The grass rows are openroad additions, and #366 is the reason: the
