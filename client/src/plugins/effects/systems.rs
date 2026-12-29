@@ -1,24 +1,22 @@
 use bevy::asset::{AssetEvent, Assets};
 use bevy::ecs::hierarchy::ChildOf;
-use bevy::math::{EulerRot, Mat3, Quat, Vec3, Vec4};
+use bevy::math::{EulerRot, Mat3, Quat, Vec3};
 use bevy::mesh::MeshTag;
 use bevy::prelude::{
-    Children, Commands, DetectChangesMut, Entity, GlobalTransform, Handle, Has, Local,
-    MessageReader, Query, Res, ResMut, Time, Transform, Visibility, With, Without,
+    Children, Commands, DetectChangesMut, Entity, GlobalTransform, Handle, Has, MessageReader,
+    Query, Res, Time, Transform, Visibility, With, Without,
 };
-use bevy::utils::Parallel;
 use rand::Rng;
 
+use crate::assets::ban::BanAsset;
 use crate::assets::efp::format::{
     argb_channels, Argb, EeParameter, EfController, EfStoredObject, EffectCommand, ViewMode,
 };
 use crate::assets::efp::JMXVEFF;
 use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::effects::components::*;
-use crate::plugins::effects::material::SroEffectMaterial;
-use crate::plugins::effects::spawn::{
-    emit_params, reset_pooled_particle, spawn_node_tree, EffectSpawnParams,
-};
+use crate::plugins::effects::spawn::emit_params;
+use crate::plugins::effects::EffectPlaybackSpeed;
 
 /// Rebuilds the spawn-time program caches of live nodes when their effect
 /// asset is hot-reloaded — the cached indices would otherwise go stale
@@ -29,7 +27,7 @@ pub fn rebuild_program_caches(
     effects: Res<Assets<JMXVEFF>>,
     mut nodes: Query<(
         &EffectNode,
-        &mut EffectProgramCache,
+        Option<&mut EffectProgramCache>,
         Option<&mut EffectEmitter>,
     )>,
 ) {
@@ -37,7 +35,7 @@ pub fn rebuild_program_caches(
         let AssetEvent::Modified { id } = event else {
             continue;
         };
-        for (node, mut cache, emitter) in &mut nodes {
+        for (node, cache, emitter) in &mut nodes {
             if node.handle.id() != *id {
                 continue;
             }
@@ -47,10 +45,15 @@ pub fn rebuild_program_caches(
             let Some(node_data) = effect.effect.nodes.get(node.node) else {
                 continue;
             };
-            *cache = EffectProgramCache::build(node_data, effect);
+            if let Some(mut cache) = cache {
+                *cache = EffectProgramCache::build(node_data, effect);
+            }
             if let Some(mut emitter) = emitter {
-                if let Some(params) = emit_params(node_data) {
-                    emitter.params = params;
+                for group in &mut emitter.groups {
+                    let node = effect.effect.nodes.get(group.node);
+                    if let Some(params) = node.and_then(emit_params) {
+                        group.params = params;
+                    }
                 }
             }
         }
@@ -180,298 +183,6 @@ pub fn toggle_night_only_effects(
     }
 }
 
-/// Advances node age and despawns/wraps finished nodes. Expired emitted
-/// *leaf* particles with a finite timeline (no children, no sub-emitter)
-/// are not despawned but hidden and parked in their emitter's
-/// pool for reuse — steady-state emitters otherwise churn entities and
-/// material assets every particle lifetime. Emitted 0-length-timeline nodes
-/// and sub-emitters never reach the `Once` arm at all: `lifespan_of` gives
-/// them a looping lifespan whose wrap emulates a respawn in place, so
-/// ambient effects stay visible continuously.
-pub fn tick_effect_nodes(
-    time: Res<Time>,
-    mut commands: Commands,
-    mut nodes: Query<
-        (
-            Entity,
-            &mut EffectNode,
-            &mut Transform,
-            Option<&EmittedBy>,
-            Option<&mut EffectMotion>,
-            Has<Children>,
-            Has<EffectEmitter>,
-        ),
-        (Without<PooledParticle>, Without<EffectSimPaused>),
-    >,
-    mut emitters: Query<&mut EffectEmitter>,
-    parked: Query<(Entity, &EmittedBy), With<PooledParticle>>,
-    time_scales: Query<&EffectTimeScale>,
-    speed: Res<crate::plugins::effects::EffectPlaybackSpeed>,
-) {
-    let base_dt = time.delta_secs() * speed.0;
-    for (entity, mut node, mut transform, emitted_by, motion, has_children, is_emitter) in
-        &mut nodes
-    {
-        // Per-effect playback rate (rare-item auras slow their loop/pulse).
-        let dt = base_dt * time_scales.get(node.root).map_or(1.0, |s| s.0);
-        node.age += dt;
-        match node.lifespan {
-            Lifespan::Once(duration) if node.age >= duration => {
-                let mut pooled = false;
-                if let Some(&EmittedBy { emitter, slot }) = emitted_by {
-                    if let Ok(mut state) = emitters.get_mut(emitter) {
-                        if let Some(alive) = state.alive.get_mut(slot) {
-                            *alive = alive.saturating_sub(1);
-                        }
-                        if let Some(acc) = state.acc.get_mut(slot) {
-                            // Death refunds one emission credit (exe: the
-                            // death handler 0xc87a20 does `acc -= 1.0`), so
-                            // steady-state streams keep flowing at the cap.
-                            *acc = (*acc - 1.0).max(0.0);
-                        }
-                        // Trail nodes pool too — despawning them freed a
-                        // dedicated ribbon mesh every particle lifetime,
-                        // grinding the render mesh allocator (slab-allocator
-                        // use-after-free error spam); the pooled entity
-                        // keeps its mesh, and reset_pooled_particle starts
-                        // the ribbon anew.
-                        //
-                        // try_insert, NOT insert: under a one-shot wrapper
-                        // the parent emitter is Once too, and its recursive
-                        // despawn can apply (this same sync point!) before
-                        // this particle's park command — the plain insert
-                        // then panics on the dead entity. A stale pool entry
-                        // is harmless: reset_pooled_particle falls back to a
-                        // fresh spawn when the entity is gone.
-                        if !has_children && !is_emitter {
-                            commands
-                                .entity(entity)
-                                .try_insert((PooledParticle, Visibility::Hidden));
-                            state.pool.push((slot, entity));
-                            pooled = true;
-                        }
-                    }
-                }
-                if !pooled {
-                    // tolerant for the same reason: an ancestor's Once
-                    // despawn may already have taken this node down
-                    commands.entity(entity).try_despawn();
-                }
-            }
-            Lifespan::Loop { period, respawn } if node.age >= period => {
-                node.age %= period.max(f32::EPSILON);
-                if let Some(mut motion) = motion {
-                    motion.sim_frame = 0;
-                    // A synthetic loop wrap emulates a respawn (the original
-                    // replays the whole effect): zero accumulated velocity
-                    // and snap back to the spawn origin, or SetVelocity /
-                    // Force / Attraction commands drift the node unboundedly
-                    // across cycles. Authored NormalTimeLoopLife nodes keep
-                    // their state.
-                    if respawn {
-                        motion.velocity = Vec3::ZERO;
-                        transform.translation = motion.origin;
-                    }
-                }
-                // A looping emitter restarts its emission window (exe: the
-                // loop-restart reset 0xc86e99 zeroes the accumulator). Live
-                // particles keep their credit so the cap holds across wraps.
-                if is_emitter {
-                    if let Ok(mut state) = emitters.get_mut(entity) {
-                        let state = &mut *state;
-                        state.frame = 0;
-                        for (acc, &alive) in state.acc.iter_mut().zip(state.alive.iter()) {
-                            *acc = alive as f32;
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    // Pooled particles whose emitter died (e.g. a finite Once ancestor took
-    // the emitter down) are unreachable — no pool references them anymore —
-    // and would sit hidden under the effect root forever.
-    for (entity, emitted_by) in &parked {
-        if !emitters.contains(emitted_by.emitter) {
-            commands.entity(entity).despawn();
-        }
-    }
-}
-
-/// Stamps out particle instances of emitter nodes' template children.
-pub fn emit_particles(
-    time: Res<Time>,
-    mut commands: Commands,
-    mut params: EffectSpawnParams,
-    mut emitter_nodes: Query<
-        (Entity, &EffectNode, &mut EffectEmitter, &GlobalTransform),
-        Without<EffectSimPaused>,
-    >,
-    globals: Query<&GlobalTransform>,
-    locals: Query<(&Transform, &ChildOf)>,
-    // tupled: this system is at Bevy's 16-parameter ceiling
-    (leaf_policy, quality): (
-        Res<crate::plugins::effects::LeafEmitPolicy>,
-        Res<crate::plugins::effects::EffectQualityScale>,
-    ),
-    one_shots: Query<Has<OneShotEffect>>,
-) {
-    let _ = &time;
-    for (entity, node, mut emitter, emitter_global) in &mut emitter_nodes {
-        let Some(effect) = params.effects.get(&node.handle) else {
-            continue;
-        };
-        let node_data = &effect.effect.nodes[node.node];
-        // Emission parameters were resolved once at spawn.
-        let emit = emitter.params;
-        // A group emitter emits its child templates; a leaf emitter (no
-        // children) emits copies of *itself* — exe-faithful and on by
-        // default (LeafEmitPolicy).
-        let self_emit = node_data.children.is_empty() && leaf_policy.global;
-        let templates: &[usize] = if node_data.children.is_empty() {
-            if self_emit {
-                std::slice::from_ref(&node.node)
-            } else {
-                &[]
-            }
-        } else {
-            &node_data.children
-        };
-
-        if emitter.alive.len() != templates.len() {
-            // Asset hot-reload can change the children list under us.
-            emitter.alive.resize(templates.len(), 0);
-            emitter.acc.resize(templates.len(), 0.0);
-        }
-        // Leaf emission uses the policy's density slider for A/B
-        // calibration; authored counts at the default density 1.0.
-        let max_alive = if self_emit {
-            let density = leaf_policy.density.clamp(0.0, 1.0);
-            ((emit.max_alive as f32 * density).ceil() as u32).max(1)
-        } else {
-            emit.max_alive
-        };
-        // `graphics.effect_quality`: every emitter's authored cap, scaled
-        let max_alive = ((max_alive as f32 * quality.0).ceil() as u32).max(1);
-
-        // Exe-faithful pacing (worker 0xc84e70): evaluate every effect frame
-        // crossed since the last run; on frames inside the emission window
-        // where (frame - start) % period == 0, each slot's accumulator gains
-        // `rate` (clamped at the cap) and spawns the integer credit crossed.
-        // Deaths refund 1.0 credit (see tick_effect_nodes). Catch-up after a
-        // hitch is bounded — beyond that the remaining frames are dropped.
-        let target = (node.age * EFFECT_FPS) as u32 + 1;
-        let frames = target.saturating_sub(emitter.frame).min(16);
-        let first = target - frames;
-        for frame in first..target {
-            // Pre-age new particles to their emission tick's effect-frame
-            // boundary: the exe advances all counters on the shared 50 ms
-            // grid, so a particle's death lands exactly on the tick that
-            // spawns its replacement. Spawning at render-frame age 0 lets
-            // the phase slip a period per generation, and the resulting
-            // hole + duplicate in the phase comb reads as a strong
-            // once-per-loop pulse (probe: aggregate alpha swung 2.2..3.8).
-            let initial_age = (node.age - frame as f32 / EFFECT_FPS).max(0.0);
-            let born = params.assets.birth_frame(initial_age);
-            for (slot, &template) in templates.iter().enumerate() {
-                let spawns = emission_spawns(&emit, frame, max_alive, &mut emitter.acc[slot]);
-                for _ in 0..spawns {
-                    let attach = effect.effect.nodes[template].timeline.attach_to_parent();
-                    let (parent, transform) = if attach {
-                        (entity, Transform::IDENTITY)
-                    } else {
-                        // Emitter-relative-to-root composed from LOCAL
-                        // transforms, walking ChildOf up to the root: the
-                        // GlobalTransform of a node spawned this frame is
-                        // still identity (propagation runs in PostUpdate),
-                        // and the old root⁻¹·emitter global math landed a
-                        // first-sim-frame emission's detached particles at
-                        // the WORLD ORIGIN (the bow draw force's pierce
-                        // spike, BRP-measured 2026-08-03). Locals are always
-                        // current; the wrapper's mirror still never enters
-                        // (the walk stops below the root).
-                        let mut acc = bevy::math::Mat4::IDENTITY;
-                        let mut cur = entity;
-                        let mut reached = cur == node.root;
-                        for _ in 0..64 {
-                            if reached {
-                                break;
-                            }
-                            let Ok((tf, child_of)) = locals.get(cur) else {
-                                break;
-                            };
-                            acc = tf.to_matrix() * acc;
-                            cur = child_of.parent();
-                            reached = cur == node.root;
-                        }
-                        let relative = if reached {
-                            Transform::from_matrix(acc)
-                        } else {
-                            // fallback: the pre-2026-08-03 globals math
-                            globals
-                                .get(node.root)
-                                .map(|root_global| {
-                                    Transform::from_matrix(
-                                        root_global.to_matrix().inverse()
-                                            * emitter_global.to_matrix(),
-                                    )
-                                })
-                                .unwrap_or_else(|_| emitter_global.compute_transform())
-                        };
-                        (node.root, relative)
-                    };
-
-                    // Prefer re-arming a parked particle of this slot over
-                    // stamping out a fresh node tree.
-                    let pooled = emitter
-                        .pool
-                        .iter()
-                        .position(|(s, _)| *s == slot)
-                        .map(|pos| emitter.pool.swap_remove(pos).1);
-                    let reused = pooled.is_some_and(|entity| {
-                        reset_pooled_particle(
-                            &mut commands,
-                            &node.handle,
-                            effect,
-                            template,
-                            entity,
-                            parent,
-                            node.root,
-                            transform,
-                            initial_age,
-                            born,
-                        )
-                    });
-                    if !reused {
-                        spawn_node_tree(
-                            &mut commands,
-                            &mut params.assets,
-                            &node.handle,
-                            effect,
-                            template,
-                            parent,
-                            node.root,
-                            transform,
-                            Some(EmittedBy {
-                                emitter: entity,
-                                slot,
-                            }),
-                            self_emit,
-                            leaf_policy.global,
-                            initial_age,
-                            one_shots.get(node.root).unwrap_or(false),
-                        );
-                    }
-                    emitter.alive[slot] += 1;
-                }
-            }
-        }
-        emitter.frame = target;
-    }
-}
-
 /// SRO→Bevy handedness fix for authored rotations: every SRO resource
 /// renders under the X-mirror placement (`scale.x = -1`, see
 /// `MirroredResource`), and a reflection reverses rotation handedness —
@@ -499,29 +210,6 @@ fn mirror_quat(q: Quat) -> Quat {
 /// `compo` +90° yaw and its BAN blade sweep).
 fn mirror_axis(axis: Vec3) -> Vec3 {
     Vec3::new(axis.x, -axis.y, -axis.z)
-}
-
-/// The per-slot emission decision for one effect frame, exe-faithful
-/// (worker 0xc84e70): inside the window `start..start+window`, on frames
-/// where `(frame - start) % period == 0`, the accumulator gains `rate`
-/// clamped at the alive cap, and the integer credit crossed is the spawn
-/// count. Returns 0 outside the window / off-period.
-fn emission_spawns(
-    params: &crate::plugins::effects::spawn::EmitParams,
-    frame: u32,
-    max_alive: u32,
-    acc: &mut f32,
-) -> u32 {
-    let Some(elapsed) = frame.checked_sub(params.start_frame) else {
-        return 0;
-    };
-    if elapsed >= params.window || elapsed % params.period != 0 {
-        return 0;
-    }
-    let acc_old = *acc;
-    let acc_new = (acc_old + params.rate).min(max_alive as f32);
-    *acc = acc_new;
-    (acc_new.trunc() - acc_old.trunc()).max(0.0) as u32
 }
 
 fn random_in_ellipsoid(semi_axes: Vec3) -> Vec3 {
@@ -557,23 +245,22 @@ fn cone_speed(degrees: Vec3) -> f32 {
     degrees.x + rand::rng().random_range(0.0..=1.0f32) * (degrees.y - degrees.x)
 }
 
-/// Evaluates program commands (one-shot at window entry, continuous while
-/// active) and integrates velocity/rotation. The command sources were
-/// resolved once at spawn into [`EffectProgramCache`] — only the
+/// Runs the programs of all particles and moves them on. The command sources
+/// were resolved once at spawn into [`EffectProgramCache`] — only the
 /// motion-relevant slots are visited, with their windows precomputed,
 /// instead of re-walking and re-matching the whole source chain per frame.
 pub fn run_programs(
     time: Res<Time>,
-    speed: Res<crate::plugins::effects::EffectPlaybackSpeed>,
+    speed: Res<EffectPlaybackSpeed>,
     effects: Res<Assets<JMXVEFF>>,
-    bans: Res<Assets<crate::assets::ban::BanAsset>>,
+    bans: Res<Assets<BanAsset>>,
     mut nodes: Query<
         (
             &EffectNode,
             &EffectProgramCache,
             &mut EffectMotion,
             &mut Transform,
-            Option<&EffectBillboard>,
+            Has<EffectBillboard>,
             Has<EffectVisual>,
         ),
         (Without<PooledParticle>, Without<EffectSimPaused>),
@@ -584,7 +271,7 @@ pub fn run_programs(
     // the per-node work runs across the compute pool (single-threaded it was
     // ~0.6 ms per frame at a crowded spot, trace of 2026-10-02).
     nodes.par_iter_mut().for_each(
-        |(node, cache, mut motion, mut transform, billboard, has_visual)| {
+        |(node, cache, mut motion, mut transform, is_billboard, has_visual)| {
             // Inert nodes (no motion commands, no BAN drive, nothing in flight)
             // have nothing to integrate; skipping them also keeps their
             // Transform un-Changed so transform propagation ignores them.
@@ -596,194 +283,193 @@ pub fn run_programs(
             {
                 return;
             }
-
             let Some(effect) = effects.get(&node.handle) else {
                 return;
             };
-            let node_data = &effect.effect.nodes[node.node];
-            let frac = node.life_frac();
-
-            if let Some(ban) = &cache.ban {
-                apply_ban_controller(ban, node.age, &bans, &mut motion, &mut transform);
-            }
-
-            // Execute program commands on their scheduled effect frames — the
-            // original compiles one runtime command per occupied 50 ms row and
-            // runs each row's list once (compiler 0xca9070, executor 0xc84f90).
-            // Frames crossed since the last run are replayed (bounded after a
-            // hitch); forces add their FULL authored magnitude per scheduled
-            // frame with no dt — that per-frame impulse IS the authored unit.
-            let target = (node.age * EFFECT_FPS) as u32 + 1;
-            let crossed = target.saturating_sub(motion.sim_frame).min(16);
-            for frame in (target - crossed)..target {
-                for slot in &cache.motion {
-                    if !slot.schedule.contains(frame) {
-                        continue;
-                    }
-                    let Some(source) = slot.source.resolve(node_data) else {
-                        continue;
-                    };
-                    use EffectCommand as C;
-                    match &source.command {
-                        C::SetPosition(v) => {
-                            let origin = motion.origin;
-                            transform.translation = origin + motion.origin_rotation * *v;
-                        }
-                        C::SetSpherePos(v) => {
-                            let offset = motion.origin_rotation * random_in_ellipsoid(*v);
-                            transform.translation = motion.origin + offset;
-                        }
-                        C::SetConePos(cone) => {
-                            // Spawn at a random point in a cone around local +Y —
-                            // the position sibling of SetConeVel (distance from
-                            // x/y, spread from the z half-angle).
-                            let dir =
-                                random_in_cone(motion.origin_rotation * Vec3::Y, cone.degrees.z);
-                            transform.translation = motion.origin + dir * cone_speed(cone.degrees);
-                        }
-                        C::SetVelocity(v) => {
-                            motion.velocity = motion.origin_rotation * *v;
-                        }
-                        C::SetConeVel(cone) => {
-                            let dir =
-                                random_in_cone(motion.origin_rotation * Vec3::Y, cone.degrees.z);
-                            motion.velocity = dir * cone_speed(cone.degrees);
-                        }
-                        C::SetRotation(rot) => {
-                            motion.base_rotation = mirror_quat(Quat::from_euler(
-                                EulerRot::XYZ,
-                                rot.euler_degrees.x.to_radians(),
-                                rot.euler_degrees.y.to_radians(),
-                                rot.euler_degrees.z.to_radians(),
-                            ));
-                        }
-                        C::SetRotationAxis(axis) => {
-                            let a = axis.axis_angle;
-                            motion.base_rotation = mirror_quat(Quat::from_axis_angle(
-                                a.truncate().try_normalize().unwrap_or(Vec3::Y),
-                                a.w.to_radians(),
-                            ));
-                        }
-                        C::SetRotationMat(mat) => {
-                            motion.base_rotation =
-                                mirror_quat(Quat::from_mat3(&Mat3::from_mat4(*mat)));
-                        }
-                        C::SetRVelocity(rot) => {
-                            // Mirror-conjugated like the quats: rotations about
-                            // the mirrored X axis keep their sense, Y/Z reverse.
-                            let e = rot.euler_degrees;
-                            motion.rvel_deg = Vec3::new(e.x, -e.y, -e.z);
-                        }
-                        C::SetRVelocityAxis(axis) => {
-                            let a = axis.axis_angle;
-                            motion.spin_axis = mirror_axis(a.truncate());
-                            motion.spin_deg_vel = a.w;
-                        }
-                        C::SetRVelocityMat(mat) => {
-                            // Matrix form of rotational velocity: decompose to an
-                            // axis-angle spin (the sibling of SetRVelocityAxis).
-                            let (axis, angle) =
-                                Quat::from_mat3(&Mat3::from_mat4(*mat)).to_axis_angle();
-                            motion.spin_axis = mirror_axis(axis);
-                            motion.spin_deg_vel = angle.to_degrees();
-                        }
-                        C::SetShapeRot(axis) => {
-                            motion.spin_axis = mirror_axis(axis.axis_angle.truncate());
-                            motion.spin_deg = axis.axis_angle.w;
-                        }
-                        C::SetShapeRotVel(axis) => {
-                            motion.spin_axis = mirror_axis(axis.axis_angle.truncate());
-                            motion.spin_deg_vel = axis.axis_angle.w;
-                        }
-                        C::Force(v) => {
-                            let accel = motion.origin_rotation * *v;
-                            motion.velocity += accel;
-                        }
-                        C::ConeForce(cone) => {
-                            // Exe RE (case 70): identical cone construction to
-                            // SetConeVel but *added* to velocity, re-randomized
-                            // per scheduled frame.
-                            let dir =
-                                random_in_cone(motion.origin_rotation * Vec3::Y, cone.degrees.z);
-                            motion.velocity += dir * cone_speed(cone.degrees);
-                        }
-                        C::Attraction(strength) => {
-                            let to_origin = motion.origin - transform.translation;
-                            let dir = to_origin.try_normalize().unwrap_or(Vec3::ZERO);
-                            motion.velocity += dir * *strength;
-                        }
-                        // BAN paths sample continuously below; graphs in
-                        // `sample_graphs`; emission in `emit_particles`.
-                        _ => {}
-                    }
-                }
-            }
-            motion.sim_frame = target;
-
-            // Keyframed BAN position/rotation paths: the keys are per-frame rows,
-            // sampled continuously (lerped) for smooth motion at render rate.
-            for slot in &cache.motion {
-                let Some(source) = slot.source.resolve(node_data) else {
-                    continue;
-                };
-                use EffectCommand as C;
-                match &source.command {
-                    C::SetBanPos(keys) => {
-                        if let Some(pos) = sample_keyframes(keys, frac, Vec3::lerp) {
-                            let origin_rotation = motion.origin_rotation;
-                            transform.translation = motion.origin + origin_rotation * pos;
-                        }
-                    }
-                    C::SetBanRot(keys) => {
-                        if let Some(rotation) = sample_mat_rotation(keys, frac) {
-                            motion.base_rotation = mirror_quat(rotation);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-
-            // Integrate. Authored velocities are units-per-effect-frame (exe RE:
-            // `pos += vel` once per 50 ms frame, no dt) — ×EFFECT_FPS converts
-            // to per-second so the render-rate integration matches the original
-            // trajectory. Writes are guarded so motionless nodes don't dirty
-            // their Transform (and drag the subtree through propagation).
-            if motion.velocity != Vec3::ZERO {
-                transform.translation += motion.velocity * (EFFECT_FPS * dt);
-            }
-            if motion.rvel_deg.length_squared() > f32::EPSILON {
-                let rvel = motion.rvel_deg * (EFFECT_FPS * dt);
-                motion.base_rotation *= Quat::from_euler(
-                    EulerRot::XYZ,
-                    rvel.x.to_radians(),
-                    rvel.y.to_radians(),
-                    rvel.z.to_radians(),
-                );
-            }
-            if motion.spin_deg_vel != 0.0 {
-                motion.spin_deg += motion.spin_deg_vel * (EFFECT_FPS * dt);
-            }
-
+            let stored = &effect.effect.nodes[node.node];
+            let mut place = *transform;
+            run_program(node, stored, cache, &mut motion, &mut place, &bans, dt);
             // Billboarded plates get their rotation from the billboard system.
             // Shape spin (SetShapeRot/Vel) is RENDER-ONLY in the original — a
             // separate shape matrix multiplied at draw time (exe ctx+0x130),
             // never part of the frame children/emitted particles inherit — so
             // it only composes for nodes that render geometry themselves.
-            // Spinning an invisible emitter template would swing its attached
-            // particle chain around like a clock hand.
-            if billboard.is_none() {
-                let spin = if has_visual {
-                    motion.spin()
-                } else {
-                    Quat::IDENTITY
-                };
-                let rotation = motion.origin_rotation * motion.base_rotation * spin;
-                if transform.rotation != rotation {
-                    transform.rotation = rotation;
-                }
+            if is_billboard {
+                place.rotation = transform.rotation;
+            } else if has_visual {
+                place.rotation *= motion.spin();
             }
+            // Motionless nodes must not drag their subtree through propagation.
+            transform.set_if_neq(place);
         },
     );
+}
+
+/// Executes the program commands of a particle's due steps, then moves it on
+/// by `dt` seconds.
+///
+/// The original compiles one runtime command per occupied 50 ms row and runs
+/// each row's list once (compiler 0xca9070, executor 0xc84f90). Forces add
+/// their FULL authored magnitude per scheduled frame with no dt — that
+/// per-frame impulse IS the authored unit.
+pub fn run_program(
+    node: &EffectNode,
+    stored: &EfStoredObject,
+    cache: &EffectProgramCache,
+    motion: &mut EffectMotion,
+    place: &mut Transform,
+    bans: &Assets<BanAsset>,
+    dt: f32,
+) {
+    use EffectCommand as C;
+    if let Some(ban) = &cache.ban {
+        apply_ban_controller(ban, node.time(), bans, motion, place);
+    }
+    for step in node.due_steps() {
+        let frame = node.frame(step);
+        for slot in &cache.motion {
+            if !slot.schedule.contains(frame) {
+                continue;
+            }
+            if let Some(source) = slot.source.resolve(stored) {
+                execute(&source.command, motion, place);
+            }
+        }
+    }
+
+    // Keyframed BAN position/rotation paths: the keys are per-frame rows,
+    // sampled continuously (lerped) for smooth motion at render rate.
+    let frac = node.life_frac();
+    for slot in &cache.motion {
+        match slot.source.resolve(stored).map(|source| &source.command) {
+            Some(C::SetBanPos(keys)) => {
+                if let Some(pos) = sample_keyframes(keys, frac, Vec3::lerp) {
+                    place.translation = motion.origin + motion.origin_rotation * pos;
+                }
+            }
+            Some(C::SetBanRot(keys)) => {
+                if let Some(rotation) = sample_mat_rotation(keys, frac) {
+                    motion.base_rotation = mirror_quat(rotation);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Integrate. Authored velocities are units-per-effect-frame (exe RE:
+    // `pos += vel` once per 50 ms frame, no dt) — ×EFFECT_FPS converts
+    // to per-second so the render-rate integration matches the original
+    // trajectory.
+    let frames = EFFECT_FPS * dt;
+    place.translation += motion.velocity * frames;
+    if motion.rvel_deg.length_squared() > f32::EPSILON {
+        let rvel = motion.rvel_deg * frames;
+        motion.base_rotation *= Quat::from_euler(
+            EulerRot::XYZ,
+            rvel.x.to_radians(),
+            rvel.y.to_radians(),
+            rvel.z.to_radians(),
+        );
+    }
+    motion.spin_deg += motion.spin_deg_vel * frames;
+    place.rotation = motion.origin_rotation * motion.base_rotation;
+}
+
+/// Executes one command of a program on its frame.
+fn execute(command: &EffectCommand, motion: &mut EffectMotion, place: &mut Transform) {
+    use EffectCommand as C;
+    match command {
+        C::SetPosition(v) => {
+            let origin = motion.origin;
+            place.translation = origin + motion.origin_rotation * *v;
+        }
+        C::SetSpherePos(v) => {
+            let offset = motion.origin_rotation * random_in_ellipsoid(*v);
+            place.translation = motion.origin + offset;
+        }
+        C::SetConePos(cone) => {
+            // Spawn at a random point in a cone around local +Y —
+            // the position sibling of SetConeVel (distance from
+            // x/y, spread from the z half-angle).
+            let dir = random_in_cone(motion.origin_rotation * Vec3::Y, cone.degrees.z);
+            place.translation = motion.origin + dir * cone_speed(cone.degrees);
+        }
+        C::SetVelocity(v) => {
+            motion.velocity = motion.origin_rotation * *v;
+        }
+        C::SetConeVel(cone) => {
+            let dir = random_in_cone(motion.origin_rotation * Vec3::Y, cone.degrees.z);
+            motion.velocity = dir * cone_speed(cone.degrees);
+        }
+        C::SetRotation(rot) => {
+            motion.base_rotation = mirror_quat(Quat::from_euler(
+                EulerRot::XYZ,
+                rot.euler_degrees.x.to_radians(),
+                rot.euler_degrees.y.to_radians(),
+                rot.euler_degrees.z.to_radians(),
+            ));
+        }
+        C::SetRotationAxis(axis) => {
+            let a = axis.axis_angle;
+            motion.base_rotation = mirror_quat(Quat::from_axis_angle(
+                a.truncate().try_normalize().unwrap_or(Vec3::Y),
+                a.w.to_radians(),
+            ));
+        }
+        C::SetRotationMat(mat) => {
+            motion.base_rotation = mirror_quat(Quat::from_mat3(&Mat3::from_mat4(*mat)));
+        }
+        C::SetRVelocity(rot) => {
+            // Mirror-conjugated like the quats: rotations about
+            // the mirrored X axis keep their sense, Y/Z reverse.
+            let e = rot.euler_degrees;
+            motion.rvel_deg = Vec3::new(e.x, -e.y, -e.z);
+        }
+        C::SetRVelocityAxis(axis) => {
+            let a = axis.axis_angle;
+            motion.spin_axis = mirror_axis(a.truncate());
+            motion.spin_deg_vel = a.w;
+        }
+        C::SetRVelocityMat(mat) => {
+            // Matrix form of rotational velocity: decompose to an
+            // axis-angle spin (the sibling of SetRVelocityAxis).
+            let (axis, angle) = Quat::from_mat3(&Mat3::from_mat4(*mat)).to_axis_angle();
+            motion.spin_axis = mirror_axis(axis);
+            motion.spin_deg_vel = angle.to_degrees();
+        }
+        C::SetShapeRot(axis) => {
+            motion.spin_axis = mirror_axis(axis.axis_angle.truncate());
+            motion.spin_deg = axis.axis_angle.w;
+        }
+        C::SetShapeRotVel(axis) => {
+            motion.spin_axis = mirror_axis(axis.axis_angle.truncate());
+            motion.spin_deg_vel = axis.axis_angle.w;
+        }
+        C::Force(v) => {
+            let accel = motion.origin_rotation * *v;
+            motion.velocity += accel;
+        }
+        C::ConeForce(cone) => {
+            // Exe RE (case 70): identical cone construction to
+            // SetConeVel but *added* to velocity, re-randomized
+            // per scheduled frame.
+            let dir = random_in_cone(motion.origin_rotation * Vec3::Y, cone.degrees.z);
+            motion.velocity += dir * cone_speed(cone.degrees);
+        }
+        C::Attraction(strength) => {
+            let to_origin = motion.origin - place.translation;
+            let dir = to_origin.try_normalize().unwrap_or(Vec3::ZERO);
+            motion.velocity += dir * *strength;
+        }
+        // The scale is somewhere on the effect's shared graph, elsewhere on
+        // every frame of the window (exe RE, interpreter case 78).
+        C::SetGraphRandomScale(_) => {
+            motion.size_roll = Some(rand::rng().random());
+        }
+        // BAN paths are sampled in `run_program`, graphs in `sample_graphs`,
+        // emission is in emission.rs.
+        _ => {}
+    }
 }
 
 /// Samples a SetBANRot matrix track, slerping between adjacent keys.
@@ -806,9 +492,9 @@ fn sample_mat_rotation(keys: &[bevy::math::Mat4], frac: f32) -> Option<Quat> {
 /// spawn ([`EffectProgramCache::ban`]) — the controller scan and the
 /// path-normalize String allocation no longer run per frame.
 fn apply_ban_controller(
-    ban_handle: &bevy::asset::Handle<crate::assets::ban::BanAsset>,
+    ban_handle: &Handle<BanAsset>,
     age: f32,
-    bans: &Assets<crate::assets::ban::BanAsset>,
+    bans: &Assets<BanAsset>,
     motion: &mut EffectMotion,
     transform: &mut Transform,
 ) {
@@ -954,39 +640,30 @@ fn sample_argb(binding: &GraphBinding, node_data: &EfStoredObject, frac: f32) ->
     }
 }
 
-/// Applies scale/diffuse keyframe graphs to transforms and per-instance
-/// `MeshTag` tints. Materials are immutable and shared; only TextureSlide
-/// nodes write their private material's uv uniform.
+/// Applies the scale/diffuse keyframe graphs and the texture slide to what a
+/// node draws. Materials are immutable and shared.
 pub fn sample_graphs(
     effects: Res<Assets<JMXVEFF>>,
-    mut materials: ResMut<Assets<SroEffectMaterial>>,
     mut nodes: Query<
         (
-            Entity,
             &EffectNode,
             &EffectProgramCache,
-            &mut Transform,
-            Option<(&mut EffectVisual, &mut MeshTag)>,
+            &EffectMotion,
+            &mut EffectVisual,
+            &mut MeshTag,
         ),
         (Without<PooledParticle>, Without<EffectSimPaused>),
     >,
     intensities: Query<&EffectIntensity>,
-    // Texture-slide writes go to shared material assets, so they are queued
-    // per thread and applied after the parallel pass.
-    mut uv_writes: Local<Parallel<Vec<(Handle<SroEffectMaterial>, Vec4)>>>,
 ) {
-    // Everything else is per node (own Transform, MeshTag, EffectVisual), so
-    // it runs across the compute pool: single-threaded this was ~0.4 ms per
-    // frame at a crowded spot (trace of 2026-10-02).
+    // Everything is per node, so it runs across the compute pool:
+    // single-threaded this was ~0.4 ms per frame at a crowded spot (trace of
+    // 2026-10-02).
     nodes
         .par_iter_mut()
-        .for_each(|(entity, node, cache, mut transform, visual)| {
+        .for_each(|(node, cache, motion, mut visual, mut tag)| {
             // Nodes without any graph binding (resolved at spawn) sample nothing.
-            if cache.scale.is_none()
-                && cache.diffuse.is_none()
-                && cache.uv.is_none()
-                && cache.random_scale.is_none()
-            {
+            if cache.scale.is_none() && cache.diffuse.is_none() && cache.uv.is_none() {
                 return;
             }
             let Some(effect) = effects.get(&node.handle) else {
@@ -995,99 +672,28 @@ pub fn sample_graphs(
             let node_data = &effect.effect.nodes[node.node];
             let frac = node.life_frac();
 
-            // Scale graphs are RENDER-ONLY, like the shape spin: the exe's
-            // ScaleGraph/SetGraphRandomScale write the per-instance scale
-            // register absolutely at draw time, never a hierarchy transform.
-            // Writing the sampled value onto an invisible node's Transform (a
-            // leaf emitter anchor template samples the graph meant for its
-            // copies) multiplied every emitted copy's offset and inherited
-            // size by it via propagation — the talisman's anchors sampled
-            // ~5.7 and wrapped the wards in an oversized second haze layer
-            // (BRP-measured 2026-07-29).
-            if visual.is_some() {
-                let scale = sample_random_scale(cache, node_data, entity, node.age)
-                    .or_else(|| sample_scale(&cache.scale, node_data, frac));
-                if let Some(scale) = scale {
-                    if transform.scale != scale {
-                        transform.scale = scale;
-                    }
-                }
+            let rolled = motion.size_roll;
+            let size = rolled.and_then(|at| sample_scale(&cache.random_scale, node_data, at));
+            if let Some(size) = size.or_else(|| sample_scale(&cache.scale, node_data, frac)) {
+                visual.size = size;
             }
 
             // Per-effect brightness dim (rare auras), applied to the tint RGB.
             let intensity = intensities.get(node.root).map_or(1.0, |i| i.0);
-            if let Some((mut visual, mut tag)) = visual {
-                if let Some(argb) = sample_argb(&cache.diffuse, node_data, frac) {
-                    let argb = dim_argb_rgb(argb, intensity);
-                    if argb != visual.last_argb {
-                        tag.value = argb;
-                        visual.last_argb = argb;
-                    }
+            if let Some(argb) = sample_argb(&cache.diffuse, node_data, frac) {
+                let argb = dim_argb_rgb(argb, intensity);
+                if argb != visual.last_argb {
+                    tag.value = argb;
+                    visual.last_argb = argb;
                 }
-                // Instanced nodes read `last_uv` straight into their instance;
-                // only material-path nodes (trails) need the uniform write.
-                if let Some(uv_source) = &cache.uv {
-                    if let Some(uv) = sample_texture_slide(uv_source, node_data, node.age) {
-                        if uv.distance_squared(visual.last_uv) > 1e-8 {
-                            if let Some(uv_material) = visual.uv_material.clone() {
-                                uv_writes.borrow_local_mut().push((uv_material, uv));
-                            }
-                            visual.last_uv = uv;
-                        }
-                    }
+            }
+            if let Some(uv_source) = &cache.uv {
+                let frame = node.frame(node.step);
+                if let Some(uv) = sample_texture_slide(uv_source, node_data, frame) {
+                    visual.last_uv = uv;
                 }
             }
         });
-
-    for (uv_material, uv) in uv_writes.drain() {
-        if let Some(mut material) = materials.get_mut(&uv_material) {
-            material.uv_offset_scale = uv;
-        }
-    }
-}
-
-/// SetGraphRandomScale (exe RE, interpreter case 78): while its window is
-/// active, the scale is the effect's shared BlendScaleGraph evaluated at a
-/// uniform-random parameter — replacing the regular scale graph and
-/// re-rolled per effect frame (the command row executes every frame of its
-/// window). The roll is a deterministic hash of (entity, effect frame) so
-/// the authored 30fps shimmer is render-rate independent.
-fn sample_random_scale(
-    cache: &EffectProgramCache,
-    node_data: &EfStoredObject,
-    entity: Entity,
-    age: f32,
-) -> Option<Vec3> {
-    let rs = cache.random_scale.as_ref()?;
-    // Clamp to the schedule end so the LAST roll holds after a short
-    // window — and hash the SAME clamped frame. One-shot windows (e.g.
-    // the talisman wisps' frames 0..1 initial-size roll) then yield one
-    // random size per particle; hashing the unclamped frame re-rolled
-    // their scale every effect frame for life — a 20 Hz size flicker
-    // the authored data never asked for. Whole-life windows (the Seal
-    // lights' shimmer) still re-roll per frame inside the window.
-    let frame = ((age * EFFECT_FPS) as u32).min(rs.schedule.end);
-    if !rs.schedule.contains(frame) {
-        return None;
-    }
-    let Some((_, EeParameter::BlendScaleGraph(blend))) =
-        node_data.global_params.get(rs.param as usize)
-    else {
-        return None;
-    };
-    let t = hash01(entity.to_bits() as u32, frame);
-    blend.sample(t, Vec3::lerp)
-}
-
-/// Deterministic uniform [0,1) from two u32s (splitmix-style avalanche).
-fn hash01(a: u32, b: u32) -> f32 {
-    let mut h = a.wrapping_mul(0x9E37_79B9) ^ b.wrapping_mul(0x85EB_CA6B);
-    h ^= h >> 16;
-    h = h.wrapping_mul(0x7FEB_352D);
-    h ^= h >> 15;
-    h = h.wrapping_mul(0x846C_A68B);
-    h ^= h >> 16;
-    (h >> 8) as f32 / 16_777_216.0
 }
 
 /// TextureSlide is a flipbook (exe RE + corpus): `left` = (grid cols, grid
@@ -1100,17 +706,14 @@ fn hash01(a: u32, b: u32) -> f32 {
 fn sample_texture_slide(
     source: &SourceRef,
     node_data: &EfStoredObject,
-    age: f32,
+    frame: u32,
 ) -> Option<bevy::math::Vec4> {
     use bevy::math::Vec4;
     let EffectCommand::TextureSlide(slide) = &source.resolve(node_data)?.command else {
         return None;
     };
-    let frame = (age * EFFECT_FPS) as usize;
-    if let Some(cell) = slide
-        .frames
-        .get(frame.min(slide.frames.len().wrapping_sub(1)))
-    {
+    let last = slide.frames.len().wrapping_sub(1);
+    if let Some(cell) = slide.frames.get((frame as usize).min(last)) {
         let valid_scale = cell.z.abs() > f32::EPSILON && cell.w.abs() > f32::EPSILON;
         let (su, sv) = if valid_scale {
             (cell.z, cell.w)
@@ -1322,19 +925,10 @@ mod tests {
     #[test]
     #[ignore = "diagnostic; needs real assets/Particles.pk2"]
     fn probe_star_aura_pulse() {
-        use crate::assets::bms::BmsAsset;
-        use crate::plugins::effects::spawn::{
-            spawn_node_tree, EffectMaterials, EffectMeshes, EffectQuad, EffectSpawnParams,
-        };
-        use crate::plugins::effects::{
-            EffectAdditiveIntensity, EffectLdrAdditive, EffectPlaybackSpeed, LeafEmitPolicy,
-        };
+        use crate::plugins::effects::emission::tests::Stage;
         use bevy::asset::io::AssetReader;
-        use bevy::mesh::Mesh;
-        use bevy::prelude::{Commands, Time, Transform};
         use futures_lite::AsyncReadExt;
         use std::path::PathBuf;
-        use std::time::Duration;
 
         let archive = bevy_pk2::prelude::Archive::configured(&PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1396,79 +990,23 @@ mod tests {
             }
         }
 
-        let asset = JMXVEFF {
-            draw_slots: crate::assets::efp::draw_order::draw_slots(&parsed),
-            effect: parsed,
-            textures: Default::default(),
-            meshes: Default::default(),
-            animations: Default::default(),
-        };
-
-        let mut world = World::new();
-        world.init_resource::<Assets<JMXVEFF>>();
-        world.init_resource::<Assets<Mesh>>();
-        world.init_resource::<Assets<SroEffectMaterial>>();
-        world.init_resource::<Assets<BmsAsset>>();
-        world.init_resource::<Assets<crate::assets::ban::BanAsset>>();
-        world.init_resource::<EffectQuad>();
-        world.init_resource::<EffectMeshes>();
-        world.init_resource::<EffectMaterials>();
-        world.init_resource::<EffectAdditiveIntensity>();
-        world.init_resource::<EffectLdrAdditive>();
-        world.init_resource::<LeafEmitPolicy>();
-        world.init_resource::<crate::plugins::effects::EffectQualityScale>();
-        world.init_resource::<EffectPlaybackSpeed>();
-        world.insert_resource(Time::<()>::default());
-
-        let handle = world.resource_mut::<Assets<JMXVEFF>>().add(asset);
-        // EFP_LEAF=0 turns leaf self-emission off (plate-per-leaf model)
-        // for an A/B against the exe-faithful default.
-        let leaf_emit = std::env::var("EFP_LEAF").map_or(true, |v| v != "0");
-        world.resource_mut::<LeafEmitPolicy>().global = leaf_emit;
+        let effect = parsed.clone();
+        let mut stage = Stage::new(parsed);
         // EFP_ROOT_SCALE emulates the scale of the model that the effect hangs
         // on, for a numeric A/B of how it propagates into spread.
         let wrapper_scale: f32 = std::env::var("EFP_ROOT_SCALE")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(1.0);
-        let root = world
-            .spawn((
-                Transform::from_scale(Vec3::splat(wrapper_scale)),
-                GlobalTransform::from_scale(Vec3::splat(wrapper_scale)),
-            ))
-            .id();
-        let spawn_handle = handle.clone();
-        world
-            .run_system_once(
-                move |mut commands: Commands, mut params: EffectSpawnParams| {
-                    let effect = params.effects.get(&spawn_handle).expect("asset");
-                    let root_node = effect.effect.root;
-                    spawn_node_tree(
-                        &mut commands,
-                        &mut params.assets,
-                        &spawn_handle,
-                        effect,
-                        root_node,
-                        root,
-                        root,
-                        Transform::IDENTITY,
-                        None,
-                        false,
-                        leaf_emit,
-                        0.0,
-                        false,
-                    );
-                },
-            )
-            .expect("spawn");
+        let root = stage.root;
+        let model = Transform::from_scale(Vec3::splat(wrapper_scale));
+        stage.app.world_mut().entity_mut(root).insert(model);
 
         // Per-node aggregate authored alpha: sample each particle's actual
         // DiffuseGraph alpha curve at its life fraction and sum per node —
         // the steadiness metric (a flat sum = a steady collective glow).
-        let alpha_handle = handle.clone();
-        let node_alpha = move |effects: &Assets<JMXVEFF>, node_idx: usize, frac: f32| -> f32 {
-            let effect = effects.get(&alpha_handle).expect("asset");
-            effect.effect.nodes[node_idx]
+        let node_alpha = |node_idx: usize, frac: f32| -> f32 {
+            effect.nodes[node_idx]
                 .controllers
                 .iter()
                 .find_map(|c| match c {
@@ -1480,13 +1018,7 @@ mod tests {
                 .unwrap_or(0.0)
         };
 
-        let dt = Duration::from_secs_f64(1.0 / 60.0);
-        let step = |world: &mut World| {
-            world.resource_mut::<Time>().advance_by(dt);
-            world.run_system_once(tick_effect_nodes).unwrap();
-            world.run_system_once(emit_particles).unwrap();
-            world.run_system_once(run_programs).unwrap();
-        };
+        let dt = 1.0 / 60.0;
         // Warm up past several loop generations (EFP_WARMUP=0 to watch
         // the effect from its very first frame).
         let warmup: usize = std::env::var("EFP_WARMUP")
@@ -1494,25 +1026,27 @@ mod tests {
             .and_then(|v| v.parse().ok())
             .unwrap_or(360);
         for _ in 0..warmup {
-            step(&mut world);
+            stage.wait(dt);
         }
-        // Probe two authored loop periods.
-        // Visible particles only: self-emitter anchor templates also carry
-        // EffectNode + EmittedBy but never render (no EffectVisual).
-        let mut query = world
-            .query_filtered::<(Entity, &EffectNode, &EmittedBy), (Without<PooledParticle>, With<EffectVisual>)>();
+        // Probe two authored loop periods, only what shows.
+        let mut query = stage
+            .app
+            .world_mut()
+            .query_filtered::<(Entity, &EffectNode), (Without<PooledParticle>, With<EffectVisual>)>(
+            );
         // World positions are composed by walking ChildOf up to the probe
-        // root (this world runs no transform propagation). Any ancestor on
+        // root. Any ancestor on
         // the way carrying a non-unit scale (other than the wrapper and the
         // particle's own billboard scale) multiplies authored offsets into
         // the cloud spread — recorded and reported at the end.
         let mut scaled_ancestors: std::collections::BTreeMap<Entity, (String, Vec3)> =
             Default::default();
         for i in 0..180 {
-            step(&mut world);
+            stage.wait(dt);
+            let world = stage.app.world();
             // (node, life fraction, world position) per visible particle.
             let mut samples: Vec<(usize, f32, Vec3)> = Vec::new();
-            for (entity, node, _) in query.iter(&world) {
+            for (entity, node) in query.iter(world) {
                 let mut chain = vec![entity];
                 let mut e = entity;
                 while let Some(p) = world.get::<ChildOf>(e) {
@@ -1537,19 +1071,16 @@ mod tests {
             samples.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
             // (node, count, aggregate authored alpha, radial distances).
             let mut agg: Vec<(usize, u32, f32, Vec<f32>)> = Vec::new();
-            {
-                let effects = world.resource::<Assets<JMXVEFF>>();
-                for &(n, f, pos) in &samples {
-                    let a = node_alpha(effects, n, f);
-                    let r = pos.length();
-                    match agg.last_mut() {
-                        Some((idx, count, sum, radii)) if *idx == n => {
-                            *count += 1;
-                            *sum += a;
-                            radii.push(r);
-                        }
-                        _ => agg.push((n, 1, a, vec![r])),
+            for &(n, f, pos) in &samples {
+                let a = node_alpha(n, f);
+                let r = pos.length();
+                match agg.last_mut() {
+                    Some((idx, count, sum, radii)) if *idx == n => {
+                        *count += 1;
+                        *sum += a;
+                        radii.push(r);
                     }
+                    _ => agg.push((n, 1, a, vec![r])),
                 }
             }
             let summary: Vec<String> = agg
@@ -1917,9 +1448,12 @@ mod tests {
                 EffectNode {
                     handle,
                     node: 0,
-                    age: 0.0, // frame 0: each command executes exactly once
+                    // frame 0: each command executes exactly once
+                    step: 0,
+                    rest: 0.0,
+                    due: 1,
                     born: 0,
-                    lifespan: Lifespan::Once(1.0),
+                    lifespan: Lifespan::Once(20),
                     root: wrapper,
                 },
                 cache,
@@ -1982,20 +1516,11 @@ mod tests {
         let node = slide_node(Vec3::new(4.0, 4.0, 1.0), cells);
         let source = SourceRef::Decoration(0);
 
-        // frame 0 and mid-frame 0 (no half-cell interpolation)
-        let at = |age: f32| sample_texture_slide(&source, &node, age).unwrap();
-        assert_eq!(at(0.0), bevy::math::Vec4::new(0.0, 0.0, 0.25, 0.25));
-        assert_eq!(
-            at(0.5 / EFFECT_FPS),
-            bevy::math::Vec4::new(0.0, 0.0, 0.25, 0.25)
-        );
-        // frame 1 starts exactly one effect frame in
-        assert_eq!(
-            at(1.01 / EFFECT_FPS),
-            bevy::math::Vec4::new(0.25, 0.0, 0.25, 0.25)
-        );
+        let at = |frame| sample_texture_slide(&source, &node, frame).unwrap();
+        assert_eq!(at(0), Vec4::new(0.0, 0.0, 0.25, 0.25));
+        assert_eq!(at(1), Vec4::new(0.25, 0.0, 0.25, 0.25));
         // past the end the last cell holds
-        assert_eq!(at(100.0), bevy::math::Vec4::new(0.5, 0.0, 0.25, 0.25));
+        assert_eq!(at(2000), Vec4::new(0.5, 0.0, 0.25, 0.25));
     }
 
     /// The parameter-only copy derives cells with the original bake formula:
@@ -2004,16 +1529,16 @@ mod tests {
     fn texture_slide_derives_cells_from_grid_params() {
         let node = slide_node(Vec3::new(3.0, 2.0, 0.5), Vec::new());
         let source = SourceRef::Decoration(0);
-        let at = |frames: f32| sample_texture_slide(&source, &node, frames / EFFECT_FPS).unwrap();
+        let at = |frame| sample_texture_slide(&source, &node, frame).unwrap();
 
         let third = 1.0 / 3.0;
         // rate 0.5: two frames per cell
-        assert_eq!(at(0.0), bevy::math::Vec4::new(0.0, 0.0, third, 0.5));
-        assert_eq!(at(2.01), bevy::math::Vec4::new(third, 0.0, third, 0.5));
+        assert_eq!(at(0), bevy::math::Vec4::new(0.0, 0.0, third, 0.5));
+        assert_eq!(at(2), bevy::math::Vec4::new(third, 0.0, third, 0.5));
         // cell 3 wraps to the second row of the 3x2 grid
-        assert_eq!(at(6.01), bevy::math::Vec4::new(0.0, 0.5, third, 0.5));
+        assert_eq!(at(6), bevy::math::Vec4::new(0.0, 0.5, third, 0.5));
         // cell 6 wraps around the whole grid
-        assert_eq!(at(12.01), bevy::math::Vec4::new(0.0, 0.0, third, 0.5));
+        assert_eq!(at(12), bevy::math::Vec4::new(0.0, 0.0, third, 0.5));
     }
 
     /// Cone sampling (exe semantics): every direction stays within the
@@ -2031,71 +1556,5 @@ mod tests {
         }
         // degenerate (0,0,z) cones are authored: speed must be 0, not 1
         assert_eq!(cone_speed(Vec3::new(0.0, 0.0, 360.0)), 0.0);
-    }
-
-    /// The exe-traced emission model: a `[0, 20, 1, 20] rate=1` emitter is a
-    /// steady one-per-frame stream up to the cap; deaths refund credit; a
-    /// `[0, 1, 1, 1]` cascade one-shot fires exactly once; `[0, 30, 2, 15]`
-    /// (the rare-aura ribbons) emits every other frame.
-    #[test]
-    fn emission_follows_the_frame_accumulator_model() {
-        use crate::plugins::effects::spawn::EmitParams;
-        let stream = EmitParams {
-            start_frame: 0,
-            window: 20,
-            period: 1,
-            max_alive: 20,
-            rate: 1.0,
-        };
-        let mut acc = 0.0;
-        let spawned: u32 = (0..10)
-            .map(|f| emission_spawns(&stream, f, 20, &mut acc))
-            .sum();
-        assert_eq!(spawned, 10, "one particle per frame");
-        // at the cap nothing more spawns …
-        acc = 20.0;
-        assert_eq!(emission_spawns(&stream, 10, 20, &mut acc), 0);
-        // … until a death refunds credit
-        acc = (acc - 1.0).max(0.0);
-        assert_eq!(emission_spawns(&stream, 11, 20, &mut acc), 1);
-        // outside the window: nothing
-        assert_eq!(emission_spawns(&stream, 25, 20, &mut acc), 0);
-
-        let one_shot = EmitParams {
-            start_frame: 0,
-            window: 1,
-            period: 1,
-            max_alive: 1,
-            rate: 1.0,
-        };
-        let mut acc = 0.0;
-        assert_eq!(emission_spawns(&one_shot, 0, 1, &mut acc), 1);
-        assert_eq!(emission_spawns(&one_shot, 1, 1, &mut acc), 0);
-
-        let ribbons = EmitParams {
-            start_frame: 0,
-            window: 30,
-            period: 2,
-            max_alive: 15,
-            rate: 1.0,
-        };
-        let mut acc = 0.0;
-        let spawned: u32 = (0..30)
-            .map(|f| emission_spawns(&ribbons, f, 15, &mut acc))
-            .sum();
-        assert_eq!(spawned, 15, "every other frame across the window");
-    }
-
-    /// hash01 must be deterministic and uniform-ish in [0,1).
-    #[test]
-    fn hash01_is_deterministic_and_bounded() {
-        for a in 0..50u32 {
-            for b in 0..50u32 {
-                let v = hash01(a, b);
-                assert_eq!(v, hash01(a, b));
-                assert!((0.0..1.0).contains(&v));
-            }
-        }
-        assert_ne!(hash01(1, 2), hash01(1, 3));
     }
 }

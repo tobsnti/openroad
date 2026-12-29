@@ -5,6 +5,7 @@ use crate::plugins::animation_culling::PausedAnimationGraph;
 use crate::plugins::camera::CameraLayers;
 use crate::plugins::dynamic_resource_loader::UnloadedResource;
 use crate::plugins::effects::spawn::{EffectMaterials, EffectMeshes};
+use crate::plugins::effects::trail::Sheet;
 use crate::plugins::effects::{
     EffectInstance, EffectNode, EffectSimPaused, EmittedBy, PooledParticle,
 };
@@ -276,7 +277,7 @@ type MeshPartFilter = (
     With<Mesh3d>,
     Without<TerrainGroundMarker>,
     Without<WaterPlane>,
-    Without<EffectNode>,
+    Without<Sheet>,
     Without<FoliageBlock>,
 );
 
@@ -290,9 +291,9 @@ fn mesh_part_count_system(mut diagnostics: Diagnostics, parts: Query<(), MeshPar
 }
 
 // Accounting rule for the remainder: subtract only *disjoint* categories from
-// the total. `EmittedBy` particles are themselves `EffectNode` trees and
-// `EffectInstance` wrappers parent `EffectNode` children, so effects are
-// subtracted once via `Or<(EffectNode, EffectInstance)>`; the `Without<>`
+// the total. An effect is an `EffectNode` tree under an `EffectInstance`
+// wrapper, and its trails show in the `Sheet` of their look, so effects are
+// subtracted once via `Or<(EffectNode, EffectInstance, Sheet)>`; the `Without<>`
 // guards keep entities that fall into two categories from being subtracted
 // twice. What remains in "other": region roots, loading intermediates,
 // scene-spawned resource anchors, UI text spans, cameras/lights, and
@@ -315,7 +316,7 @@ fn other_count_system(
     mesh_parts: Query<(), MeshPartFilter>,
     foliage: Query<(), With<FoliageBlock>>,
     water: Query<(), With<WaterPlane>>,
-    effects: Query<(), Or<(With<EffectNode>, With<EffectInstance>)>>,
+    effects: Query<(), Or<(With<EffectNode>, With<EffectInstance>, With<Sheet>)>>,
     bone: Query<(), With<Bone>>,
     ui_nodes: Query<(), With<Node>>,
 ) {
