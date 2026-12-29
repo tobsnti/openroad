@@ -131,7 +131,7 @@ pub struct Registrar {
     gm_level: Option<GmLevel>,
     guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
-    war_dead: Option<(InWar, WarReturn)>,
+    fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
     captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -175,6 +175,7 @@ type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
+type WarPartOf = fn(&World, u32) -> Option<WarPart>;
 type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
 type LeadsOne = fn(&World, u32, u32) -> bool;
 type PartWith = fn(&mut World, u32, u32);
@@ -225,6 +226,15 @@ pub struct KnownGuild<'a> {
     pub union: u32,
     pub union_crest: u32,
     pub members: &'a [GuildMember],
+}
+
+/// The part of a guild in the war for the fortresses ([`Registrar::fortress_war`]).
+#[derive(Clone, Copy)]
+pub struct WarPart {
+    /// Whether it holds a fortress. Else it has applied for one.
+    pub holds: bool,
+    /// Whether the war is on, and not only to come.
+    pub is_on: bool,
 }
 
 /// The bag of a transport pet that is in the game ([`Registrar::cargo`]).
@@ -965,11 +975,11 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the structures");
     }
 
-    /// The war for the fortresses, for whoever dies in it: `in_war` says whether the character
-    /// `uid` is in a fortress while there is war, and `comes_back` where it comes back to from
-    /// its death there. One module says so.
-    pub fn war_dead(&mut self, in_war: InWar, comes_back: WarReturn) {
-        let other = self.war_dead.replace((in_war, comes_back));
+    /// The war for the fortresses, for the modules that do not have it: `in_war` says whether the
+    /// character `uid` is in a fortress while there is war, `comes_back` where it comes back to
+    /// from its death there, and `part` which part a guild has in it, if any. One module says so.
+    pub fn fortress_war(&mut self, in_war: InWar, comes_back: WarReturn, part: WarPartOf) {
+        let other = self.fortress_war.replace((in_war, comes_back, part));
         assert!(other.is_none(), "two modules have the war");
     }
 
@@ -1662,16 +1672,16 @@ impl World {
         }
     }
 
-    /// Whether the character `uid` is in the war for a fortress ([`Registrar::war_dead`]).
+    /// Whether the character `uid` is in the war for a fortress ([`Registrar::fortress_war`]).
     pub(crate) fn in_war(&self, uid: u32) -> bool {
-        let war = self.registrar().war_dead;
-        war.is_some_and(|(in_war, _)| in_war(self, uid))
+        let war = self.registrar().fortress_war;
+        war.is_some_and(|(in_war, ..)| in_war(self, uid))
     }
 
     /// Where the character `uid` comes back to from a death in the war for a fortress, if it is
-    /// in one ([`Registrar::war_dead`]).
+    /// in one ([`Registrar::fortress_war`]).
     pub(crate) fn war_return(&mut self, uid: u32) -> Option<Position> {
-        let (_, comes_back) = self.registrar().war_dead?;
+        let (_, comes_back, _) = self.registrar().fortress_war?;
         self.in_war(uid).then(|| comes_back(self, uid)).flatten()
     }
 
@@ -1698,6 +1708,18 @@ impl World {
         if let Some((.., part_with)) = self.registrar().captives {
             part_with(self, uid, captive);
         }
+    }
+
+    /// The part that the guild with this number has in the war for the fortresses, if it has one
+    /// ([`Registrar::fortress_war`]).
+    pub(crate) fn war_part(&self, guild: u32) -> Option<WarPart> {
+        let (_, _, part) = self.registrar().fortress_war?;
+        part(self, guild)
+    }
+
+    /// Whether the guild with this number is in the war for a fortress now.
+    pub(crate) fn guild_in_war(&self, guild: u32) -> bool {
+        self.war_part(guild).is_some_and(|part| part.is_on)
     }
 
     /// What falls from `monster`, which the character `killer` killed, besides its

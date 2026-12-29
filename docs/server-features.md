@@ -388,8 +388,13 @@ do at any time by that plan. The admin command `war <minutes>` begins a war at o
 
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
-the fortress. The module that has the war says so with `r.war_dead(in_war, comes_back)`. The dead
-lie for 15 s, and after 180 s they come back by themselves (`server/src/features/combat/death.rs`).
+the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
+The dead lie for 15 s, and after 180 s they come back by themselves
+(`server/src/features/combat/death.rs`).
+
+`part` is what a guild has to do with the war: it holds a fortress or has applied for one. As long
+as the war is on, such a guild takes nobody in, loses nobody, keeps its master and stays in its
+union or out of one. In peace too it is not disbanded (`server/src/features/guild/`).
 
 In the war nobody in a fortress uses a return scroll, logs out or changes its cape. Whose connection
 ends there is at its return point when it comes back. A member of the guild that holds a fortress
@@ -877,8 +882,8 @@ r.item_use((3, 3, 1, 1), may, used);
   one companion.
 - An item that is used on another one, or on somebody, is registered with `r.item_on`. Both
   functions get the number that the client names, a slot or a unique id, whatever there is with
-  it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
-  the pet itself.
+  it: what makes the rent of a pet longer names the item that calls the pet, as the potion of
+  growth does, and what heals a pet the pet itself.
 - An item for which the player also chooses or writes something is registered with
   `r.item_with`. Both functions get the whole request then, behind the item's number: the words
   for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
