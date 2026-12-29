@@ -169,6 +169,12 @@ pub enum Task {
         monsters: Vec<u32>,
         item: u32,
     },
+    /// Kills of characters in the shrines, from this level on and in the suit of one of these
+    /// jobs.
+    Slay {
+        jobs: Vec<Job>,
+        level: u8,
+    },
     Visit(Visit),
     Trial(Trial),
     Tool(Tool),

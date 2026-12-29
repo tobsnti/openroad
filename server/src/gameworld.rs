@@ -6,6 +6,7 @@
 //! tables too. What each of them says is [F OpenVSRO, e404152d5].
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 use sro_textdata::gameworld::{
     RefGameWorld, RefStartPos, RefWorldGroup, WorldGroupSetting, WorldSetting,
@@ -14,6 +15,10 @@ use sro_textdata::{LoadError, Table};
 
 use crate::nest::Nest;
 use crate::store::Position;
+
+/// The regions of the shrines of Egypt, which are in copies of worlds, and of the hall in front of
+/// them, which all share [V PK2, gameworldconfigdata.txt].
+pub(crate) const SHRINES: RangeInclusive<u16> = 0x800A..=0x8010;
 
 /// A world of which there are copies.
 #[derive(Clone, Debug, Default, PartialEq)]

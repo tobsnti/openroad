@@ -14,6 +14,8 @@ use sro_textdata::{LoadError, Table};
 use super::{
     Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
+use crate::gameworld::SHRINES;
+use crate::nest::Nest;
 use crate::store::Position;
 use crate::tsv;
 
@@ -30,6 +32,7 @@ pub(crate) fn read(
     tables: [&str; 8],
     characters: &CharacterData,
     items: &ItemData,
+    nests: &[Nest],
 ) -> Result<Vec<Quest>, String> {
     let failed = |error: LoadError| error.to_string();
     let [quests, lines, rewards, reward_items, texts @ ..] = tables;
@@ -40,6 +43,7 @@ pub(crate) fn read(
         texts: TextdataNames::default(),
         characters,
         items,
+        nests,
         visits: BTreeMap::new(),
         trials: BTreeMap::new(),
         takers: BTreeMap::new(),
@@ -141,6 +145,7 @@ struct Tables<'a> {
     texts: TextdataNames,
     characters: &'a CharacterData,
     items: &'a ItemData,
+    nests: &'a [Nest],
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
@@ -177,7 +182,9 @@ impl Tables<'_> {
         let tools = tools.map(|(line, tool)| (line, Task::Tool(tool)));
         let traps = self.traps(code)?.into_iter();
         let traps = traps.map(|(line, trap)| (line, Task::Catch(trap)));
-        let mut tasks: BTreeMap<u8, Task> = trial.into_iter().chain(tools).chain(traps).collect();
+        let kills = self.kills(row)?.map(|task| (1, task));
+        let listed = trial.into_iter().chain(tools).chain(traps);
+        let mut tasks: BTreeMap<u8, Task> = listed.chain(kills).collect();
         // Without a monster it asks for the way to another NPC, who pays for it.
         let hunted = entry.monsters.or(self.hunted(row)?);
         if hunted.is_none() && visits.is_empty() && tasks.is_empty() {
@@ -550,6 +557,10 @@ impl Tables<'_> {
                     line: (*line).to_owned(),
                     count: match task {
                         Task::Tool(_) => self.pieces(line)?,
+                        // The other number of "20 Thieves at Level 105 and Higher" is the level.
+                        Task::Slay { .. } => numbers(self.text(Some(line))?)
+                            .next()
+                            .ok_or_else(|| format!("{line} says no number"))?,
                         _ => 1,
                     },
                     task,
@@ -674,6 +685,23 @@ impl Tables<'_> {
         Ok(goals)
     }
 
+    /// The kills that the quest of `row` asks for, if its description names members of the
+    /// guilds of the jobs instead of monsters: "Trader and Hunter Union Members at Level 105
+    /// and Higher".
+    fn kills(&self, row: &QuestRow) -> Result<Option<Task>, String> {
+        let named = self.hunted(row)?;
+        let foes = named.and_then(|named| named.split_once(" Union Members at Level "));
+        let Some((guilds, level)) = foes else {
+            return Ok(None);
+        };
+        let jobs = guilds.split(" and ").map(|name| job(&name.to_lowercase()));
+        let level = count(level).and_then(|level| level.try_into().ok());
+        Ok(Some(Task::Slay {
+            jobs: jobs.collect::<Result<_, _>>()?,
+            level: level.ok_or("its description names no level")?,
+        }))
+    }
+
     /// The monsters that the description of the quest of `row` names, if it names some.
     fn hunted(&self, row: &QuestRow) -> Result<Option<&str>, String> {
         let described = self.text(row.description_key.as_deref())?;
@@ -763,14 +791,24 @@ impl Tables<'_> {
         found.ok_or_else(|| format!("there is no monster {code}"))
     }
 
-    /// The monsters that go by `name`. Those of an event have the names of
-    /// others and do not count.
+    /// The monsters that go by `name`, or all that stand in the shrines. Those of an event
+    /// have the names of others and do not count.
     fn monsters(&self, name: &str) -> Result<Vec<u32>, String> {
-        let monsters = self.models(|row| {
-            row.is_monster()
-                && !row.code_name().starts_with("MOB_EV")
-                && self.name(row).is_some_and(|own| means(name, own))
-        });
+        let monsters = match name {
+            "All Monsters in the Shrine" => {
+                let nests = self.nests.iter();
+                let there = nests.filter(|nest| SHRINES.contains(&nest.position.region));
+                let there: BTreeSet<u32> = there.map(|nest| nest.ref_id).collect();
+                let mut monsters = self.models(CharacterDataRow::is_monster);
+                monsters.retain(|monster| there.contains(monster));
+                monsters
+            }
+            _ => self.models(|row| {
+                row.is_monster()
+                    && !row.code_name().starts_with("MOB_EV")
+                    && self.name(row).is_some_and(|own| means(name, own))
+            }),
+        };
         if monsters.is_empty() {
             return Err(format!("no monster is called {name:?}"));
         }
@@ -914,8 +952,13 @@ fn job(name: &str) -> Result<Job, String> {
 
 /// How many a line asks for: the one number in "Hunt 14 Weasel (%d)".
 fn count(line: &str) -> Option<u32> {
-    let numbers = line.split(|c: char| !c.is_ascii_digit());
-    let mut numbers = numbers.filter(|digits| !digits.is_empty());
-    let count = numbers.next()?.parse().ok()?;
+    let mut numbers = numbers(line);
+    let count = numbers.next()?;
     numbers.next().is_none().then_some(count)
+}
+
+/// The numbers in `text`.
+fn numbers(text: &str) -> impl Iterator<Item = u32> {
+    let numbers = text.split(|c: char| !c.is_ascii_digit());
+    numbers.filter_map(|digits| digits.parse().ok())
 }
