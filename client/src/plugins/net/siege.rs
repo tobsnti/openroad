@@ -7,9 +7,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use bevy::prelude::*;
+use packets::agent::guild_crest::CrestUpdate;
 use packets::agent::siege::{FortressStatus, SiegeUpdate};
 use packets::agent::siege_request::{SiegeResponse, SiegeReturnResponse};
 
+use super::guild::crest::{worn, Crests};
 use crate::plugins::error_text::Refusal;
 
 /// The bit of the war in the phases of the list.
@@ -27,6 +29,7 @@ pub struct FortressHolders(BTreeMap<u32, Holder>);
 pub struct Holder {
     pub guild: String,
     pub master: String,
+    pub crests: Crests,
 }
 
 impl FortressHolders {
@@ -39,7 +42,20 @@ impl FortressHolders {
     #[cfg(test)]
     pub fn with(fortress_id: u32, guild: &str, master: &str) -> Self {
         let [guild, master] = [guild, master].map(str::to_owned);
-        Self([(fortress_id, Holder { guild, master })].into())
+        let crests = Crests::default();
+        let holder = Holder {
+            guild,
+            master,
+            crests,
+        };
+        Self([(fortress_id, holder)].into())
+    }
+
+    #[cfg(test)]
+    pub fn wearing(mut self, fortress_id: u32, crests: Crests) -> Self {
+        let holder = self.0.get_mut(&fortress_id);
+        holder.expect("somebody holds it").crests = crests;
+        self
     }
 }
 
@@ -49,21 +65,66 @@ fn on_siege_update(mut reader: MessageReader<SiegeUpdate>, mut holders: ResMut<F
         let mut now = holders.clone();
         match update {
             SiegeUpdate::Fortresses { fortresses, .. } => {
-                let holder = |guild, master| Holder { guild, master };
+                let holder = |one: FortressStatus| Holder {
+                    guild: one.guild,
+                    master: one.master,
+                    crests: Crests {
+                        guild: worn(one.guild_id, one.crest),
+                        union: worn(one.union_id, one.union_crest),
+                    },
+                };
                 let all = fortresses.into_iter();
-                now.0 = all
-                    .map(|one| (one.fortress_id, holder(one.guild, one.master)))
-                    .collect();
+                now.0 = all.map(|one| (one.fortress_id, holder(one))).collect();
             }
             SiegeUpdate::Taken {
                 fortress_id,
                 guild,
                 master,
+                guild_id,
+                crest,
+                union_id,
+                union_crest,
                 ..
             } => {
-                now.0.insert(fortress_id, Holder { guild, master });
+                let crests = Crests {
+                    guild: worn(guild_id, crest),
+                    union: worn(union_id, union_crest),
+                };
+                let holder = Holder {
+                    guild,
+                    master,
+                    crests,
+                };
+                now.0.insert(fortress_id, holder);
             }
             _ => continue,
+        }
+        holders.set_if_neq(now);
+    }
+}
+
+/// A guild that changes its crest, or that of its union, changes the one on its fortress.
+fn on_crest_updates(mut reader: MessageReader<CrestUpdate>, mut holders: ResMut<FortressHolders>) {
+    for update in reader.read() {
+        let mut now = holders.clone();
+        for holder in now.0.values_mut() {
+            match update {
+                CrestUpdate::Guild {
+                    guild_id,
+                    guild_name,
+                    revision,
+                } if holder.guild == *guild_name => {
+                    holder.crests.guild = worn(*guild_id, *revision);
+                }
+                CrestUpdate::Union {
+                    union_id,
+                    guild_names,
+                    revision,
+                } if guild_names.contains(&holder.guild) => {
+                    holder.crests.union = worn(*union_id, *revision);
+                }
+                _ => {}
+            }
         }
         holders.set_if_neq(now);
     }
@@ -198,7 +259,14 @@ impl Plugin for SiegePlugin {
         app.init_resource::<FortressHolders>()
             .init_resource::<FortressWar>()
             .add_message::<Refusal>()
-            .add_systems(Update, (on_siege_update, on_war_update, on_refusals));
+            .add_systems(
+                Update,
+                (
+                    (on_siege_update, on_crest_updates).chain(),
+                    on_war_update,
+                    on_refusals,
+                ),
+            );
     }
 }
 
@@ -214,6 +282,7 @@ mod tests {
     fn app() -> App {
         let mut app = App::new();
         app.init_resource::<Time>()
+            .add_message::<CrestUpdate>()
             .add_message::<SiegeUpdate>()
             .add_message::<SiegeResponse>()
             .add_message::<SiegeReturnResponse>()
@@ -272,6 +341,42 @@ mod tests {
 
         hear(&mut app, list(vec![nobodys]));
         assert_eq!(guild(&app, 6), None);
+    }
+
+    /// The Reds hold a fortress with their crest on it, and delete that of the guild later.
+    #[test]
+    fn a_fortress_has_the_crests_of_its_holder() {
+        let mut app = app();
+        let taken = SiegeUpdate::Taken {
+            fortress_id: 6,
+            guild: "Reds".to_owned(),
+            master: "Hero".to_owned(),
+            greeting: String::new(),
+            guild_id: 2,
+            crest: 1,
+            union_id: 3,
+            union_crest: 5,
+        };
+        hear(&mut app, taken);
+        let crests = |app: &App| {
+            let holder = app.world().resource::<FortressHolders>().of(6);
+            holder.expect("the Reds").crests
+        };
+        let mut both = Crests {
+            guild: Some(2),
+            union: Some(3),
+        };
+        assert_eq!(crests(&app), both);
+
+        let deleted = CrestUpdate::Guild {
+            guild_id: 2,
+            guild_name: "Reds".to_owned(),
+            revision: 0,
+        };
+        app.world_mut().write_message(deleted);
+        app.update();
+        both.guild = None;
+        assert_eq!(crests(&app), both);
     }
 
     fn counters(app: &App) -> (u32, u32) {

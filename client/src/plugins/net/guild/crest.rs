@@ -147,6 +147,14 @@ pub(crate) mod tests {
         }
     }
 
+    /// Of the crests of this guild and of this union.
+    pub fn pictures_of(guild: (u32, Handle<Image>), union: (u32, Handle<Image>)) -> CrestPictures {
+        CrestPictures {
+            guilds: [guild].into(),
+            unions: [union].into(),
+        }
+    }
+
     fn player(app: &mut App, guild: &str, crests: Crests) -> Entity {
         let tag = GuildTag {
             name: guild.into(),

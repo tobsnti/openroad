@@ -30,9 +30,11 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_positions::PersistedWindow;
+use crate::plugins::hud::world_map::crests::spawn_crests;
 use crate::plugins::hud::world_map::model::{
     player_global_xz, MapMarkers, MarkerKind, WorldMapFollow, WorldMapState,
 };
+use crate::plugins::net::guild::crest::CrestPictures;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -158,6 +160,7 @@ pub fn sync_world_map_window(
     tables: Res<Tables>,
     markers: Res<MapMarkers>,
     holders: Res<FortressHolders>,
+    pictures: Res<CrestPictures>,
     follow: Res<WorldMapFollow>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -168,7 +171,8 @@ pub fn sync_world_map_window(
     let names = &tables.text_names;
     let worldmap = &tables.world_map;
     let zone_names = &tables.zone_names;
-    if !state.is_changed() && !markers.is_changed() && !holders.is_changed() {
+    let has_new_crests = holders.is_changed() || pictures.is_changed();
+    if !state.is_changed() && !markers.is_changed() && !has_new_crests {
         return;
     }
     for entity in existing.iter() {
@@ -293,6 +297,10 @@ pub fn sync_world_map_window(
                                     &fonts,
                                     &asset_server,
                                 );
+                                if map.tiled {
+                                    let worn = (&*tables, &*holders, &*pictures);
+                                    spawn_crests(canvas, worn, map, s, &asset_server);
+                                }
 
                                 // marker layer (party/academy plug in later)
                                 for marker in &markers.0 {
