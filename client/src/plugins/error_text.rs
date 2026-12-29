@@ -940,10 +940,34 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: NOT_TO_THE_ROC,
     },
     ErrorRow {
+        code: 0x1C25,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_OUT_OF_REQUIRED_NUMBER_FOR_TELEPORT",
+        fallback: "Max number is reached therefore unable to enter.",
+    },
+    ErrorRow {
         code: 0x1C26,
         shown: Shown::Line,
         key: "UIIT_MSG_EGYPT_MENU_ERROR_UNIONMEMBER",
         fallback: "Only members are able to use this.",
+    },
+    ErrorRow {
+        code: 0x1C2B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLAGWAR_GAME_JOB_NOT_ENTER",
+        fallback: "Cannot enter while in Free PvP mode or wearing Job outfit.",
+    },
+    ErrorRow {
+        code: 0x1C2C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_01",
+        fallback: "Unable to move. Level requirement does not match.",
+    },
+    ErrorRow {
+        code: 0x1C30,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_RIDE",
+        fallback: "Unable to use teleport while using COS.",
     },
     ErrorRow {
         code: 0x1C31,
@@ -951,6 +975,12 @@ const INTERACTION: &[ErrorRow] = &[
         key: "UIIT_MSG_INSTANCEDUNGEON_ERROR_MSG_02",
         fallback:
             "You are already inside of instance dungeon. Therefore unable to enter other dungeon.",
+    },
+    ErrorRow {
+        code: 0x1C32,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_GOD_LIMIT_TIME",
+        fallback: "Unable to enter instance dungeon, because re-entering time limit is not over.",
     },
 ];
 

@@ -10,6 +10,7 @@ mod fight;
 mod life;
 mod raid;
 mod recovery;
+mod special;
 #[cfg(test)]
 mod tests;
 mod unique;
@@ -35,6 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     life::register(r);
     raid::register(r);
     recovery::register(r);
+    special::register(r);
     unique::register(r);
 }
 

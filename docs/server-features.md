@@ -465,7 +465,7 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
   5 minutes before one opens.
 - A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
-  its own side in the hall or with a sign on its screen (0x34E1).
+  its own side, or in the hall and the shrines with a sign on its screen (0x34E1).
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
 - **Not there yet:** the shrines themselves with their gates, and the quests that bring points

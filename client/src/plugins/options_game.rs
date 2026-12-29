@@ -28,26 +28,24 @@
 //! Each row carries its `SROptionSet` id (`docs/formats/sroptionset.md:106-133`)
 //! and its textuisystem key, and writes straight into
 //! `GameOptions.gameplay.toggles`, which is already id-keyed and already
-//! persisted. The ids with a runtime consumer today are the five name
-//! indicators (`hud/nameplates.rs:88-92`), the two Community switches
-//! 2002/2003 (`hud/petition.rs::auto_refusal`) and the autohide of the system
-//! messages 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`;
-//! every other row renders but is inert and dimmed rather than silently doing
-//! nothing. 2024 `MonsterConditionCheckbox` has no reader in the tree either,
-//! so it is inert like its three siblings. The beginner's mark has no id: it
-//! belongs to the own character ([`crate::plugins::options_beginner_mark`]).
+//! persisted. The ids with a runtime consumer today are the four quick-state
+//! bars 2021-2024 (`hud/quick_state.rs`), the five name indicators
+//! (`hud/nameplates.rs:88-92`), the two Community switches 2002/2003
+//! (`hud/petition.rs::auto_refusal`) and the autohide of the system messages
+//! 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`; every other
+//! row renders but is inert and dimmed rather than silently doing nothing. The
+//! beginner's mark has no id: it belongs to the own character
+//! ([`crate::plugins::options_beginner_mark`]).
 //!
-//! Why 2021/2022/2023/2024 are inert: the four ids 2021-2024 are **one** family,
-//! not four features. Their keys are `UIIT_STT_QUICKSTATE_OWNER` / `_COS` /
-//! `_PARTY` / `_MONSTER` (textuisystem :866-869) — the same `QUICKSTATE` widget,
-//! `GDR_QUICK_STATE*` (`ginterface.txt:6,25`), gated per **entity category**.
-//! openroad has no quick-state widget at all: it went with the over-head HP bar.
-//! So none of the four has a display to gate — the COS
-//! stack (`hud/cos_status.rs`, `ifcosstatus.txt`) and the party window
-//! (`hud/party/`, opened by keymap 3005 only) are *different* resinfo trees
-//! with their own gauges, and hanging these ids on them would wire an option to
-//! the wrong widget. Giving them a reader therefore means extending the
-//! quick-state widget to three more categories first, which is a HUD change and
+//! 2021/2022/2023/2024 are **one** family, not four features. Their keys are
+//! `UIIT_STT_QUICKSTATE_OWNER` / `_COS` / `_PARTY` / `_MONSTER` (textuisystem
+//! :866-869) — the same `QUICKSTATE` widget, `GDR_QUICK_STATE*`
+//! (`ginterface.txt:6,25`), gated per **entity category**. `hud/quick_state.rs`
+//! is that widget and reads all four. The COS stack (`hud/cos_status.rs`,
+//! `ifcosstatus.txt`) and the party window (`hud/party/`, opened by keymap 3005
+//! only) are *different* resinfo trees with their own gauges, and hanging these
+//! ids on them would wire an option to the wrong widget. Which widget draws a
+//! category is a HUD matter and
 //! not an options one; documented rather than faked here.
 //!
 //! The two warnings 2019/2020 are `Backing::Extra`. The original has a box for
@@ -357,28 +355,25 @@ const GAME_SET_ROWS: [ToggleRow; 8] = [
         id: Some(2021),
         key: "UIIT_STT_QUICKSTATE_OWNER",
         english: "Self Condition",
-        backing: Backing::Inert,
+        backing: Backing::Live,
     },
     ToggleRow {
         id: Some(2022),
         key: "UIIT_STT_QUICKSTATE_COS",
         english: "COS Condition",
-        backing: Backing::Inert,
+        backing: Backing::Live,
     },
     ToggleRow {
         id: Some(2023),
         key: "UIIT_STT_QUICKSTATE_PARTY",
         english: "Party Member Status",
-        backing: Backing::Inert,
+        backing: Backing::Live,
     },
-    // Inert like its three siblings: openroad shows vitality over the head
-    // instead of a quick-state widget, so nothing in the tree reads 2024 and a
-    // clickable switch here would be a dead wire.
     ToggleRow {
         id: Some(2024),
         key: "UIIT_STT_QUICKSTATE_MONSTER",
         english: "Monster Condition",
-        backing: Backing::Inert,
+        backing: Backing::Live,
     },
     // Two rows of the original, one value here: the overlays of both read
     // `hud.low_vitals_caution_percent`, so either row steps it.
@@ -1237,12 +1232,12 @@ mod test {
     }
 
     /// Every row that claims a backing must be one an actual system reads, and
-    /// every row an actual system reads must claim it. The three readers in the
-    /// tree are `hud/nameplates.rs:88-92` (2010..=2014),
-    /// `hud/system_message/ui.rs` (2008) and `hud/petition.rs::auto_refusal`
-    /// (2002/2003); nothing else looks at `gameplay.toggles`. 2024 is deliberately absent: nothing reads it.
-    /// Moving a row in or out of this list has to be a deliberate edit here, in
-    /// both directions.
+    /// every row an actual system reads must claim it. The four readers of the
+    /// rows drawn here are `hud/quick_state.rs` (2021..=2024),
+    /// `hud/nameplates.rs:88-92` (2010..=2014), `hud/system_message/ui.rs`
+    /// (2008) and `hud/petition.rs::auto_refusal` (2002/2003). Moving a row in
+    /// or out of this list has to be a deliberate edit here, in both
+    /// directions.
     #[test]
     fn the_live_rows_are_exactly_the_ids_a_system_reads() {
         let live: Vec<Option<u16>> = NAME_VIEW_ROWS
@@ -1260,6 +1255,10 @@ mod test {
                 Some(2012),
                 Some(2013),
                 Some(2014),
+                Some(2021),
+                Some(2022),
+                Some(2023),
+                Some(2024),
                 Some(2008),
                 Some(2002),
                 Some(2003),
