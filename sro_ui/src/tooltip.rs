@@ -17,6 +17,7 @@ use bevy::ui::{
     ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiGlobalTransform, UiTargetCamera,
 };
 
+use crate::command::CarriedIcon;
 use crate::layout::{media_path, LayoutFrame};
 use crate::windows::UiStringsSource;
 
@@ -128,13 +129,16 @@ fn pointer_out(out: On<PointerOut>, mut shown: ResMut<ShownTooltip>) {
 }
 
 /// The innermost control with a tooltip at or above the entity under the
-/// pointer, a few steps up.
+/// pointer, a few steps up; none while an icon is carried, as the old
+/// inventory showed none while dragging.
 fn find_owner(
     sources: Query<(), With<TooltipSource>>,
     parents: Query<&ChildOf>,
+    carried: Query<(), With<CarriedIcon>>,
     mut shown: ResMut<ShownTooltip>,
 ) {
-    let mut up = std::iter::successors(shown.under, |&e| parents.get(e).ok().map(ChildOf::parent));
+    let under = shown.under.filter(|_| carried.is_empty());
+    let mut up = std::iter::successors(under, |&e| parents.get(e).ok().map(ChildOf::parent));
     let owner = up.find(|&e| sources.contains(e));
     if shown.owner != owner {
         shown.owner = owner;
@@ -327,11 +331,8 @@ mod tests {
         assert_eq!(texts.iter(app.world()).count(), 0);
     }
 
-    /// Over a cell without a tooltip, its lattice's shows; the cell's own as
-    /// soon as it gets one, and anew as it changes or goes, while the pointer
-    /// rests there; none once the pointer has left.
-    #[test]
-    fn the_innermost_tooltip_under_the_pointer_shows() {
+    /// An app with what shows the bubble, without what places it.
+    fn bubble_app() -> App {
         let mut app = App::new();
         app.init_resource::<NoStrings>()
             .init_resource::<ShownTooltip>()
@@ -339,10 +340,11 @@ mod tests {
             .add_observer(pointer_over)
             .add_observer(pointer_out)
             .add_systems(Update, (find_owner, build_bubble::<NoStrings>).chain());
-        let tip = |text: &str| TooltipSource(Tooltip::plain(text));
-        let world = app.world_mut();
-        let lattice = world.spawn(tip("Bag")).id();
-        let cell = world.spawn(ChildOf(lattice)).id();
+        app
+    }
+
+    /// The mouse comes over `entity`, or leaves it.
+    fn hover(world: &mut World, entity: Entity, over: bool) {
         let target = NormalizedRenderTarget::None {
             width: 800,
             height: 600,
@@ -353,29 +355,64 @@ mod tests {
         };
         let pointer = Pointer::new(PointerId::Mouse, at);
         let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
-        world.trigger(PointerOver {
-            entity: cell,
-            pointer: pointer.clone(),
-            hit: hit.clone(),
-        });
-        let shown = |app: &mut App| -> Vec<String> {
-            app.update();
-            let mut texts = app.world_mut().query::<&Text>();
-            texts.iter(app.world()).map(|t| t.0.clone()).collect()
-        };
-        assert_eq!(shown(&mut app), ["Bag"]);
+        if over {
+            world.trigger(PointerOver {
+                entity,
+                pointer,
+                hit,
+            });
+        } else {
+            world.trigger(PointerOut {
+                entity,
+                pointer,
+                hit,
+            });
+        }
+    }
+
+    /// The lines the bubble shows after the next frame.
+    fn bubble(app: &mut App) -> Vec<String> {
+        app.update();
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).map(|t| t.0.clone()).collect()
+    }
+
+    fn tip(text: &str) -> TooltipSource {
+        TooltipSource(Tooltip::plain(text))
+    }
+
+    /// Over a cell without a tooltip, its lattice's shows; the cell's own as
+    /// soon as it gets one, and anew as it changes or goes, while the pointer
+    /// rests there; none once the pointer has left.
+    #[test]
+    fn the_innermost_tooltip_under_the_pointer_shows() {
+        let mut app = bubble_app();
+        let world = app.world_mut();
+        let lattice = world.spawn(tip("Bag")).id();
+        let cell = world.spawn(ChildOf(lattice)).id();
+        hover(world, cell, true);
+        assert_eq!(bubble(&mut app), ["Bag"]);
         app.world_mut().entity_mut(cell).insert(tip("Sword"));
-        assert_eq!(shown(&mut app), ["Sword"]);
+        assert_eq!(bubble(&mut app), ["Sword"]);
         app.world_mut().entity_mut(cell).insert(tip("Sword +1"));
-        assert_eq!(shown(&mut app), ["Sword +1"]);
+        assert_eq!(bubble(&mut app), ["Sword +1"]);
         app.world_mut().entity_mut(cell).remove::<TooltipSource>();
-        assert_eq!(shown(&mut app), ["Bag"]);
-        let out = PointerOut {
-            entity: cell,
-            pointer,
-            hit,
-        };
-        app.world_mut().trigger(out);
-        assert!(shown(&mut app).is_empty());
+        assert_eq!(bubble(&mut app), ["Bag"]);
+        hover(app.world_mut(), cell, false);
+        assert!(bubble(&mut app).is_empty());
+    }
+
+    /// While an icon is carried no tooltip shows; once it is put down, the
+    /// one under the pointer shows again.
+    #[test]
+    fn no_tooltip_shows_while_an_icon_is_carried() {
+        let mut app = bubble_app();
+        let world = app.world_mut();
+        let cell = world.spawn(tip("Sword")).id();
+        hover(world, cell, true);
+        let icon = world.spawn(CarriedIcon).id();
+        assert!(bubble(&mut app).is_empty());
+        app.world_mut().despawn(icon);
+        assert_eq!(bubble(&mut app), ["Sword"]);
     }
 }

@@ -454,7 +454,7 @@ impl Default for CarryLook {
 
 /// The icon at the pointer.
 #[derive(Component)]
-struct CarriedIcon;
+pub(crate) struct CarriedIcon;
 
 #[derive(SystemParam)]
 struct Carrying<'w, 's> {

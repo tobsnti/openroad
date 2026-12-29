@@ -160,6 +160,7 @@ control, one bubble shows the lines:
 - It shows at once: the original's delay is not known.
 - It follows the tooltip: one that the control gets, changes or loses while
   the pointer rests on it shows, changes or goes at once.
+- None shows while an icon is carried, as in the old inventory.
 
 A window binds a tooltip as it binds a text: `Bind::tooltip(key, ..)` for a
 control, `.tooltip(..)` on a cell. `None` takes it away; give it for an empty
