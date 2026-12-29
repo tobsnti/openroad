@@ -72,7 +72,9 @@ use sro_macro_derive::*;
 ///
 /// The variant docs carry both numbers because the recovered evidence uses
 /// both: `TypeID4` is the refdata nibble, `kind` is the client's internal byte.
-/// Source: `docs/re/net/inbound/pet-cos.md` §0x30C8.
+/// Source: `docs/re/net/inbound/pet-cos.md` §0x30C8. The last three have no such byte: a
+/// quest gives them to a character, and no 0x30C8 tells it of them [F OpenVSRO, e404152d5:
+/// CGObjPC_COSManager::AddMonster].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CosKind {
     /// `TypeID4` 1 → kind 0. Transport / vehicle. [U]
@@ -88,6 +90,12 @@ pub enum CosKind {
     /// original's test for kind 4 is exactly the gate that creates its mercenary
     /// interface.
     Fellow,
+    /// `TypeID4` 6. A monster its owner caught.
+    Captured,
+    /// `TypeID4` 7. It goes after its owner.
+    Follower,
+    /// `TypeID4` 8. It does that too, and fights who attacks its owner.
+    Assaulter,
 }
 
 impl CosKind {
@@ -99,6 +107,9 @@ impl CosKind {
             3 => CosKind::GrowthPet,
             4 => CosKind::GrabPet,
             5 => CosKind::Fellow,
+            6 => CosKind::Captured,
+            7 => CosKind::Follower,
+            8 => CosKind::Assaulter,
             _ => return None,
         })
     }
@@ -107,19 +118,6 @@ impl CosKind {
     /// (`tid & 0xF800`, i.e. `TypeID4 << 11`).
     pub fn from_tid(tid: u16) -> Option<Self> {
         Self::from_type_id4(((tid & 0xF800) >> 11) as u8)
-    }
-
-    /// The client's internal kind byte (`record+0x14`) — the value the body's
-    /// gates are written against, kept so the gates below read like the
-    /// original's.
-    pub fn kind_byte(self) -> u8 {
-        match self {
-            CosKind::Vehicle => 0,
-            CosKind::Transport => 1,
-            CosKind::GrabPet => 2,
-            CosKind::GrowthPet => 3,
-            CosKind::Fellow => 4,
-        }
     }
 
     /// Whether the local player can board this COS. The two transport kinds
@@ -133,6 +131,14 @@ impl CosKind {
     /// carry a name and the trailing `u8`.
     pub fn is_pet(self) -> bool {
         matches!(self, CosKind::GrabPet | CosKind::GrowthPet)
+    }
+
+    /// Whether a quest gave it to its owner.
+    pub fn is_of_a_quest(self) -> bool {
+        matches!(
+            self,
+            CosKind::Captured | CosKind::Follower | CosKind::Assaulter
+        )
     }
 
     /// `TypeID4` 5: a guild's mercenary, which no item calls and no command steers.
@@ -856,6 +862,16 @@ pub const STUCK_REASON_TRADE_CART: u8 = 1;
 /// [`StuckDistanceWarning::reason`] — too far from the quest monster.
 pub const STUCK_REASON_QUEST_MONSTER: u8 = 2;
 
+/// 0x330F: a monster was caught for a quest. Its body shows the effect of a skill and is gone
+/// right after [F OpenVSRO, e404152d5: CGObjMob::REH_OnTrapped].
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct MonsterCaught {
+    /// The object of the skill whose effect it is. The original server sends 0, and its client
+    /// takes `SYSTEM_MONSTER_CAPTURE` then.
+    pub skill_object: u32,
+    pub monster: u32,
+}
+
 /// 0x70CB — client → server mount/dismount toggle.
 ///
 /// The builder does exist after all: it writes `b1 b4` — a **byte first**, then
@@ -1175,10 +1191,10 @@ mod tests {
         assert_eq!(CosKind::from_tid(0x1800 | 0x0184), Some(CosKind::GrowthPet));
         assert_eq!(CosKind::from_tid(0x2000 | 0x0184), Some(CosKind::GrabPet));
         assert_eq!(CosKind::from_tid(0x2800 | 0x0184), Some(CosKind::Fellow));
+        assert_eq!(CosKind::from_tid(0x3000 | 0x0184), Some(CosKind::Captured));
+        assert_eq!(CosKind::from_tid(0x3800 | 0x0184), Some(CosKind::Follower));
+        assert_eq!(CosKind::from_tid(0x4000 | 0x0184), Some(CosKind::Assaulter));
         assert_eq!(CosKind::from_tid(0x0000), None);
-        // The internal kind byte the body's gates are written against.
-        assert_eq!(CosKind::GrowthPet.kind_byte(), 3);
-        assert_eq!(CosKind::GrabPet.kind_byte(), 2);
         assert!(CosKind::GrowthPet.is_pet() && CosKind::GrabPet.is_pet());
         assert!(!CosKind::Vehicle.is_pet() && !CosKind::Fellow.is_pet());
     }

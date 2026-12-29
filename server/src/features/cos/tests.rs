@@ -1,6 +1,7 @@
 mod bag;
 mod battle;
 mod border;
+mod captive;
 mod cure;
 mod fetch;
 mod follow;

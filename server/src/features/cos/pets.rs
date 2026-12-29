@@ -411,7 +411,7 @@ fn may_put_away(world: &World, uid: u32, pet: u32) -> Result<(), u16> {
 }
 
 /// The pet `pet` is gone from the windows of its owner `uid` (0x30C9).
-fn tell_gone(world: &mut World, uid: u32, pet: u32) {
+pub(super) fn tell_gone(world: &mut World, uid: u32, pet: u32) {
     let gone = updated(pet, PET_UPDATE_UNSUMMONED, PetUpdatePayload::Unsummoned);
     tell(world, uid, gone);
 }

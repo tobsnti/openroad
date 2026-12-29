@@ -1,9 +1,11 @@
 pub mod blocking;
 pub mod combat;
+pub mod crest;
 pub mod friend;
 pub mod gp_history;
 pub mod guild;
 pub mod guild_points;
+pub mod guild_scroll;
 pub mod hostile;
 pub mod letter;
 pub mod letter_alarm;
@@ -32,11 +34,13 @@ pub struct CommunityPlugin;
 impl Plugin for CommunityPlugin {
     fn build(&self, app: &mut App) {
         use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
+        use crate::plugins::hud::inventory::model::on_item_consumed;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::CommunityState>()
             .init_resource::<blocking::BlockingView>()
             .init_resource::<combat::CombatView>()
+            .init_resource::<crest::CrestBox>()
             .init_resource::<friend::FriendSelection>()
             .init_resource::<guild::GuildPane>()
             .init_resource::<hostile::HostileView>()
@@ -49,6 +53,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<union::UnionView>()
             .init_resource::<new_master::MasterBox>()
             .init_resource::<war_box::WarBox>()
+            .add_message::<guild_scroll::GuildScroll>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
             .add_systems(
                 OnExit(SceneState::GameWorld),
@@ -90,7 +95,14 @@ impl Plugin for CommunityPlugin {
             )
             .add_systems(
                 Update,
-                (gp_history::show_history, war_prize::ask_to_fetch)
+                (
+                    crest::draw_crest_box,
+                    gp_history::show_history,
+                    guild_scroll::ask_first,
+                    guild_scroll::use_scrolls,
+                    guild_scroll::tell_used.before(on_item_consumed),
+                    war_prize::ask_to_fetch,
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(

@@ -804,11 +804,15 @@ fn ailment_tint(ailments: BadStatus, secs: f32) -> u32 {
     u32::from_le_bytes([mix(0), mix(1), mix(2), 0])
 }
 
-/// The parts of a body, whose shaders read its colour.
-type BodyPart = Or<(
+/// The parts of a body, whose shaders read its tag.
+pub type BodyPart = Or<(
     With<MeshMaterial3d<SroRimMaterial>>,
     With<MeshMaterial3d<SroSheenMaterial>>,
 )>;
+
+/// The bits in the tag of a body part that are not its colour, but say how much
+/// of it is missing (`plugins::player::fade`).
+pub const MISSING: u32 = 0xFF00_0000;
 
 /// Colours the bodies of who suffers an ailment ([`ailment_tint`]). The colour
 /// travels in the tag of each part, as bodies share their materials, and the
@@ -821,14 +825,15 @@ pub fn tint_ailing_bodies(
     mut commands: Commands,
 ) {
     for (entity, ailments) in &ailing {
-        let tint = MeshTag::new(ailment_tint(ailments.0, time.elapsed_secs_wrapped()));
+        let tint = ailment_tint(ailments.0, time.elapsed_secs_wrapped());
         for part in children.iter_descendants(entity) {
             match parts.get_mut(part) {
                 Ok(Some(mut tag)) => {
-                    tag.set_if_neq(tint.clone());
+                    let missing = tag.value & MISSING;
+                    tag.set_if_neq(MeshTag::new(missing | tint));
                 }
                 Ok(None) => {
-                    commands.entity(part).try_insert(tint.clone());
+                    commands.entity(part).try_insert(MeshTag::new(tint));
                 }
                 Err(_) => {}
             }
@@ -868,6 +873,10 @@ mod tests {
         };
         assert_eq!(tags(&mut world, burn), [u32::from_le_bytes(from), 7]);
         assert_eq!(tags(&mut world, BadStatus(0)), [0, 7]);
+
+        world.entity_mut(part).insert(MeshTag::new(MISSING));
+        let gone = MISSING | u32::from_le_bytes(from);
+        assert_eq!(tags(&mut world, burn), [gone, 7]);
     }
 
     /// One buff already held, started on [`PERMANENT_BUFF_SECS`] — the value

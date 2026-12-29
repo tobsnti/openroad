@@ -26,6 +26,7 @@ use crate::GameState;
 pub mod assets;
 mod events;
 pub mod foliage;
+mod fortress_flags;
 pub mod objects;
 mod sun_shadow;
 pub mod terrain;
@@ -76,7 +77,7 @@ impl Plugin for MapPlugin {
             .add_plugins(MaterialPlugin::<water_material::LowQualityWaterMaterial>::default())
             .add_plugins(crate::plugins::skybox::SkyboxPlugin)
             .add_plugins(crate::plugins::environment::EnvironmentPlugin)
-            .add_plugins(foliage::FoliagePlugin)
+            .add_plugins((foliage::FoliagePlugin, fortress_flags::plugin))
             .add_systems(
                 OnExit(GameState::Loading),
                 (setup_terrain_mesh, setup_lighting),

@@ -46,8 +46,10 @@ pub const NOTICE: GlobalZIndex = above(QUESTION);
 pub const TOOLTIP: GlobalZIndex = above(NOTICE);
 /// What hangs at the pointer.
 pub const DRAGGED: GlobalZIndex = above(TOOLTIP);
+/// What a bomb leaves on the screen. It covers everything of the game.
+pub const SPLAT: GlobalZIndex = above(DRAGGED);
 /// What belongs to the program and not to the game: menu, options, leaving.
-pub const SYSTEM: GlobalZIndex = above(DRAGGED);
+pub const SYSTEM: GlobalZIndex = above(SPLAT);
 /// The one tooltip (`sro_ui::tooltip`). A help bubble lies over every window it
 /// describes, the system windows too.
 pub const HELP: GlobalZIndex = above(SYSTEM);

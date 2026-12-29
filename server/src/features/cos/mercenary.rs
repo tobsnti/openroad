@@ -13,6 +13,9 @@
 use std::f32::consts::TAU;
 use std::mem;
 
+use packets::agent::guild_mercenary::{
+    MERCENARY_ATTACK, MERCENARY_DEFENCE, MERCENARY_HEALTH, MERCENARY_HIT,
+};
 use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
@@ -21,6 +24,7 @@ use packets::Packet;
 
 use super::first_of;
 use super::pets::{falls, tell, updated, vanish};
+use crate::boosts::{Boosts, Value};
 use crate::clock::unix_now;
 use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
@@ -44,6 +48,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tend);
     r.on_enter(arrives);
     r.on_leave(leaves);
+    r.boosts(abilities);
     r.on_erase(|world, character| {
         world.state_mut::<Squads>().0.remove(character.id);
     });
@@ -157,7 +162,7 @@ fn call(world: &mut World, uid: u32, scroll: u32) {
         away: Vec::new(),
     };
     world.state_mut::<Squads>().0.insert(id, squad);
-    let hp = model_of(world, ref_id).map_or(0, |model| model.max_hp);
+    let hp = trained(world, uid, ref_id).map_or(0, |data| data.max_hp);
     for _ in 0..count {
         come_up(world, uid, ref_id, hp);
     }
@@ -203,11 +208,65 @@ fn model_of(world: &World, ref_id: u32) -> Option<MonsterRef> {
     })
 }
 
+/// How much better each ability of a guild's mercenaries makes them, in percent [F OpenVSRO,
+/// e404152d5: CGObjCOS_Mercenary::ApplyOwnerGuildBonus].
+const BETTER: f32 = 35.0;
+
+/// What its guild has made better at the companion `uid`, if it is a soldier, but for its HP
+/// ([`trained`]).
+///
+/// The original's server keeps parameters for the defence and reads them nowhere, so a guild
+/// pays there for nothing. Here each hit on the soldier loses that much of its damage [U].
+fn abilities(world: &World, uid: u32) -> Boosts {
+    let soldier = world.companion(uid);
+    let soldier = soldier.filter(|companion| companion.kind == CosKind::Fellow);
+    let has = soldier.map_or(0, |soldier| world.mercenary_abilities(soldier.owner));
+    if has == 0 {
+        return Boosts::default();
+    }
+    let mut attack = Boosts::default();
+    attack.more(Value::PhyDamage, BETTER);
+    attack.more(Value::MagDamage, BETTER);
+    let all = [
+        (MERCENARY_DEFENCE, Boosts::sparing(BETTER)),
+        (MERCENARY_ATTACK, attack),
+        (MERCENARY_HIT, Boosts::percent(Value::Hit, BETTER)),
+        (MERCENARY_HIT, Boosts::percent(Value::Parry, BETTER)),
+    ];
+    let given = all.into_iter().filter(|(ability, _)| has & ability != 0);
+    given.map(|(_, boosts)| boosts).sum()
+}
+
+/// The soldier `ref_id` with the HP that the guild of the character `uid` has given all of them.
+fn trained(world: &World, uid: u32, ref_id: u32) -> Option<MonsterRef> {
+    let mut data = model_of(world, ref_id)?;
+    if world.mercenary_abilities(uid) & MERCENARY_HEALTH != 0 {
+        let more = Boosts::percent(Value::MaxHp, BETTER);
+        data.max_hp = more.on(Value::MaxHp, data.max_hp as f32) as u32;
+    }
+    Some(data)
+}
+
+/// Every second the soldiers that are out may have as many HP as their guild lets them by then.
+/// Those they have stay, if they are not too many.
+fn train(world: &mut World) {
+    let all = world.companions();
+    let soldiers = all.filter(|(_, companion)| companion.kind == CosKind::Fellow);
+    let soldiers =
+        soldiers.map(|(soldier, companion)| (soldier, companion.owner, companion.ref_id));
+    for (soldier, owner, ref_id) in soldiers.collect::<Vec<_>>() {
+        let data = trained(world, owner, ref_id).expect("it came up with them");
+        let companion = world.companion_mut(soldier).expect("just listed");
+        companion.data = data;
+        companion.hp = companion.hp.min(data.max_hp);
+    }
+}
+
 /// A soldier of the model `ref_id` with `hp` HP comes up ahead of the character `uid`, or before
 /// the first wall there. Whoever sees it is shown it (0x3015), and its owner alone is told what
 /// it has (0x30C8).
 fn come_up(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
-    let Some(data) = model_of(world, ref_id) else {
+    let Some(data) = trained(world, uid, ref_id) else {
         return;
     };
     let player = world.player(uid).expect("a soldier has an owner");
@@ -354,12 +413,14 @@ fn strays(world: &World, uid: u32, foe: u32) -> bool {
     distance(owner.character.position, at) > PURSUIT
 }
 
-/// Every second the soldiers whose time is over go, and a squad that has nothing left to say
-/// is forgotten [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::OnTick30s].
+/// Every second the soldiers whose time is over go, those that stay are [`train`]ed, and a squad
+/// that has nothing left to say is forgotten [F OpenVSRO, e404152d5:
+/// CGObjCOS_Mercenary::OnTick30s].
 fn tend(world: &mut World) {
     if !fires(world.steps(), STEPS_PER_SECOND) {
         return;
     }
+    train(world);
     let now = unix_now();
     let (mut over, mut done) = (Vec::new(), Vec::new());
     for (owner, squad) in world.state::<Squads>().0.iter() {

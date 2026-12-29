@@ -8,11 +8,13 @@ use bevy::prelude::*;
 use packets::agent::guild::{
     GuildChange, GuildData, GuildMemberChange, GuildUpdate, GUILD_EXPELLED, GUILD_LEFT,
 };
+use packets::agent::guild_mercenary::GuildMercenaryAbilityAck;
 
 use super::news::{
     DISBANDED, EXPELLED, JOINED, LEFT, NEW_LEVEL, NEW_NOTICE, NOTICE_TITLE, OFFLINE, ONLINE,
 };
-use super::GuildRoster;
+use super::{refuse, GuildRoster};
+use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::news::{News, NewsTeller};
 
@@ -28,6 +30,23 @@ pub fn on_guild_update(
     for update in reader.read() {
         for told in roster.apply(update, own, time.elapsed()) {
             news.tell(told);
+        }
+    }
+}
+
+/// 0xB259: the answer to a [`Strengthen`](super::GuildAction::Strengthen).
+pub fn on_mercenary_abilities(
+    mut reader: MessageReader<GuildMercenaryAbilityAck>,
+    mut roster: ResMut<GuildRoster>,
+    mut refusals: MessageWriter<Refusal>,
+) {
+    for ack in reader.read() {
+        if let Some(abilities) = ack.abilities {
+            let guild = roster.data.iter_mut();
+            guild.for_each(|guild| strengthen(guild, abilities));
+        }
+        if let Some(code) = ack.error_code {
+            refuse("strengthen the mercenaries", code, &mut refusals);
         }
     }
 }
@@ -169,19 +188,22 @@ fn change_guild(guild: &mut GuildData, change: &GuildChange) -> Vec<News> {
     set(&mut guild.notice, &change.notice);
     set(&mut guild.message, &change.message);
     set(&mut guild.crest, &change.crest);
-    if let Some(attr) = change.mercenary_attr {
-        // One value comes on top of the others, and 0 takes all of them away.
-        guild.mercenary_attr = if attr == 0 {
-            0
-        } else {
-            guild.mercenary_attr | attr
-        };
+    if let Some(abilities) = change.mercenary_attr {
+        strengthen(guild, abilities);
     }
     let level = change.level.map(|level| level.to_string());
     let level = level.map(|level| News(NEW_LEVEL, vec![level]));
     let notice = change.notice.is_some();
     let notice = notice.then_some(News(NEW_NOTICE, Vec::new()));
     level.into_iter().chain(notice).collect()
+}
+
+/// The mercenaries of `guild` have `abilities` on top of those they had, or for 0 none any more.
+fn strengthen(guild: &mut GuildData, abilities: u8) {
+    guild.mercenary_attr = match abilities {
+        0 => 0,
+        _ => guild.mercenary_attr | abilities,
+    };
 }
 
 /// Gives `field` the value a change names for it, if it names one.
@@ -302,6 +324,22 @@ mod tests {
             (guild.level, guild.notice.as_str(), guild.message.as_str()),
             (3, "Raid", "8pm")
         );
+    }
+
+    #[test]
+    fn a_new_ability_of_the_mercenaries_joins_the_others() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<GuildRoster>() = roster();
+        for (told, has) in [(4, 4), (1, 5), (0, 0)] {
+            app.world_mut().write_message(GuildMercenaryAbilityAck {
+                result: 1,
+                abilities: Some(told),
+                error_code: None,
+            });
+            app.update();
+            let guild = app.world().resource::<GuildRoster>().data.as_ref();
+            assert_eq!(guild.map(|guild| guild.mercenary_attr), Some(has));
+        }
     }
 
     /// The master sets rights and hands over without a word to the others.

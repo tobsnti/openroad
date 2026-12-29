@@ -30,6 +30,7 @@ use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
+use crate::assets::crb::CREST_SIDE;
 use crate::assets::FontAssets;
 use crate::core::keys::{KeyAction, KeyActionsHeld, KeyAppExt};
 use crate::plugins::camera::PlayerCamera;
@@ -37,6 +38,7 @@ use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::foes::{Foes, Standing, WornSuit};
+use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
@@ -45,6 +47,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
+use crate::plugins::net::guild::crest::{CrestPictures, Crests};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::StallOwner;
@@ -144,6 +147,8 @@ const LINE_RISE: f32 = 20.0;
 /// [F OpenVSRO, e404152d5].
 const SPROUT_DDJ: &str = "media://icon/etc/icon_rudiment.ddj";
 const SPROUT_LEFT: f32 = -20.0;
+/// How far left of the guild its crest is, and that of its union [F OpenVSRO, e404152d5].
+const CREST_LEFT: [f32; 2] = [-20.0, -36.0];
 /// The mark of a job is 16x16 as well, and begins 4 px right of the name
 /// [F OpenVSRO, e404152d5].
 const JOB_MARK_GAP: f32 = 4.0;
@@ -177,6 +182,8 @@ pub struct Nameplate {
     anchor: Entity,
     /// The texts over the name, the lowest first.
     above: [Entity; 2],
+    /// Left of the guild, its crest and that of its union.
+    crests: [Entity; 2],
     sprout: Entity,
     job_mark: Entity,
 }
@@ -185,6 +192,10 @@ pub struct Nameplate {
 /// own colour and stays when the name is switched off.
 #[derive(Component)]
 pub struct NameplateAbove;
+
+/// A crest on a plate, hidden without a picture.
+#[derive(Component)]
+pub struct NameplateCrest;
 
 /// Marks the sub-line span child of a pooled plate: what stands *under* the
 /// name.
@@ -218,6 +229,7 @@ struct Label {
     below: String,
     /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`].
     above: Vec<(String, Color)>,
+    crests: Crests,
     beginner: bool,
     job: Option<Job>,
 }
@@ -287,6 +299,18 @@ pub struct NameplateLines<'w, 's> {
         ),
         (Without<Nameplate>, Without<NameplateSprout>),
     >,
+    crests: Query<
+        'w,
+        's,
+        (&'static mut ImageNode, &'static mut Visibility),
+        (
+            With<NameplateCrest>,
+            Without<Nameplate>,
+            Without<NameplateSprout>,
+            Without<NameplateJobMark>,
+        ),
+    >,
+    pictures: Res<'w, CrestPictures>,
     assets: Res<'w, AssetServer>,
 }
 
@@ -316,6 +340,22 @@ impl NameplateLines<'_, '_> {
                 text.0 = line;
             }
             text_color.set_if_neq(TextColor(color));
+        }
+    }
+
+    fn show_crests(&mut self, places: [Entity; 2], crests: Crests) {
+        for (place, picture) in places.into_iter().zip(self.pictures.of(crests)) {
+            let Ok((mut image, mut visibility)) = self.crests.get_mut(place) else {
+                continue;
+            };
+            let Some(picture) = picture else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            if image.image != *picture {
+                image.image = picture.clone();
+            }
+            visibility.set_if_neq(Visibility::Inherited);
         }
     }
 
@@ -480,6 +520,21 @@ pub fn spawn_nameplate_pool(
             );
             commands.spawn(text).id()
         });
+        let crests = CREST_LEFT.map(|left| {
+            let crest = (
+                NameplateCrest,
+                ImageNode::default(),
+                abs_node((left, 0.0, CREST_SIDE as f32, CREST_SIDE as f32), 1.0),
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            );
+            commands.spawn(crest).id()
+        });
+        let guild = commands
+            .spawn((Node::default(), Pickable::IGNORE))
+            .add_child(above[0])
+            .add_children(&crests)
+            .id();
         let sprout = (
             NameplateSprout,
             ImageNode::new(asset_server.load(SPROUT_DDJ)),
@@ -511,6 +566,7 @@ pub fn spawn_nameplate_pool(
                     of: None,
                     anchor,
                     above,
+                    crests,
                     sprout,
                     job_mark,
                 },
@@ -542,7 +598,7 @@ pub fn spawn_nameplate_pool(
                 UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
                 Pickable::IGNORE,
             ))
-            .add_children(&[above[1], above[0], name]);
+            .add_children(&[above[1], guild, name]);
     }
 }
 
@@ -571,6 +627,7 @@ pub fn update_nameplates(
         &RemoteEntity,
         Has<UniqueMonster>,
         Option<&GuildTag>,
+        Option<&Crests>,
         Option<&StallOwner>,
         Option<&CosOwner>,
         Option<&DropRarity>,
@@ -700,11 +757,31 @@ pub fn update_nameplates(
         let stall = stall.and_then(|stall| stall_line(stall, &colors));
         guild.into_iter().chain(stall).collect()
     };
+    let crests_of = |tag: Option<&GuildTag>, seen: Option<&Crests>| {
+        let tag = tag.filter(|_| show_guild);
+        let seen = seen.copied().unwrap_or_default();
+        tag.map_or(Crests::default(), |tag| {
+            input.roster.crests(&tag.name, seen)
+        })
+    };
 
     let is_beginner = |flags: Option<&NameFlags>| flags.is_some_and(|flags| flags.beginner());
     let mut labels: Vec<Label> = Vec::new();
-    for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal, flags, suit) in
-        remotes.iter()
+    for (
+        entity,
+        head,
+        name,
+        kind,
+        unique,
+        guild,
+        crests,
+        stall,
+        cos_owner,
+        drop,
+        seal,
+        flags,
+        suit,
+    ) in remotes.iter()
     {
         if Some(entity) == ridden {
             continue;
@@ -712,7 +789,8 @@ pub fn update_nameplates(
         // The pet of a suit wears the suit of its owner too (`WornSuit`), and has no mark.
         let suit = suit.filter(|_| matches!(kind, RemoteEntity::Player));
         let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
-        let above = lines_above(guild.filter(|_| suit.is_none()), stall);
+        let guild = guild.filter(|_| suit.is_none());
+        let above = lines_above(guild, stall);
         if !shows_name && above.is_empty() {
             continue;
         }
@@ -746,6 +824,7 @@ pub fn update_nameplates(
             underlined: underlined(entity),
             below,
             above,
+            crests: crests_of(guild, crests),
             beginner: shows_name && is_beginner(flags),
             job: suit.filter(|_| shows_name).map(|suit| suit.0),
         });
@@ -777,6 +856,7 @@ pub fn update_nameplates(
                 underlined: false,
                 below: String::new(),
                 above,
+                crests: crests_of(guild.as_ref(), None),
                 beginner: shows_name && is_beginner(flags),
                 job: suit.filter(|_| shows_name).map(|suit| suit.0),
             });
@@ -812,6 +892,7 @@ pub fn update_nameplates(
             // a freed slot must not keep what else the previous entity had
             lines.show_below(slot, String::new(), Color::WHITE);
             lines.show_above(plate.above, Vec::new());
+            lines.show_crests(plate.crests, Crests::default());
             lines.show_sprout(plate.sprout, false);
             lines.show_job_mark(plate.job_mark, None);
             continue;
@@ -861,6 +942,7 @@ pub fn update_nameplates(
         // same size and colour as the name (§9-U4)
         lines.show_below(slot, label.below, label.color);
         lines.show_above(plate.above, label.above);
+        lines.show_crests(plate.crests, label.crests);
         lines.show_sprout(plate.sprout, label.beginner);
         lines.show_job_mark(plate.job_mark, label.job);
     }
@@ -876,6 +958,7 @@ impl Plugin for NameplatesPlugin {
 
         app.add_key_action(VIEW_DROP_ITEM)
             .init_resource::<crate::plugins::config::nameplates::NameplateColors>()
+            .init_resource::<CrestPictures>()
             .add_systems(
                 PreUpdate,
                 apply_nameplate_colors.run_if(crate::plugins::settings::live::config_changed),
@@ -912,6 +995,7 @@ mod tests {
     use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::guild::crest::tests::picture_of;
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::net::guild::war::War;
 
@@ -1175,6 +1259,36 @@ mod tests {
         options.gameplay.toggles.insert(OPT_OWN_NAME, false);
         app.update();
         assert!(sprouts(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_guild_has_its_crests_beside_it_as_soon_as_there_are_pictures() {
+        let mut app = app();
+        let other = stand(&mut app, "other", 100);
+        let tag = GuildTag {
+            name: "Dawn".into(),
+            granted_nick: String::new(),
+        };
+        let crests = Crests {
+            guild: Some(8),
+            union: Some(9),
+        };
+        app.world_mut().entity_mut(other).insert((tag, crests));
+        let drawn = |app: &mut App| {
+            app.update();
+            let slot = names(app)["other"];
+            let plate = app.world().get::<Nameplate>(slot).expect("a plate");
+            let shown =
+                |crest| app.world().get::<Visibility>(crest) == Some(&Visibility::Inherited);
+            plate.crests.map(shown)
+        };
+        assert_eq!(drawn(&mut app), [false, false]);
+        app.insert_resource(picture_of(8));
+        assert_eq!(drawn(&mut app), [true, false]);
+
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(OPT_GUILD_NAME, false);
+        assert_eq!(drawn(&mut app), [false, false]);
     }
 
     #[test]

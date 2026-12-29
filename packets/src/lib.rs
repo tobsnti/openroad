@@ -677,6 +677,11 @@ packets! {
     0xB103 => GuildMasterTransferAck { s2c },
     0xB256 => GuildNicknameAck { s2c },
     0x3256 => GuildNicknameUpdate { s2c },
+    // What a guild's mercenaries are good at (see agent/guild_mercenary.rs).
+    0x7259 => GuildMercenaryAbilityRequest { c2s, rate: Rare },
+    0xB259 => GuildMercenaryAbilityAck { s2c },
+    // The crests of guilds and unions (see agent/guild_crest.rs).
+    0x3257 => CrestUpdate { s2c },
     0xB105 => GuildElectionStartAck { s2c },
     0xB106 => GuildElectionRoster { s2c },
     0xB107 => GuildElectionVoteAck { s2c },
@@ -840,6 +845,7 @@ packets! {
     0x30C9 => PetUpdate { s2c },
     0x30CA => PetStateUpdate { s2c },
     0x30E7 => StuckDistanceWarning { s2c },
+    0x330F => MonsterCaught { s2c },
     0xB0C5 => PetActionResponse { s2c },
     0xB0C6 => PetTerminateResponse { s2c },
     0xB0C7 => TransportSellResponse { s2c },
@@ -872,6 +878,13 @@ packets! {
     0x30E6 => JobProgressUpdate { s2c },
     0x30E8 => TradeStageUpdate { s2c },
     0x34D5 => SafeTradeUpdate { s2c },
+
+    // The shrines of Egypt, for which those guilds are at war (agent/shrine.rs).
+    0x74DF => ShrineWarRequest { c2s, rate: Action },
+    0x74E0 => ShrinePointsRequest { c2s, rate: Action },
+    0xB4DF => ShrineWarResponse { s2c },
+    0xB4E0 => ShrinePointsResponse { s2c },
+    0x34E1 => ShrineSignUpdate { s2c },
 
     // The trade between the towns (agent/market.rs).
     0x30E0 => GoodsPricesUpdate { s2c },

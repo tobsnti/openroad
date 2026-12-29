@@ -198,6 +198,11 @@ impl MapDef {
         let k = self.px_per_du();
         Vec2::new((gx_du - self.left_du()) * k, (self.top_du() - gz_du) * k)
     }
+    /// The point `offset` map pixels right of and below the NW corner of a region cell, which is
+    /// how the tables of the client place what they draw on a map.
+    pub fn in_region(&self, (rx, rz): (i32, i32), offset: Vec2) -> Vec2 {
+        self.project(rx as f32 * DU_PER_REGION, (rz + 1) as f32 * DU_PER_REGION) + offset
+    }
     /// Whether the player's region falls inside this map's rectangle (the
     /// city-map test; note z1 is the NORTH/larger bound).
     pub fn contains_region(&self, rx: i32, rz: i32) -> bool {
@@ -247,15 +252,10 @@ impl PoiDef {
     /// The POI's position on its map image, in map pixels: the upper left
     /// corner of an icon, the middle of a label's upper edge.
     pub fn map_px(&self, map: &MapDef) -> Vec2 {
+        let offset = Vec2::new(self.px, self.pz);
         match self.region {
-            Some((rx, rz)) => {
-                // the region cell's NW corner on the map...
-                let corner =
-                    map.project(rx as f32 * DU_PER_REGION, (rz + 1) as f32 * DU_PER_REGION);
-                // ...plus the offset, already in map pixels
-                corner + Vec2::new(self.px, self.pz)
-            }
-            None => Vec2::new(self.px, self.pz),
+            Some(region) => map.in_region(region, offset),
+            None => offset,
         }
     }
 }

@@ -14,6 +14,7 @@ mod applications;
 mod build;
 mod calendar;
 mod officers;
+mod portal;
 mod rise;
 mod structures;
 mod tables;
@@ -35,6 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     build::register(r);
     calendar::register(r);
     officers::register(r);
+    portal::register(r);
     rise::register(r);
     structures::register(r);
     war::register(r);
@@ -169,7 +171,7 @@ fn kin(world: &World, a: u32, b: u32) -> bool {
     a == b || union(a).is_some_and(|of| union(b) == Some(of))
 }
 
-/// The fortress and who holds it. No guild has a crest here yet, and none can write a greeting.
+/// The fortress and who holds it. No guild can write a greeting here yet.
 fn status(world: &World, fortress_id: u32) -> FortressStatus {
     let [closed_for, heart_guarded_for] = war::waits(world, fortress_id);
     let nobodys = FortressStatus {
@@ -187,8 +189,10 @@ fn status(world: &World, fortress_id: u32) -> FortressStatus {
     FortressStatus {
         guild: guild.name.to_owned(),
         guild_id,
+        crest: guild.crest,
         master: guild.master.to_owned(),
         union_id: guild.union,
+        union_crest: guild.union_crest,
         ..nobodys
     }
 }
