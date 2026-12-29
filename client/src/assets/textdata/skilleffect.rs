@@ -137,19 +137,17 @@ pub struct SkillEmission {
     pub target_offset: Vec3,
     /// That is from its top, not from its feet: `*` as its `TargetBone`, col 21.
     pub over_target: bool,
-    /// `MOV_UPR` rows (col 14 `MovTypeSpeed`) fly a parabolic arc instead of
-    /// a straight line (Berserker Arrow, the base bow shot, catapults);
-    /// the value is col 15 `Param`'s first number = the arc's peak height in
-    /// SRO units (player bows 40-60, catapults 200+; a few rows author 0 —
-    /// the flight code substitutes a distance fraction). `None` = straight.
-    pub arc: Option<f32>,
+    /// That is from this bone of it, such as `Bip01 Head`.
+    pub target_bone: Option<String>,
+    /// How a flying object leaves the straight line to its target.
+    pub arc: Option<Arc>,
     /// `MovTypeSpeed` arg 1: per-row emission stagger in ms (Snow Storm
     /// spreads 20 icicles over 0..900 ms).
     pub mov_delay_ms: u32,
-    /// `MovTypeSpeed` arg 2: authored projectile speed in units/s (0 when
-    /// unauthored). An object of `AT_TARGET` that has one falls from
-    /// `StartOffset` to `TargetOffset`.
-    pub mov_speed: f32,
+    /// `MovTypeSpeed` args 2 and 3: the speed of a flying object in units/s, somewhere
+    /// between the two. An object of `AT_TARGET` that has one falls from `StartOffset` to
+    /// `TargetOffset`.
+    pub speed: [f32; 2],
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
     /// How it shakes the view where what it sends flying lands (`SCT_SHAKECAM_MOV0` to
@@ -158,6 +156,28 @@ pub struct SkillEmission {
     /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
     /// falcon of an archer, in 3 rows.
     pub mover: bool,
+    /// Its object is an arrow, which has the trail and the power of the skill on it
+    /// (`SCT_ARROW` in column 25).
+    pub arrow: bool,
+    /// What [`Self::sends`] calls this one (`ID`, col 7). 0 = nothing.
+    pub id: u8,
+    /// It has no object of its own, but sends off what the caster holds since that row
+    /// (`Trade`, col 9). 0 = none.
+    pub sends: u8,
+    /// How long it takes to show and to go, in ms (`Fade`, col 12). Less than 0: it goes at
+    /// once.
+    pub fade: [i32; 2],
+}
+
+/// The way of a flying object over the straight line to its target, which is half a sine
+/// (`MOV_UPR` in col 14, `Param` in col 15) [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arc {
+    /// How high it gets, as a part of the distance.
+    pub height: f32,
+    /// How far it leans from upright towards -x of its caster, in radians: somewhere between
+    /// the two.
+    pub lean: [f32; 2],
 }
 
 /// The sound that a `skilleffectset` row begins with (col 26). A row can have
@@ -472,8 +492,6 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             orphaned += 1;
             continue;
         };
-        // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
-        // typo among AT_MOV rows, hence contains() not equality
         let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
         let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
         let mov_num = |idx: usize| {
@@ -523,14 +541,17 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         };
         let start_bone = start_bone.trim_start_matches(['*', '@', '#']);
         let obj_name2 = field(&row, 23);
-        let arced = mov_type.contains("UPR");
-        let arc = arced.then(|| {
-            field(&row, 15)
-                .split(',')
-                .next()
-                .and_then(|h| h.trim().parse::<f32>().ok())
-                .unwrap_or(0.0)
+        // The other types fly straight, also the one row with a `MOV_MOV_UPR`.
+        let arc = (mov_type == "MOV_UPR").then(|| {
+            let [height, from, to] = parse_vec3(field(&row, 15)).to_array();
+            Arc {
+                height: height / 1000.0,
+                lean: [from.to_radians(), to.to_radians()],
+            }
         });
+        let target_bone = field(&row, 21);
+        let mut fade = field(&row, 12).split(',').map(|ms| ms.trim().parse());
+        let mut fade = || fade.next().and_then(Result::ok).unwrap_or(0);
         skill.emissions.push(SkillEmission {
             phase,
             start_event,
@@ -544,13 +565,19 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
-            over_target: field(&row, 21).starts_with('*'),
+            over_target: target_bone.starts_with('*'),
+            target_bone: (!is_none(target_bone) && !target_bone.starts_with('*'))
+                .then(|| target_bone.to_string()),
             arc,
             mov_delay_ms,
-            mov_speed: mov_num(2),
+            speed: [mov_num(2), mov_num(3)],
             arrival_sound: sound_path(field(&row, 27)),
             arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV"),
             mover: script == "SCT_MOVER",
+            arrow: script == "SCT_ARROW",
+            id: field(&row, 7).parse().unwrap_or(0),
+            sends: field(&row, 9).parse().unwrap_or(0),
+            fade: [fade(), fade()],
         });
     }
     if orphaned > 0 {
