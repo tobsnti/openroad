@@ -111,28 +111,6 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/woman_off_press.ddj")]
     pub woman_off_press: Handle<Image>,
 
-    // `Section = Slider` (`:685-744`) — ONE reusable template that serves all
-    // five option rows: the thumb and the two arrows, each with its
-    // `_focus`/`_press` variants.
-    #[asset(path = "media://interface/outer/slider.ddj")]
-    pub slider_thumb: Handle<Image>,
-    #[asset(path = "media://interface/outer/slider_focus.ddj")]
-    pub slider_thumb_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/slider_press.ddj")]
-    pub slider_thumb_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_left.ddj")]
-    pub slider_arrow_left: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_left_focus.ddj")]
-    pub slider_arrow_left_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_left_press.ddj")]
-    pub slider_arrow_left_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_right.ddj")]
-    pub slider_arrow_right: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_right_focus.ddj")]
-    pub slider_arrow_right_focus: Handle<Image>,
-    #[asset(path = "media://interface/outer/arrow_right_press.ddj")]
-    pub slider_arrow_right_press: Handle<Image>,
-
     // Captcha
     #[asset(path = "media://interface/outer/imagecode_window.ddj")]
     pub captcha_window: Handle<Image>,

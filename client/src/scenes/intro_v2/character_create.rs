@@ -24,8 +24,7 @@ use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
-use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
-use crate::plugins::ui_v2::widgets::image_button;
+use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::mesh::mirrored;
 
@@ -129,8 +128,14 @@ pub enum SliderRow {
 pub struct SliderStep(pub SliderRow, pub i32);
 
 /// A slider's `GDR_BTN_THUMB`; its `left` tracks the row's current index.
+/// Its track runs from where the data puts it to where `GDR_BTN_NEXT`
+/// begins, in the built window's pixels.
 #[derive(Component, Default, Clone)]
-pub struct SliderThumb(pub SliderRow);
+pub struct SliderThumb {
+    pub row: SliderRow,
+    pub start: Val,
+    pub travel: Val,
+}
 
 /// The row the Explain box is currently describing. The original's Explain
 /// panel is context-sensitive per focused slider (24 `UIO_NEWCHAR_EXPLANATION_*`
@@ -139,39 +144,13 @@ pub struct SliderThumb(pub SliderRow);
 #[derive(Resource, Default)]
 pub struct CharCreateFocus(pub SliderRow);
 
-// --- `Section = Slider` (`:685-744`) — one template, every row ---------------
-//
-// Idea: the tree authors the slider ONCE and each `CIFSliderCtrl` row
-// instantiates it, so we build one widget and place it per row rather than
-// five bespoke pickers. All three child rects are in the template's own space.
-//
-// Note the width: the row's own `Rect` is 120 wide, but `GDR_BTN_NEXT` starts
-// at x=120, so a drawn instance is 140 wide. That is not a contradiction to
-// paper over — the panel is 264 wide and the rows start at x=88, so 88+140=228
-// still lands inside it, which is what makes the 140 credible.
-
-/// `GDR_BTN_PREV` (`:725-743`), `arrow_left.ddj`.
-const SLIDER_PREV_RECT: (f32, f32, f32, f32) = (0.0, 2.0, 20.0, 20.0);
-/// `GDR_BTN_THUMB` (`:687-705`), `slider.ddj` — the rect at index 0.
-const SLIDER_THUMB_RECT: (f32, f32, f32, f32) = (20.0, 0.0, 16.0, 24.0);
-/// `GDR_BTN_NEXT` (`:706-724`), `arrow_right.ddj`.
-const SLIDER_NEXT_RECT: (f32, f32, f32, f32) = (120.0, 2.0, 20.0, 20.0);
-/// Drawn width of one instance: up to the right edge of the next arrow.
-const SLIDER_TEMPLATE_W: f32 = SLIDER_NEXT_RECT.0 + SLIDER_NEXT_RECT.2;
-
-/// Where the thumb sits for `index` of `count` steps.
-///
-/// Derived, not invented: the thumb starts at the authored `x=20` and the
-/// track ends where `GDR_BTN_NEXT` begins (`x=120`), so the thumb's travel is
-/// `120 - 20 - 16 = 84` px and the steps divide it evenly. A single-step row
-/// (or an empty one) parks the thumb at the start.
-fn slider_thumb_left(index: usize, count: usize) -> f32 {
-    let start = SLIDER_THUMB_RECT.0;
+/// How far along its track the thumb stands for `index` of `count` steps,
+/// from 0 to 1; a row with one step or none parks it at the start.
+fn thumb_share(index: usize, count: usize) -> f32 {
     if count <= 1 {
-        return start;
+        return 0.0;
     }
-    let travel = SLIDER_NEXT_RECT.0 - start - SLIDER_THUMB_RECT.2;
-    start + travel * index.min(count - 1) as f32 / (count - 1) as f32
+    index.min(count - 1) as f32 / (count - 1) as f32
 }
 
 /// Yaw applied per rotate click. **Deviation / openroad choice:** the resinfo
@@ -426,65 +405,6 @@ fn resolve_starter(
     })
 }
 
-/// One `CIFSliderCtrl` instance, in its control's rect, built from the
-/// `Section = Slider` template. Every child rect is the authored one; only
-/// which row it drives is ours to say.
-pub(super) fn slider_row(assets: &IntroV2Assets, row: SliderRow) -> impl Scene {
-    let prev_style = ImageButtonStyle {
-        normal: assets.slider_arrow_left.clone(),
-        hover: assets.slider_arrow_left_focus.clone(),
-        press: assets.slider_arrow_left_press.clone(),
-        ..Default::default()
-    };
-    let next_style = ImageButtonStyle {
-        normal: assets.slider_arrow_right.clone(),
-        hover: assets.slider_arrow_right_focus.clone(),
-        press: assets.slider_arrow_right_press.clone(),
-        ..Default::default()
-    };
-    let thumb_style = ImageButtonStyle {
-        normal: assets.slider_thumb.clone(),
-        hover: assets.slider_thumb_focus.clone(),
-        press: assets.slider_thumb_press.clone(),
-        ..Default::default()
-    };
-    let prev_sound = assets.sound_button_sound_a.clone();
-    let next_sound = assets.sound_button_sound_a.clone();
-    let (px_, py, pw, ph) = SLIDER_PREV_RECT;
-    let (tx, ty, tw, th) = SLIDER_THUMB_RECT;
-    let (nx, ny, nw, nh) = SLIDER_NEXT_RECT;
-
-    bsn! {
-        Name("Character Create Slider Row")
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(SLIDER_TEMPLATE_W),
-            height: percent(100),
-        }
-        Children [
-            @image_button(prev_style, pw, ph)
-            SliderStep(row, {-1})
-            ButtonSound({prev_sound})
-            Node { position_type: PositionType::Absolute, left: px(px_), top: px(py), width: px(pw), height: px(ph) }
-            on(on_slider_step)
-        --
-                // The thumb is a `CIFButton` in the data, but dragging it is
-                // not something the tree describes; it reads the row's index
-                // and is moved by `update_slider_thumbs`.
-            ImageNode { image: {thumb_style.normal.clone()}, image_mode: NodeImageMode::Stretch }
-            SliderThumb(row)
-            Node { position_type: PositionType::Absolute, left: px(tx), top: px(ty), width: px(tw), height: px(th) }
-            Pickable::IGNORE
-        --
-            @image_button(next_style, nw, nh)
-            SliderStep(row, 1)
-            ButtonSound({next_sound})
-            Node { position_type: PositionType::Absolute, left: px(nx), top: px(ny), width: px(nw), height: px(nh) }
-            on(on_slider_step)
-    ]
-    }
-}
-
 /// How many steps a row has and where it currently stands.
 fn slider_row_state(
     row: SliderRow,
@@ -554,8 +474,13 @@ pub fn update_slider_thumbs(
         if !selection.is_changed() && !thumb.is_added() {
             continue;
         }
-        let (index, count) = slider_row_state(thumb.0, &selection, &char_data, &item_index);
-        node.left = Val::Px(slider_thumb_left(index, count));
+        let (index, count) = slider_row_state(thumb.row, &selection, &char_data, &item_index);
+        if let Ok(left) = thumb
+            .start
+            .try_add(thumb.travel * thumb_share(index, count))
+        {
+            node.left = left;
+        }
     }
 }
 
@@ -1082,44 +1007,22 @@ mod tests {
 
     use super::*;
 
-    /// `Section = Slider` is ONE authored template, transcribed verbatim, and
-    /// its drawn width is the next arrow's right edge — 140, not the row
-    /// `Rect`'s 120.
+    /// The thumb runs the whole track and never leaves it: first step at the
+    /// start, last at the end, every step further on.
     #[test]
-    fn the_slider_template_is_the_authored_one_and_fits_the_panel() {
-        assert_eq!(SLIDER_PREV_RECT, (0.0, 2.0, 20.0, 20.0));
-        assert_eq!(SLIDER_THUMB_RECT, (20.0, 0.0, 16.0, 24.0));
-        assert_eq!(SLIDER_NEXT_RECT, (120.0, 2.0, 20.0, 20.0));
-        assert_eq!(SLIDER_TEMPLATE_W, 140.0);
-    }
-
-    /// The thumb's travel is derived from the authored rects, not chosen: it
-    /// starts at the thumb's own x, ends where the next arrow begins, and the
-    /// steps divide that evenly.
-    #[test]
-    fn the_thumb_spans_the_authored_track_and_never_leaves_it() {
-        let start = SLIDER_THUMB_RECT.0;
-        let track_end = SLIDER_NEXT_RECT.0;
+    fn the_thumb_spans_its_track_and_never_leaves_it() {
         for count in [2usize, 3, 5, 26] {
-            assert_eq!(slider_thumb_left(0, count), start, "count {count}");
-            assert_eq!(
-                slider_thumb_left(count - 1, count),
-                track_end - SLIDER_THUMB_RECT.2,
-                "count {count}"
-            );
-            let mut previous = f32::MIN;
-            for index in 0..count {
-                let left = slider_thumb_left(index, count);
-                assert!(left > previous, "thumb must advance at {index}/{count}");
-                assert!(left >= start && left + SLIDER_THUMB_RECT.2 <= track_end);
-                previous = left;
+            assert_eq!(thumb_share(0, count), 0.0, "count {count}");
+            assert_eq!(thumb_share(count - 1, count), 1.0, "count {count}");
+            for index in 1..count {
+                assert!(thumb_share(index, count) > thumb_share(index - 1, count));
             }
         }
         // a row with nothing (or one thing) to choose parks at the start
-        assert_eq!(slider_thumb_left(0, 0), start);
-        assert_eq!(slider_thumb_left(0, 1), start);
+        assert_eq!(thumb_share(0, 0), 0.0);
+        assert_eq!(thumb_share(0, 1), 0.0);
         // an out-of-range index is clamped, never drawn past the track
-        assert_eq!(slider_thumb_left(99, 3), slider_thumb_left(2, 3));
+        assert_eq!(thumb_share(99, 3), 1.0);
     }
 
     /// The Explain box is the rows' readout, and its key scheme is mechanical:
