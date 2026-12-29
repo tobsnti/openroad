@@ -103,6 +103,7 @@ mod tests {
             phase: EffectPhase::Shot,
             start_event: 1,
             act_type: "AT_TARGET".to_string(),
+            times: 1,
             efp_path: "res/mob/roc/skill_small_stone1.bsr".to_string(),
             start_bone: None,
             hold: Hold::Along,

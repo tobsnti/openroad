@@ -107,6 +107,8 @@ pub struct SkillEmission {
     pub start_event: u32,
     /// `AT_ONE_FOLLOW`, `AT_LOOP`, `AT_MOV_1TAR`, ...
     pub act_type: String,
+    /// How many times a firework goes off (`CreateCnt`, col 11).
+    pub times: u32,
     /// Path inside Particles.pk2, forward slashes, e.g. `system/system_hwan_keep.efp`.
     pub efp_path: String,
     /// Attach bone (`Bip01 Spine`); `None` = character root.
@@ -503,6 +505,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             phase,
             start_event,
             act_type: field(&row, 13).to_string(),
+            times: field(&row, 11).parse().unwrap_or(0),
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
             hold,
