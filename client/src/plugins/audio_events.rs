@@ -37,7 +37,9 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
 use crate::plugins::net::entities::NetworkEntities;
@@ -118,6 +120,11 @@ const NEARLY_BROKEN: (&str, &str) = ("UI", "SND_EQDANGER");
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
 /// `UI / SND_POTION` -> `ui\itpotiondrink.wav` (80).
 const POTION: (&str, &str) = ("UI", "SND_POTION");
+/// `UI / SND_WARNING` -> `ui\Biff.wav` (80), described as a warning beep
+/// (`…/textdata/effectsound.txt:69`; `resinfo/effectsound.txt:64` agrees). That
+/// the game pane's "Warning Sound" row (`UIIT_STT_CAUTION_SOUND`) means this
+/// handle rests on the two names alone [U].
+const WARNING: (&str, &str) = ("UI", "SND_WARNING");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
 /// the class).
 const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
@@ -151,6 +158,8 @@ impl Plugin for AudioEventsPlugin {
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
                 play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
+                // The warning reads the HUD's vitals instead, gated the same way.
+                play_caution_sound.run_if(resource_exists::<PlayerVitals>),
             ),
         )
         .add_systems(
@@ -499,6 +508,39 @@ fn play_potion_sound(
     );
 }
 
+/// Whether a gauge has just fallen to the warning: one beep per drop, HP and MP
+/// each on its own. Whether the original repeats it while the value stays low
+/// is [U].
+fn fell(was: [bool; 2], now: [bool; 2]) -> bool {
+    (now[0] && !was[0]) || (now[1] && !was[1])
+}
+
+/// `SND_WARNING` when HP or MP falls to the warning the overlays show
+/// ([`PlayerVitals::low`]), unless `hud.low_vitals_caution_sound` is off.
+fn play_caution_sound(
+    vitals: Res<PlayerVitals>,
+    config: Res<ClientConfig>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut was_low: Local<[bool; 2]>,
+    mut commands: Commands,
+) {
+    let low = vitals.low(config.hud.low_vitals_caution_percent);
+    let beep = fell(*was_low, low) && config.hud.low_vitals_caution_sound;
+    *was_low = low;
+    let Some(tables) = tables.filter(|_| beep) else {
+        return;
+    };
+    play(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(WARNING),
+    );
+}
+
 /// `event1` of the `ITEM / SND_EQUIP` rows for a weapon, from its `TypeID4`.
 ///
 /// **Ours, and the reason is written down**: the table keys its 38 equip rows
@@ -709,6 +751,15 @@ mod test {
         assert!(drunk(&used(0x08EC)));
         assert!(!drunk(&used(0x09EC)));
         assert!(!drunk(&ItemUseResponse::Error { code: 0x185B }));
+    }
+
+    /// One beep per drop of each gauge, none while it stays low or recovers.
+    #[test]
+    fn the_warning_beeps_once_per_drop_of_each_gauge() {
+        assert!(fell([false, false], [true, false]));
+        assert!(!fell([true, false], [true, false]));
+        assert!(fell([true, false], [true, true]));
+        assert!(!fell([true, true], [false, true]));
     }
 
     /// The click still sounds — and both variants can, which `first()` would

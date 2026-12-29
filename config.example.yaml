@@ -627,6 +627,11 @@ hud:
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
   # 25 lights them at a quarter HP/MP.
   low_vitals_caution_percent: 0
+  # Beep (effectsound.txt UI/SND_WARNING) when HP or MP falls to that
+  # percentage, once per drop. Its default 0 switches the whole warning off;
+  # this only turns off the sound, for whoever wants the overlays. The
+  # original's default is unknown.
+  low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
   # a modern display. 1.0 gives the original's own pixel sizes.
