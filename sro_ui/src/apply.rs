@@ -25,6 +25,7 @@ use crate::command::{CellsFrom, UiCells, UiCtl};
 use crate::gauge::Gauge;
 use crate::lattice::{write_icon, CellFace};
 use crate::layout::media_path;
+use crate::skin::ImageButtonStyle;
 use crate::windows::{WindowLook, WindowRoot};
 
 /// What the binding system last wrote onto a window. A window built anew has
@@ -134,6 +135,7 @@ pub(crate) struct Controls<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     texts: Query<'w, 's, &'static mut Text>,
     images: Query<'w, 's, &'static mut ImageNode>,
+    styles: Query<'w, 's, &'static mut ImageButtonStyle>,
     asset_server: Res<'w, AssetServer>,
     look: Res<'w, WindowLook>,
     commands: Commands<'w, 's>,
@@ -173,7 +175,17 @@ impl Controls<'_, '_> {
                 }
             }
             Op::Image(Some(path)) => {
-                let image = self.asset_server.load(media_path(path));
+                let path = media_path(path);
+                let image = self.asset_server.load(path.clone());
+                // a button's state images lie next to its image, so they change with it
+                if let Ok(mut style) = self.styles.get_mut(entity) {
+                    let faces =
+                        ImageButtonStyle::from_base(&self.asset_server, &path, image.clone());
+                    *style = faces.unwrap_or(ImageButtonStyle {
+                        normal: image.clone(),
+                        ..default()
+                    });
+                }
                 match self.images.get_mut(entity) {
                     Ok(mut node) => node.image = image,
                     Err(_) => {
@@ -447,5 +459,61 @@ mod test {
         let world = app.world();
         assert_eq!(world.get::<CellsFrom>(lattice), Some(&CellsFrom(15)));
         assert!(world.get::<InteractionDisabled>(cells[1]).is_none());
+    }
+
+    #[derive(Resource)]
+    struct Zoom(bool);
+
+    struct ZoomWindow;
+
+    impl WindowSpec for ZoomWindow {
+        const ID: WindowId = WindowId("zoom");
+        const LAYOUT: LayoutRef = LayoutRef::Class("CPSTitle");
+        type Zustand = Zoom;
+        fn bind(z: &Zoom, b: &mut Bind) {
+            let art = if z.0 {
+                "x\\zoomout.ddj"
+            } else {
+                "x\\zoomin.ddj"
+            };
+            b.image("GDR_BTN_ZOOM", Some(art));
+        }
+    }
+
+    /// A button bound to another image takes that image's state images, and
+    /// shows the new image at once.
+    #[test]
+    fn a_button_takes_the_state_images_of_its_image() {
+        let mut app = app_for::<ZoomWindow>();
+        let world = app.world_mut();
+        let ui = UiRef {
+            window: ZoomWindow::ID,
+            key: CtlKey("GDR_BTN_ZOOM".into()),
+            cell: None,
+        };
+        let style = ImageButtonStyle::default();
+        let button = world.spawn((UiCtl(ui), style, ImageNode::default())).id();
+        world.spawn(WindowRoot(ZoomWindow::ID));
+        world.insert_resource(Zoom(false));
+        let faces = |app: &App| {
+            let world = app.world();
+            let style = world.get::<ImageButtonStyle>(button).unwrap();
+            let shown = &world.get::<ImageNode>(button).unwrap().image;
+            assert_eq!(shown, &style.normal);
+            let path = |image: &Handle<Image>| image.path().unwrap().to_string();
+            [path(&style.normal), path(&style.press)]
+        };
+        app.update();
+        assert_eq!(
+            faces(&app),
+            ["media://x/zoomin.ddj", "media://x/zoomin_press.ddj"]
+        );
+
+        app.world_mut().resource_mut::<Zoom>().0 = true;
+        app.update();
+        assert_eq!(
+            faces(&app),
+            ["media://x/zoomout.ddj", "media://x/zoomout_press.ddj"]
+        );
     }
 }

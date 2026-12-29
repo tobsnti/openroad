@@ -116,7 +116,7 @@ its resinfo class (`CIF…`).
 
 | Block | Classes | What the renderer does |
 |---|---|---|
-| Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. A click is `Activate`, and so a `UiCommand` click. |
+| Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. Bound to another image (`Bind::image`), it takes that image's state images. A click is `Activate`, and so a `UiCommand` click. |
 | Check box | `CIFCheckBox` | A `Checkbox`. The `_on` image next to the data's `_off` image shows while the window sets `Checked`; the widget keeps no state of its own. It has the buttons' state images too; a click is `ValueChange<bool>`, a `UiCommand` toggle. |
 | Radio group | `CIFRadioButton` | A `RadioGroup`. The block stands for the whole group; the window adds the options as `RadioButton` children. |
 | Gauge | `CIFGauge` | No input. With `Style=0` and an image: the track, a crop that the fill drives, and the art at the track's size, which the crop cuts and never squeezes. The window sets `Gauge(share)`, 0 to 1, full by default; a `0×0` rect takes the image's size. |
