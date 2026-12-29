@@ -126,7 +126,7 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
 /// [`Companion::spared_until`]: crate::companion::Companion::spared_until
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {
     if let Some(monster) = world.monster(uid) {
-        return monster.hp > 0;
+        return monster.hp > 0 && !monster.untouchable;
     }
     let spared = matches!(
         world.body_state(world.master(uid)),

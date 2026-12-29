@@ -458,6 +458,11 @@ impl SkillDataRow {
         })
     }
 
+    /// The shape that a monster has from this skill on (`'msch'`), see [`shape`].
+    pub fn turns_into(&self) -> Option<u8> {
+        self.param_after("msch").and_then(shape)
+    }
+
     /// What this passive skill sets the value `name` to (`'setv'`): the skills it changes
     /// name that in their `'getv'` [F OpenVSRO, e404152d5].
     pub fn sets(&self, name: &str) -> Option<i64> {
@@ -622,6 +627,16 @@ impl SkillDataRow {
             }
         }
         lines
+    }
+}
+
+/// Which of the shapes of a monster `number` stands for, in a skill (`'msch'`) and in a spawn:
+/// 1 for the second and 2 for the third [F OpenVSRO, e404152d5].
+pub fn shape(number: i64) -> Option<u8> {
+    match number {
+        5 => Some(1),
+        6 => Some(2),
+        _ => None,
     }
 }
 

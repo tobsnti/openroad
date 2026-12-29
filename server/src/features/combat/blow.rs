@@ -87,7 +87,7 @@ fn attacks(world: &World, uid: u32) -> Vec<AttackSkill> {
 /// What monster or companion `uid` strikes with next, `gap` from its target's body.
 pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
     let mut attacks = attacks(world, uid);
-    attacks.retain(|attack| !attack.calls);
+    attacks.retain(|attack| !attack.is_for_itself());
     draw(world, attacks, gap)
 }
 

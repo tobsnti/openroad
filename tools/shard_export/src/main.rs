@@ -21,8 +21,10 @@ use std::process::ExitCode;
 use backup::{Backup, Rows};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::drops::*;
-use sro_textdata::gameworld::{RefGameWorld, RefStartPos, RefWorldGroup};
-use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
+use sro_textdata::gameworld::{RefGameWorld, RefGameWorldNpc, RefStartPos, RefWorldGroup};
+use sro_textdata::nest::{
+    RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCharExtraSkill, RefObjCommon, RefTactics,
+};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::{Row, Table};
 
@@ -48,6 +50,7 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
     export::<RefHive>(&backup, "Tab_RefHive", folder)?;
     export::<RefTactics>(&backup, "Tab_RefTactics", folder)?;
     export::<RefAiSkill>(&backup, "Tab_RefAISkill", folder)?;
+    export::<RefObjCharExtraSkill>(&backup, "_RefObjCharExtraSkill", folder)?;
     export::<RefObjChar>(&backup, "_RefObjChar", folder)?;
     // The client's own tables have the other columns of this one.
     let models = backup.table("_RefObjCommon")?.only(&["ID", "Link"])?;
@@ -56,6 +59,7 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
     export::<RefGameWorld>(&backup, "_RefGame_World", folder)?;
     export::<RefStartPos>(&backup, "_RefInstance_World_Start_Pos", folder)?;
     export::<RefWorldGroup>(&backup, "_RefGameWorldBindGameWorldGroup", folder)?;
+    export::<RefGameWorldNpc>(&backup, "_RefGameWorldNPC", folder)?;
     export::<ItemQuotation>(&backup, "_ItemQuotation", folder)?;
     export::<RefDropGold>(&backup, "_RefDropGold", folder)?;
     export::<RefDropOptLvlSel>(&backup, "_RefDropOptLvlSel", folder)?;
