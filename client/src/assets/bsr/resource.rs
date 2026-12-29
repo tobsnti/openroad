@@ -207,6 +207,9 @@ pub const ANIM_TYPE_ATTACKS: [u32; 4] = [2, 5, 16, 17];
 /// the death-smoke `AnimationEffects` automatically once played).
 pub const ANIM_TYPE_DIE: u32 = 4;
 
+/// Animation type id of what follows the fall of a body, for most its last picture.
+pub const ANIM_TYPE_DEAD: u32 = 36;
+
 /// Animation type id of the item pickup bow-down (verified: chinaman's
 /// default group maps 38 → `chinaman_pickup.ban`).
 pub const ANIM_TYPE_PICKUP: u32 = 38;
@@ -214,6 +217,10 @@ pub const ANIM_TYPE_PICKUP: u32 = 38;
 /// The first of the emotes; the one with the code n of 0x3091 is `50 + n`
 /// `[F OpenVSRO, e404152d5]`. The playable bodies carry all of them in "default".
 pub const ANIM_TYPE_EMOTE: u32 = 50;
+
+/// What a body does now and then while it stands (`plugins::player::idle`), such as look
+/// around. See `docs/formats/bsr-jmxvres.md` for who has which.
+pub const ANIM_TYPE_IDLE: [u32; 3] = [122, 61, 81];
 
 /// Animation type id of the stun/dizzy reaction loop. Ships in 181 of the
 /// corpus's AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2),

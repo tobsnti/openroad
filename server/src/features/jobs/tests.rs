@@ -4,19 +4,20 @@
 use packets::agent::cape::CapeRequest;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
-use packets::agent::ingame::LogoutRequest;
+use packets::agent::ingame::{LogoutRequest, TeleportRequest, TeleportResponse};
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
-    job_error, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest, JobHistoryResponse,
-    JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse, JobLevelRow, JobProgress,
-    JobProgressUpdate, JobRanking, JobRankingRequest, JobRankingResponse, JOB_ALIAS_CHECK,
-    JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL,
+    job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobHistoryRequest,
+    JobHistoryResponse, JobJoinRequest, JobJoinResponse, JobLeaveRequest, JobLeaveResponse,
+    JobLevelRow, JobProgress, JobProgressUpdate, JobRanking, JobRankingRequest, JobRankingResponse,
+    SafeTradeUpdate, JOB_ALIAS_CHECK, JOB_ALIAS_TAKE, JOB_RANKING_EARNINGS, JOB_RANKING_LEVEL,
 };
 use packets::agent::prelude::{CharacterPointsUpdate, MovementRequest};
 use packets::Packet;
 
 use super::experience::gain;
-use super::{has_job, set_career, Career, Careers, BEGINNER};
+use super::safe_trade::{today, SafeTrade};
+use super::{career, has_job, set_career, Career, Careers, BEGINNER};
 use crate::features::combat::api::engage;
 use crate::features::testing::scene::TRADE_GOOD;
 use crate::features::testing::transport::{add_transport, SUITS};
@@ -35,6 +36,7 @@ type Frame = (u16, Vec<u8>);
 
 const TRADERS: u32 = 2027;
 const HUNTERS: u32 = 2020;
+const KISAENG: u32 = 2046;
 const TRADERS_SUIT: u32 = 2160;
 const HUNTERS_SUIT: u32 = 2170;
 /// The worn slot of both.
@@ -47,9 +49,23 @@ const LEVELS: &str = "\
     2\t470\t1\t0\t0\t24\t20\r\n\
     7\t9999\t5\t0\t0\t24\t30\r\n";
 
+/// The way of the kisaeng into the thieves' den (`teleportdata.txt:7-8`,
+/// `teleportlink.txt:9`).
+const TELEPORTERS: [&str; 3] = [
+    "1\t7\tGATE_NPC_CH_KISAENG6\t2046\tSN_ZONE_25022\t0\t0\t0\t0\t0\t0\t0\t1\n\
+     1\t8\tGATE_TD\t2197\tSN_ZONE_25022\t24758\t760\t-28\t900\t80\t0\t1\t1\n",
+    "1\t7\t8\t0\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+    "",
+];
+
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    for (id, name) in [(TRADERS, "NPC_CH_DOCTOR"), (HUNTERS, "NPC_CH_GENARAL_SW")] {
+    refdata.add_teleports(TELEPORTERS).unwrap();
+    for (id, name) in [
+        (TRADERS, "NPC_CH_DOCTOR"),
+        (HUNTERS, "NPC_CH_GENARAL_SW"),
+        (KISAENG, "NPC_CH_KISAENG6"),
+    ] {
         refdata.add_characters(&npc_row(id, name)).unwrap();
         let row = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&row).unwrap();
@@ -292,6 +308,9 @@ fn the_first_alias_is_free_and_nobody_else_gets_it() {
 fn a_suit_goes_on_and_off_in_ten_seconds() {
     let (mut world, hero, kiro) = fox();
     let uid = world.uid(hero).unwrap();
+    let no_safe_trade = wire(SafeTradeUpdate::Off {
+        why: safe_trade::NONE,
+    });
     let begins = [(0x3041, of(uid, &[2, 2, 10]))];
     for (from, to, shown) in [(13, SUIT, 0x3038), (SUIT, 20, 0x3039)] {
         assert_eq!(shift(&mut world, hero, from, to), begins);
@@ -301,7 +320,9 @@ fn a_suit_goes_on_and_off_in_ten_seconds() {
         assert!(told.iter().all(|(opcode, _)| *opcode != 0xB034));
         world.step();
         let moved = (0xB034, vec![1, 0, from, to, 1, 0, 0]);
-        assert_eq!(frames(&mut world, hero).last(), Some(&moved));
+        let told = frames(&mut world, hero);
+        assert_eq!(told.last(), Some(&moved));
+        assert_eq!(told.contains(&no_safe_trade), from == SUIT);
         let told = frames(&mut world, kiro);
         assert!(told.iter().any(|(opcode, _)| *opcode == shown));
     }
@@ -362,6 +383,31 @@ fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
         (thief, other, false),
     ] {
         assert_eq!([world.foes(a, b), world.foes(b, a)], [foes; 2]);
+    }
+}
+
+/// Who belongs to the traders or the hunters is not let in, out of its suit too.
+#[test]
+fn the_den_is_closed_to_who_hunts_thieves() {
+    for (job, code) in [
+        (None, 1),
+        (Some(Job::Thief), 1),
+        (Some(Job::Trader), 0x1C18),
+        (Some(Job::Hunter), 0x1C18),
+    ] {
+        let (mut world, hero, _) = town();
+        let uid = world.uid(hero).unwrap();
+        if let Some(job) = job {
+            has_job(&mut world, uid, job, BEGINNER);
+        }
+        let to_the_den = TeleportRequest {
+            npc_unique_id: npc(&world, KISAENG),
+            kind: 2,
+            destination_id: Some(8),
+            extra: None,
+        };
+        let told = answer(&mut world, hero, to_the_den);
+        assert_eq!(told[0], wire(TeleportResponse::Status { code }), "{job:?}");
     }
 }
 
@@ -430,6 +476,21 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let (mut world, hero, _) = fox();
     shift(&mut world, hero, 13, SUIT);
     steps(&mut world, TEN_SECONDS);
+    let uid = world.uid(hero).unwrap();
+    let id = world.player(uid).unwrap().character.id;
+    let safe_trade = SafeTrade {
+        on: true,
+        begun: 3,
+        day: today(),
+    };
+    world.act(|world| {
+        let career = career(world, id);
+        let career = Career {
+            safe_trade,
+            ..career
+        };
+        set_career(world, id, career);
+    });
 
     let mut world = on_store(world.take_store(), refdata(), |_| {});
     let (kiro, _) = enter(&mut world, "Kiro");
@@ -439,6 +500,18 @@ fn a_job_outlives_the_server_and_goes_with_the_character() {
     let of_job = (job.job_name.as_str(), job.job_type, job.job_level);
     assert_eq!(of_job, ("Fox", 1, 1));
     world.receive(hero, 0x3012, Default::default());
+    let goes_on = wire(SafeTradeUpdate::On {
+        why: safe_trade::GOES_ON,
+        count: 3,
+        most: 8,
+    });
+    assert!(frames(&mut world, hero).contains(&goes_on));
+    // It came without a transport, which is told in the next step.
+    world.step();
+    let over = wire(SafeTradeUpdate::Off {
+        why: safe_trade::NONE,
+    });
+    assert!(frames(&mut world, hero).contains(&over));
     let uid = world.uid(hero).unwrap();
     let shown = record(&mut world, kiro, uid);
     assert_eq!(shown.name.as_deref(), Some("Fox"));

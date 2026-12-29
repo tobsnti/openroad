@@ -4,12 +4,12 @@
 
 use packets::agent::pet::CosKind;
 
-use super::ailment;
 use super::attack::NO_TARGET;
-use super::blow::radius;
+use super::blow::{radius, striker};
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
+use crate::boosts::Value;
 use crate::outfit::is_robbed_by;
 use crate::refdata::AttackSkill;
 use crate::store::Position;
@@ -56,8 +56,10 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(TOWN)
     } else if world.comrades(uid).contains(&owner) {
         Some(SAME_PARTY)
+    } else if !world.foes(uid, owner) {
+        Some(NO_TARGET)
     } else {
-        (!world.foes(uid, owner)).then_some(NO_TARGET)
+        world.attack_barred(uid, owner)
     }
 }
 
@@ -75,31 +77,37 @@ pub(crate) fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
     death::attackable(world, uid).then_some((position, walk.is_some()))
 }
 
-/// Where `target` is, and the radius of its body, if it lives, stands and the character
-/// `uid` may attack it. One that lies is out of the reach of all [F OpenVSRO, e404152d5]
-/// but the skills with `'da'`, which are not told apart yet.
-pub(super) fn aim(world: &World, uid: u32, target: u32) -> Option<(Position, f32)> {
-    let place = place(world, target)?;
+/// Where `target` is, and the radius of its body, if it lives, the character `uid` may
+/// attack it and `skill` reaches it, standing or lying ([`knockdown::taken`]).
+pub(super) fn aim(
+    world: &World,
+    uid: u32,
+    target: u32,
+    skill: Option<u32>,
+) -> Option<(Position, f32)> {
+    let place = place(world, target, skill)?;
     let free = barred(world, uid, Some(target)).is_none();
     free.then_some(place)
 }
 
 /// The same, whoever attacks.
-fn place(world: &World, target: u32) -> Option<(Position, f32)> {
+fn place(world: &World, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
+    knockdown::taken(world, target, skill)?;
     let (position, _) = stands(world, target)?;
-    (!knockdown::lies(world, target)).then(|| (position, radius(world, target)))
+    Some((position, radius(world, target)))
 }
 
-/// Whoever may be hit of those that the client of `session` knows, each with its
-/// [`place`]. A strike at many looks at nobody else: the world holds tens of thousands
+/// Whoever may be hit by `skill` of those that the client of `session` knows, each with
+/// its [`place`]. A strike at many looks at nobody else: the world holds tens of thousands
 /// of monsters.
 pub(super) fn known(
     world: &World,
     session: SessionId,
+    skill: Option<u32>,
 ) -> impl Iterator<Item = (u32, Position, f32)> + '_ {
     let known = world.known(session).into_iter();
     known.filter_map(move |target| {
-        let (at, radius) = place(world, target)?;
+        let (at, radius) = place(world, target, skill)?;
         Some((target, at, radius))
     })
 }
@@ -115,13 +123,18 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
 /// How `uid` defends itself against `skill`.
 pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let refdata = world.refdata();
-    if let Some(monster) = world.monster(uid) {
-        let mut guard = damage::monster_guard(&monster.data, skill);
-        guard.parry *= ailment::parry_left(world, uid);
+    if let Some((_, data)) = striker(world, uid) {
+        let boosts = world.boosts(uid);
+        let mut guard = damage::monster_guard(&data, skill);
+        let defense = if skill.magical {
+            Value::MagDefense
+        } else {
+            Value::PhyDefense
+        };
+        guard.defense = boosts.on(defense, guard.defense);
+        guard.parry = boosts.on(Value::Parry, guard.parry).max(1.0);
+        guard.suffers = boosts.on(Value::Suffered, 1.0);
         return guard;
-    }
-    if let Some(companion) = world.companion(uid) {
-        return damage::monster_guard(&companion.data, skill);
     }
     if let Some(mount) = world.mount(uid) {
         let row = refdata.mount(mount.ref_id).expect("a mount has its row");

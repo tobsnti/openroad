@@ -83,6 +83,7 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::friend::FriendPlugin)
             .add_plugins(crate::plugins::net::party::PartyPlugin)
             .add_plugins(crate::plugins::net::guild::GuildPlugin)
+            .add_plugins(crate::plugins::net::academy::AcademyPlugin)
             .add_plugins(crate::plugins::net::job::JobPlugin)
             .add_plugins(crate::plugins::net::quest::QuestMarkPlugin)
             .add_plugins(crate::plugins::net::silk::SilkPlugin)

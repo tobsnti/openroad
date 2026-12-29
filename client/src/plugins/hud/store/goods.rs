@@ -2,7 +2,8 @@
 //!
 //! A good that is let go over the bag of the transport, or one out of that bag over the store,
 //! opens the box of `resinfo/ifspecialtydeal.txt`: what the goods cost, and for a sale what the
-//! trader pays and what that earns. OK asks for one stack after the other (0x7034 op 19 and 20),
+//! trader pays and what that earns. A purchase also has a scale of stars, by how much its goods
+//! will count. OK asks for one stack after the other (0x7034 op 19 and 20),
 //! the next one with the answer to the last `[F OpenVSRO, e404152d5: CIFSpecialtyDeal]`.
 
 use std::collections::HashMap;
@@ -29,16 +30,19 @@ use super::ui::{QuantityPrompt, StoreCarry, StoreCarryData, StoreWindowRoot, Tra
 use crate::assets::resinfo::interface_text::Value;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::combo_box::{ComboBox, EntryPicked};
 use crate::plugins::hud::cos::carry::CosCarry;
 use crate::plugins::hud::cos::inventory::{CosGridCell, ShownBag};
-use crate::plugins::hud::cos::state::CosState;
+use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::inventory::drop_item::let_go;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
-use crate::plugins::hud::message_box::{change, place, read_number, MessageBoxes};
+use crate::plugins::hud::message_box::{change, place, read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore, ROBBED_GOODS, TRADE};
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{item_name, ClientItemData, Tables};
@@ -52,14 +56,15 @@ const SIZE: (f32, f32) = (241.0, 298.0);
 const NAME: i32 = 18;
 const PROFIT_LABEL: i32 = 22;
 const PAID_LABEL: i32 = 23;
+const SCALE_LABEL: i32 = 24;
 const COUNT: i32 = 30;
 const COST: i32 = 31;
 const PROFIT: i32 = 32;
 const PAID: i32 = 33;
+const SCALE: i32 = 34;
 const OK: i32 = 40;
-/// With them the frames of the amounts and two more captions. The scale of a trade (24 and 34) comes
-/// with the robbery that it is about.
-const SHOWN: [i32; 14] = [
+/// With them the frames of the amounts and two more captions.
+const SHOWN: [i32; 16] = [
     10,
     11,
     12,
@@ -69,11 +74,21 @@ const SHOWN: [i32; 14] = [
     21,
     PROFIT_LABEL,
     PAID_LABEL,
+    SCALE_LABEL,
     COUNT,
     COST,
     PROFIT,
     PAID,
+    SCALE,
     OK,
+];
+const SCALE_SIZE: (f32, f32) = (104.0, 20.0);
+const STARS: [(&str, &str); 5] = [
+    ("UIIT_STT_TRADE_TRADESCALE1", "1 Star"),
+    ("UIIT_STT_TRADE_TRADESCALE2", "2 Stars"),
+    ("UIIT_STT_TRADE_TRADESCALE3", "3 Stars"),
+    ("UIIT_STT_TRADE_TRADESCALE4", "4 Stars"),
+    ("UIIT_STT_TRADE_TRADESCALE5", "5 Stars"),
 ];
 /// A caption without an amount.
 const UNUSED: Color = Color::srgb_u8(0x99, 0x99, 0x99);
@@ -129,6 +144,9 @@ pub struct Deal {
     /// How many can be traded, and how many with one request.
     most: u64,
     stack: u16,
+    /// How many have one star at the most, how many two, three and four, and how many the
+    /// transport has room for. A sale has none.
+    stars: Option<[u64; 5]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,10 +215,29 @@ pub fn on_goods_prices(
 #[derive(SystemParam)]
 pub struct Buyer<'w, 's> {
     inventories: Query<'w, 's, &'static Inventory, With<Player>>,
+    records: Query<'w, 's, &'static CharacterInfo, With<Player>>,
+    vitals: Res<'w, PlayerVitals>,
     own: Res<'w, InventoryState>,
     cells: Query<'w, 's, &'static Hovered, With<CosGridCell>>,
     shown: ShownBag<'w>,
     tables: Res<'w, Tables>,
+}
+
+impl Buyer<'_, '_> {
+    /// [`Deal::stars`] of a good that `transport` has in stacks of so many.
+    fn stars(&self, transport: &Cos, stack: u16) -> Option<[u64; 5]> {
+        let row = self
+            .tables
+            .character_data
+            .get(&(transport.ref_obj_id as i32));
+        let is_rare = row.is_some_and(|row| row.rarity() == 2);
+        let record = self.records.single().ok().and_then(|info| info.stats);
+        let highest_level = record.map_or(0, |stats| stats.max_level);
+        let level = highest_level.max(self.vitals.level);
+        let up_to = |stars| self.tables.trade_scale.pieces(stars, level, is_rare);
+        let room = u64::from(transport.body.inventory_size) * u64::from(stack);
+        Some([up_to(1)?, up_to(2)?, up_to(3)?, up_to(4)?, room])
+    }
 }
 
 /// A good of the store is let go over a bag: that of the transport takes goods and nothing else,
@@ -236,7 +273,9 @@ pub fn buy_drop_on_bag(
     match (transport, is_good(&carried)) {
         (Some(transport), true) => {
             let gold = buyer.inventories.single().map_or(0, |own| own.gold);
-            prompt.0 = purchase(&carried.prompt, transport.unique_id, gold);
+            let stars = buyer.stars(transport, carried.prompt.max);
+            let deal = purchase(&carried.prompt, transport.unique_id, gold);
+            prompt.0 = deal.map(|deal| Deal { stars, ..deal });
         }
         (Some(_), false) => {
             refusals.write(GOODS_ONLY);
@@ -263,6 +302,7 @@ fn purchase(carried: &QuantityPrompt, pet: u32, gold: u64) -> Option<Deal> {
         price,
         most: gold.checked_div(price)?,
         stack: carried.max,
+        stars: None,
     })
 }
 
@@ -297,6 +337,7 @@ impl Counter<'_, '_> {
             price: row.price(),
             most: stack.into(),
             stack,
+            stars: None,
         })
     }
 }
@@ -338,6 +379,10 @@ pub struct DealBox;
 /// The field for how many to trade.
 #[derive(Component)]
 pub struct Pieces;
+
+/// The list of the stars that so many have.
+#[derive(Component)]
+pub struct Scale;
 
 /// An amount on the box, by what it is for one piece.
 #[derive(Component)]
@@ -388,11 +433,23 @@ pub fn draw_deal(
             (amounts, deal.most)
         }
     };
+    let mut unused = Vec::new();
     if amounts.len() == 1 {
-        for text in [PAID_LABEL, PROFIT_LABEL].map(|id| drawn.text_by_id[&id]) {
-            boxes.commands.entity(text).insert(TextColor(UNUSED));
-        }
+        unused.extend([PAID_LABEL, PROFIT_LABEL]);
     }
+    let mut stars = Vec::new();
+    if deal.stars.is_some() {
+        let strings = &boxes.tables.ui_strings;
+        stars.extend(STARS.map(|(key, english)| strings.get_or(key, english).to_string()));
+    } else {
+        unused.push(SCALE_LABEL);
+    }
+    for id in unused {
+        let text = drawn.text_by_id[&id];
+        boxes.commands.entity(text).insert(TextColor(UNUSED));
+    }
+    let mut scale = boxes.combo_box(drawn.by_id[&SCALE], SCALE_SIZE, stars);
+    scale.insert(Scale).observe(on_scale);
     for (id, each) in amounts {
         let text = drawn.text_by_id[&id];
         boxes.commands.entity(text).insert(Amount(each));
@@ -406,21 +463,45 @@ pub fn draw_deal(
     focus.set(field.id(), FocusCause::Navigated);
 }
 
-/// The amounts are for the number in the field. One above what can be traded becomes that.
+/// The amounts and the stars are for the number in the field. One above what can be traded becomes
+/// that.
 pub fn repaint_deal(
     prompt: Res<DealPrompt>,
     mut fields: Query<&mut EditableText, With<Pieces>>,
     mut amounts: Query<(&Amount, &mut Text)>,
+    mut scales: Query<&mut ComboBox, With<Scale>>,
 ) {
     let (Some(deal), Ok(field)) = (&prompt.0, fields.single_mut()) else {
         return;
     };
-    let count = read_number(field, deal.most).unwrap_or(0) as i64;
+    let count = read_number(field, deal.most).unwrap_or(0);
+    if let (Some([up_to @ .., _]), Ok(mut scale)) = (deal.stars, scales.single_mut()) {
+        let chosen = up_to.iter().filter(|&&most| most < count).count();
+        if scale.chosen != chosen {
+            scale.chosen = chosen;
+        }
+    }
     for (Amount(each), mut text) in &mut amounts {
-        let all = each * count;
+        let all = each * count as i64;
         let sign = if all < 0 { "-" } else { "" };
         let digits = format_thousands(all.unsigned_abs());
         text.set_if_neq(Text(format!("{sign}{digits}")));
+    }
+}
+
+/// So many have the stars that were picked, if the transport has room for them and the player the
+/// gold.
+fn on_scale(
+    picked: On<EntryPicked>,
+    prompt: Res<DealPrompt>,
+    mut fields: Query<&mut EditableText, With<Pieces>>,
+) {
+    let (Some(deal), Ok(mut field)) = (&prompt.0, fields.single_mut()) else {
+        return;
+    };
+    if let Some(stars) = deal.stars {
+        let room = stars[STARS.len() - 1];
+        write_number(&mut field, stars[picked.index].min(room).min(deal.most));
     }
 }
 
@@ -583,6 +664,7 @@ mod tests {
     use std::net::TcpStream;
 
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::text::TextEdit;
     use packets::agent::inventory::BUYBACK_SLOT_NONE;
 
     use super::*;
@@ -615,6 +697,7 @@ mod tests {
             price: 100,
             most,
             stack,
+            stars: None,
         }
     }
 
@@ -677,6 +760,7 @@ mod tests {
             world.init_resource::<ActiveCosList>();
             world.init_resource::<RiderState>();
             world.init_resource::<Messages<Refusal>>();
+            world.init_resource::<PlayerVitals>();
             world.insert_resource(InventoryState {
                 hovered_slot: over_own.then_some(13),
                 ..default()
@@ -902,6 +986,40 @@ mod tests {
             let (mut app, _peer) = asked(Way::Sell { slot: 2, paid }, 20, 20, "35");
             let shown = [COST, PAID, PROFIT].map(|id| text_on(app.world_mut(), id));
             assert_eq!(shown.map(Option::unwrap), amounts);
+            let mut scales = app.world_mut().query::<&ComboBox>();
+            let scale = scales.single(app.world()).expect("one scale");
+            assert!(scale.entries.is_empty());
+        }
+    }
+
+    /// The gold is enough for 320, and the transport has room for 350.
+    #[test]
+    fn the_stars_go_by_the_number_and_the_number_by_the_star_that_is_picked() {
+        let (mut app, _peer) = asked(BUY, 320, 50, "1");
+        let stars = Some([100, 200, 300, 400, 350]);
+        let buys = Deal {
+            stars,
+            ..deal(BUY, 320, 50)
+        };
+        app.insert_resource(DealPrompt(Some(buys)));
+        app.update();
+
+        for (typed, chosen) in [("0", 0), ("100", 0), ("101", 1), ("320", 3)] {
+            type_into::<Pieces>(&mut app, typed);
+            app.update();
+            let world = app.world_mut();
+            let mut scales = world.query_filtered::<&ComboBox, With<Scale>>();
+            let scale = scales.single(world).expect("one scale");
+            assert_eq!((scale.entries.len(), scale.chosen), (5, chosen), "{typed}");
+        }
+        for (index, pieces) in [(0, "100"), (2, "300"), (3, "320"), (4, "320")] {
+            let world = app.world_mut();
+            let entity = control(world, SCALE).expect("the box is drawn");
+            world.trigger(EntryPicked { entity, index });
+            let mut fields = world.query_filtered::<&EditableText, With<Pieces>>();
+            let edits = &fields.single(world).expect("one field").pending_edits;
+            let typed = [TextEdit::SelectAll, TextEdit::Insert(pieces.into())];
+            assert!(edits.ends_with(&typed), "{index}: {edits:?}");
         }
     }
 

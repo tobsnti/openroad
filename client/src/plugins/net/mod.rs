@@ -1,3 +1,4 @@
+pub mod academy;
 pub mod agent;
 pub mod character_info;
 pub mod entities;
@@ -6,6 +7,7 @@ pub mod gateway;
 pub mod guild;
 pub mod inventory;
 pub mod job;
+pub mod news;
 pub mod packet_dump;
 pub mod packet_send;
 pub mod party;

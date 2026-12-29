@@ -123,15 +123,23 @@ pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
     }
 }
 
-/// The character `uid` gets the gold for `quantity` of the item `ref_id`, which it still has.
+/// The character `uid` gets the gold for `quantity` of the item `ref_id`, which it still has. A
+/// party shares what trade goods bring.
 pub(super) fn pay(world: &mut World, uid: u32, ref_id: u32, quantity: u16, paid: u64) {
-    let c = &mut world.player_mut(uid).expect("it sells something").character;
-    c.gold += paid;
-    tell_gold(world, uid, 0);
-    let profit = trade::profit(world.refdata(), ref_id, quantity, paid);
-    if profit > 0 {
-        world.profited(uid, profit);
+    let Some(profit) = trade::profit(world.refdata(), ref_id, quantity, paid) else {
+        return receive(world, uid, paid);
+    };
+    let (profit, shares) = trade::shared(world, uid, profit, paid);
+    for (uid, gold) in shares {
+        receive(world, uid, gold);
     }
+    world.traded(uid, profit);
+}
+
+fn receive(world: &mut World, uid: u32, gold: u64) {
+    let player = world.player_mut(uid).expect("who is paid is in the game");
+    player.character.gold += gold;
+    tell_gold(world, uid, 0);
 }
 
 /// The character `uid` can buy `item` back for what was `paid` from now on, if the item is not

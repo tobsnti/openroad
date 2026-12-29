@@ -2,6 +2,7 @@
 
 use packets::agent::job::{Job, JobProgress};
 
+use super::safe_trade::SafeTrade;
 use super::{Career, Careers};
 use crate::persist::rows::{Reader, Row, Rows, Table};
 use crate::persist::{Kept, Persist, Record};
@@ -21,6 +22,9 @@ static CAREERS: Table = Table {
         "thief_experience",
         "hunter_level",
         "hunter_experience",
+        "safe_trade",
+        "safe_trades_begun",
+        "safe_trades_day",
     ],
     unique: &[], // not the alias, for many have none
 };
@@ -36,6 +40,8 @@ impl Record for Career {
         for JobProgress { level, experience } in self.progress {
             row.extend([level.into(), experience.into()]);
         }
+        let SafeTrade { on, begun, day } = self.safe_trade;
+        row.extend([on.into(), begun.into(), day.into()]);
         rows.add(&CAREERS, row);
     }
 }
@@ -54,6 +60,11 @@ impl Persist for Careers {
             for progress in &mut career.progress {
                 (progress.level, progress.experience) = (row.take()?, row.take()?);
             }
+            career.safe_trade = SafeTrade {
+                on: row.take()?,
+                begun: row.take()?,
+                day: row.take()?,
+            };
             Ok((character, career))
         };
         let rows = store.read(&CAREERS, &[])?;

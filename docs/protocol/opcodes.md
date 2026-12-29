@@ -187,10 +187,12 @@ dispatcher.
 | `0x7158` | ClientSettingsSave | C→S | wired | the client's own settings, which the server keeps and sends back with the next `0x3013`, kind-discriminated: **0** = reset (`u8 mark`): all kept so far is void and the mark stands from now on; the original client sends `00 07` after GameReady when the mark of its record was not 7 (81 original frames, every one `00 07`; 13 of 308 captured records carry mark 0, none of them a quickslot, the rest 7), **1** = quickslot (`u8 slot, u8 kind, u32 data` — the same triple as the `hotkeys` record in `0x3013`; kind and data 0 empty it; 29 original frames), **2** = the three auto-potion words + delay: bit 15 on, bits 8–14 the percentage, low byte the quickslot (tens + 1, ones, a ten as 10), delay in 100 ms with bit 7 for the player's own (the one original frame, `02 11b2 4a01 4a00 05`, has the HP on at 50 % from slot 1). Meanings `[F OpenVSRO, e404152d5]`. Measured over every `0x7158.log` in the workspace (39 files): 118 frames, 112 independent, 118 of 118 c2s. Nothing answers it in any session |
 | `0x30D0` | EntitySpeedUpdate | S→C | wired |  |
 | `0x3200` | EntityHwanSpeedUpdate | S→C | wired | how long an entity's actions last, in percent; from OpenVSRO, no capture |
+| `0x3201` | AmmoLeft | S→C | wired | `u16`: how many arrows or bolts are left in the other hand, after each shot [F OpenVSRO, e404152d5] |
 | `0x30BF` | EntityStateUpdate | S→C | wired |  |
 | `0x3054` | EntityLevelUp | S→C | wired |  |
 | `0x300C` | NoticeUpdate | S→C | wired | unique spawned/killed; subtype 5 capture-verified, others kept raw |
 | `0x3011` | CharacterDied | S→C | wired | 1-byte kind of the death, 1 = by a foe of its job, 2 = in free battle, 4 = by a monster [F OpenVSRO, e404152d5] |
+| `0x30D1` | FalconStrike | S→C | wired | the falcon of an archer strikes: `{u32 buff, u32 target, u16 damage}`, 0x8000 if the target dies [F OpenVSRO, e404152d5] |
 | `0x30D2` | StateBoard | S→C | wired | the abnormal states the local character has: a `u32` mask with the bits of `0x3057`, then per set bit how long the state lasts (`u32`) and how much of that is over (`u16`), in tenths of a second, and its strength (`u16`) `[F OpenVSRO, e404152d5]`; all 11 captured frames are the empty board, before a teleport and after a death |
 | `0x304D` | DropUnlocked | S→C | wired | drop `unique_id`: its owner's right to it is over, 30 s after it fell `[V capture, peer vSRO]` (2130 frames) |
 
@@ -257,7 +259,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7045` | SelectEntityRequest | C→S | wired |  |
-| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die: `MsgStreamBuffer.h:247 MSGID:0xB045,R(5),W(5),T(1)` (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC and a gate building have `00`, a `u8` count and the options they offer the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and a last byte whose meaning is [U] |
+| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die: `MsgStreamBuffer.h:247 MSGID:0xB045,R(5),W(5),T(1)` (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC and a gate building have `00`, a `u8` count and the options they offer the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. To a trader, an NPC with option 12 ends with `00`, `u8` how many safe trades a day has, `u8` how many the trader began today `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and a last byte whose meaning is [U] |
 
 ## Combat & skills
 
@@ -625,24 +627,41 @@ resolver-taking accessors — no derive list mode can express either half.
 | `0x70B3` | StallTalkRequest | C→S | wired | the owner's uid; answered by `0xB0B3` |
 | `0x70B4` | StallBuyRequest | C→S | wired | one slot byte |
 | `0x70B5` | StallLeaveRequest | C→S | wired | empty body |
-| `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; trailing `unknown0` on the item types and State only |
+| `0x70BA` | StallUpdateRequest | C→S | wired | derived enum over the update type; a trailing `u16` on the item types and State only, with which State asks for a place in the stall network |
 | `0xB0B1` | StallCreateResponse | S→C | wired | `result == 2` carries a u16 error code |
 | `0xB0B2` | StallDestroyResponse | S→C | wired | same result/error shape |
 | `0xB0B4` | StallBuyResponse | S→C | wired | slot on success, u16 error otherwise (branches on `!= 1`) |
 | `0xB0B5` | StallLeaveResponse | S→C | wired | the result byte, then the code after `02` |
 | `0xB0BA` | StallUpdateResponse | S→C | experimental | per-type body after `01`, the code after `02`; add/remove carry the whole listing as raw rows |
-| `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy carries the buyer and the remaining listing |
+| `0x30B7` | StallEntityAction | S→C | experimental | enter/exit carry a viewer id; buy (3, or 4 through the stall network) carries the buyer and the remaining listing |
 | `0x30B8` | EntityStallCreate | S→C | wired | uid + title + decoration id |
 | `0x30B9` | EntityStallDestroy | S→C | wired | uid, then a u16 the original reads too |
 | `0x30BB` | EntityStallTitleUpdate | S→C | wired | title edits arrive here, not on 0xB0BA |
 | `0xB0B3` | StallTalkResponse | S→C | experimental | the viewer's snapshot on entering a stall: header, the listing as raw rows, then the viewer id list (#759) |
 
+### Stall network (`packets/src/agent/stall_network.rs`)
+
+From anywhere in a town a character searches what all stalls in the network sell, and buys it
+without going there. The layouts are the ones the original client builds and reads
+`[F OpenVSRO, e404152d5]`; no capture has one of them. What a server of the original answers is
+not known: OpenVSRO has no reader for the three requests.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x7461` | StallNetworkSearchRequest | C→S | experimental | search, or turn the page of the last search: step, page from 0, kind, grade |
+| `0xB461` | StallNetworkSearchResponse | S→C | experimental | a page of at most 15 goods, each with its item, stall, seller's name, slot, pieces, level, price and number |
+| `0x7462` | StallNetworkLeaveRequest | C→S | experimental | empty: the window closed after a search |
+| `0x7463` | StallNetworkBuyRequest | C→S | experimental | a found good, every field as the search said it |
+| `0xB463` | StallNetworkBuyResponse | S→C | experimental | `1`, or `2` and a `u16` code |
+
+The client reads the one byte of `0xB462` and does nothing with it, so this server sends none.
+
 ## Jobs
 
 The guilds of the traders, the thieves and the hunters (`packets/src/agent/job.rs`). The layouts
 are as the original client builds and reads them and the original server writes them
-`[F OpenVSRO, e404152d5]`. Captured are three refusals alone, all `020300`: two of `0x70E6`, one
-of `0x70E2`. The codes are in `job_error`.
+`[F OpenVSRO, e404152d5]`. Captured are only three refusals, all `020300`, two of `0x70E6`
+and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
@@ -658,7 +677,9 @@ of `0x70E2`. The codes are in `job_error`.
 | `0xB0E5` | JobRewardResponse | S→C | experimental | `01`, `u8 kind`, `u32` gold; or `02`, `u16` code, `u8 kind` |
 | `0x70E6` | JobHistoryRequest | C→S | wired | `u32` unique id of the master, captured twice (`00000000`, `57010000`) |
 | `0xB0E6` | JobHistoryResponse | S→C | wired | `01`, then `u8` level and `u32` experience of the trader, the thief and the hunter `[I]` for the order; or `02`, `u16` code, captured twice (`020300`) |
-| `0x30E6` | JobProgressUpdate | S→C | experimental | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
+| `0x30E6` | JobProgressUpdate | S→C | wired | `u8` job, `u8` level, `u32` experience of the player in it, to that player alone |
+| `0x30E8` | TradeStageUpdate | S→C | wired | `u8`: how much the goods on the player's transport count, 0 to 5 stars, to that player alone |
+| `0x34D5` | SafeTradeUpdate | S→C | wired | `00`, `u8` why: `40` there is none, `41` no more today; or `01`, `u8` why: `50` it begins, `51` it goes on, `u8` how many today, `u8` how many a day. To a trader alone, also as it enters the game, which is captured 92 times, all `0040` `[V capture, peer vSRO]` |
 
 ## Trade between the towns
 
@@ -707,8 +728,10 @@ fetches the gold. The empty request `0x750E` and its answer `01 00` are captured
 | `0x750B` | ConsignmentSettleRequest | C→S | experimental | the numbers of the sold goods whose gold is fetched |
 | `0xB50B` | ConsignmentSettleResponse | S→C | experimental | those numbers |
 
-The empty `0x7507` tells that the client closed its window. The original server has no reader
-for it, and neither has this one.
+The empty `0x7507` tells that the client closed its window. In the original server it ends the
+market search, an occupation in which a character neither walks nor opens a stall, and is
+answered with `0xB507` and a `1` `[F OpenVSRO, e404152d5: CGObjPC::OnOpenMarketSearchEndReq]`.
+This server has no such occupation, so it has no reader for it, and this client sends none.
 
 ## Friends (`packets/src/agent/friend.rs`)
 
@@ -779,7 +802,7 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 |---|---|---|---|---|
 | `0x30C8` | PetData | S→C | experimental | header only; the tail layout is chosen by the model's `tid4`, which is not in the body — read through `PetData::body`. The `u32` behind the HP is the MP by the original server's code [F OpenVSRO, 3fd41c714]; the captured horse has 983 in both, the HP of its model |
 | `0x30C9` | PetUpdate | S→C | experimental | all seven arms modelled (`PetUpdatePayload`). Arm 3 is `{i64 exp_delta, u32 source_uid}` — **signed**, a death subtracts. Arm 2's item records need the itemdata resolver, so they are read through `PetUpdate::bag_items` |
-| `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit (bit 0, bit 1); what the bytes mean is [U] |
+| `0x30CA` | PetStateUpdate | S→C | experimental | `{u32 uid, u8 mask}`, then one byte for each set mask bit: bit 0 the job whose suit the owner wears, 4 without one, bit 1 what kind 7 of `0x30BF` says of the owner [F OpenVSRO, e404152d5] |
 | `0x30E7` | StuckDistanceWarning | S→C | wired | one reason byte; not COS-only (1 = job trade cart, 2 = quest monster). The distances the original prints are its own literals |
 | `0xB0C5` | PetActionResponse | S→C | experimental | 0x70C5 ack. The error code sits **between** the action echo and the uid, so the uid's offset moves with `result`; `item_gid` only on action 8 |
 | `0xB0C6` | PetTerminateResponse | S→C | wired | success body empty; the guard is `result != 1`, not `== 2` |
@@ -796,7 +819,7 @@ some when it is struck dead (`0x30C9` arm 3). With a new level it is another mod
 | `0x7117` | PetRenameRequest | C→S | wired | `{u32, string}` (`IFCOSInfo.cpp`) |
 | `0x7420` | PetSettingsChangeRequest | C→S | wired | shape from the vSRO server's own reader (`u32, u8, u32`), not from a client builder |
 
-`0x30CA` decodes, but nothing uses it: its layout is [V], what it means is [U].
+`0x30CA` decodes, but nothing uses it: its layout is [V], what it means [F OpenVSRO, e404152d5].
 `0x70C0` stays unwired for the same reason.
 `0x706C CLIENT_PET_DESTROY` shares its number with `PartyMatchListRequest` above,
 and one opcode maps to one type.

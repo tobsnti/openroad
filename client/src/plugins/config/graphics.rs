@@ -146,6 +146,9 @@ pub struct GraphicsSettings {
     /// per frame (57-59 -> 63-65 FPS) with identical output. Restart-only.
     #[serde(default)]
     pub bindless_materials: bool,
+    /// Whether the GPU writes its own draw calls — see [`IndirectDrawing`].
+    #[serde(default)]
+    pub indirect_drawing: IndirectDrawing,
     /// The sky environment map on the window cameras (`environment::reflections`): every lit
     /// pixel samples its diffuse and specular cubemaps. Off (the default) skips it entirely:
     /// facing the Jangan West waterfall that was 64 -> 71 FPS (~1.6 ms of GPU time) with no
@@ -173,7 +176,7 @@ pub struct GraphicsSettings {
     pub foliage_alpha_to_coverage: bool,
     /// Bevy's two-phase GPU occlusion culling on the window cameras: meshes
     /// hidden behind last frame's depth are dropped before they are drawn.
-    /// Needs `depth_prepass` and a GPU that runs Bevy's GPU culling (Bevy's
+    /// Needs `depth_prepass`, `indirect_drawing` and a GPU that runs Bevy's GPU culling (Bevy's
     /// startup line "GPU preprocessing is fully supported on this device"
     /// says it does); ignored otherwise. Off (the default) until it measures as a win: it
     /// adds a depth-pyramid pass every frame, which only pays where many
@@ -184,9 +187,9 @@ pub struct GraphicsSettings {
     /// Leave the static world's frustum and distance culling (terrain groups,
     /// foliage, map-object parts) to the GPU alone (`plugins/gpu_culling.rs`):
     /// Bevy's GPU preprocessing culls them anyway, so the per-frame CPU pass
-    /// over them is skipped. Only where the GPU culls (Vulkan, Metal; not
-    /// DX12 or GL), ignored otherwise. Off (the default) until it measures as a
-    /// win, like `occlusion_culling`. Applies to regions loaded afterwards.
+    /// over them is skipped. Only with `indirect_drawing` and where the GPU culls
+    /// (Vulkan, Metal; not DX12 or GL), ignored otherwise. Off (the default) until it
+    /// measures as a win, like `occlusion_culling`. Applies to regions loaded afterwards.
     #[serde(default)]
     pub gpu_only_culling: bool,
 }
@@ -730,6 +733,26 @@ pub struct FxaaSetting(pub bool);
 impl Default for FxaaSetting {
     fn default() -> Self {
         Self(true)
+    }
+}
+
+/// Whether the GPU sorts and culls the meshes and writes its own draw calls
+/// (`graphics.indirect_drawing`: Bevy's GPU-driven drawing). Off withholds the features that
+/// needs, and the meshes are drawn directly. Restart-only.
+///
+/// It uploads three buffers for every pair of material and mesh buffer in view, each frame
+/// anew. That pays where a pair holds many meshes; a crowd is hundreds of pairs with few. On
+/// an Apple M4 two scenes with 300 players ran at 56.6 instead of 43.6 FPS and at 26.8
+/// instead of 18.5 FPS without it (`docs/perf-remote.md`), so it is off on macOS by default
+/// (ADR 0011). Elsewhere a crowd is not measured yet, and it stays on. A newtype so the
+/// derived `GraphicsSettings::default()` agrees with the serde default.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct IndirectDrawing(pub bool);
+
+impl Default for IndirectDrawing {
+    fn default() -> Self {
+        Self(!cfg!(target_os = "macos"))
     }
 }
 
@@ -1641,6 +1664,19 @@ mod gpu_option_tests {
             serde_yaml::from_str("bindless_materials: true\nsky_reflections: true").unwrap();
         assert!(set.bindless_materials);
         assert!(set.sky_reflections);
+    }
+
+    /// A Mac draws directly unless its player asks for the other way, and nobody else does.
+    #[test]
+    fn a_mac_draws_directly_by_default() {
+        let read = |yaml: &str| {
+            let settings: GraphicsSettings = serde_yaml::from_str(yaml).unwrap();
+            settings.indirect_drawing
+        };
+        assert_eq!(read("{}").0, !cfg!(target_os = "macos"));
+        assert_eq!(read("{}"), GraphicsSettings::default().indirect_drawing);
+        assert!(read("indirect_drawing: true").0);
+        assert!(!read("indirect_drawing: false").0);
     }
 }
 

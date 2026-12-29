@@ -62,6 +62,8 @@ pub(super) struct Stall {
     title: String,
     note: String,
     on_sale: bool,
+    /// Which it is only while it is on sale.
+    in_network: bool,
     mode: u8,
     wares: [Option<Ware>; SLOTS],
     /// The unique ids of the visitors, in the order they came.
@@ -87,6 +89,10 @@ impl Stall {
 
     pub fn is_on_sale(&self) -> bool {
         self.on_sale
+    }
+
+    pub fn is_in_network(&self) -> bool {
+        self.in_network
     }
 
     pub fn mode(&self) -> u8 {
@@ -187,12 +193,14 @@ impl Stall {
         Ok(())
     }
 
-    pub fn put_on_sale(&mut self, on_sale: u8) -> Result<(), u16> {
+    /// Puts the stall on sale, and into the stall network if it `joins` it, or takes it off.
+    pub fn put_on_sale(&mut self, on_sale: u8, joins: bool) -> Result<(), u16> {
         self.on_sale = match on_sale {
             0 => false,
             1 => true,
             _ => return Err(NEITHER_ON_NOR_OFF),
         };
+        self.in_network = self.on_sale && joins;
         Ok(())
     }
 
@@ -251,6 +259,12 @@ impl Stalls {
 
     pub fn of_mut(&mut self, owner: u32) -> Option<&mut Stall> {
         self.0.get_mut(&owner)
+    }
+
+    /// The stalls in the stall network and their owners.
+    pub fn in_network(&self) -> impl Iterator<Item = (u32, &Stall)> {
+        let stalls = self.0.iter().map(|(owner, stall)| (*owner, stall));
+        stalls.filter(|(_, stall)| stall.in_network)
     }
 
     /// The owner of the stall the character `uid` visits.

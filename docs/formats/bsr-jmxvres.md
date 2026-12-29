@@ -360,8 +360,17 @@ Cross-race quirk: EU rigs list the **China** clip paths
 tracks are bone-name keyed, so the sharing is deliberate rather than a data bug;
 woman rigs point at `char\china\woman\cart_*.ban`.
 
-Other well-known `default`-group ids seen on `chinaman_Adventurer.bsr`, none of
-them wired in our client: `13/14/15` the ground-sit triad
-(`sitground`/`sitbreath`/`sitstand`), `50..57` `cm_emot_act_*` emotes, `60`
-`man_pose`, `61` `standcity02`, `62..66` the knockdown chain, `79` stun, `80`
-vendor.
+Other well-known `default`-group ids seen on `chinaman_Adventurer.bsr`:
+`13/14/15` the ground-sit triad (`sitground`/`sitbreath`/`sitstand`), `50..57`
+`cm_emot_act_*` emotes, `60` `man_pose`, `61` `standcity02`, `62..66` the
+knockdown chain, `79` stun, `80` vendor. Our client plays all but `60`.
+
+`122`, `61` and `81` are what a body does now and then while it stands, once and
+for 2 to 8 s: a player turns its head and looks around, the Big-eyed Ghost lifts
+an arm. Chance picks one of the three, and `122` stands in for one that the body
+lacks. It happens first 2 to 7 s after the body has
+appeared and then whenever it has stood for 15 s; a body without the clip tries
+again after 10 to 15 s [F OpenVSRO, e404152d5]. All bodies of the players have
+`61` alone, so that two of three tries show nothing. Of the 637 monsters that
+stand in the world 182 have `122`, three of them `61` too. The wolf that fights
+for its owner has both, the jinn all three.

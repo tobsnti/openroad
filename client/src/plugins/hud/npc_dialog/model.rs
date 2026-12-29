@@ -27,6 +27,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
 
 /// Walking this far (render units) from the NPC ends the session, matching
@@ -136,12 +137,14 @@ pub fn on_select_answer(
     mut answers: MessageReader<SelectEntityResponse>,
     ids: Query<&NetworkId>,
     mut state: ResMut<NpcDialogState>,
+    mut trade: ResMut<OwnTrade>,
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
         if let NpcDialogState::Open { npc, offers, .. } = &mut open {
             if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
                 *offers = answer.talk_options().to_vec();
+                trade.safe_trades = answer.safe_trades();
             }
         }
         state.set_if_neq(open);
@@ -281,6 +284,7 @@ mod test {
             on_talk_menu,
         );
         app.init_resource::<NpcDialogState>()
+            .init_resource::<OwnTrade>()
             .add_message::<TalkStarted>()
             .add_message::<SelectEntityResponse>()
             .add_message::<CloseTalkResponse>()

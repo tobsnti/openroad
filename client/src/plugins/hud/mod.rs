@@ -62,6 +62,7 @@ pub use sro_ui::scroll_bar;
 pub mod layer;
 pub mod magic_state_board;
 pub mod main_popup;
+pub mod market_search;
 pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
@@ -377,7 +378,9 @@ mod test {
         // `message_box` builds the boxes of `ifmessagebox.txt` for whoever asks:
         // no systems and no state.
         // `gold_amount` writes an amount of gold and picks its color: two functions.
-        const HELPERS: [&str; 12] = [
+        // `market_search` is what the consignment and the stall network search goods with: each
+        // of the two windows has a state of its own and runs its one system.
+        const HELPERS: [&str; 13] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -390,6 +393,7 @@ mod test {
             "layer",
             "message_box",
             "gold_amount",
+            "market_search",
         ];
 
         let registry = registry();

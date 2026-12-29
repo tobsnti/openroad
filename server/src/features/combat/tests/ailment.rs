@@ -8,10 +8,11 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::super::ailment::{bring, parry_left};
+use super::super::ailment::bring;
 use super::kill::{levels, novice};
 use super::skill;
 use super::TIGER;
+use crate::boosts::Value;
 use crate::features::testing::fight::{
     against, arena, armed, attack, cast, lair, learn, over, MANGNYANG,
 };
@@ -48,9 +49,9 @@ pub(super) const SHOCK: &str = "107 254 1 1 0 0 5000 1 52 dura 5000 att 8 100 12
 const WAVE: &str = "8278 411 1 2 0 1000 0 0 1 att 10 100 16 26 100 bu 30 100 1";
 
 /// SKILL_CH_COLD_GIGONGJANG_A_01, for 0 MP, which has no `'att'`; and one that would do
-/// more, with the `'terd'` of SKILL_CH_WATER_CANCEL_A_01, which is not read.
+/// more, with a `'tpdd'`, which is not read.
 const TOUCHES: &str = "96 243 1 2 0 1000 4000 822083584 0 fb 44 100 tant 118 0
-157 305 1 2 0 1000 2000 0 0 fb 44 100 terd 43 tant 329 0";
+157 305 1 2 0 1000 2000 0 0 fb 44 100 tpdd 43 tant 329 0";
 
 /// What tells the states only (0x3057 with flag 4), after its unique id: a fire
 /// was lit by a hit, and it went out.
@@ -356,9 +357,10 @@ fn a_shocked_monster_parries_half_as_well() {
     assert!(beaten < hp(shocked(0, 1.0)));
 
     let (mut world, mob) = shocked(50, 1.0);
-    assert_eq!(parry_left(&world, mob), 0.5);
+    let parry = |world: &World| world.boosts(mob).on(Value::Parry, 100.0);
+    assert_eq!(parry(&world), 50.0);
     steps(&mut world, 1);
-    assert_eq!(parry_left(&world, mob), 1.0);
+    assert_eq!(parry(&world), 100.0);
 }
 
 /// Hero touches a Mangnyang, which gets the state and is as threatened as by 119 damage,

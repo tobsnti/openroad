@@ -24,6 +24,7 @@ use crate::features::testing::{
     character, depart, enter, frames, horse_row, opcodes, row, shard, steps, teleport, HORSE,
     REGION,
 };
+use crate::features::travel::api::start_scroll;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::tick::STEPS_PER_SECOND;
@@ -221,8 +222,10 @@ fn a_scroll_that_calls_nothing_says_why_and_is_kept() {
     refused(&mut scene, TRANSPORT_SCROLL, "7918");
     sit(&mut scene.world, uid);
     refused(&mut scene, TRANSPORT_SCROLL, "0500");
-    scene.world.player_mut(uid).unwrap().scroll_due = Some(900);
-    refused(&mut scene, TRANSPORT_SCROLL, "6918");
+    for (to, code) in [(Some(8), "0500"), (None, "6918")] {
+        start_scroll(&mut scene.world, uid, 60_000, to);
+        refused(&mut scene, TRANSPORT_SCROLL, code);
+    }
     scene.character_mut(0).level = 9;
     refused(&mut scene, TRANSPORT_SCROLL, "6C18");
 

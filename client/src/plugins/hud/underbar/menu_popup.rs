@@ -12,8 +12,9 @@
 //!    (ids 104, 117, 114, 115 are authored after 126), so a y-order binding
 //!    would mislabel five rows. [`ROWS`] therefore carries the id with the row.
 //! 2. **15 buttons, 14 labelled.** Button id 120 (`ub_new_icon_stallnet`)
-//!    duplicates id 117's y=353 and its label child carries an empty `Text`;
-//!    it is authoring residue and is not rendered — 14 rows, not 15.
+//!    duplicates id 117's y=353 and its label child carries an empty `Text`, so
+//!    the original shows no way into the stall network. **Ours** gives it a row
+//!    under "Stall"; the rows below stand [`ADDED`] lower than authored.
 //! 3. **The 20px frame inset is derived, not assumed.** `interface\frame\
 //!    ub_new_wnd_` is a prefix, not a file: 8 pieces, no centre, every one
 //!    20x20. `rect.deflate(20)` reproduces the authored client rect
@@ -51,6 +52,7 @@ use crate::plugins::hud::party_matching::model::PartyMatchState;
 use crate::plugins::hud::quest::model::QuestWindowState;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
+use crate::plugins::hud::stall_network::model::ToggleStallNetwork;
 use crate::plugins::hud::unavailable::Unavailable;
 use crate::plugins::system_window::{spawn_system_window, SystemWindow};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -64,8 +66,10 @@ use crate::plugins::ui_v2::style::ImageButtonStyle;
 /// 447 three times and 446 once — a 1px authoring jitter between the two
 /// generations, also visible in x (`770-81 = 689` vs our menu button's 688).
 /// The popup's bottom therefore lands exactly on the bar's top edge:
-/// `-403 + 403 = 0`.
-pub const FRAME_RECT: (f32, f32, f32, f32) = (677.0, -403.0, 138.0, 403.0);
+/// `-403 + 403 = 0`, and what we add goes on at the top.
+pub const FRAME_RECT: (f32, f32, f32, f32) = (677.0, -403.0 - ADDED, 138.0, 403.0 + ADDED);
+/// How much taller than authored the frame is for the row of the stall network.
+const ADDED: f32 = 25.0;
 /// Every `ub_new_wnd_` piece is 20x20, so the client area is the frame
 /// deflated by 20 (checked against the authored `778,64,98,363` in the tests).
 const PIECE: f32 = 20.0;
@@ -95,7 +99,7 @@ const SEP_X: f32 = 9.0;
 const SEP_W: f32 = 120.0;
 const SEP_H: f32 = 4.0;
 /// Separators at authored y 186 / 345 / 404.
-const SEPARATOR_YS: [f32; 3] = [142.0, 301.0, 360.0];
+const SEPARATOR_YS: [f32; 3] = [142.0, 301.0, 360.0 + ADDED];
 
 /// The 2dt has no field for the colour of the words.
 const LABEL_COLOR: Color = Color::WHITE;
@@ -109,7 +113,7 @@ const LABEL_FONT_SIZE: f32 = font_index_px(1);
 /// labels bind through, which is why they are not monotonic here.
 /// Fallbacks are the real `textuisystem.txt` English column, used only when the
 /// table has not loaded (offline preview scenes).
-pub const ROWS: [(u32, f32, &str, &str, &str); 14] = [
+pub const ROWS: [(u32, f32, &str, &str, &str); 15] = [
     (
         83,
         16.0,
@@ -189,15 +193,22 @@ pub const ROWS: [(u32, f32, &str, &str, &str); 14] = [
         "Stall",
     ),
     (
-        123,
+        120,
         334.0,
+        "ub_new_icon_stallnet",
+        "UIIT_STT_WARENETWORK_TITLE",
+        "Stall network",
+    ),
+    (
+        123,
+        334.0 + ADDED,
         "ub_new_icon_recovery",
         "UIIT_STT_TOGGLE_AUTOPOTION",
         "Auto Potion (T)",
     ),
     (
         126,
-        369.0,
+        369.0 + ADDED,
         "ub_new_icon_system",
         "UIIT_STT_TOGGLE_SYSTEM",
         "System ( Esc )",
@@ -234,6 +245,7 @@ const QUEST_ROW_ID: u32 = 111;
 /// `UIIT_CTL_OPEN_STORE` — "Stall". Opening your own stall is a request
 /// (`0x70B1`), not a window flag, so the row sends what `/Stall` sends.
 pub const STALL_ROW_ID: u32 = 117;
+const STALL_NETWORK_ROW_ID: u32 = 120;
 
 #[derive(Component)]
 pub struct MenuPopupRoot;
@@ -394,6 +406,7 @@ pub struct MenuRowTargets<'w> {
     autopotion: ResMut<'w, AutoPotionState>,
     quest: ResMut<'w, QuestWindowState>,
     open_stall: MessageWriter<'w, OpenStallCommand>,
+    stall_network: MessageWriter<'w, ToggleStallNetwork>,
 }
 
 impl MenuRowTargets<'_> {
@@ -428,6 +441,10 @@ impl MenuRowTargets<'_> {
             STALL_ROW_ID => {
                 // `/Stall` without a title, so the player is asked for it
                 self.open_stall.write(OpenStallCommand { title: None });
+                true
+            }
+            STALL_NETWORK_ROW_ID => {
+                self.stall_network.write(ToggleStallNetwork);
                 true
             }
             _ => false,
@@ -507,24 +524,27 @@ pub(crate) mod test {
         );
         assert_eq!(client, (778.0, 64.0, 98.0, 363.0));
         // and the frame we place is that same frame carried into bar-local
-        // space by (x-81, y-447)
+        // space by (x-81, y-447), with our row added at the top
         assert_eq!(
             FRAME_RECT,
-            (frame.0 - 81.0, frame.1 - 447.0, frame.2, frame.3)
+            (
+                frame.0 - 81.0,
+                frame.1 - 447.0 - ADDED,
+                frame.2,
+                frame.3 + ADDED
+            )
         );
         // the popup's bottom edge sits exactly on the bar's top edge
         assert_eq!(FRAME_RECT.1 + FRAME_RECT.3, 0.0);
     }
 
-    /// 15 buttons, 14 labelled: id 120 duplicates id 117's y and has an empty
-    /// label, so it is not a row. Rendering 15 would stack two rows at y 353.
+    /// Id 120 is authored on top of id 117 and without a label. We draw it one
+    /// step further down, so that no two rows share the authored y=353
+    /// (frame-local 309).
     #[test]
-    fn the_unlabelled_leftover_is_not_a_row() {
-        assert_eq!(ROWS.len(), 14);
-        assert!(!ROWS.iter().any(|(id, ..)| *id == 120));
-        // id 117 owns the authored y=353 slot alone (frame-local 309)
-        let stall = ROWS.iter().find(|(id, ..)| *id == 117).expect("stall row");
-        assert_eq!(stall.1, 309.0);
+    fn the_unlabelled_button_has_a_row_of_its_own() {
+        let y = |id| ROWS.iter().find(|(row, ..)| *row == id).expect("a row").1;
+        assert_eq!((y(117), y(120)), (309.0, 309.0 + ADDED));
         assert_eq!(ROWS.iter().filter(|(_, y, ..)| *y == 309.0).count(), 1);
     }
 
@@ -566,7 +586,7 @@ pub(crate) mod test {
         assert_eq!((SEP_X + 758.0, SEP_W, SEP_H), (767.0, 120.0, 4.0));
         assert_eq!(
             SEPARATOR_YS.map(|y| y + 44.0),
-            [186.0, 345.0, 404.0],
+            [186.0, 345.0, 404.0 + ADDED],
             "authored separator ys"
         );
         // the icons sit left of the rows and both overhang the client area —
@@ -599,6 +619,7 @@ pub(crate) mod test {
             (AUTO_POTION_ROW_ID, 123, "UIIT_STT_TOGGLE_AUTOPOTION"),
             (QUEST_ROW_ID, 111, "UIIT_STT_TOGGLE_QUEST"),
             (STALL_ROW_ID, 117, "UIIT_CTL_OPEN_STORE"),
+            (STALL_NETWORK_ROW_ID, 120, "UIIT_STT_WARENETWORK_TITLE"),
         ];
         for (id, authored, key) in wired {
             assert_eq!(id, authored, "wired row id");
@@ -641,7 +662,8 @@ pub(crate) mod test {
             .init_resource::<CommunityState>()
             .init_resource::<AutoPotionState>()
             .init_resource::<QuestWindowState>()
-            .add_message::<OpenStallCommand>();
+            .add_message::<OpenStallCommand>()
+            .add_message::<ToggleStallNetwork>();
     }
 
     /// Through the real click: a row without a target says so by its own text

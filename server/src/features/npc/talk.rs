@@ -29,12 +29,12 @@ const PLAYER: [u8; 3] = [1, 5, 4];
 
 /// 0x7045. Selecting an NPC the client was shown is answered with what the
 /// original client reads for one [V original handler]: no vital mask, the
-/// NPC's options, the NPC byte 0, and for an NPC of a listed fortress two
-/// more bytes, 0, as the vSRO server sent for the Jangan smith
-/// [V capture, peer vSRO]. A monster the client was shown answers with its HP
-/// ([`monster::selection`]), a gate building with its options
-/// ([`gate::selection`]), a player with [`PLAYER`]. Selecting anything else is
-/// not handled yet.
+/// NPC's options, the NPC byte 0, for an NPC of a listed fortress two more
+/// bytes, 0, as the vSRO server sent for the Jangan smith [V capture, peer
+/// vSRO], and last what the modules add ([`World::greeting`]). A monster the
+/// client was shown answers with its HP ([`monster::selection`]), a gate
+/// building with its options ([`gate::selection`]), a player with [`PLAYER`].
+/// Selecting anything else is not handled yet.
 fn select(
     world: &mut World,
     session: SessionId,
@@ -72,6 +72,7 @@ fn select(
     if world.refdata().in_listed_fortress(ref_id) {
         tail.put_u16_le(0);
     }
+    tail.put_slice(&world.greeting(character, uid));
     let answer = SelectEntityResponse {
         result: 1,
         unique_id: uid,
