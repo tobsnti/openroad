@@ -10,7 +10,6 @@
 //! CGObjPC_COSManager::SpawnLoaded]. Whoever calls the soldiers is the guild's master, how many
 //! the guild says ([`Registrar::mercenaries`]).
 
-use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::mem;
 
@@ -26,6 +25,7 @@ use crate::companion::{Companion, Task};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::scroll_holds;
+use crate::persist::Kept;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
@@ -34,19 +34,23 @@ use crate::walk::{distance, on_one_floor};
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    r.state::<Squads>();
+    const MIGRATIONS: &[&str] = &[include_str!("migrations/mercenaries/0001_squads.sql")];
+    r.persist::<Squads>("cos_mercenaries", MIGRATIONS);
     r.item_use((3, 3, 12, 1), may_call, call);
     r.handle(release, Phases::GAME);
     r.timer(Stage::Ai, look);
     r.timer(Stage::Timers, tend);
     r.on_enter(arrives);
     r.on_leave(leaves);
+    r.on_erase(|world, character| {
+        world.state_mut::<Squads>().0.remove(character.id);
+    });
 }
 
 /// What the characters have called, by their ids in the store.
-#[derive(Default)]
-struct Squads(BTreeMap<u32, Squad>);
+pub(super) struct Squads(pub Kept<Squad, u32>);
 
+#[derive(Clone)]
 pub(super) struct Squad {
     /// The model of each of the soldiers.
     pub ref_id: u32,
@@ -97,7 +101,7 @@ fn may_call(world: &World, uid: u32, scroll: u32) -> Result<(), u16> {
     ])?;
     let soldier = soldier(world, scroll, character.level);
     let people = world.refdata().country(character.ref_id).map(u32::from);
-    let squad = world.state::<Squads>().0.get(&character.id);
+    let squad = world.state::<Squads>().0.get(character.id);
     first_of([
         (is_out(world, uid), ONE_IS_OUT),
         (
@@ -342,17 +346,24 @@ fn tend(world: &mut World) {
         return;
     }
     let now = unix_now();
-    let squads = &mut world.state_mut::<Squads>().0;
-    let mut over = Vec::new();
-    for (owner, squad) in squads.iter_mut() {
-        if squad.ends.is_some_and(|ends| ends <= now) {
-            squad.ends = None;
-            squad.away.clear();
-            over.push(*owner);
+    let (mut over, mut done) = (Vec::new(), Vec::new());
+    for (owner, squad) in world.state::<Squads>().0.iter() {
+        match squad.ends {
+            Some(ends) if ends <= now => over.push(owner),
+            None if squad.locked_until <= now => done.push(owner),
+            _ => {}
         }
     }
-    squads.retain(|_, squad| squad.ends.is_some() || squad.locked_until > now);
+    let squads = &mut world.state_mut::<Squads>().0;
+    for owner in done {
+        squads.remove(owner);
+    }
     for owner in over {
+        let squads = &mut world.state_mut::<Squads>().0;
+        if let Some(squad) = squads.get_mut(owner) {
+            squad.ends = None;
+            squad.away.clear();
+        }
         let found = world
             .players()
             .find(|(_, player)| player.character.id == owner);
@@ -371,7 +382,7 @@ fn leaves(world: &mut World, uid: u32) {
     let owner = world.player(uid).expect("it leaves only now").character.id;
     let away = soldiers.iter().map(|(_, hp)| *hp).filter(|hp| *hp > 0);
     let away: Vec<u32> = away.collect();
-    if let Some(squad) = world.state_mut::<Squads>().0.get_mut(&owner) {
+    if let Some(squad) = world.state_mut::<Squads>().0.get_mut(owner) {
         squad.away = away;
     }
     dismiss(world, uid);
@@ -382,7 +393,7 @@ fn arrives(world: &mut World, uid: u32) {
     let owner = world.player(uid).expect("who is in the game is a player");
     let owner = owner.character.id;
     let now = unix_now();
-    let Some(squad) = world.state_mut::<Squads>().0.get_mut(&owner) else {
+    let Some(squad) = world.state_mut::<Squads>().0.get_mut(owner) else {
         return;
     };
     let away = mem::take(&mut squad.away);
@@ -399,5 +410,5 @@ fn arrives(world: &mut World, uid: u32) {
 #[cfg(test)]
 pub(super) fn squad_mut(world: &mut World, uid: u32) -> Option<&mut Squad> {
     let owner = world.player(uid)?.character.id;
-    world.state_mut::<Squads>().0.get_mut(&owner)
+    world.state_mut::<Squads>().0.get_mut(owner)
 }

@@ -13,8 +13,8 @@ use crate::features::guild::soldiers::raise_to;
 use crate::features::testing::client::select;
 use crate::features::testing::fight::{add_robbers, lair, THIEF};
 use crate::features::testing::{
-    character, enter, frames, npc, npc_row, opcodes, record, row, send, shard, steps, teleport,
-    wire, MODEL,
+    character, enter, frames, npc, npc_row, on_store, opcodes, record, row, send, shard, steps,
+    teleport, wire, MODEL,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -343,4 +343,22 @@ fn a_soldier_leaves_alone_what_its_owner_may_not_strike() {
     steps(&mut world, 10 * STEPS_PER_SECOND);
     assert_eq!(world.companion(soldier).unwrap().task, Task::Follows);
     assert_eq!(world.monster(robber).unwrap().hp, hp);
+}
+
+/// What a master called outlives the server: its soldiers come up again where it enters, as
+/// hurt as they were, and no more may be called before the 20 minutes are over.
+#[test]
+fn the_soldiers_and_the_lock_outlive_a_restart_of_the_server() {
+    let (mut world, [(hero, uid), ..]) = scene(4);
+    read(&mut world, hero, SLOT);
+    let first = soldiers(&world, uid)[0].0;
+    world.companion_mut(first).unwrap().hp = 123;
+    world.disconnect(hero);
+    let mut world = on_store(world.take_store(), refdata(""), |_| {});
+    let (hero, uid) = enter(&mut world, "Hero");
+    let mut hp: Vec<u32> = soldiers(&world, uid).iter().map(|(_, hp)| *hp).collect();
+    hp.sort_unstable();
+    assert_eq!(hp, [123, LEVEL_20_HP, LEVEL_20_HP]);
+    send(&mut world, hero, MercenariesReleaseRequest);
+    assert_eq!(read(&mut world, hero, SLOT), [refused(0x18BF)]);
 }
