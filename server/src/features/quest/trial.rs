@@ -17,6 +17,7 @@ use packets::agent::quest::QuestNotice;
 use super::foe::come_up;
 use super::talk::{matter_with, Matter};
 use super::{journal, quest};
+use crate::companion::Companion;
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
 use crate::outfit::worn_suit;
@@ -75,8 +76,8 @@ pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
         return;
     };
     let suit = worn_suit(world.refdata(), &player.character);
-    let mut own = world.companions_of(uid);
-    let trades = suit.is_some() || own.any(|(_, own)| own.kind == CosKind::Transport);
+    let transport = |(_, own): (u32, &Companion)| own.kind == CosKind::Transport;
+    let trades = suit.is_some() || world.companions_of(uid).any(transport);
     if let Some(text) = trial.suit.clone().filter(|_| trades) {
         return world.send(player.session, QuestNotice { text }.into());
     }

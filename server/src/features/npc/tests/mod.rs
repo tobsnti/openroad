@@ -10,6 +10,7 @@ mod trade;
 use crate::features::testing::{self, npc};
 use crate::placed::{Gate, Opened};
 use crate::refdata::RefData;
+use crate::registrar::Passage;
 use crate::store::Position;
 use crate::world::World;
 
@@ -59,5 +60,34 @@ fn opened_gate(world: &mut World, by: &str, at: Position, to: Position) -> u32 {
             unknown: 1,
             to,
         }),
+    })
+}
+
+/// Where the gate that a module put up leads, in these tests: the Chinese ferry's place, and
+/// a place in the Forgotten World.
+const WAYS: [Position; 2] = [
+    Position::at(24993, 400.0, 72.0, 1700.0),
+    Position::at(32484, 1063.5, -693.9, 1125.0),
+];
+
+/// The module of these tests: it puts up the gate that has the model of [`OPENED_GATE`] and no
+/// opener, and a character below level 30 may not go through it.
+fn made(world: &World, uid: u32, gate: u32) -> Option<Passage> {
+    let ours = world.gate(gate)?;
+    let ours = ours.ref_id == OPENED_GATE && ours.opened.is_none();
+    let level = world.player(uid)?.character.level;
+    ours.then(|| Passage {
+        ways: WAYS.to_vec(),
+        barred: (level < 30).then_some(0x1C2F),
+    })
+}
+
+/// Such a gate at `at`.
+fn made_gate(world: &mut World, at: Position) -> u32 {
+    let (ref_id, opened) = (OPENED_GATE, None);
+    world.add_gate(Gate {
+        ref_id,
+        position: at,
+        opened,
     })
 }

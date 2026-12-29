@@ -820,8 +820,9 @@ const NOT_TO_THE_ROC: &str =
     "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
 
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
-/// (0x703E) and their kin. The rows are the codes with a text that the original
-/// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
+/// the other side refuses. The rows are the codes with a text that the original
+/// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
 /// `0x1C0F`) have none in the original either.
 const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
@@ -945,6 +946,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Max number is reached therefore unable to enter.",
     },
     ErrorRow {
+        code: 0x1C26,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_MENU_ERROR_UNIONMEMBER",
+        fallback: "Only members are able to use this.",
+    },
+    ErrorRow {
         code: 0x1C2B,
         shown: Shown::Line,
         key: "UIIT_MSG_FLAGWAR_GAME_JOB_NOT_ENTER",
@@ -955,6 +962,24 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_01",
         fallback: "Unable to move. Level requirement does not match.",
+    },
+    ErrorRow {
+        code: 0x1C2D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_04",
+        fallback: "Team ratio does not match. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_03",
+        fallback: "Character is not wearing Job suit. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_02",
+        fallback: "Has no right to move on.",
     },
     ErrorRow {
         code: 0x1C30,
@@ -1711,13 +1736,13 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Cannot promote the guild anymore",
     },
     ErrorRow {
-        code: 0x4C22,
+        code: GUILD_NO_NOTICE_TITLE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
         fallback: "The title has no entry.",
     },
     ErrorRow {
-        code: 0x4C23,
+        code: GUILD_NO_NOTICE_TEXT,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
         fallback: "The title has no entry.",
@@ -2008,9 +2033,13 @@ pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
+pub const GUILD_NO_NOTICE_TITLE: u16 = 0x4C22;
+pub const GUILD_NO_NOTICE_TEXT: u16 = 0x4C23;
 /// The master that declares a war has not the gold it wants to lay down, which a
 /// box tells it in two lines (`net::guild::war`).
 pub const GUILD_NO_STAKE: u16 = 0x4C43;
+/// The notice of an academy has no title or no text.
+pub const ACADEMY_NO_NOTICE: u16 = 0x6817;
 /// A nickname has more than 12 letters, or some that no name may have.
 pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// A guild below level 4 gives its mercenaries no abilities.
@@ -2505,7 +2534,7 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Requested operation has failed.",
     },
     ErrorRow {
-        code: 0x6817,
+        code: ACADEMY_NO_NOTICE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_COMMON_NOTEXIST",
         fallback: "You have no notes.",

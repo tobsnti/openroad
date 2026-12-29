@@ -1215,6 +1215,70 @@ impl SelectEntityResponse {
             _ => None,
         }
     }
+
+    /// What a gate of the desert told before its options, if it is one ([`DesertGateUsers`]).
+    pub fn desert_gate_users(&self) -> Option<DesertGateUsers> {
+        let users = DesertGateUsers::read(&self.tail).ok();
+        users.filter(|_| self.result == 1)
+    }
+
+    /// What the gate of Seth told before its options, if it is that ([`SethGateUsers`]).
+    pub fn seth_gate_users(&self) -> Option<SethGateUsers> {
+        let users = SethGateUsers::read(&self.tail).ok();
+        users.filter(|_| self.result == 1)
+    }
+}
+
+/// How many players of each side of the war for the shrines of Egypt are in the hall and the
+/// temples, counted by the guild they belong to and not by the suit they wear. The gates of
+/// the desert (the one of the traders and hunters and the one of the thieves) tell it in front
+/// of their options [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DesertGateUsers {
+    /// The traders and the hunters.
+    pub hunter_side: u16,
+    /// The thieves.
+    pub thief_side: u16,
+}
+
+impl DesertGateUsers {
+    fn read(tail: &[u8]) -> Result<Self, SerializationError> {
+        let mut c = Cursor::new(tail, "desert gate");
+        Ok(DesertGateUsers {
+            hunter_side: c.u16()?,
+            thief_side: c.u16()?,
+        })
+    }
+
+    /// Puts them at the start of the tail of a selected gate, in front of its options.
+    pub fn write(&self, tail: &mut BytesMut) {
+        tail.put_u16_le(self.hunter_side);
+        tail.put_u16_le(self.thief_side);
+    }
+}
+
+/// How many players are in the first copy of the temple of Seth, and how many may be in a copy
+/// of it. Its gate tells it in front of its options [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SethGateUsers {
+    pub inside: u8,
+    pub room: u8,
+}
+
+impl SethGateUsers {
+    fn read(tail: &[u8]) -> Result<Self, SerializationError> {
+        let mut c = Cursor::new(tail, "gate of Seth");
+        Ok(SethGateUsers {
+            inside: c.u8()?,
+            room: c.u8()?,
+        })
+    }
+
+    /// Puts them at the start of the tail of a selected gate, in front of its options.
+    pub fn write(&self, tail: &mut BytesMut) {
+        tail.put_u8(self.inside);
+        tail.put_u8(self.room);
+    }
 }
 
 impl TryFrom<Bytes> for SelectEntityResponse {
@@ -4701,6 +4765,49 @@ mod test {
         let own = SelectEntityResponse::oneself(7);
         assert!(own.tail.is_empty());
         assert_eq!(own.player_job(), None);
+    }
+
+    /// The numbers stand in front of the count of the options and the options themselves.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The captured answers of
+    /// gates are those of Jangan's, which has no numbers.
+    #[test]
+    fn a_selected_gate_tells_how_many_are_in_the_temples() {
+        fn with_options(mut tail: BytesMut) -> Bytes {
+            tail.put_slice(&[2, 7, 8]);
+            let tail = tail.freeze();
+            SelectEntityResponse {
+                result: 1,
+                unique_id: 12,
+                tail,
+            }
+            .into()
+        }
+
+        let desert = DesertGateUsers {
+            hunter_side: 300,
+            thief_side: 14,
+        };
+        let mut tail = BytesMut::new();
+        desert.write(&mut tail);
+        let wire = with_options(tail);
+        assert_eq!(&wire[..], &[1, 12, 0, 0, 0, 0x2C, 1, 14, 0, 2, 7, 8]);
+        let read: SelectEntityResponse = wire.try_into().unwrap();
+        assert_eq!(read.desert_gate_users(), Some(desert));
+
+        let seth = SethGateUsers {
+            inside: 5,
+            room: 32,
+        };
+        let mut tail = BytesMut::new();
+        seth.write(&mut tail);
+        let wire = with_options(tail);
+        assert_eq!(&wire[..], &[1, 12, 0, 0, 0, 5, 32, 2, 7, 8]);
+        let read: SelectEntityResponse = wire.try_into().unwrap();
+        assert_eq!(read.seth_gate_users(), Some(seth));
+
+        let refused: SelectEntityResponse = Bytes::from_static(&[0, 5, 32]).try_into().unwrap();
+        assert_eq!(refused.seth_gate_users(), None);
+        assert_eq!(refused.desert_gate_users(), None);
     }
 
     /// Real captured C->S frames, so the two discriminants this window now

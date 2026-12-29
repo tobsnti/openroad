@@ -94,7 +94,7 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let open = here
         .iter()
         .find(|matter| matches!(matter, Matter::Visit { .. }));
-    let today = |goal| {
+    let today = |goal: &u8| {
         let last = journal.and_then(|journal| journal.taken.get(&quest.id)?.get(goal));
         last == Some(&journal::today(world))
     };

@@ -6,10 +6,10 @@ use packets::agent::ingame::{NoticeUpdate, ShrineTimes};
 use packets::agent::shrine::ShrinePoints;
 use packets::Packet;
 
-use super::{region, standing, Shrine, Standing, Standings, HALL};
+use super::{region, standing, worlds, Shrine, Standing, Standings, HALL};
 use crate::clock::{civil_time, unix_now};
 use crate::tick::{fires, STEPS_PER_SECOND};
-use crate::timetable::{Period, Timetable};
+use crate::timetable::{Opening, Period, Timetable};
 use crate::tsv::{columns, lines};
 use crate::world::{SessionId, World};
 
@@ -55,7 +55,9 @@ pub(super) fn run(world: &mut World) {
                 close(world, shrine);
             }
         } else if opened < last.from {
-            open(world, shrine, last.from, next);
+            open(world, shrine, last, next);
+        } else if side != 0 {
+            worlds::keep(world, shrine, side, last);
         }
         for minutes in WARNINGS {
             let when = next - u64::from(minutes) * 60;
@@ -72,8 +74,9 @@ fn set(world: &mut World, shrine: Shrine, standing: Standing) {
 }
 
 /// The shrine opens for the side that has more points, for all if both have as many, and both
-/// begin with none again. Everybody in the game is told.
-fn open(world: &mut World, shrine: Shrine, opened: u64, next: u64) {
+/// begin with none again. Its worlds are up first, then everybody in the game is told.
+fn open(world: &mut World, shrine: Shrine, opening: Opening, next: u64) {
+    let opened = opening.from;
     let ShrinePoints {
         traders_and_hunters,
         thieves,
@@ -93,6 +96,7 @@ fn open(world: &mut World, shrine: Shrine, opened: u64, next: u64) {
             points,
         },
     );
+    worlds::keep(world, shrine, side, opening);
     let fought_for = shrine != Shrine::Selkis;
     let notice = NoticeUpdate::ShrineOpens {
         shrine: shrine as u8,
@@ -102,11 +106,12 @@ fn open(world: &mut World, shrine: Shrine, opened: u64, next: u64) {
     tell(world, notice, |_, _| true);
 }
 
-/// The shrine is open for nobody any more. Everybody in the game is told, unless it is the one
-/// that nobody fights for.
+/// The shrine is open for nobody any more. Its worlds end, and everybody in the game is told,
+/// unless it is the one that nobody fights for.
 fn close(world: &mut World, shrine: Shrine) {
     let was = standing(world, shrine);
     set(world, shrine, Standing { side: 0, ..was });
+    worlds::end(world, shrine);
     if shrine != Shrine::Selkis {
         let shrine = shrine as u8;
         tell(
