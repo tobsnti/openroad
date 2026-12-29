@@ -249,6 +249,8 @@ impl Plugin for HudPlugin {
                 tooltip_look::TooltipLookPlugin,
                 // Opens and closes the windows built from data alone.
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
+                // Puts them on the UI camera and on the layer of their class.
+                crate::core::window_glue::WindowGluePlugin,
             ),
         ));
     }
