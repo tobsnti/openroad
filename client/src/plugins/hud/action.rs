@@ -33,19 +33,26 @@
 //! differ only in x), and neither has any row in `actionwnddata.txt`: their
 //! content is server-supplied, so they render empty here.
 
+use std::time::Duration;
+
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::tooltip::{TipLine, TipText, Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
+use packets::agent::siege_request::SiegeReturnRequest;
+use packets::agent::wait::WaitUpdate;
 use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::Foes;
 use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
@@ -61,11 +68,14 @@ use crate::plugins::hud::underbar::menu_popup::{
 };
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::net::entities::{RemoteEntity, RemoteMovement};
+use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::motion_lock::MoveOrders;
 use crate::plugins::player::steer::Bound;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_ACTION_PANEL;
 use crate::plugins::textdata::Tables;
+use crate::scenes::intro_v2::fill_placeholders;
 
 /// The page extent the four sub-frames tile: `0,240,364,117` is the last row,
 /// so the page is 364 x (240+117) = 364x357.
@@ -217,6 +227,17 @@ pub struct ActionWindowState {
     pub open: bool,
 }
 
+/// When the character may go back to its guild's fortress again, by [`Time::elapsed`].
+#[derive(Resource, Default)]
+struct FortressWait(Duration);
+
+impl FortressWait {
+    /// For how many seconds more it may not.
+    fn seconds(&self, now: Duration) -> u32 {
+        self.0.saturating_sub(now).as_secs_f32().ceil() as u32
+    }
+}
+
 #[derive(Component)]
 pub struct ActionWindowRoot;
 
@@ -321,11 +342,15 @@ pub fn spawn_action_window(
                     abs_node(spec.slot_rect(index), s),
                 ));
                 if let Some(command) = command {
-                    slot.insert(ImageNode {
-                        image: asset_server.load(media_path(&command.icon)),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    });
+                    let name = ui_strings.get_or(&command.text_key, &command.text_key);
+                    slot.insert((
+                        ImageNode {
+                            image: asset_server.load(media_path(&command.icon)),
+                            image_mode: NodeImageMode::Stretch,
+                            ..default()
+                        },
+                        TooltipSource(Tooltip::plain(name)),
+                    ));
                 }
                 slot.observe(on_slot_activate).observe(on_slot_drag);
             }
@@ -373,6 +398,8 @@ pub const ACTION_COMMAND_PARTY: u32 = 1007;
 /// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2 for the nearest item,
 /// through [`PickupOrder`] [F OpenVSRO, e404152d5].
 pub const ACTION_COMMAND_AUTO_GET: u32 = 1008;
+/// 1015 `UIIT_STT_FORT_PORTALACTION` — `0x705D`, back to the fortress of the guild ([`WayBack`]).
+pub const ACTION_COMMAND_FORTRESS: u32 = 1015;
 /// 1017 `UIIT_STT_FRPVP_ON` — the panel of the free battle, open or closed.
 pub const ACTION_COMMAND_FREE_PVP: u32 = 1017;
 /// 5000 `UIIT_STT_COSNEWUI_CHARMS` — the trick of the player's pet, as `/charm` has it.
@@ -430,6 +457,8 @@ pub enum SelfVerb {
     FreePvp,
     /// Run on ahead, or stop doing so.
     AutoRun,
+    /// Go back to the fortress that the guild holds.
+    Fortress,
 }
 
 /// The four verbs this window can already express, each named by the sender
@@ -459,6 +488,7 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
         ACTION_COMMAND_PARTY => SlotVerb::OnTarget(TargetVerb::Party),
         ACTION_COMMAND_AUTO_GET => SlotVerb::OnSelf(SelfVerb::PickUp),
         ACTION_COMMAND_FREE_PVP => SlotVerb::OnSelf(SelfVerb::FreePvp),
+        ACTION_COMMAND_FORTRESS => SlotVerb::OnSelf(SelfVerb::Fortress),
         ACTION_COMMAND_AUTO_RUN => SlotVerb::OnSelf(SelfVerb::AutoRun),
         ACTION_COMMAND_CHARM => SlotVerb::OnPet(CosOrder::Charm),
         ACTION_COMMAND_STALL => SlotVerb::MenuRow(STALL_ROW_ID),
@@ -536,6 +566,89 @@ fn nearest_item<'a>(
     nearest.map(|(_, item)| item)
 }
 
+/// The way back to the fortress that the player's guild holds.
+#[derive(SystemParam)]
+struct WayBack<'w> {
+    guild: Res<'w, GuildRoster>,
+    holders: Res<'w, FortressHolders>,
+    wait: Res<'w, FortressWait>,
+    time: Res<'w, Time>,
+    refusals: MessageWriter<'w, Refusal>,
+}
+
+impl WayBack<'_> {
+    /// The fortress to ask the server for. Without one, or while the character has to wait, the
+    /// client itself says why not, as the original does [F OpenVSRO, e404152d5].
+    fn fortress(&mut self) -> Option<u32> {
+        let guild = self.guild.data.as_ref();
+        let fortress = guild.and_then(|guild| self.holders.held_by(&guild.name));
+        let code = match self.wait.seconds(self.time.elapsed()) {
+            _ if fortress.is_none() => NO_FORTRESS,
+            0 => return fortress,
+            _ => TOO_SOON,
+        };
+        self.refusals.write(Refusal::FortressReturn(code));
+        None
+    }
+}
+
+const NO_FORTRESS: u16 = 0x7C07;
+const TOO_SOON: u16 = 0x7C08;
+
+fn on_fortress_wait(
+    mut waits: MessageReader<WaitUpdate>,
+    mut wait: ResMut<FortressWait>,
+    time: Res<Time>,
+) {
+    const FORTRESS: u8 = WaitUpdate::FORTRESS;
+    for update in waits.read() {
+        if let WaitUpdate::Again {
+            what: FORTRESS,
+            seconds,
+        } = update
+        {
+            wait.0 = time.elapsed() + Duration::from_secs((*seconds).into());
+        }
+    }
+}
+
+/// While the character has to wait, the tooltip of the way back says how long.
+fn count_fortress_wait(
+    wait: Res<FortressWait>,
+    tables: Res<Tables>,
+    time: Res<Time>,
+    mut slots: Query<(&ActionSlot, &mut TooltipSource)>,
+    mut shown: Local<u32>,
+) {
+    let wait = wait.seconds(time.elapsed());
+    if std::mem::replace(&mut *shown, wait) == wait {
+        return;
+    }
+    let text = |key, english| tables.ui_strings.get_or(key, english);
+    let mut lines = vec![text("UIIT_STT_FORT_PORTALACTION", "Return to fortress").to_string()];
+    if wait > 0 {
+        let left = text(
+            "UIIT_STT_FORT_PORTALACTION_REMAINTIME",
+            "%d minute %d second",
+        );
+        let left = fill_placeholders(left, &[wait / 60, wait % 60]);
+        let label = text("UIIT_STT_ITEM_FORMAT_COOLTIME", "Reuse time");
+        lines.push(format!("{label}: {left}"));
+    }
+    let lines = lines.into_iter().map(|line| TipLine {
+        text: TipText::Plain(line),
+        color: None,
+    });
+    let tip = Tooltip {
+        lines: lines.collect(),
+    };
+    for (slot, mut source) in &mut slots {
+        if slot.command_id == Some(ACTION_COMMAND_FORTRESS) {
+            source.0 = tip.clone();
+        }
+    }
+}
+
 /// Carry out what was ordered.
 ///
 /// Every verb is routed to a sender that already exists, so this window adds
@@ -565,6 +678,7 @@ fn carry_out(
     mut free_pvp: ResMut<FreePvpState>,
     mut unavailable: MessageWriter<Unavailable>,
     (bound, mut move_orders): (Bound, MoveOrders),
+    mut way_back: WayBack,
     out: NetOut,
 ) {
     for ActionOrder(id) in orders.read().copied() {
@@ -599,6 +713,12 @@ fn carry_out(
             SlotVerb::OnSelf(SelfVerb::AutoRun) => {
                 if let Ok((place, _)) = player.single() {
                     move_orders.go_to(bound.auto_run(place));
+                }
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::Fortress) => {
+                if let Some(fortress_id) = way_back.fortress() {
+                    out.send(SiegeReturnRequest { fortress_id });
                 }
                 continue;
             }
@@ -757,6 +877,7 @@ pub fn cleanup_action_window(
         commands.entity(root).despawn();
     }
     *state = ActionWindowState::default();
+    commands.insert_resource(FortressWait::default());
 }
 
 #[cfg(test)]
@@ -764,14 +885,19 @@ mod test {
     use bevy::camera::NormalizedRenderTarget;
     use bevy::picking::pointer::{Location, PointerId};
 
+    use packets::agent::guild::GuildData;
+
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::queued;
     use crate::plugins::cos::RiderState;
+    use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::alchemy::model::AlchemyState;
+    use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::underbar::carry::SlotDrag;
     use crate::plugins::hud::underbar::menu_popup::test::init_row_targets;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::NetworkEntities;
-    use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
     use crate::plugins::settings::options::GameOptions;
 
@@ -908,7 +1034,11 @@ mod test {
             .init_resource::<RiderState>()
             .init_resource::<NetworkEntities>()
             .init_resource::<GuildRoster>()
+            .init_resource::<FortressHolders>()
+            .init_resource::<FortressWait>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<Refusal>()
+            .add_message::<WaitUpdate>()
             .add_message::<PlayerMoveOrder>()
             .add_message::<ActionOrder>()
             .add_message::<TargetMenuAction>()
@@ -916,7 +1046,7 @@ mod test {
             .add_message::<PickupOrder>()
             .add_message::<Unavailable>()
             .add_message::<CosOrder>()
-            .add_systems(Update, carry_out);
+            .add_systems(Update, (on_fortress_wait, carry_out).chain());
         init_row_targets(&mut app);
         app.world_mut().spawn((Player, Transform::default()));
         let target = select.map(|kind| app.world_mut().spawn(kind).id());
@@ -1061,8 +1191,8 @@ mod test {
                 "command {id}"
             );
         }
-        // An authored row with no sourced path at all.
-        assert_eq!(verb_for(1015), SlotVerb::Unwired);
+        // The data has this row commented out.
+        assert_eq!(verb_for(1011), SlotVerb::Unwired);
     }
 
     #[test]
@@ -1105,8 +1235,72 @@ mod test {
         let (mut app, _) = app_with_slot(ACTION_COMMAND_ALCHEMY, None);
         assert!(app.world().resource::<AlchemyState>().open);
         assert_eq!(said(&mut app), 0);
-        let (mut app, _) = app_with_slot(1015, None);
+        let (mut app, _) = app_with_slot(1011, None);
         assert_eq!(said(&mut app), 1);
+    }
+
+    /// The Reds hold the fortress 6. The server is asked for the way there, and not again while it
+    /// makes the character wait.
+    #[test]
+    fn the_guild_that_holds_a_fortress_goes_back_to_it() {
+        let (mut app, _) = app_with_slot(ACTION_COMMAND_FORTRESS, None);
+        let refused = |code| vec![Refusal::FortressReturn(code)];
+        assert_eq!(refusals_told(&mut app), refused(NO_FORTRESS));
+
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        app.insert_resource(FortressHolders::with(6, "Reds", "Hero"));
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(GuildData {
+            name: "Reds".into(),
+            ..record()
+        });
+        let order = |app: &mut App| {
+            app.world_mut()
+                .write_message(ActionOrder(ACTION_COMMAND_FORTRESS));
+            app.update();
+            (
+                queued::<AgentConnection>(app.world_mut()),
+                refusals_told(app),
+            )
+        };
+        assert_eq!(
+            order(&mut app),
+            (vec![(0x705D, vec![6, 0, 0, 0])], Vec::new())
+        );
+        let what = WaitUpdate::FORTRESS;
+        app.world_mut()
+            .write_message(WaitUpdate::Again { what, seconds: 600 });
+        assert_eq!(order(&mut app), (Vec::new(), refused(TOO_SOON)));
+    }
+
+    #[test]
+    fn the_tooltip_of_the_way_back_counts_the_wait_down() {
+        let mut app = App::new();
+        app.init_resource::<Tables>()
+            .init_resource::<Time>()
+            .insert_resource(FortressWait(Duration::from_secs(125)))
+            .add_systems(Update, count_fortress_wait);
+        let slot = ActionSlot {
+            panel: ActionPanel::CharacterControl,
+            index: 12,
+            command_id: Some(ACTION_COMMAND_FORTRESS),
+        };
+        let source = TooltipSource(Tooltip::plain("Return to fortress"));
+        let slot = app.world_mut().spawn((slot, source)).id();
+        let lines = |app: &mut App| {
+            app.update();
+            let source = app.world().get::<TooltipSource>(slot).unwrap();
+            let lines = source.0.lines.iter().map(|line| match &line.text {
+                TipText::Plain(text) => text.clone(),
+                _ => String::new(),
+            });
+            lines.collect::<Vec<_>>()
+        };
+        let name = "Return to fortress";
+        assert_eq!(lines(&mut app), [name, "Reuse time: 2 minute 5 second"]);
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs(125));
+        assert_eq!(lines(&mut app), [name]);
     }
 }
 
@@ -1119,6 +1313,7 @@ impl Plugin for ActionPlugin {
         use crate::scenes::SceneState;
 
         app.init_resource::<ActionWindowState>()
+            .init_resource::<FortressWait>()
             .add_key_action(ACTION_PANEL_KEY)
             .add_message::<ActionOrder>()
             .add_systems(OnEnter(SceneState::GameWorld), spawn_action_window)
@@ -1129,7 +1324,7 @@ impl Plugin for ActionPlugin {
                 (
                     toggle_action_window,
                     apply_action_window_visibility,
-                    carry_out,
+                    (on_fortress_wait, carry_out, count_fortress_wait).chain(),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );
