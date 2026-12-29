@@ -37,6 +37,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
@@ -537,6 +538,18 @@ fn equip_event1(type_ids: (u32, u32, u32, u32)) -> Option<&'static str> {
     }
 }
 
+/// `event1` of the `ITEM / SND_EQUIP` row of a worn item: the class of a weapon, or for the suit of
+/// a job the piece of clothes that the table has it ring as: the trader's the shoes, the thief's
+/// the robe, the hunter's the gauntlet [V PK2, effectsound.txt].
+fn equip_kind(row: &ItemDataRow) -> Option<&'static str> {
+    match row.suit() {
+        Some(1) => Some("TRADER"),
+        Some(2) => Some("THIEF"),
+        Some(3) => Some("HUNTER"),
+        _ => equip_event1(row.type_ids()?),
+    }
+}
+
 /// `SND_EQUIP` on 0x3038, local
 /// character only — the packet is broadcast for every entity in sight.
 fn play_equip_sound(
@@ -559,11 +572,7 @@ fn play_equip_sound(
         if !is_local {
             continue;
         }
-        let Some(event1) = items
-            .get(&(msg.ref_id as i32))
-            .and_then(|row| row.type_ids())
-            .and_then(equip_event1)
-        else {
+        let Some(event1) = items.get(&(msg.ref_id as i32)).and_then(equip_kind) else {
             continue;
         };
         play(
@@ -602,6 +611,9 @@ mod test {
         "\tUI\tSND_REPAIR\t-\t-\t-\t-\t0\tui\\\titRepair_c.wav\t80\trepair\t\r\n",
         "\tUI\tSND_ELIXIR_USE\t-\t-\t-\t-\t0\tui\\\tElixir_Use.wav\t50\telixir\t\r\n",
         "\tITEM\tSND_EQUIP\t-\tTSWORD\t-\t-\t0\tui\\\titPolearm.wav\t80\tequip\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tTRADER\t-\t-\t0\tui\\\titShoes.wav\t80\tsuit\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tTHIEF\t-\t-\t0\tui\\\titRobe.wav\t80\tsuit\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tHUNTER\t-\t-\t0\tui\\\titGauntlet.wav\t80\tsuit\t\r\n",
     );
 
     fn table() -> EffectSoundTable {
@@ -830,6 +842,40 @@ mod test {
         assert!(INTRO_FALLBACK_SOUNDS
             .iter()
             .any(|(_, handle, path)| *handle == "SND_ERROR" && *path == row.path));
+    }
+
+    /// The suit of a job rings as the piece of clothes that the table keys its job by, and a weapon
+    /// as before. The thief's suit rings the robe.
+    #[test]
+    fn a_suit_rings_as_the_table_keys_its_job() {
+        let row = |type_ids: [u32; 4]| {
+            let mut fields = vec![String::from("0"); 161];
+            for (column, id) in (9..).zip(type_ids) {
+                fields[column] = id.to_string();
+            }
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let suits = [[3, 1, 7, 1], [3, 1, 7, 2], [3, 1, 7, 3], [3, 1, 6, 8]];
+        let kinds = suits.map(|type_ids| equip_kind(&row(type_ids)));
+        assert_eq!(
+            kinds,
+            [
+                Some("TRADER"),
+                Some("THIEF"),
+                Some("HUNTER"),
+                Some("TSWORD")
+            ]
+        );
+
+        let t = table();
+        let file = |kind: Option<&'static str>| {
+            let address = SoundAddress::new("ITEM", "SND_EQUIP").with_events([kind, None, None]);
+            t.first(&address).map(|row| row.path.clone())
+        };
+        let files = kinds.map(file);
+        let wanted = ["itshoes", "itrobe", "itgauntlet", "itpolearm"];
+        let wanted = wanted.map(|name| Some(format!("prim/snd/ui/{name}.wav")));
+        assert_eq!(files, wanted);
     }
 
     #[test]
