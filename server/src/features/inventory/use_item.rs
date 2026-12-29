@@ -96,13 +96,16 @@ enum Use {
     On(fn(&mut World, u32, u32, u32), u32),
     /// The same for an item whose request the module is given.
     With(fn(&mut World, u32, u32, ItemUseRequest)),
+    /// Nothing but what this one's client shows.
+    Thrown(u32),
 }
 
 /// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
 /// that stays; anything else is refused with the client's code for it. A return scroll starts working before
 /// the answer, a potion heals after the effect, as at the vSRO server
-/// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
-/// knows the user; the captures show only the user's own [U]. Behind it the
+/// (`0x305c.log:13`, `0x3057.log:724`). The effect is seen on the user, on the COS that
+/// the item is for [F OpenVSRO, e404152d5] or on whom it is thrown at, and goes to every client
+/// that knows that one; the captures show only the user's own [U]. Behind it the
 /// user is told that a used-up item is gone (`0xb034.log`, seven of seven,
 /// always kind 2) [V capture, peer vSRO].
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
@@ -119,11 +122,13 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 type_id,
             };
             world.send(session, Packet::ItemUseResponse(used));
-            let effect = Packet::ItemUseEffect(ItemUseEffect {
-                unique_id: uid,
-                ref_id,
-            });
-            let observers = world.observers(uid);
+            let unique_id = match (usage, &request) {
+                (Use::Thrown(at), _) => at,
+                (Use::On(_, cos), ItemUseRequest::WithTarget { .. }) => cos,
+                _ => uid,
+            };
+            let effect = Packet::ItemUseEffect(ItemUseEffect { unique_id, ref_id });
+            let observers = world.observers(unique_id);
             world.broadcast(&observers, effect);
             if remaining == 0 {
                 let gone = InventoryOperationResponse {
@@ -134,7 +139,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
             match usage {
-                Use::Scroll(..) => {}
+                Use::Scroll(..) | Use::Thrown(_) => {}
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
@@ -239,6 +244,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
                 may(world, uid, ref_id, request)?;
                 Use::With(used)
             }
+            ItemUse::Thrown { at } => Use::Thrown(at(world, uid)?),
         },
     };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;

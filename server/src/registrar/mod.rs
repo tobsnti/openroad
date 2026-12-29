@@ -131,6 +131,8 @@ pub struct Registrar {
     war_dead: Option<(InWar, WarReturn)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
+    /// Whom an item of a single kind is thrown at. It goes before its TypeIDs.
+    thrown: BTreeMap<u32, ThrownAt>,
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
@@ -170,6 +172,7 @@ type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
+type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
 type GuildName = fn(&World, u32) -> &str;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
@@ -317,6 +320,8 @@ pub(crate) enum ItemUse {
         may: fn(&World, u32, u32, &ItemUseRequest) -> Result<(), u16>,
         used: fn(&mut World, u32, u32, ItemUseRequest),
     },
+    /// The item is thrown at somebody ([`Registrar::thrown`]).
+    Thrown { at: ThrownAt },
 }
 
 /// What is left to do for a frame once its handler ran.
@@ -955,6 +960,14 @@ impl Registrar {
         used: fn(&mut World, uid: u32, ref_id: u32, request: ItemUseRequest),
     ) {
         self.add_item_use(kind, ItemUse::With { may, used });
+    }
+
+    /// The use of the item `ref_id`, whatever else has its TypeIDs: it is thrown at another
+    /// character, whose client shows what comes of it (0x305C). `at` gives the unique id of that
+    /// one, or the code that the client of the character `uid` is told while it keeps the item.
+    pub fn thrown(&mut self, ref_id: u32, at: fn(&World, uid: u32) -> Result<u32, u16>) {
+        let other = self.thrown.insert(ref_id, at);
+        assert!(other.is_none(), "two modules throw the item {ref_id}");
     }
 
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
@@ -1596,6 +1609,9 @@ impl World {
     /// What a module does with the item `ref_id` when it is used, `None` where no
     /// module has its kind ([`Registrar::item_use`]). For the inventory.
     pub(crate) fn item_use(&self, ref_id: u32) -> Option<ItemUse> {
+        if let Some(at) = self.registrar().thrown.get(&ref_id) {
+            return Some(ItemUse::Thrown { at: *at });
+        }
         let kind = self.refdata().item(ref_id)?.type_ids()?;
         self.registrar().item_uses.get(&kind).copied()
     }

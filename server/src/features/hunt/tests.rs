@@ -1,14 +1,16 @@
 //! The snowmen and the ghosts, and what So-Ok gives for what they leave, in-process.
 
-use packets::agent::prelude::TalkRequest;
+use packets::agent::prelude::{ItemUseEffect, ItemUseRequest, ItemUseResponse, TalkRequest};
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 
+use super::bomb::{NOBODY, NOT_IN_TOWN};
 use super::{CANDY, GHOST, PINE, SNOWFLAKE, SNOWMAN, SO_OK};
 use crate::features::festival::api::{hold, Held};
+use crate::features::testing::client::select;
 use crate::features::testing::fight::{arena, armed, attack, monster_row};
 use crate::features::testing::gold::add_piles;
 use crate::features::testing::{
-    character, empty_shard, frames, npc, npc_row, row, send, shard, steps, unnumbered, wire,
+    character, empty_shard, frames, npc, npc_row, row, send, shard, steps, unnumbered, wire, REGION,
 };
 use crate::monster::Monster;
 use crate::nest::Tactics;
@@ -21,6 +23,9 @@ const MANGNYANG: u32 = 1933;
 
 /// `ITEM_EVENT_REPAIR_HAMMER`, the only gift these worlds have.
 const HAMMER: u32 = 24458;
+
+/// `ITEM_ETC_HALLOWEEN_BOMB_EGG`
+const EGG: u32 = 26657;
 
 /// What the keys of what So-Ok says begin with.
 const WINTER: &str = "SN_TALK_QEV_SERVER_EVENT_QUEST_";
@@ -214,4 +219,56 @@ fn so_ok_has_a_gift_for_a_candy() {
     }
     let [candies] = left(&mut world, hero, GHOST, [CANDY]);
     assert!((400..600).contains(&candies), "{candies}");
+}
+
+/// Hero with two eggs, and Ada beside him.
+fn throwers(mut refdata: RefData) -> (World, [(SessionId, u32); 2]) {
+    let egg = [(1, "26657"), (9, "3"), (10, "3"), (11, "9"), (57, "10")];
+    refdata.add_items(&row(161, &egg)).unwrap();
+    let hero = visitor("Hero", vec![Item::new(13, EGG, 2)]);
+    let cast = vec![hero, character("Ada", 969.0, 1449.0)];
+    let (world, cast) = shard(refdata, |_| {}, cast);
+    (world, cast.try_into().expect("two came"))
+}
+
+/// The client of `session` uses the eggs; what it is told.
+fn throws(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    frames(world, session);
+    let type_id = 0x04EC;
+    send(world, session, ItemUseRequest::Simple { slot: 13, type_id });
+    frames(world, session)
+}
+
+/// Hero keeps his eggs until he has selected Ada, whose client hears that one hit her.
+#[test]
+fn a_bomb_hits_the_character_that_is_selected() {
+    let (mut world, [(hero, his), (ada, hers)]) = throwers(refdata(""));
+    let refused = [wire(ItemUseResponse::Error { code: NOBODY })];
+    assert_eq!(throws(&mut world, hero), refused);
+    select(&mut world, hero, his);
+    assert_eq!(throws(&mut world, hero), refused);
+
+    select(&mut world, hero, hers);
+    frames(&mut world, ada);
+    let thrown = wire(ItemUseResponse::Success {
+        slot: 13,
+        remaining: 1,
+        type_id: 0x04EC,
+    });
+    let hit = wire(ItemUseEffect {
+        unique_id: hers,
+        ref_id: EGG,
+    });
+    assert_eq!(throws(&mut world, hero), [thrown, hit.clone()]);
+    assert_eq!(frames(&mut world, ada), [hit]);
+}
+
+#[test]
+fn no_bomb_is_thrown_outside_a_town() {
+    let mut refdata = refdata("");
+    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    let (mut world, [(hero, _), (_, hers)]) = throwers(refdata);
+    select(&mut world, hero, hers);
+    let refused = [wire(ItemUseResponse::Error { code: NOT_IN_TOWN })];
+    assert_eq!(throws(&mut world, hero), refused);
 }

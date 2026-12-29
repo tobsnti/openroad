@@ -415,7 +415,7 @@ and says which of them go on.
 | `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
 | `fireworks` | 31 December and 1 January | One monster in ten leaves a firework, which its owner can light (right click). |
 | `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
-| `halloween` | 20 October to 3 November | So does a ghost, who falls after 13 hits. He may leave a candy, and So-Ok has a gift for each. |
+| `halloween` | 20 October to 3 November | So does a ghost, who falls after 13 hits. He may leave a candy, and So-Ok has a gift for each. Most are bombs: whom one hits in a town has egg, paint, dust or a cobweb all over the screen for two seconds. |
 
 With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
 `OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
@@ -836,8 +836,13 @@ r.item_use((3, 3, 1, 1), may, used);
   for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
   (`server/src/features/guild/crest.rs`), or the looks that the character gets
   (`server/src/features/lobby/looks.rs`).
+- An item that is thrown at another character is registered with `r.thrown(ref_id, at)`, by its
+  own number and not by its kind: `at` gives the unique id of the one it hits, whose client shows
+  the rest (`server/src/features/hunt/bomb.rs`).
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
+- 0x305C names the one on whom the client shows the item at work: who uses it, the COS that it is
+  used on, or who is hit.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
   (`server/src/features/combat/death.rs`): its `may` refuses the living.
 
