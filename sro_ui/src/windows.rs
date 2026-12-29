@@ -394,7 +394,8 @@ fn build_windows<S: UiStringsSource>(
             class,
             register: spec.register,
         };
-        let doc = LayoutDoc::from_resinfo(&file, text);
+        let mut doc = LayoutDoc::from_resinfo(&file, text);
+        doc.fill_parts();
         let Some((window, block)) = compose(&wanted, doc, places, ginterface.as_ref()) else {
             stack.wanted.remove(&id);
             continue;

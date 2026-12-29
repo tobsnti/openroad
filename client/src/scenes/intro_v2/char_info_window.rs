@@ -158,7 +158,8 @@ pub(super) mod tests {
             &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
         ));
         let bytes = std::fs::read(media.join("resinfo").join(original)).unwrap();
-        let file = read_resinfo(original, &bytes, &defines).unwrap();
+        let mut file = read_resinfo(original, &bytes, &defines).unwrap();
+        file.fill_parts();
         let (window, missing) = place_window(&file, name, &our_section_in(ours, name));
         assert!(missing.is_empty(), "{missing:?}");
         window
