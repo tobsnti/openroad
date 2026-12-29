@@ -399,7 +399,9 @@ mod test {
         // `gold_amount` writes an amount of gold and picks its color: two functions.
         // `market_search` is what the consignment and the stall network search goods with: each
         // of the two windows has a state of its own and runs its one system.
-        const HELPERS: [&str; 13] = [
+        // `file_window` and `layout_window` build a window from a file of the player for the module
+        // that owns it: a parameter for its systems and functions.
+        const HELPERS: [&str; 15] = [
             "art",
             "game_window",
             "modal_dialog",
@@ -413,6 +415,8 @@ mod test {
             "message_box",
             "gold_amount",
             "market_search",
+            "file_window",
+            "layout_window",
         ];
 
         let registry = registry();
