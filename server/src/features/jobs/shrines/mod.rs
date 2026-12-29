@@ -19,6 +19,7 @@ mod worlds;
 
 use std::ops::RangeInclusive;
 
+use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::job::Job;
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
@@ -89,7 +90,8 @@ fn standing(world: &World, shrine: Shrine) -> Standing {
 /// A quest of the war earned the character `uid` `points` for the shrine that a client knows by
 /// the number `shrine`. They go to the side of the suit that it wears, as the traders and the
 /// hunters are one side and the thieves the other: who wears none earns for nobody. Nobody
-/// fights for the shrine of Selkis. Nobody is told, as the client asks for the points by itself
+/// fights for the shrine of Selkis. The character is told what it earned, and its client shows it
+/// as a message; the others are not told, as their clients ask for the points by themselves
 /// (0x74E0) [F OpenVSRO, e404152d5].
 pub(super) fn credit(world: &mut World, uid: u32, shrine: u8, points: u32) {
     let Some(&shrine) = Shrine::ALL.get(usize::from(shrine)) else {
@@ -107,6 +109,10 @@ pub(super) fn credit(world: &mut World, uid: u32, shrine: u8, points: u32) {
         None => return,
     }
     openings::set(world, shrine, now);
+    if let Some(session) = world.session_of(uid) {
+        let earned = CharacterPointsUpdate::Kind16 { value: points };
+        world.send(session, Packet::CharacterPointsUpdate(earned));
+    }
 }
 
 /// The highest level that a character has to have been at for the war to concern it.
