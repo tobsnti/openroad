@@ -881,8 +881,8 @@ r.item_use((3, 3, 1, 1), may, used);
   one companion.
 - An item that is used on another one, or on somebody, is registered with `r.item_on`. Both
   functions get the number that the client names, a slot or a unique id, whatever there is with
-  it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
-  the pet itself.
+  it: what makes the rent of a pet longer names the item that calls the pet, as the potion of
+  growth does, and what heals a pet the pet itself.
 - An item for which the player also chooses or writes something is registered with
   `r.item_with`. Both functions get the whole request then, behind the item's number: the words
   for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
