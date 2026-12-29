@@ -2030,8 +2030,7 @@ pub fn on_slot_press(
             &mut modes.pending_use,
             &mut modes.use_confirm,
             &inventories,
-            &item_data,
-            &names,
+            &tables,
             &mut modes.log,
         )
     {
