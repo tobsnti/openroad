@@ -172,7 +172,6 @@ fn drop_art(mut commands: Commands) {
 fn raise_numbers(
     time: Res<Time>,
     art: Res<NumberArt>,
-    window: Single<&Window, With<PrimaryWindow>>,
     hud: Query<Entity, With<Camera2d>>,
     me: Query<(Entity, &GlobalTransform), With<Player>>,
     figures: Query<(&GlobalTransform, Option<&RemoteEntity>)>,
@@ -244,7 +243,6 @@ fn raise_numbers(
         raised.push((number, shown, colour(popup.set, on_player)));
     }
 
-    let stretch = window.size() / SCREEN;
     for (number, shown, colour) in raised {
         let root = (
             number,
@@ -256,7 +254,8 @@ fn raise_numbers(
         );
         commands.spawn(root).with_children(|root| {
             for (picture, place) in shown {
-                let (corner, size) = (place.min * stretch, place.size() * stretch);
+                let parts = |side: Vec2| 100.0 * side / SCREEN;
+                let (corner, size) = (parts(place.min), parts(place.size()));
                 root.spawn((
                     ImageNode {
                         image: art.of(picture),
@@ -266,10 +265,10 @@ fn raise_numbers(
                     },
                     Node {
                         position_type: PositionType::Absolute,
-                        left: Val::Px(corner.x),
-                        top: Val::Px(corner.y),
-                        width: Val::Px(size.x),
-                        height: Val::Px(size.y),
+                        left: vw(corner.x),
+                        top: vh(corner.y),
+                        width: vw(size.x),
+                        height: vh(size.y),
                         ..default()
                     },
                     Pickable::IGNORE,
@@ -434,7 +433,7 @@ mod tests {
         }
     }
 
-    /// The own figure in the middle of the world, on a screen of 800 by 600.
+    /// The own figure in the middle of the world.
     fn arena() -> (App, Entity) {
         let mut app = App::new();
         let image = Handle::<Image>::default;
@@ -447,11 +446,6 @@ mod tests {
             })
             .add_message::<DamagePopup>()
             .add_systems(Update, raise_numbers);
-        let window = Window {
-            resolution: (800, 600).into(),
-            ..default()
-        };
-        app.world_mut().spawn((window, PrimaryWindow));
         app.world_mut().spawn(Camera2d);
         let me = (Player, GlobalTransform::default());
         let me = app.world_mut().spawn(me).id();
@@ -494,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn a_number_comes_when_the_blow_lands_and_as_large_as_the_window_makes_it() {
+    fn a_number_comes_when_the_blow_lands_and_grows_with_the_window() {
         let (mut app, _) = arena();
         let foe = victim(&mut app, 50.0);
         strike(&mut app, foe, HitcountSet::Dealt, 0.3);
@@ -505,8 +499,8 @@ mod tests {
         let (number, digits) = numbers.single(app.world()).expect("one number");
         assert_eq!(number.at, Vec3::new(50.0, 25.0, 0.0));
         let digit = app.world().get::<Node>(digits[0]).expect("a digit");
-        assert_eq!((digit.width, digit.height), (px(12.0), px(20.0)));
-        assert_eq!((digit.left, digit.top), (px(-6.0), px(-10.0)));
+        assert_eq!((digit.width, digit.height), (vw(1.5), vh(40.0 / 12.0)));
+        assert_eq!((digit.left, digit.top), (vw(-0.75), vh(-20.0 / 12.0)));
     }
 
     #[test]
