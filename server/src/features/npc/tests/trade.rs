@@ -1,5 +1,7 @@
 //! The trade between the towns. Hero and Kiro stand by two traders, of whom the
-//! first sells silk for 100 and the second pays 200 for it.
+//! first sells silk for 100 and the second pays 200 for it. A third wants a quest done.
+
+use std::collections::BTreeSet;
 
 use packets::agent::inventory::{
     CargoBuyRequest, CargoSellRequest, InventoryOperationRequest, InventoryOperationResult,
@@ -20,12 +22,14 @@ use packets::Packet;
 use super::{npc, npc_row};
 use crate::features::inventory::api::answer;
 use crate::features::jobs::{earned, has_job, pot};
+use crate::features::npc::special::{self, Period, Phase, Sale};
 use crate::features::testing::transport::{add_transport, load, transport_is_out, SUITS};
 use crate::features::testing::{
     character, enter, found_party, frames, on_store, row, send, shard, steps, unnumbered, wire,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::talk::occupation;
 use crate::tick::STEPS_PER_SECOND;
@@ -37,6 +41,9 @@ const SELLER: u32 = 2010;
 const BUYER: u32 = 2059;
 const SMITH: u32 = 2003;
 const FENCE: u32 = 2177;
+/// Whoever sells to this trader or buys from it has done its quest.
+const SPECIAL2: u32 = 2060;
+const QUEST: &str = "QNO_TRADE_CH_SPECIAL2_1";
 
 const SILK: u32 = 100;
 const PEARL: u32 = 101;
@@ -60,8 +67,17 @@ fn lines<const N: usize>(line: &str, names: [&str; N]) -> String {
 
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
-    let npcs = ["CH_SPECIAL", "WC_SPECIAL", "CH_SMITH", "TD_THIEF_BUY"];
-    for (id, name) in [SELLER, BUYER, SMITH, FENCE].into_iter().zip(npcs) {
+    let npcs = [
+        "CH_SPECIAL",
+        "WC_SPECIAL",
+        "CH_SMITH",
+        "TD_THIEF_BUY",
+        "CH_SPECIAL2",
+    ];
+    for (id, name) in [SELLER, BUYER, SMITH, FENCE, SPECIAL2]
+        .into_iter()
+        .zip(npcs)
+    {
         let row = npc_row(id, &format!("NPC_{name}"), "xxx");
         refdata.add_characters(&row).unwrap();
         let place = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
@@ -103,8 +119,14 @@ struct Town {
 
 impl Town {
     /// Hero at level 20 and with 1000 gold has a transport with two slots, and Kiro one
-    /// with silk. Both are traders. Rin has nothing.
+    /// with silk. Both are traders. Rin has nothing. No quest is done and no sale goes on, as
+    /// whoever tests the sale says so.
     fn new() -> Town {
+        Town::with(refdata())
+    }
+
+    /// [`Town::new`] with the data `refdata`.
+    fn with(refdata: RefData) -> Town {
         let hero = Character {
             level: 20,
             gold: 1000,
@@ -116,7 +138,8 @@ impl Town {
             ..character("Kiro", 969.0, 1419.0)
         };
         let rin = character("Rin", 969.0, 1419.0);
-        let (mut world, cast) = shard(refdata(), |_| {}, vec![hero, kiro, rin]);
+        let (mut world, cast) = shard(refdata, stand_in, vec![hero, kiro, rin]);
+        world.state_mut::<Sale>().periods.clear();
         let (hero, kiro, rin) = (cast[0], cast[1], cast[2]);
         transport_is_out(&mut world, kiro, vec![silk(0, 1)]);
         let transport = transport_is_out(&mut world, hero, vec![]);
@@ -143,6 +166,21 @@ impl Town {
             unique_id,
             talk_flag: 12,
         })
+    }
+
+    /// Hero ends his talk with the trader of the model `trader`.
+    fn close(&mut self, trader: u32) {
+        let unique_id = npc(&self.world, trader);
+        let told = self.ask(CloseTalkRequest { unique_id });
+        assert_eq!(told.last(), Some(&wire(CloseTalkResponse::Success)));
+    }
+
+    /// Hero has done the quest `quest`.
+    fn finish(&mut self, quest: &str) {
+        self.world
+            .state_mut::<Finished>()
+            .0
+            .insert(quest.to_owned());
     }
 
     /// Hero deals with the trader of the model `trader`, and what he is told as he leaves it.
@@ -222,6 +260,20 @@ impl Town {
     fn wear(&mut self, suit: u32) {
         self.hero().equipment = vec![Item::one(SUIT_SLOT, suit)];
     }
+}
+
+/// What the quests say of who did them, in place of the module that has them: all that the
+/// test lets Hero have done.
+#[derive(Default)]
+struct Finished(BTreeSet<String>);
+
+fn finished(world: &World, _: u32, quest: &str) -> bool {
+    world.state::<Finished>().0.contains(quest)
+}
+
+fn stand_in(r: &mut Registrar) {
+    r.state::<Finished>();
+    r.quest_done(finished);
 }
 
 /// Silk that Hero bought, whose id in the store is 1.
@@ -613,4 +665,112 @@ fn a_stock_shrinks_with_time_and_outlasts_the_server() {
     let (hero, _) = enter(&mut world, "Hero");
     frames(&mut world, hero);
     assert_eq!(rates(&mut world, hero, BUYER), rate(196));
+}
+
+/// The trader of the sale asks for its quest before anything else of the goods, and for all
+/// goods. Of the goods of the sale the sale comes next, and then the distance of the transport
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_buy_of_special_goods_is_refused_for_the_first_of_its_reasons() {
+    let mut town = Town::new();
+    town.open(SPECIAL2);
+    town.stands(1001.0);
+    assert_eq!(town.buy(SPECIAL2, SILKS, 1), refused(0x18B0));
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18B0));
+    town.finish(QUEST);
+    assert_eq!(town.buy(SPECIAL2, SILKS, 1), refused(0x1865));
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18AF));
+    special::began(&mut town.world, 10);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18AF));
+    special::began(&mut town.world, 40);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x1865));
+}
+
+/// A trader of the sale takes goods from none who did not do its quest [F OpenVSRO, e404152d5].
+#[test]
+fn goods_are_sold_to_a_trader_of_the_sale_once_its_quest_is_done() {
+    let mut town = Town::new();
+    town.open(SPECIAL2);
+    town.load(&[silk(0, 4)]);
+    assert_eq!(town.sell(SPECIAL2, 0, 4), refused(0x18B0));
+    town.finish(QUEST);
+    town.sell(SPECIAL2, 0, 4);
+    assert!(town.cargo().is_empty());
+}
+
+/// Who bought goods of the sale may buy more in the same talk, and waits ten minutes from its
+/// end for the next. The sale is asked before the lock, and the distance after it
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn who_bought_in_the_sale_waits_ten_minutes_from_the_end_of_its_talk() {
+    let quotations = format!("{QUOTATIONS}\n3\t1\t{SPECIAL2}\t100\t2.0\t1.9\t2.1\t1000\t2\t1000");
+    let mut refdata = refdata();
+    refdata.add_quotations(&quotations).unwrap();
+    let mut town = Town::with(refdata);
+    town.finish(QUEST);
+    special::began(&mut town.world, 40);
+    town.open(SPECIAL2);
+    town.buy(SPECIAL2, PEARLS, 1);
+    town.buy(SPECIAL2, PEARLS, 1);
+    assert_eq!((town.hero().gold, town.cargo().len()), (800, 2));
+    town.close(SPECIAL2);
+    town.open(SPECIAL2);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
+    special::began(&mut town.world, 90);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18AF));
+    special::began(&mut town.world, 40);
+    steps(&mut town.world, 10 * 60 * STEPS_PER_SECOND - 1);
+    frames(&mut town.world, town.hero.0);
+    town.stands(1001.0);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
+    steps(&mut town.world, 1);
+    frames(&mut town.world, town.hero.0);
+    town.stands(1001.0);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x1865));
+}
+
+/// A trader that has no rates opens no menu, so its talk ends without a word to the modules.
+/// The lock then begins with the next trade [F OpenVSRO, e404152d5]. And the talk that opens
+/// it says whether the sale is on.
+#[test]
+fn the_lock_begins_with_the_next_trade_if_the_talk_did_not_end_it() {
+    let mut town = Town::new();
+    town.finish(QUEST);
+    assert_eq!(town.open(SPECIAL2), [(0xB046, vec![1, 12, 0])]);
+    special::began(&mut town.world, 40);
+    assert_eq!(town.open(SPECIAL2), [(0xB046, vec![1, 12, 1])]);
+    town.buy(SPECIAL2, PEARLS, 1);
+    town.close(SPECIAL2);
+    town.buy(SPECIAL2, PEARLS, 1);
+    assert_eq!(town.hero().gold, 800);
+    town.open(SPECIAL2);
+    assert_eq!(town.buy(SPECIAL2, PEARLS, 1), refused(0x18D1));
+}
+
+/// A period of the sale is only announced for half an hour, and then goods are sold until it is
+/// over. One that begins before midnight goes on after it.
+#[test]
+fn the_sale_goes_through_its_periods_every_day() {
+    let period = |start: u32| Period {
+        start,
+        length: 3600,
+    };
+    let sale = Sale {
+        periods: vec![period(12 * 3600), period(23 * 3600 + 30 * 60)],
+    };
+    let at = |day: u64, hour: u64, minute: u64| (day * 24 + hour) * 3600 + minute * 60;
+    for (when, phase) in [
+        (at(5, 11, 59), Phase::Closed),
+        (at(5, 12, 0), Phase::Ready),
+        (at(5, 12, 29), Phase::Ready),
+        (at(5, 12, 30), Phase::Selling),
+        (at(5, 12, 59), Phase::Selling),
+        (at(5, 13, 0), Phase::Closed),
+        (at(5, 23, 59), Phase::Ready),
+        (at(6, 0, 0), Phase::Selling),
+        (at(6, 0, 29), Phase::Selling),
+        (at(6, 0, 30), Phase::Closed),
+    ] {
+        assert_eq!(sale.phase(when), phase, "at {when}");
+    }
 }

@@ -33,6 +33,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.persist::<Journals>("quest", steps);
     r.record(|record| record.completed_quests.as_mut(), finished);
     r.record(|record| record.active_quests.as_mut(), taken);
+    r.quest_done(done);
     r.on_erase(|world, character| {
         world.state_mut::<Journals>().0.remove(character.id);
     });
@@ -120,6 +121,22 @@ pub(super) fn goals(quest: &Quest) -> impl Iterator<Item = (u8, &Goal)> {
 pub(super) const TAKEN: u8 = 1;
 pub(super) const RUNNING: u8 = 7;
 pub(super) const DONE: u8 = 8;
+
+/// Whether the character `uid` finished the quest with the code name `code`, for those who
+/// ask by name ([`Registrar::quest_done`]).
+fn done(world: &World, uid: u32, code: &str) -> bool {
+    let finished = || {
+        let character = &world.player(uid)?.character;
+        let journal = world.state::<Journals>().0.get(character.id)?;
+        let quest = world
+            .refdata()
+            .quests()
+            .iter()
+            .find(|quest| quest.code == code)?;
+        Some(journal.times(quest.id) > 0)
+    };
+    finished().unwrap_or(false)
+}
 
 /// The quests the character finished, as its record has them. One that it does
 /// again is not among them.

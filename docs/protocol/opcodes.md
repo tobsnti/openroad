@@ -321,7 +321,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7034` | InventoryOperationRequest | C→S | wired | sub-ops 36 and 35 put a costume on and take it off, both `{u8 from, u8 to}`: 36 from the bag to an avatar slot, 0 to 4, and 35 back, where the server picks the slot of the bag itself `[F OpenVSRO, e404152d5]`; no capture of either |
-| `0xB034` | InventoryOperationResponse | S→C | wired | for sub-ops 35 and 36 `{u8 1, u8 op, u8 from, u8 to, u16 0, u8 count}` and `count` more moves `{u8 op, u8 from, u8 to, u16 0}`: a dress takes along what is attached to it `[F OpenVSRO, e404152d5]`; no capture |
+| `0xB034` | InventoryOperationResponse | S→C | wired | for sub-ops 35 and 36 `{u8 1, u8 op, u8 from, u8 to, u16 0, u8 count}` and `count` more moves `{u8 op, u8 from, u8 to, u16 0}`: a dress takes along what is attached to it `[F OpenVSRO, e404152d5]`; no capture. A buy into a transport (op 19) or a sale out of it that is refused is `{u8 2, u16 code}`: 0x18B0 comes first if the trader wants a quest that is not done, for any goods; for the goods 3-3-8-2, bought, 0x18AF follows while no sale is on, and 0x18D1 for ten minutes from the end of the talk in which such goods were bought, all after 0x184E and before 0x1865 `[F OpenVSRO, e404152d5]`; no capture |
 | `0x3036` | PlayerPickupAnimation | S→C | wired |  |
 | `0x3038` | EntityEquip | S→C | wired | 9 or **10** bytes: the last one is the item's enhancement (+N), and the original reads it only when `ref_id` is TypeID 3.1.x. A swap sends this alone, for the item put on: between two equips into slot 1 (22:15:10 and 22:15:25) is no `0x3039` `[V capture, peer vSRO]`. 24 captured frames carry 0, 1, 2, 3 and 5; 13 of them could be checked against an inventory or spawn record, and all 13 agree `[V capture, peer vSRO]` |
 | `0x3039` | EntityUnequip | S→C | wired | `{u32 uid, u8 slot, u32 ref_id}`. For a costume the slot here and in `0x3038` is that of the avatar, 0 to 4 `[F OpenVSRO, e404152d5]` |
@@ -339,7 +339,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7046` | TalkRequest | C→S | wired |  |
-| `0xB046` | TalkResponse | S→C | wired | `01` + the talk option (+1 byte for option 0x0C only), `02` + u16 code, anything else alone; the dialog is not in it |
+| `0xB046` | TalkResponse | S→C | wired | `01` + the talk option (+1 byte for option 0x0C only: 1 while the special goods 3-3-8-2 are on sale, else 0 `[F OpenVSRO, e404152d5]`), `02` + u16 code, anything else alone; the dialog is not in it |
 | `0x704B` | CloseTalkRequest | C→S | wired |  |
 | `0xB04B` | CloseTalkResponse | S→C | wired |  |
 | `0x705A` | TeleportRequest | C→S | wired |  |

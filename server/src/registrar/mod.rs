@@ -82,6 +82,7 @@ pub struct Registrar {
     rises: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
+    quests_done: Vec<QuestDone>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
@@ -140,6 +141,7 @@ type Timer = fn(&mut World);
 type Hook = fn(&mut World, u32);
 type Drops = fn(&mut World, u32, u32) -> Vec<(u32, Item)>;
 type Wants = fn(&World, u32, u32) -> bool;
+type QuestDone = fn(&World, u32, &str) -> bool;
 type Topics = fn(&World, u32, u32) -> Vec<Entry>;
 type Dimension = fn(&World, u32) -> u8;
 type Refusal = fn(&World, u32) -> Packet;
@@ -633,6 +635,13 @@ impl Registrar {
     /// `ref_id`. Of several modules one is enough, and without any nobody may.
     pub fn wants(&mut self, wants: fn(&World, uid: u32, ref_id: u32) -> bool) {
         self.wants.push(wants);
+    }
+
+    /// Whether the character `uid` finished the quest with the code name `quest`: `done` says
+    /// so. Of several modules one is enough, and without any nobody did. The traders of the
+    /// special goods ask for it.
+    pub fn quest_done(&mut self, done: fn(&World, uid: u32, quest: &str) -> bool) {
+        self.quests_done.push(done);
     }
 
     /// Calls `hook` when the character `uid` has `more` of the item `ref_id` in
@@ -1449,6 +1458,14 @@ impl World {
         let registrar = self.registrar();
         let mut modules = registrar.wants.iter();
         modules.any(|wants| wants(self, uid, ref_id))
+    }
+
+    /// Whether a module says that the character `uid` finished the quest with the code name
+    /// `quest` ([`Registrar::quest_done`]). For the traders of the special goods.
+    pub(crate) fn finished_quest(&self, uid: u32, quest: &str) -> bool {
+        let registrar = self.registrar();
+        let mut modules = registrar.quests_done.iter();
+        modules.any(|done| done(self, uid, quest))
     }
 
     /// Tells the modules that the character `uid` has `more` of the item `ref_id`

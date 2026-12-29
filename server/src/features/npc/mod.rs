@@ -8,6 +8,7 @@ mod price;
 mod repair;
 mod selling;
 mod shop;
+mod special;
 mod storage;
 mod tables;
 mod talk;
@@ -25,6 +26,7 @@ pub(crate) fn register(r: &mut Registrar) {
     repair::register(r);
     selling::register(r);
     shop::register(r);
+    special::register(r);
     storage::register(r);
     talk::register(r);
     teleporter::register(r);
