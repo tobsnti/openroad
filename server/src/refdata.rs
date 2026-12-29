@@ -39,7 +39,7 @@ use crate::drops::Drops;
 use crate::gameworld::{self, GameWorld};
 use crate::ground::Ground;
 use crate::layer::Layer;
-use crate::nest::{self, Nest, NEST_FILES};
+use crate::nest::{self, Nest, OwnCast, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 use crate::store::Position;
@@ -271,6 +271,8 @@ pub struct AttackSkill {
     pub hits: u8,
     /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
     pub harmless: bool,
+    /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
+    pub calls: bool,
     /// Whether they can leave a state ([`SkillDataRow::leaves_states`]).
     pub states: bool,
     pub taunt: Taunt,
@@ -576,6 +578,8 @@ pub struct RefData {
     /// Where the data puts NPCs and monsters in the world that all share, in the order of
     /// `npcpos.txt`.
     pub nests: Vec<Nest>,
+    /// By the number of the tactics.
+    own_casts: HashMap<u32, Vec<OwnCast>>,
     /// The worlds of which there are copies, by their ids.
     pub(crate) worlds: HashMap<u16, GameWorld>,
     /// The regions of `refregion.txt`: nobody gets into another one [F OpenVSRO,
@@ -646,6 +650,7 @@ impl Default for RefData {
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
+            own_casts: HashMap::new(),
             basic_skills: HashMap::new(),
             passive_boosts: HashMap::new(),
             shops: ShopTable::default(),
@@ -1216,8 +1221,13 @@ impl RefData {
         };
         let own = own.filter(chosen);
         own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
-            .filter(|skill| !skill.harmless)
+            .filter(|skill| !skill.harmless || skill.calls)
             .collect()
+    }
+
+    /// The skills that the monsters of `tactics` do not draw, but cast when it is time.
+    pub(crate) fn own_casts(&self, tactics: u32) -> &[OwnCast] {
+        self.own_casts.get(&tactics).map_or(&[], Vec::as_slice)
     }
 
     /// What the skill `id` does to a character's good: a cast skill that asks for
@@ -1526,8 +1536,9 @@ impl RefData {
     /// rows of the monsters come before ([`RefData::add_characters`]), and the
     /// quests ([`RefData::add_quests`]): without champions in the world none is
     /// given that asks for them.
-    pub fn add_nests(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+    pub fn add_nests(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
         let tables = nest::Tables::parse(tables)?;
+        self.own_casts = tables.own_casts(|name| self.skill_named(name));
         let monsters = &self.monsters;
         let unique = |id| monsters.get(&id).is_some_and(MonsterRef::is_unique);
         tables.describe(&mut self.nests, unique);
@@ -1917,6 +1928,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
         harmless: row.param("att").is_none(),
+        calls: row.helpers().next().is_some(),
         states: row.leaves_states(),
         taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,

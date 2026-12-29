@@ -75,7 +75,7 @@ pub struct Registrar {
     deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
-    catches: Vec<Hook>,
+    dismissals: Vec<Hook>,
     captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     unlearns: Vec<fn(&mut World, u32, u32)>,
@@ -636,10 +636,11 @@ impl Registrar {
         self.companion_deaths.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a monster that a character caught alive for a quest.
-    /// It is there still: who bred it takes it away.
-    pub fn on_catch(&mut self, hook: fn(&mut World, monster: u32)) {
-        self.catches.push(hook);
+    /// Calls `hook` with the unique id of a monster that goes alive: one that a character
+    /// caught for a quest, or that came for a quest and whose time is up. It is there still:
+    /// who breeds the monsters takes it away.
+    pub fn on_dismiss(&mut self, hook: fn(&mut World, monster: u32)) {
+        self.dismissals.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character and the model of what a quest had it
@@ -1311,9 +1312,9 @@ impl World {
         }
     }
 
-    /// Tells the modules that `monster` was caught alive ([`Registrar::on_catch`]).
-    pub(crate) fn caught(&mut self, monster: u32) {
-        for hook in &self.registrar().catches {
+    /// Takes `monster` away alive, which the modules are told ([`Registrar::on_dismiss`]).
+    pub(crate) fn dismiss(&mut self, monster: u32) {
+        for hook in &self.registrar().dismissals {
             hook(self, monster);
         }
     }

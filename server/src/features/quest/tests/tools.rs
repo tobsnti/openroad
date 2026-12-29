@@ -214,7 +214,7 @@ fn a_tool_can_call_monsters() {
     steps(&mut world, 299 * STEPS_PER_SECOND);
     assert_eq!(wolves(&world).len(), 2);
     steps(&mut world, 2 * STEPS_PER_SECOND);
-    assert_eq!(wolves(&world), []);
+    assert!(wolves(&world).is_empty());
 }
 
 /// It does so only for who has none left, and if there is room for it.

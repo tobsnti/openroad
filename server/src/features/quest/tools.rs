@@ -16,7 +16,6 @@ use super::foe::come_up;
 use super::talk::{self, Matter};
 use super::{journal, visit};
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
-use crate::features::monster::api::take_away;
 use crate::quests::{Foe, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
 use crate::store::Item;
@@ -28,9 +27,8 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Tools>();
     r.item_tells((3, 3, 9, 0), may, used);
     r.handle(stop, Phases::GAME);
-    r.on_kill(|world, _, uid| {
-        world.state_mut::<Tools>().called.remove(&uid);
-    });
+    r.on_kill(|world, _, uid| forget(world, uid));
+    r.on_dismiss(forget);
     r.timer(Stage::Timers, tick);
 }
 
@@ -187,15 +185,20 @@ fn call(world: &mut World, uid: u32, models: &[(u32, u8)]) {
     }
 }
 
+/// A monster is no more that a tool may have called.
+fn forget(world: &mut World, monster: u32) {
+    world.state_mut::<Tools>().called.remove(&monster);
+}
+
 /// The monsters whose time is up leave, and who is done with its work gets what comes of
 /// it, on its way to another place not before it is there.
 fn tick(world: &mut World) {
     let now = world.steps();
-    let called = &mut world.state_mut::<Tools>().called;
-    let gone = called.extract_if(.., |_, called| called.leaves <= now);
-    let gone: Vec<(u32, Called)> = gone.collect();
-    for (monster, _) in gone {
-        take_away(world, monster);
+    let called = world.state::<Tools>().called.iter();
+    let gone = called.filter(|(_, called)| called.leaves <= now);
+    let gone: Vec<u32> = gone.map(|(monster, _)| *monster).collect();
+    for monster in gone {
+        world.dismiss(monster);
     }
     let works = world.state::<Tools>().works.iter();
     let due = works.filter(|(_, work)| work.ends <= now);

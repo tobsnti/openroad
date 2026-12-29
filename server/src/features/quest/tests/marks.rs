@@ -170,7 +170,7 @@ fn a_mark_changes_out_of_sight() {
     client
         .world
         .act(|world| sight::update(world, &[client.uid]));
-    assert_eq!(client.world.known(client.session), []);
+    assert!(client.world.known(client.session).is_empty());
     client.hunts();
     assert_eq!(client.marks(), [COMPLETE, NEW, HARD]);
 }
