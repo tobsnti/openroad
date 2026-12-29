@@ -195,9 +195,11 @@ pub struct NameplateSubLines;
 #[derive(Component)]
 pub struct NameplateSprout;
 
-/// The mark of the job of a suit on a plate, hidden for everybody else.
-#[derive(Component)]
-pub struct NameplateJobMark;
+/// The mark of the job of a suit on a plate, hidden for everybody else. It keeps the job whose
+/// picture it has, none before the first, so that the picture is asked for when the job of the
+/// plate changes and not in every frame.
+#[derive(Component, Default)]
+pub struct NameplateJobMark(Option<Job>);
 
 /// What a slot shows this frame.
 struct Label {
@@ -278,12 +280,12 @@ pub struct NameplateLines<'w, 's> {
     job_marks: Query<
         'w,
         's,
-        (&'static mut ImageNode, &'static mut Visibility),
         (
-            With<NameplateJobMark>,
-            Without<Nameplate>,
-            Without<NameplateSprout>,
+            &'static mut NameplateJobMark,
+            &'static mut ImageNode,
+            &'static mut Visibility,
         ),
+        (Without<Nameplate>, Without<NameplateSprout>),
     >,
     assets: Res<'w, AssetServer>,
 }
@@ -328,16 +330,16 @@ impl NameplateLines<'_, '_> {
     }
 
     fn show_job_mark(&mut self, mark: Entity, job: Option<Job>) {
-        let Ok((mut image, mut visibility)) = self.job_marks.get_mut(mark) else {
+        let Ok((mut has, mut image, mut visibility)) = self.job_marks.get_mut(mark) else {
             return;
         };
         let Some(job) = job else {
             visibility.set_if_neq(Visibility::Hidden);
             return;
         };
-        let art: Handle<Image> = self.assets.load(job_mark_ddj(job));
-        if image.image != art {
-            image.image = art;
+        if has.0 != Some(job) {
+            has.0 = Some(job);
+            image.image = self.assets.load(job_mark_ddj(job));
         }
         visibility.set_if_neq(Visibility::Inherited);
     }
@@ -491,7 +493,7 @@ pub fn spawn_nameplate_pool(
         );
         let sprout = commands.spawn(sprout).id();
         let job_mark = (
-            NameplateJobMark,
+            NameplateJobMark::default(),
             ImageNode::default(),
             Node {
                 position_type: PositionType::Absolute,
