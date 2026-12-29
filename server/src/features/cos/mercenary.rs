@@ -28,13 +28,16 @@ use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::scroll_holds;
 use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
+use crate::sight;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::walk::{distance, on_one_floor};
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Squads>();
     r.item_use((3, 3, 12, 1), may_call, call);
     r.handle(release, Phases::GAME);
+    r.timer(Stage::Ai, look);
     r.timer(Stage::Timers, tend);
     r.on_enter(arrives);
     r.on_leave(leaves);
@@ -72,6 +75,12 @@ const LOCKED_FOR: u64 = 1200;
 /// How far ahead of its owner a soldier comes up [F OpenVSRO, e404152d5:
 /// CGObjPC_COSManager::SpawnCOS].
 const AHEAD: f32 = 20.0;
+
+/// How far a soldier sees past its own body, and how far from its owner a foe may draw it: the
+/// 15 rows of `reftactics` of the soldiers have 130 and 500, the latter as the length of a chase
+/// [V PK2]. From where it is measured they leave open; its owner is where it comes back to [U].
+const SIGHT: f32 = 130.0;
+const PURSUIT: f32 = 500.0;
 
 /// Whether the scroll `scroll` calls the mercenaries of the guild of the character `uid` now.
 /// The questions stand in the original's order, but for those about a quest and about the
@@ -267,6 +276,63 @@ fn release(
 pub(super) fn dies(world: &mut World, soldier: u32) {
     let owner = falls(world, soldier);
     tell_gone(world, owner, soldier);
+}
+
+/// Once a second, as the monsters that attack of themselves look around, a soldier that follows
+/// its owner goes for the foe it sees, and one that fights lets go of a foe that draws it too
+/// far from its owner [F OpenVSRO, e404152d5: AI::CTactics::Handler_546CA0]. How it fights is
+/// that of the pets (`battle`).
+fn look(world: &mut World) {
+    if !fires(world.steps(), STEPS_PER_SECOND) {
+        return;
+    }
+    let all = world.companions();
+    let living = all.filter(|(_, soldier)| soldier.kind == CosKind::Fellow && soldier.hp > 0);
+    let tasks: Vec<(u32, Task)> = living.map(|(uid, soldier)| (uid, soldier.task)).collect();
+    for (soldier, task) in tasks {
+        match task {
+            Task::Follows => {
+                if let Some(foe) = foe_in_sight(world, soldier) {
+                    world.companion_mut(soldier).expect("just listed").task = Task::Fights(foe);
+                }
+            }
+            Task::Fights(foe) if strays(world, soldier, foe) => {
+                world.companion_mut(soldier).expect("just listed").task = Task::Follows;
+                world.halt_companion(soldier);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The nearest of those in sight of the soldier `uid` that its owner may attack: monsters, and
+/// characters and companions that are its foes [F OpenVSRO, e404152d5:
+/// CGObjCOS_Mercenary::IsEnemyDefault].
+fn foe_in_sight(world: &World, uid: u32) -> Option<u32> {
+    let soldier = world.companion(uid)?;
+    let (owner, here) = (soldier.owner, soldier.position);
+    let sight = SIGHT + soldier.data.radius;
+    let squares = sight::around(here, sight);
+    let placed = squares.flat_map(|square| world.placed_in(square).iter().copied());
+    let players = world.players().map(|(player, _)| player);
+    let gaps = placed.chain(players).filter_map(|foe| {
+        let (at, _) = combat::stands(world, foe)?;
+        let free = on_one_floor(here, at) && combat::barred(world, owner, Some(foe)).is_none();
+        free.then(|| (distance(here, at), foe))
+    });
+    let seen = gaps.filter(|(gap, _)| *gap <= sight);
+    seen.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, foe)| foe)
+}
+
+/// Whether the foe `foe` of the soldier `uid` is more than [`PURSUIT`] from its owner.
+fn strays(world: &World, uid: u32, foe: u32) -> bool {
+    let owner = world
+        .companion(uid)
+        .and_then(|soldier| world.player(soldier.owner));
+    let (Some(owner), Some((at, _))) = (owner, combat::stands(world, foe)) else {
+        return false;
+    };
+    distance(owner.character.position, at) > PURSUIT
 }
 
 /// Every second the soldiers whose time is over go, and a squad that has nothing left to say
