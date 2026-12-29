@@ -358,10 +358,18 @@ fn tend(world: &mut World) {
 }
 
 /// A character leaves the world: its untouchability ends with its unique id,
-/// and one whose session ends does not rise any more.
+/// and one whose session ends does not rise any more. If that one is dead, it is at its return
+/// point when it comes back [F OpenVSRO, e404152d5].
 fn left(world: &mut World, uid: u32) {
     let gone = world.session_of(uid).is_none();
     let id = world.player(uid).map(|p| p.character.id);
+    let dead = world.player(uid).filter(|player| gone && player.dead);
+    let to = dead
+        .and_then(|player| travel::return_point(world.refdata().teleports(), &player.character));
+    if let Some(to) = to {
+        let player = world.player_mut(uid).expect("just seen");
+        player.character.go_to(to);
+    }
     let risen = world.state_mut::<Risen>();
     risen.untouchable.remove(&uid);
     risen.offered.remove(&uid);
