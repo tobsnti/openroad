@@ -409,6 +409,7 @@ and says which of them go on.
 |---|---|---|
 | `snow` | 24 December to 1 January | It snows everywhere. `snow on` is short for `festival snow on`. |
 | `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
+| `fireworks` | 31 December and 1 January | One monster in ten leaves a firework, which its owner can light (right click). |
 | `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
 
 With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
