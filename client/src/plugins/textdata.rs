@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use bevy::app::App;
 use bevy::log::{debug, error, info, warn};
-use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource};
+use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource, Vec3};
 
 use crate::assets::resinfo::item_rare::{parse_table as parse_rare_effects, RareEffect};
 use crate::assets::textdata::actionwnddata::{ActionCommand, ActionWndData};
@@ -1024,35 +1024,10 @@ impl ClientNpcPos {
         Self(Some(table))
     }
 
-    /// The single NPC the data authors at this position — see
-    /// [`NpcPositions::ref_at`] for the tolerance and for why two candidates
-    /// resolve to nothing.
-    pub fn ref_at(&self, region: u16, x: f32, z: f32) -> Option<i32> {
-        self.0.as_ref().and_then(|table| table.ref_at(region, x, z))
+    /// The region of an NPC or a monster, and its place in it.
+    pub fn get(&self, ref_id: i32) -> Option<(u16, Vec3)> {
+        self.0.as_ref()?.get(ref_id)
     }
-}
-
-/// The display name the player's own data gives the NPC at this position, or
-/// `None` when no single NPC is authored there or a link of the chain is
-/// missing.
-///
-/// Idea: three tables of the player's own, and the only naming route that
-/// needs nothing spawned — `npcpos.txt` turns a position into a `ref_obj_id`,
-/// `characterdata_*.txt` turns that into the row's `SN_*` name key, and the
-/// `textdataname.txt` shards turn the key into the string. A quest mark points
-/// at an NPC the player has usually never been near, so the spawned-entity
-/// name the rest of the HUD uses is simply not there to ask.
-pub fn authored_npc_name(
-    positions: &ClientNpcPos,
-    characters: &ClientCharacterData,
-    names: &ClientTextNames,
-    region: u16,
-    x: f32,
-    z: f32,
-) -> Option<String> {
-    let ref_id = positions.ref_at(region, x, z)?;
-    let key = characters.get(&ref_id)?.name_key()?;
-    names.name(key).map(str::to_string)
 }
 
 /// Quest reward tables (`refqusetreward.txt` + `refquestrewarditems.txt`).
@@ -1918,58 +1893,5 @@ mod tests {
         );
         // not a magic stone: the table is not asked at all
         assert_eq!(alchemy_fusion_allowed(&assign, &attr_stone, &sword), None);
-    }
-
-    /// The naming chain a quest mark depends on, all three links fed with
-    /// literal rows from the player's own files: `npcpos.txt` row for ref 2003
-    /// (the target of the captured `0x30D6` at region 25000), its
-    /// `characterdata_5000.txt` codename/name-key columns, and the
-    /// `textdata_object.txt` string that key resolves to. The answer is the one
-    /// the data really holds, not a shape this test invented.
-    #[test]
-    fn a_position_resolves_to_the_npc_name_its_own_tables_hold() {
-        let positions = ClientNpcPos(Some(
-            NpcPositions::parse("2003\t25000\t332.73001\t0.0\t1406.7\r\n").unwrap(),
-        ));
-        let mut row = vec![String::from("0"); 105];
-        row[2] = "NPC_CH_SMITH".to_string();
-        row[5] = "SN_NPC_CH_SMITH".to_string();
-        let characters = ClientCharacterData::from_table(CharacterData(
-            [(2003, crate::assets::textdata::test_row(row))]
-                .into_iter()
-                .collect(),
-        ));
-        let names = ClientTextNames(Some(TextdataNames(
-            [(
-                "SN_NPC_CH_SMITH".to_string(),
-                "Blacksmith Chulsan".to_string(),
-            )]
-            .into_iter()
-            .collect(),
-        )));
-
-        // the captured mark for this target carries the truncated (332, 1406)
-        assert_eq!(
-            authored_npc_name(&positions, &characters, &names, 25000, 332.0, 1406.0),
-            Some("Blacksmith Chulsan".to_string())
-        );
-        // nothing authored there: no name rather than a neighbour's
-        assert_eq!(
-            authored_npc_name(&positions, &characters, &names, 25000, 900.0, 900.0),
-            None
-        );
-        // and the chain is only as long as its links — a ref whose name key
-        // resolves to nothing must not fall back to the key or the codename
-        assert_eq!(
-            authored_npc_name(
-                &positions,
-                &characters,
-                &ClientTextNames::default(),
-                25000,
-                332.0,
-                1406.0
-            ),
-            None
-        );
     }
 }

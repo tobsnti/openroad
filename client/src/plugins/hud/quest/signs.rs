@@ -11,9 +11,10 @@ use packets::agent::quest::{QUEST_MARK_COMPLETE, QUEST_MARK_HARD, QUEST_MARK_OPE
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::nameplates::NAME_GAP;
-use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::net::entities::{NetworkEntities, NetworkId};
 use crate::plugins::net::quest::QuestMarks;
 use crate::plugins::textdata::Tables;
+use crate::scenes::SceneState;
 
 /// The sign is over the name. In the original a name hangs 2 over the head
 /// [F OpenVSRO, e404152d5], ours hangs higher, and the sign with it.
@@ -39,7 +40,7 @@ fn codename(mark: u8) -> &'static str {
 
 /// An NPC that comes back into view is another entity and gets its sign anew.
 #[allow(clippy::too_many_arguments)]
-pub fn show_signs(
+fn show_signs(
     marks: Res<QuestMarks>,
     entities: Res<NetworkEntities>,
     signs: Query<(Entity, &QuestSign)>,
@@ -81,10 +82,124 @@ pub fn show_signs(
 }
 
 /// How tall an NPC is gets known with its model, which may come after the sign.
-pub fn place_signs(mut models: Query<(&SignModel, &ChildOf, &mut Transform)>, npcs: Query<Head>) {
+fn place_signs(mut models: Query<(&SignModel, &ChildOf, &mut Transform)>, npcs: Query<Head>) {
     for (sign, npc, mut place) in &mut models {
         if let Ok(head) = npcs.get(npc.parent()) {
             place.set_if_neq(Transform::from_translation(sign.0 + Vec3::Y * head.top()));
         }
+    }
+}
+
+pub struct QuestSignsPlugin;
+
+impl Plugin for QuestSignsPlugin {
+    fn build(&self, app: &mut App) {
+        let news = resource_changed::<QuestMarks>.or(any_match_filter::<Added<NetworkId>>);
+        app.add_systems(
+            Update,
+            (show_signs.run_if(news), place_signs)
+                .chain()
+                .run_if(in_state(SceneState::GameWorld)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::bsr::resource::SroResource;
+    use crate::plugins::hud::head::MAN;
+    use crate::plugins::net::entities::NetworkEntitiesPlugin;
+    use crate::plugins::net::quest::QuestMarkPlugin;
+    use crate::plugins::textdata::ClientSkillEffects;
+    use bevy::state::app::StatesPlugin;
+    use packets::agent::ingame::CharacterDataBegin;
+    use packets::agent::quest::{QuestMarkAdd, QuestMarkRemove, QUEST_MARK_NEW};
+
+    const NPC: u32 = 243;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            AssetPlugin::default(),
+            NetworkEntitiesPlugin,
+            QuestMarkPlugin,
+            QuestSignsPlugin,
+        ))
+        .insert_state(SceneState::GameWorld)
+        .init_asset::<SroResource>()
+        .insert_resource(Tables {
+            skill_effects: ClientSkillEffects::from_emissions(&[
+                ["SYSTEM_EXCLAMATION_START", "ACT_S", "start.bsr", "*"],
+                ["SYSTEM_EXCLAMATION_END", "ACT_S", "end.bsr", "*"],
+            ]),
+            ..default()
+        })
+        .add_message::<CharacterDataBegin>()
+        .add_message::<QuestMarkAdd>()
+        .add_message::<QuestMarkRemove>();
+        app
+    }
+
+    fn comes_into_view(app: &mut App) -> Entity {
+        let npc = (NetworkId(NPC), Transform::default());
+        app.world_mut().spawn(npc).id()
+    }
+
+    fn mark(app: &mut App, mark_id: u32, mark: u8) {
+        app.world_mut().write_message(QuestMarkAdd {
+            mark_id,
+            flags: 0x82,
+            mark,
+            region: 25000,
+            x: 1584,
+            y: 0,
+            z: 1407,
+            target_unique_id: Some(NPC),
+        });
+    }
+
+    /// The models over this NPC, and how high each is.
+    fn over(app: &mut App, npc: Entity) -> Vec<(String, f32)> {
+        // A mark may come after the signs had their turn.
+        app.update();
+        app.update();
+        let mut models = app
+            .world_mut()
+            .query::<(&UnloadedResource, &Transform, &ChildOf)>();
+        models
+            .iter(app.world())
+            .filter(|(.., at)| at.parent() == npc)
+            .map(|(model, place, _)| {
+                let file = model.0.path().unwrap().path().display();
+                (file.to_string(), place.translation.y)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_marked_npc_has_the_sign_of_its_mark_over_its_name() {
+        let mut app = app();
+        let npc = comes_into_view(&mut app);
+        assert!(over(&mut app, npc).is_empty());
+
+        let sign = |file: &str| [(file.to_string(), MAN + RAISED)];
+        mark(&mut app, 1, QUEST_MARK_NEW);
+        assert_eq!(over(&mut app, npc), sign("start.bsr"));
+
+        let done = QuestMarkRemove { mark_id: 1 };
+        app.world_mut().write_message(done);
+        mark(&mut app, 2, QUEST_MARK_COMPLETE);
+        assert_eq!(over(&mut app, npc), sign("end.bsr"));
+
+        app.world_mut().despawn(npc);
+        let npc = comes_into_view(&mut app);
+        assert_eq!(over(&mut app, npc), sign("end.bsr"));
+
+        let paid = QuestMarkRemove { mark_id: 2 };
+        app.world_mut().write_message(paid);
+        assert!(over(&mut app, npc).is_empty());
     }
 }
