@@ -1346,10 +1346,12 @@ pub struct ShadowSettings {
     /// range re-renders all loaded terrain/objects several times per frame;
     /// few short cascades keep the cost bounded.
     pub cascades: usize,
-    /// Maximum shadow distance in world units, **PBR mode only** (~120
-    /// covers the immediate combat area). Beware: the shadow map is spread
-    /// over this whole range — at 100 000 units a 2048 map has ~0.8-unit
-    /// texels (1 unit = 10 cm) and every shadow blurs into a faint blob.
+    /// How far past the character the Sun's shadows reach, in world units,
+    /// **PBR mode only** (~120 covers the immediate combat area); the cascades
+    /// follow the zoom (`map::sun_shadow`). Beware: each cascade's map spans
+    /// the view out to its far bound, so a 2048 map has ~0.25-unit texels at
+    /// the start zoom (1 unit = 10 cm) but ~115-unit ones at 100 000, where
+    /// every shadow blurs into a faint blob.
     pub distance: f32,
     /// Shadow map resolution per cascade (power of two; clamped to ≥512 and
     /// rounded up). 2048 is Bevy's default; 4096 halves the texel size for
