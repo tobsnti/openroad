@@ -8,8 +8,8 @@
 //! a row picks the member that "Withdraw" is about. A button is locked for as long as
 //! the player may not do what it does [F OpenVSRO, e404152d5].
 //!
-//! **Stated deviation (ADR 0009).** "Position allocating" stays locked, since the server
-//! does not answer it yet.
+//! **Stated deviation (ADR 0009).** The English name of a post is longer than its column. It
+//! ends there, and the tooltip of the row has all of it.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -24,16 +24,19 @@ use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::nickname::{open_nickname_box, NicknameBox};
 use crate::plugins::hud::community::page::{
-    pressed_row, race_mark, spawn_row, spawn_tree, spawn_tree_list, SelectedPlayer,
+    pressed_row, race_mark, spawn_row, spawn_tree, spawn_tree_list, tip, SelectedPlayer,
 };
+use crate::plugins::hud::community::posts::{open_posts_box, PostsBox};
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{section_with, HudLayouts};
 use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::net::guild::posts::post_name;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
-use crate::plugins::textdata::Tables;
+use crate::plugins::net::siege::FortressHolders;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// The trees of the page and of one row.
 pub(super) const PAGE_FILE: &str = "ifguild.txt";
@@ -72,8 +75,37 @@ pub struct MembersView {
     /// The number of the member whose row was pressed.
     picked: Option<u32>,
     order: Order,
-    /// Whether they stand there by the names that the master gave them.
-    nicknames: bool,
+    column: NameColumn,
+}
+
+/// What the first column says of a member. A button goes on to the next.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+enum NameColumn {
+    #[default]
+    Name,
+    /// What the master calls it.
+    Nickname,
+    /// What it does in the war for a fortress.
+    Post,
+}
+
+impl NameColumn {
+    fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Nickname,
+            Self::Nickname => Self::Post,
+            Self::Post => Self::Name,
+        }
+    }
+
+    /// The key of the head of the column, and the English text.
+    fn head(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Name => ("UIIT_STT_GUILDSMAN", "Member"),
+            Self::Nickname => ("UIIT_STT_TITLE", "Name"),
+            Self::Post => ("UIIT_STT_GUILD_POSITION", "Position"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -88,11 +120,15 @@ enum Order {
 impl MembersView {
     /// The members of the guild, from the top of the list. By the level and by the
     /// points the highest comes first, and of two alike the one with the higher number.
-    fn members<'a>(&self, roster: &'a GuildRoster) -> Vec<&'a GuildMember> {
+    fn members<'a>(
+        &self,
+        roster: &'a GuildRoster,
+        ui_strings: &ClientUiStrings,
+    ) -> Vec<&'a GuildMember> {
         let mut members = roster.members();
         match self.order {
             Order::Position => members.sort_by_key(|member| member.class),
-            Order::Name => members.sort_by(|one, other| self.name(one).cmp(self.name(other))),
+            Order::Name => members.sort_by_cached_key(|member| self.name(member, ui_strings)),
             Order::Level => {
                 members.sort_by_key(|member| member.level);
                 members.reverse();
@@ -105,10 +141,13 @@ impl MembersView {
         members
     }
 
-    fn name<'a>(&self, member: &'a GuildMember) -> &'a str {
-        match self.nicknames {
-            true => &member.nickname,
-            false => &member.name,
+    fn name(&self, member: &GuildMember, ui_strings: &ClientUiStrings) -> String {
+        match self.column {
+            NameColumn::Name => member.name.clone(),
+            NameColumn::Nickname => member.nickname.clone(),
+            NameColumn::Post => post_name(member)
+                .map(|(key, english)| ui_strings.get_or(key, english).to_string())
+                .unwrap_or_default(),
         }
     }
 }
@@ -117,12 +156,12 @@ impl MembersView {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum MemberButton {
     Sort(Order),
-    Nicknames,
+    NextColumn,
     Invite,
     Rights,
     Expel,
     Nickname,
-    Unanswered,
+    Post,
 }
 
 /// The buttons by their `ID`.
@@ -131,12 +170,12 @@ const BUTTONS: [(i32, MemberButton); 10] = [
     (122, MemberButton::Sort(Order::Level)),
     (123, MemberButton::Sort(Order::Position)),
     (124, MemberButton::Sort(Order::Points)),
-    (126, MemberButton::Nicknames),
+    (126, MemberButton::NextColumn),
     (101, MemberButton::Invite),
     (RIGHTS, MemberButton::Rights),
     (103, MemberButton::Expel),
     (LEAVE, MemberButton::Nickname),
-    (ALLOCATE, MemberButton::Unanswered),
+    (ALLOCATE, MemberButton::Post),
 ];
 
 /// Where the list, its head and the buttons are.
@@ -215,12 +254,8 @@ pub fn update_guild_members(
         true => ("UIIT_CTL_GUILD_UNION_CHAT_GRANT", "Give authority"),
         false => ("UIIT_CTL_GUILD_UNION_CHAT_CONFIRM", "Check authority"),
     };
-    let name_caption = match view.nicknames {
-        true => ("UIIT_STT_TITLE", "Name"),
-        false => ("UIIT_STT_GUILDSMAN", "Member"),
-    };
     for (id, (key, fallback)) in [
-        (NAME_HEAD, name_caption),
+        (NAME_HEAD, view.column.head()),
         (RIGHTS, rights_caption),
         (LEAVE, ("UIIT_STT_GUILD_NAME_GRANT", "Grant name")),
     ] {
@@ -237,7 +272,7 @@ pub fn update_guild_members(
             continue;
         };
         let may = match button {
-            MemberButton::Sort(_) | MemberButton::Nicknames => true,
+            MemberButton::Sort(_) | MemberButton::NextColumn => true,
             MemberButton::Invite => rights.can_invite(),
             MemberButton::Rights => own.is_some(),
             MemberButton::Expel => rights.can_kick(),
@@ -245,7 +280,7 @@ pub fn update_guild_members(
                 let grown = roster.level().is_some_and(|level| level >= NICKNAMES_FROM);
                 grown && own.is_some_and(GuildMember::is_master)
             }
-            MemberButton::Unanswered => false,
+            MemberButton::Post => own.is_some_and(GuildMember::is_master),
         };
         let mut part = commands.entity(*part);
         part.insert((button, Button, Hovered::default(), Pickable::default()))
@@ -260,7 +295,7 @@ pub fn update_guild_members(
         return;
     };
     commands.entity(list).insert((MembersList, scrolled));
-    for (row, member) in view.members(&roster).into_iter().enumerate() {
+    for (row, member) in view.members(&roster, ui_strings).into_iter().enumerate() {
         let picked = view.picked == Some(member.member_id);
         let row = spawn_row(&mut commands, &asset_server, (list, width), row, picked, s)
             .insert(MemberRow(member.member_id))
@@ -280,7 +315,7 @@ pub fn update_guild_members(
             false => ("UIIT_STT_GUILDSMAN", "Member"),
         };
         for (id, text) in [
-            (ROW_NAME, view.name(member).to_string()),
+            (ROW_NAME, view.name(member, ui_strings)),
             (ROW_LEVEL, member.level.to_string()),
             (ROW_POSITION, ui_strings.get_or(key, fallback).to_string()),
             (ROW_POINTS, format_thousands(u64::from(member.guild_points))),
@@ -315,14 +350,15 @@ fn on_member_row(
 }
 
 /// "Join" asks the player who is selected, and nobody without one. "Withdraw" asks
-/// back first, and "Grant name" for the name of the member.
+/// back first, "Grant name" for the name of the member, and "Position allocating" for its post.
 #[allow(clippy::too_many_arguments)]
 fn on_member_button(
     press: On<Activate>,
     buttons: Query<&MemberButton>,
-    (boxes, open): (BoxBuilder, Query<(), With<NicknameBox>>),
+    boxes: BoxBuilder,
+    open: Query<(), Or<(With<NicknameBox>, With<PostsBox>)>>,
     selected: SelectedPlayer,
-    roster: Res<GuildRoster>,
+    (roster, holders): (Res<GuildRoster>, Res<FortressHolders>),
     (mut view, mut pane): (ResMut<MembersView>, ResMut<GuildPane>),
     mut pending: ResMut<PendingPetition>,
     mut actions: MessageWriter<GuildAction>,
@@ -332,7 +368,7 @@ fn on_member_button(
     let picked = members.find(|member| Some(member.member_id) == view.picked);
     match buttons.get(press.entity) {
         Ok(MemberButton::Sort(order)) => view.order = *order,
-        Ok(MemberButton::Nicknames) => view.nicknames = !view.nicknames,
+        Ok(MemberButton::NextColumn) => view.column = view.column.next(),
         Ok(MemberButton::Invite) => {
             if let Some(id) = selected.id() {
                 actions.write(GuildAction::Invite(id));
@@ -349,7 +385,13 @@ fn on_member_button(
                 open_nickname_box(member, &boxes, &mut commands);
             }
         }
-        Ok(MemberButton::Unanswered) | Err(_) => {}
+        Ok(MemberButton::Post) => {
+            let picked = picked.filter(|_| open.is_empty());
+            if let (Some(member), Some(guild)) = (picked, &roster.data) {
+                open_posts_box(member, guild, &holders, &boxes, &mut commands);
+            }
+        }
+        Err(_) => {}
     }
 }
 

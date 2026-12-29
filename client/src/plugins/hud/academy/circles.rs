@@ -18,11 +18,17 @@ pub struct Picked(pub u8);
 pub struct Circle(pub u8);
 
 /// Puts the circle for `value` on the plate of a box.
-pub fn spawn_circle(plate: &mut ChildSpawnerCommands, boxes: &BoxBuilder, at: Area, value: u8) {
-    plate
-        .spawn((Circle(value), boxes.art(at, EMPTY_DDJ)))
+pub fn spawn_circle<'a>(
+    plate: &'a mut ChildSpawnerCommands,
+    boxes: &BoxBuilder,
+    at: Area,
+    value: u8,
+) -> EntityCommands<'a> {
+    let mut circle = plate.spawn((Circle(value), boxes.art(at, EMPTY_DDJ)));
+    circle
         .insert((Button, Hovered::default(), Pickable::default()))
         .observe(on_circle);
+    circle
 }
 
 /// One box is open at a time.
