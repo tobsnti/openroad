@@ -584,6 +584,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
+        code: 0x18B0,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_QUEST_NOTCOMPLETE",
+        fallback: "Have not completed trade related quest.",
+    },
+    ErrorRow {
         code: 0x18B1,
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_MOVETO_SUMITEM",
@@ -654,6 +660,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_SOLDIER_NOT_RIGHT",
         fallback: "You do not have the authority to purchase or use.",
+    },
+    ErrorRow {
+        code: 0x18D1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_TRADESHOP",
+        fallback: "You cannot purchase bargain priced special goods because 10 minutes have not passed since the purchase of bargain priced special goods.",
     },
     ErrorRow {
         code: 0x18D2,

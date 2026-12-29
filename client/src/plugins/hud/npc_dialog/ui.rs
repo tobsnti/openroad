@@ -565,11 +565,16 @@ fn on_dialog_line(
             }
         }
         DialogAction::Option(TalkOption::Store) => {
-            // A trader of goods names its prices to who asks for the trade.
-            if let (Ok(id), true) = (ids.get(npc), state.listed_offers().contains(&TRADE)) {
-                request_talk(&out, id.0, TRADE);
+            // A trader of goods names its prices to who asks for the trade, and its store opens
+            // with the answer.
+            if state.listed_offers().contains(&TRADE) {
+                if let Ok(id) = ids.get(npc) {
+                    request_talk(&out, id.0, TRADE);
+                }
+            } else {
+                let bargains = None;
+                store.write(OpenStore { npc, bargains });
             }
-            store.write(OpenStore { npc });
         }
         DialogAction::Option(TalkOption::Teleport) => {
             if let NpcDialogState::Open { page, .. } = &mut *state {
