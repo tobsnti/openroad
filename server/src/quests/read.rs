@@ -198,6 +198,14 @@ impl Tables<'_> {
         Ok(gifts)
     }
 
+    /// The item with the code name `name`.
+    fn item(&self, name: &str) -> Result<u32, String> {
+        let mut rows = self.items.0.iter();
+        let row = rows.find(|(_, row)| row.code_name() == name);
+        row.and_then(|(id, _)| u32::try_from(*id).ok())
+            .ok_or_else(|| format!("there is no item {name}"))
+    }
+
     /// `left` pieces of the item `name`, by the slots they take.
     fn stacks(&self, name: &str, mut left: u32) -> Result<Vec<Stack>, String> {
         let mut rows = self.items.0.iter();
@@ -430,9 +438,15 @@ impl Tables<'_> {
                 .collect();
         }
         let mut rarities = Vec::new();
+        let mut drops = Vec::new();
         let monsters: Result<Vec<_>, _> = match listed {
             Some(groups) => {
                 let groups = groups.split('/').map(|group| {
+                    let (group, drop) = match group.split_once('>') {
+                        Some((group, item)) => (group, Some(self.item(item)?)),
+                        None => (group, None),
+                    };
+                    drops.push(drop);
                     let (codes, rarity) = rarity(group)?;
                     rarities.push(rarity);
                     let monsters: Result<Vec<_>, _> =
@@ -460,17 +474,21 @@ impl Tables<'_> {
             let (lines, monsters) = (lines.len(), monsters.len());
             return Err(format!("it has {lines} lines for {monsters} monsters"));
         }
-        if !hunt && items.len() < lines.len() {
-            let (lines, items) = (lines.len(), items.len());
-            return Err(format!("it has {lines} lines for {items} items"));
-        }
         let mut goals = Vec::new();
         for (at, (&line, monsters)) in lines.iter().zip(monsters).enumerate() {
             let own = line.strip_prefix("SN_CON_").and_then(|line| {
                 let own = number(line.strip_prefix(row.codename.as_str())?);
                 items.iter().find(|(of, _)| own == Some(*of))
             });
-            let item = own.or(items.get(at)).map(|(_, item)| *item);
+            let drop = match lines.len() {
+                1 => drops.iter().flatten().next(),
+                _ => drops.get(at).and_then(Option::as_ref),
+            };
+            let own = own.or(items.get(at)).map(|(_, item)| item);
+            let item = drop.or(own).copied();
+            if !hunt && item.is_none() {
+                return Err(format!("nothing drops for {line}"));
+            }
             let text = self.text(Some(line))?;
             // "Collect manho's wedding ring" is one.
             let one = item.is_some() && !text.contains(|c: char| c.is_ascii_digit());

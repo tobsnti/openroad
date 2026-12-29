@@ -529,6 +529,21 @@ fn a_monster_can_drop_something_for_each_line() {
     assert_eq!(data.quests()[1].goals, [claw]);
 }
 
+/// A quest without an item of its own asks for one of another.
+#[test]
+fn the_list_says_what_a_monster_drops() {
+    let list = THREE.replacen(
+        "QNO_CH_SPECIAL_1\t-\t-\t-\n",
+        "QNO_CH_SPECIAL_1\t-\tMOB_CH_TIGER>ITEM_QNO_EU_SPECIAL_1_01\t-\n",
+        1,
+    );
+    let read = |list: &str| listed([list, "", "", ""], tables());
+    let data = read(&list).unwrap();
+    let claw = pieces("SN_CON_QNO_CH_SPECIAL_1", &[1947], 7, 3952);
+    assert_eq!(data.quests()[1].goals, [claw]);
+    assert!(read(&list.replace("EU_SPECIAL_1_01", "EU_SPECIAL_1_09")).is_err());
+}
+
 /// The pieces of both rows count together, and fill a slot and a part of another.
 #[test]
 fn a_quest_can_give_items() {
