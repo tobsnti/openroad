@@ -27,8 +27,10 @@ use crate::plugins::hud::cos::unsummon_confirm::CosUnsummonConfirm;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::carry::Carry;
-use crate::plugins::hud::underbar::model::SlotAction;
-use crate::plugins::hud::underbar::ui::BAR_W as UNDERBAR_W;
+use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
+use crate::plugins::hud::underbar::ui::{
+    refresh_underbar, UbSlotCell, UbSlotIcon, UbSpecialSlotCell, BAR_W as UNDERBAR_W,
+};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::options_input_tab::key_caption;
 use crate::plugins::player::Player;
@@ -40,6 +42,7 @@ use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use packets::agent::pet::{AttackPetSettings, CosKind};
 use sro_textdata::media_path;
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 // --- Layout -------------------------------------------------------------------
 
@@ -129,6 +132,9 @@ struct CommandSlot {
     face: Face,
     /// The face while the summon is ridden, or while it is offensive.
     other: Option<Face>,
+    /// The art of the cell where its summon cannot do what it stands for [F OpenVSRO,
+    /// e404152d5: CIFCOSCommand::GetCommandIconPath].
+    disabled: &'static str,
 }
 
 const INFO: CommandSlot = CommandSlot {
@@ -141,6 +147,7 @@ const INFO: CommandSlot = CommandSlot {
         english: "Information  ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_coswindow_disable",
 };
 
 const MOUNT: CommandSlot = CommandSlot {
@@ -157,13 +164,14 @@ const MOUNT: CommandSlot = CommandSlot {
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_DISMOUNT",
         english: "Dismount  ( %s )",
     }),
+    disabled: "cos_cmd_embark_disable",
 };
 
 /// A pet has the cell too, though nobody rides it.
 const NO_MOUNT: CommandSlot = CommandSlot {
     action: CosBarButton::Disabled,
     face: Face {
-        icon: "cos_cmd_embark_disable",
+        icon: MOUNT.disabled,
         ..MOUNT.face
     },
     other: None,
@@ -181,6 +189,7 @@ const RECALL: CommandSlot = CommandSlot {
         english: "Termination ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_unsummon_disable",
 };
 
 /// Lets a summon go for good.
@@ -191,6 +200,7 @@ const RELEASE: CommandSlot = CommandSlot {
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_UNSUMMON",
         ..RECALL.face
     },
+    disabled: "cos_cmd_ai_destruction_disable",
     ..RECALL
 };
 
@@ -204,6 +214,7 @@ const FOLLOW: CommandSlot = CommandSlot {
         english: "Following  ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_follower_disable",
 };
 
 const ATTACK: CommandSlot = CommandSlot {
@@ -216,6 +227,7 @@ const ATTACK: CommandSlot = CommandSlot {
         english: "Attack  ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_skill_page_disable",
 };
 
 /// One cell for both modes. It shows the one the pet is in.
@@ -233,7 +245,35 @@ const AI_MODE: CommandSlot = CommandSlot {
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_AI_ATTACKER",
         english: "Offensive  ( %s )",
     }),
+    disabled: "cos_cmd_aggressive_disable",
 };
+
+impl CommandSlot {
+    /// What the cell shows while its summon is ridden, or offensive.
+    fn face_while(&self, mounted: bool, offensive: bool) -> Face {
+        let other = match self.action {
+            CosBarButton::BoardToggle => mounted,
+            CosBarButton::AiMode => offensive,
+            _ => false,
+        };
+        self.other.filter(|_| other).unwrap_or(self.face)
+    }
+
+    /// What it shows where the summon cannot do what it stands for.
+    fn grayed(&self) -> Face {
+        Face {
+            icon: self.disabled,
+            ..self.face
+        }
+    }
+
+    /// The hint of `face`, with the name of the key that does the same.
+    fn hint(&self, face: Face, options: &GameOptions, tables: &Tables) -> String {
+        let key = options.key_for(self.key).map(key_caption);
+        let text = tables.ui_strings.get_or(face.hint, face.english);
+        text.replace("%s", &key.unwrap_or_default())
+    }
+}
 
 /// The cells for a COS of `kind`, from the left.
 fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
@@ -260,6 +300,21 @@ fn any_cell(command: u8) -> Option<&'static CommandSlot> {
 /// The art of a quickslot with the command `command`, when it is not known which summon is out.
 pub fn companion_art(command: u8) -> Option<String> {
     any_cell(command).map(|slot| art_path(slot.face))
+}
+
+/// What a quickslot with `command` shows while the summon is `shown` (its kind, whether it is
+/// ridden, whether it is offensive): the face of the cell that the bar has for it, and the
+/// gray one where there is no summon or it has no such cell [F OpenVSRO, e404152d5:
+/// CIFSlotWithHelp::RefreshSlotIconFromPlayer]. Nothing for a number no cell has.
+fn slot_face(
+    command: u8,
+    shown: Option<(CosKind, bool, bool)>,
+) -> Option<(&'static CommandSlot, Face)> {
+    let own = shown.and_then(|(kind, mounted, offensive)| {
+        let slot = cell_of(kind, command)?;
+        Some((slot, slot.face_while(mounted, offensive)))
+    });
+    own.or_else(|| any_cell(command).map(|slot| (slot, slot.grayed())))
 }
 
 fn art_path(face: Face) -> String {
@@ -295,6 +350,19 @@ pub fn bar_subject(
         .or_else(|| rider.0.and_then(|uid| list.get(uid)))
         .or_else(|| list.0.last())
         .cloned()
+}
+
+/// Whether the summon the bar shows is ridden, and whether it is offensive: what the faces of
+/// its cells follow.
+fn cell_state(
+    status: Option<&CosStatus>,
+    rider: &RiderState,
+    state: Option<&CosState>,
+) -> (bool, bool) {
+    let mounted = status.is_some_and(|status| rider.0 == Some(status.unique_id));
+    let cos = status.and_then(|status| state?.get(status.unique_id));
+    let offensive = cos.is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
+    (mounted, offensive)
 }
 
 #[derive(Component, Clone, Default)]
@@ -864,30 +932,17 @@ pub fn update_cos_command_bar(
     mut captions: Query<&mut Text, With<CosBarCaption>>,
 ) {
     let status = bar_subject(&subject, &list, &rider);
-    let mounted = status
-        .as_ref()
-        .is_some_and(|status| rider.0 == Some(status.unique_id));
-    let offensive = status
-        .as_ref()
-        .and_then(|status| state.as_deref().and_then(|s| s.get(status.unique_id)))
-        .is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
+    let (mounted, offensive) = cell_state(status.as_ref(), &rider, state.as_deref());
 
     let mut hint = String::new();
     for (CosBarCell(slot), hovered, mut icon) in &mut cells {
-        let is_other = match slot.action {
-            CosBarButton::BoardToggle => mounted,
-            CosBarButton::AiMode => offensive,
-            _ => false,
-        };
-        let face = slot.other.filter(|_| is_other).unwrap_or(slot.face);
+        let face = slot.face_while(mounted, offensive);
         let wanted = icon_art(&asset_server, face);
         if icon.image != wanted {
             icon.image = wanted;
         }
         if hovered.get() {
-            let key = options.key_for(slot.key).map(key_caption);
-            let hint_text = tables.ui_strings.get_or(face.hint, face.english);
-            hint = hint_text.replace("%s", &key.unwrap_or_default());
+            hint = slot.hint(face, &options, &tables);
         }
     }
 
@@ -913,6 +968,63 @@ pub fn update_cos_command_bar(
     }
 }
 
+/// The quickslots that hold a command show what the bar shows for it: the face of the cell for
+/// the summon the bar acts on, the gray one where there is none or it has no such cell, and the
+/// cell's hint [F OpenVSRO, e404152d5: CIFSlotWithHelp::RefreshSlotIconFromPlayer]. It runs
+/// each frame: the summon changes, is ridden or switches its mode, and none of that touches
+/// the slots.
+///
+/// After the refresh of the bar, which gives such a slot the art of its command before it is
+/// known which summon is out.
+pub fn show_companion_slots(
+    quickslots: Res<QuickSlots>,
+    subject: Res<CosBarSubject>,
+    list: Res<ActiveCosList>,
+    rider: Res<RiderState>,
+    state: Option<Res<CosState>>,
+    options: Res<GameOptions>,
+    tables: Res<Tables>,
+    asset_server: Res<AssetServer>,
+    cells: Query<(Entity, &UbSlotCell, &Children, Option<&TooltipSource>)>,
+    special: Query<(Entity, &Children, Option<&TooltipSource>), With<UbSpecialSlotCell>>,
+    mut icons: Query<&mut ImageNode, With<UbSlotIcon>>,
+    mut commands: Commands,
+) {
+    let status = bar_subject(&subject, &list, &rider);
+    let (mounted, offensive) = cell_state(status.as_ref(), &rider, state.as_deref());
+    let shown = status.map(|status| (status.kind, mounted, offensive));
+    let on_cells = cells
+        .iter()
+        .map(|(cell, column, children, tip)| (cell, quickslots.visible(column.0), children, tip));
+    let on_special = special
+        .iter()
+        .map(|(cell, children, tip)| (cell, quickslots.special, children, tip));
+    for (cell, action, children, tip) in on_cells.chain(on_special) {
+        let face = match action {
+            Some(SlotAction::Companion { command }) => slot_face(command, shown),
+            _ => None,
+        };
+        let Some((slot, face)) = face else {
+            if tip.is_some() {
+                commands.entity(cell).remove::<TooltipSource>();
+            }
+            continue;
+        };
+        let wanted = icon_art(&asset_server, face);
+        for child in children.iter() {
+            if let Ok(mut icon) = icons.get_mut(child) {
+                if icon.image != wanted {
+                    icon.image = wanted.clone();
+                }
+            }
+        }
+        let hint = TooltipSource(Tooltip::plain(slot.hint(face, &options, &tables)));
+        if tip != Some(&hint) {
+            commands.entity(cell).insert(hint);
+        }
+    }
+}
+
 /// Self-registration for the COS command bar (#558). The bar is a child of the
 /// status stack's anchor but its own widget, so it registers its own systems;
 /// it needs no spawn/cleanup pair because [`sync_cos_command_bar`] builds and
@@ -933,6 +1045,7 @@ impl Plugin for CosCommandPlugin {
                     cos_command_hotkeys,
                     on_cos_order,
                     on_companion_order,
+                    show_companion_slots.after(refresh_underbar),
                 )
                     .run_if(crate::scenes::in_playable_world),
             );
@@ -1268,6 +1381,71 @@ mod tests {
             assert!(companion_art(command).is_some(), "{command}");
         }
         assert_eq!(companion_art(7), None);
+    }
+
+    /// A slot shows the cell of the summon that is out, in the face the cell has, and grays
+    /// what that summon lacks, or all of it when none is out.
+    #[test]
+    fn a_slot_shows_the_cell_of_the_summon_out_and_grays_what_it_lacks() {
+        use CosKind::{GrowthPet, Vehicle};
+
+        let icon = |command, shown| slot_face(command, shown).map(|(_, face)| face.icon);
+        let on_foot = Some((Vehicle, false, false));
+        let riding = Some((Vehicle, true, false));
+        let pet = |offensive| Some((GrowthPet, false, offensive));
+        assert_eq!(icon(1, on_foot), Some("cos_cmd_embark"));
+        assert_eq!(icon(1, riding), Some("cos_cmd_disembark"));
+        assert_eq!(icon(6, pet(false)), Some("cos_cmd_defensive"));
+        assert_eq!(icon(6, pet(true)), Some("cos_cmd_aggressive"));
+        // A pet has the cell for riding, though nobody rides it.
+        assert_eq!(icon(1, pet(false)), Some("cos_cmd_embark_disable"));
+        // A horse has no cell for attacking, and with none out no kind has a cell.
+        assert_eq!(icon(2, on_foot), Some("cos_cmd_skill_page_disable"));
+        assert_eq!(icon(0, None), Some("cos_cmd_coswindow_disable"));
+        assert_eq!(icon(6, None), Some("cos_cmd_aggressive_disable"));
+        assert_eq!(icon(7, on_foot), None);
+    }
+
+    /// A slot with a command follows the summon the bar acts on, in its face and its hint,
+    /// and has no hint once the command is gone from it.
+    #[test]
+    fn a_slot_with_a_command_follows_the_summon_that_is_out() {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let mut quickslots = QuickSlots::default();
+        quickslots.slots[0] = Some(SlotAction::Companion { command: 1 });
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<Image>()
+            .insert_resource(quickslots)
+            .init_resource::<CosBarSubject>()
+            .init_resource::<RiderState>()
+            .init_resource::<Tables>()
+            .init_resource::<GameOptions>()
+            .insert_resource(ActiveCosList(vec![horse()]))
+            .add_systems(Update, show_companion_slots);
+        let cell = app.world_mut().spawn(UbSlotCell(0)).id();
+        let icon = (UbSlotIcon, ImageNode::default(), ChildOf(cell));
+        let icon = app.world_mut().spawn(icon).id();
+
+        let server = app.world().resource::<AssetServer>().clone();
+        let shown = |app: &mut App| {
+            app.update();
+            let world = app.world();
+            let art = world.get::<ImageNode>(icon).unwrap().image.clone();
+            let hint = world.get::<TooltipSource>(cell).map(|hint| hint.0.clone());
+            (art, hint)
+        };
+        let want = |face: Face, hint: &str| (icon_art(&server, face), Some(Tooltip::plain(hint)));
+
+        assert_eq!(shown(&mut app), want(MOUNT.face, "Mount  ( Home )"));
+        app.insert_resource(RiderState(Some(horse().unique_id)));
+        let dismount = MOUNT.other.unwrap();
+        assert_eq!(shown(&mut app), want(dismount, "Dismount  ( Home )"));
+        app.world_mut().resource_mut::<ActiveCosList>().0.clear();
+        assert_eq!(shown(&mut app), want(MOUNT.grayed(), "Mount  ( Home )"));
+        app.world_mut().resource_mut::<QuickSlots>().slots[0] = None;
+        app.update();
+        assert!(app.world().get::<TooltipSource>(cell).is_none());
     }
 
     /// A cell dragged off the bar goes with the pointer as the command it has, once the pointer
