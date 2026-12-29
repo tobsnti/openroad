@@ -173,6 +173,9 @@ graphics:
   # default 2048) trades GPU memory for shadow crispness.
   shadows:
     # enabled: true
+    # The original's round shadow under the ten characters nearest to you,
+    # drawn while no shadow maps are (vanilla mode, or enabled false). Live.
+    # circle: true
     # cascades: 2
     distance: 120.0
     # map_size: 2048
