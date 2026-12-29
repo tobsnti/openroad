@@ -23,9 +23,11 @@ uncompressed is UNKNOWN.
 
 ## Window layout — `Media.pk2/resinfo/ifminimap.txt`
 
-Standard resinfo "Interface Text" file. Elements and their `Rect="x,y,w,h"`
-(window space; the window frame art `interface/minimap/mm_window.ddj` is
-140×184):
+Standard resinfo "Interface Text" file. The client reads it when the game
+world loads and draws the controls from it; `GDR_MINIMAP` of `ginterface.txt`
+gives the window's place and its frame art. Only the map inside
+`GDR_MINIMAP_ALPHA` is code. Elements and their `Rect="x,y,w,h"` (window space;
+the window frame art `interface/minimap/mm_window.ddj` is 140×184):
 
 | Element | Type | Rect | Notes |
 |---|---|---|---|
