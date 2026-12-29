@@ -140,7 +140,7 @@ its resinfo class (`CIF…`).
 | Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. A click is `Activate`, and so a `UiCommand` click. |
 | Check box | `CIFCheckBox` | A `Checkbox`. The `_on` image next to the data's `_off` image shows while the window sets `Checked`; the widget keeps no state of its own. It has the buttons' state images too; a click is `ValueChange<bool>`, a `UiCommand` toggle. |
 | Radio group | `CIFRadioButton` | A `RadioGroup`. The block stands for the whole group; the window adds the options as `RadioButton` children. |
-| Gauge | `CIFGauge` | No input. With `Style=0` and an image: the track, a crop that the fill drives, and the art at the track's size, which the crop cuts and never squeezes. The window sets `Gauge(share)`, 0 to 1, full by default; a `0×0` rect takes the image's size. |
+| Gauge | `CIFGauge` | No input. With `Style=0` and an image: the track, a crop that the fill drives, and the art at the track's size, which the crop cuts and never squeezes. The window sets `Gauge(share)`, 0 to 1, full by default; a `0×0` rect takes the image's size. The few that glide to their share in the original carry `Glide` of `client/src/plugins/hud/gauge.rs` on the crop, and the window sets the share there. |
 
 Outside the table:
 
