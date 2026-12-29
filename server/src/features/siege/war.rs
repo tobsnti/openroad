@@ -1,17 +1,19 @@
 //! The war for the fortresses: what may be struck in it, and which guild takes a fortress.
 //!
-//! Idea: there is one war for all fortresses, and in peace [`War`] is empty. No list says who
-//! fights for whom: the guild that holds a fortress and its union defend it, and everybody else
-//! attacks it. So a fortress that is taken changes its sides by its holder alone.
+//! Idea: there is one war for all fortresses, and in peace [`War`] is empty. The guilds that
+//! applied for a fortress and the one that holds it take part ([`fights`]). No list says for whom:
+//! the holder and those of its union defend it ([`super::defenders`]), and the others attack it.
+//! So a fortress that is taken changes its sides by its holder alone.
 
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::CharacterDied;
 use packets::agent::siege::SiegeUpdate;
+use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{announce, defends, hold, kin, status, structures};
+use super::{announce, applications, defenders, defends, hold, holder, kin, status, structures};
 use super::{tell_all, tell_everybody, tell_those_in, those_in};
 use crate::features::travel::api::{arrival, start_teleport};
 use crate::outfit::in_suit;
@@ -39,15 +41,15 @@ const SEAL_BREAKS: u16 = 0x3046;
 const IN_SUIT: u16 = 0x1C1A;
 /// There is war, and its side has no place left.
 const FULL: u16 = 0x1C1B;
-/// There is war, and it has no guild.
-const NO_GUILD: u16 = 0x1C1C;
+/// There is war, and its guild takes no part in it, or it has none.
+const NOT_IN_IT: u16 = 0x1C1C;
 /// It would attack, and somebody took the fortress less than [`SHUT_STEPS`] ago.
 const SHUT: u16 = 0x1C1E;
 
 /// These times are the original's [F OpenVSRO, e404152d5].
 const SEAL_STEPS: u64 = 180 * STEPS_PER_SECOND;
 const SHUT_STEPS: u64 = 300 * STEPS_PER_SECOND;
-/// So long after the war began, whoever does not defend a fortress is put out of it.
+/// So long after the war began, whoever is not of the guild that holds a fortress is put out.
 const OUST_STEPS: u64 = 5 * STEPS_PER_SECOND;
 /// So often everybody in a fortress is told of its structures.
 const LIST_STEPS: u64 = 30 * STEPS_PER_SECOND;
@@ -58,6 +60,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.structures(barred, struck);
     r.foes(CharacterDied::FORTRESS_WAR, foes);
     r.bars_gate(shut);
+    r.on_enter(come_in);
     r.timer(Stage::World, tick);
 }
 
@@ -65,6 +68,8 @@ pub(super) fn register(r: &mut Registrar) {
 struct War {
     /// The steps in which it began and in which it ends, `None` in peace.
     span: Option<(u64, u64)>,
+    /// The fortresses that were held when it began, each with its guild.
+    held: Vec<(u32, u32)>,
     fronts: BTreeMap<u32, Front>,
 }
 
@@ -79,17 +84,26 @@ struct Front {
     open_from: Option<u64>,
 }
 
-/// A war of `minutes` begins for all fortresses, and their structures stand whole. Whether it
-/// does: there is one at a time. The times of the original's wars are not in the user's data [U].
+/// A war of `minutes` begins ([`start`]).
 pub fn begin(world: &mut World, minutes: u32) -> bool {
+    start(world, u64::from(minutes) * MINUTE)
+}
+
+/// A war of so many steps begins for all fortresses, and their structures stand whole. Whether
+/// it does: there is one at a time.
+pub(super) fn start(world: &mut World, steps: u64) -> bool {
     let all = fortresses(world);
-    if minutes == 0 || all.is_empty() || world.state::<War>().span.is_some() {
+    if steps == 0 || all.is_empty() || is_on(world) {
         return false;
     }
     let now = world.steps();
-    let span = Some((now, now + u64::from(minutes) * MINUTE));
-    let fronts = BTreeMap::new();
-    *world.state_mut() = War { span, fronts };
+    let held = all.iter().filter_map(|id| Some((*id, holder(world, *id)?)));
+    let war = War {
+        span: Some((now, now + steps)),
+        held: held.collect(),
+        fronts: BTreeMap::new(),
+    };
+    *world.state_mut() = war;
     tell_everybody(world, SiegeUpdate::WarBegins);
     for fortress in all {
         structures::renew(world, fortress);
@@ -106,8 +120,9 @@ pub fn end(world: &mut World) -> bool {
     }
     tell_everybody(world, SiegeUpdate::WarEnds);
     for fortress in fortresses(world) {
-        oust(world, fortress);
+        oust(world, fortress, defends);
     }
+    applications::clear(world);
     let taken = war
         .fronts
         .iter()
@@ -162,7 +177,8 @@ fn tick(world: &mut World) {
     }
     for fortress in fortresses(world) {
         if now == from + OUST_STEPS {
-            oust(world, fortress);
+            oust(world, fortress, is_holders);
+            tell_defenders(world, fortress);
         }
         if (now - from) % LIST_STEPS == 0 {
             structures::tell(world, fortress);
@@ -254,11 +270,42 @@ fn fall(world: &mut World, fortress: u32) {
         tell_all(world, uid);
     }
     structures::renew(world, fortress);
-    oust(world, fortress);
+    oust(world, fortress, defends);
+    tell_defenders(world, fortress);
 }
 
-/// Whoever is in the fortress and does not defend it stands before the teleporter of its town.
-fn oust(world: &mut World, fortress: u32) {
+/// Whether the character is of the guild that holds the fortress.
+fn is_holders(world: &World, uid: u32, fortress: u32) -> bool {
+    let holder = holder(world, fortress);
+    holder.is_some() && world.guild_of(uid) == holder
+}
+
+/// Whoever comes into a fortress in the war is told who defends it.
+fn come_in(world: &mut World, uid: u32) {
+    let Some(player) = world.player(uid).filter(|_| is_on(world)) else {
+        return;
+    };
+    let (session, region) = (player.session, player.character.position.region);
+    if let Some(fortress) = world.refdata().fortress_at(region) {
+        let list = defenders_of(world, fortress);
+        world.send(session, Packet::SiegeUpdate(list));
+    }
+}
+
+fn tell_defenders(world: &mut World, fortress: u32) {
+    let list = defenders_of(world, fortress);
+    tell_those_in(world, fortress, list);
+}
+
+fn defenders_of(world: &World, fortress_id: u32) -> SiegeUpdate {
+    SiegeUpdate::Defenders {
+        fortress_id,
+        guilds: defenders(world, fortress_id),
+    }
+}
+
+/// Whoever is in the fortress and not of those that stay stands before the teleporter of its town.
+fn oust(world: &mut World, fortress: u32, stays: fn(&World, u32, u32) -> bool) {
     let refdata = world.refdata();
     let row = refdata.fortresses().iter().find(|row| row.id == fortress);
     let teleports = refdata.teleports();
@@ -272,9 +319,7 @@ fn oust(world: &mut World, fortress: u32) {
         return;
     };
     let inside = those_in(world, fortress);
-    let out: Vec<u32> = inside
-        .filter(|uid| !defends(world, *uid, fortress))
-        .collect();
+    let out: Vec<u32> = inside.filter(|uid| !stays(world, *uid, fortress)).collect();
     for uid in out {
         start_teleport(world, uid, before);
     }
@@ -294,6 +339,18 @@ fn foes(world: &World, a: u32, b: u32) -> bool {
     is_on(world) && at(a).is_some_and(|fortress| at(b) == Some(fortress)) && !are_kin()
 }
 
+/// Whether the guild of the character `uid` takes part in the war for the fortress: it has
+/// applied, or it holds the fortress or did when the war began [F OpenVSRO, e404152d5].
+fn fights(world: &World, uid: u32, fortress: u32) -> bool {
+    let Some(guild) = world.guild_of(uid) else {
+        return false;
+    };
+    let held = &world.state::<War>().held;
+    holder(world, fortress) == Some(guild)
+        || held.contains(&(fortress, guild))
+        || applications::of(world, guild).is_some_and(|its| its.fortress == fortress)
+}
+
 /// Why no teleporter sends the character `uid` to the point `to`, if it is in a fortress.
 fn shut(world: &World, uid: u32, to: &TeleportInfo) -> Option<u16> {
     let fortress = world.refdata().fortress_at(to.region)?;
@@ -303,8 +360,8 @@ fn shut(world: &World, uid: u32, to: &TeleportInfo) -> Option<u16> {
     if !is_on(world) {
         return None;
     }
-    if world.guild_of(uid).is_none() {
-        return Some(NO_GUILD);
+    if !fights(world, uid, fortress) {
+        return Some(NOT_IN_IT);
     }
     let own = defends(world, uid, fortress);
     let [shut, _] = waits(world, fortress);
