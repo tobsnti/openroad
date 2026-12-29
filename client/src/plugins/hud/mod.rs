@@ -228,12 +228,12 @@ impl Plugin for HudPlugin {
                 global_chat::GlobalChatPlugin,
                 page_spin::PageSpinPlugin,
                 page_strip::PageStripPlugin,
-                recall::RecallPlugin,
                 worn_gear::WornGearPlugin,
             ),
             (
-                // What the war for the fortresses tells the player. A group of its own: the
-                // others are full.
+                // These have a group of their own because the others are full.
+                recall::RecallPlugin,
+                // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
             ),
             (
