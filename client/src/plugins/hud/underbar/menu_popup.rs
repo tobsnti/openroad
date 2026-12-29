@@ -45,7 +45,7 @@ use crate::plugins::hud::action::ActionWindowState;
 use crate::plugins::hud::alchemy::model::AlchemyState;
 use crate::plugins::hud::autopotion::model::AutoPotionState;
 use crate::plugins::hud::collection::CollectionWindowState;
-use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
+use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::party::model::PartyWindowState;
 use crate::plugins::hud::party_matching::model::PartyMatchState;
@@ -231,7 +231,8 @@ pub const ACADEMY_ROW_ID: u32 = 99;
 const PARTY_ROW_ID: u32 = 83;
 /// "Party Matching(E)" — the LFG board.
 pub const PARTY_MATCH_ROW_ID: u32 = 93;
-/// "Community ( U )" — the shell the bar's own Community button also opens.
+/// "Community ( U )" — the shell on the friends, the blocked and the letters. The
+/// key and the bar's own Community button open it on the guild's page.
 const COMMUNITY_ROW_ID: u32 = 108;
 /// "Guild ( U )" — the same shell forced onto its guild page: vanilla's guild
 /// entry point is a page of Community, not a window of its own, which is why
@@ -420,12 +421,13 @@ impl MenuRowTargets<'_> {
             PARTY_MATCH_ROW_ID => toggle(&mut self.party_match.open),
             COLLECTION_ROW_ID => toggle(&mut self.collection.open),
             ACTION_ROW_ID => toggle(&mut self.action.open),
-            COMMUNITY_ROW_ID => toggle(&mut self.community.open),
+            COMMUNITY_ROW_ID => {
+                self.community.toggle_community();
+                true
+            }
             GUILD_ROW_ID => {
-                // vanilla's Guild button is the Community shell on its guild
-                // page, so the row picks the page before flipping the shell
-                self.community.page = CommunityPage::Guild;
-                toggle(&mut self.community.open)
+                self.community.toggle_guild();
+                true
             }
             AUTO_POTION_ROW_ID => toggle(&mut self.autopotion.open),
             QUEST_ROW_ID => toggle(&mut self.quest.open),

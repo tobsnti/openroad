@@ -7,7 +7,7 @@ use packets::agent::guild_war::{
 };
 use packets::Packet;
 
-use super::{applications, holds, leads, war};
+use super::{holds, leads};
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
@@ -65,12 +65,11 @@ fn may_give(world: &World, uid: u32, character: u32, post: u8) -> Result<u32, u1
     if !leads(world, uid, &guild) {
         return Err(NOT_THE_MASTER);
     }
-    let members = guild.members;
-    let has_fortress = holds(world, number);
-    let has_applied = applications::of(world, number).is_some();
-    if (has_fortress || has_applied) && war::is_on(world) {
+    if world.guild_in_war(number) {
         return Err(AT_WAR);
     }
+    let members = guild.members;
+    let has_fortress = holds(world, number);
     let member = members.iter().find(|member| member.member_id == character);
     let places = match (post, member.ok_or(NO_SUCH_MEMBER)?.fortress_position) {
         (0, 0) => return Err(HAS_NO_POST),

@@ -1,4 +1,4 @@
-//! Where monsters come from, how they behave and what they resist: six tables
+//! Where monsters come from, how they behave and what they resist: seven tables
 //! of the vSRO server's shard database, which the client's `textdata` does not
 //! hold. The user exports them from their own database backup into files next
 //! to the `textdata` tables; without them a server has only `npcpos.txt`.
@@ -8,6 +8,7 @@
 //! [V Shard, Tab_RefNest]. Its [`RefHive`] limits nests together, its
 //! [`RefTactics`] says which monster it is and how that monster behaves, and
 //! [`RefAiSkill`] lists the skills a behaviour casts on a condition. A
+//! [`RefObjCharExtraSkill`] has more skills of one monster. A
 //! [`RefObjChar`] says how well a monster resists, and [`RefObjCommon`] which
 //! one is the monster's. What the server does with each column is
 //! [F OpenVSRO, e404152d5] unless marked.
@@ -151,6 +152,17 @@ pub struct RefObjChar {
     pub division: u32,
 }
 
+/// `_RefObjCharExtraSkill`: more skills of a monster than its row in `characterdata` has
+/// room for. The table has one row, that of Seth.
+#[derive(Debug, Clone, Copy, PartialEq, Row)]
+#[row(files = ["refobjcharextraskill.tsv"], columns = 22)]
+pub struct RefObjCharExtraSkill {
+    #[row(skip = 1)]
+    pub character: u32,
+    /// 0 for none.
+    pub skills: [u32; 20],
+}
+
 /// `_RefObjCommon`: every model and item, exported with these two columns.
 /// `characterdata` and `itemdata` have the others.
 #[derive(Debug, Clone, Copy, PartialEq, Row)]
@@ -240,6 +252,11 @@ pub(crate) mod test {
             option: 4,
         };
         assert_eq!(numbered::<RefAiSkill>(Some(1)).rows(), [skill]);
+        let more = RefObjCharExtraSkill {
+            character: 1,
+            skills: std::array::from_fn(|at| at as u32 + 2),
+        };
+        assert_eq!(numbered::<RefObjCharExtraSkill>(None).rows(), [more]);
         let character = RefObjChar {
             id: 0,
             freezing: 5,

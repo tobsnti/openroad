@@ -120,13 +120,32 @@ fn tables() -> [String; 8] {
 /// its NPC can say that the bag is full.
 fn tables_with_potions() -> [String; 8] {
     let mut tables = tables();
-    for count in [200, 130] {
-        let item = "ITEM_ETC_HP_POTION_01\txxx\txxx";
-        let row = format!("5\t{WEASELS}\t0\t{item}\t0\t{count}\t0\txxx\t0\txxx\t\n");
-        tables[3] += &row;
-    }
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 200);
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 130);
     tables[5] += &talk(WEASELS, 7..=7);
     tables
+}
+
+/// The row that has the hunt for weasels give `count` pieces of `item`.
+fn gift(item: &str, count: u32) -> String {
+    format!("5\t{WEASELS}\t0\t{item}\txxx\txxx\t0\t{count}\t0\txxx\t0\txxx\t\n")
+}
+
+/// What the row of the reward for the hunt for weasels begins with when the character
+/// chooses `items` of its items.
+fn chooses(items: u8) -> String {
+    format!("5\t{WEASELS}\t1\t1\t0\t0\t0\t{items}\t0\t0\t1000")
+}
+
+/// The quests that are given where the hero chooses one of two items for the hunt for
+/// weasels.
+pub(crate) fn given_a_choice() -> RefData {
+    let mut tables = tables();
+    tables[2] = tables[2].replace(&chooses(0), &chooses(1));
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 1);
+    tables[3] += &gift("ITEM_QNO_CH_SOLDIER_EA1_1_02", 1);
+    tables[5] += &talk(WEASELS, 7..=7);
+    refdata(tables).unwrap()
 }
 
 /// The quests that are given, with their NPCs and monsters.
@@ -650,13 +669,22 @@ fn a_quest_can_give_items() {
     assert_eq!(items.collect::<Vec<_>>(), [potions, &[], &[]]);
 }
 
+#[test]
+fn a_quest_can_leave_its_items_to_choose_from() {
+    let data = given_a_choice();
+    let quest = &data.quests()[0];
+    assert!(quest.items.is_empty());
+    assert_eq!(quest.choice, [(4, 1), (3951, 1)]);
+    assert_eq!(quest.slots(), 1);
+}
+
 /// Without a number, with a monster nobody is called or an item there is not,
 /// with one monster for two lines, with an NPC that is not there or does not say
 /// all, or for more times than the client can be told. A quest that gives items
-/// needs a text for the full bag, too, and they must not be to choose from.
+/// needs a text for the full bag, too, and lets the character choose one of them at
+/// most.
 #[test]
 fn a_quest_whose_texts_leave_something_open_is_an_error() {
-    let chosen = |of| format!("5\t{WEASELS}\t1\t1\t0\t0\t0\t{of}\t0\t0\t1000");
     for (said, instead) in [
         ("Hunt 14 Weasel (%d)", "Hunt Weasels (%d)"),
         ("Old Weasel/ Weasel", "Old Weasel/ Marten"),
@@ -676,7 +704,7 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
             "SN_TALK_QNO_CH_SOLDIER_EA1_1_07",
             "SN_TALK_QNO_CH_SOLDIER_EA1_2_07",
         ),
-        (&chosen(0), &chosen(1)),
+        (&chooses(0), &chooses(2)),
     ] {
         let tables = tables_with_potions();
         assert!(tables.concat().contains(said), "{said}");
@@ -782,7 +810,7 @@ fn the_list_tells_champions_and_giants_from_ordinary_monsters() {
 fn a_quest_for_champions_is_not_given_where_none_comes_up() {
     let mut data = given_apart();
     assert_eq!(data.quests().len(), 3);
-    data.add_nests([""; 3]).unwrap();
+    data.add_nests([""; 4]).unwrap();
     assert_eq!(data.quests().len(), 2);
 }
 

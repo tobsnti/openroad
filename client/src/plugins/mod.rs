@@ -36,6 +36,7 @@ pub mod player_place;
 pub mod print_screen;
 pub mod screenshot;
 pub mod settings;
+pub mod shadow_circle;
 pub mod skills;
 pub mod skybox;
 pub mod small_popup;

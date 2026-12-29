@@ -161,10 +161,12 @@ impl Tables<'_> {
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let after = self.before(code);
-        let items = self.gifts(id)?;
-        if reward.selection > 0 {
-            return Err("it has items to choose from".to_owned());
-        }
+        let gifts = self.gifts(id)?;
+        let (items, choice) = match reward.selection {
+            0 => (gifts, Vec::new()),
+            1 => (Vec::new(), gifts),
+            several => return Err(format!("it lets the character choose {several} items")),
+        };
 
         let npc = self.giver(row, entry.npc)?;
         let mut payer = entry.payer.map_or(Ok(npc), |code| self.model(code))?;
@@ -214,6 +216,7 @@ impl Tables<'_> {
             skill_exp: exp(reward.skill_exp)?,
             skill_points: reward.skill_points,
             items,
+            choice,
         };
         if let Some(mute) = quest
             .visits()
@@ -221,7 +224,7 @@ impl Tables<'_> {
         {
             return Err(format!("the NPC {} has nothing to say", mute.npc));
         }
-        let gives = !quest.items.is_empty() || !quest.parcel().is_empty();
+        let gives = quest.slots() > 0 || !quest.parcel().is_empty();
         if gives && quest.text(Text::NoRoom).is_empty() {
             return Err("its NPC never says that the bag is full".to_owned());
         }

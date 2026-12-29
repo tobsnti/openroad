@@ -57,13 +57,13 @@ fn dump(effect: &EfStoredEffect, idx: usize, depth: usize) {
     let indent = "  ".repeat(depth);
     let tl = &node.timeline;
     println!(
-        "{indent}[{idx}] \"{}\" shape={:?} view={:?} len={} links={:?} attach={}",
+        "{indent}[{idx}] \"{}\" shape={:?} view={:?} len={} links={:?} anchor={}",
         node.name,
         node.render_shape,
         node.view_mode,
         node.program_len,
         tl.ints,
-        tl.attach_to_parent(),
+        tl.anchor_depth(),
     );
     let res = &node.resource;
     if res.src_blend != 0 || res.dst_blend != 0 || res.texture_stage != [0; 6] {

@@ -26,19 +26,25 @@ use packets::agent::chat::{
 
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
+use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
 use super::blocked::{Unheard, WhisperBlocks};
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState};
 
+/// What an NPC says: the server sends the key of a text that the player's own files have
+/// [F OpenVSRO, e404152d5: CNetProcessIn::OnChatMessage].
+pub fn npc_speech<'a>(key: &'a str, tables: &'a Tables) -> &'a str {
+    tables.speech_text.get(key).unwrap_or(key)
+}
+
 /// Apply 0x3026: append incoming chat lines to the shared history.
 #[allow(clippy::too_many_arguments)]
 pub fn on_chat_update(
     mut reader: MessageReader<ChatUpdate>,
-    entities: Res<NetworkEntities>,
-    names: Query<&DisplayName>,
+    (entities, tables): (Res<NetworkEntities>, Res<Tables>),
+    (names, kinds): (Query<&DisplayName>, Query<&RemoteEntity>),
     player: Query<(&NetworkId, Option<&DisplayName>), With<Player>>,
     unheard: Unheard,
     mut history: ResMut<ChatHistory>,
@@ -77,22 +83,35 @@ pub fn on_chat_update(
         }
 
         let line = match msg {
-            ChatUpdate::All { sender_id, message }
-            | ChatUpdate::AllGm { sender_id, message }
-            | ChatUpdate::Npc { sender_id, message } => {
+            ChatUpdate::All { sender_id, message } | ChatUpdate::AllGm { sender_id, message } => {
                 // own proximity messages come back through the 0xB025 ack
                 if Some(*sender_id) == own_id {
                     continue;
                 }
                 let kind = match msg {
                     ChatUpdate::AllGm { .. } => ChatLineKind::AllGm,
-                    ChatUpdate::Npc { .. } => ChatLineKind::Npc,
                     _ => ChatLineKind::All,
                 };
                 ChatLine {
                     kind,
                     sender: Some(resolve(*sender_id)),
                     text: message.clone(),
+                }
+            }
+            ChatUpdate::Npc { sender_id, message } => {
+                // What a quest has a player say is a line like any other
+                // [F OpenVSRO, e404152d5: CNetProcessIn::OnChatMessage].
+                let speaker = entities.get(*sender_id);
+                let kind = speaker.and_then(|speaker| kinds.get(speaker).ok());
+                let is_player = own_id == Some(*sender_id) || kind == Some(&RemoteEntity::Player);
+                ChatLine {
+                    kind: if is_player {
+                        ChatLineKind::All
+                    } else {
+                        ChatLineKind::Npc
+                    },
+                    sender: Some(resolve(*sender_id)),
+                    text: npc_speech(message, &tables).to_owned(),
                 }
             }
             ChatUpdate::Notice { message } => {
@@ -297,6 +316,20 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
 mod tests {
     use super::*;
     use crate::plugins::settings::options::GameOptions;
+    use crate::plugins::textdata::ClientSpeechText;
+
+    fn chat_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<NetworkEntities>()
+            .init_resource::<Tables>()
+            .init_resource::<GameOptions>()
+            .init_resource::<ChatHistory>()
+            .init_resource::<ChatState>()
+            .add_message::<ChatUpdate>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_chat_update);
+        app
+    }
 
     fn told(app: &App) -> Vec<&str> {
         let log = app.world().resource::<SystemMessageLog>();
@@ -363,14 +396,7 @@ mod tests {
     /// that of an NPC had it behind the name.
     #[test]
     fn a_speaker_out_of_sight_has_no_name() {
-        let mut app = App::new();
-        app.init_resource::<NetworkEntities>()
-            .init_resource::<GameOptions>()
-            .init_resource::<ChatHistory>()
-            .init_resource::<ChatState>()
-            .add_message::<ChatUpdate>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, on_chat_update);
+        let mut app = chat_app();
         app.world_mut().spawn((
             NetworkId(7),
             Name::new("Pingwu 7"),
@@ -390,6 +416,45 @@ mod tests {
         assert_eq!(senders, [Some("Pingwu"), Some("???")]);
     }
 
+    /// An NPC says the text of a key. A quest has a player say one too, and that is a line
+    /// like any other.
+    #[test]
+    fn an_npc_says_a_text_by_its_key() {
+        let mut app = chat_app();
+        app.insert_resource(Tables {
+            speech_text: ClientSpeechText::from_rows(&[("SN_TALK_HELP", "Help me!")]),
+            ..default()
+        });
+        let world = app.world_mut();
+        world.spawn((NetworkId(7), RemoteEntity::Npc, DisplayName("So-Ok".into())));
+        world.spawn((
+            NetworkId(8),
+            RemoteEntity::Player,
+            DisplayName("Devi".into()),
+        ));
+        world.spawn((Player, NetworkId(42), DisplayName("Ahri".into())));
+
+        for sender_id in [7, 8, 42] {
+            world.write_message(ChatUpdate::Npc {
+                sender_id,
+                message: "SN_TALK_HELP".into(),
+            });
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let heard: Vec<_> = history
+            .iter()
+            .map(|line| (line.kind, line.sender.as_deref(), line.text.as_str()))
+            .collect();
+        let expected = [
+            (ChatLineKind::Npc, Some("So-Ok"), "Help me!"),
+            (ChatLineKind::All, Some("Devi"), "Help me!"),
+            (ChatLineKind::All, Some("Ahri"), "Help me!"),
+        ];
+        assert_eq!(heard, expected);
+    }
+
     /// The defect: the sender saw their own party line twice — once from the
     /// 0xB025 ack that parks it, once from the server's own echo — while
     /// everybody else saw it once. The pair of assertions is what proves the
@@ -398,14 +463,7 @@ mod tests {
     fn our_own_named_line_is_dropped_and_everyone_elses_is_kept() {
         use crate::plugins::hud::chat::model::ChatLineKind;
 
-        let mut app = App::new();
-        app.init_resource::<NetworkEntities>()
-            .init_resource::<GameOptions>()
-            .init_resource::<ChatHistory>()
-            .init_resource::<ChatState>()
-            .add_message::<ChatUpdate>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, on_chat_update);
+        let mut app = chat_app();
         app.world_mut()
             .spawn((Player, NetworkId(42), DisplayName("Ahri".into())));
 
@@ -432,17 +490,11 @@ mod tests {
     /// answer its whisper.
     #[test]
     fn a_blocked_player_is_not_heard() {
-        let mut app = App::new();
-        app.init_resource::<NetworkEntities>()
-            .insert_resource(GameOptions {
-                blocked_names: vec!["Devi".into()],
-                ..default()
-            })
-            .init_resource::<ChatHistory>()
-            .init_resource::<ChatState>()
-            .add_message::<ChatUpdate>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, on_chat_update);
+        let mut app = chat_app();
+        app.insert_resource(GameOptions {
+            blocked_names: vec!["Devi".into()],
+            ..default()
+        });
         let world = app.world_mut();
         world.spawn((NetworkId(7), DisplayName("Devi".into())));
         world.spawn((NetworkId(8), DisplayName("Pingwu".into())));

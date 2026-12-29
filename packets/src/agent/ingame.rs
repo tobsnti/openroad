@@ -3518,8 +3518,8 @@ pub enum BuffRemainTime {
         /// that shows it must say so.
         remaining_play_ms: u32,
     },
-    /// The same refresh for a named entity. [U] — no body of this sub-type has
-    /// been seen; the field order is the one the client's handler reads.
+    /// The same for a buff on a pet, which its owner alone is told: as the potion of growth
+    /// starts, and as the pet comes up with one [F OpenVSRO, e404152d5]. No capture shows it.
     Entity {
         unique_id: u32,
         buff_instance_id: u32,

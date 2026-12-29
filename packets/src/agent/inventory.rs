@@ -2212,7 +2212,7 @@ mod tests {
             cos_ref_id: None,
             name: None,
             rent_seconds: None,
-            unk: None,
+            extras: None,
         };
 
         assert!(pet(COS_STATE_DEAD).cos_is_dead());

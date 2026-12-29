@@ -151,6 +151,8 @@ pub struct FortressWar {
     sealed_until: BTreeMap<u32, Duration>,
     /// By fortress and place: the row of `characterdata` that stands there, by the last list.
     structures: BTreeMap<(u32, u32), u32>,
+    /// The guilds that defend the fortress the player is in, by the last list of them.
+    defenders: Vec<u32>,
 }
 
 impl FortressWar {
@@ -164,6 +166,11 @@ impl FortressWar {
         seconds_left(self.sealed_until.get(&fortress_id), now)
     }
 
+    /// Whether the guild defends the fortress that the player is in.
+    pub fn is_defended_by(&self, guild_id: u32) -> bool {
+        self.defenders.contains(&guild_id)
+    }
+
     /// What stands at the place of the fortress, as the last list of its structures says.
     pub fn structure_at(&self, fortress_id: u32, place: u32) -> Option<u32> {
         self.structures.get(&(fortress_id, place)).copied()
@@ -172,6 +179,12 @@ impl FortressWar {
     #[cfg(test)]
     pub fn with_structure(mut self, fortress_id: u32, place: u32, ref_id: u32) -> Self {
         self.structures.insert((fortress_id, place), ref_id);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_defenders(mut self, guilds: impl Into<Vec<u32>>) -> Self {
+        self.defenders = guilds.into();
         self
     }
 }
@@ -218,7 +231,9 @@ fn on_war_update(
                 war.own_fortress = 0;
                 war.closed_until.clear();
                 war.sealed_until.clear();
+                war.defenders.clear();
             }
+            SiegeUpdate::Defenders { guilds, .. } => war.defenders.clone_from(guilds),
             SiegeUpdate::SealBroken { fortress_id } => {
                 war.sealed_until.insert(*fortress_id, ends_in(SEAL_SECONDS));
             }

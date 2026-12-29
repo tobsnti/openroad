@@ -496,6 +496,18 @@ fn answer(command: &str, running: &Running) -> Value {
             running.act(move |world| server::announce(world, text));
             json!({"ok": true})
         }
+        Some("say") => {
+            let mut args = command.split_whitespace().skip(1);
+            let ref_id = args.next().map(str::parse::<u32>);
+            let (Some(Ok(ref_id)), Some(key), None) = (ref_id, args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: say <character> <text key>"});
+            };
+            let key = key.to_owned();
+            match running.act(move |world| server::have_say(world, ref_id, &key)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such NPC or monster in the game"}),
+            }
+        }
         Some("festival" | "snow") => {
             let words = command.split_whitespace();
             let words: Vec<_> = words.skip_while(|word| *word == "festival").collect();
@@ -517,6 +529,17 @@ fn answer(command: &str, running: &Running) -> Value {
             match running.act(move |world| server::hold_festival(world, &name, held)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such festival"}),
+            }
+        }
+        Some("mission") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(mission)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: mission <number> <uid>"});
+            };
+            match running.act(move |world| server::fulfil_mission(world, mission, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player or mission in the game"}),
             }
         }
         Some("penalty") => {

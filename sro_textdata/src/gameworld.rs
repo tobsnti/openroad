@@ -98,6 +98,23 @@ pub struct RefStartPos {
     pub z: f32,
 }
 
+/// `_RefGameWorldNPC`, from there too: where something comes up in a world. In the group
+/// `INS_DEFAULT` it is a place for the helpers of Haroeris or Seth, as seen from who calls them
+/// [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["refgameworldnpc.tsv"], columns = 17)]
+pub struct RefGameWorldNpc {
+    #[row(skip = 1)]
+    pub group: String,
+    pub name: String,
+    #[row(skip = 1)]
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// How far around that place helpers come up.
+    pub around: f32,
+}
+
 /// `_RefGameWorldBindGameWorldGroup`, from there too: which worlds belong together. Who was in
 /// a copy of one is kept out of all their other copies for a while.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Row)]
@@ -148,6 +165,20 @@ fn fortress_of_group<'a>(settings: &'a Table<WorldSetting>, group: &str) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nest::test::numbered;
+
+    #[test]
+    fn a_place_for_helpers_reads_its_own_columns() {
+        let place = RefGameWorldNpc {
+            group: "1".to_owned(),
+            name: "2".to_owned(),
+            x: 4.0,
+            y: 5.0,
+            z: 6.0,
+            around: 7.0,
+        };
+        assert_eq!(numbered::<RefGameWorldNpc>(None).rows(), [place]);
+    }
 
     /// Transcribed from the user's tables: a gate of the fortress Jangan and what leads to it.
     #[test]

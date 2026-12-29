@@ -74,6 +74,7 @@ use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::fade::fade_away;
+use crate::plugins::player::shapes;
 use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::player::{
@@ -1883,7 +1884,8 @@ fn spawn_remote_entity(
                 cmd.insert(MirroredResource);
             }
             let body = dress.as_ref().map_or(row, |dress| dress.body);
-            if let Some(path) = char_data.model_path(body) {
+            let own = || char_data.model_path(body);
+            if let Some(path) = shapes::model_path(entity.interaction.as_ref(), row).or_else(own) {
                 load_creature(&mut cmd, asset_server, path);
             }
             // Buffs the entity already carries when it comes into view. The

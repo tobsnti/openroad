@@ -84,6 +84,7 @@ pub mod quest_mini;
 pub mod quest_reward;
 pub mod quest_reward_confirm;
 pub mod quick_party;
+pub mod quick_state;
 pub mod recall;
 pub mod region_banner;
 pub mod scale;
@@ -236,6 +237,8 @@ impl Plugin for HudPlugin {
                 recall::RecallPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
+                // The bars over the heads of the characters the player asked to watch.
+                quick_state::QuickStatePlugin,
                 splat::SplatPlugin,
             ),
             (
@@ -271,6 +274,8 @@ impl Plugin for HudPlugin {
                 tooltip_look::TooltipLookPlugin,
                 // Opens and closes the windows built from data alone.
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
+                // Puts them on the UI camera and on the layer of their class.
+                crate::core::window_glue::WindowGluePlugin,
             ),
         ));
     }
@@ -330,13 +335,18 @@ mod test {
         let end = call
             .find("\n        ));")
             .expect("the registry call is unterminated");
+        // One entry per line, `x::XPlugin,` as well as `x::Generic::<T>::default(),`.
+        let entry = |line: &&str| {
+            let line = line.trim();
+            line.ends_with(',') && !line.starts_with("//") && !line.starts_with(')')
+        };
         let mut sizes = Vec::new();
         for group in call[..end].split("            (\n").skip(1) {
             sizes.push(
                 group
                     .lines()
                     .take_while(|line| !line.trim_start().starts_with(')'))
-                    .filter(|line| line.trim_end().ends_with("Plugin,"))
+                    .filter(entry)
                     .count(),
             );
         }
@@ -352,7 +362,7 @@ mod test {
         // and every plugin really is inside a group (nothing lost in the split)
         assert_eq!(
             sizes.iter().sum::<usize>(),
-            call[..end].matches("Plugin,").count(),
+            call[..end].lines().filter(entry).count(),
             "a plugin sits outside the groups"
         );
     }

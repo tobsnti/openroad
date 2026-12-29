@@ -8,17 +8,15 @@ use packets::agent::shrine::{
 };
 
 use super::openings::{times, Openings, Seen};
-use super::{standing, Shrine, Standing, Standings};
+use super::{standing, Shrine, Standing, Standings, HALL};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
 use crate::features::testing::{
     arrive, character, frames, npc, npc_row, send, shard, steps, teleport, wire,
 };
 use crate::features::travel::api::start_teleport;
-use crate::gameworld::GameWorld;
-use crate::layer::Layer;
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::timetable::Timetable;
 use crate::world::{SessionId, World};
@@ -31,8 +29,7 @@ const THIEVES: u32 = 2059;
 const SMITH: u32 = 2003;
 
 /// Hero, a trader, and Kiro, a thief, who were both at level 105 once, Rin, who was too and has no
-/// job, and Ovid, a trader who was at 104. World 63 is the hall in front of the shrines, but they
-/// stand somewhere else. No shrine is open, and none opens in the next hours.
+/// job, and Ovid, a trader who was at 104. No shrine is open, and none opens in the next hours.
 fn war() -> (World, [(SessionId, u32); 4]) {
     let mut refdata = RefData::default();
     for (id, name) in [
@@ -44,11 +41,6 @@ fn war() -> (World, [(SessionId, u32); 4]) {
         let place = format!("{id}\t25000\t980.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&place).unwrap();
     }
-    let hall = GameWorld {
-        name: "INS_TEMPLE_DEFAULT".to_owned(),
-        ..GameWorld::default()
-    };
-    refdata.worlds.insert(63, hall);
     let cast = [("Hero", 105), ("Kiro", 105), ("Rin", 105), ("Ovid", 104)];
     let cast = cast.map(|(name, max_level)| Character {
         max_level,
@@ -199,10 +191,8 @@ fn those_in_the_hall_hear_when_it_opens_soon() {
 
 /// The character `who` goes to the hall in front of the shrines; its new unique id.
 fn into_the_hall(world: &mut World, (session, uid): (SessionId, u32)) -> u32 {
-    let hall = Layer::copy(63, 1);
-    world.open(hall);
-    let there = world.player(uid).unwrap().character.position;
-    assert!(start_teleport(world, uid, there.in_layer(hall)));
+    let there = Position::at(HALL, -4027.0, 58.0, -3717.0);
+    assert!(start_teleport(world, uid, there));
     arrive(world, session)
 }
 

@@ -3,6 +3,7 @@
 
 use super::mercenary::{Squad, Squads};
 use super::pets::{Pet, Pets};
+use super::potion::Potion;
 use super::transport::{Transport, Transports};
 use crate::persist::rows::{Reader, Rows, Table, Value};
 use crate::persist::tables::{add_items, read_items, PET_BAG, TRANSPORT_BAG};
@@ -13,7 +14,18 @@ static PETS: Table = Table {
     name: "pets",
     key: 1,
     columns: &[
-        "serial", "number", "ref_id", "name", "is_out", "ends", "settings", "hp", "exp", "hgp",
+        "serial",
+        "number",
+        "ref_id",
+        "name",
+        "is_out",
+        "ends",
+        "settings",
+        "hp",
+        "exp",
+        "hgp",
+        "potion",
+        "potion_ends",
     ],
     unique: &["number"],
 };
@@ -31,6 +43,8 @@ impl Record<u64> for Pet {
             self.hp.into(),
             self.exp.into(),
             self.hgp.into(),
+            self.potion.map_or(0, |potion| potion.skill).into(),
+            self.potion.map_or(0, |potion| potion.ends).into(),
         ];
         rows.add(&PETS, row);
         add_items(rows, (PET_BAG, self.number), &self.bag);
@@ -54,6 +68,12 @@ impl Persist for Pets {
                 hp: row.take()?,
                 exp: row.take()?,
                 hgp: row.take()?,
+                potion: Some(Potion {
+                    skill: row.take()?,
+                    ends: row.take()?,
+                    instance: 0,
+                })
+                .filter(|potion| potion.skill != 0),
                 bag: read_items(store, (PET_BAG, number))?,
             };
             Ok((serial, pet))

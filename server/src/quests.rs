@@ -89,6 +89,8 @@ pub struct Quest {
     pub skill_points: u32,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
+    /// What the character gets one of, which it chooses.
+    pub choice: Vec<Stack>,
 }
 
 /// What a character has to wear to take a quest. Which of the guilds of the jobs it is in does not
@@ -205,7 +207,8 @@ pub struct Trial {
     pub open: u32,
     /// What the character answers its NPC to go there.
     pub enter: String,
-    /// What the player reads who comes in a job suit, if the character cannot.
+    /// What the player reads who comes in a job suit or with a transport, if the character
+    /// cannot.
     pub suit: Option<String>,
     /// How many seconds the character is there before the foe comes up.
     pub waits: u32,
@@ -375,7 +378,12 @@ impl Quest {
     /// Whether it gives anything at all.
     pub fn pays(&self) -> bool {
         let value = [self.exp, self.skill_exp, self.skill_points];
-        self.gold > 0 || value.iter().any(|value| *value > 0) || !self.items.is_empty()
+        self.gold > 0 || value.iter().any(|value| *value > 0) || self.slots() > 0
+    }
+
+    /// How many slots of the bag it takes to be paid.
+    pub fn slots(&self) -> usize {
+        self.items.len() + usize::from(!self.choice.is_empty())
     }
 
     /// The NPCs that the character is sent to.

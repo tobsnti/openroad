@@ -20,6 +20,7 @@ repository. A data manifest of the folder has to be written anew afterwards
 | `refhive.tsv` | `Tab_RefHive` | `RefHive` | nests that count together, such as the places of a unique monster |
 | `reftactics.tsv` | `Tab_RefTactics` | `RefTactics` | which monster a nest makes, how far it sees and follows, whether it attacks first |
 | `refaiskill.tsv` | `Tab_RefAISkill` | `RefAiSkill` | skills a monster casts at a share of its HP or at an interval |
+| `refobjcharextraskill.tsv` | `_RefObjCharExtraSkill` | `RefObjCharExtraSkill` | more skills of a monster than `characterdata` has room for |
 | `refobjchar.tsv` | `_RefObjChar` | `RefObjChar` | how much a monster keeps off of each state that a hit brings |
 | `refobjcommon.tsv` | `_RefObjCommon` | `RefObjCommon` | which row of `refobjchar.tsv` a monster has |
 
@@ -30,6 +31,7 @@ The worlds of which there are copies, such as dungeons and arenas:
 | `refgame_world.tsv` | `_RefGame_World` | `RefGameWorld` | how many copies of a world there may be, for how many characters each, and how long one is there |
 | `refinstance_world_start_pos.tsv` | `_RefInstance_World_Start_Pos` | `RefStartPos` | where characters come into one |
 | `refgameworldbindgameworldgroup.tsv` | `_RefGameWorldBindGameWorldGroup` | `RefWorldGroup` | which of them belong together: who was in one is kept out of the others for a while |
+| `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefGameWorldNpc` | where something comes up in a world, such as the flags of an arena and the helpers of Haroeris and Seth |
 
 The weather:
 
@@ -84,8 +86,18 @@ With the drop tables, monsters drop items as the original's do
 and a plus drawn for each piece. Without them, there are only gold, whose
 amounts are in the client's `levelgold.txt` too, and the elixirs and return
 scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
-amounts are those of `levelgold.txt`, and its chances are in the code. It does
-not read `refaiskill.tsv` yet.
+amounts are those of `levelgold.txt`, and its chances are in the code.
+
+With `refaiskill.tsv`, a monster casts its attacks and its calls for helpers
+when their time has come (`server/src/features/monster/special.rs`). Without it,
+it draws them like its other attacks. The server does not cast the buffs of the
+table yet.
+
+Haroeris and Seth change their shapes at a share of their HP, and have other
+skills in each. With `refobjcharextraskill.tsv` Seth has those of his third
+shape and the call for his chest; without it he does nothing in the third. With
+`refgameworldnpc.tsv` their helpers and chests come up at their places; without
+it they come up around the caller.
 
 With the last two of the first table, a monster keeps its share off of each
 state that a hit brings (`server/src/features/combat/ailment.rs`). Without them
@@ -137,6 +149,9 @@ source:
   (unique) or 8 in `characterdata`.
 - `refaiskill.tsv`: 198 rows. `skilldata` has every skill, and `characterdata`
   gives 192 of them to the monster in question.
+- `refobjcharextraskill.tsv`: 1 row, of Seth. It gives him 4 of the other 6.
+- `refgameworldnpc.tsv`: 340 rows, 7 of them for the helpers and the chests of
+  Haroeris and Seth. The server does not read the others, of the arenas.
 - `refobjchar.tsv`: 14,405 rows, `refobjcommon.tsv`: 35,818. All but one of the
   13,685 models in `characterdata` have a row, each with the same HP and all
   but 19 with the same level.

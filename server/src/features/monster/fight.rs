@@ -19,7 +19,7 @@ use std::f32::consts::TAU;
 use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::{characters_in, detour, raid, set_out, ASIDE};
+use super::{characters_in, detour, raid, set_out, special, ASIDE};
 use crate::features::combat::api as combat;
 use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
@@ -354,6 +354,12 @@ pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
     other.map_or(foe, |(_, uid)| uid)
 }
 
+/// Whom monster `uid` fights.
+pub(super) fn foe(world: &World, uid: u32) -> Option<u32> {
+    let fight = world.state::<Fights>().of.get(&uid);
+    fight.map(|fight| fight.target.uid)
+}
+
 /// Monster `uid` goes for the character or pet `foe` of itself.
 pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
     let fight = Fight::with(foe, 0.0, world.steps());
@@ -390,7 +396,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let gap = span(here, there);
     let next = fight
         .next
-        .or_else(|| combat::choose(world, uid, gap - radii));
+        .or_else(|| special::choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
         return world.halt_monster(uid);
@@ -408,9 +414,14 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         fight.runs = gap < near(region, walks);
     }
     // On its way to its place, it goes on to it, unless the target walks.
-    if gap.trunc() <= reach && level && (walks || !moving) {
+    let reaches = gap.trunc() <= reach && level && (walks || !moving);
+    if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        combat::strike(world, uid, fight.target.uid, skill);
+        if skill.is_for_itself() {
+            special::call(world, uid, &skill);
+        } else {
+            combat::strike(world, uid, fight.target.uid, skill);
+        }
         raid::struck(world, uid);
         fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;

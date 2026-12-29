@@ -10,7 +10,9 @@
 //!   monsters" for a candy [V PK2]. How the ghosts come up, how many of them have a candy and
 //!   what the others are, is our own choice [S].
 
+pub(crate) mod api;
 mod bomb;
+mod missions;
 #[cfg(test)]
 mod tests;
 
@@ -20,6 +22,8 @@ use crate::registrar::{Festival, Guest, Registrar};
 use crate::store::Item;
 use crate::talk::{self, say, Entry};
 use crate::world::World;
+
+use missions::{Deed, Mission};
 
 /// `NPC_CH_EVENT_KISAENG1`
 const SO_OK: u32 = 3861;
@@ -41,6 +45,8 @@ struct Hunt {
     talk: &'static str,
     /// The letter of what who cannot pay is told.
     poor: char,
+    /// What all players do together meanwhile.
+    missions: &'static [Mission],
 }
 
 const HUNTS: &[Hunt; 2] = &[
@@ -55,6 +61,7 @@ const HUNTS: &[Hunt; 2] = &[
         topic: "SN_QEV_SERVER_EVENT_QUEST_A",
         talk: "SN_TALK_QEV_SERVER_EVENT_QUEST_",
         poor: 'E',
+        missions: &missions::WINTER,
     },
     Hunt {
         festival: "halloween",
@@ -68,6 +75,7 @@ const HUNTS: &[Hunt; 2] = &[
         talk: "SN_TALK_QEV_CH_EVENT_KISAENG_HALLOWEEN_",
         // It has no words for the poor, so they are told of the event again.
         poor: 'A',
+        missions: &[],
     },
 ];
 
@@ -188,7 +196,9 @@ pub(crate) fn register(r: &mut Registrar) {
         left.any(|(item, _)| *item == ref_id)
     });
     r.topics(topics);
+    r.on_kill(fell);
     bomb::register(r);
+    missions::register(r);
 }
 
 /// Adds the hunt `N` of [`HUNTS`]. The registrar takes plain functions, so each hunt has its own.
@@ -211,18 +221,31 @@ fn turn(world: &mut World, hunt: usize, begins: bool) {
     let known = gifts.filter_map(|(share, name)| Some((share, world.refdata().item_named(name)?)));
     let known = begins.then(|| known.collect());
     world.state_mut::<GoingOn>().0[hunt] = known;
+    missions::turn(world, HUNTS[hunt].missions, begins);
 }
 
 fn goes_on(world: &World, hunt: usize) -> bool {
     world.state::<GoingOn>().0[hunt].is_some()
 }
 
-/// What `monster` leaves for the character `killer`, if it is the prey of a hunt that goes on.
-fn leave(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
-    let kind = world.monster(monster).map(|monster| monster.ref_id);
+/// The hunt that goes on and has `monster` as its prey.
+fn hunted(world: &World, monster: u32) -> Option<&'static Hunt> {
+    let kind = world.monster(monster)?.ref_id;
     let mut hunts = HUNTS.iter().enumerate();
-    let hunt = hunts.find(|(n, hunt)| Some(hunt.prey) == kind && goes_on(world, *n));
-    let left = hunt.into_iter().flat_map(|(_, hunt)| hunt.left);
+    let hunt = hunts.find(|(n, hunt)| hunt.prey == kind && goes_on(world, *n));
+    hunt.map(|(_, hunt)| hunt)
+}
+
+fn fell(world: &mut World, killer: u32, monster: u32) {
+    if let Some(hunt) = hunted(world, monster) {
+        missions::count(world, hunt.missions, Deed::Kill, 1, killer);
+    }
+}
+
+/// What `monster` leaves for the character `killer`.
+fn leave(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
+    let left = hunted(world, monster).into_iter();
+    let left = left.flat_map(|hunt| hunt.left);
     let left = left.filter(|(_, share)| world.chance().u8(..100) < *share);
     left.map(|(item, _)| (killer, Item::one(0, *item)))
         .collect()
@@ -252,7 +275,7 @@ fn trade(world: &mut World, uid: u32, hunt: u32) {
     let Hunt {
         price, talk, poor, ..
     } = HUNTS[hunt];
-    let mut answer = poor;
+    let (mut answer, mut given) = (poor, 0);
     while can_pay(world, uid, price) {
         let Some(gift) = draw(world, hunt) else {
             break;
@@ -271,8 +294,9 @@ fn trade(world: &mut World, uid: u32, hunt: u32) {
             }
         }
         give(world, uid, Item::one(0, gift)).expect("there is room");
-        answer = 'C';
+        (answer, given) = ('C', given + 1);
     }
+    missions::count(world, HUNTS[hunt].missions, Deed::Gift, given, uid);
     let entries = vec![Entry::new("SN_TALK_COMMON_EXIT", go, 0)];
     say(world, uid, format!("{talk}{answer}"), entries);
 }

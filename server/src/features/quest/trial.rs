@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use packets::agent::pet::CosKind;
 use packets::agent::quest::QuestNotice;
 
 use super::foe::come_up;
@@ -62,7 +63,8 @@ pub(super) fn place(world: &World, trial: &Trial) -> Option<u16> {
 }
 
 /// The character `uid` goes into the trial of the quest `id`, each time into another copy.
-/// It cannot go there from another copy, nor to some in a job suit.
+/// It cannot go there from another copy, nor to some in a job suit or with a transport
+/// [F OpenVSRO, e404152d5].
 pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
     let trial = match matter_with(world, uid, id) {
         Some((quest, Matter::Running)) => quest.trial().map(|(_, trial)| trial.clone()),
@@ -73,7 +75,9 @@ pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
         return;
     };
     let suit = worn_suit(world.refdata(), &player.character);
-    if let Some(text) = trial.suit.clone().filter(|_| suit.is_some()) {
+    let mut own = world.companions_of(uid);
+    let trades = suit.is_some() || own.any(|(_, own)| own.kind == CosKind::Transport);
+    if let Some(text) = trial.suit.clone().filter(|_| trades) {
         return world.send(player.session, QuestNotice { text }.into());
     }
     if player.character.position.layer != Layer::SHARED {

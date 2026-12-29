@@ -10,7 +10,7 @@ use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{defends, structures, war};
+use super::{defends, part, structures, war};
 use crate::features::travel::api::arrival;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -26,7 +26,7 @@ const HOLDERS_GATE: u8 = 2;
 const FROM_POST: f32 = 250.0;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.war_dead(in_war, comes_back);
+    r.fortress_war(in_war, comes_back, part);
     r.bars_logout(|world, uid| in_war(world, uid).then_some(LOGOUT_ERROR_IN_BATTLE));
 }
 

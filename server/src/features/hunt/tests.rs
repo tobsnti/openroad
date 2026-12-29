@@ -1,16 +1,24 @@
 //! The snowmen and the ghosts, and what So-Ok gives for what they leave, in-process.
 
+use bytes::Bytes;
 use packets::agent::prelude::{ItemUseEffect, ItemUseRequest, ItemUseResponse, TalkRequest};
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
+use packets::agent::server_mission::{
+    MissionOfGoal, MissionReward, MissionStand, MissionStands, MissionWhom, ServerMission,
+};
+use packets::Packet;
 
 use super::bomb::{NOBODY, NOT_IN_TOWN};
+use super::missions::{fulfil, Missions, PRINCESS, WHITE_KNIGHT};
 use super::{CANDY, GHOST, PINE, SNOWFLAKE, SNOWMAN, SO_OK};
+use crate::boosts::Value;
 use crate::features::festival::api::{hold, Held};
 use crate::features::testing::client::select;
 use crate::features::testing::fight::{arena, armed, attack, monster_row};
 use crate::features::testing::gold::add_piles;
 use crate::features::testing::{
-    character, empty_shard, frames, npc, npc_row, row, send, shard, steps, unnumbered, wire, REGION,
+    character, empty_shard, frames, npc, npc_row, row, send, shard, steps, teleport, unnumbered,
+    wire, REGION,
 };
 use crate::monster::Monster;
 use crate::nest::Tactics;
@@ -271,4 +279,153 @@ fn no_bomb_is_thrown_outside_a_town() {
     select(&mut world, hero, hers);
     let refused = [wire(ItemUseResponse::Error { code: NOT_IN_TOWN })];
     assert_eq!(throws(&mut world, hero), refused);
+}
+
+/// What the client of `session` is told of the missions.
+fn told(world: &mut World, session: SessionId) -> Vec<ServerMission> {
+    let read = |(opcode, body): (u16, Vec<u8>)| {
+        let packet = Packet::deserialize(opcode, Bytes::from(body));
+        match packet {
+            Ok(Packet::ServerMission(told)) => Some(told),
+            _ => None,
+        }
+    };
+    frames(world, session)
+        .into_iter()
+        .filter_map(read)
+        .collect()
+}
+
+/// What a kill gives the character `uid` for 100 EXP and 100 SP-EXP.
+fn for_a_hundred(world: &World, uid: u32) -> [f32; 2] {
+    let boosts = world.boosts(uid);
+    [Value::Exp, Value::SkillExp].map(|value| boosts.on(value, 100.0))
+}
+
+/// Rich gets the three gifts that it takes with two players. So Ada has more of a kill too, until
+/// the time is over.
+#[test]
+fn gifts_bring_everybody_more_exp() {
+    let rich = Character {
+        inventory_size: 20,
+        ..visitor(
+            "Rich",
+            vec![Item::new(13, SNOWFLAKE, 30), Item::new(14, PINE, 3)],
+        )
+    };
+    let cast = vec![rich, visitor("Ada", vec![])];
+    let (mut world, cast) = shard(refdata(HERS), |_| {}, cast);
+    let [(rich, _), (ada, hers)] = cast[..] else {
+        panic!("two came");
+    };
+    hold(&mut world, "snowmen", Held::Now);
+    let begin = told(&mut world, ada);
+    let snowmen = ServerMission::Begins {
+        mission: 30002,
+        shown: 1,
+        goal: Some(30),
+    };
+    assert_eq!((begin.len(), &begin[1]), (4, &snowmen));
+    assert_eq!(for_a_hundred(&world, hers), [100.0, 100.0]);
+
+    assert_eq!(asks(&mut world, rich), says(WINTER, 'C'));
+    let done = ServerMission::Done {
+        mission: 30001,
+        whom: MissionWhom::All,
+        stand: MissionStand::Same,
+        reward: 30001,
+        what: MissionReward::Exp {
+            seconds: 1800,
+            exp: 0.5,
+            skill_exp: 0.5,
+        },
+    };
+    assert_eq!(told(&mut world, ada), [done.clone()]);
+    assert_eq!(for_a_hundred(&world, hers), [150.0, 150.0]);
+
+    // it is done again: the one that runs ends first
+    let over = ServerMission::RewardEnds {
+        mission: 30001,
+        reward: 30001,
+    };
+    fulfil(&mut world, 30001, hers);
+    assert_eq!(told(&mut world, ada), [over.clone(), done]);
+    assert_eq!(for_a_hundred(&world, hers), [150.0, 150.0]);
+
+    let missions = &mut world.state_mut::<Missions>().0;
+    missions.get_mut(&30001).unwrap().ends = Some(1);
+    steps(&mut world, STEPS_PER_SECOND);
+    assert_eq!(told(&mut world, ada), [over]);
+    assert_eq!(for_a_hundred(&world, hers), [100.0, 100.0]);
+}
+
+/// Hero is told of it, and again after a teleport.
+#[test]
+fn each_snowman_that_falls_counts() {
+    let place = format!("{SNOWMAN}\t25000\t979.0\t0.0\t1419.0\r\n");
+    let hero = armed(character("Hero", 969.0, 1419.0));
+    let (mut world, cast) = shard(refdata(&place), |_| {}, vec![hero]);
+    let session = cast[0].0;
+    hold(&mut world, "snowmen", Held::Now);
+    told(&mut world, session);
+    let snowman = world.monsters().next().expect("it is placed").0;
+    send(&mut world, session, attack(snowman));
+    steps(&mut world, 10 * 39);
+    let stand = MissionOfGoal {
+        mission: 30002,
+        count: 1,
+        goal: 20,
+    };
+    let missions = vec![stand];
+    let stands = MissionStands::Goals { missions };
+    let stands = ServerMission::Stands { stands };
+    assert_eq!(told(&mut world, session), [stands.clone()]);
+    teleport(&mut world, session, 969.0, 1419.0);
+    assert_eq!(told(&mut world, session), [stands]);
+}
+
+/// Those for level 30 come to Hero, who has level 35: a knight for every second time that enough
+/// snowmen fell, and the Princess for the third knight. Each goes for the next one or with the
+/// event.
+#[test]
+fn the_snowmen_bring_the_knight_and_he_the_princess() {
+    let (knight, princess) = (WHITE_KNIGHT + 2, PRINCESS + 2);
+    let mut refdata = refdata("");
+    for monster in [knight, princess] {
+        let monster = monster.to_string();
+        let values = [
+            monster.as_str(),
+            "3",
+            "30",
+            "180",
+            "10",
+            "30",
+            "484113",
+            "7",
+            "1",
+            "27",
+            "0",
+        ];
+        refdata.add_characters(&monster_row(values, &[])).unwrap();
+    }
+    let hero = Character {
+        level: 35,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let hero = cast[0].1;
+    assert!(!fulfil(&mut world, 30002, hero));
+    hold(&mut world, "snowmen", Held::Now);
+    let mut came = |times| {
+        for _ in 0..times {
+            assert!(fulfil(&mut world, 30002, hero));
+        }
+        let all = world.monsters().map(|(_, monster)| monster.ref_id);
+        all.collect::<Vec<_>>()
+    };
+    assert!(came(1).is_empty());
+    assert_eq!(came(1), [knight]);
+    assert_eq!(came(4), [knight, princess]);
+    hold(&mut world, "snowmen", Held::Never);
+    assert_eq!(world.monsters().count(), 0);
 }

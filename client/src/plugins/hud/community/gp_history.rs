@@ -1,22 +1,20 @@
 //! What the points of the guild went for, as an NPC for guilds tells a member
 //! `[F OpenVSRO, e404152d5: CNIFGPHistoryWnd]`.
 //!
-//! The places are those of `guild_gp.2dt`. **Ours**: the frame is that of the boxes, the list
-//! scrolls by the mouse wheel and draws no scroll bar, and the times are in UTC, where the
-//! original's are those of the player's computer.
+//! The places are those of `guild_gp.2dt`. **Ours**: the frame is that of the boxes, and the times
+//! are in UTC, where the original's are those of the player's computer.
 
 use bevy::prelude::*;
-use bevy::ui::Overflow;
-use bevy::ui_widgets::Activate;
 
 use packets::agent::guild_leadership::{GuildGpHistoryEntry, GuildGpHistoryResponse};
 
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::community::page::scroll_by_wheel;
+use crate::plugins::hud::community::page::ROW_PITCH;
 use crate::plugins::hud::game_window::spawn_blacksquare;
-use crate::plugins::hud::modal_dialog::{plate_node, Area, BoxBuilder, BoxButton, BoxPlan};
+use crate::plugins::hud::modal_dialog::{close_box, plate_node, Area, BoxBuilder, BoxPlan};
 use crate::plugins::hud::npc_dialog::guild::AtNpc;
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
+use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::NetworkId;
 use crate::util::date::civil;
@@ -29,7 +27,8 @@ const PLAN: BoxPlan = BoxPlan {
     cancel: None,
 };
 const PLATE: Area = (19.0, 47.0, 427.0, 212.0);
-const LIST: Area = (30.0, 57.0, 404.0, 192.0);
+const LIST: Area = (30.0, 57.0, 388.0, 192.0);
+const BAR: Area = (429.0, 64.0, 16.0, 162.0);
 
 /// What the points went for, by the `reason` of an entry.
 const REASONS: [(&str, &str); 9] = [
@@ -83,18 +82,19 @@ pub fn show_history(
         let lines = answer.entries.iter().map(|entry| line(entry, &boxes));
         let lines = Vec::from_iter(lines).join("\n\n");
         let root = (AtNpc(id.0), Name::from("Guild Point History"));
-        boxes.open(&mut commands, root, &PLAN, on_close, |plate| {
+        boxes.open(&mut commands, root, &PLAN, close_box, |plate| {
             let ground = BackgroundColor(Color::BLACK);
             plate.spawn((plate_node(PLATE), ground, Pickable::IGNORE));
             spawn_blacksquare(plate, &boxes.asset_server, PLATE, boxes.scale());
-            let list = Node {
-                overflow: Overflow::scroll_y(),
-                ..plate_node(LIST)
-            };
-            plate
-                .spawn((list, ScrollPosition::default(), Pickable::default()))
-                .observe(scroll_by_wheel)
-                .with_child(boxes.words(lines, Color::WHITE, Justify::Left));
+            spawn_scroll_list(
+                plate,
+                &boxes.asset_server,
+                LIST,
+                BAR,
+                ROW_PITCH,
+                boxes.scale(),
+            )
+            .with_child(boxes.words(lines, Color::WHITE, Justify::Left));
         });
     }
 }
@@ -117,12 +117,6 @@ fn line(entry: &GuildGpHistoryEntry, boxes: &BoxBuilder) -> String {
         "[%s] has spent [%d] GP for [%s]. (%d/%d/%d %d:%d)",
     );
     format_template(&template, &values)
-}
-
-fn on_close(activate: On<Activate>, buttons: Query<&BoxButton>, mut commands: Commands) {
-    if let Ok(button) = buttons.get(activate.entity) {
-        commands.entity(button.root).despawn();
-    }
 }
 
 #[cfg(test)]
