@@ -28,6 +28,7 @@ use packets::agent::academy::AcademyRankingRequest;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
+use packets::agent::shrine::ShrineWarRequest;
 use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -45,10 +46,12 @@ use crate::plugins::hud::npc_dialog::model::{
     GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
+use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::hud::shrine_war::{self, GateUsers};
 use crate::plugins::hud::skill_window::withdrawal::Withdrawal;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
@@ -57,6 +60,7 @@ use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
+use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
@@ -117,7 +121,7 @@ pub struct NpcDialogRoot;
 pub struct NpcSpeechScroll;
 
 /// What clicking a dialog line does.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, PartialEq)]
 enum DialogAction {
     Option(TalkOption),
     /// Takes the character to the teleporter with this id.
@@ -127,8 +131,10 @@ enum DialogAction {
     Academy,
     HonorRanking,
     TradeInfo,
-    /// Asks the official of a fortress for the plan and for the application of the guild.
-    FortressApplication,
+    /// Asks an NPC of a fortress for something.
+    Siege(SiegeAsk),
+    /// Asks how both sides stand in the war for the shrines.
+    ShrineWar,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -161,7 +167,9 @@ pub fn sync_dialog_window(
     academy_roster: Res<AcademyRoster>,
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
-    trade: Res<OwnTrade>,
+    (trade, gates): (Res<OwnTrade>, Res<GateUsers>),
+    gate: Res<WinchGate>,
+    holders: Res<FortressHolders>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -182,7 +190,12 @@ pub fn sync_dialog_window(
     let job_changed = job_guild.is_some() && own.as_ref().is_some_and(|own| own.is_changed());
     let keeper_lines = KeeperLines::of(&academy_roster, &vitals);
     let academy_changed = std::mem::replace(&mut *had_lines, keeper_lines) != keeper_lines;
-    if !(state.is_changed() || guild_changed || job_changed || academy_changed) {
+    if !(state.is_changed()
+        || guild_changed
+        || job_changed
+        || academy_changed
+        || gates.is_changed())
+    {
         return;
     }
     let own_job = own.as_ref().and_then(|own| own.job.as_ref());
@@ -335,6 +348,18 @@ pub fn sync_dialog_window(
                         Pickable::IGNORE,
                     ));
                 }
+                if let Some(notes) = gates.notes(codename, page, ui_strings) {
+                    content.spawn((
+                        Text::new(notes),
+                        font.clone(),
+                        TextColor(NOTE_COLOR),
+                        Node {
+                            margin: UiRect::bottom(px(ROW * s)),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    ));
+                }
                 let mut lines: Vec<(String, DialogAction, bool)> = Vec::new();
                 match page {
                     DialogPage::Options => {
@@ -412,8 +437,14 @@ pub fn sync_dialog_window(
                         }
                         if offers.contains(&FORTRESS_OFFICIAL) {
                             let (key, fallback) = FORTRESS_APPLICATION;
-                            let action = DialogAction::FortressApplication;
+                            let action = DialogAction::Siege(SiegeAsk::Application);
                             lines.push((ui(key, fallback), action, true));
+                        }
+                        let moved = row.and_then(|npc| tables.fortress_places.of_winch(npc));
+                        let member = (&*roster, &*vitals.name);
+                        let line = moved.and_then(|id| winch::line(&gate, (id, &holders), member));
+                        if let Some(((key, fallback), ask, may)) = line {
+                            lines.push((ui(key, fallback), DialogAction::Siege(ask), may));
                         }
                         for line in guild_lines {
                             let (key, fallback) = line.label();
@@ -423,6 +454,10 @@ pub fn sync_dialog_window(
                         for line in &job_lines {
                             let (key, fallback) = line.label();
                             lines.push((ui(&key, &fallback), DialogAction::Job(*line), true));
+                        }
+                        if shrine_war::is_asked_at(codename) {
+                            let (key, fallback) = shrine_war::TITLE;
+                            lines.push((ui(key, fallback), DialogAction::ShrineWar, true));
                         }
                         if offers.contains(&TRADE) {
                             let (key, fallback) = trade_info::TITLE;
@@ -578,6 +613,7 @@ fn on_dialog_line(
     mut jobs: MessageWriter<JobLine>,
     mut academy: MessageWriter<FoundAcademy>,
     mut trade_info: MessageWriter<OpenTradeInfo>,
+    mut gates: ResMut<GateUsers>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -585,8 +621,7 @@ fn on_dialog_line(
     let Some(npc) = state.npc() else {
         return;
     };
-    let action = *action;
-    match action {
+    match action.clone() {
         DialogAction::Option(TalkOption::Talk) => {
             if let Ok(id) = ids.get(npc) {
                 request_talk(&out, id.0, TALK);
@@ -617,6 +652,7 @@ fn on_dialog_line(
                     destination_id: Some(destination),
                     extra: None,
                 });
+                *gates = GateUsers::default();
             }
         }
         DialogAction::Option(TalkOption::Storage) => {
@@ -651,10 +687,14 @@ fn on_dialog_line(
         DialogAction::TradeInfo => {
             trade_info.write(OpenTradeInfo);
         }
-        DialogAction::FortressApplication => {
+        DialogAction::Siege(ask) => {
             if let Ok(id) = ids.get(npc) {
-                let ask = SiegeAsk::Application;
                 out.send(SiegeRequest { target: id.0, ask });
+            }
+        }
+        DialogAction::ShrineWar => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(ShrineWarRequest::Npc { unique_id: id.0 });
             }
         }
         // The NPC takes one answer to what it says.
@@ -806,7 +846,8 @@ mod test {
     ) -> Vec<(u16, Vec<u8>)> {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
-        app.add_message::<OpenStore>()
+        app.init_resource::<GateUsers>()
+            .add_message::<OpenStore>()
             .add_message::<OpenStorage>()
             .add_message::<GuildLine>()
             .add_message::<JobLine>()

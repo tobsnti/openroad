@@ -1191,6 +1191,20 @@ impl SelectEntityResponse {
         }
     }
 
+    /// The option of a winch that moves a gate of a fortress [F OpenVSRO, e404152d5].
+    pub const WINCH: u8 = 0x1F;
+
+    /// The state of the gate that a winch moves, as in the spawn of the gate. It comes right
+    /// behind the options [F OpenVSRO, e404152d5].
+    pub fn gate_state(&self) -> Option<u16> {
+        let options = self.talk_options();
+        let behind = self.tail.get(2 + options.len()..)?;
+        let state = behind
+            .first_chunk()
+            .filter(|_| options.contains(&Self::WINCH))?;
+        Some(u16::from_le_bytes(*state))
+    }
+
     /// How many safe trades a trader began today, and how many it may have on a day. An NPC
     /// that trades between the towns tells a trader so last, behind the two bytes of one in a
     /// fortress's town [F OpenVSRO, e404152d5].
@@ -1200,6 +1214,70 @@ impl SelectEntityResponse {
             [0, most, begun] | [_, _, 0, most, begun] => Some((*begun, *most)),
             _ => None,
         }
+    }
+
+    /// What a gate of the desert told before its options, if it is one ([`DesertGateUsers`]).
+    pub fn desert_gate_users(&self) -> Option<DesertGateUsers> {
+        let users = DesertGateUsers::read(&self.tail).ok();
+        users.filter(|_| self.result == 1)
+    }
+
+    /// What the gate of Seth told before its options, if it is that ([`SethGateUsers`]).
+    pub fn seth_gate_users(&self) -> Option<SethGateUsers> {
+        let users = SethGateUsers::read(&self.tail).ok();
+        users.filter(|_| self.result == 1)
+    }
+}
+
+/// How many players of each side of the war for the shrines of Egypt are in the hall and the
+/// temples, counted by the guild they belong to and not by the suit they wear. The gates of
+/// the desert (the one of the traders and hunters and the one of the thieves) tell it in front
+/// of their options [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DesertGateUsers {
+    /// The traders and the hunters.
+    pub hunter_side: u16,
+    /// The thieves.
+    pub thief_side: u16,
+}
+
+impl DesertGateUsers {
+    fn read(tail: &[u8]) -> Result<Self, SerializationError> {
+        let mut c = Cursor::new(tail, "desert gate");
+        Ok(DesertGateUsers {
+            hunter_side: c.u16()?,
+            thief_side: c.u16()?,
+        })
+    }
+
+    /// Puts them at the start of the tail of a selected gate, in front of its options.
+    pub fn write(&self, tail: &mut BytesMut) {
+        tail.put_u16_le(self.hunter_side);
+        tail.put_u16_le(self.thief_side);
+    }
+}
+
+/// How many players are in the first copy of the temple of Seth, and how many may be in a copy
+/// of it. Its gate tells it in front of its options [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SethGateUsers {
+    pub inside: u8,
+    pub room: u8,
+}
+
+impl SethGateUsers {
+    fn read(tail: &[u8]) -> Result<Self, SerializationError> {
+        let mut c = Cursor::new(tail, "gate of Seth");
+        Ok(SethGateUsers {
+            inside: c.u8()?,
+            room: c.u8()?,
+        })
+    }
+
+    /// Puts them at the start of the tail of a selected gate, in front of its options.
+    pub fn write(&self, tail: &mut BytesMut) {
+        tail.put_u8(self.inside);
+        tail.put_u8(self.room);
     }
 }
 
@@ -4654,6 +4732,21 @@ mod test {
         }
     }
 
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_selected_winch_says_how_its_gate_is() {
+        let answer = |tail: &'static [u8]| SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(tail),
+        };
+        let winch = answer(&[0, 1, 0x1F, 2, 0, 0]);
+        assert_eq!(winch.talk_options(), [SelectEntityResponse::WINCH]);
+        assert_eq!(winch.gate_state(), Some(2));
+        assert_eq!(answer(&[0, 1, 0x18, 0, 0, 0]).gate_state(), None);
+        assert_eq!(answer(&[0, 1, 0x1F, 2]).gate_state(), None);
+    }
+
     /// Witness: the answer of a vSRO server to a click on a player without a suit
     /// (`0xb045.log`, 10 of 10 `01 05 04`).
     #[test]
@@ -4672,6 +4765,49 @@ mod test {
         let own = SelectEntityResponse::oneself(7);
         assert!(own.tail.is_empty());
         assert_eq!(own.player_job(), None);
+    }
+
+    /// The numbers stand in front of the count of the options and the options themselves.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The captured answers of
+    /// gates are those of Jangan's, which has no numbers.
+    #[test]
+    fn a_selected_gate_tells_how_many_are_in_the_temples() {
+        fn with_options(mut tail: BytesMut) -> Bytes {
+            tail.put_slice(&[2, 7, 8]);
+            let tail = tail.freeze();
+            SelectEntityResponse {
+                result: 1,
+                unique_id: 12,
+                tail,
+            }
+            .into()
+        }
+
+        let desert = DesertGateUsers {
+            hunter_side: 300,
+            thief_side: 14,
+        };
+        let mut tail = BytesMut::new();
+        desert.write(&mut tail);
+        let wire = with_options(tail);
+        assert_eq!(&wire[..], &[1, 12, 0, 0, 0, 0x2C, 1, 14, 0, 2, 7, 8]);
+        let read: SelectEntityResponse = wire.try_into().unwrap();
+        assert_eq!(read.desert_gate_users(), Some(desert));
+
+        let seth = SethGateUsers {
+            inside: 5,
+            room: 32,
+        };
+        let mut tail = BytesMut::new();
+        seth.write(&mut tail);
+        let wire = with_options(tail);
+        assert_eq!(&wire[..], &[1, 12, 0, 0, 0, 5, 32, 2, 7, 8]);
+        let read: SelectEntityResponse = wire.try_into().unwrap();
+        assert_eq!(read.seth_gate_users(), Some(seth));
+
+        let refused: SelectEntityResponse = Bytes::from_static(&[0, 5, 32]).try_into().unwrap();
+        assert_eq!(refused.seth_gate_users(), None);
+        assert_eq!(refused.desert_gate_users(), None);
     }
 
     /// Real captured C->S frames, so the two discriminants this window now

@@ -27,6 +27,7 @@ use std::ops::RangeInclusive;
 
 use packets::agent::character_data::{EntityState, ItemTypeData};
 use packets::agent::entity_spawn::{Interaction, Pass, SpawnKind, SpawnedEntity};
+use packets::agent::prelude::SelectEntityResponse;
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
@@ -63,8 +64,9 @@ pub struct Opened {
     pub to: Position,
 }
 
-/// The service of a gate that a character opened: it leads to a place of its own.
-const PASSAGE: u8 = 0x1C;
+/// The service of a gate that leads to a place of its own: one that a character opened, or one
+/// that a module put up ([`crate::registrar::Registrar::passage`]).
+pub(crate) const PASSAGE: u8 = 0x1C;
 
 impl Gate {
     /// What a click on it offers, ascending: the services of its building's teleport point
@@ -211,8 +213,8 @@ const FENCE: &str = "NPC_TD_THIEF_BUY";
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of the one with robbed goods, of the official of a fortress, of a guide
-/// and of the consignment.
+/// between the towns, of the one with robbed goods, of the official of a fortress, of the winch
+/// of a gate, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 pub(crate) const WAREHOUSE: u8 = 0x03;
@@ -220,6 +222,7 @@ pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
 pub(crate) const ROBBED_GOODS: u8 = 0x0D;
 pub(crate) const OFFICIAL: u8 = 0x18;
+pub(crate) const WINCH: u8 = SelectEntityResponse::WINCH;
 const GUIDE: u8 = 0x1E;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
@@ -264,6 +267,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if name.contains("WAREHOUSE") {
         options.extend([STORE, WAREHOUSE, CONSIGNMENT]);
+    }
+    if name.starts_with("STRUCTURE_GATE_PULLEY") {
+        options.push(WINCH);
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);

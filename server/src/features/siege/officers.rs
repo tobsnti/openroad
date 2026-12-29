@@ -57,6 +57,14 @@ fn give_post(
     Ok(())
 }
 
+/// The bits of the posts that the character `uid` has in its guild; `None` without a guild.
+pub(super) fn post_of(world: &World, uid: u32) -> Option<u8> {
+    let member_id = world.player(uid)?.character.id;
+    let guild = world.known_guild(world.guild_of(uid)?)?;
+    let member = guild.members.iter().find(|m| m.member_id == member_id)?;
+    Some(member.fortress_position)
+}
+
 /// The number of the guild whose master the character `uid` is, if its member `character` can
 /// have this post, or lose the one it has if `post` is 0.
 fn may_give(world: &World, uid: u32, character: u32, post: u8) -> Result<u32, u16> {

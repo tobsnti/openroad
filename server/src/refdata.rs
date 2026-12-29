@@ -1792,6 +1792,13 @@ impl RefData {
         self.fortress_regions.get(&region).copied()
     }
 
+    /// The place of the gate that the winch `ref_id` moves: the winch has its name where other
+    /// models have that of the one they copy [F OpenVSRO, e404152d5].
+    pub(crate) fn place_of_gate(&self, winch: u32) -> Option<&SiegePlace> {
+        let name = self.row(winch)?.org_obj_code()?;
+        self.siege_places.iter().find(|place| place.name == name)
+    }
+
     /// The structure `ref_id` of a fortress (characterdata type ids 1/2/5); `None` for any
     /// other model. One that is a place to build at has no HP.
     pub(crate) fn structure(&self, ref_id: u32) -> Option<(StructureKind, MonsterRef)> {

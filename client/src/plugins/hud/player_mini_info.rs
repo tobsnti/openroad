@@ -317,8 +317,9 @@ const CAUTION: Flipbook = Flipbook {
     sheet: (CAUTION_SHEET_W, CAUTION_SHEET_H),
 };
 
-/// Frame index at `elapsed` seconds, looping (`EnableLoop=1`).
-fn caution_frame(elapsed_secs: f32) -> usize {
+/// Frame index at `elapsed` seconds, looping (`EnableLoop=1`). The pet's warning reads the same
+/// clock, so that the two blink in step.
+pub(crate) fn caution_frame(elapsed_secs: f32) -> usize {
     CAUTION.frame_at(elapsed_secs)
 }
 
@@ -2281,7 +2282,14 @@ impl Plugin for PlayerMiniInfoPlugin {
                     crate::plugins::hud::pet_mini_info::spawn_pet_mini_info,
                     (
                         crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
+                        crate::plugins::hud::pet_mini_info::refresh_pet_vitals,
                         crate::plugins::hud::pet_mini_info::show_pet_picture,
+                        // once a second, as the original's viewer is
+                        crate::plugins::hud::pet_mini_info::refresh_pet_mini_effects.run_if(
+                            bevy::time::common_conditions::on_timer(
+                                std::time::Duration::from_secs(1),
+                            ),
+                        ),
                     ),
                     refresh_mini_info.run_if(mini_info_needs_refresh),
                 )

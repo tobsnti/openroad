@@ -8,6 +8,7 @@ mod portal;
 mod rise;
 mod structures;
 mod war;
+mod winch;
 
 use packets::agent::guild::GuildCreateRequest;
 use packets::Packet;

@@ -494,8 +494,29 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   its own side, or in the hall and the shrines with a sign on its screen (0x34E1).
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
-- **Not there yet:** the shrines themselves with their gates, and the quests that bring points
-  (`server/src/features/jobs/shrines/`).
+- A shrine open is two temples, or one: copies of the worlds `INS_TEMPLE_ANUB` and `_ISIS`, of
+  `INS_TEMPLE_HARO`, and of `INS_TEMPLE_SELK` and `_NEIT`, which are up for as long as it is open.
+  In the hall a gate (`INS_TEMPLE_TELEPORT`) stands for each, and one stands in each copy that
+  leads back. Where they stand and lead is in the settings of the worlds (`ENTER_GATE_*` and
+  `LEAVE_GATE_*` of `gameworldconfigdata.txt`, read in `server/src/gameworld.rs`). Who may go
+  through the gates into a temple is the side that the shrine is open for, as everybody may go
+  out, and another is refused with 0x1C2F. A server that starts in the middle of an opening puts
+  its temples up again. The monsters in them are those of the nests of their worlds, which the
+  server has only with `refgame_world.tsv` (`docs/shard-export.md`). It is all in
+  `server/src/features/jobs/shrines/worlds.rs`, with the gates built on `r.passage` (see above).
+- The way into the hall is the link of the user's data from a gate in the desert, one for the
+  traders and the hunters and one for the thieves, with its level of 105 and its ban on a
+  transport. On top, the hall asks for a job suit, the one of the gate's side, no mount and no
+  cape (0x1C2E, 0x1C30, 0x1C2B, 0x1C2F), and it takes nobody of a side that is 70 of each 100 of
+  those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
+  selects it how many of each side are there, in the two numbers that its client reads first
+  (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
+- In the temple of Haroeris stands its boss, `MOB_SD_HAROERIS`, once for each opening. When it
+  dies, a copy of `INS_TEMPLE_SETH` opens, with a gate to it in the temple of Haroeris
+  (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
+  gate tells whoever selects it how many are in the copy and how many may be, in the two numbers
+  that its client reads first. The copy ends with the opening, as the others do.
+- **Not there yet:** the quests that bring points (`server/src/features/jobs/shrines/`).
 
 ## Items for a quest or an event
 
@@ -873,6 +894,13 @@ unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened`
 `server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
 nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
 may be in a copy of a world.
+
+A gate that a module puts up for others, such as those of the shrines, has no `opened`. The module
+says where it leads and who gets through with `r.passage(passage)`, a function from the character
+and the gate to a `Passage`, or to `None` for a gate that is not its own. The `ways` are the places
+that the client is told of when it selects the gate, and it asks for one of them by its number.
+`barred` is the code that a character is refused with, if the module does not let it through. A
+copy of a world that a way leads into has its own say (`travel::api::may_enter`).
 
 ## Calling characters to a place
 

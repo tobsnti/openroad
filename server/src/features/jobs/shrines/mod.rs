@@ -5,13 +5,17 @@
 //! its masters how both sides stand, and by a sign in the shrines and the hall in front of them.
 //!
 //! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points,
-//! and what they decided for the last opening.
+//! and what they decided for the last opening. Its worlds are copies that are up while it is open,
+//! with gates in the hall that lead into them ([`worlds`]). The boss of Haroeris opens the temple
+//! of Seth when it dies. The hall asks a suit of whoever comes from the desert ([`hall`]).
 //!
-//! **Not there yet:** the shrines themselves and their gates, and the quests that bring points.
+//! **Not there yet:** the quests that bring points.
 
+mod hall;
 mod openings;
 #[cfg(test)]
 mod tests;
+mod worlds;
 
 use packets::agent::job::Job;
 use packets::agent::shrine::{
@@ -37,6 +41,8 @@ pub(super) fn register(r: &mut Registrar) {
     );
     r.state::<Openings>();
     r.state::<Seen>();
+    hall::register(r);
+    worlds::register(r);
     r.on_start(openings::run);
     r.timer(Stage::Timers, openings::run);
     r.handle(ask, Phases::GAME);

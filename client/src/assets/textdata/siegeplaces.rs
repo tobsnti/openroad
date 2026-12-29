@@ -1,4 +1,5 @@
-//! Where a player builds in a fortress: the places of a command post and of a barricade.
+//! Where a player builds in a fortress: the places of a command post and of a barricade. And
+//! which fortress the gate of a winch is of.
 //!
 //! Idea: no table says it whole, so this joins what the server joins for the same places.
 //! `eventzonedata.txt` names a place, what it is for, what stands there at first and its world;
@@ -11,7 +12,7 @@
 use std::collections::HashMap;
 
 use sro_formats::object_ifo::NamedObject;
-use sro_textdata::characterdata::StructureKind;
+use sro_textdata::characterdata::{CharacterDataRow, StructureKind};
 use sro_textdata::gameworld::{
     fortress_of_world, EventZone, GameWorld, StructureUpgrade, WorldSetting,
 };
@@ -35,9 +36,13 @@ pub struct BuildPlace {
     pub at: [f32; 3],
 }
 
-/// The places of all fortresses, in the order of `eventzonedata.txt`.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct FortressPlaces(Vec<BuildPlace>);
+pub struct FortressPlaces {
+    /// Of all fortresses, in the order of `eventzonedata.txt`.
+    places: Vec<BuildPlace>,
+    /// The fortress of each gate, by the name of its place.
+    gates: HashMap<String, u32>,
+}
 
 impl FortressPlaces {
     /// From the rows of `eventzonedata.txt`, `gameworlddata.txt`, `gameworldconfigdata.txt` and
@@ -58,15 +63,22 @@ impl FortressPlaces {
             .filter_map(NamedObject::parse)
             .map(|object| (object.name.clone(), object))
             .collect();
+        let fortress_id = |zone: &EventZone| {
+            let fortress = fortress_of_world(&worlds, &settings, &zone.world)?;
+            let mut known = fortresses.rows().iter();
+            Some(known.find(|row| row.codename == fortress)?.id)
+        };
+        let gate = |zone: &EventZone| {
+            let fortress_id = fortress_id(zone).filter(|_| zone.kind == "GATE")?;
+            Some((zone.name.clone(), fortress_id))
+        };
         let place = |zone: &EventZone| {
             let kind = match zone.kind.as_str() {
                 "HEADQUARTERS" => StructureKind::CommandPost,
                 "BARRICADE" => StructureKind::Barricade,
                 _ => return None,
             };
-            let fortress = fortress_of_world(&worlds, &settings, &zone.world)?;
-            let mut known = fortresses.rows().iter();
-            let fortress_id = known.find(|row| row.codename == fortress)?.id;
+            let fortress_id = fortress_id(zone)?;
             let object = on_map.get(&zone.name)?;
             let shows = match kind {
                 StructureKind::CommandPost => {
@@ -85,12 +97,27 @@ impl FortressPlaces {
                 at: object.position,
             })
         };
-        Ok(Self(zones.rows().iter().filter_map(place).collect()))
+        Ok(Self {
+            places: zones.rows().iter().filter_map(place).collect(),
+            gates: zones.rows().iter().filter_map(gate).collect(),
+        })
     }
 
     /// The places for `kind`.
     pub fn of_kind(&self, kind: StructureKind) -> impl Iterator<Item = &BuildPlace> {
-        self.0.iter().filter(move |place| place.kind == kind)
+        self.places.iter().filter(move |place| place.kind == kind)
+    }
+
+    #[cfg(test)]
+    pub fn with(mut self, place: BuildPlace) -> Self {
+        self.places.push(place);
+        self
+    }
+
+    /// The fortress whose gate this NPC moves, if it is a winch: it has the name of the place of
+    /// the gate where other models have that of the one they copy [F OpenVSRO, e404152d5].
+    pub fn of_winch(&self, npc: &CharacterDataRow) -> Option<u32> {
+        self.gates.get(npc.org_obj_code()?).copied()
     }
 }
 
@@ -160,10 +187,12 @@ mod tests {
             0x4647,
             [300.0, 20.0, 400.0],
         );
-        assert_eq!(places.0, [barricade.clone(), post.clone()]);
+        assert_eq!(places.places, [barricade.clone(), post.clone()]);
         let barricades: Vec<_> = places.of_kind(StructureKind::Barricade).collect();
         assert_eq!(barricades, [&barricade]);
         let posts: Vec<_> = places.of_kind(StructureKind::CommandPost).collect();
         assert_eq!(posts, [&post]);
+        let gate = ("STRUCTURE_POS_JA_GATE_01".to_owned(), 1);
+        assert_eq!(places.gates, HashMap::from([gate]));
     }
 }

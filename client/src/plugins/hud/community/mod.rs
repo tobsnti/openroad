@@ -128,6 +128,7 @@ impl Plugin for CommunityPlugin {
                 Update,
                 (
                     notice_write::apply_guild_notice_write,
+                    notice_write::count_notice,
                     notice_write::keep_enter_in_the_notice.before(confirm_focused_dialog_on_enter),
                 )
                     .run_if(

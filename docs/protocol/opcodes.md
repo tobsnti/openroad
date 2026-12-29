@@ -261,7 +261,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
 | `0x7045` | SelectEntityRequest | C→S | wired |  |
-| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die: `MsgStreamBuffer.h:247 MSGID:0xB045,R(5),W(5),T(1)` (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC and a gate building have `00`, a `u8` count and the options they offer the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. A gate that a character opened has option 0x1C, and then where it leads: `u8` how many places, each with `u8` 2, its `u16` region and three `i32` `[F OpenVSRO, e404152d5]`. To a trader, an NPC with option 12 ends with `00`, `u8` how many safe trades a day has, `u8` how many the trader began today `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and the job state, 4 without the suit of a job. In the suit of one that byte is the job (1 trader, 2 thief, 3 hunter) and a `u8` level in it follows; who selects itself gets nothing behind the header `[F OpenVSRO, e404152d5]` |
+| `0xB045` | SelectEntityResponse | S→C | wired | `u8 result`, `u32 unique_id`, then a **mandatory** type-dependent tail. A five-byte header-only answer makes the v1.188 client assert and die: `MsgStreamBuffer.h:247 MSGID:0xB045,R(5),W(5),T(1)` (measured 2026-11-06). The monster tail is 7 bytes — `01`, `u32` current HP, then `01 05`; 292 captured frames are 12 bytes and every monster one ends `01 05`, with real HP values (54, 108, 249, 2062). An NPC has `00`, a `u8` count and the options it offers the character, then `00`, and two more bytes for an NPC of a fortress's town `[V original handler]`; an NPC has option 2 only if there is something to talk about `[F OpenVSRO, e404152d5]`. A gate building has no `00` in front of its `u8` count (`02 07 08 00 00` at Jangan `[V capture, peer vSRO]`). A gate that a character opened has option 0x1C, and then where it leads: `u8` how many places, each with `u8` 2, its `u16` region and three `i32` `[F OpenVSRO, e404152d5]`. The gates of the desert, the one of the traders and hunters and the one of the thieves, put two `u16` in front of the count: how many players of the traders and hunters and how many of the thieves are in the hall and the temples, counted by their guild and not by the suit they wear. The gate of Seth puts two `u8` there: how many are in the first copy of its temple and how many may be in a copy `[F OpenVSRO, e404152d5]`. To a trader, an NPC with option 12 ends with `00`, `u8` how many safe trades a day has, `u8` how many the trader began today `[F OpenVSRO, e404152d5]`. A player has `01 05 04`, 10 of 10 `[V capture, peer vSRO]`: a count and option 5 as a monster, and the job state, 4 without the suit of a job. In the suit of one that byte is the job (1 trader, 2 thief, 3 hunter) and a `u8` level in it follows; who selects itself gets nothing behind the header `[F OpenVSRO, e404152d5]` |
 
 ## Combat & skills
 
@@ -739,8 +739,11 @@ and one of `0x70E2`, and the first form of `0x34D5`. The codes are in `job_error
 ### The war for the shrines of Egypt
 
 Both sides of the job guilds fight for them, the traders and the hunters on one, the thieves on
-the other (`packets/src/agent/shrine.rs`). What everyone is told of it comes with `0x300C`. No
-capture has one of these `[F OpenVSRO, e404152d5]`.
+the other (`packets/src/agent/shrine.rs`). What everyone is told of it comes with `0x300C`. The
+client shows how both sides stand in the window of `res_ui/reputation.2dt`. A line in the menu of
+the three masters (`NPC_SD_M_AREA_MERCHANT`, `NPC_SD_M_AREA_HUNTER`, `NPC_SD_T_AREA_THIEF`) and a
+sign at the edge of the screen ask for it (`client/src/plugins/hud/shrine_war/`). No capture has one
+of these `[F OpenVSRO, e404152d5]`.
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|

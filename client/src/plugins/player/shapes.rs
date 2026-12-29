@@ -111,9 +111,8 @@ fn turn_first(
             let next = TurnsInto(model.clone());
             commands.entity(caster).try_insert(next);
         }
-        let effects = skill
-            .basic_group()
-            .and_then(|it| tables.skill_effects.get(it));
+        let look = tables.skill_data.look(*skill_id);
+        let effects = look.and_then(|it| tables.skill_effects.get(it));
         if effects.is_some_and(|it| it.aniset.turn == Some(Turn::First)) {
             commands.entity(caster).queue_silenced(turn);
         }
@@ -195,7 +194,7 @@ mod tests {
         let skills = [(TELLS, "TELLS"), (FIRST, "FIRST"), (LAST, "LAST")];
         let skills = skills.map(|(id, name)| {
             let mut row = vec!["0".to_string(); 119];
-            (row[1], row[5]) = (id.to_string(), name.to_string());
+            (row[1], row[3]) = (id.to_string(), name.to_string());
             if id == TELLS {
                 (row[69], row[70]) = (msch.clone(), "5".to_string());
             }

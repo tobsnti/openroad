@@ -46,6 +46,8 @@ pub(crate) struct GameWorld {
     pub(crate) lock: Option<Lock>,
     /// Where the data puts NPCs and monsters in each copy.
     pub(crate) nests: Vec<Nest>,
+    /// The gates of a temple of Egypt, which no other world has.
+    pub(crate) gates: Option<Gates>,
 }
 
 /// Who may come into a world.
@@ -58,6 +60,21 @@ pub(crate) struct Entry {
     pub(crate) no_mount: bool,
     pub(crate) no_transport: bool,
     pub(crate) no_cape: bool,
+}
+
+/// The two gates of a temple: one stands in the hall in front of the shrines and leads into it, the
+/// other stands in it and leads back to the hall [V PK2, gameworldconfigdata.txt].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Gates {
+    pub(crate) enter: GatePlace,
+    pub(crate) leave: GatePlace,
+}
+
+/// Where a gate stands, and where it leads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GatePlace {
+    pub(crate) at: Position,
+    pub(crate) to: Position,
 }
 
 /// Who came into a copy may come into no other one of the worlds of `group` for so long.
@@ -122,6 +139,7 @@ pub(crate) fn read(
             entry,
             lock: lock(row.id),
             nests: Vec::new(),
+            gates: gates_of(settings.rows(), &row.group),
             name: row.codename,
         };
         (row.id, world)
@@ -129,6 +147,32 @@ pub(crate) fn read(
     let rows = Table::<RefGameWorld>::parse(worlds)?.into_rows();
     let copied = rows.into_iter().filter(|row| row.kind == 1);
     Ok(copied.map(read).collect())
+}
+
+/// The gates of the temple whose settings are those of `group`: the places of `ENTER_GATE` and
+/// `LEAVE_GATE` and of what they lead to, each by `_REGION` and `_X`, `_Y` and `_Z`. The
+/// original's keys write the target `TARGAET`.
+fn gates_of(settings: &[WorldSetting], group: &str) -> Option<Gates> {
+    let value = |key: &str| {
+        let found = settings
+            .iter()
+            .find(|set| set.group == group && set.key == key);
+        found.map(|set| set.value.trim())
+    };
+    let place = |name: &str| {
+        let key = |axis: &str| format!("{name}_{axis}");
+        let along = |axis: &str| value(&key(axis))?.parse::<f32>().ok();
+        let region = value(&key("REGION"))?.parse::<i16>().ok()?.cast_unsigned();
+        Some(Position::at(region, along("X")?, along("Y")?, along("Z")?))
+    };
+    let gate = |name: &str| {
+        let (at, to) = (place(name)?, place(&format!("{name}_TARGAET"))?);
+        Some(GatePlace { at, to })
+    };
+    Some(Gates {
+        enter: gate("ENTER_GATE")?,
+        leave: gate("LEAVE_GATE")?,
+    })
 }
 
 #[cfg(test)]
@@ -184,9 +228,50 @@ mod tests {
                 seconds: 18_000,
             }),
             nests: vec![],
+            gates: None,
         };
         let settings = settings.concat();
         let read = read([worlds, starts, &settings, groups, group_settings]).unwrap();
         assert_eq!(read, HashMap::from([(63, world)]));
+    }
+
+    /// Transcribed from the user's tables: the temple of Anubis. Its region is written signed.
+    #[test]
+    fn a_temple_has_the_gates_that_its_settings_give() {
+        let worlds =
+            "53\tINS_TEMPLE_ANUB\t1\t5\t500\t0\t0\t0\t5400000\t5400000\tGROUP_TEMPLE_ANUB\n";
+        let set = |key: &str, value: &str| format!("GROUP_TEMPLE_ANUB\t{key}\tX\t{value}\t\n");
+        let settings = [
+            ("ENTER_GATE_REGION", "-32752"),
+            ("ENTER_GATE_X", "292"),
+            ("ENTER_GATE_Y", "41"),
+            ("ENTER_GATE_Z", "-2018"),
+            ("ENTER_GATE_TARGAET_REGION", "-32756"),
+            ("ENTER_GATE_TARGAET_X", "292"),
+            ("ENTER_GATE_TARGAET_Y", "31"),
+            ("ENTER_GATE_TARGAET_Z", "-2438"),
+            ("LEAVE_GATE_REGION", "-32756"),
+            ("LEAVE_GATE_X", "292"),
+            ("LEAVE_GATE_Y", "58"),
+            ("LEAVE_GATE_Z", "-2249"),
+            ("LEAVE_GATE_TARGAET_REGION", "-32752"),
+            ("LEAVE_GATE_TARGAET_X", "289"),
+            ("LEAVE_GATE_TARGAET_Y", "41"),
+            ("LEAVE_GATE_TARGAET_Z", "-1949"),
+        ];
+        let settings = settings.map(|(key, value)| set(key, value)).concat();
+        let read = read([worlds, "", &settings, "", ""]).unwrap();
+        let (hall, anubis) = (0x8010, 0x800C);
+        let gates = read[&53].gates.expect("the temple has gates");
+        assert_eq!(gates.enter.at, Position::at(hall, 292.0, 41.0, -2018.0));
+        assert_eq!(gates.enter.to, Position::at(anubis, 292.0, 31.0, -2438.0));
+        assert_eq!(gates.leave.at, Position::at(anubis, 292.0, 58.0, -2249.0));
+        assert_eq!(gates.leave.to, Position::at(hall, 289.0, 41.0, -1949.0));
+        let without = settings.replace("LEAVE_GATE_Z", "LEAVE_GATE_W");
+        assert_eq!(read_gates(worlds, &without), None);
+    }
+
+    fn read_gates(worlds: &str, settings: &str) -> Option<Gates> {
+        read([worlds, "", settings, "", ""]).unwrap()[&53].gates
     }
 }

@@ -7,8 +7,10 @@ use packets::agent::siege_request::{SiegeDone, SiegeResponse};
 use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 
+use super::officers::post_of;
 use super::structures::{self, kind_of};
 use super::{defends, holds, war};
+use crate::monster::Structure;
 use crate::refdata::SiegePlace;
 use crate::registrar::Registrar;
 use crate::walk::distance;
@@ -61,10 +63,7 @@ fn may_build(world: &World, uid: u32, ref_id: u32, request: &ItemUseRequest) -> 
         (false, false) => return Err(NO_FORTRESS),
         _ => {}
     }
-    let members = world.known_guild(guild).ok_or(NOT_THERE)?.members;
-    let mut members = members.iter();
-    let member = members.find(|member| member.member_id == character.id);
-    let post = member.ok_or(NOT_THERE)?.fortress_position;
+    let post = post_of(world, uid).ok_or(NOT_THERE)?;
     // The item has the posts whose members build with it, one bit for each.
     if item.param(5).unwrap_or(0) & i64::from(post) == 0 {
         return Err(NO_RIGHT);
@@ -105,7 +104,8 @@ fn room_for_barricade(world: &World, place: &SiegePlace) -> Result<(), u16> {
 /// Whether the guild can have its command post at the place, the only one that it has there.
 fn room_for_post(world: &World, place: &SiegePlace, guild: u32) -> Result<(), u16> {
     let standing = || structures::of(world, place.fortress_id).map(|(.., structure)| structure);
-    if standing().any(|structure| structure.guild == guild) {
+    let is_post = |its: Structure| its.kind == StructureKind::CommandPost && its.guild == guild;
+    if standing().any(is_post) {
         return Err(HAS_A_POST);
     }
     let there = standing().find(|structure| structure.place == place.id);
