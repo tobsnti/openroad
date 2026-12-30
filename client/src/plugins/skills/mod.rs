@@ -19,6 +19,7 @@ use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
 pub mod berserk;
+pub mod body;
 pub mod book;
 pub mod cast;
 mod catch;
@@ -250,7 +251,7 @@ impl Plugin for SkillsPlugin {
                     (
                         status::sync_ailment_effects,
                         (tempo::on_action_speed, tempo::pace_bodies).chain(),
-                        status::tint_ailing_bodies,
+                        (body::tint_bodies, body::grow_bodies),
                         berserk::show_berserk,
                         keep::show_kept,
                     ),

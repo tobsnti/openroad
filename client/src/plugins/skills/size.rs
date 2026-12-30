@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::assets::textdata::skilleffect::EffectSize;
 use crate::plugins::net::entities::CharacterRef;
-use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::body_shape::Grown;
 use crate::plugins::textdata::Tables;
 
 impl EffectSize {
@@ -22,19 +22,17 @@ impl EffectSize {
 pub(super) fn size_effects(
     mut effects: Query<(Entity, &EffectSize, &mut Transform), Added<EffectSize>>,
     parents: Query<&ChildOf>,
-    bodies: Query<(&Transform, Has<BodyShape>), Without<EffectSize>>,
+    bodies: Query<(&Transform, Option<&Grown>), Without<EffectSize>>,
     characters: Query<&CharacterRef>,
     tables: Res<Tables>,
 ) {
     for (effect, size, mut place) in &mut effects {
         let (mut inherited, mut body) = (1.0, 1.0);
-        for (on, has_figure) in bodies.iter_many(parents.iter_ancestors(effect)) {
+        for (on, grown) in bodies.iter_many(parents.iter_ancestors(effect)) {
             let scale = on.scale.y.abs();
             inherited *= scale;
             // The height that a player chose does not count.
-            if !has_figure {
-                body *= scale;
-            }
+            body *= grown.map_or(scale, |grown| grown.times);
         }
         let mut character = characters.iter_many(parents.iter_ancestors(effect));
         let id = character.next().map(|character| character.0 as i32);
@@ -53,6 +51,7 @@ mod tests {
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::assets::textdata::test_row;
+    use crate::plugins::player::body_shape::BodyShape;
     use crate::plugins::textdata::{ClientCharacterData, ClientSkillEffects};
 
     /// On a snake four times as tall as a man, which is a champion, and on a short player.
