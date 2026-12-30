@@ -307,6 +307,7 @@ fn spawn_local_cos(
             kind,
             pet_name: None,
             owner_name: None,
+            suit: None,
             owner_uid: None,
             transform,
             movement,

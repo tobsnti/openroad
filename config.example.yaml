@@ -759,6 +759,7 @@ nameplates:
     npc: "FFB2D9FF"
     monster: "FFFFFFFF"
     unique_monster: "FFFF8C1A"  # unique / world-boss monsters
+    pet: "FFFFFF55"             # pets, mounts and transports
   # Bold face on the hovered/selected label. Deviation from the original: the
   # PK2 UI faces have no bold cut, so this is a readability tweak — set false
   # for the original's single face (the underline stays either way).
