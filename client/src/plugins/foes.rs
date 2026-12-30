@@ -19,6 +19,7 @@ use crate::plugins::murder::Marked;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
+use crate::plugins::teams::Team;
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
 /// pet is what its owner wears (0x30CA).
@@ -47,6 +48,7 @@ pub struct Foes<'w, 's> {
     alive: Query<'w, 's, Kind, Without<Fallen>>,
     pets: Query<'w, 's, &'static CosEntity>,
     worn: Query<'w, 's, Worn>,
+    teams: Query<'w, 's, &'static Team>,
     guilds: Query<'w, 's, &'static GuildTag>,
     marks: Query<'w, 's, &'static Marked>,
     entities: Res<'w, NetworkEntities>,
@@ -100,6 +102,15 @@ impl Foes<'_, '_> {
         if own == Some(who) {
             return Standing::Friend;
         }
+        // in a fight of two teams nothing else counts [F OpenVSRO, e404152d5]
+        if let Some(team) = own.and_then(|own| self.teams.get(own).ok()) {
+            let is_mate = self.teams.get(who).is_ok_and(|other| other == team);
+            return if is_mate {
+                Standing::Friend
+            } else {
+                Standing::Foe
+            };
+        }
         let worn = own.and_then(|own| self.worn.get(own).ok());
         let (Some(worn), Ok(other)) = (worn, self.worn.get(who)) else {
             return Standing::Stranger;
@@ -137,6 +148,7 @@ fn by_suit(own: &WornSuit, other: &WornSuit) -> bool {
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::barena::ArenaSide;
 
     use super::*;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
@@ -195,6 +207,21 @@ mod tests {
         app.world_mut().entity_mut(thief).insert(Fallen);
         assert!(!is_foe(&mut app, thief));
         assert!(is_foe(&mut app, wolf));
+    }
+
+    /// Whatever cape they wear. Who is in no team is a foe of both.
+    #[test]
+    fn in_a_fight_of_teams_the_foe_is_the_other_team() {
+        let mut app = app();
+        let world = app.world_mut();
+        let [red, blue] = [Cape::Red, Cape::Blue].map(WornCape);
+        let [ours, theirs] = [ArenaSide::A, ArenaSide::B].map(Team);
+        world.spawn((Player, NetworkId(1), red, ours));
+        let mate = world.spawn((NetworkId(2), blue, ours)).id();
+        let foe = world.spawn((NetworkId(3), red, theirs)).id();
+        let guest = world.spawn((NetworkId(4), red)).id();
+        let foes = [mate, foe, guest].map(|who| is_foe(&mut app, who));
+        assert_eq!(foes, [false, true, true]);
     }
 
     /// The guild of the player is at war with the wolves. A cape that both wear goes before.

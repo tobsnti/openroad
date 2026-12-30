@@ -94,6 +94,7 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::silk::SilkPlugin)
             .add_plugins(crate::plugins::net::stall::StallEntitiesPlugin)
             .add_plugins(crate::plugins::capes::CapesPlugin)
+            .add_plugins(crate::plugins::teams::TeamsPlugin)
             .add_plugins(crate::plugins::murder::MurderPlugin)
             .init_resource::<NetworkState>()
             .init_resource::<crate::plugins::net::gateway::GatewayConnectionStatus>()
