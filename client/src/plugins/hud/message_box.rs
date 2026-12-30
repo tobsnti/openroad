@@ -75,7 +75,8 @@ impl Form {
 
 /// A box on the screen.
 pub struct MessageBox {
-    root: Entity,
+    /// The whole screen, which it dims.
+    pub root: Entity,
     /// Its ground. What a window draws into its box itself hangs here.
     pub plate: Entity,
     size: (f32, f32),

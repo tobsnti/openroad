@@ -37,6 +37,11 @@ impl MatchClock {
     pub fn stop(&mut self) {
         self.0 = None;
     }
+
+    #[cfg(test)]
+    pub(crate) fn left(&self) -> Option<Duration> {
+        self.0.as_ref().map(Timer::remaining)
+    }
 }
 
 /// The clock on the screen: its digits, and the seconds that they show.

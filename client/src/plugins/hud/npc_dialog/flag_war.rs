@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use packets::agent::flagwar::FlagWarOffer;
 
 /// What the NPC that was selected last has of it.
-#[derive(Resource, Default)]
+#[derive(Resource, Default, PartialEq)]
 pub struct FlagWarHost(pub Option<FlagWarOffer>);
 
 /// "The player wants this": consumed by `features::flag_war`.

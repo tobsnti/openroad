@@ -9,6 +9,7 @@
 
 mod arena;
 pub mod exchange;
+mod flag_war;
 mod honor_ranking;
 pub mod missions;
 pub mod reverse_return;
@@ -22,6 +23,7 @@ plugin_group! {
     pub struct FeaturePlugins {
         arena:::ArenaEntryPlugin,
         exchange:::ExchangePlugin,
+        flag_war:::FlagWarPlugin,
         honor_ranking:::HonorRankingPlugin,
         missions:::MissionsPlugin,
         reverse_return:::ReverseReturnPlugin,

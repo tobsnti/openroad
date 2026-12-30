@@ -1955,7 +1955,7 @@ fn spawn_remote_entity(
             {
                 cmd.insert(crate::plugins::net::entities::RemoteBuffs(buffs.clone()));
             }
-            if matches!(marker, RemoteEntity::Npc) && !entity.talk_options.is_empty() {
+            if matches!(marker, RemoteEntity::Npc) {
                 cmd.insert(crate::plugins::net::entities::NpcTalkOptions(
                     entity.talk_options.clone(),
                 ));

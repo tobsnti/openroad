@@ -26,6 +26,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::academy::AcademyRankingRequest;
 use packets::agent::barena::ArenaRequest;
+use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
@@ -40,6 +41,7 @@ use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy, KeeperLines};
 use crate::plugins::hud::npc_dialog::arena::{self, ArenaLine, ArenaManager, ChooseArena};
+use crate::plugins::hud::npc_dialog::flag_war::{self, ChooseFlagWar, FlagWarHost};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::mercenaries;
@@ -139,6 +141,7 @@ enum DialogAction {
     /// Asks how both sides stand in the war for the shrines.
     ShrineWar,
     Arena(ArenaLine),
+    FlagWar(FlagWarOffer),
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -171,7 +174,8 @@ pub fn sync_dialog_window(
     academy_roster: Res<AcademyRoster>,
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
-    (trade, gates, manager): (Res<OwnTrade>, Res<GateUsers>, Res<ArenaManager>),
+    (trade, gates): (Res<OwnTrade>, Res<GateUsers>),
+    (manager, host): (Res<ArenaManager>, Res<FlagWarHost>),
     (gate, tax, place): (Res<WinchGate>, TownTax, PlayerPlace),
     holders: Res<FortressHolders>,
     tables: Res<Tables>,
@@ -199,7 +203,8 @@ pub fn sync_dialog_window(
         || job_changed
         || academy_changed
         || tax.is_changed()
-        || gates.is_changed())
+        || gates.is_changed()
+        || host.is_changed())
     {
         return;
     }
@@ -487,6 +492,10 @@ pub fn sync_dialog_window(
                             let (key, fallback) = trade_info::TITLE;
                             lines.push((ui(key, fallback), DialogAction::TradeInfo, true));
                         }
+                        if let Some(offer) = host.0 {
+                            let (key, fallback) = flag_war::label(offer);
+                            lines.push((ui(key, fallback), DialogAction::FlagWar(offer), true));
+                        }
                     }
                     DialogPage::Teleport => {
                         let links = teleporter.map(|(_, links)| links).unwrap_or_default();
@@ -649,6 +658,7 @@ fn on_dialog_line(
     mut trade_info: MessageWriter<OpenTradeInfo>,
     mut gates: ResMut<GateUsers>,
     mut choose_arena: MessageWriter<ChooseArena>,
+    mut choose_flag_war: MessageWriter<ChooseFlagWar>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -743,6 +753,10 @@ fn on_dialog_line(
         }
         DialogAction::Arena(ArenaLine::Cancel) => {
             out.send(ArenaRequest::Cancel);
+            end_talk(&out, &ids, &mut state);
+        }
+        DialogAction::FlagWar(offer) => {
+            choose_flag_war.write(ChooseFlagWar(offer));
             end_talk(&out, &ids, &mut state);
         }
         // The NPC takes one answer to what it says.
@@ -908,7 +922,8 @@ mod test {
             .add_message::<JobLine>()
             .add_message::<FoundAcademy>()
             .add_message::<OpenTradeInfo>()
-            .add_message::<ChooseArena>();
+            .add_message::<ChooseArena>()
+            .add_message::<ChooseFlagWar>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
@@ -1023,6 +1038,40 @@ mod test {
         let line = [DialogAction::Arena(line.unwrap())];
         let heard = heard(DialogPage::Options, Vec::new(), &line, &[0]);
         assert_eq!(heard[0], (0x74D3, vec![2]));
+    }
+
+    /// The same line of the same NPC, before and after.
+    #[test]
+    fn who_wants_to_capture_the_flag_registers_and_takes_that_back() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(SelectedEntity(Some(npc)));
+        for (offer, line) in [
+            (
+                FlagWarOffer::Register,
+                "1. Capture the Flag Match Registration",
+            ),
+            (
+                FlagWarOffer::Withdraw,
+                "1. Cancel \"Capture the Flag\" Match Registration",
+            ),
+        ] {
+            app.insert_resource(FlagWarHost(Some(offer)))
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers: Vec::new(),
+                });
+            app.update();
+            let (entities, words) = lines(&mut app);
+            assert_eq!(words, [line, "2. End conversation."]);
+            let entity = entities[0];
+            let world = app.world_mut();
+            world.trigger(Activate { entity });
+            assert_eq!(world.resource::<NpcDialogState>().npc(), None);
+            let mut chosen = world.resource_mut::<Messages<ChooseFlagWar>>();
+            assert_eq!(chosen.drain().collect::<Vec<_>>(), [ChooseFlagWar(offer)]);
+        }
     }
 
     #[test]
