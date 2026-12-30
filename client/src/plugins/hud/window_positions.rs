@@ -12,7 +12,8 @@
 //! is two systems and an observer:
 //!
 //! * **stand** — put a new window where the original has it, and again when the
-//!   resolution changes.
+//!   resolution changes or the minimap gets its place. The pages at the right
+//!   stand under the minimap, which the original's rule does not know.
 //! * **restore** — on spawn, apply the saved anchor if there is one. It rides
 //!   `Added<PersistedWindow>` rather than a load-time latch, so a window that
 //!   opens after the settings file loads still gets its position (#647: the
@@ -36,6 +37,7 @@ use bevy::ui::UiSystems;
 use bevy::window::PrimaryWindow;
 
 use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget};
+use crate::plugins::hud::minimap::MinimapRoot;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::window_positions::WndPosSlot;
@@ -48,7 +50,7 @@ pub struct PersistedWindow(pub WndPosSlot);
 /// [F OpenVSRO, e404152d5: `CGInterface::ArrangeWindows`, `CIFMainPopup::SetPanel`].
 #[derive(Component, Debug, Clone, Copy)]
 pub enum Stand {
-    /// At the right: the bag and the pages that share its frame.
+    /// At the right, under the minimap: the bag and the pages that share its frame.
     Right,
     /// At the left: the character page of that frame.
     Left,
@@ -66,13 +68,23 @@ const BOTTOM_GAP: f32 = 200.0;
 
 impl Stand {
     /// The `(right, top)` anchor of a window of `size` in a `viewport`, at HUD scale `s`.
-    fn anchor(self, size: (f32, f32), viewport: (f32, f32), s: f32) -> (f32, f32) {
+    /// `minimap_bottom` is where the minimap ends, in the same units, or 0 without one.
+    fn anchor(
+        self,
+        size: (f32, f32),
+        viewport: (f32, f32),
+        s: f32,
+        minimap_bottom: f32,
+    ) -> (f32, f32) {
         let at_right = SIDE_GAP * s;
         let at_left = viewport.0 - size.0 - SIDE_GAP * s;
         let low = viewport.1 - size.1 - BOTTOM_GAP * s;
         let halfway = (viewport.1 - size.1) / 2.0;
         let anchor = match self {
-            Stand::Right => (at_right, low),
+            // Ours, not the original's (ADR-0009): its rule clears the minimap from a screen
+            // 798 units high (408 + 200 + 190); at HUD scale 1.5 a 1440 x 900 screen has 600.
+            // Under the minimap, or flush with the bottom where there is no room for both.
+            Stand::Right => (at_right, low.max(minimap_bottom.min(viewport.1 - size.1))),
             Stand::Left => (at_left, low),
             Stand::LeftMiddle => (at_left, halfway),
             Stand::Middle => ((viewport.0 - size.0) / 2.0, halfway),
@@ -123,22 +135,39 @@ fn viewport_size(primary: &Query<&Window, With<PrimaryWindow>>) -> (f32, f32) {
         .unwrap_or((1280.0, 720.0))
 }
 
+/// Where the minimap ends, in the units of the anchor (its node is in `Val::Px`, like the
+/// windows'), or 0 while it has no place yet: `build_minimap` gives it one once its files load.
+fn bottom_of_minimap(minimap: &Query<&Node, (With<MinimapRoot>, Without<Stand>)>) -> f32 {
+    let Ok(node) = minimap.single() else {
+        return 0.0;
+    };
+    match (node.top, node.height) {
+        (Val::Px(top), Val::Px(height)) => top + height,
+        _ => 0.0,
+    }
+}
+
 /// Put the windows nobody has dragged where they stand.
 fn stand_windows(
     primary: Query<&Window, With<PrimaryWindow>>,
     mut windows: Query<(Ref<Stand>, &mut Node)>,
+    minimap: Query<&Node, (With<MinimapRoot>, Without<Stand>)>,
     mut last: Local<(f32, f32)>,
+    mut last_minimap_bottom: Local<f32>,
 ) {
     let viewport = viewport_size(&primary);
     let resized = std::mem::replace(&mut *last, viewport) != viewport;
+    let minimap_bottom = bottom_of_minimap(&minimap);
+    let minimap_moved =
+        std::mem::replace(&mut *last_minimap_bottom, minimap_bottom) != minimap_bottom;
     for (stand, mut node) in windows.iter_mut() {
-        if !resized && !stand.is_added() {
+        if !resized && !minimap_moved && !stand.is_added() {
             continue;
         }
         let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
             continue;
         };
-        let (right, top) = stand.anchor((w, h), viewport, hud_scale());
+        let (right, top) = stand.anchor((w, h), viewport, hud_scale(), minimap_bottom);
         node.right = Val::Px(right);
         node.top = Val::Px(top);
     }
@@ -208,16 +237,72 @@ mod test {
         let screen = (1440.0, 900.0);
         for s in [1.0, 1.5] {
             let (bag, shop) = ((388.0 * s, 408.0 * s), (254.0 * s, 370.0 * s));
-            let (bag_right, _) = Stand::Right.anchor(bag, screen, s);
-            let (shop_right, _) = Stand::LeftMiddle.anchor(shop, screen, s);
+            let (bag_right, _) = Stand::Right.anchor(bag, screen, s, 0.0);
+            let (shop_right, _) = Stand::LeftMiddle.anchor(shop, screen, s, 0.0);
             assert_eq!(bag_right, 80.0 * s);
             assert_eq!(screen.0 - shop_right - shop.0, 80.0 * s);
             assert!(bag_right + bag.0 < shop_right);
         }
         assert_eq!(
-            Stand::Right.anchor((388.0, 408.0), screen, 1.0),
+            Stand::Right.anchor((388.0, 408.0), screen, 1.0, 0.0),
             (80.0, 900.0 - 408.0 - 200.0)
         );
+    }
+
+    /// At the shipped HUD scale of 1.5 the original's rule puts the bag over the minimap on a
+    /// screen 900 or 1080 high. It stands under the minimap instead, flush with the bottom where
+    /// that leaves no room, and where the rule put it when that already cleared the minimap.
+    #[test]
+    fn the_bag_stands_under_the_minimap() {
+        let s = 1.5;
+        let bag = (388.0 * s, 408.0 * s);
+        // the minimap's register rect `892,6,140,184` (`ginterface.txt:807`): top 6, height 184
+        let minimap_bottom = (6.0 + 184.0) * s;
+        for (screen, top) in [
+            // under the minimap, which ends 285 down
+            ((1440.0, 900.0), 285.0),
+            ((1920.0, 1080.0), 285.0),
+            // the original's rule: 1440 - 612 - 300
+            ((2560.0, 1440.0), 528.0),
+            // no room for both: flush with the bottom, 720 - 612
+            ((1280.0, 720.0), 108.0),
+        ] {
+            let anchor = Stand::Right.anchor(bag, screen, s, minimap_bottom);
+            assert_eq!(anchor, (80.0 * s, top), "{screen:?}");
+        }
+    }
+
+    /// The minimap has no place until its files have loaded (`build_minimap`), and a window
+    /// is placed when it spawns: the bag moves under the minimap once that has its place.
+    #[test]
+    fn the_bag_moves_under_a_minimap_that_is_placed_after_it() {
+        let mut app = App::new();
+        app.add_systems(Update, stand_windows);
+        app.world_mut().spawn((
+            Window {
+                resolution: (1000, 500).into(),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let minimap = app.world_mut().spawn((MinimapRoot, Node::default())).id();
+        let bag = Node {
+            width: Val::Px(100.0),
+            height: Val::Px(100.0),
+            ..default()
+        };
+        let bag = app.world_mut().spawn((bag, Stand::Right)).id();
+        let top = |app: &App| anchor_of(app.world().get::<Node>(bag).unwrap()).unwrap().1;
+        app.update();
+        let before = top(&app);
+        {
+            let mut node = app.world_mut().get_mut::<Node>(minimap).unwrap();
+            node.top = Val::Px(10.0);
+            node.height = Val::Px(300.0);
+        }
+        app.update();
+        assert!(before < 310.0);
+        assert_eq!(top(&app), 310.0);
     }
 
     /// A window follows the resolution until the player drags it.
