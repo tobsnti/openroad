@@ -27,6 +27,7 @@ use packets::agent::prelude::{PetData, PetPlayerMounted, PetStateUpdate, PetUpda
 
 use crate::plugins::combat::{Dying, EntityDied, Slain};
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
@@ -64,7 +65,7 @@ pub fn interacts_as_character(kind: &RemoteEntity, is_cos: bool) -> bool {
     is_cos || matches!(kind, RemoteEntity::Player)
 }
 
-/// The summoner's character name, drawn under the COS's own name on its
+/// The summoner's character name, drawn over the COS's own name on its
 /// nameplate. A component rather than a field on [`CosEntity`], matching how
 /// `GuildTag` and `StallOwner`, the other lines of a nameplate, are carried.
 #[derive(Component, Debug, Clone)]
@@ -466,6 +467,7 @@ pub(super) fn respawn_grown_cos(
         &RemoteMovement,
         &MovementSpeed,
         Option<&CosOwner>,
+        Option<&WornSuit>,
     )>,
     riders: Query<(Entity, &RiderOf)>,
     mut commands: Commands,
@@ -480,7 +482,8 @@ pub(super) fn respawn_grown_cos(
         let Some(old_entity) = index.get(update.unique_id) else {
             continue;
         };
-        let Ok((cos, label, transform, movement, speed, owner)) = existing.get(old_entity) else {
+        let Ok((cos, label, transform, movement, speed, owner, suit)) = existing.get(old_entity)
+        else {
             continue;
         };
         let params = spawn::CosSpawnParams {
@@ -489,6 +492,7 @@ pub(super) fn respawn_grown_cos(
             kind: cos.kind,
             pet_name: None,
             owner_name: owner.map(|o| o.0.clone()),
+            suit: suit.copied(),
             owner_uid: cos.owner_uid,
             transform: *transform,
             movement: movement.clone(),

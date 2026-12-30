@@ -1953,6 +1953,7 @@ fn spawn_remote_entity(
             owner_uid,
             owner_bytes,
         } => {
+            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
             let cos = crate::plugins::cos::spawn::spawn_cos_entity(
                 commands,
                 asset_server,
@@ -1966,6 +1967,7 @@ fn spawn_remote_entity(
                     pet_name: pet_name.clone(),
                     // A mercenary has its owner's guild over its head instead.
                     owner_name: owner_name.clone().filter(|_| !kind.is_mercenary()),
+                    suit: job.map(WornSuit),
                     owner_uid: *owner_uid,
                     transform,
                     movement,
@@ -1978,13 +1980,8 @@ fn spawn_remote_entity(
             if let (Some(cos), Some((_, Some(mark), _))) = (cos, *owner_bytes) {
                 murder::mark(commands, cos, mark);
             }
-            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
-            match (cos, job) {
-                (Some(cos), Some(job)) => {
-                    commands.entity(cos).insert(WornSuit(job));
-                }
-                (Some(_), None) => {}
-                _ => warn!("network: no characterdata for COS ref {}", entity.ref_id),
+            if cos.is_none() {
+                warn!("network: no characterdata for COS ref {}", entity.ref_id);
             }
         }
         SpawnKind::Item {

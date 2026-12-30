@@ -35,7 +35,7 @@ use crate::assets::FontAssets;
 use crate::core::keys::{KeyAction, KeyActionsHeld, KeyAppExt};
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::config::nameplates::NameplateColors;
-use crate::plugins::cos::CosOwner;
+use crate::plugins::cos::{CosEntity, CosOwner, RiderOf};
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::foes::{Foes, Standing, WornSuit};
 use crate::plugins::hud::game_window::abs_node;
@@ -45,7 +45,7 @@ use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, W
 use crate::plugins::murder::Marked;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{
-    DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
+    DisplayName, DropRarity, NetworkEntities, RemoteEntity, SealDrop, UniqueMonster,
 };
 use crate::plugins::net::guild::crest::{CrestPictures, Crests};
 use crate::plugins::net::guild::GuildRoster;
@@ -198,11 +198,6 @@ pub struct NameplateAbove;
 #[derive(Component)]
 pub struct NameplateCrest;
 
-/// Marks the sub-line span child of a pooled plate: what stands *under* the
-/// name.
-#[derive(Component)]
-pub struct NameplateSubLines;
-
 /// The sprout of a beginner on a plate, hidden for everybody else.
 #[derive(Component)]
 pub struct NameplateSprout;
@@ -226,9 +221,8 @@ struct Label {
     name: String,
     color: Color,
     underlined: bool,
-    /// See [`sub_lines_text`].
-    below: String,
-    /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`].
+    /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`] or that of a
+    /// pet, [`owner_line`].
     above: Vec<(String, Color)>,
     crests: Crests,
     beginner: bool,
@@ -242,11 +236,12 @@ fn toggle_on(options: &GameOptions, id: u16) -> bool {
 }
 
 /// The toggle gating an entity kind's plate.
-fn plate_toggle(kind: RemoteEntity) -> Option<u16> {
+fn plate_toggle(kind: RemoteEntity, is_pet: bool) -> Option<u16> {
     match kind {
         RemoteEntity::Player => Some(OPT_OTHER_NAME),
-        RemoteEntity::Monster => Some(OPT_MONSTER_NAME),
-        RemoteEntity::Npc => Some(OPT_NPC_NAME),
+        RemoteEntity::Npc if !is_pet => Some(OPT_NPC_NAME),
+        // [F OpenVSRO, e404152d5]
+        RemoteEntity::Monster | RemoteEntity::Npc => Some(OPT_MONSTER_NAME),
         // ground items are governed by the KeyViewDropItem binding (id 3012),
         // not by a _SIGN toggle
         RemoteEntity::Item => None,
@@ -262,23 +257,18 @@ pub struct NameplateInput<'w, 's> {
     time: Res<'w, Time>,
     roster: Res<'w, GuildRoster>,
     foes: Foes<'w, 's>,
+    entities: Res<'w, NetworkEntities>,
 }
 
 /// The texts of a plate besides the name. The filters keep them apart from the
 /// names and from each other.
 #[derive(SystemParam)]
 pub struct NameplateLines<'w, 's> {
-    children: Query<'w, 's, &'static Children>,
-    below: Query<'w, 's, (&'static mut TextSpan, &'static mut TextColor), With<NameplateSubLines>>,
     above: Query<
         'w,
         's,
         (&'static mut Text, &'static mut TextColor),
-        (
-            With<NameplateAbove>,
-            Without<Nameplate>,
-            Without<NameplateSubLines>,
-        ),
+        (With<NameplateAbove>, Without<Nameplate>),
     >,
     sprouts: Query<
         'w,
@@ -316,20 +306,6 @@ pub struct NameplateLines<'w, 's> {
 }
 
 impl NameplateLines<'_, '_> {
-    /// See [`sub_lines_text`].
-    fn show_below(&mut self, plate: Entity, lines: String, color: Color) {
-        let children = self.children.get(plate).ok();
-        let span = children.and_then(|kids| kids.iter().find(|kid| self.below.contains(*kid)));
-        let Some((mut span, mut span_color)) = span.and_then(|kid| self.below.get_mut(kid).ok())
-        else {
-            return;
-        };
-        if span.0 != lines {
-            span.0 = lines;
-        }
-        span_color.set_if_neq(TextColor(color));
-    }
-
     fn show_above(&mut self, texts: [Entity; 2], lines: Vec<(String, Color)>) {
         let mut lines = lines.into_iter();
         for text in texts {
@@ -405,9 +381,8 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
         "" => format!("[{}]", tag.name),
         nickname => format!("[{} * {nickname}]", tag.name),
     };
-    let own_guild = roster.data.as_ref().map(|guild| &guild.name);
     let mut allies = roster.union.iter().flat_map(|union| &union.guilds);
-    let color = if own_guild == Some(&tag.name) {
+    let color = if is_own_guild(tag, roster) {
         colors.own_guild
     } else if allies.any(|guild| guild.name == tag.name) {
         colors.allied_guild
@@ -419,6 +394,11 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
     (line, color)
 }
 
+fn is_own_guild(tag: &GuildTag, roster: &GuildRoster) -> bool {
+    let own = roster.data.as_ref();
+    own.is_some_and(|guild| guild.name == tag.name)
+}
+
 /// The title over who keeps a stall, `[Title]`, and its colour [F OpenVSRO,
 /// e404152d5].
 fn stall_line(stall: &StallOwner, colors: &NameplateColors) -> Option<(String, Color)> {
@@ -426,17 +406,10 @@ fn stall_line(stall: &StallOwner, colors: &NameplateColors) -> Option<(String, C
     (!title.trim().is_empty()).then(|| (format!("[{title}]"), colors.stall))
 }
 
-/// The line under an entity's name, newline-prefixed so it appends to the name
-/// span: the summoner of a COS.
-///
-/// That is `[S]`: the spawn record carries `OwnerName` for every
-/// non-horse COS (`docs/re/systems/pet-growth-cos.md` §3) and nothing else
-/// consumes it, which is the whole of the evidence that vanilla draws it.
-fn sub_lines_text(cos_owner: Option<&CosOwner>) -> String {
-    let owner = cos_owner.filter(|owner| !owner.0.trim().is_empty());
-    owner
-        .map(|owner| format!("\n{}", owner.0))
-        .unwrap_or_default()
+/// The owner of a pet over its name, with a star in the suit of a job [F OpenVSRO, e404152d5].
+fn owner_line(owner: &CosOwner, suit: Option<&WornSuit>) -> String {
+    let star = if suit.is_some() { "*" } else { "" };
+    format!("{star}{}", owner.0)
 }
 
 /// The label colour per entity kind, from the configurable [`NameplateColors`].
@@ -460,14 +433,18 @@ fn label_color(
         RemoteEntity::Monster if unique => colors.unique_monster,
         RemoteEntity::Monster => colors.monster,
         RemoteEntity::Npc => colors.npc,
-        RemoteEntity::Player => match standing {
-            Standing::Foe => colors.enemy,
-            Standing::Outlaw(mark) => mark_color(colors, mark),
-            Standing::Friend | Standing::Stranger => colors.player,
-        },
+        RemoteEntity::Player => player_color(colors, standing),
         RemoteEntity::Item if seal => colors.item_rare,
         RemoteEntity::Item if drop.is_some_and(DropRarity::has_options) => colors.item_magic,
         RemoteEntity::Item => colors.item,
+    }
+}
+
+fn player_color(colors: &NameplateColors, standing: Standing) -> Color {
+    match standing {
+        Standing::Foe => colors.enemy,
+        Standing::Outlaw(mark) => mark_color(colors, mark),
+        Standing::Friend | Standing::Stranger => colors.player,
     }
 }
 
@@ -578,8 +555,6 @@ pub fn spawn_nameplate_pool(
                 Visibility::Hidden,
                 Pickable::IGNORE,
             ))
-            // filled per frame, and blanked for who has none
-            .with_child((NameplateSubLines, TextSpan::default(), font.clone()))
             .id();
         let name = commands
             .spawn((Node::default(), Pickable::IGNORE))
@@ -630,7 +605,7 @@ pub fn update_nameplates(
         Option<&GuildTag>,
         Option<&Crests>,
         Option<&StallOwner>,
-        Option<&CosOwner>,
+        Option<(&CosEntity, Option<&CosOwner>)>,
         Option<&DropRarity>,
         Has<SealDrop>,
         Option<&NameFlags>,
@@ -649,25 +624,19 @@ pub fn update_nameplates(
         ),
         With<Player>,
     >,
-    // The mount the local player is sitting on, so it can be skipped below.
-    rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
+    riders: Query<&RiderOf>,
     rides: Rides,
     mut lines: NameplateLines,
     occlusion: Occlusion,
-    mut plates: Query<
-        (
-            Entity,
-            &mut Nameplate,
-            &mut Text,
-            &mut TextFont,
-            &mut TextColor,
-            &mut Visibility,
-            Has<Underline>,
-        ),
-        // Bevy panics (B0001) unless this and [`NameplateLines`], which writes
-        // text colours too, exclude each other.
-        Without<NameplateSubLines>,
-    >,
+    mut plates: Query<(
+        Entity,
+        &mut Nameplate,
+        &mut Text,
+        &mut TextFont,
+        &mut TextColor,
+        &mut Visibility,
+        Has<Underline>,
+    )>,
     mut roots: Query<(&mut UiTransform, &mut GlobalZIndex), With<WorldAnchorRoot>>,
     mut commands: Commands,
 ) {
@@ -748,10 +717,8 @@ pub fn update_nameplates(
     let show_dropped_items = input.held.holds(VIEW_DROP_ITEM);
     let hover_bold = input.config.nameplates.hover_bold;
 
-    // A COS spawns as an NPC to inherit movement/selection/plates, so the
-    // mount you are riding would otherwise carry a plate right under the
-    // camera. Skipped before projection so it doesn't consume a pool slot.
-    let ridden = rider.single().ok().map(|rider| rider.0);
+    // No mount is named while somebody rides it [F OpenVSRO, e404152d5].
+    let ridden: EntityHashSet = riders.iter().map(|rider| rider.0).collect();
 
     let lines_above = |tag: Option<&GuildTag>, stall: Option<&StallOwner>| -> Vec<_> {
         let tag = tag.filter(|_| show_guild);
@@ -767,32 +734,44 @@ pub fn update_nameplates(
         })
     };
 
+    let own_color = |marked: Option<&Marked>| {
+        marked.map_or(colors.local_player, |marked| mark_color(&colors, marked.0))
+    };
+    // The owner of a pet has the colour of his own name there, and white out of sight
+    // [F OpenVSRO, e404152d5].
+    let owner_color = |owner: Option<u32>| {
+        let Some(owner) = owner.and_then(|uid| input.entities.get(uid)) else {
+            return Color::WHITE;
+        };
+        match local.get(owner) {
+            Ok((_, _, _, _, marked, ..)) => own_color(marked),
+            Err(_) => player_color(&colors, input.foes.standing(owner)),
+        }
+    };
+
     let is_beginner = |flags: Option<&NameFlags>| flags.is_some_and(|flags| flags.beginner());
     let mut labels: Vec<Label> = Vec::new();
-    for (
-        entity,
-        head,
-        name,
-        kind,
-        unique,
-        guild,
-        crests,
-        stall,
-        cos_owner,
-        drop,
-        seal,
-        flags,
-        suit,
-    ) in remotes.iter()
+    for (entity, head, name, kind, unique, guild, crests, stall, cos, drop, seal, flags, suit) in
+        remotes.iter()
     {
-        if Some(entity) == ridden {
+        if ridden.contains(&entity) {
             continue;
         }
         // The pet of a suit wears the suit of its owner too (`WornSuit`), and has no mark.
-        let suit = suit.filter(|_| matches!(kind, RemoteEntity::Player));
-        let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
-        let guild = guild.filter(|_| suit.is_none());
-        let above = lines_above(guild, stall);
+        let worn = suit.filter(|_| matches!(kind, RemoteEntity::Player));
+        let guild = guild.filter(|_| worn.is_none());
+        let toggle = plate_toggle(*kind, cos.is_some());
+        let is_on = toggle.is_none_or(|id| toggle_on(&options, id));
+        // Whoever is under the cursor shows his name, and with the guild lines so do all the
+        // members of the own guild [F OpenVSRO, e404152d5].
+        let is_member = show_guild && guild.is_some_and(|tag| is_own_guild(tag, &input.roster));
+        let shows_name = is_on || is_member || hovered.0 == Some(entity);
+        let owner = cos.filter(|_| is_on).and_then(|(pet, owner)| {
+            let line = owner_line(owner?, suit);
+            Some((line, owner_color(pet.owner_uid)))
+        });
+        let mut above = lines_above(guild, stall);
+        above.extend(owner);
         if !shows_name && above.is_empty() {
             continue;
         }
@@ -810,25 +789,29 @@ pub fn update_nameplates(
         let Some(at) = project(world) else {
             continue;
         };
-        let (name, below) = if shows_name {
-            (name.0.clone(), sub_lines_text(cos_owner))
+        let name = if shows_name {
+            name.0.clone()
         } else {
-            default()
+            String::new()
         };
-        let standing = input.foes.standing(entity);
+        let color = if cos.is_some() {
+            colors.pet
+        } else {
+            let standing = input.foes.standing(entity);
+            label_color(&colors, *kind, unique, standing, drop, seal)
+        };
         labels.push(Label {
             entity,
             rank: rank(entity, world),
             head: world,
             at,
             name,
-            color: label_color(&colors, *kind, unique, standing, drop, seal),
+            color,
             underlined: underlined(entity),
-            below,
             above,
             crests: crests_of(guild, crests),
             beginner: shows_name && is_beginner(flags),
-            job: suit.filter(|_| shows_name).map(|suit| suit.0),
+            job: worn.filter(|_| shows_name).map(|suit| suit.0),
         });
     }
     // our own character's plate (never a hover target)
@@ -854,9 +837,8 @@ pub fn update_nameplates(
                 head: world,
                 at,
                 name,
-                color: marked.map_or(colors.local_player, |marked| mark_color(&colors, marked.0)),
+                color: own_color(marked),
                 underlined: false,
-                below: String::new(),
                 above,
                 crests: crests_of(guild.as_ref(), None),
                 beginner: shows_name && is_beginner(flags),
@@ -892,7 +874,6 @@ pub fn update_nameplates(
                 commands.entity(slot).remove::<Underline>();
             }
             // a freed slot must not keep what else the previous entity had
-            lines.show_below(slot, String::new(), Color::WHITE);
             lines.show_above(plate.above, Vec::new());
             lines.show_crests(plate.crests, Crests::default());
             lines.show_sprout(plate.sprout, false);
@@ -941,8 +922,6 @@ pub fn update_nameplates(
         if font.font != face {
             font.font = face;
         }
-        // same size and colour as the name (§9-U4)
-        lines.show_below(slot, label.below, label.color);
         lines.show_above(plate.above, label.above);
         lines.show_crests(plate.crests, label.crests);
         lines.show_sprout(plate.sprout, label.beginner);
@@ -991,12 +970,14 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use packets::agent::character_data::JobInfo;
     use packets::agent::guild_union::UnionData;
+    use packets::agent::pet::CosKind;
     use packets::agent::prelude::NAME_FLAG_BEGINNER;
 
     use super::*;
     use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::guild::crest::tests::picture_of;
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::net::guild::war::War;
@@ -1483,14 +1464,74 @@ mod tests {
         assert_eq!(stall_line(&blank, &NameplateColors::default()), None);
     }
 
-    /// A COS carries its summoner's name under its own. Same blank rule as the
-    /// stall title — a horse's spawn record has no owner tail at all, so most
-    /// COS reach this with `None`.
+    /// [F OpenVSRO, e404152d5]
     #[test]
-    fn a_cos_shows_its_summoner_under_its_name() {
-        let owner = CosOwner("Roland".to_string());
-        assert_eq!(sub_lines_text(None), "");
-        assert_eq!(sub_lines_text(Some(&owner)), "\nRoland");
-        assert_eq!(sub_lines_text(Some(&CosOwner(" ".into()))), "");
+    fn a_pet_is_yellow_under_its_owner_and_has_no_name_while_somebody_rides_it() {
+        let mut app = app();
+        let roland = stand(&mut app, "Roland", 100);
+        app.world_mut().entity_mut(roland).insert(NetworkId(7));
+        let pet = |app: &mut App, name: &str, owner_uid, owner: &str| {
+            let pet = stand(app, name, 110);
+            let cos = CosEntity {
+                kind: CosKind::GrowthPet,
+                owner_uid: Some(owner_uid),
+            };
+            let body = (RemoteEntity::Npc, cos, CosOwner(owner.into()));
+            app.world_mut().entity_mut(pet).insert(body);
+            pet
+        };
+        let fang = pet(&mut app, "Fang", 7, "Roland");
+        let paw = pet(&mut app, "Paw", 8, "somebody out of sight");
+        app.world_mut()
+            .entity_mut(paw)
+            .insert(WornSuit(Job::Trader));
+        app.update();
+
+        let colors = NameplateColors::default();
+        let none = (String::new(), Color::WHITE);
+        let of_roland = ("Roland".to_owned(), colors.player);
+        let of_the_other = ("*somebody out of sight".to_owned(), Color::WHITE);
+        let paw_shown = ("Paw".to_owned(), [of_the_other, none.clone()]);
+        let expected = [
+            ("Fang".to_owned(), [of_roland, none.clone()]),
+            paw_shown.clone(),
+            ("Roland".to_owned(), [none.clone(), none.clone()]),
+        ];
+        assert_eq!(plates(&mut app), expected);
+        let slot = names(&mut app)["Fang"];
+        let color = app.world().get::<TextColor>(slot).expect("a colour");
+        assert_eq!(color.0, colors.pet);
+
+        app.world_mut().entity_mut(roland).insert(RiderOf(fang));
+        app.update();
+        let roland_shown = ("Roland".to_owned(), [none.clone(), none]);
+        assert_eq!(plates(&mut app), [paw_shown, roland_shown.clone()]);
+
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(OPT_MONSTER_NAME, false);
+        app.update();
+        assert_eq!(plates(&mut app), [roland_shown]);
+    }
+
+    /// [F OpenVSRO, e404152d5]
+    #[test]
+    fn with_the_names_off_the_cursor_and_the_own_guild_still_show_theirs() {
+        let mut app = app();
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(record());
+        let member = stand(&mut app, "member", 100);
+        let tag = GuildTag {
+            name: "Roadmen".to_owned(),
+            granted_nick: String::new(),
+        };
+        app.world_mut().entity_mut(member).insert(tag);
+        let stranger = stand(&mut app, "stranger", 110);
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(OPT_OTHER_NAME, false);
+        app.update();
+        assert!(names(&mut app).into_keys().eq(["member"]));
+
+        app.insert_resource(HoveredEntity(Some(stranger)));
+        app.update();
+        assert!(names(&mut app).into_keys().eq(["member", "stranger"]));
     }
 }
