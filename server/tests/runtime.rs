@@ -408,25 +408,24 @@ fn clients_that_do_not_read_hold_nobody_up() {
     }
 }
 
-/// The title screens go on while logins wait, here for a store that stands
+/// The title screens go on while logins wait, here for a world that stands
 /// still, although there are more of them than are answered at once.
 #[test]
 fn logins_that_wait_hold_no_other_gateway_client_up() {
     let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
-    let (go_on, wait) = mpsc::channel::<()>();
-    server.act(|world| {
-        world.ask(Box::new(move |_| {
-            let _ = wait.recv();
-            Ok(None)
-        }))
+    let (go_on, wait) = mpsc::sync_channel(0);
+    thread::scope(|threads| {
+        threads.spawn(|| server.act(move |_| wait.iter().last()));
+        // Once the world has taken this, it waits for the next.
+        go_on.send(()).unwrap();
+        let mut logins: Vec<Wire> = (0..20).map(|_| Wire::connect(server.gateway)).collect();
+        logins.iter_mut().for_each(ask_to_login);
+        identify(&mut Wire::connect(server.gateway));
+        drop(go_on);
+        for login in &mut logins {
+            assert_eq!(login.recv().0, 0xA102);
+        }
     });
-    let mut logins: Vec<Wire> = (0..20).map(|_| Wire::connect(server.gateway)).collect();
-    logins.iter_mut().for_each(ask_to_login);
-    identify(&mut Wire::connect(server.gateway));
-    drop(go_on);
-    for login in &mut logins {
-        assert_eq!(login.recv().0, 0xA102);
-    }
 }
 
 /// A client that reads slowly is not one that does not read: over twice the
