@@ -1,636 +1,371 @@
-//! The COS window's grab-settings page — `ifcossetup.txt`, page 3 of the shell.
+//! The settings of a grab pet: whether it picks up, whose things and which `[F OpenVSRO,
+//! e404152d5: CIFCOSSetup]`. The player's file `ifcossetup.txt` lays the page out but for the two
+//! options of either choice, which the original places in its code as well.
 //!
-//! Idea: `docs/re/systems/pet-pick-cos.md` §3 states the verdict this module is
-//! built on — **the page IS the flag set, no more and no less**. `ifcossetup.txt`
-//! maps 1:1 onto `PickPetSettings`: one radio row per boolean pair, one checkbox
-//! per item category, OK/Cancel. So an extra control here would be invented
-//! scope and a missing one a dropped feature, and the test at the bottom is what
-//! holds that line.
-//!
-//! The doc's **negative result** is load-bearing and is why this page has three
-//! checkboxes rather than six: `UIIT_STT_COSNEWUI_PICKUP_{ASSORTMENT_EXCEPTION,
-//! MATERIAL, BULLET}` exist in `textuisystem.txt` and would suggest flag bits
-//! 8/16/32 — but they are placed in **zero** resinfo files, so 1.188's page is
-//! exactly three checkboxes and two radios. No extra bit is invented here.
-//!
-//! `AttackPetSettings::OFFENSIVE` gets **no** control: `ifcossetup.txt` declares
-//! none, and the attack pet has no settings page of its own in the 1.188 tree.
-//! The wire type stays handled on the ack side.
-//!
-//! Edits are staged, not optimistic. A toggle changes the *edited* value; OK
-//! sends `0x7420` and Cancel reverts to the last value the server confirmed —
-//! which is what `docs/re/systems/pet-pick-cos.md` §3's OK/Cancel row means.
+//! The pet keeps to its own settings until those picked here are applied and the server has
+//! confirmed them. The strings of the game name three more kinds of things, among them
+//! `UIIT_STT_COSNEWUI_PICKUP_MATERIAL`: no file places them, so there is no box for them.
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui_widgets::{Activate, Button};
-
+use bevy::ui::{Checked, InteractionDisabled};
+use bevy::ui_widgets::{Activate, Button, ValueChange};
 use packets::agent::pet::{
-    CosKind, PetSettingsChangeRequest, PetSettingsChangeResponse, PickPetSettings,
-    PET_SETTINGS_TYPE_CASH,
+    CosKind, PetSettingsChangeRequest, PickPetSettings, PET_SETTINGS_TYPE_CASH,
 };
+use sro_ui::skin::CheckedImage;
 
-use crate::assets::resinfo::interface_text::font_index_px;
+use super::inventory::section;
+use super::model::{CosPage, CosWindowState};
+use super::state::{Cos, CosState};
+use super::ui::CosPageRoot;
+use crate::assets::resinfo::interface_text::layout::WindowResinfo;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
-use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::game_window::{abs_node, text_line};
-use crate::plugins::hud::scale::text_px;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::hud::layout::spawn_controls;
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::textdata::Tables;
+use crate::plugins::ui_v2::style::ImageButtonStyle;
 
-// --- Layout constants (resinfo/ifcossetup.txt, page-local units) ------------
+const FILE: &str = "media://resinfo/ifcossetup.txt";
+const SECTION: &str = "Create";
 
-/// `GDR_COS_SETUP_INNER_BOX:CIFFrame` (`:414`, `11,11,308,291`), `opt_inner_box_`.
-const INNER_BOX_RECT: (f32, f32, f32, f32) = (11.0, 11.0, 308.0, 291.0);
-const INNER_BOX_DIR: &str = "media://interface/option/opt_inner_box_";
-const INNER_BOX_PIECE: f32 = 4.0;
-/// `GDR_COS_SETUP_BG_TILE:CIFNormalTile` (`:395`, `31,39,268,251`).
-const BG_TILE_RECT: (f32, f32, f32, f32) = (31.0, 39.0, 268.0, 251.0);
-const BG_TILE_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj";
-/// `GDR_COS_SETUP_TITEL_NAME_STA` (`:376`, `44,16,246,11`, HAlign 1).
-const TITLE_RECT: (f32, f32, f32, f32) = (44.0, 16.0, 246.0, 11.0);
-
-/// The three option groups, top to bottom: the `opt_video_tab` header tab
-/// (`:357,:319,:281`, art-sized — `opt_video_tab.ddj` measured **124x28**), the
-/// `int_window_` frame (`:338,:300,:262`) and the group's label
-/// (`:243,:224,:205`).
-struct OptionGroup {
-    tab_pos: (f32, f32),
-    frame_rect: (f32, f32, f32, f32),
-    label_rect: (f32, f32, f32, f32),
-    label_key: &'static str,
-    label_fallback: &'static str,
-}
-const TAB_ART: (f32, f32) = (124.0, 28.0);
-const TAB_DDJ: &str = "media://interface/option/opt_video_tab.ddj";
-const GROUP_FRAME_DIR: &str = "media://interface/inventory/int_window_";
-const GROUP_FRAME_PIECE: f32 = 16.0;
-const OPTION_GROUPS: [OptionGroup; 3] = [
-    OptionGroup {
-        tab_pos: (21.0, 37.0),
-        frame_rect: (22.0, 64.0, 286.0, 42.0),
-        label_rect: (32.0, 47.0, 102.0, 11.0),
-        label_key: "UIIT_STT_COSNEWUI_PICKUP_SWITCH",
-        label_fallback: "Grab function",
-    },
-    OptionGroup {
-        tab_pos: (21.0, 110.0),
-        frame_rect: (22.0, 137.0, 286.0, 42.0),
-        label_rect: (32.0, 120.0, 102.0, 11.0),
-        label_key: "UIIT_STT_COSNEWUI_PICKUPITEM_SET",
-        label_fallback: "Target grab authority",
-    },
-    OptionGroup {
-        tab_pos: (21.0, 186.0),
-        frame_rect: (22.0, 210.0, 286.0, 42.0),
-        label_rect: (32.0, 194.0, 102.0, 11.0),
-        label_key: "UIIT_STT_COSNEWUI_PICKUPITEM_ASSORTMENT",
-        label_fallback: "Target item",
-    },
+// The numbers of the controls in the file.
+const BOXES: [(i32, u32); 3] = [
+    (25, PickPetSettings::GOLD),
+    (26, PickPetSettings::EQUIPMENT),
+    (27, PickPetSettings::OTHER_ITEMS),
 ];
+const APPLY: i32 = 40;
+const RESET: i32 = 41;
 
-/// `GDR_COS_SETUP_ONOFF_RADIOBTN:CIFRadioButton` (`:186`, `37,78,260,16`) —
-/// the grab on/off pair, `PickPetSettings::ENABLED`.
-const ONOFF_ROW: (f32, f32, f32, f32) = (37.0, 78.0, 260.0, 16.0);
-/// `GDR_COS_SETUP_SCOPE_RADIOBTN:CIFRadioButton` (`:167`, `37,150,260,16`) —
-/// own-drops vs all-drops, `PickPetSettings::GRAB_ALL_ITEMS`.
-const SCOPE_ROW: (f32, f32, f32, f32) = (37.0, 150.0, 260.0, 16.0);
-/// `com_radiobutton_off/_on.ddj`, both measured 16x16 (R5G6B5, alpha-less).
-const RADIO_SIZE: (f32, f32) = (16.0, 16.0);
-const RADIO_OFF_DDJ: &str = "media://interface/ifcommon/com_radiobutton_off.ddj";
-const RADIO_ON_DDJ: &str = "media://interface/ifcommon/com_radiobutton_on.ddj";
-/// **Ours, not the data's**: a `CIFRadioButton` is declared as *one* 260x16 row
-/// carrying *two* options, and the resinfo says nothing about where inside that
-/// row each option sits — the engine lays them out. We split the row in half
-/// (option 2 at +130) and put each caption 20 px right of its dot, which keeps
-/// both options inside the authored row and is reversible in one constant.
-const RADIO_OPTION_PITCH: f32 = 130.0;
-const RADIO_LABEL_INSET: f32 = 20.0;
-
-/// `GDR_COS_SETUP_TARGET_CHECKBOX_1/2/3` (`:148,:129,:110`, all art-sized —
-/// `com_checkbutton_off.ddj` measured 16x16) with their labels
-/// (`:91,:72,:53`). Order is file order 1..3 = Gold / Equipment / Other.
-const CHECKBOX_SIZE: (f32, f32) = (16.0, 16.0);
-const CHECK_OFF_DDJ: &str = "media://interface/ifcommon/com_checkbutton_off.ddj";
-const CHECK_ON_DDJ: &str = "media://interface/ifcommon/com_checkbutton_on.ddj";
-const CHECKBOXES: [((f32, f32), (f32, f32, f32, f32), u32, &str, &str); 3] = [
-    (
-        (37.0, 224.0),
-        (58.0, 226.0, 49.0, 11.0),
-        PickPetSettings::GOLD,
-        "UIIT_STT_GOLD",
-        "Gold",
-    ),
-    (
-        (108.0, 224.0),
-        (129.0, 226.0, 70.0, 11.0),
-        PickPetSettings::EQUIPMENT,
-        "UIIT_STT_COSNEWUI_PICKUP_EQUIPITEM",
-        "Equipment",
-    ),
-    (
-        (205.0, 224.0),
-        (225.0, 226.0, 70.0, 11.0),
-        PickPetSettings::OTHER_ITEMS,
-        "UIIT_STT_COSNEWUI_PICKUP_ETCITEM",
-        "Other items",
-    ),
-];
-
-/// `GDR_COS_SETUP_OK_BTN` (`:34`, `83,263,0,0`) and `_CANCEL_BTN` (`:15`,
-/// `171,263,0,0`), both art-sized `com_button.ddj`, measured **76x24**.
-const OK_POS: (f32, f32) = (83.0, 263.0);
-const CANCEL_POS: (f32, f32) = (171.0, 263.0);
-const BUTTON_SIZE: (f32, f32) = (76.0, 24.0);
-const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
-
-/// `FontColor=255,255,255,255` on every control but the three group labels.
-const TEXT_COLOR: Color = Color::srgb(1.0, 1.0, 1.0);
-/// `FontColor=255,239,218,164` — the three group labels (`:239,:220,:201`).
-const GROUP_LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255.0);
-
-// --- State ------------------------------------------------------------------
-
-/// The page's staged edit of the summoned pick pet's settings.
-///
-/// `confirmed` is the last value the **server** stated; `edited` is what the
-/// controls show. OK sends `edited` and Cancel throws it away — the client
-/// never treats its own click as the truth.
-#[derive(Resource, Default, Debug, PartialEq, Eq)]
-pub struct CosSetupState {
-    pub confirmed: PickPetSettings,
-    pub edited: PickPetSettings,
+/// A choice between two options, side by side on their control of the file.
+struct Choice {
+    id: i32,
+    bit: u32,
+    /// From one option to the next, and how wide its words are.
+    pitch: f32,
+    words: f32,
+    /// What each says, and whether the bit is set with it.
+    options: [((&'static str, &'static str), bool); 2],
 }
 
-impl CosSetupState {
-    /// Flip one flag in the staged value.
-    pub fn toggle(&mut self, bit: u32) {
-        self.edited = PickPetSettings(self.edited.0 ^ bit);
-    }
-
-    /// Adopt a server-stated value, discarding any staged edit.
-    pub fn confirm(&mut self, settings: PickPetSettings) {
-        self.confirmed = settings;
-        self.edited = settings;
-    }
-
-    pub fn is_set(&self, bit: u32) -> bool {
-        self.edited.0 & bit != 0
-    }
-}
-
-/// A checkbox or radio dot bound to one settings bit.
-#[derive(Component, Clone, Copy)]
-pub struct CosSetupToggle {
-    /// The flag the control edits.
-    pub bit: u32,
-    /// `true` for the control that is lit when the bit is **set**; the other
-    /// half of a radio pair carries `false`.
-    pub on_state: bool,
-}
-
-/// The two page commands.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
-pub enum CosSetupCommand {
-    Ok,
-    Cancel,
-}
-
-// --- Spawning ---------------------------------------------------------------
-
-/// Fill the Setup page container with `ifcossetup.txt`.
-pub fn build_setup_page(
-    page: &mut ChildSpawnerCommands,
-    asset_server: &AssetServer,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-    s: f32,
-) {
-    let text_font = |size: f32| TextFont {
-        font: fonts.two.clone().into(),
-        font_size: FontSize::Px(text_px(size, s)),
-        ..default()
-    };
-    let image = |rect: (f32, f32, f32, f32), path: String| {
-        (
-            abs_node(rect, s),
-            ImageNode {
-                image: asset_server.load(path),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        )
-    };
-    let label = |rect: (f32, f32, f32, f32), text: String, color: Color, justify: Justify| {
-        (
-            Text::new(text),
-            TextColor(color),
-            text_line(fonts, 0, justify, rect),
-        )
-    };
-
-    // background tile, then the inner box ring over it
-    page.spawn((
-        abs_node(BG_TILE_RECT, s),
-        ImageNode {
-            image: asset_server.load(BG_TILE_DDJ),
-            image_mode: NodeImageMode::Tiled {
-                tile_x: true,
-                tile_y: true,
-                stretch_value: s,
-            },
-            ..default()
-        },
-        Pickable::IGNORE,
-    ));
-    let (bx, by, bw, bh) = INNER_BOX_RECT;
-    for ((x, y, w, h), piece) in ring(bw, bh, INNER_BOX_PIECE) {
-        page.spawn(image(
-            (bx + x, by + y, w, h),
-            format!("{INNER_BOX_DIR}{piece}.ddj"),
-        ));
-    }
-    page.spawn(label(
-        TITLE_RECT,
-        ui_strings
-            .get_or(
-                "UIIT_STT_COSNEWUI_TECHNOLOGY_ITEMAUTOPICKUP",
-                "Item auto-grab",
-            )
-            .to_string(),
-        TEXT_COLOR,
-        Justify::Center,
-    ));
-
-    for group in OPTION_GROUPS {
-        page.spawn(image(
-            (group.tab_pos.0, group.tab_pos.1, TAB_ART.0, TAB_ART.1),
-            TAB_DDJ.to_string(),
-        ));
-        let (fx, fy, fw, fh) = group.frame_rect;
-        for ((x, y, w, h), piece) in ring(fw, fh, GROUP_FRAME_PIECE) {
-            page.spawn(image(
-                (fx + x, fy + y, w, h),
-                format!("{GROUP_FRAME_DIR}{piece}.ddj"),
-            ));
-        }
-        page.spawn(label(
-            group.label_rect,
-            ui_strings
-                .get_or(group.label_key, group.label_fallback)
-                .to_string(),
-            GROUP_LABEL_COLOR,
-            Justify::Left,
-        ));
-    }
-
-    // the two radio rows: bit, then the ON option and the OFF option
-    for (row, bit, options) in [
-        (
-            ONOFF_ROW,
-            PickPetSettings::ENABLED,
-            [
-                ("UIIT_STT_COSNEWUI_PICKUP_SWITCH_ON", "ON", true),
-                ("UIIT_STT_COSNEWUI_PICKUP_SWITCH_OFF", "OFF", false),
-            ],
-        ),
-        (
-            SCOPE_ROW,
-            PickPetSettings::GRAB_ALL_ITEMS,
-            [
-                (
-                    "UIIT_STT_COSNEWUI_PICKUPITEM_ASSORTMENT_ALL",
-                    "Grab all items",
-                    true,
-                ),
+/// `[F OpenVSRO, e404152d5: CIFCOSSetup::OnCreate]`
+const CHOICES: [Choice; 2] = [
+    Choice {
+        id: 20,
+        bit: PickPetSettings::ENABLED,
+        pitch: 71.0,
+        words: 49.0,
+        options: [
+            (("UIIT_STT_COSNEWUI_PICKUP_SWITCH_ON", "ON"), true),
+            (("UIIT_STT_COSNEWUI_PICKUP_SWITCH_OFF", "OFF"), false),
+        ],
+    },
+    Choice {
+        id: 22,
+        bit: PickPetSettings::GRAB_ALL_ITEMS,
+        pitch: 168.0,
+        words: 102.0,
+        options: [
+            (
                 (
                     "UIIT_STT_COSNEWUI_PICKUPITEM_ASSORTMENT_SELF",
                     "Grab only my items",
-                    false,
                 ),
-            ],
-        ),
-    ] {
-        for (index, (key, fallback, on_state)) in options.into_iter().enumerate() {
-            let x = row.0 + index as f32 * RADIO_OPTION_PITCH;
-            page.spawn((
-                CosSetupToggle { bit, on_state },
-                Button,
-                Hovered::default(),
-                abs_node((x, row.1, RADIO_SIZE.0, RADIO_SIZE.1), s),
-                ImageNode {
-                    image: asset_server.load(RADIO_OFF_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ))
-            .observe(on_toggle);
-            page.spawn(label(
+                false,
+            ),
+            (
                 (
-                    x + RADIO_LABEL_INSET,
-                    row.1 + 2.0,
-                    RADIO_OPTION_PITCH - RADIO_LABEL_INSET,
-                    11.0,
+                    "UIIT_STT_COSNEWUI_PICKUPITEM_ASSORTMENT_ALL",
+                    "Grab all items",
                 ),
-                ui_strings.get_or(key, fallback).to_string(),
-                TEXT_COLOR,
-                Justify::Left,
+                true,
+            ),
+        ],
+    },
+];
+
+/// Beside the mark of an option, whose side is 16, stand its words
+/// `[F OpenVSRO, e404152d5: CIFRadioButton::CreateButtons]`.
+const MARK: f32 = 16.0;
+const WORDS: (f32, f32, f32) = (20.0, 3.0, 12.0);
+
+/// What is picked on the page.
+#[derive(Resource, Default)]
+pub struct PickedSettings(u32);
+
+impl PickedSettings {
+    fn set(&mut self, bit: u32, is_set: bool) {
+        self.0 = if is_set { self.0 | bit } else { self.0 & !bit };
+    }
+}
+
+/// An option or a box: it is lit while the bit is set, or while it is not.
+#[derive(Component, Clone, Copy)]
+pub struct Mark {
+    bit: u32,
+    lit_when: bool,
+}
+
+#[derive(Component)]
+pub struct ApplyButton;
+
+pub fn draw_setup_page(
+    pages: Query<(Entity, &CosPageRoot), Without<Children>>,
+    mut resinfo: WindowResinfo,
+    tables: Res<Tables>,
+    fonts: Res<FontAssets>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let mut pages = pages.iter();
+    let Some((page, _)) = pages.find(|(_, root)| root.0 == CosPage::Setup) else {
+        return;
+    };
+    let Some(controls) = resinfo.read("cos settings", FILE, |file| section(file, SECTION)) else {
+        return;
+    };
+    let s = hud_scale();
+    let drawn = spawn_controls(
+        &mut commands,
+        &asset_server,
+        &tables.ui_strings,
+        &TextFont::from(fonts.nine.clone()),
+        controls.iter(),
+        page,
+        s,
+    );
+    for (id, bit) in BOXES {
+        if let Some(&tick) = drawn.by_id.get(&id) {
+            let mark = Mark {
+                bit,
+                lit_when: true,
+            };
+            commands.entity(tick).insert(mark).observe(on_tick);
+        }
+    }
+    if let Some(&button) = drawn.by_id.get(&APPLY) {
+        commands
+            .entity(button)
+            .insert(ApplyButton)
+            .observe(on_apply);
+    }
+    if let Some(&button) = drawn.by_id.get(&RESET) {
+        commands.entity(button).observe(on_reset);
+    }
+
+    let [off, on] = ["off", "on"].map(|state| {
+        let art = format!("media://interface/ifcommon/com_radiobutton_{state}.ddj");
+        asset_server.load(art)
+    });
+    let faces = ImageButtonStyle {
+        normal: off.clone(),
+        press: on.clone(),
+        ..default()
+    };
+    for choice in CHOICES {
+        let Some(&group) = drawn.by_id.get(&choice.id) else {
+            continue;
+        };
+        for (at, ((key, fallback), lit_when)) in [0.0, choice.pitch].into_iter().zip(choice.options)
+        {
+            let mark = Mark {
+                bit: choice.bit,
+                lit_when,
+            };
+            let image = ImageNode {
+                image: off.clone(),
+                image_mode: NodeImageMode::Stretch,
+                ..default()
+            };
+            let face = (image, faces.clone(), CheckedImage(on.clone()));
+            let node = abs_node((at, 0.0, MARK, MARK), s);
+            let mut button = commands.spawn((mark, Button, Hovered::default(), node, face));
+            button.insert(ChildOf(group)).observe(on_pick);
+            let (right, down, height) = WORDS;
+            let line = (at + right, down, choice.words, height);
+            commands.spawn((
+                Text::new(tables.ui_strings.get_or(key, fallback)),
+                TextColor(Color::WHITE),
+                text_line(&fonts, 0, Justify::Left, line),
+                ChildOf(group),
             ));
         }
     }
+}
 
-    // the three category checkboxes + their labels
-    for (pos, label_rect, bit, key, fallback) in CHECKBOXES {
-        page.spawn((
-            CosSetupToggle {
-                bit,
-                on_state: true,
-            },
-            Button,
-            Hovered::default(),
-            abs_node((pos.0, pos.1, CHECKBOX_SIZE.0, CHECKBOX_SIZE.1), s),
-            ImageNode {
-                image: asset_server.load(CHECK_OFF_DDJ),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-        ))
-        .observe(on_toggle);
-        page.spawn(label(
-            label_rect,
-            ui_strings.get_or(key, fallback).to_string(),
-            TEXT_COLOR,
-            Justify::Left,
-        ));
+fn settings_of_pet(cos: &CosState) -> Option<u32> {
+    cos.first_of_kind(CosKind::GrabPet).map(Cos::settings)
+}
+
+/// The page starts from the settings of the pet, whenever it is turned to and when they change
+/// `[F OpenVSRO, e404152d5: CIFCOS::ShowSetupWindow, CNetProcessIn::OnPetStateUpdate]`.
+pub fn follow_pet(
+    cos: Res<CosState>,
+    window: Res<CosWindowState>,
+    mut last: Local<Option<u32>>,
+    mut picked: ResMut<PickedSettings>,
+) {
+    let now = settings_of_pet(&cos);
+    if window.is_changed() || now != *last {
+        picked.0 = now.unwrap_or(0);
+        *last = now;
     }
+}
 
-    // OK / Cancel
-    for (pos, command, key, fallback) in [
-        (OK_POS, CosSetupCommand::Ok, "UIIS_CTL_CONFIRM", "OK"),
-        (
-            CANCEL_POS,
-            CosSetupCommand::Cancel,
-            "UIIS_CTL_CANCEL",
-            "Cancel",
-        ),
-    ] {
-        page.spawn((
-            command,
-            Button,
-            Hovered::default(),
-            abs_node((pos.0, pos.1, BUTTON_SIZE.0, BUTTON_SIZE.1), s),
-            ImageNode {
-                image: asset_server.load(BUTTON_DDJ),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-        ))
-        .observe(on_command)
-        .with_children(|button| {
-            button.spawn((
-                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                text_font(font_index_px(0)),
-                TextColor(TEXT_COLOR),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(5.0 * s),
-                    width: Val::Percent(100.0),
-                    ..default()
-                },
-                Pickable::IGNORE,
-            ));
+/// Lights what is picked. There is nothing to apply while the pet has these settings already
+/// `[F OpenVSRO, e404152d5: CIFCOSSetup::UpdateApplyButton]`.
+pub fn show_picked(
+    picked: Res<PickedSettings>,
+    cos: Res<CosState>,
+    new: Query<(), Added<Mark>>,
+    marks: Query<(Entity, &Mark)>,
+    apply: Query<Entity, With<ApplyButton>>,
+    mut commands: Commands,
+) {
+    if !picked.is_changed() && new.is_empty() {
+        return;
+    }
+    let settings = picked.0;
+    for (entity, mark) in &marks {
+        let is_set = settings & mark.bit != 0;
+        if is_set == mark.lit_when {
+            commands.entity(entity).insert(Checked);
+        } else {
+            commands.entity(entity).remove::<Checked>();
+        }
+    }
+    let is_new = settings_of_pet(&cos).is_some_and(|now| now != settings);
+    for button in &apply {
+        if is_new {
+            commands.entity(button).remove::<InteractionDisabled>();
+        } else {
+            commands.entity(button).insert(InteractionDisabled);
+        }
+    }
+}
+
+fn on_pick(click: On<Activate>, marks: Query<&Mark>, mut picked: ResMut<PickedSettings>) {
+    if let Ok(mark) = marks.get(click.entity) {
+        picked.set(mark.bit, mark.lit_when);
+    }
+}
+
+fn on_tick(tick: On<ValueChange<bool>>, marks: Query<&Mark>, mut picked: ResMut<PickedSettings>) {
+    if let Ok(mark) = marks.get(tick.source) {
+        picked.set(mark.bit, tick.value);
+    }
+}
+
+fn on_apply(_: On<Activate>, picked: Res<PickedSettings>, cos: Res<CosState>, out: NetOut) {
+    if let Some(pet) = cos.first_of_kind(CosKind::GrabPet) {
+        out.send(PetSettingsChangeRequest {
+            unique_id: pet.unique_id,
+            settings_type: PET_SETTINGS_TYPE_CASH,
+            settings: picked.0,
         });
     }
 }
 
-/// The 8 pieces of a `*_` frame ring over a `w x h` box, at `p` px pieces.
-///
-/// Shared with [`super::inventory`], whose `opt_inner_box_` panel is the same
-/// kit at the same 4 px, rather than letting the bag grow a fourth copy of
-/// this arithmetic.
-pub(super) fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
-    [
-        ((0.0, 0.0, p, p), "left_up"),
-        ((p - 1.0, 0.0, w - 2.0 * p + 2.0, p), "mid_up"),
-        ((w - p, 0.0, p, p), "right_up"),
-        ((0.0, p - 1.0, p, h - 2.0 * p + 2.0), "left_side"),
-        ((w - p, p - 1.0, p, h - 2.0 * p + 2.0), "right_side"),
-        ((0.0, h - p, p, p), "left_down"),
-        ((p - 1.0, h - p, w - 2.0 * p + 2.0, p), "mid_down"),
-        ((w - p, h - p, p, p), "right_down"),
-    ]
-}
-
-// --- Behaviour --------------------------------------------------------------
-
-/// A control was clicked: stage the edit. A radio's OFF half clears the bit and
-/// its ON half sets it; a checkbox flips its own.
-fn on_toggle(
-    activate: On<Activate>,
-    toggles: Query<&CosSetupToggle>,
-    mut setup: ResMut<CosSetupState>,
-) {
-    let Ok(toggle) = toggles.get(activate.entity) else {
-        return;
-    };
-    if toggle.on_state == setup.is_set(toggle.bit) {
-        return;
-    }
-    setup.toggle(toggle.bit);
-}
-
-/// OK sends `0x7420` with the staged value; Cancel drops it.
-fn on_command(
-    activate: On<Activate>,
-    commands: Query<&CosSetupCommand>,
-    mut setup: ResMut<CosSetupState>,
-    cos: Res<CosState>,
-    out: NetOut,
-) {
-    let Ok(command) = commands.get(activate.entity) else {
-        return;
-    };
-    match command {
-        CosSetupCommand::Cancel => setup.edited = setup.confirmed,
-        CosSetupCommand::Ok => {
-            let Some(pet) = cos.first_of_kind(CosKind::GrabPet) else {
-                return;
-            };
-            out.send(PetSettingsChangeRequest {
-                unique_id: pet.unique_id,
-                settings_type: PET_SETTINGS_TYPE_CASH,
-                settings: setup.edited.0,
-            });
-        }
-    }
-}
-
-/// Seed the page from `0x30C8` and adopt every `0xB420` the server sends —
-/// including an unsolicited one, which is how the server reports that it turned
-/// grabbing off on a full bag (`pet-pick-cos.md` §3, `COSPETERR_CANT_PICKITEM1`).
-pub fn apply_cos_settings(
-    mut acks: MessageReader<PetSettingsChangeResponse>,
-    cos: Res<CosState>,
-    mut setup: ResMut<CosSetupState>,
-) {
-    for ack in acks.read() {
-        if ack.result != 1 {
-            // A rejected change leaves the confirmed value standing; the page
-            // snaps back to it rather than keeping an edit the server refused.
-            setup.edited = setup.confirmed;
-            continue;
-        }
-        if let (Some(PET_SETTINGS_TYPE_CASH), Some(settings)) = (ack.settings_type, ack.settings) {
-            setup.confirm(PickPetSettings(settings));
-        }
-    }
-    // The page starts from the flags the pet was summoned with, which are there before the
-    // first ack.
-    if cos.is_changed() {
-        if let Some(pet) = cos.first_of_kind(CosKind::GrabPet) {
-            if let Some(flags) = pet.body.settings {
-                setup.confirm(PickPetSettings(flags));
-            }
-        }
-    }
-}
-
-/// Mirror the staged value onto the radio dots and checkboxes.
-pub fn refresh_cos_setup(
-    setup: Res<CosSetupState>,
-    asset_server: Res<AssetServer>,
-    mut toggles: Query<(&CosSetupToggle, &mut ImageNode)>,
-) {
-    if !setup.is_changed() {
-        return;
-    }
-    for (toggle, mut image) in toggles.iter_mut() {
-        let lit = setup.is_set(toggle.bit) == toggle.on_state;
-        let art = match (toggle.bit, lit) {
-            // the three category controls are checkboxes; the two pairs are radios
-            (
-                PickPetSettings::GOLD | PickPetSettings::EQUIPMENT | PickPetSettings::OTHER_ITEMS,
-                true,
-            ) => CHECK_ON_DDJ,
-            (
-                PickPetSettings::GOLD | PickPetSettings::EQUIPMENT | PickPetSettings::OTHER_ITEMS,
-                false,
-            ) => CHECK_OFF_DDJ,
-            (_, true) => RADIO_ON_DDJ,
-            (_, false) => RADIO_OFF_DDJ,
-        };
-        let handle = asset_server.load(art);
-        if image.image != handle {
-            image.image = handle;
-        }
-    }
+fn on_reset(_: On<Activate>, cos: Res<CosState>, mut picked: ResMut<PickedSettings>) {
+    picked.0 = settings_of_pet(&cos).unwrap_or(0);
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
+    use crate::plugins::hud::cos::info::test::wolf;
+    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes_in};
 
-    /// The page is **exactly** the flag set: three checkboxes for the three
-    /// category bits and two radio pairs for the two boolean bits — and the
-    /// bits are 1/2/4/64/128, with nothing at 8/16/32 (the doc's negative
-    /// result: those three textdata keys appear in zero resinfo files).
-    #[test]
-    fn setup_page_is_exactly_the_pick_pet_flag_set() {
-        let checkbox_bits: Vec<u32> = CHECKBOXES.iter().map(|c| c.2).collect();
-        assert_eq!(
-            checkbox_bits,
-            vec![
-                PickPetSettings::GOLD,
-                PickPetSettings::EQUIPMENT,
-                PickPetSettings::OTHER_ITEMS
-            ]
-        );
-        assert_eq!(checkbox_bits, vec![1, 2, 4]);
-        let all: u32 = checkbox_bits.iter().fold(0, |a, b| a | b)
-            | PickPetSettings::GRAB_ALL_ITEMS
-            | PickPetSettings::ENABLED;
-        assert_eq!(all, 1 | 2 | 4 | 64 | 128);
-        // no control edits a bit at 8, 16 or 32
-        assert_eq!(all & 0b0011_1000, 0);
+    const ENABLED: u32 = PickPetSettings::ENABLED;
+    const ALL: u32 = PickPetSettings::GRAB_ALL_ITEMS;
+    const GOLD: u32 = PickPetSettings::GOLD;
+    const OTHER: u32 = PickPetSettings::OTHER_ITEMS;
+
+    /// The page of a pet that brings its owner the gold.
+    fn page() -> App {
+        let mut rabbit = wolf(0, None, None);
+        rabbit.kind = CosKind::GrabPet;
+        rabbit.body.settings = Some(ENABLED | GOLD);
+        let mut app = box_app();
+        app.insert_resource(CosState { cos: vec![rabbit] })
+            .init_resource::<CosWindowState>()
+            .init_resource::<PickedSettings>()
+            .add_systems(Update, (draw_setup_page, follow_pet, show_picked).chain());
+        app.world_mut()
+            .spawn((CosPageRoot(CosPage::Setup), Node::default()));
+        app.update();
+        let ids = CHOICES.map(|choice| choice.id).into_iter();
+        let ids = ids.chain(BOXES.map(|(id, _)| id)).chain([APPLY, RESET]);
+        file_comes_in(&mut app, FILE, SECTION, ids);
+        app
     }
 
-    /// Flipping each control produces exactly its bit in the encoded `u32`,
-    /// and nothing else moves.
-    #[test]
-    fn each_control_flips_exactly_its_own_bit() {
-        let mut setup = CosSetupState::default();
-        for bit in [
-            PickPetSettings::GOLD,
-            PickPetSettings::EQUIPMENT,
-            PickPetSettings::OTHER_ITEMS,
-            PickPetSettings::GRAB_ALL_ITEMS,
-            PickPetSettings::ENABLED,
-        ] {
-            let before = setup.edited.0;
-            setup.toggle(bit);
-            assert_eq!(setup.edited.0 ^ before, bit, "bit {bit} did not flip alone");
-            assert!(setup.is_set(bit));
-        }
-        assert_eq!(setup.edited.0, 1 | 2 | 4 | 64 | 128);
-        // ...and back down again
-        for bit in [
-            PickPetSettings::GOLD,
-            PickPetSettings::EQUIPMENT,
-            PickPetSettings::OTHER_ITEMS,
-            PickPetSettings::GRAB_ALL_ITEMS,
-            PickPetSettings::ENABLED,
-        ] {
-            setup.toggle(bit);
-        }
-        assert_eq!(setup.edited.0, 0);
+    /// The marks that are lit, and whether there is something to apply.
+    fn shown(app: &mut App) -> (Vec<(u32, bool)>, bool) {
+        app.update();
+        let world = app.world_mut();
+        let mut lit = world.query_filtered::<&Mark, With<Checked>>();
+        let lit = lit.iter(world).map(|mark| (mark.bit, mark.lit_when));
+        let mut lit: Vec<_> = lit.collect();
+        lit.sort_unstable();
+        let button = control(world, APPLY).expect("the button");
+        (lit, !world.entity(button).contains::<InteractionDisabled>())
     }
 
-    /// Edits are staged: the confirmed value only moves when the server says
-    /// so, and Cancel throws the staged value away.
-    #[test]
-    fn edits_are_staged_until_the_server_confirms() {
-        let mut setup = CosSetupState::default();
-        setup.confirm(PickPetSettings(PickPetSettings::ENABLED));
-        setup.toggle(PickPetSettings::GOLD);
-        assert!(setup.is_set(PickPetSettings::GOLD));
-        // the confirmed value is untouched by the edit
-        assert_eq!(setup.confirmed.0, PickPetSettings::ENABLED);
-        // Cancel
-        setup.edited = setup.confirmed;
-        assert!(!setup.is_set(PickPetSettings::GOLD));
-        // a server ack replaces both halves
-        setup.confirm(PickPetSettings(
-            PickPetSettings::ENABLED | PickPetSettings::OTHER_ITEMS,
-        ));
-        assert!(setup.is_set(PickPetSettings::OTHER_ITEMS));
-        assert_eq!(setup.confirmed, setup.edited);
+    fn pick(app: &mut App, bit: u32, lit_when: bool) {
+        let world = app.world_mut();
+        let mut marks = world.query::<(Entity, &Mark)>();
+        let mut marks = marks.iter(world);
+        let mark = marks.find(|(_, mark)| (mark.bit, mark.lit_when) == (bit, lit_when));
+        let (entity, _) = mark.expect("the option");
+        world.trigger(Activate { entity });
     }
 
-    /// Every control sits inside the page rect the shell hosts
-    /// (`ifcos.txt`'s `12,66,331,314`), and the radio row split we invented
-    /// keeps both options inside the authored 260-wide row.
+    fn tick(app: &mut App, bit: u32, value: bool) {
+        let (id, _) = BOXES.into_iter().find(|(_, of)| *of == bit).unwrap();
+        let source = control(app.world_mut(), id).expect("the box");
+        let is_final = true;
+        app.world_mut().trigger(ValueChange {
+            source,
+            value,
+            is_final,
+        });
+    }
+
     #[test]
-    fn setup_controls_fit_the_cos_page_rect() {
-        let (pw, ph) = (331.0, 314.0);
-        for (x, y, w, h) in [
-            INNER_BOX_RECT,
-            BG_TILE_RECT,
-            TITLE_RECT,
-            ONOFF_ROW,
-            SCOPE_ROW,
-            (OK_POS.0, OK_POS.1, BUTTON_SIZE.0, BUTTON_SIZE.1),
-            (CANCEL_POS.0, CANCEL_POS.1, BUTTON_SIZE.0, BUTTON_SIZE.1),
-        ] {
-            assert!(x + w <= pw, "rect {x},{y},{w},{h} overflows the page width");
-            assert!(
-                y + h <= ph,
-                "rect {x},{y},{w},{h} overflows the page height"
-            );
-        }
-        // second radio option + its label stay inside the 260-wide row
-        assert!(RADIO_OPTION_PITCH + RADIO_SIZE.0 <= ONOFF_ROW.2);
-        assert_eq!(RADIO_OPTION_PITCH * 2.0, ONOFF_ROW.2);
+    fn what_is_picked_stands_until_it_is_applied_or_taken_back() {
+        let mut app = page();
+        let of_pet = vec![(GOLD, true), (ALL, false), (ENABLED, true)];
+        assert_eq!(shown(&mut app), (of_pet.clone(), false));
+
+        let picked = vec![(OTHER, true), (ALL, true), (ENABLED, true)];
+        pick(&mut app, ALL, true);
+        pick(&mut app, ALL, true);
+        tick(&mut app, OTHER, true);
+        tick(&mut app, GOLD, false);
+        assert_eq!(shown(&mut app), (picked.clone(), true));
+
+        // the pet has brought something meanwhile
+        app.world_mut().resource_mut::<CosState>().cos[0].body.hp += 1;
+        assert_eq!(shown(&mut app), (picked.clone(), true));
+
+        // the server has confirmed it
+        app.world_mut().resource_mut::<CosState>().cos[0]
+            .body
+            .settings = Some(ENABLED | ALL | OTHER);
+        assert_eq!(shown(&mut app), (picked.clone(), false));
+
+        pick(&mut app, ENABLED, false);
+        assert!(shown(&mut app).1);
+        let entity = control(app.world_mut(), RESET).expect("the button");
+        app.world_mut().trigger(Activate { entity });
+        assert_eq!(shown(&mut app), (picked.clone(), false));
+
+        pick(&mut app, ENABLED, false);
+        app.world_mut().resource_mut::<CosWindowState>().page = CosPage::Setup;
+        assert_eq!(shown(&mut app), (picked, false));
     }
 }
