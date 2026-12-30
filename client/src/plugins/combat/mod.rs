@@ -1330,6 +1330,13 @@ impl TimedEffect {
     pub fn set_remaining(&mut self, secs: f32) {
         self.timer = Timer::from_seconds(secs.max(0.05), TimerMode::Once);
     }
+
+    /// It goes in `secs` at the latest.
+    pub fn go_within(&mut self, secs: f32) {
+        if secs < self.timer.remaining_secs() {
+            self.set_remaining(secs);
+        }
+    }
 }
 
 /// 0x3054: play the level-up flash on the leveling entity (attached to its

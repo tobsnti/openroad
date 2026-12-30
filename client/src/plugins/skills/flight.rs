@@ -175,6 +175,9 @@ pub(super) fn launch(
         if let Some(arrow) = shot.arrow.take() {
             object.insert(arrow);
         }
+        if let [millis @ 1.., _] = shot.row.fade {
+            object.insert(EffectFade::into_sight(millis as f32 / 1000.0));
+        }
         if let Some(flight) = flight {
             object.remove::<(HeldFor, OverHead, AimedBoneEffect)>();
             object.remove::<(TimedEffect, OneShotCastEffect)>();
@@ -217,8 +220,14 @@ pub(super) fn fly(
             let looks = looks.unwrap_or(place.rotation);
             spawn_impact_effect(&mut commands, &asset_server, burst, looks, flight.to, 0.0);
         }
-        commands.entity(object).remove::<Flight>();
-        ends.end(object, row.fade[1], &mut commands);
+        let [millis, then] = row.fade;
+        let mut arrived = commands.entity(object);
+        arrived.remove::<Flight>();
+        match then {
+            ..0 => arrived.despawn(),
+            0 => ends.play_out(object, &mut commands),
+            _ => ends.fade(object, millis as f32 / 1000.0, &mut commands),
+        }
     }
 }
 
@@ -231,31 +240,36 @@ pub(super) struct Ends<'w, 's> {
 }
 
 impl Ends<'_, '_> {
-    /// What glows on `object` plays out, and goes with it when the last of it is gone. If
-    /// `fade` is more than 0 it fades in so many milliseconds instead, and below 0 it goes at
-    /// once.
-    pub(super) fn end(&self, object: Entity, fade: i32, commands: &mut Commands) {
+    /// What glows on `object`, with the seconds that it takes to play out.
+    fn glows(&self, object: Entity) -> Vec<(Entity, f32)> {
         let on_it = self.children.iter_descendants(object);
-        let glows = std::iter::once(object).chain(on_it);
-        let glows = glows.filter_map(|on_it| Some((on_it, self.glowing.get(on_it).ok()?)));
+        let glows = std::iter::once(object).chain(on_it).filter_map(|glow| {
+            let effect = self.effects.get(&self.glowing.get(glow).ok()?.handle);
+            Some((glow, effect.map_or(0.0, effect_oneshot_secs)))
+        });
+        glows.collect()
+    }
+
+    /// `object` goes once everything that glows on it has played out.
+    pub(super) fn play_out(&self, object: Entity, commands: &mut Commands) {
         let mut rest = 0.0_f32;
-        for (glow, effect) in glows.filter(|_| fade >= 0) {
-            let mut glow = commands.entity(glow);
-            if fade > 0 {
-                rest = fade as f32 / 1000.0;
-                glow.insert(EffectFade::out(rest));
-            } else {
-                let effect = self.effects.get(&effect.handle);
-                rest = rest.max(effect.map_or(0.0, effect_oneshot_secs));
-                glow.insert(EndingEffect);
-            }
+        for (glow, seconds) in self.glows(object) {
+            rest = rest.max(seconds);
+            commands.entity(glow).insert(EndingEffect);
+        }
+        commands.entity(object).insert(TimedEffect::new(rest));
+    }
+
+    /// `object` goes out of sight in so many seconds, or before that if it has played out.
+    pub(super) fn fade(&self, object: Entity, seconds: f32, commands: &mut Commands) {
+        for (glow, _) in self.glows(object) {
+            let fade = EffectFade::out_of_sight(seconds);
+            commands.entity(glow).insert(fade);
         }
         let mut object = commands.entity(object);
-        if rest > 0.0 {
-            object.insert(TimedEffect::new(rest));
-        } else {
-            object.despawn();
-        }
+        let rest = object.entry::<TimedEffect>();
+        rest.and_modify(move |mut rest| rest.go_within(seconds))
+            .or_insert(TimedEffect::new(seconds));
     }
 }
 
@@ -288,7 +302,7 @@ pub(super) fn dress_arrows(
                 ChildOf(tip.copied().unwrap_or(model)),
             ));
             if fades_in > 0.0 {
-                glow.insert(EffectFade::r#in(fades_in));
+                glow.insert(EffectFade::into_sight(fades_in));
             }
         }
         commands.entity(model).remove::<Arrow>();

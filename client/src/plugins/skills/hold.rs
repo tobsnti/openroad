@@ -1,11 +1,14 @@
-//! Where on a body the effect of a skill is, by its `StartBone` [F OpenVSRO, e404152d5].
+//! What a character holds of a skill: where on its body, by the `StartBone`, and for how long
+//! [F OpenVSRO, e404152d5].
 
 use std::f32::consts::PI;
 
 use bevy::prelude::*;
 
 use super::cast::AimedBoneEffect;
+use super::flight::Ends;
 use crate::assets::textdata::skilleffect::{Hold, SkillEmission};
+use crate::plugins::effects::components::OneShotEffect;
 use crate::plugins::hud::head::Head;
 use crate::plugins::net::entities::RemoteEntity;
 use crate::plugins::player::Player;
@@ -25,6 +28,48 @@ pub fn hold(effect: &mut EntityCommands, emission: &SkillEmission) {
         }
         Hold::OverHead => {
             effect.insert(OverHead(emission.start_offset.y));
+        }
+    }
+}
+
+/// An effect that its character lets go of after a while: it plays out then.
+#[derive(Component)]
+pub struct HeldFor {
+    time: Timer,
+    /// The seconds in which it goes out of sight, if it does so.
+    fade: f32,
+}
+
+impl HeldFor {
+    pub fn new(seconds: f32, fade: f32) -> Self {
+        Self {
+            time: Timer::from_seconds(seconds, TimerMode::Once),
+            fade,
+        }
+    }
+
+    /// Its character lets go of it now.
+    pub fn end(&mut self) {
+        self.time.finish();
+    }
+}
+
+pub(super) fn let_go(
+    time: Res<Time>,
+    mut effects: Query<(Entity, &mut HeldFor, Has<OneShotEffect>)>,
+    ends: Ends,
+    mut commands: Commands,
+) {
+    for (effect, mut held, plays_once) in &mut effects {
+        if !held.time.tick(time.delta()).is_finished() {
+            continue;
+        }
+        commands.entity(effect).remove::<HeldFor>();
+        if !plays_once {
+            ends.play_out(effect, &mut commands);
+        }
+        if held.fade > 0.0 {
+            ends.fade(effect, held.fade, &mut commands);
         }
     }
 }
