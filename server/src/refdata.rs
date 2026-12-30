@@ -1315,7 +1315,8 @@ impl RefData {
     /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
     /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
-    /// monsters, 38 are for a [`Buff::squad`].
+    /// monsters, 38 are for a [`Buff::squad`], and 12 for who killed it, an enemy
+    /// ([`Self::last_skills`]).
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -1445,7 +1446,8 @@ impl RefData {
             _ => None,
         };
         let whose = row.targets_dead() == revives.is_some();
-        let others = row.targets_ally() && !row.targets_enemy() && whose;
+        let friends = row.targets_ally() && !row.targets_enemy();
+        let others = (friends || row.ai_type() == b'D') && whose;
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }

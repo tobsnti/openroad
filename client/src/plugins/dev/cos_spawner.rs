@@ -307,6 +307,7 @@ fn spawn_local_cos(
             kind,
             pet_name: None,
             owner_name: None,
+            suit: None,
             owner_uid: None,
             transform,
             movement,
@@ -346,9 +347,9 @@ fn spawn_local_cos(
                 kind,
                 body: CosBody {
                     hp: row.max_hp().unwrap_or(1),
-                    unk_b: 0,
+                    mp: 0,
                     growth,
-                    unk_f: Some(0),
+                    settings: Some(0),
                     // The zero-length string the wire sends for an unnamed pet
                     // — the case the "No name" fallback exists for.
                     name: Some(String::new()),
@@ -360,8 +361,8 @@ fn spawn_local_cos(
                         0
                     },
                     items: Vec::new(),
-                    unk_g: None,
-                    unk_h: None,
+                    owner: None,
+                    summon_slot: None,
                 },
                 hgp: Some(HGP_FULL),
                 exp: 0,

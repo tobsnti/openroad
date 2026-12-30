@@ -4,7 +4,7 @@
 
 mod academy;
 mod alchemy;
-mod berserk;
+pub(crate) mod berserk;
 mod boost;
 pub(crate) mod buff;
 mod capes;

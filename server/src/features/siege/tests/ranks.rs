@@ -112,16 +112,19 @@ fn buffs(world: &mut World, session: SessionId, seconds: u64) -> Vec<u16> {
         .collect()
 }
 
+/// Hero holds the fortress, so the end of the war does not take him out of it.
 #[test]
-fn a_rank_brings_its_buff_for_as_long_as_that_lasts() {
-    let (mut world, [hero, kiro, zoe]) = sides_in(ranked());
-    slays(&mut world, zoe.0, hero.1);
-    assert_eq!(buffs(&mut world, zoe.0, 1), [0xB0BD]);
-    assert_eq!(buffs(&mut world, zoe.0, 20), [0xB072]);
-    slays(&mut world, zoe.0, kiro.1);
-    assert_eq!(buffs(&mut world, zoe.0, 1), [0xB0BD]);
-    end(&mut world);
-    assert_eq!(buffs(&mut world, zoe.0, 1), [0xB072]);
+fn a_rank_brings_its_buff_until_its_time_or_the_war_is_over() {
+    for ends in [false, true] {
+        let (mut world, [hero, _, zoe]) = sides_in(ranked());
+        slays(&mut world, hero.0, zoe.1);
+        assert_eq!(buffs(&mut world, hero.0, 1), [0xB0BD]);
+        let seconds = match ends {
+            true => u64::from(end(&mut world)),
+            false => 20,
+        };
+        assert_eq!(buffs(&mut world, hero.0, seconds), [0xB072]);
+    }
 }
 
 /// Zoe leaves the fortress and comes back, once in the war and once after it.

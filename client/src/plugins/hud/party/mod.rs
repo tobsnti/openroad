@@ -48,6 +48,9 @@ impl Plugin for PartyWindowPlugin {
                     )
                         .chain()
                         .run_if(ui::party_needs_refresh),
+                    ui::refresh_party_gauges
+                        .after(ui::compute_party_views)
+                        .run_if(ui::party_gauges_need_refresh),
                 )
                     .run_if(
                         in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),

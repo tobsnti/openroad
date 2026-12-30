@@ -84,7 +84,7 @@ impl ItemWaits {
     /// waits when it does not. Only three kinds of items tell it
     /// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendItemCooldown]`.
     pub fn told(&self, row: &ItemDataRow, now: Duration) -> Option<u64> {
-        let (3, 3, 1, 10) | (3, 3, 6, 2) | (3, 3, 12, 7) = row.type_ids()? else {
+        let ((3, 3, 1, 10) | (3, 3, 6, 2) | (3, 3, 12, 7)) = row.type_ids()? else {
             return None;
         };
         let (what, whole) = row.reuse_delay()?;
@@ -309,7 +309,10 @@ mod tests {
         for (what, whole) in waits_after(&scroll, race, BadStatus(0)) {
             waits.begin(what, whole, whole, now);
         }
-        let [soon, late] = [now + Duration::from_secs(300), now + Duration::from_secs(1200)];
+        let [soon, late] = [
+            now + Duration::from_secs(300),
+            now + Duration::from_secs(1200),
+        ];
         assert_eq!(waits.on(&sibling, soon), left_of(900, 1200));
         assert!(waits.keep_back(&sibling, soon) && !waits.keep_back(&sibling, late));
         for other in [&alone, &stranger] {
