@@ -111,7 +111,7 @@ fn spoiling(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, u32)> {
     let journals = &world.state::<Journals>().0;
     let journal = character.and_then(|character| journals.get(character));
     let taken = journal.into_iter().flat_map(|journal| journal.taken.keys());
-    let taken = taken.filter_map(|id| quest(world, *id));
+    let taken = taken.filter_map(move |id| quest(world, *id));
     let spoils = |quest: &&Quest| {
         let limit = quest.limit.as_ref();
         limit.is_some_and(|limit| limit.spoils.is_some())

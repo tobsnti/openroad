@@ -25,8 +25,8 @@ use crate::tsv;
 /// them [F OpenVSRO, e404152d5].
 const EARLY: u8 = 10;
 
-/// The quests of the `lists` that the tables have, and [`HEARTS`], by their numbers. A quest whose texts leave something open is an error, like
-/// a row that does not read.
+/// The quests of the `lists` that the tables have, and [`HEARTS`], by their numbers. A quest whose
+/// texts leave something open is an error, like a row that does not read.
 pub(crate) fn read(
     lists: Lists,
     tables: [&str; 8],
