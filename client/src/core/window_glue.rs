@@ -10,6 +10,7 @@
 use bevy::prelude::*;
 use bevy::ui::{GlobalZIndex, UiTargetCamera};
 use sro_layout::register::{read_class_layouts, CLASS_LAYOUTS};
+use sro_ui::fade::FadePlugin;
 use sro_ui::windows::{WindowFades, WindowRegister, WindowRoot};
 
 use crate::plugins::config::ClientConfig;
@@ -20,6 +21,7 @@ pub struct WindowGluePlugin;
 impl Plugin for WindowGluePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WindowFades>()
+            .add_plugins(FadePlugin)
             .add_observer(put_on_the_interface)
             .add_systems(
                 PreUpdate,

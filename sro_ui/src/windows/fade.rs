@@ -5,19 +5,15 @@
 //! turns it on (`hud.window_fades`), so a test that opens a window and reads it
 //! at once sees no fade.
 //!
-//! Idea: Bevy 0.20 has no opacity for a subtree, each node draws its own
-//! colours (`bevy_ui_render` `extract_uinode_images`: `color: image.color`),
-//! but a root's `UiTransform` scales all of it. So while a window fades,
-//! [`fade_windows`] scales its root and lays one factor over the alpha of every
-//! colour in it, nodes that come in during the fade included. It keeps the
-//! alpha it found and the one it wrote; a colour another system wrote since
-//! (a hover, a disabled button) becomes the new found alpha, and at the end
-//! only an alpha that is still ours is put back. RGB it never touches. Once no
-//! window fades it runs over nothing and writes nothing.
+//! While a window fades, [`fade_windows`] scales its root (a root's
+//! `UiTransform` scales all of it) and lays the fade over its colours
+//! ([`crate::fade`]). Once no window fades it runs over nothing and writes
+//! nothing.
 
 use bevy::prelude::*;
 
 use super::WindowStack;
+use crate::fade::{amount, Subtrees};
 
 /// Whether windows fade; off is the original's behaviour.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -42,14 +38,8 @@ pub struct Fading {
 }
 
 impl Fading {
-    /// How far it shows: decelerating while it opens, so accelerating while it
-    /// closes, the same curve run back ([F Material Design 2, "Easing"]).
-    pub fn amount(self) -> f32 {
-        EaseFunction::CubicOut.sample_clamped(self.shown)
-    }
-
     pub fn scale(self) -> f32 {
-        SCALE_FROM + (1.0 - SCALE_FROM) * self.amount()
+        SCALE_FROM + (1.0 - SCALE_FROM) * amount(self.shown)
     }
 }
 
@@ -58,22 +48,6 @@ impl Fading {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowClosing {
     cover: Entity,
-}
-
-/// The alpha a colour had and the one the fade wrote over it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Alpha {
-    found: f32,
-    written: f32,
-}
-
-/// What the fade wrote on one node.
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq)]
-struct Faded {
-    background: Option<Alpha>,
-    border: [Option<Alpha>; 4],
-    image: Option<Alpha>,
-    text: Option<Alpha>,
 }
 
 /// A freshly built window starts unseen.
@@ -110,14 +84,6 @@ pub(super) fn reopen(commands: &mut Commands, root: Entity, closing: WindowClosi
     commands.entity(root).remove::<WindowClosing>();
 }
 
-type Colours = (
-    Option<&'static mut BackgroundColor>,
-    Option<&'static mut BorderColor>,
-    Option<&'static mut ImageNode>,
-    Option<&'static mut TextColor>,
-    Option<&'static Faded>,
-);
-
 /// Steps every fading window. A contained window's scale is written by
 /// `scale_contained`, which multiplies [`Fading::scale`] in.
 #[allow(clippy::type_complexity)]
@@ -131,8 +97,7 @@ pub(super) fn fade_windows(
         Has<WindowClosing>,
         Has<super::Contained>,
     )>,
-    children: Query<&Children>,
-    mut colours: Query<Colours>,
+    mut subtrees: Subtrees,
     mut commands: Commands,
 ) {
     for (root, mut fading, mut transform, closing, contained) in &mut windows {
@@ -151,81 +116,11 @@ pub(super) fn fade_windows(
         if !contained && transform.scale != scale {
             transform.scale = scale;
         }
-        let factor = fading.amount();
-        for node in std::iter::once(root).chain(children.iter_descendants(root)) {
-            let Ok((background, border, image, text, faded)) = colours.get_mut(node) else {
-                continue;
-            };
-            let mut now = faded.copied().unwrap_or_default();
-            let lay = |slot: &mut Option<Alpha>, mut colour: Color| {
-                match arrived {
-                    false => lay_over(slot, &mut colour, factor),
-                    true => give_back(*slot, &mut colour),
-                }
-                colour
-            };
-            // written only when it differs: every write marks the node for the
-            // renderer to take again
-            if let Some(mut c) = background {
-                let next = lay(&mut now.background, c.0);
-                if next != c.0 {
-                    c.0 = next;
-                }
-            }
-            if let Some(mut c) = border {
-                let [top, right, bottom, left] = &mut now.border;
-                let next = BorderColor {
-                    top: lay(top, c.top),
-                    right: lay(right, c.right),
-                    bottom: lay(bottom, c.bottom),
-                    left: lay(left, c.left),
-                };
-                if next != *c {
-                    *c = next;
-                }
-            }
-            if let Some(mut c) = image {
-                let next = lay(&mut now.image, c.color);
-                if next != c.color {
-                    c.color = next;
-                }
-            }
-            if let Some(mut c) = text {
-                let next = lay(&mut now.text, c.0);
-                if next != c.0 {
-                    c.0 = next;
-                }
-            }
-            match arrived {
-                true if faded.is_some() => {
-                    commands.entity(node).remove::<Faded>();
-                }
-                false if faded != Some(&now) => {
-                    commands.entity(node).insert(now);
-                }
-                _ => {}
-            }
-        }
+        let factor = (!arrived).then(|| amount(fading.shown));
+        subtrees.lay(root, factor, &mut commands);
         if arrived {
             commands.entity(root).remove::<Fading>();
         }
-    }
-}
-
-fn lay_over(slot: &mut Option<Alpha>, colour: &mut Color, factor: f32) {
-    let now = colour.alpha();
-    let found = match *slot {
-        Some(alpha) if alpha.written == now => alpha.found,
-        _ => now,
-    };
-    let written = found * factor;
-    colour.set_alpha(written);
-    *slot = Some(Alpha { found, written });
-}
-
-fn give_back(slot: Option<Alpha>, colour: &mut Color) {
-    if let Some(alpha) = slot.filter(|alpha| alpha.written == colour.alpha()) {
-        colour.set_alpha(alpha.found);
     }
 }
 
@@ -236,6 +131,7 @@ mod tests {
     use super::super::{close_windows, WindowStack};
     use super::*;
     use crate::command::WindowId;
+    use crate::fade::Faded;
 
     const ID: WindowId = WindowId("faded");
 
