@@ -4,14 +4,16 @@
 //! over, one at a time, until it is full. A dead one keeps its place until its
 //! body is gone; the delay of a full nest begins only then. Nests of a limited
 //! hive share its places: which of them the next monster comes from is drawn
-//! each time, so a unique monster comes back somewhere else. All of this is
-//! [F OpenVSRO, e404152d5]; 14 of 17 returns in the captures fit it.
+//! each time, so a unique monster comes back somewhere else. Others bring their
+//! monsters sooner for a [`crowd`]. All of this is [F OpenVSRO, e404152d5]; 14 of 17
+//! returns in the captures fit it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use fastrand::Rng;
 
+use super::crowd::{self, Crowd};
 use super::{fight, special, unique};
 use crate::features::combat::api as combat;
 use crate::layer::Layer;
@@ -20,7 +22,7 @@ use crate::refdata::{MonsterRef, PARTY};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
-use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::walk::{distance, in_region, in_world, Point};
 use crate::world::World;
 
@@ -32,6 +34,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_kill(|world, _, uid| fell(world, uid));
     r.on_dismiss(clear_away);
     r.timer(Stage::World, tend);
+    r.timer(Stage::World, count_crowds);
 }
 
 #[derive(Default)]
@@ -54,6 +57,8 @@ struct Brood {
     due: BTreeMap<u64, Vec<(usize, u64)>>,
     /// The nests of each limited hive.
     hives: HashMap<u32, Vec<usize>>,
+    /// The players at the nests of each hive that is for them.
+    crowds: BTreeMap<u32, Crowd>,
     /// Those where a party killed since their last party monster.
     hunted: HashSet<usize>,
 }
@@ -100,6 +105,7 @@ fn settle(world: &mut World, layer: Layer) {
     let nests = world.refdata().nests_in(layer).to_vec();
     let empty = Brood {
         having: vec![0; nests.len()],
+        crowds: crowd::of(layer, &nests),
         ..Brood::default()
     };
     world.state_mut::<Nests>().broods.insert(layer, empty);
@@ -238,7 +244,8 @@ fn hatch(world: &mut World, at: At, waited: u64) {
         let ground = &world.refdata().ground;
         let home = ground.nearest(nest.position);
         let Ok(height) = ground.way(home, in_world(up)) else {
-            wait_for(world, at, (waited / 2).max(STEPS_PER_SECOND));
+            let since = world.steps() + 1;
+            wait_for(world, at, since, (waited / 2).max(STEPS_PER_SECOND));
             return;
         };
         up.y = height;
@@ -277,20 +284,55 @@ fn draw(world: &mut World, layer: Layer, hive: u32) {
     }
 }
 
-/// The next monster of nest `at` is due after a time drawn from its delay and
-/// up to a second more, for the original looks once a second.
+/// The next monster of nest `at` is due after its delay.
 fn wait(world: &mut World, at: At) {
-    let (least, most) = nest(world, at).delay;
+    let steps = delay(world, at);
+    let since = world.steps() + 1;
+    wait_for(world, at, since, steps);
+}
+
+/// A time drawn from the delay of nest `at` and up to a second more, for the
+/// original looks once a second.
+fn delay(world: &mut World, (layer, at): At) -> u64 {
+    let nest = nest(world, (layer, at));
+    let (least, most) = nest.delay;
     let (least, most) = (u64::from(least), u64::from(most) + 1);
     let steps = least * STEPS_PER_SECOND..most * STEPS_PER_SECOND;
     let steps = world.chance().u64(steps);
-    wait_for(world, at, steps);
+    nest.crowd.map_or(steps, |hive| {
+        brood(world, layer).crowds[&hive.id].shorten(steps)
+    })
 }
 
-fn wait_for(world: &mut World, (layer, at): At, steps: u64) {
-    let due = world.steps() + 1 + steps;
+fn wait_for(world: &mut World, (layer, at): At, since: u64, steps: u64) {
+    let due = (since + steps).max(world.steps() + 1);
     let waiting = brood(world, layer).due.entry(due).or_default();
     waiting.push((at, steps));
+}
+
+/// Every half a minute the players at the nests of each crowd are counted. Where that
+/// changes the delays, the nests that wait draw theirs anew, from when they began to.
+fn count_crowds(world: &mut World) {
+    if !fires(world.steps(), crowd::EVERY) {
+        return;
+    }
+    let players = crowd::players(world);
+    let mut anew = vec![];
+    for (layer, brood) in &mut world.state_mut::<Nests>().broods {
+        for crowd in brood.crowds.values_mut() {
+            if !crowd.count(&players) {
+                continue;
+            }
+            for (due, waiting) in &mut brood.due {
+                let its = waiting.extract_if(.., |(at, _)| crowd.has(*at));
+                anew.extend(its.map(|(at, steps)| ((*layer, at), due - steps)));
+            }
+        }
+    }
+    for (at, since) in anew {
+        let steps = delay(world, at);
+        wait_for(world, at, since, steps);
+    }
 }
 
 /// Whether the next monster of nest `at` is to be a party monster. After a party
@@ -400,6 +442,7 @@ mod tests {
             spread: 600.0,
             delay: (8, 12),
             hive: None,
+            crowd: None,
             asleep: false,
             once: false,
             tactics: Tactics::default(),
