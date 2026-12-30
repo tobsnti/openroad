@@ -17,6 +17,7 @@ use crate::features::movement::api::rise;
 use crate::held::held_item;
 use crate::outfit::in_suit;
 use crate::registrar::{Phases, Registrar};
+use crate::spirit;
 use crate::store::{Item, BAG_START};
 use crate::world::{Reason, SessionId, World};
 
@@ -37,6 +38,8 @@ const IN_A_JOB: u16 = 0x3C3B;
 const NO_STALL: u16 = 0x3C2A;
 /// The original's client has no text for it [F OpenVSRO, 3fd41c714].
 const ITS_PET_IS_OUT: u16 = 0x3C3A;
+/// It is a devil's spirit, and awake [F OpenVSRO, e404152d5].
+const AWAKE: u16 = 0x3C55;
 /// Why a stall closes: its owner closed it.
 const CLOSED: u16 = 0x3C17;
 
@@ -244,11 +247,14 @@ fn in_bag(world: &World, uid: u32, slot: u8) -> Option<Item> {
     item.filter(|item| item.slot >= BAG_START)
 }
 
-/// Whether `item` can go on sale: its pet is not out, players may trade it, and it
-/// can be written.
+/// Whether `item` can go on sale: its pet is not out, it is no spirit that is awake, players
+/// may trade it, and it can be written.
 fn sells(world: &World, item: Item) -> Result<(), u16> {
     if world.is_out(&item) {
         return Err(ITS_PET_IS_OUT);
+    }
+    if spirit::time_left(&item) > 0 {
+        return Err(AWAKE);
     }
     let tradable = world.refdata().can_trade(item.ref_id) && held_item(&item, world).is_some();
     tradable.then_some(()).ok_or(NOT_TRADABLE)

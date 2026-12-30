@@ -179,7 +179,7 @@ graphics:
     # drawn while no shadow maps are (vanilla mode, or enabled false). Live.
     # circle: true
     # cascades: 2
-    distance: 120.0
+    distance: 240.0
     # map_size: 2048
     # Shadow-edge filtering: gaussian | hardware_2x2.
     #
@@ -212,7 +212,7 @@ graphics:
     density: 1.0
     # Grass casts sun shadows: one extra alpha-masked draw of every grass
     # mesh per shadow cascade — cheap with the scoped default shadows
-    # (2 cascades x 120 units), expensive with huge shadow distances.
+    # (2 cascades x 240 units), expensive with huge shadow distances.
     # false (default) = grass still receives shadows, just doesn't cast them.
     cast_shadows: false
     pack:
@@ -431,7 +431,7 @@ graphics:
   # not its cost - the shader still marches. The low tier has no reflection to
   # switch.
   # The depth cues read the camera's depth prepass to measure how much water a
-  # pixel looks through: `shore_fade` is the column, in world units, over which
+  # pixel looks through: `shore_fade` is the depth, in world units, over which
   # the surface fades into what is behind it instead of cutting the terrain on a
   # hard line, and `absorption` (0..1) is how fast the light coming through is
   # swallowed - toward the colour of your own water texture, not a value here.
@@ -440,7 +440,7 @@ graphics:
   # water:
     # quality: high
     # reflection: true
-    # shore_fade: 24.0
+    # shore_fade: 30.0
     # absorption: 1.0
     # How fast the surface flows, as a multiple of the speed the original's own
     # shader was written for (its header names the UV/sec scroll it uploads).
@@ -625,6 +625,9 @@ hud:
   # hold negative to restore the old never-expires behaviour.
   quickslot_arm_hold_seconds: 2.5
   quickslot_arm_fade_seconds: 0.5 # 0 = vanish instantly at the end of the hold
+  # Windows fade in (150 ms) when they open and out (100 ms) when they close.
+  # The original opens and closes them at once; false gives that back.
+  window_fades: true
   # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
   # original ships the whole 8-frame animation in data but NO trigger threshold,
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
@@ -674,6 +677,10 @@ scenes:
   # sandbox, `make run dungeons` for the offline dungeon test scene.
   # Note: dev_fast_login only runs in intro_v2.
   startup: intro_v2
+  # The loading picture fades out into the world over 0.5 s, the time the
+  # original's own dialogs take to fade. The original's loading screen goes in
+  # one frame; false gives that back.
+  soft_transitions: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that
 #     toggles them, plus the GM-command / COS-spawner / teleport /
@@ -747,23 +754,22 @@ chat:
 # Floating name labels over characters (AARRGGBB hex).
 nameplates:
   colors:
-    local_player: "FFFFFFFF"    # your own character
-    player: "FFB2D9FF"          # other players
-    enemy: "FFFF6262"           # foes by cape, job or guild, and murderers
+    local_player: "FFFFFFFF"    # your own character, outside a party
+    player: "FFFFFFFF"          # other players
+    game_master: "FFFFD87A"     # whose name begins with [GM]
+    party: "FF62F5B1"           # who is of your party, you too
+    rival: "FF1ABAFF"           # attacks the fortress that your guild attacks
+    enemy: "FFFF6262"           # foes by cape, job, guild or side, and murderers
     assaulter: "FFFF58FE"       # who struck somebody that did nothing
     own_guild: "FFFEAD2E"       # the guild over a member of yours
     allied_guild: "FFA0FE68"    # another guild of your union
     enemy_guild: "FFFF0000"     # a guild yours is at war with
     guild: "FF66B9FF"           # any other guild
     stall: "FFFEB5FF"           # the title of an open stall
-    npc: "FFB2D9FF"
+    npc: "FFFFFFFF"
     monster: "FFFFFFFF"
     unique_monster: "FFFF8C1A"  # unique / world-boss monsters
     pet: "FFFFFF55"             # pets, mounts and transports
-  # Bold face on the hovered/selected label. Deviation from the original: the
-  # PK2 UI faces have no bold cut, so this is a readability tweak — set false
-  # for the original's single face (the underline stays either way).
-  hover_bold: true
 
 # Hover / click-to-select highlight over characters.
 selection:
@@ -774,12 +780,6 @@ selection:
     rim_power: 3.0              # fresnel falloff (higher = thinner edge)
     glow_strength: 0.4          # the whole model glows in its own colours
     rim_boost: true             # selection rim also on sheen weapons/armor
-  # Ground marker circle under the selected target (tint over the white ring).
-  decal:
-    monster: "FFFF7A66"         # light red
-    npc: "FFB2D9FF"             # light blue
-    player: "FFB2D9FF"
-    size: 12.0                  # world-space marker size
 
 # Mouse scheme for the follow camera.
 input:

@@ -1,9 +1,6 @@
 //! When the shrines open and for whom, and who is told what of it.
 
-use packets::agent::ingame::{
-    NoticeUpdate, TeleportRequest, TeleportResponse, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
-    STATE_KIND_BODY,
-};
+use packets::agent::ingame::{NoticeUpdate, TeleportRequest, TeleportResponse};
 use packets::agent::job::{Job, JobProgress};
 use packets::agent::prelude::SelectEntityRequest;
 use packets::agent::shrine::{
@@ -13,16 +10,16 @@ use packets::agent::shrine::{
 
 use super::hall::side_is_full;
 use super::openings::{times, Openings, Seen};
-use super::{credit, region, standing, Shrine, Standing, Standings, HALL};
+use super::{credit, region, standing, Shrine, Standing, Standings};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
 use crate::features::testing::fight::monster_row;
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
-    arrive, character, enter, frames, npc, npc_row, of, send, shard, steps, teleport, wire,
+    arrive, character, enter, frames, npc, npc_row, send, shard, steps, teleport, wire,
 };
 use crate::features::travel::api::start_teleport;
-use crate::gameworld::{GameWorld, GatePlace, Gates};
+use crate::gameworld::{GameWorld, GatePlace, Gates, HALL};
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
@@ -599,27 +596,6 @@ fn a_side_that_fills_the_hall_is_turned_away() {
         let told = side_is_full(traders_and_hunters, thieves_in, suit);
         assert_eq!(told, full, "{traders_and_hunters} to {thieves_in}");
     }
-}
-
-/// Once a character has come into the hall, nobody strikes it for 15 s, which its client is told.
-/// It is so in no other place.
-#[test]
-fn nobody_strikes_who_has_just_come_into_the_hall() {
-    let (mut world, [(hero, _), ..]) = war();
-    let told = |world: &mut World| {
-        let mut sent = frames(world, hero);
-        sent.retain(|(opcode, body)| *opcode == 0x30BF && body[4] == STATE_KIND_BODY);
-        sent
-    };
-    let uid = teleport(&mut world, hero, 969.0, 1419.0);
-    assert!(told(&mut world).is_empty());
-    let uid = into_the_hall(&mut world, (hero, uid));
-    let body = |state| [(0x30BF, of(uid, &[STATE_KIND_BODY, state]))];
-    assert_eq!(told(&mut world), body(BODY_STATE_UNTOUCHABLE));
-    steps(&mut world, 15 * STEPS_PER_SECOND - 1);
-    assert!(told(&mut world).is_empty());
-    world.step();
-    assert_eq!(told(&mut world), body(BODY_STATE_NONE));
 }
 
 /// The session of the character `name` ends, and it comes back: the region it is in then.

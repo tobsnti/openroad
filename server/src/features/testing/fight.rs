@@ -1,6 +1,7 @@
 //! Monsters and a sword to fight them with, for the tests of the modules: the
 //! rows of the user's data, as far as the server reads them.
 
+use bytes::Bytes;
 use packets::agent::ingame::{
     ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest, ObjectActionUpdate,
 };
@@ -77,6 +78,11 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
 /// [`arena`] with a Mangnyang that fights back: with the HR and CHR of its row
 /// and its attacks, whose hits land `casting` ms after the blow.
 pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
+    lair_with(npcpos, casting, "")
+}
+
+/// [`lair`], where the attacks of the Mangnyang have the arguments `more` too.
+pub(crate) fn lair_with(npcpos: &str, casting: &str, more: &str) -> RefData {
     let mut refdata = arena(npcpos);
     let hits = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
     let own = [&hits[..], &[(81, "3"), (82, "3000")]].concat();
@@ -88,6 +94,7 @@ pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
         let params = [
             "6386804", "5", percent, "17", "19", "100", "28003", "2", hits,
         ];
+        let params = params.into_iter().chain(more.split_whitespace());
         let params: Vec<_> = (69..).zip(params).collect();
         let bite = row(119, &[&kind[..], &times[..], &params[..]].concat());
         refdata.add_skills(&bite).unwrap();
@@ -261,6 +268,24 @@ pub(crate) fn until_dead(world: &mut World, session: SessionId, mob: u32) -> Vec
         }
     }
     panic!("the Mangnyang lives");
+}
+
+/// The client of `session` loads the place its character teleports to: for how many steps the
+/// character is untouchable there, as it is told.
+pub(crate) fn untouchable_for(world: &mut World, session: SessionId) -> u64 {
+    world.receive(session, 0x34B6, Bytes::new());
+    world.receive(session, 0x3012, Bytes::new());
+    let uid = world.uid(session).expect("the character is in the game");
+    let told = |world: &mut World, state| {
+        let frame = (0x30BF, of(uid, &[4, state]));
+        frames(world, session).contains(&frame)
+    };
+    assert!(told(world, 2));
+    let ends = (1..=900).find(|_| {
+        world.step();
+        told(world, 0)
+    });
+    ends.expect("it ends")
 }
 
 /// What the client of `session` is sent over `steps` steps, read, with the

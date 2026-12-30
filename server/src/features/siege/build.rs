@@ -8,7 +8,7 @@ use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 
 use super::officers::post_of;
-use super::structures::{self, kind_of};
+use super::structures::{self, kind_of, place_of};
 use super::{defends, holds, war};
 use crate::monster::Structure;
 use crate::refdata::SiegePlace;
@@ -79,13 +79,8 @@ fn may_build(world: &World, uid: u32, ref_id: u32, request: &ItemUseRequest) -> 
     (!is_ally).then_some(()).ok_or(NO_ATTACKER)
 }
 
-fn place_of(world: &World, id: u32) -> Option<&SiegePlace> {
-    let mut places = world.refdata().siege_places.iter();
-    places.find(|place| place.id == id)
-}
-
 /// Whether a barricade can be built at the place. A fortress has only so many at a time.
-fn room_for_barricade(world: &World, place: &SiegePlace) -> Result<(), u16> {
+pub(super) fn room_for_barricade(world: &World, place: &SiegePlace) -> Result<(), u16> {
     let mut rows = world.refdata().fortresses().iter();
     let row = rows.find(|row| row.id == place.fortress_id);
     let most = row.ok_or(OTHER_FORTRESS)?.barricades as usize;
@@ -112,7 +107,8 @@ fn room_for_post(world: &World, place: &SiegePlace, guild: u32) -> Result<(), u1
     if there.ok_or(NOT_THERE)?.guild != 0 {
         return Err(TAKEN);
     }
-    place.next.map(|_| ()).ok_or(NOT_THERE)
+    let post = world.refdata().built_up(place.structure, 0);
+    post.map(|_| ()).ok_or(NOT_THERE)
 }
 
 /// The structure stands at once. Its builder hears of it as of an answer to a request

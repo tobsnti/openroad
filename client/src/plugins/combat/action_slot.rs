@@ -389,13 +389,33 @@ pub fn drive_action_slot(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+    use crate::plugins::player::motion_lock::{HeldMoveOrder, MoveOrders};
+    use crate::plugins::player::{ClipPriority, OneShotAttack, Player, PlayerMoveOrder};
 
     fn cast(id: u32) -> Action {
         Action::Cast {
             skill_id: id,
             target: None,
         }
+    }
+
+    #[test]
+    fn a_click_on_the_ground_drops_what_waits_even_if_it_waits_itself() {
+        let mut slot = ActionSlot::default();
+        slot.request(cast(7185), 0.0);
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<HeldMoveOrder>();
+        world.init_resource::<Messages<PlayerMoveOrder>>();
+        world.insert_resource(slot);
+        world.spawn((Player, children![OneShotAttack(ClipPriority::Action)]));
+        let click = |mut orders: MoveOrders| orders.go_to(Vec3::X);
+        world.run_system_once(click).expect("a click");
+        assert!(world.resource::<HeldMoveOrder>().is_holding());
+        assert!(world.resource::<ActionSlot>().next.is_none());
     }
 
     /// The whole point: mashing one hotkey is one request, not fourteen. The

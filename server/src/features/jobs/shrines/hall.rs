@@ -11,18 +11,16 @@ use packets::agent::ingame::DesertGateUsers;
 use packets::agent::job::Job;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{career, character, region, HALL, SHRINES};
-use crate::features::combat::api::spare;
+use super::{career, character, region};
+use crate::gameworld::{HALL, SHRINES};
 use crate::outfit::{in_suit, wears_cape, worn_suit};
 use crate::registrar::Registrar;
 use crate::store::Position;
-use crate::tick::STEPS_PER_SECOND;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.bars_gate(barred);
     r.greeting(greeting);
-    r.on_enter(came);
     r.on_leave(left);
 }
 
@@ -46,10 +44,6 @@ const OTHER_GATE: u16 = 0x1C2F;
 /// thief likewise [V PK2, gameworldconfigdata.txt, GROUP_TEMPLE_DEFAULT].
 const AT_LEAST: usize = 30;
 const SHARE: usize = 70;
-
-/// How long nobody strikes a character that has come into the hall [V PK2,
-/// gameworldconfigdata.txt, GROUP_TEMPLE_DEFAULT].
-const UNTOUCHABLE: u64 = 15 * STEPS_PER_SECOND;
 
 /// Where a character is in the desert that may not come back to where it was: by the gate of the
 /// traders and the hunters, or by that of the thieves. It is the same for the hall and for all the
@@ -137,14 +131,6 @@ fn greeting(world: &World, _: u32, gate: u32) -> Vec<u8> {
     let mut tail = BytesMut::new();
     users.write(&mut tail);
     tail.to_vec()
-}
-
-/// The character `uid` came into the game or to another place of it. In the hall nobody strikes it
-/// at first, wherever it came from.
-fn came(world: &mut World, uid: u32) {
-    if region(world, uid) == HALL {
-        spare(world, uid, UNTOUCHABLE);
-    }
 }
 
 /// The character `uid` leaves. If it leaves the game in a temple, it comes back in the desert, by

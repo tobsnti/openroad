@@ -21,6 +21,8 @@ use crate::net::out::NetOut;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::split::first_free_bag_slot;
 use crate::plugins::hud::inventory::ui::{AvatarSlotCell, DragGhost};
+use crate::plugins::hud::inventory::use_on_item::{refuse_armed_click, PendingItemUse};
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::{Inventory, AVATAR_SLOT_COUNT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{ClientItemData, Tables};
@@ -142,6 +144,8 @@ pub fn on_avatar_press(
     tables: Res<Tables>,
     out: NetOut,
     ghosts: Query<Entity, With<DragGhost>>,
+    mut armed: ResMut<PendingItemUse>,
+    mut log: ResMut<SystemMessageLog>,
     mut commands: Commands,
 ) {
     press.propagate(false);
@@ -149,13 +153,17 @@ pub fn on_avatar_press(
         return;
     };
     let item_data = &tables.item_data;
+    let costume = worn(inventory, item_data, cell.kind);
+    let primary = press.button == PointerButton::Primary;
+    if primary && refuse_armed_click(costume, &mut armed, &tables, &mut log) {
+        return;
+    }
     let carried = state.drag.map(|slot| {
         let item = inventory.get(slot);
         let kind = item.and_then(|item| CostumeKind::of_item(item.ref_id, item_data));
         (slot, kind)
     });
-    let shown = worn(inventory, item_data, cell.kind).map(|item| item.slot);
-    let primary = press.button == PointerButton::Primary;
+    let shown = costume.map(|item| item.slot);
     let action = avatar_click(primary, shown, carried, inventory);
     if action == AvatarClick::Nothing {
         return;

@@ -28,8 +28,14 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   every measured lever
 
 ## Client architecture
+- [`client-features.md`](client-features.md) — how a client feature hangs itself in:
+  its folder, `FeaturePlugins`, the extension points in `client/src/core/`, the rules
+  and the checks
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
+- [`options.md`](options.md) — the options window: its tabs, the edit session behind
+  its four buttons, where a row keeps its value, keys, window positions, the import of
+  the original's settings, and adding a row
 - [`ui-windows.md`](ui-windows.md) — how a window is built from the original's layout
   data: adding one with `add_window`, `WindowSpec` and `Bind`, opening it, where it
   stands, the building blocks and the tests behind them
@@ -39,6 +45,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   requests it acts on, its state and its timers
 - [`server-database.md`](server-database.md) — the PostgreSQL database that keeps the
   accounts: making it, starting on it, backing it up and restoring it
+- [`capacity.md`](capacity.md) — how many players one server carries, what costs the most
+  in a step, and the connection limits
 
 ## Network protocol
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes
@@ -87,3 +95,4 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0017 | Wire identity: direction types, strict decoding, collection limits (proposed) |
 | 0018 | Persistence: one transaction per action, fail-closed (proposed) |
 | 0019 | Layers: worlds that lie over each other (proposed) |
+| 0020 | Connections are tasks on a few threads, tokio at the sockets only (proposed) |

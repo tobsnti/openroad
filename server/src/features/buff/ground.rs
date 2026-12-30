@@ -3,8 +3,8 @@
 //!
 //! Idea: what lies there is an object of the world, which clients see like any other
 //! ([`SkillObject`]). It looks around it every 0.3 s, gives its buff to who came in and
-//! takes it from who went out. It stays if its caster leaves, and when its time is up it
-//! goes, and the buff with it [F OpenVSRO, e404152d5].
+//! takes it from who went out. When its time is up it goes, and the buff with it, and also
+//! when its caster is dead or has left the world [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
 
@@ -48,7 +48,8 @@ pub(super) fn step(world: &mut World) {
         let Some((buff, area)) = buff.and_then(|buff| Some((buff, buff.area?))) else {
             continue;
         };
-        let over = object.ends <= now;
+        let caster = world.player(object.caster);
+        let over = object.ends <= now || caster.is_none_or(|p| p.character.hp == 0);
         let squares = sight::around(object.position, area.radius);
         let near = squares.flat_map(|square| world.players_in(square));
         let inside = near.map(|(who, _)| who).filter(|who| {

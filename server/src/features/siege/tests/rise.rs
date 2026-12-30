@@ -9,7 +9,8 @@ use super::structures::{fortress, inside, structure, BUILT_POST, INSIDE, OUTSIDE
 use super::*;
 use crate::features::combat::api::{kill, strike};
 use crate::features::siege::war::{begin, end};
-use crate::features::testing::{of, steps, REGION};
+use crate::features::testing::fight::untouchable_for;
+use crate::features::testing::{steps, REGION};
 use crate::refdata::AttackSkill;
 use crate::tick::STEPS_PER_SECOND;
 use crate::values;
@@ -43,12 +44,17 @@ fn asks(world: &mut World, session: SessionId) {
     send(world, session, GetUpRequest { option });
 }
 
-/// The character dies and comes back as soon as it may: its new unique id, and where it is.
-fn comes_back(world: &mut World, (session, uid): (SessionId, u32)) -> (u32, Position) {
+/// The character dies and is on its way back as soon as it may be.
+fn falls(world: &mut World, (session, uid): (SessionId, u32)) {
     assert!(kill(world, uid));
     steps(world, 15 * STEPS_PER_SECOND);
     asks(world, session);
-    let uid = arrive(world, session);
+}
+
+/// The character dies and comes back: its new unique id, and where it is.
+fn comes_back(world: &mut World, who: (SessionId, u32)) -> (u32, Position) {
+    falls(world, who);
+    let uid = arrive(world, who.0);
     (uid, world.player(uid).unwrap().character.position)
 }
 
@@ -116,12 +122,9 @@ fn who_a_tower_kills_in_a_war_dies_of_the_war() {
 #[test]
 fn who_comes_back_into_a_fortress_is_untouchable_for_eleven_seconds() {
     let (mut world, [hero, ..]) = sides();
-    let (uid, _) = comes_back(&mut world, hero);
-    let ends = (0x30BF, of(uid, &[4, 0]));
-    steps(&mut world, 11 * STEPS_PER_SECOND - 1);
-    assert!(!frames(&mut world, hero.0).contains(&ends));
-    world.step();
-    assert!(frames(&mut world, hero.0).contains(&ends));
+    falls(&mut world, hero);
+    let lasts = untouchable_for(&mut world, hero.0);
+    assert_eq!(lasts, 11 * STEPS_PER_SECOND);
 }
 
 /// Zoe lies in the fortress when the war ends.

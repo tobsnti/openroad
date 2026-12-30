@@ -9,6 +9,7 @@ mod ranks;
 mod rise;
 mod structures;
 mod taxes;
+mod upgrade;
 mod war;
 mod winch;
 

@@ -131,6 +131,12 @@ impl PartyRoster {
             .and_then(|m| m.member_id);
     }
 
+    /// Whether a character of this name is in the party.
+    pub fn has(&self, name: &str) -> bool {
+        let mut members = self.members.iter();
+        members.any(|member| member.name.as_deref() == Some(name))
+    }
+
     pub fn member(&self, member_id: u32) -> Option<&PartyMemberCore> {
         self.members.iter().find(|m| m.member_id == Some(member_id))
     }

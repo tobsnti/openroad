@@ -27,6 +27,7 @@ pub mod appearance_change;
 pub mod arena;
 pub mod art;
 pub mod autopotion;
+pub mod berserk_gauge;
 pub mod buff_viewer;
 pub mod cast_gauge;
 pub mod change_bar;
@@ -114,6 +115,7 @@ pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
 pub mod worn_gear;
+pub mod yes_no;
 
 use bevy::prelude::*;
 
@@ -155,6 +157,7 @@ impl Plugin for HudPlugin {
                 appearance_change::AppearanceChangePlugin,
                 arena::ArenaPlugin,
                 autopotion::AutoPotionPlugin,
+                berserk_gauge::BerserkGaugePlugin,
                 change_bar::ChangeBarPlugin,
                 character_info::CharacterInfoPlugin,
                 chat::ChatPlugin,
@@ -251,6 +254,7 @@ impl Plugin for HudPlugin {
                 splat::SplatPlugin,
                 // The gauges that glide to their share.
                 gauge::GaugePlugin,
+                yes_no::YesNoPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -422,7 +426,7 @@ mod test {
         // of the two windows has a state of its own and runs its one system.
         // `file_window` and `layout_window` build a window from a file of the player for the module
         // that owns it: a parameter for its systems and functions.
-        const HELPERS: [&str; 15] = [
+        const HELPERS: [&str; 14] = [
             "art",
             "game_window",
             "modal_dialog",

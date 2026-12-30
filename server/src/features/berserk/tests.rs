@@ -351,7 +351,11 @@ fn a_leaving_ends_it() {
     let uid = teleport(&mut world, hero, 969.0, 1419.0);
     let speed = world.player(uid).unwrap().run_speed;
     assert_eq!((world.body_state(uid), speed), (0, 50.0));
-    let ended = [speeds(old, 16.0, 50.0), state(old, &[4, 0])];
+    let ended = [
+        speeds(old, 16.0, 50.0),
+        state(old, &[4, 0]),
+        state(uid, &[4, BODY_STATE_UNTOUCHABLE]),
+    ];
     assert_eq!(told(&mut world, bystander), ended);
 
     give(&mut world, 5);

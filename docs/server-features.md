@@ -261,6 +261,12 @@ world (0x3012), at the login and after every teleport. The character is in the g
 then, and its client was sent what stands around it and gets what the function sends. A
 risen character lives again there (`server/src/features/combat/death.rs`).
 
+Whoever has just come is untouchable: nobody strikes it, and it can neither strike nor cast.
+That lasts 6.2 s, in the war for a fortress 11 s, and 15 s in the hall in front of the shrines.
+Whoever stands up after its death is untouchable for as long. Nothing but time ends it, and
+whoever sees the character is told of both ends (`spare_at_first` of
+`server/src/features/combat/death.rs`).
+
 A module that keeps something for a character registers a function with `on_leave`. It gets
 the character's unique id while `world.player(uid)` still has the character, and
 `world.session_of(uid)` says how it leaves:
@@ -386,6 +392,12 @@ state says that it is destroyed. The module that has the structures says so with
 Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
 fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
 free again.
+
+What a war has damaged or destroyed stays so after it (`siege/structures.rs`), until the guild that
+holds the fortress has the battle aide in it repair that (`siege/upgrade.rs`, 0x705E). It costs
+gold. He also builds a structure up to its next step, for gold and points of the guild, and builds
+barricades in peace. When a guild takes the fortress in the war, each structure is one step back
+and whole, and when the war ends with a new holder, the first ones stand there again.
 
 Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
 (`server/data/fortress_plan.tsv`, every Saturday from 18:00 to 20:00 UTC, or the file that
@@ -539,7 +551,6 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
   selects it how many of each side are there, in the two numbers that its client reads first
   (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
-- Whoever comes into the hall is untouchable for 15 s, from the desert or back from a temple.
 - Whoever leaves the game in a temple comes back in the desert, by the gate of the side of its job.
   In the hall that is so for who has no suit on. The original looks at it only when the character
   comes back: if its temple is still open, it is in there again, and it is not in the hall if its
@@ -618,8 +629,10 @@ guild and `world.known_guild(number)` for what others know of one: its name, its
 union, its members and the crests of both (`Registrar::guilds`). The fortresses do, which keep the
 number of the guild that holds each (`server/src/features/siege/`). The post that a member has in
 the war for one is kept by the guild, and `world.set_siege_post(guild, character, post)` changes
-it. The admin command `fortress <id> <uid>` gives a fortress to the guild of a character in the
-game, and all clients are told (0x385F).
+it. `world.spend_guild_points(guild, uid, points, reason)` takes points of the guild, and its
+history says who has spent them for what. The admin command `fortress <id> <uid>` gives a fortress
+to the guild of a character in the game, with its first structures, all whole, and all clients are
+told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -1052,6 +1065,20 @@ waits::begin(world, uid, HP, 1_100); // milliseconds
 - A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
   calls `waits::tell_penalty` when it begins and when the character comes into the world.
 
+### A devil's spirit
+
+A devil's spirit (TypeIDs 3, 1, 14) sleeps until a click awakens it. Then its time runs, worn or
+not. The only thing that is kept is when that time is over, `Item::awake_until`, and all else is
+asked of it: `server/src/spirit.rs` says for how long a spirit is awake yet, and what the one that
+a character wears gives. So nothing has to be taken back in the second when it ends.
+
+- `RefData::gifts` has the blue values and the skills that an item gives for its plus. The values
+  come in with `r.boosts`. A skill that is lent is cast as a learned one, and its buff ends with
+  the spirit, for its row names that as gear (`'reqi'`).
+- `server/src/features/spirit` awakens a spirit, makes its time longer with another item, and
+  tells who wears one that is over (0x3078).
+- One that sleeps cannot be put on, and one that is awake is neither traded nor sold at a stall.
+
 ## A worn slot that is a module's
 
 Slots 0 to 12 of the inventory are worn, and `server/src/features/inventory/wearing.rs` says
@@ -1201,4 +1228,5 @@ A test needs no socket: it gives the world a frame with `World::receive`, lets t
 with `World::step` and looks at the answers with `World::take_frames`
 (`server/src/features/login/tests/`). `server/src/features/testing.rs` has a world with
 characters in the game, for a test of several players, and `testing/client.rs` has what the
-clients of several features send and get alike.
+clients of several features send and get alike. They are not untouchable, although their clients
+were told so. A test of that uses `untouchable_for` of `testing/fight.rs`.

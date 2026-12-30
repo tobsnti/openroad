@@ -55,7 +55,7 @@ outgoing hold per action and a way to keep later frames waiting.
    is read from the database. Disconnecting only the affected session is not enough,
    because later transactions may build on the failed one. A full queue stops
    intake; full for more than 5 s is a failure. A panic of the world or of the
-   storage thread ends the process as well. A connection's thread takes only its
+   storage thread ends the process as well. One of a connection takes only that
    connection with it.
 6. **Snapshots of values** (position, HP/MP) are written every 60 s and on
    disconnect, through the same order. They change all the time and are no reason

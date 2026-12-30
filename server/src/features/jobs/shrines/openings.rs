@@ -6,8 +6,9 @@ use packets::agent::ingame::{NoticeUpdate, ShrineTimes};
 use packets::agent::shrine::ShrinePoints;
 use packets::Packet;
 
-use super::{region, standing, worlds, Shrine, Standing, Standings, HALL};
+use super::{region, standing, worlds, Shrine, Standing, Standings};
 use crate::clock::{civil_time, unix_now};
+use crate::gameworld::HALL;
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::timetable::{Opening, Period, Timetable};
 use crate::tsv::{columns, lines};

@@ -50,10 +50,10 @@ use packets::agent::wait::WaitUpdate;
 use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
-use crate::plugins::combat::{AttackOrder, PickupOrder};
+use crate::plugins::combat::PickupOrder;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::foes::Foes;
+use crate::plugins::foes::Strikes;
 use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
 use crate::plugins::hud::free_pvp::FreePvpState;
@@ -67,6 +67,7 @@ use crate::plugins::hud::underbar::menu_popup::{
     STALL_ROW_ID,
 };
 use crate::plugins::hud::underbar::model::SlotAction;
+use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{RemoteEntity, RemoteMovement};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::FortressHolders;
@@ -381,7 +382,7 @@ pub const ACTION_COMMAND_SIT_STAND: u32 = 1000;
 /// `RemoteMovement::walking` (what the server last put us in) and inverted.
 pub const ACTION_COMMAND_GAIT: u32 = 1001;
 /// 1002 `UIIT_CTL_AUTOATTACK_TT` — `0x7074` discriminant 1, through
-/// [`AttackOrder`].
+/// [`Strikes`].
 pub const ACTION_COMMAND_AUTO_ATTACK: u32 = 1002;
 /// 1003 `UIIT_CTL_AUTOTRACE_TT` — `0x7074` discriminant 3. Same text key the
 /// target menu's Trace row uses (`target_menu.rs`), which is what ties the two
@@ -670,15 +671,14 @@ fn carry_out(
     selected: Res<SelectedEntity>,
     player: Query<(&Transform, Option<&RemoteMovement>), With<Player>>,
     things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
-    foes: Foes,
-    mut attacks: MessageWriter<AttackOrder>,
+    mut strikes: Strikes,
     mut pickups: MessageWriter<PickupOrder>,
     mut actions: MessageWriter<TargetMenuAction>,
     mut pets: MessageWriter<CosOrder>,
     mut menu: MenuRowTargets,
     mut free_pvp: ResMut<FreePvpState>,
     mut unavailable: MessageWriter<Unavailable>,
-    (bound, mut move_orders): (Bound, MoveOrders),
+    (bound, mut move_orders, mut ring): (Bound, MoveOrders, ResMut<Ring>),
     mut way_back: WayBack,
     out: NetOut,
 ) {
@@ -714,6 +714,7 @@ fn carry_out(
             SlotVerb::OnSelf(SelfVerb::AutoRun) => {
                 if let Ok((place, _)) = player.single() {
                     move_orders.go_to(bound.auto_run(place));
+                    *ring = Ring::Nowhere;
                 }
                 continue;
             }
@@ -747,9 +748,7 @@ fn carry_out(
         };
         let action = match verb {
             TargetVerb::Attack => {
-                if foes.contains(target) {
-                    attacks.write(AttackOrder(target));
-                }
+                strikes.strike(target);
                 continue;
             }
             TargetVerb::Trace => TargetAction::Trace,
@@ -891,6 +890,7 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
+    use crate::plugins::combat::AttackOrder;
     use crate::plugins::cos::RiderState;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::alchemy::model::AlchemyState;
@@ -901,6 +901,7 @@ mod test {
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
     use crate::plugins::settings::options::GameOptions;
+    use crate::plugins::siege_sides::tests::at_peace;
 
     /// The panel was built, registered and reachable only from the under-bar
     /// menu: `A` was offered by the Key Map tab and did nothing.
@@ -1027,14 +1028,14 @@ mod test {
     /// is the easy mistake here and nothing in the type system forbids it.
     fn app_with_slot(command_id: u32, select: Option<RemoteEntity>) -> (App, Option<Entity>) {
         let mut app = App::new();
+        at_peace(&mut app);
         app.init_resource::<SelectedEntity>()
-            .init_resource::<Tables>()
+            .init_resource::<Ring>()
             .init_resource::<FreePvpState>()
             .init_resource::<Time>()
             .init_resource::<PlayerCommands>()
             .init_resource::<RiderState>()
             .init_resource::<NetworkEntities>()
-            .init_resource::<GuildRoster>()
             .init_resource::<FortressHolders>()
             .init_resource::<FortressWait>()
             .init_resource::<ButtonInput<KeyCode>>()

@@ -91,6 +91,7 @@ pub static ITEMS: Table = Table {
         "variance",
         "blue",
         "bought_by",
+        "awake_until",
     ],
     unique: &["place", "owner", "slot"],
 };
@@ -372,6 +373,7 @@ pub fn add_items(rows: &mut Rows, (place, owner): (u8, u32), items: &[Item]) {
             item.variance.into(),
             item.blue.into(),
             item.bought_by.into(),
+            item.awake_until.into(),
         ];
         rows.add(&ITEMS, row);
     }
@@ -426,6 +428,7 @@ pub fn read_items(
             variance: row.take()?,
             blue: row.take()?,
             bought_by: row.take()?,
+            awake_until: row.take()?,
         });
     }
     items.sort_unstable_by_key(|item| item.slot);

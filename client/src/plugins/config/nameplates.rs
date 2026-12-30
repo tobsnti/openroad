@@ -8,35 +8,27 @@ use serde::Deserialize;
 
 use crate::plugins::config::chat::parse_argb;
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, Default)]
 #[serde(default)]
 pub struct NameplateSettings {
     pub colors: NameplateColorSettings,
-    /// Render the hovered/selected label in a bold face. **Deviation from the
-    /// original** (ADR 0009): the PK2's three UI faces have no bold cut, so
-    /// this readability tweak is opt-out rather than silent. `false` keeps the
-    /// original's single face and leaves only the underline as emphasis.
-    pub hover_bold: bool,
-}
-
-impl Default for NameplateSettings {
-    fn default() -> Self {
-        Self {
-            colors: NameplateColorSettings::default(),
-            hover_bold: true,
-        }
-    }
 }
 
 /// AARRGGBB hex per nameplate kind.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct NameplateColorSettings {
-    /// Your own character's name.
+    /// Your own character's name, outside a party.
     pub local_player: String,
     /// Other players.
     pub player: String,
-    /// Foes by cape, job or guild, and murderers.
+    /// Whose name begins with `[GM]`.
+    pub game_master: String,
+    /// Who is of your party, you too.
+    pub party: String,
+    /// Who attacks the fortress that your guild attacks, but is of no union with it.
+    pub rival: String,
+    /// Foes by cape, job, guild or in the war for a fortress, and murderers.
     pub enemy: String,
     /// Who struck somebody that did nothing a moment ago.
     pub assaulter: String,
@@ -71,8 +63,11 @@ impl Default for NameplateColorSettings {
     fn default() -> Self {
         Self {
             local_player: "FFFFFFFF".into(),
-            player: "FFB2D9FF".into(),
             // [F OpenVSRO, e404152d5]
+            player: "FFFFFFFF".into(),
+            game_master: "FFFFD87A".into(),
+            party: "FF62F5B1".into(),
+            rival: "FF1ABAFF".into(),
             enemy: "FFFF6262".into(),
             assaulter: "FFFF58FE".into(),
             own_guild: "FFFEAD2E".into(),
@@ -80,7 +75,7 @@ impl Default for NameplateColorSettings {
             enemy_guild: "FFFF0000".into(),
             guild: "FF66B9FF".into(),
             stall: "FFFEB5FF".into(),
-            npc: "FFB2D9FF".into(),
+            npc: "FFFFFFFF".into(),
             monster: "FFFFFFFF".into(),
             unique_monster: "FFFF8C1A".into(),
             // [F OpenVSRO, e404152d5]
@@ -100,6 +95,9 @@ impl Default for NameplateColorSettings {
 pub struct NameplateColors {
     pub local_player: Color,
     pub player: Color,
+    pub game_master: Color,
+    pub party: Color,
+    pub rival: Color,
     pub enemy: Color,
     pub assaulter: Color,
     pub own_guild: Color,
@@ -140,6 +138,9 @@ impl NameplateColorSettings {
         NameplateColors {
             local_player: parse("local_player", &self.local_player, &defaults.local_player),
             player: parse("player", &self.player, &defaults.player),
+            game_master: parse("game_master", &self.game_master, &defaults.game_master),
+            party: parse("party", &self.party, &defaults.party),
+            rival: parse("rival", &self.rival, &defaults.rival),
             enemy: parse("enemy", &self.enemy, &defaults.enemy),
             assaulter: parse("assaulter", &self.assaulter, &defaults.assaulter),
             own_guild: parse("own_guild", &self.own_guild, &defaults.own_guild),

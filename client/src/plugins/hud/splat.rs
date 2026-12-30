@@ -1,13 +1,16 @@
-//! What a Halloween bomb leaves on the screen of whoever it hits: an egg, paint, dust or a
-//! cobweb.
+//! What covers the screen for a moment.
 //!
-//! Its row has the picture and the sound, and three times in milliseconds: 100, 1500 and 500
-//! [V PK2]. The original's client has no use for them [F OpenVSRO, e404152d5]. That the picture
-//! covers the screen, and takes those times to come, stay and go, is our own reading [S].
+//! A Halloween bomb leaves an egg, paint, dust or a cobweb on the screen of whoever it hits. Its row
+//! has the picture and the sound, and three times in milliseconds: 100, 1500 and 500 [V PK2]. The
+//! original's client has no use for them [F OpenVSRO, e404152d5]. That the picture covers the
+//! screen, and takes those times to come, stay and go, is our own reading [S].
+//!
+//! It lights up white when the player's own body gets into another state: berserk, untouchable, or
+//! a game master's [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use packets::agent::prelude::ItemUseEffect;
+use packets::agent::prelude::{EntityStateUpdate, ItemUseEffect, BODY_STATE_NONE};
 use sro_textdata::media_path;
 
 use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
@@ -24,7 +27,16 @@ struct Splat {
     age: f32,
     /// How many seconds it comes, stays and goes.
     times: [f32; 3],
+    /// How much of it there is to see at most.
+    opacity: f32,
 }
+
+/// The white light of the own body [F OpenVSRO, e404152d5].
+const LIGHT: Splat = Splat {
+    age: 0.0,
+    times: [0.2, 0.0, 0.5],
+    opacity: 128.0 / 255.0,
+};
 
 /// The TypeIDs of the bombs. The tools of quests have the same, but no picture and sound.
 const BOMB: (u32, u32, u32, u32) = (3, 3, 9, 0);
@@ -48,34 +60,56 @@ fn splat(
             continue;
         };
         let milliseconds = [1, 2, 3].map(|n| bomb.param(n).unwrap_or_default());
-        let mut screen = commands.spawn((
-            Name::from("Splat"),
-            Splat {
-                age: 0.0,
-                times: milliseconds.map(|time| time as f32 / 1000.0),
-            },
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            ImageNode {
-                image: asset_server.load(media_path(picture)),
-                image_mode: NodeImageMode::Stretch,
-                color: Color::WHITE.with_alpha(0.0),
-                ..default()
-            },
-            layer::SPLAT,
-            Pickable::IGNORE,
-            DespawnOnExit(SceneState::GameWorld),
-        ));
-        if let Some(camera) = cameras.iter().next() {
-            screen.insert(UiTargetCamera(camera));
-        }
+        let left = Splat {
+            age: 0.0,
+            times: milliseconds.map(|time| time as f32 / 1000.0),
+            opacity: 1.0,
+        };
+        let picture = ImageNode {
+            image: asset_server.load(media_path(picture)),
+            image_mode: NodeImageMode::Stretch,
+            color: Color::WHITE.with_alpha(0.0),
+            ..default()
+        };
+        cover((left, picture, layer::SPLAT), &cameras, &mut commands);
         let sound = format!("data://{}", sound.replace('\\', "/").to_ascii_lowercase());
         let sound = Sound::new(asset_server.load(sound), Channel::Effect);
         spawn_sound(&mut commands, &options.audio, sound);
+    }
+}
+
+/// 0x30BF tells of the state of a body.
+fn light_up(
+    mut states: MessageReader<EntityStateUpdate>,
+    own: Query<&NetworkId, With<Player>>,
+    cameras: Query<Entity, With<Camera2d>>,
+    mut commands: Commands,
+) {
+    let own = own.single().ok().map(|own| own.0);
+    let of_own = states.read().filter(|state| Some(state.unique_id) == own);
+    let bodies = of_own.filter_map(EntityStateUpdate::body_state_value);
+    if bodies.filter(|state| *state != BODY_STATE_NONE).count() > 0 {
+        let white = ImageNode::solid_color(Color::WHITE.with_alpha(0.0));
+        cover((LIGHT, white, layer::LIGHTNING), &cameras, &mut commands);
+    }
+}
+
+/// Spawns `picture` over the whole screen, not in the way of the mouse.
+fn cover(picture: impl Bundle, cameras: &Query<Entity, With<Camera2d>>, commands: &mut Commands) {
+    let mut screen = commands.spawn((
+        Name::from("Splat"),
+        picture,
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        Pickable::IGNORE,
+        DespawnOnExit(SceneState::GameWorld),
+    ));
+    if let Some(camera) = cameras.iter().next() {
+        screen.insert(UiTargetCamera(camera));
     }
 }
 
@@ -93,7 +127,7 @@ fn fade(
     for (screen, mut splat, mut picture) in &mut splats {
         splat.age += time.delta_secs();
         match opacity(splat.age, splat.times) {
-            Some(opacity) => picture.color.set_alpha(opacity),
+            Some(opacity) => picture.color.set_alpha(splat.opacity * opacity),
             None => commands.entity(screen).despawn(),
         }
     }
@@ -103,13 +137,17 @@ pub struct SplatPlugin;
 
 impl Plugin for SplatPlugin {
     fn build(&self, app: &mut App) {
-        let systems = (splat, fade).run_if(in_state(SceneState::GameWorld));
+        let systems = (splat, light_up, fade).run_if(in_state(SceneState::GameWorld));
         app.add_systems(Update, systems);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::prelude::{
+        BODY_STATE_BERSERK, BODY_STATE_UNTOUCHABLE, STATE_KIND_BODY, STATE_KIND_MOTION,
+    };
+
     use super::*;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
@@ -159,6 +197,29 @@ mod tests {
         app.world_mut().spawn((Player, NetworkId(OWN)));
         assert!(hit(&mut app, OWN + 1).is_empty());
         assert_eq!(hit(&mut app, OWN), [Vec2::new(1600.0, 900.0)]);
+    }
+
+    #[test]
+    fn the_screen_lights_up_when_the_own_body_gets_into_a_state() {
+        let mut app = App::new();
+        app.add_message::<EntityStateUpdate>()
+            .add_systems(Update, light_up);
+        app.world_mut().spawn((Player, NetworkId(OWN)));
+        let mut lights = |unique_id, kind, value| {
+            app.world_mut().write_message(EntityStateUpdate {
+                unique_id,
+                kind,
+                value,
+                unk_u8_00: None,
+            });
+            app.update();
+            let mut lights = app.world_mut().query::<&Splat>();
+            lights.iter(app.world()).count()
+        };
+        assert_eq!(lights(OWN + 1, STATE_KIND_BODY, BODY_STATE_BERSERK), 0);
+        assert_eq!(lights(OWN, STATE_KIND_MOTION, 3), 0);
+        assert_eq!(lights(OWN, STATE_KIND_BODY, BODY_STATE_NONE), 0);
+        assert_eq!(lights(OWN, STATE_KIND_BODY, BODY_STATE_UNTOUCHABLE), 1);
     }
 
     #[test]

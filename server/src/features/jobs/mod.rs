@@ -95,9 +95,9 @@ impl Career {
 
     /// The job and how far the character came in it, as its records say it.
     /// Without a job that is level 1 [V capture, peer vSRO].
-    fn shown(mut self) -> (u8, JobProgress) {
+    fn shown(&self) -> (u8, JobProgress) {
         match self.job {
-            Some(job) => (job as u8, *self.progress_in(job)),
+            Some(job) => (job as u8, self.progress[job as usize - 1]),
             None => (0, BEGINNER),
         }
     }
