@@ -161,10 +161,24 @@ enum Backing {
 struct ConfigRow {
     /// What each step is called, lowest first.
     steps: &'static [&'static str],
+    /// The `textuisystem.txt` key of each step's word, where the original has
+    /// one; `steps` is then the English fallback, and a row of our own steps
+    /// leaves this empty.
+    keys: &'static [&'static str],
     /// Why a change only shows after a restart, if it does.
     restart: Option<&'static str>,
     /// What has to be true before the row can do anything at all.
     requires: Requirement,
+    /// The first step `requires` holds for; the steps below it work in every
+    /// mode.
+    requires_from: usize,
+}
+
+impl ConfigRow {
+    /// Whether the condition is in the way of `step`.
+    fn blocked(&self, step: usize, config: &ClientConfig) -> bool {
+        step >= self.requires_from && !self.requires.met(config)
+    }
 }
 
 /// A condition outside the row's own key that decides whether it can have any
@@ -180,10 +194,11 @@ struct ConfigRow {
 enum Requirement {
     /// Nothing outside the key refuses it.
     Always,
-    /// Shadow maps are drawn in PBR lighting only: `map::setup_lighting` sets
-    /// `shadow_maps_enabled: is_pbr && shadows.enabled` (`map/mod.rs:342`),
-    /// and `render_mode: vanilla` — the faithful default — is the mode that
-    /// draws none.
+    /// The Detail step of Shadow Detail: shadow maps are drawn in PBR lighting
+    /// only (`map::setup_lighting` sets `shadow_maps_enabled: is_pbr &&
+    /// shadows.enabled`), and `render_mode: vanilla` — the faithful default —
+    /// is the mode that draws none. The circles under the characters do not
+    /// need it.
     PbrLighting,
     /// Only the high water tier reflects anything: the low tier's material
     /// drops the whole reflection term (`map::water_material`), so there is
@@ -213,7 +228,7 @@ impl Requirement {
     fn unmet_note(self) -> Option<&'static str> {
         match self {
             Requirement::Always => None,
-            Requirement::PbrLighting => Some("needs PBR lighting"),
+            Requirement::PbrLighting => Some("needs PBR"),
             Requirement::HighWater => Some("water detail is low"),
             Requirement::BloomSwitch => Some("disabled in config"),
         }
@@ -230,28 +245,44 @@ const CHARACTER_SIGHT_STEPS: [f32; 4] = [1000.0, 1500.0, 2500.0, 0.0];
 const LIGHT_STEPS: [u32; 4] = [4, 8, 16, 32];
 /// Texture Filtering steps: the anisotropic filtering clamp.
 const FILTERING_STEPS: [u16; 5] = [1, 2, 4, 8, 16];
+/// Shadow Detail steps above Nothing: the original's Circle and Detail, as
+/// `graphics.shadows.circle` and `graphics.shadows.enabled` (see
+/// [`config_row_step`]).
+const SHADOW_CIRCLE: usize = 1;
+const SHADOW_DETAIL: usize = 2;
 
 /// The config key behind row `id`, if it has one.
 fn config_row(id: u16) -> Option<ConfigRow> {
     let row = |steps, restart| {
         Some(ConfigRow {
             steps,
+            keys: &[],
             restart,
             requires: Requirement::Always,
+            requires_from: 0,
         })
     };
     let row_requiring = |steps, restart, requires| {
         Some(ConfigRow {
             steps,
+            keys: &[],
             restart,
             requires,
+            requires_from: 0,
         })
     };
     let off_on: &'static [&'static str] = &["Off", "On"];
     match id {
-        // no restart note: `environment::options::apply_shadow_detail_option`
-        // follows the key into the live Sun
-        1 => row_requiring(off_on, None, Requirement::PbrLighting),
+        // The original's three steps. No restart note: `place_circles` reads
+        // `circle` every frame and `apply_shadow_detail_option` follows
+        // `enabled` into the live Sun. Only Detail needs PBR lighting.
+        1 => Some(ConfigRow {
+            steps: &["Nothing", "Circle", "Detail"],
+            keys: &["UIIT_STT_NONE", "UIIT_STT_CIRCLE", "UIIT_STT_DETAIL"],
+            restart: None,
+            requires: Requirement::PbrLighting,
+            requires_from: SHADOW_DETAIL,
+        }),
         2 => row(
             &[
                 "Shortest (1920)",
@@ -313,7 +344,11 @@ fn config_row_step(id: u16, config: &ClientConfig) -> usize {
     use crate::plugins::config::graphics::{EffectQuality, TextureDetail};
     let graphics = &config.graphics;
     match id {
-        1 => usize::from(graphics.shadows.enabled),
+        1 => match (graphics.shadows.enabled, graphics.shadows.circle) {
+            (true, _) => SHADOW_DETAIL,
+            (false, true) => SHADOW_CIRCLE,
+            (false, false) => 0,
+        },
         2 => nearest_step(&SIGHT_STEPS, graphics.view.view_distance),
         3 => match graphics.view.character_distance {
             // 0 (unlimited) is its own step, not the nearest distance
@@ -351,7 +386,10 @@ fn set_config_row_step(id: u16, step: usize, config: &mut ClientConfig) {
     let graphics = &mut config.graphics;
     let pick = |steps_len: usize| step.min(steps_len - 1);
     match id {
-        1 => graphics.shadows.enabled = step != 0,
+        1 => {
+            graphics.shadows.circle = step >= SHADOW_CIRCLE;
+            graphics.shadows.enabled = step >= SHADOW_DETAIL;
+        }
         3 => {
             graphics.view.character_distance =
                 CHARACTER_SIGHT_STEPS[pick(CHARACTER_SIGHT_STEPS.len())]
@@ -457,10 +495,11 @@ pub(crate) fn overlay_saved_rows(bank: &GraphicProfile, config: &mut ClientConfi
 /// `config.yaml` included. Every frame, like [`refresh_extra_rows`].
 pub(crate) fn refresh_config_rows(
     config: Res<ClientConfig>,
+    tables: Res<Tables>,
     mut rows: Query<(&ConfigRowValue, &mut Text, &mut TextColor)>,
 ) {
     for (row, mut text, mut color) in rows.iter_mut() {
-        let Some(wanted) = config_row_text(row.id, &config) else {
+        let Some(wanted) = config_row_text(row.id, &config, &tables.ui_strings) else {
             continue;
         };
         if text.0 != wanted {
@@ -468,7 +507,8 @@ pub(crate) fn refresh_config_rows(
         }
         // Dimmed while the condition is unmet, for the same reason the pane
         // dims a control with no feature: the state is real, its effect is not.
-        let unmet = config_row(row.id).is_some_and(|def| !def.requires.met(&config));
+        let unmet = config_row(row.id)
+            .is_some_and(|def| def.blocked(config_row_step(row.id, &config), &config));
         let wanted = if unmet { UNBACKED_COLOR } else { VALUE_COLOR };
         if color.0 != wanted {
             color.0 = wanted;
@@ -479,18 +519,24 @@ pub(crate) fn refresh_config_rows(
 /// What a config-backed row shows: the step in effect, plus the one note that
 /// applies — the condition in the way if there is one, the restart it needs
 /// otherwise. An unmet condition outranks the restart note: a change that has
-/// no effect in this mode will not gain one by relaunching.
-fn config_row_text(id: u16, config: &ClientConfig) -> Option<String> {
+/// no effect in this mode will not gain one by relaunching. The word is the
+/// player's own where the original has one (`ConfigRow::keys`).
+fn config_row_text(id: u16, config: &ClientConfig, ui_strings: &ClientUiStrings) -> Option<String> {
     let def = config_row(id)?;
-    let step = def.steps[config_row_step(id, config).min(def.steps.len() - 1)];
-    let note = if def.requires.met(config) {
-        def.restart
-    } else {
+    let step = config_row_step(id, config).min(def.steps.len() - 1);
+    let english = def.steps[step];
+    let word = match def.keys.get(step) {
+        Some(key) => ui_strings.get_or(key, english),
+        None => english,
+    };
+    let note = if def.blocked(step, config) {
         def.requires.unmet_note()
+    } else {
+        def.restart
     };
     Some(match note {
-        Some(note) => format!("{step} ({note})"),
-        None => step.to_string(),
+        Some(note) => format!("{word} ({note})"),
+        None => word.to_string(),
     })
 }
 
@@ -499,10 +545,12 @@ fn config_row_text(id: u16, config: &ClientConfig) -> Option<String> {
 /// the resinfo tree. Ids 14/15 exist in the id space but their CSV name cells
 /// are blank, so they are left out rather than captioned by guess.
 const DETAIL_ROWS: [DetailRow; 13] = [
-    // Steps `graphics.shadows.enabled`, which
-    // `environment::options::apply_shadow_detail_option` follows into the
-    // Sun's cascaded shadow maps while the game runs. PBR mode only: vanilla
-    // has no dynamic shadows, which is what `Requirement::PbrLighting` says.
+    // The original's three steps as `graphics.shadows.circle` and `.enabled`
+    // (`config_row_step`). Circle is `shadow_circle::place_circles`, read every
+    // frame; Detail is the Sun's cascaded shadow maps, which
+    // `environment::options::apply_shadow_detail_option` follows from `enabled`
+    // while the game runs. PBR mode only: vanilla has no dynamic shadows, which
+    // is what `Requirement::PbrLighting` says for Detail.
     DetailRow {
         id: 1,
         key: "UIIT_STT_SHADOW_DETAIL",
@@ -2266,8 +2314,8 @@ mod tests {
     }
 
     /// The shipped default is `render_mode: vanilla`, which draws no shadow
-    /// maps at all (`map/mod.rs:342`). So the Shadow Detail row can hold "On"
-    /// and change nothing, and it has to name that condition. With the
+    /// maps at all (`map::setup_lighting`). So the Shadow Detail row can hold
+    /// Detail and change nothing, and it has to name that condition. With the
     /// condition met the row has nothing left to note: it is applied while
     /// the game runs (`environment::options::apply_shadow_detail_option`), so
     /// a restart note here would be a lie in the other direction.
@@ -2277,20 +2325,81 @@ mod tests {
         assert_eq!(
             config.graphics.render_mode,
             RenderMode::Vanilla,
-            "the faithful default is what makes this row inert"
+            "the faithful default is what makes Detail inert"
         );
-        let text = config_row_text(1, &config).expect("Shadow Detail is config-backed");
-        assert!(
-            text.ends_with("(needs PBR lighting)"),
-            "the row has to name the condition: {text:?}"
+        set_config_row_step(1, SHADOW_DETAIL, &mut config);
+        let strings = ClientUiStrings::default();
+        let text = config_row_text(1, &config, &strings).expect("Shadow Detail is config-backed");
+        assert_eq!(
+            text, "Detail (needs PBR)",
+            "the row has to name the condition"
         );
 
         config.graphics.render_mode = RenderMode::Pbr;
-        let text = config_row_text(1, &config).expect("Shadow Detail is config-backed");
+        let text = config_row_text(1, &config, &strings).expect("Shadow Detail is config-backed");
         assert_eq!(
-            text, "On",
+            text, "Detail",
             "with the condition met the row is live and has nothing to note"
         );
+    }
+
+    /// Nothing and Circle work in every mode, because the circles are drawn
+    /// by `shadow_circle` and not by the Sun: only Detail waits for PBR
+    /// lighting, in the note and in the dimming.
+    #[test]
+    fn only_the_detail_step_waits_for_pbr_lighting() {
+        let mut config = test_config();
+        assert_eq!(config.graphics.render_mode, RenderMode::Vanilla);
+        let strings = ClientUiStrings::default();
+        let def = config_row(1).unwrap();
+        for (step, text, blocked) in [
+            (0, "Nothing", false),
+            (1, "Circle", false),
+            (2, "Detail (needs PBR)", true),
+        ] {
+            set_config_row_step(1, step, &mut config);
+            assert_eq!(config_row_text(1, &config, &strings).as_deref(), Some(text));
+            assert_eq!(def.blocked(step, &config), blocked, "{text}");
+        }
+    }
+
+    /// The original's three steps are the two flags: both off, the circles
+    /// alone, both on. Shadow maps without circles, which only a hand-edited
+    /// `config.yaml` has, read as Detail: the maps are what it asks for.
+    #[test]
+    fn the_shadow_row_steps_are_the_circle_and_enabled_flags() {
+        let mut config = test_config();
+        for (step, circle, enabled) in [(0, false, false), (1, true, false), (2, true, true)] {
+            set_config_row_step(1, step, &mut config);
+            let shadows = &config.graphics.shadows;
+            assert_eq!(
+                (shadows.circle, shadows.enabled),
+                (circle, enabled),
+                "{step}"
+            );
+        }
+        config.graphics.shadows.circle = false;
+        assert_eq!(config_row_step(1, &config), SHADOW_DETAIL);
+    }
+
+    /// The step words are the player's own, from `textuisystem.txt`; the
+    /// row's English is only the fallback, which the tests above run on.
+    #[test]
+    fn the_shadow_steps_are_worded_by_the_players_textuisystem() {
+        let mut config = test_config();
+        let strings = ClientUiStrings::from_rows(&[
+            ("UIIT_STT_NONE", "Kein"),
+            ("UIIT_STT_CIRCLE", "Kreis"),
+            ("UIIT_STT_DETAIL", "Fein"),
+        ]);
+        config.graphics.render_mode = RenderMode::Pbr;
+        let words: Vec<String> = (0..3)
+            .map(|step| {
+                set_config_row_step(1, step, &mut config);
+                config_row_text(1, &config, &strings).unwrap()
+            })
+            .collect();
+        assert_eq!(words, ["Kein", "Kreis", "Fein"]);
     }
 
     /// Every other row is unconditional, and should stay that way by
