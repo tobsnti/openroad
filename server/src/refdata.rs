@@ -653,6 +653,14 @@ pub struct Link {
 /// The country of the European player models ([`RefData::country`]).
 pub(crate) const EUROPE: u8 = 1;
 
+/// The masteries of a character of China and of Europe, by country: the ids of
+/// the weapon and magic schools in `skillmasterydata.txt` (257 to 276, 513 to 518)
+/// [V PK2].
+const MASTERIES: [&[u32]; 2] = [
+    &[257, 258, 259, 273, 274, 275, 276],
+    &[513, 514, 515, 516, 517, 518],
+];
+
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
@@ -1112,6 +1120,12 @@ impl RefData {
     /// The country of characterdata row `ref_id`: 0 China or [`EUROPE`].
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
+    }
+
+    /// The masteries of a character of the model `ref_id`: those of its country,
+    /// China's for a model without one.
+    pub fn masteries_of(&self, ref_id: u32) -> &'static [u32] {
+        MASTERIES[usize::from(self.country(ref_id).unwrap_or(0).min(EUROPE))]
     }
 
     /// The rows of one itemdata table.
@@ -2783,6 +2797,18 @@ mod tests {
         let data = RefData::load(Path::new(&dir)).unwrap();
         let speeds = data.character(1907).map(|c| (c.walk_speed, c.run_speed));
         assert_eq!(speeds, Some((16.0, 50.0)));
+    }
+
+    #[test]
+    fn a_character_has_the_masteries_of_its_country() {
+        let mut data = RefData::default();
+        data.add_characters(&row(105, &[(1, "1907"), (2, "CHAR_CH_MAN_A")]))
+            .unwrap();
+        data.add_characters(&row(105, &[(1, "14875"), (2, "CHAR_EU_MAN_A"), (14, "1")]))
+            .unwrap();
+        assert_eq!(data.masteries_of(1907), [257, 258, 259, 273, 274, 275, 276]);
+        assert_eq!(data.masteries_of(14875), [513, 514, 515, 516, 517, 518]);
+        assert_eq!(data.masteries_of(5), data.masteries_of(1907));
     }
 
     /// All 26 European models are there, whether or not the shards carry them.
