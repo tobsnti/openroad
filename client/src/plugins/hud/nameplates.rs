@@ -70,8 +70,11 @@ const KEEPS_SLOT: f32 = 0.9;
 pub(super) const NAME_GAP: f32 = 2.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
 const ITEM_OFFSET: f32 = 8.0;
-/// Labels farther than this from the camera are hidden.
-const MAX_DISTANCE: f32 = 600.0;
+/// Names farther than this from the own character are not drawn; only the one
+/// under the cursor is, and party members are not excepted [F OpenVSRO, e404152d5:
+/// CICharactor::DrawNameLabels, CIItem::Render]. Ours: the target is excepted too,
+/// so that it can be found on screen.
+const MAX_DISTANCE: f32 = 300.0;
 /// How long an entity's line-of-sight verdict is reused before it is cast
 /// again. Each verdict costs a `MeshRayCast` against the whole streamed static
 /// world (an AABB broadphase plus per-triangle tests), and re-casting every
@@ -641,7 +644,7 @@ pub fn update_nameplates(
         &mut Visibility,
         Has<Underline>,
     )>,
-    mut roots: Query<(&mut UiTransform, &mut GlobalZIndex), With<WorldAnchorRoot>>,
+    mut roots: Query<(&mut UiTransform, &mut GlobalZIndex, &mut ZIndex), With<WorldAnchorRoot>>,
     mut commands: Commands,
 ) {
     // The World dev sandbox spawns both PlayerCamera and DebugCamera; only one
@@ -652,12 +655,8 @@ pub fn update_nameplates(
     let cam_pos = cam_gt.translation();
     let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
 
-    // World head point → viewport px, or None if too far, behind the camera, or
-    // off-screen.
+    // World head point → viewport px, or None if behind the camera or off-screen.
     let project = |world: Vec3| -> Option<Vec2> {
-        if world.distance(cam_pos) > MAX_DISTANCE {
-            return None;
-        }
         let px = camera.world_to_viewport(cam_gt, world).ok()?;
         (px.x >= 0.0 && px.x <= viewport.x && px.y >= 0.0 && px.y <= viewport.y).then_some(px)
     };
@@ -790,6 +789,9 @@ pub fn update_nameplates(
         } else {
             rides.label(&head, NAME_GAP)
         };
+        if world.distance(middle) > MAX_DISTANCE && !underlined(entity) {
+            continue;
+        }
         let Some(at) = project(world) else {
             continue;
         };
@@ -884,7 +886,7 @@ pub fn update_nameplates(
             lines.show_job_mark(plate.job_mark, None);
             continue;
         };
-        if let Ok((mut transform, mut z)) = roots.get_mut(plate.anchor) {
+        if let Ok((mut transform, mut z, mut order)) = roots.get_mut(plate.anchor) {
             move_ui_node(&mut transform, label.at);
             let first = label.rank == 0.0;
             z.set_if_neq(if first {
@@ -892,6 +894,9 @@ pub fn update_nameplates(
             } else {
                 layer::NAMEPLATE
             });
+            // The nearer name lies on top: Bevy stacks the roots of one layer by
+            // their `ZIndex`. Ours; the order in the original is [U].
+            order.set_if_neq(ZIndex(-(label.rank as i32)));
         }
         if text.0 != label.name {
             text.0 = label.name;
@@ -1070,7 +1075,7 @@ mod tests {
         let everyone: Vec<Entity> = (0..crowd)
             .map(|i| stand(&mut app, &format!("{i}"), 100 + i))
             .collect();
-        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 500.0);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 300.0);
         let own = (Player, DisplayName("own".into()), at);
         app.world_mut().spawn(own);
         app.world_mut().resource_mut::<SelectedEntity>().0 = everyone.first().copied();
@@ -1090,6 +1095,38 @@ mod tests {
         for nearest in crowd - (POOL_SIZE - 2)..crowd {
             assert_eq!(z(&format!("{nearest}")), layer::NAMEPLATE.0);
         }
+    }
+
+    /// Far from the own character only the one under the cursor and the target
+    /// keep their names.
+    #[test]
+    fn a_far_name_shows_under_the_cursor_or_as_the_target() {
+        let mut app = app();
+        stand(&mut app, "near", 250);
+        let far = stand(&mut app, "far", 350);
+        let target = stand(&mut app, "target", 360);
+        app.update();
+        assert!(names(&mut app).into_keys().eq(["near"]));
+
+        app.insert_resource(HoveredEntity(Some(far)));
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
+        app.update();
+        assert!(names(&mut app).into_keys().eq(["far", "near", "target"]));
+    }
+
+    /// Of two names on one spot the nearer lies on top.
+    #[test]
+    fn the_nearer_name_lies_on_top() {
+        let mut app = app();
+        stand(&mut app, "near", 100);
+        stand(&mut app, "far", 200);
+        app.update();
+        let shown = names(&mut app);
+        let order = |name: &str| {
+            let plate = app.world().get::<Nameplate>(shown[name]).unwrap();
+            app.world().get::<ZIndex>(plate.anchor).unwrap().0
+        };
+        assert!(order("near") > order("far"));
     }
 
     /// Two who run side by side at the edge do not take the last slot from each
