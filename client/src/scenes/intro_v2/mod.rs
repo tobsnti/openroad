@@ -22,7 +22,6 @@ use crate::plugins::ui_v2::UiV2Plugin;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 
-use crate::plugins::textdata::Tables;
 use assets::IntroV2Assets;
 use scene_data::{
     ActiveCharSelectSceneV2, ActiveIntroSceneV2, DesiredCharSelectSceneV2, DesiredIntroSceneV2,
@@ -126,6 +125,10 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<login_window::LoginScreen>()
             .add_window::<login_window::LoginWindow>()
             .add_observer(login_window::wire_login)
+            // the server list, from the player's `pstitle.txt` (`server_select`)
+            .init_resource::<server_select::ServerSelectScreen>()
+            .add_window::<server_select::ServerSelectWindow>()
+            .add_observer(server_select::wire_server_select)
             // the info box of the character selection, from the player's
             // `pscharacterselect.txt` (`char_info_window`)
             .init_resource::<char_info_window::CharInfo>()
@@ -178,6 +181,7 @@ impl Plugin for IntroV2ScenePlugin {
                 (
                     init_scene_data,
                     spawn_chrome,
+                    server_select::open_server_select,
                     spawn_cinematic_camera::<CinematicCamera>,
                     enable_camera::<CinematicCamera>,
                 )
@@ -477,6 +481,7 @@ impl Plugin for IntroV2ScenePlugin {
                     disable_camera::<CinematicCamera>,
                     cleanup,
                     login_window::close_login,
+                    server_select::close_server_select,
                 ),
             );
     }
@@ -496,10 +501,8 @@ fn spawn_chrome(
     mut commands: Commands,
     assets: Res<IntroV2Assets>,
     fonts: Res<crate::assets::FontAssets>,
-    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
-    let ui_strings = &tables.ui_strings;
     let Some(camera) = ui_camera(&cam_query) else {
         return;
     };
@@ -527,9 +530,6 @@ fn spawn_chrome(
         },
         scale: 1.0,
     });
-    commands
-        .spawn_scene(server_select::server_window(&assets, &fonts, &ui_strings))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
 }
 
 /// The stock client's own startup options, which name the intro script
