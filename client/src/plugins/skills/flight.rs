@@ -173,8 +173,8 @@ pub(super) fn launch(
         if let Some(arrow) = shot.arrow.take() {
             object.insert(arrow);
         }
-        if shot.row.fades_in() > 0.0 {
-            object.insert(EffectFade::into_sight(shot.row.fades_in()));
+        if shot.row.fade_secs() > 0.0 {
+            object.insert(EffectFade::into_sight(shot.row.fade_secs()));
         }
         if let Some(flight) = flight {
             object.remove::<(HeldFor, OverHead, AimedBoneEffect)>();
@@ -223,7 +223,7 @@ pub(super) fn fly(
         match row.fade[1] {
             ..0 => arrived.despawn(),
             0 => ends.play_out(object, &mut commands),
-            millis => ends.fade(object, millis as f32 / 1000.0, &mut commands),
+            _ => ends.fade(object, row.fade_secs(), &mut commands),
         }
     }
 }

@@ -179,8 +179,8 @@ impl SkillEmission {
         self.efp_path.ends_with(".bsr")
     }
 
-    /// The seconds in which it comes into sight.
-    pub fn fades_in(&self) -> f32 {
+    /// The seconds in which it comes into sight, and goes out of it.
+    pub fn fade_secs(&self) -> f32 {
         self.fade[0].max(0) as f32 / 1000.0
     }
 }

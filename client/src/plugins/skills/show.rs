@@ -227,14 +227,14 @@ impl Cast<'_> {
         let place = Transform::from_translation(row.start_offset).with_rotation(row.turn);
         object.insert((place, HeldFrom { wait, on }));
         hold(object, row);
-        if row.fades_in() > 0.0 {
-            object.insert(EffectFade::into_sight(row.fades_in()));
+        if row.fade_secs() > 0.0 {
+            object.insert(EffectFade::into_sight(row.fade_secs()));
         }
     }
 
     /// For how long the object of `row` is the caster's, `None` if it goes by itself.
     fn held_for(&self, row: &SkillEmission, begin: f32) -> Option<HeldFor> {
-        let fades = (!row.is_model()).then(|| row.fades_in());
+        let fades = (!row.is_model()).then(|| row.fade_secs());
         let is_his = match row.act_type.as_str() {
             "AT_LOOP" => true,
             "AT_ONE_FOLLOW" | "AT_STOP" | "AT_DMG_POS" => fades != Some(0.0),
