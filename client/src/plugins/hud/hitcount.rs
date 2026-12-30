@@ -423,14 +423,8 @@ mod tests {
 
     fn number(age: f32) -> HitNumber {
         HitNumber {
-            victim: Entity::PLACEHOLDER,
-            at: Vec3::ZERO,
-            kind: Kind::Normal,
-            mine: true,
             age,
-            from: 0.0,
-            since: 0.0,
-            to: RISE,
+            ..HitNumber::new(Entity::PLACEHOLDER, Vec3::ZERO, Kind::Normal, true)
         }
     }
 
