@@ -363,11 +363,11 @@ graphics:
   # single-sampled; ultra uses 4 (Bevy's own default, and what this shipped
   # with before). The value applies to every camera drawing to the window at
   # once (they must agree — see `camera::apply_window_camera_msaa`); the
-  # offscreen portrait and paper-doll rigs are unaffected.
+  # offscreen portrait and paper-doll rigs are unaffected. Applies live.
   # msaa: 1
   # FXAA post pass on the window cameras: a full-screen pass (~1 ms at
   # 1920x1080 on an integrated GPU) and the only edge smoothing once msaa is 1.
-  # Applies to cameras spawned afterwards (the next scene).
+  # Applies live.
   # fxaa: true
   # Contrast-adaptive sharpening behind FXAA, 0.0 (off) to 1.0. The two cheap
   # quality levers above both pay in sharpness - fxaa blurs edges, a
@@ -377,7 +377,7 @@ graphics:
   # backend too. 0.6 is bevy's default; above 1.0 it would only add artifacts
   # and is clamped. The original client has no post-processing: this is a
   # deliberate readability improvement (ADR 0009), and 0.0 turns it off
-  # entirely. Applies to cameras spawned afterwards (the next scene).
+  # entirely. Applies live.
   # sharpening: 0.6
   # How much of each world texture's mip chain is uploaded: full | half |
   # quarter. half starts model textures and ground tiles one level down (half

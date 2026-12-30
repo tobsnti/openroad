@@ -216,9 +216,10 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                updates the level live, but each texture keeps the level it \
                was loaded with, and the ground-tile arrays are built once). \
                Next \
-               camera spawn, i.e. the next scene: `msaa`, `fxaa`, \
-               `sharpening`, `depth_prepass`, `sky_reflections` \
-               (camera::apply_window_camera_msaa on Added<Camera>), \
+               camera spawn, i.e. the next scene: `depth_prepass`, \
+               `sky_reflections` (camera::apply_window_camera_msaa on \
+               Added<Camera>, which re-applies `msaa`, `fxaa` and \
+               `sharpening` on every change, so those three are live), \
                `tonemapping` and `shadows.filtering` (the spawn sites). \
                Every original quality row of the options window except \
                Bloom writes its key over the file: saved steps outrank \
