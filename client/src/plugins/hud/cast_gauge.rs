@@ -406,10 +406,9 @@ pub(super) mod tests {
             let below = screen.y as f32 - at.translation.y - node.size().y / 2.0;
             (cast.kind, (below / node.size().y * SIZE.1).round())
         });
-        assert_eq!(
-            below.collect::<Vec<_>>(),
-            [(CastKind::Scroll, 91.0), (second, 53.0)]
-        );
+        let mut below: Vec<_> = below.collect();
+        below.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(below, [(CastKind::Scroll, 91.0), (second, 53.0)]);
     }
 
     #[test]

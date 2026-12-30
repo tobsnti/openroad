@@ -31,7 +31,8 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x30EF, "GuildRelationUpdate"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
-    // The window of the winter missions, which comes next.
+    // An effect on the monster that a trap holds, which comes next.
+    (0x30DC, "QuestCatchResult"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

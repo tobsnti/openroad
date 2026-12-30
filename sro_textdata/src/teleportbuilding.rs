@@ -104,8 +104,8 @@ mod test {
 
     #[test]
     fn reads_a_gate_building_and_skips_a_disabled_row() {
-        let rows = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\n\
-                    0\t2095\tSTORE_OFF\t????\txxx\tSN_OFF\txxx\t0\n";
+        let rows = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\t4\t1\t0\t0\t0\n\
+             0\t2095\tSTORE_OFF\t????\txxx\tSN_OFF\txxx\t0\t4\t1\t0\t0\t0\n";
         let gate = GateBuilding {
             codename: "STORE_CH_GATE".to_owned(),
             name_key: "SN_NPC_CH_GATE".to_owned(),
