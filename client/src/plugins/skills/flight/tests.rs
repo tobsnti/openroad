@@ -8,7 +8,9 @@ use super::*;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::textdata::skilleffect::parse_skilleffect;
 use crate::assets::textdata::test_row;
+use crate::commands::attach::WornBy;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
+use crate::plugins::dynamic_resource_loader::UnloadedResource;
 use crate::plugins::skills::cast::{CancelSwing, SkillSwingStarted};
 use crate::plugins::skills::status::Stunned;
 use crate::plugins::skills::{hold, show};
@@ -253,6 +255,29 @@ fn an_arrow_leaves_from_the_hand() {
     let head = arrow.get::<Transform>().unwrap().rotation * Vec3::NEG_Z;
     let way = (flight.to - flight.from).normalize();
     assert!(head.distance(way) < 1e-4, "{head} on its way {way}");
+}
+
+#[test]
+fn a_spear_is_thrown_itself() {
+    let mut stage = Stage::new(&[&[
+        (13, "AT_MOV_1TAR"),
+        (14, "MOV_STRAIGHT,0,400,400"),
+        (18, "WEAPON"),
+        (19, "Hand"),
+        (22, "0,10,0"),
+    ]]);
+    let world = stage.app.world_mut();
+    let spear = world.resource::<AssetServer>().load("data://spear.bsr");
+    let body = world.get::<ChildOf>(stage.hand).unwrap().parent();
+    let in_hand = SpawnedFromResource(Handle::clone(&spear));
+    world.spawn((in_hand, WornBy(body), ChildOf(stage.hand)));
+    let mut hand = world.entity_mut(stage.hand);
+    hand.insert(Name::from("Bip01 R Hand"));
+
+    stage.pass(0.6);
+    let flies = stage.seen("skill effect: WEAPON")[0].0;
+    let flies = stage.app.world().get::<UnloadedResource>(flies);
+    assert_eq!(flies.map(|model| &model.0), Some(&spear));
 }
 
 #[test]

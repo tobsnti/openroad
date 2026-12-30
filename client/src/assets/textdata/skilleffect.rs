@@ -232,7 +232,12 @@ pub struct SkillEmission {
 impl SkillEmission {
     /// Its object is a model, not an effect.
     pub fn is_model(&self) -> bool {
-        self.efp_path.ends_with(".bsr")
+        self.efp_path.ends_with(".bsr") || self.is_weapon()
+    }
+
+    /// Its object is the weapon of who casts it, which leaves the hand.
+    pub fn is_weapon(&self) -> bool {
+        self.efp_path.ends_with("WEAPON")
     }
 
     /// The seconds in which it comes into sight, and goes out of it.

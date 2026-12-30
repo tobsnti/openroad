@@ -9,7 +9,7 @@ use bevy::prelude::*;
 
 use super::{ClipPriority, OneShotAttack};
 use crate::assets::bsr::resource::{ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_VENDOR};
-use crate::assets::textdata::skilleffect::HidesWeapon;
+use crate::assets::textdata::skilleffect::{HidesWeapon, SkillEmission, SkillEntry};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 use crate::plugins::dynamic_resource_loader::PreferredAnimationGroup;
 use crate::plugins::skills::cast::SkillSwingStarted;
@@ -45,10 +45,30 @@ fn empty_at(clip: &AnimationLibraryEntry) -> Option<bool> {
     }
 }
 
+/// How long into this cast of `skill` the hands have something in them, in seconds. `None` for all
+/// of it.
+fn empty_after(skill: &SkillEntry, cast: &SkillSwingStarted) -> Option<f32> {
+    match skill.aniset.hides_weapon? {
+        HidesWeapon::AtOnce => Some(0.0),
+        HidesWeapon::AsItFlies => {
+            let flies = skill.emissions.iter().any(SkillEmission::is_weapon);
+            let strikes = cast.hit_times.first().copied().unwrap_or_default();
+            flies.then_some(cast.charge_secs + strikes)
+        }
+    }
+}
+
+/// A body in a skill that wants its hands free.
+struct Casting {
+    /// When the clip of the skill began: the next one is another.
+    clip: Tick,
+    wait: Timer,
+}
+
 fn empty_hands(
+    time: Res<Time>,
     mut casts: MessageReader<SkillSwingStarted>,
-    // The bodies in a skill that wants the hands free, and since when they have its clip.
-    mut casting: Local<EntityHashMap<Tick>>,
+    mut casting: Local<EntityHashMap<Casting>>,
     tables: Res<Tables>,
     clips: Query<Ref<OneShotAttack>>,
     characters: Query<(Entity, &Children, Has<EmptyHands>), With<PreferredAnimationGroup>>,
@@ -57,25 +77,26 @@ fn empty_hands(
 ) {
     for cast in casts.read() {
         let skill = tables.skill_effects.get(&cast.codename);
-        if skill.is_none_or(|skill| skill.aniset.hides_weapon != Some(HidesWeapon::AtOnce)) {
-            continue;
-        }
+        let wait = skill.and_then(|skill| empty_after(skill, cast));
         // A power has no clip of its own.
-        if let Ok(clip) = clips.get(cast.wrapper) {
-            if clip.0 == ClipPriority::Cast {
-                casting.insert(cast.wrapper, clip.last_changed());
-            }
+        let clip = clips.get(cast.wrapper).ok();
+        let clip = clip.filter(|clip| clip.0 == ClipPriority::Cast);
+        if let (Some(wait), Some(clip)) = (wait, clip) {
+            let clip = clip.last_changed();
+            let wait = Timer::from_seconds(wait, TimerMode::Once);
+            casting.insert(cast.wrapper, Casting { clip, wait });
         }
     }
-    casting.retain(|body, since| {
+    casting.retain(|body, casting| {
+        casting.wait.tick(time.delta());
         let clip = clips.get(*body);
-        clip.is_ok_and(|clip| clip.last_changed() == *since)
+        clip.is_ok_and(|clip| clip.last_changed() == casting.clip)
     });
 
     for (who, children, empty) in &characters {
         let wanted = children.iter().find_map(|body| {
             let (library, player) = bodies.get(body).ok()?;
-            if casting.contains_key(&body) {
+            if casting.get(&body).is_some_and(|it| it.wait.is_finished()) {
                 return Some(true);
             }
             empty_at(library.showing(player)?)
@@ -94,13 +115,16 @@ fn empty_hands(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND};
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::textdata::ClientSkillEffects;
 
-    const HEALS: &str = "SKILL_CH_WATER_HEAL_A";
     const CUTS: &str = "SKILL_CH_SWORD_CHAIN_A";
+    const HEALS: &str = "SKILL_CH_WATER_HEAL_A";
+    const THROWS: &str = "SKILL_CH_SPEAR_SHOOT_A";
 
     fn clip(group: &str, anim_type: u32) -> AnimationLibraryEntry {
         AnimationLibraryEntry {
@@ -130,17 +154,26 @@ mod tests {
     }
 
     #[test]
-    fn a_skill_that_wants_free_hands_has_them_until_it_is_over() {
-        let sets = [(HEALS, "1"), (CUTS, "0")].map(|(name, hides)| {
+    fn a_skill_empties_the_hands_at_once_or_as_it_throws_the_weapon_until_it_is_over() {
+        let sets = [(CUTS, "0"), (HEALS, "1"), (THROWS, "2")].map(|(name, hides)| {
             let mut row = [""; 27];
             (row[0], row[2], row[5]) = ("1", name, hides);
             row.join("\t")
         });
-        let sets = sets.join("\n");
-        let sheet = format!("#section\tskillaniset2\n{sets}\n#section\tskilleffectset\n");
+        let mut thrown = [""; 28];
+        (thrown[1], thrown[2], thrown[3]) = (THROWS, "SHOT", "1");
+        (thrown[13], thrown[18]) = ("AT_MOV_1TAR", "WEAPON");
+        let sheet = [
+            "#section\tskillaniset2",
+            &sets.join("\n"),
+            "#section\tskilleffectset",
+            &thrown.join("\t"),
+        ];
+        let sheet = sheet.join("\n");
         let effects = parse_skilleffect(&sheet).expect("two sections of a sheet");
         let mut app = App::new();
-        app.add_message::<SkillSwingStarted>()
+        app.init_resource::<Time>()
+            .add_message::<SkillSwingStarted>()
             .insert_resource(Tables {
                 skill_effects: ClientSkillEffects::from_table(effects),
                 ..default()
@@ -157,7 +190,11 @@ mod tests {
         };
         let body = world.spawn((library, player, ChildOf(who))).id();
 
-        for (skill, empty) in [(CUTS, false), (HEALS, true)] {
+        for (skill, empty) in [
+            (CUTS, [false, false]),
+            (HEALS, [true, true]),
+            (THROWS, [false, true]),
+        ] {
             let world = app.world_mut();
             world
                 .entity_mut(body)
@@ -169,7 +206,7 @@ mod tests {
                 codename: skill.into(),
                 anim_type: None,
                 charge_secs: 0.0,
-                hit_times: Vec::new(),
+                hit_times: vec![0.5],
                 duration_secs: 1.0,
                 waits: false,
                 target: None,
@@ -177,7 +214,9 @@ mod tests {
                 instance: None,
                 flight_secs: 0.0,
             });
-            for _ in 0..2 {
+            for empty in empty {
+                let mut time = app.world_mut().resource_mut::<Time>();
+                time.advance_by(Duration::from_millis(300));
                 app.update();
                 let hands = app.world().entity(who).contains::<EmptyHands>();
                 assert_eq!(hands, empty, "{skill}");
