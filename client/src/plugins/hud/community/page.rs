@@ -13,7 +13,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
+use bevy::text::{LineBreak, LineHeight};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 
@@ -360,6 +360,31 @@ pub(in crate::plugins::hud) fn spawn_tree<'a>(
         }
     }
     parts
+}
+
+/// A text, which scrolls where it is longer than its place, and its bar.
+pub(in crate::plugins::hud) fn spawn_long_text(
+    window: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    (place, bar): (Area, Area),
+    text: impl Bundle,
+    s: f32,
+) {
+    let mut list = spawn_scroll_list(window, asset_server, place, bar, ROW_PITCH, s);
+    list.with_children(|list| {
+        list.spawn((
+            text,
+            TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
+            // As wide as its place and as high as its lines.
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 0.0,
+                align_self: AlignSelf::FlexStart,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 /// A list in the place of a scroll manager of the trees, with the bar on its right edge. A notch

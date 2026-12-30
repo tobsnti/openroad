@@ -29,17 +29,20 @@ use std::collections::BTreeMap;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
+use packets::agent::guild::{GuildData, GuildMember};
 
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::members::MembersHost;
-use crate::plugins::hud::community::page::{caption, label_static, text_font};
+use crate::plugins::hud::community::page::{
+    caption, label_static, race_mark, spawn_long_text, text_font,
+};
 use crate::plugins::hud::community::rights::RightsHost;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line, tiles};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::level::GuildLevel;
 use crate::plugins::net::guild::GuildRoster;
-use crate::plugins::textdata::ClientUiStrings;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 // --- §Create — page chrome, `ifguild.txt:4-63` (3 controls) -----------------
 
@@ -80,11 +83,8 @@ const LEVEL_RECT: (f32, f32, f32, f32) = (419.0, 18.0, 17.0, 15.0);
 /// `GDR_GUILD_INFO_STA_GUILD_LEADER` (`:276`, Rect `28,51,84,14`, HAlign 0,
 /// FontColor `255,239,218,164`, Text `UIIT_STT_GUILD_LEADER`).
 const LEADER_LABEL_RECT: (f32, f32, f32, f32) = (28.0, 51.0, 84.0, 14.0);
-/// `GDR_GUILD_INFO_GUILD_LEADER_RACE` (`:162`, Rect `90,49,16,16`) — the file
-/// names `com_kindred_china16.ddj`, which is the *placeholder*: the original
-/// swaps the art for the master's race at runtime. We draw the same
-/// placeholder, because the record's `model_id` -> race mapping is a separate
-/// piece of work (the roster row ticket needs it too).
+/// `GDR_GUILD_INFO_GUILD_LEADER_RACE` (`:162`, Rect `90,49,16,16`): the mark of the master's race,
+/// see [`LeaderRace`]. The file names the Chinese one.
 const LEADER_RACE_RECT: (f32, f32, f32, f32) = (90.0, 49.0, 16.0, 16.0);
 const LEADER_RACE_DDJ: &str = "media://interface/ifcommon/com_kindred_china16.ddj";
 /// `GDR_GUILD_INFO_GUILD_LEADER` (`:143`, Rect `112,51,110,14`, HAlign 0).
@@ -126,10 +126,15 @@ const LABEL_COLOR: Color = Color::srgb(239.0 / 255.0, 218.0 / 255.0, 164.0 / 255
 /// `FontColor=255,255,217,83` — the "Level" label alone (`:300`).
 const LEVEL_LABEL_COLOR: Color = Color::srgb(1.0, 217.0 / 255.0, 83.0 / 255.0);
 
-/// What a runtime static shows while the player is guildless. The page is
-/// *shown*, not hidden — the original has no `Visible` key and page identity
-/// is the id alone, so an empty guild page is the guildless state.
-const EMPTY: &str = "-";
+/// What stands in place of the guild's name for a player without one. The page shows all the same,
+/// and its other fields are empty [F OpenVSRO, e404152d5: CNIFGuildWnd].
+const NO_GUILD: (&str, &str) = ("UIIT_STT_NO_GUILD", "<No guild>");
+/// What stands in place of the notice's title for a guild without a notice.
+const NO_NOTICE: (&str, &str) = ("UIIT_MSG_GUILD_COMMON_NOTEXIST", "You have no notes.");
+
+/// The mark of the master's race. It shows with a guild only.
+#[derive(Component)]
+pub struct LeaderRace;
 
 /// The seven `Text=""` statics of §GuildInfo, i.e. the ones the record fills.
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
@@ -147,20 +152,26 @@ pub enum GuildInfoField {
 #[derive(Component)]
 pub struct GuildGpFill;
 
+fn master(data: &GuildData) -> Option<&GuildMember> {
+    data.members.iter().find(|member| member.is_master())
+}
+
 /// The text a field shows for the given record (`None` = guildless).
-fn field_text(field: GuildInfoField, data: Option<&packets::agent::guild::GuildData>) -> String {
+fn field_text(
+    field: GuildInfoField,
+    data: Option<&GuildData>,
+    ui_strings: &ClientUiStrings,
+) -> String {
     let Some(data) = data else {
-        return EMPTY.to_string();
+        return match field {
+            GuildInfoField::Name => ui_strings.get_or(NO_GUILD.0, NO_GUILD.1).to_string(),
+            _ => String::new(),
+        };
     };
     match field {
         GuildInfoField::Name => data.name.clone(),
         GuildInfoField::Level => data.level.to_string(),
-        GuildInfoField::Leader => data
-            .members
-            .iter()
-            .find(|m| m.is_master())
-            .map(|m| m.name.clone())
-            .unwrap_or_else(|| EMPTY.to_string()),
+        GuildInfoField::Leader => master(data).map_or_else(String::new, |it| it.name.clone()),
         GuildInfoField::MemberCount => {
             let room = GuildLevel::of(data.level).map_or(0, |level| level.members);
             format!("{} / {room}", data.members.len())
@@ -172,13 +183,13 @@ fn field_text(field: GuildInfoField, data: Option<&packets::agent::guild::GuildD
 
 /// The points the guild's next level costs. Where there is none, the original
 /// shows 0 as well [F OpenVSRO, e404152d5].
-fn gp_needed(data: &packets::agent::guild::GuildData) -> u32 {
+fn gp_needed(data: &GuildData) -> u32 {
     let next = GuildLevel::of(data.level).and_then(|level| level.next.as_ref());
     next.map_or(0, |price| price.points)
 }
 
 /// The points the guild has, of those its next level costs. It can have more.
-fn gp_ratio(data: &packets::agent::guild::GuildData) -> f32 {
+fn gp_ratio(data: &GuildData) -> f32 {
     match gp_needed(data) {
         0 => 0.0,
         needed => data.guild_points as f32 / needed as f32,
@@ -201,9 +212,7 @@ const NOTICE_SUBJECT_RECT: (f32, f32, f32, f32) = (15.0, 110.0, 428.0, 28.0);
 /// out just right of the label, on the label's own baseline.
 const NOTICE_SUBJECT_TEXT_RECT: (f32, f32, f32, f32) = (82.0, 117.0, 330.0, 14.0);
 /// `GDR_GUILD_NOTIFY_EDIT_BTN:CIFButton` (`:384`, `417,111,0,0`) — art-sized
-/// `stl_edit_button.ddj`, measured 24x24. It opens the notice **write** modal,
-/// which is a separate child of #97 (`ifguildnotifywrite.txt`) and lives in
-/// `notice_write.rs`.
+/// `stl_edit_button.ddj`, measured 24x24. It opens the window of `notice_write.rs`.
 const NOTICE_EDIT_BTN: (f32, f32, f32, f32) = (417.0, 111.0, 24.0, 24.0);
 const NOTICE_EDIT_BTN_DDJ: &str = "media://interface/stall/stl_edit_button.ddj";
 
@@ -225,10 +234,7 @@ const NOTICE_BG02_RECT: (f32, f32, f32, f32) = (19.0, 19.0, 402.0, 117.0);
 const NOTICE_BG02_DDJ: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
 /// `_TEXT:CIFTextBox` (`:15`, `27,27,371,101`) — the notice body.
 const NOTICE_TEXT_RECT: (f32, f32, f32, f32) = (27.0, 27.0, 371.0, 101.0);
-/// `_SCROLL:CIFVerticalScroll` (`:34`, `406,32,16,75`) — declared with an
-/// empty `DDJ=`, i.e. the engine's own scrollbar art. The shared scroll widget
-/// is #56's, so the rect is transcribed and reserved; nothing is drawn into it
-/// rather than inventing a bar.
+/// `_SCROLL:CIFVerticalScroll` (`:34`, `406,32,16,75`): the bar beside it.
 const NOTICE_SCROLL_RECT: (f32, f32, f32, f32) = (406.0, 32.0, 16.0, 75.0);
 /// `_BG_01:CIFNormalTile` (`:91`, `16,140,408,21`) — `com_bg_tile_b.ddj`.
 const NOTICE_BG01_RECT: (f32, f32, f32, f32) = (16.0, 140.0, 408.0, 21.0);
@@ -267,11 +273,18 @@ pub enum GuildNoticeField {
     Body,
 }
 
-fn notice_text(field: GuildNoticeField, data: Option<&packets::agent::guild::GuildData>) -> String {
+fn notice_text(
+    field: GuildNoticeField,
+    data: Option<&GuildData>,
+    ui_strings: &ClientUiStrings,
+) -> String {
     let Some(data) = data else {
         return String::new();
     };
     match field {
+        GuildNoticeField::Subject if data.notice.is_empty() => {
+            ui_strings.get_or(NO_NOTICE.0, NO_NOTICE.1).to_string()
+        }
         GuildNoticeField::Subject => data.notice.clone(),
         GuildNoticeField::Body => data.message.clone(),
     }
@@ -291,6 +304,7 @@ fn on_notice_confirm(_: On<Activate>, mut pane: ResMut<GuildPane>) {
 /// the two texts. Without a guild there is nothing to read and nobody to give rights.
 pub fn update_guild_notice(
     roster: Res<GuildRoster>,
+    tables: Res<Tables>,
     mut pane: ResMut<GuildPane>,
     mut panes: Query<&mut Node, With<GuildNoticePane>>,
     mut fields: Query<(&GuildNoticeField, &mut Text)>,
@@ -310,7 +324,7 @@ pub fn update_guild_notice(
         return;
     }
     for (field, mut text) in fields.iter_mut() {
-        let next = notice_text(*field, roster.data.as_ref());
+        let next = notice_text(*field, roster.data.as_ref(), &tables.ui_strings);
         if text.0 != next {
             text.0 = next;
         }
@@ -398,7 +412,11 @@ pub fn spawn_guild_page(
         (MARK_POS.0, MARK_POS.1, MARK_SIZE.0, MARK_SIZE.1),
         MARK_DDJ.to_string(),
     ));
-    page.spawn(image(LEADER_RACE_RECT, LEADER_RACE_DDJ.to_string()));
+    page.spawn((
+        LeaderRace,
+        Visibility::Hidden,
+        image(LEADER_RACE_RECT, LEADER_RACE_DDJ.to_string()),
+    ));
     let (gp_x, gp_y) = GP_BUTTON_POS;
     page.spawn((
         art(
@@ -489,7 +507,7 @@ pub fn spawn_guild_page(
     ] {
         page.spawn((
             field,
-            Text::new(EMPTY.to_string()),
+            Text::new(field_text(field, None, ui_strings)),
             TextColor(VALUE_COLOR),
             text_line(fonts, 0, justify, rect),
         ));
@@ -525,8 +543,6 @@ pub fn spawn_guild_page(
         Pickable::default(),
     ))
     .observe(on_notice_subject);
-    // The edit button now leads somewhere: the write modal is its own child of
-    // #97 (`ifguildnotifywrite.txt`), opened by `notice_write::on_notice_edit`.
     page.spawn((
         art(NOTICE_EDIT_BTN, NOTICE_EDIT_BTN_DDJ.to_string()),
         Button,
@@ -553,15 +569,14 @@ pub fn spawn_guild_page(
             ] {
                 pane.spawn(tiles(asset_server, rect, s, ddj));
             }
-            pane.spawn((
+            let text = (
                 GuildNoticeField::Body,
-                Text::new(String::new()),
+                Text::default(),
                 font.clone(),
                 TextColor(VALUE_COLOR),
-                TextLayout::justify(Justify::Left),
-                abs_node(NOTICE_TEXT_RECT, s),
-                Pickable::IGNORE,
-            ));
+            );
+            let places = (NOTICE_TEXT_RECT, NOTICE_SCROLL_RECT);
+            spawn_long_text(pane, asset_server, places, text, s);
             pane.spawn((
                 Button,
                 Hovered::default(),
@@ -594,18 +609,21 @@ fn clipped_width(x: f32, art_w: f32) -> f32 {
     (PAGE_SIZE.0 - x).min(art_w).max(0.0)
 }
 
-/// Push `GuildRoster` onto the six runtime statics and the gauge whenever the
-/// record moves.
+/// Push `GuildRoster` onto the six runtime statics, the mark of the master's race and the
+/// gauge whenever the record moves.
 pub fn update_guild_info(
     roster: Res<GuildRoster>,
+    tables: Res<Tables>,
+    asset_server: Res<AssetServer>,
     mut fields: Query<(&GuildInfoField, &mut Text)>,
     mut gauge: Query<&mut Node, With<GuildGpFill>>,
+    mut race: Query<(&mut ImageNode, &mut Visibility), With<LeaderRace>>,
 ) {
     if !roster.is_changed() {
         return;
     }
     for (field, mut text) in fields.iter_mut() {
-        let next = field_text(*field, roster.data.as_ref());
+        let next = field_text(*field, roster.data.as_ref(), &tables.ui_strings);
         if text.0 != next {
             text.0 = next;
         }
@@ -613,6 +631,15 @@ pub fn update_guild_info(
     let filled = roster.data.as_ref().map_or(0.0, gp_ratio);
     for mut fill in &mut gauge {
         fill.width = gauge_fill_width(filled, GP_GAUGE_ART.0 * hud_scale());
+    }
+    for (mut mark, mut visibility) in &mut race {
+        *visibility = match roster.data.as_ref().and_then(master) {
+            Some(master) => {
+                mark.image = asset_server.load(race_mark(&tables, master.model_id));
+                Visibility::Inherited
+            }
+            None => Visibility::Hidden,
+        };
     }
 }
 
@@ -633,7 +660,7 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 #[cfg(test)]
 pub(crate) mod test {
     use super::*;
-    use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
+    use packets::agent::guild::{GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
 
     pub fn member(name: &str, is_master: bool) -> GuildMember {
         GuildMember {
@@ -672,6 +699,15 @@ pub(crate) mod test {
         }
     }
 
+    /// [`field_text`] and [`notice_text`] for who has no texts of the game.
+    fn shown(field: GuildInfoField, data: Option<&GuildData>) -> String {
+        field_text(field, data, &ClientUiStrings::default())
+    }
+
+    fn notice(field: GuildNoticeField, data: Option<&GuildData>) -> String {
+        notice_text(field, data, &ClientUiStrings::default())
+    }
+
     /// Every `ifguildnotifycontents.txt` child is host-relative and fits the
     /// `6,138,440,177` host — the reading that makes the file consistent.
     #[test]
@@ -706,16 +742,19 @@ pub(crate) mod test {
         data.notice = "Server maintenance".to_string();
         data.message = "We move at 20:00.".to_string();
         assert_eq!(
-            notice_text(GuildNoticeField::Subject, Some(&data)),
+            notice(GuildNoticeField::Subject, Some(&data)),
             "Server maintenance"
         );
         assert_eq!(
-            notice_text(GuildNoticeField::Body, Some(&data)),
+            notice(GuildNoticeField::Body, Some(&data)),
             "We move at 20:00."
         );
         // guildless: empty, not a stale notice
-        assert_eq!(notice_text(GuildNoticeField::Subject, None), "");
-        assert_eq!(notice_text(GuildNoticeField::Body, None), "");
+        assert_eq!(notice(GuildNoticeField::Subject, None), "");
+        assert_eq!(notice(GuildNoticeField::Body, None), "");
+        // a guild without a notice says so
+        let subject = notice(GuildNoticeField::Subject, Some(&record()));
+        assert_eq!(subject, NO_NOTICE.1);
     }
 
     /// The §NotifySubBox strip's own three rects sit above the pane anchor and
@@ -809,19 +848,18 @@ pub(crate) mod test {
         assert_eq!(clipped_width(MARK_POS.0, MARK_SIZE.0), MARK_SIZE.0);
     }
 
-    /// Guildless renders the same layout with a defined empty state — the
-    /// page is not hidden and no field is left blank.
+    /// Without a guild the page says so, and has nothing else to say.
     #[test]
     fn guildless_guild_page_shows_the_empty_state() {
+        assert_eq!(shown(GuildInfoField::Name, None), NO_GUILD.1);
         for field in [
-            GuildInfoField::Name,
             GuildInfoField::Level,
             GuildInfoField::Leader,
             GuildInfoField::MemberCount,
             GuildInfoField::GpPercent,
             GuildInfoField::GpValue,
         ] {
-            assert_eq!(field_text(field, None), EMPTY, "{field:?}");
+            assert_eq!(shown(field, None), "", "{field:?}");
         }
     }
 
@@ -830,18 +868,15 @@ pub(crate) mod test {
     #[test]
     fn guild_header_binds_the_guild_record() {
         let data = record();
-        assert_eq!(field_text(GuildInfoField::Name, Some(&data)), "Roadmen");
-        assert_eq!(field_text(GuildInfoField::Level, Some(&data)), "3");
-        assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), "Master");
+        assert_eq!(shown(GuildInfoField::Name, Some(&data)), "Roadmen");
+        assert_eq!(shown(GuildInfoField::Level, Some(&data)), "3");
+        assert_eq!(shown(GuildInfoField::Leader, Some(&data)), "Master");
+        assert_eq!(shown(GuildInfoField::MemberCount, Some(&data)), "2 / 25");
         assert_eq!(
-            field_text(GuildInfoField::MemberCount, Some(&data)),
-            "2 / 25"
-        );
-        assert_eq!(
-            field_text(GuildInfoField::GpValue, Some(&data)),
+            shown(GuildInfoField::GpValue, Some(&data)),
             "12345 / 135000"
         );
-        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "9%");
+        assert_eq!(shown(GuildInfoField::GpPercent, Some(&data)), "9%");
     }
 
     /// A record without a master must not invent one.
@@ -851,7 +886,7 @@ pub(crate) mod test {
         for m in data.members.iter_mut() {
             m.class = GUILD_CLASS_MEMBER;
         }
-        assert_eq!(field_text(GuildInfoField::Leader, Some(&data)), EMPTY);
+        assert_eq!(shown(GuildInfoField::Leader, Some(&data)), "");
     }
 
     /// A guild can have more points than its next level costs, and the highest
@@ -860,11 +895,11 @@ pub(crate) mod test {
     fn the_gauge_is_full_at_the_price_and_empty_at_the_highest_level() {
         let mut data = record();
         data.guild_points = 202_500;
-        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "150%");
+        assert_eq!(shown(GuildInfoField::GpPercent, Some(&data)), "150%");
         assert_eq!(gauge_fill_width(gp_ratio(&data), 144.0), Val::Px(144.0));
 
         data.level = 5;
-        assert_eq!(field_text(GuildInfoField::GpPercent, Some(&data)), "0%");
+        assert_eq!(shown(GuildInfoField::GpPercent, Some(&data)), "0%");
         assert_eq!(gauge_fill_width(gp_ratio(&data), 144.0), Val::Px(0.0));
     }
 }
