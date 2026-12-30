@@ -36,13 +36,14 @@ use server::tick::STEPS_PER_SECOND;
 use server::world::{Phase, SessionId, World};
 
 use bots::{about, position, spot, Bot, Habit, Known, Spot};
-use people::{swordsman, People};
+use people::{casts, swordsman, People};
 use times::Times;
 
 /// Five minutes: then the nests are full.
 const AGE: usize = 9_000;
-/// Half a minute before what is measured, and half a minute of that.
-const WARM_UP: usize = 900;
+/// A minute before what is measured, in which everybody casts its buffs, and half a minute of
+/// that.
+const WARM_UP: usize = 1_800;
 const MEASURED: usize = 900;
 
 /// How many of a hundred players do what, where nothing is named. A guess: nobody has counted
@@ -91,11 +92,16 @@ fn measure(players: usize, only: Option<Habit>) {
     });
     let world = &crowd.world;
     let dead = world.players().filter(|(_, player)| player.dead).count();
+    let hunters = crowd.bots.iter().zip(&habits);
+    let hunters = hunters.filter(|(_, habit)| **habit == Habit::Hunt);
+    let buffs: Vec<usize> = hunters.map(|(bot, _)| bot.buffs.len()).collect();
     println!(
-        "\n== {} players ({}), {} online, {dead} dead; {} monsters",
+        "\n== {} players ({}), {} online, {dead} dead; {} buffs run on the {} hunters; {} monsters",
         habits.len(),
         does.collect::<Vec<_>>().join(", "),
         world.online(),
+        buffs.iter().sum::<usize>(),
+        buffs.len(),
         world.monsters().count(),
     );
     times.print();
@@ -127,10 +133,8 @@ impl Crowd {
         });
         let people = Arc::new(People::new(characters.collect()));
         let mut known = Known::default();
-        for skill in kits.values().flat_map(|kit| &kit.skills) {
-            let row = refdata.skill(*skill).expect("a learned skill has a row");
-            let wait = u64::from(row.reuse_delay_ms()) * STEPS_PER_SECOND / 1000 + 1;
-            known.waits.insert(*skill, wait);
+        for (level, kit) in &kits {
+            known.casts.insert(*level, casts(&refdata, &kit.skills));
         }
 
         let mut world = World::seeded(people.clone(), refdata, 1);
@@ -191,7 +195,8 @@ impl Crowd {
         };
         let me = &world.player(uid).expect("it is in the game").character;
         let first = world.steps() + self.chance.u64(..90);
-        let bot = Bot::new((session, uid), me, habit, home, first);
+        let casts = &self.known.casts[&me.level];
+        let bot = Bot::new((session, uid), me, casts, habit, home, first);
         self.bots.push(bot);
     }
 
@@ -258,6 +263,9 @@ impl Crowd {
         let events = self.world.take_events();
         times.end();
         drop(orders);
+        for (bot, frames) in self.bots.iter_mut().zip(&frames) {
+            bot.read(frames);
+        }
         times.count(frames.into_iter().flatten(), events);
     }
 }

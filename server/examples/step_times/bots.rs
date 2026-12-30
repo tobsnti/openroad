@@ -1,19 +1,22 @@
 //! What the players do, and how often.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fastrand::Rng;
 use packets::agent::chat::ChatRequest;
 use packets::agent::ingame::{
-    ActionCommand, ActionTarget, EmoteRequest, MovementRequest, ObjectActionRequest,
+    ActionCommand, ActionTarget, BuffAdd, BuffRemove, EmoteRequest, MovementRequest,
+    ObjectActionRequest,
 };
 use packets::agent::inventory::ItemUseRequest;
 use packets::region::{region_id, sector, REGION_SIZE};
 use packets::Packet;
+use server::outbox::Frame;
 use server::store::{Character, Position};
+use server::tick::STEPS_PER_SECOND;
 use server::world::{SessionId, World};
 
-use crate::people::{HP_POTIONS, MP_POTIONS, STACKS};
+use crate::people::{Cast, HP_POTIONS, MP_POTIONS, STACKS};
 
 /// What a character spends its time with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -65,8 +68,8 @@ pub fn about(at: Spot, room: f32, chance: &mut Rng) -> Spot {
 /// What the players know of the world without asking it.
 #[derive(Default)]
 pub struct Known {
-    /// The steps before each skill can be cast again.
-    pub waits: BTreeMap<u32, u64>,
+    /// What a character of each level casts.
+    pub casts: BTreeMap<u8, Vec<Cast>>,
     /// The monsters by square of the map.
     monsters: HashMap<(i32, i32), Vec<(u32, Spot)>>,
     /// What lies on the ground for each account.
@@ -126,8 +129,10 @@ pub struct Bot {
     /// Its HP and MP when nothing is lacking.
     whole: (u32, u32),
     foe: Option<u32>,
-    /// Its skills, each with the step from which it can be cast again.
-    skills: Vec<(u32, u64)>,
+    /// What it casts, each with the step from which it can be cast again.
+    casts: Vec<(Cast, u64)>,
+    /// The buffs that run on it, by the numbers its client was told.
+    pub buffs: BTreeSet<u32>,
     /// The step at which it does something again.
     next: u64,
 }
@@ -136,10 +141,20 @@ impl Bot {
     pub fn new(
         (session, uid): (SessionId, u32),
         character: &Character,
+        casts: &[Cast],
         habit: Habit,
         (home, room): (Spot, f32),
         next: u64,
     ) -> Bot {
+        let lasts = |cast: &Cast| {
+            cast.runs
+                .is_some_and(|steps| steps >= 60 * STEPS_PER_SECOND)
+        };
+        let casts = casts.iter().filter(|cast| match habit {
+            Habit::Hunt => true,
+            Habit::Town | Habit::Travel => lasts(cast),
+            Habit::Market => false,
+        });
         Bot {
             session,
             uid,
@@ -149,7 +164,8 @@ impl Bot {
             account: character.id,
             whole: (character.hp, character.mp),
             foe: None,
-            skills: character.skills.iter().map(|id| (*id, 0)).collect(),
+            casts: casts.map(|cast| (*cast, 0)).collect(),
+            buffs: BTreeSet::new(),
             next,
         }
     }
@@ -159,7 +175,23 @@ impl Bot {
         self.next = u64::MAX;
     }
 
-    /// What it sends now, if it does something now.
+    /// It reads which buffs begin and end on it.
+    pub fn read(&mut self, frames: &[Frame]) {
+        for frame in frames {
+            if let (0xB0BD, Ok(buff)) = (frame.opcode, BuffAdd::try_from(frame.body.clone())) {
+                if buff.unique_id == self.uid {
+                    self.buffs.insert(buff.buff_instance_id);
+                }
+            }
+            if let (0xB072, Ok(over)) = (frame.opcode, BuffRemove::try_from(frame.body.clone())) {
+                self.buffs
+                    .retain(|buff| !over.buff_instance_ids.contains(buff));
+            }
+        }
+    }
+
+    /// What it sends now, if it does something now: it drinks, renews a buff that is over, or
+    /// goes on with what it is there for.
     pub fn act(&mut self, world: &World, known: &Known, chance: &mut Rng) -> Option<Packet> {
         let now = world.steps();
         if now < self.next {
@@ -172,14 +204,51 @@ impl Bot {
             IDLE
         };
         self.next = now + chance.u64(pause);
+        let me = &player.character;
+        if let Some(potion) = self.drink(me) {
+            // Nobody stands still to drink.
+            self.next = now + STEPS_PER_SECOND;
+            return Some(potion);
+        }
+        if let Some(ref_skill_id) = self.ready(false, me.mp, now) {
+            let target = ActionTarget::None;
+            let cast = ActionCommand::CastSkill {
+                ref_skill_id,
+                target,
+            };
+            return Some(ObjectActionRequest::Execute(cast).into());
+        }
         match self.habit {
-            Habit::Market | Habit::Town => self.stroll(&player.character, chance),
-            Habit::Hunt => Some(self.fight(world, known, &player.character, chance)),
+            Habit::Market | Habit::Town => self.stroll(me, chance),
+            Habit::Hunt => Some(self.fight(world, known, me, chance)),
             Habit::Travel => {
-                let at = &player.character.position;
+                let at = &me.position;
                 Some(go(about(spot(at), 1500.0, chance), at))
             }
         }
+    }
+
+    /// The first of its blows, or else of its buffs, that it can cast with `mp` MP. It is as
+    /// good as cast.
+    fn ready(&mut self, blow: bool, mp: u32, now: u64) -> Option<u32> {
+        let mut casts = self.casts.iter_mut();
+        let (cast, ready) = casts
+            .find(|(cast, ready)| cast.runs.is_none() == blow && cast.mp <= mp && *ready <= now)?;
+        *ready = now + cast.every;
+        Some(cast.skill)
+    }
+
+    /// A potion, when half of its HP or its MP is gone.
+    fn drink(&self, me: &Character) -> Option<Packet> {
+        let potion = |first: u8, type_id: u16| {
+            let mut slots = me.bag.iter().map(|item| item.slot);
+            let slot = slots.find(|slot| (first..first + STACKS).contains(slot))?;
+            Some(ItemUseRequest::Simple { slot, type_id }.into())
+        };
+        let lacks_hp = me.hp < self.whole.0 / 2;
+        let lacks_mp = me.mp < self.whole.1 / 2;
+        let hp = lacks_hp.then(|| potion(HP_POTIONS, HP_POTION)).flatten();
+        hp.or_else(|| lacks_mp.then(|| potion(MP_POTIONS, MP_POTION)).flatten())
     }
 
     /// Of fifteen times it goes somewhere eight times, talks and gestures once each, and stands
@@ -201,22 +270,9 @@ impl Bot {
         }
     }
 
-    /// It drinks when half of its life is gone, picks up what fell for it, and goes from monster
-    /// to monster with every skill that is ready.
+    /// It picks up what fell for it, and goes from monster to monster with every blow that is
+    /// ready.
     fn fight(&mut self, world: &World, known: &Known, me: &Character, chance: &mut Rng) -> Packet {
-        let drink = |first: u8, type_id: u16| {
-            let mut slots = me.bag.iter().map(|item| item.slot);
-            let slot = slots.find(|slot| (first..first + STACKS).contains(slot))?;
-            Some(ItemUseRequest::Simple { slot, type_id }.into())
-        };
-        let lacks_hp = me.hp < self.whole.0 / 2;
-        let lacks_mp = me.mp < self.whole.1 / 2;
-        let hp = lacks_hp.then(|| drink(HP_POTIONS, HP_POTION)).flatten();
-        let mp = || lacks_mp.then(|| drink(MP_POTIONS, MP_POTION)).flatten();
-        if let Some(potion) = hp.or_else(mp) {
-            return potion;
-        }
-
         let lives = |uid: &u32| world.monster(*uid).is_some_and(|monster| monster.hp > 0);
         if !self.foe.as_ref().is_some_and(lives) {
             let mut things = known.things.get(&self.account).into_iter().flatten();
@@ -228,13 +284,9 @@ impl Bot {
         let Some(foe) = self.foe else {
             return go(about(self.home, self.room, chance), &me.position);
         };
-        let now = world.steps();
-        let ready = self.skills.iter_mut().find(|(_, ready)| *ready <= now);
-        let Some((skill, ready)) = ready else {
+        let Some(ref_skill_id) = self.ready(true, me.mp, world.steps()) else {
             return on(ActionCommand::Attack, foe);
         };
-        let ref_skill_id = *skill;
-        *ready = now + known.waits.get(skill).copied().unwrap_or(0);
         on(
             |target| ActionCommand::CastSkill {
                 ref_skill_id,
