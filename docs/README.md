@@ -42,6 +42,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   requests it acts on, its state and its timers
 - [`server-database.md`](server-database.md) — the PostgreSQL database that keeps the
   accounts: making it, starting on it, backing it up and restoring it
+- [`capacity.md`](capacity.md) — how many players one server carries, what costs the most
+  in a step, and the connection limits
 
 ## Network protocol
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes
