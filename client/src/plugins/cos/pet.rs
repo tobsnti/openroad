@@ -66,7 +66,7 @@ pub fn handle_pet_commands(
                     0
                 };
                 if let Some(cos) = state.get_mut(*unique_id) {
-                    cos.body.unk_f = Some(settings);
+                    cos.body.settings = Some(settings);
                 }
                 out.send(PetSettingsChangeRequest {
                     unique_id: *unique_id,
@@ -184,7 +184,7 @@ pub fn on_pet_settings_response(
             continue;
         };
         if let Some(cos) = state.get_mut(unique_id) {
-            cos.body.unk_f = Some(settings);
+            cos.body.settings = Some(settings);
         }
     }
 }
@@ -259,14 +259,14 @@ pub(crate) mod test {
             kind,
             body: CosBody {
                 hp: 0,
-                unk_b: 0,
+                mp: 0,
                 growth: None,
-                unk_f: Some(settings),
+                settings: Some(settings),
                 name: None,
                 inventory_size: 0,
                 items: Vec::<InventoryItem>::new(),
-                unk_g: None,
-                unk_h: None,
+                owner: None,
+                summon_slot: None,
             },
             hgp: None,
             exp: 0,

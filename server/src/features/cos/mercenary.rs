@@ -295,14 +295,14 @@ fn come_up(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
     // Its MP is that of its row, which is 0 in all 2100 rows of the user's data [V PK2].
     let body = CosBody {
         hp,
-        unk_b: 0,
+        mp: 0,
         growth: None,
-        unk_f: None,
+        settings: None,
         name: None,
         inventory_size: 0,
         items: Vec::new(),
-        unk_g: None,
-        unk_h: None,
+        owner: None,
+        summon_slot: None,
     };
     let Some(session) = world.session_of(uid) else {
         return;
