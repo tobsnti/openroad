@@ -89,13 +89,24 @@ pub struct Boosts {
     /// Which monsters pass the character by ([`Boosts::unseen_by`]): the bits of their
     /// kinds, and the highest level of them (`'pola'`).
     unseen: [i64; 2],
-    /// The percent of its strength that each [`Ailment`] loses which comes onto the
-    /// character, or of its chance ([`Boosts::weakened`]).
-    resists: [u32; Ailment::ALL.len()],
+    /// What keeps each [`Ailment`] off the character.
+    resists: [Resistance; Ailment::ALL.len()],
     /// The percent of each hit on the character that costs it MP instead (`'dgmp'`).
     pub by_mp: u32,
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
+}
+
+/// What keeps a state off a character.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Resistance {
+    /// The percent that it loses of its strength, or of its chance if it has a level.
+    percent: u32,
+    /// How much of its strength it loses after that (`'reat'`).
+    strength: u32,
+    /// Up to which level a state loses so many percent of its chance before that
+    /// (`'real'`).
+    chance: (u32, u32),
 }
 
 /// The attack an imbue adds to the hits of its caster (`'att'`): its share in
@@ -118,13 +129,15 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 28] = [
+const KEYS: [(&str, usize, Value, Kind); 30] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
     ("dcri", 0, Value::IgnoreCritical, Kind::Fixed),
     ("defp", 0, Value::PhyDefense, Kind::Fixed),
     ("defp", 1, Value::MagDefense, Kind::Fixed),
+    ("defr", 0, Value::PhyDefense, Kind::Percent),
+    ("defr", 1, Value::MagDefense, Kind::Percent),
     ("dru", 0, Value::PhyDamage, Kind::Fixed),
     ("dru", 1, Value::MagDamage, Kind::Fixed),
     ("er", 0, Value::Parry, Kind::Fixed),
@@ -228,11 +241,20 @@ impl Boosts {
             }
         }
         boosts.unseen = [arg("pola", 0), arg("pola", 1)];
-        let percent = |key, at| u32::try_from(arg(key, at)).unwrap_or(0).min(100);
-        for (n, resists) in boosts.resists.iter_mut().enumerate().take(6) {
-            *resists = ((arg("bgra", 0) >> n) & 1) as u32 * percent("bgra", 1);
+        let whole = |key, at| u32::try_from(arg(key, at)).unwrap_or(0);
+        for (n, resists) in boosts.resists.iter_mut().enumerate() {
+            let names = |key| (arg(key, 0) >> n) & 1 != 0;
+            if names("bgra") {
+                resists.percent = whole("bgra", 1);
+            }
+            if names("reat") {
+                resists.strength = whole("reat", 1);
+            }
+            if names("real") {
+                resists.chance = (whole("real", 2), whole("real", 1));
+            }
         }
-        boosts.by_mp = percent("dgmp", 0);
+        boosts.by_mp = whole("dgmp", 0).min(100);
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
             skill: row.id(),
@@ -249,7 +271,7 @@ impl Boosts {
             boosts.add(value, kind, f32::from(amount));
         }
         for (_, state) in RESISTS.into_iter().filter(|(tag, _)| row.is(tag)) {
-            boosts.resists[state as usize] = u32::from(amount);
+            boosts.resists[state as usize].percent = u32::from(amount);
         }
         if row.is(ABSORBS) {
             boosts.spared = [f32::from(amount); 2];
@@ -290,8 +312,9 @@ impl Boosts {
 
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
-        let read = matches!(key, "br" | "odar" | "pola" | "bgra" | "dgmp");
-        read || KEYS.iter().any(|(read, ..)| *read == key)
+        let states = matches!(key, "bgra" | "reat" | "real");
+        let read = matches!(key, "br" | "odar" | "pola" | "dgmp");
+        states || read || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
     /// It adds to each of `values` at most `percent` of what the character `has` of it, in
@@ -330,10 +353,21 @@ impl Boosts {
         1.0 - self.spared[usize::from(magical)] / 100.0
     }
 
-    /// What is left for the character of the strength of `state`, or of the chance of one
-    /// that has a level, which is `amount` [F OpenVSRO, e404152d5].
-    pub fn weakened(&self, amount: u32, state: Ailment) -> u32 {
-        amount * 100u32.saturating_sub(self.resists[state as usize]) / 100
+    /// What is left for the character of the `strength` of `state` [F OpenVSRO, e404152d5].
+    pub fn weakened(&self, strength: u32, state: Ailment) -> u32 {
+        let resists = self.resists[state as usize];
+        resists.leaves(strength).saturating_sub(resists.strength)
+    }
+
+    /// What is left of the `chance` that `state`, one of this `level`, comes onto the
+    /// character. What takes from it up to a level takes half as much with each level above
+    /// that [F OpenVSRO, e404152d5].
+    pub fn rarer(&self, chance: u32, state: Ailment, level: u32) -> u32 {
+        let resists = self.resists[state as usize];
+        let (highest, percent) = resists.chance;
+        let above = level.saturating_sub(highest);
+        let taken = percent.checked_shr(above).unwrap_or(0);
+        resists.leaves(chance.saturating_sub(taken))
     }
 
     /// Whether anything is added to a value; an imbue adds to none.
@@ -363,6 +397,13 @@ impl Boosts {
     }
 }
 
+impl Resistance {
+    /// What its percent leaves of `amount`.
+    fn leaves(self, amount: u32) -> u32 {
+        amount * 100u32.saturating_sub(self.percent) / 100
+    }
+}
+
 impl Sum for Boosts {
     fn sum<I: Iterator<Item = Boosts>>(all: I) -> Boosts {
         all.fold(Boosts::default(), |mut sum, boosts| {
@@ -378,7 +419,9 @@ impl Sum for Boosts {
             let ([kinds, most], [others, higher]) = (sum.unseen, boosts.unseen);
             sum.unseen = [kinds | others, most.max(higher)];
             for (sum, resists) in sum.resists.iter_mut().zip(boosts.resists) {
-                *sum += resists;
+                sum.percent += resists.percent;
+                sum.strength += resists.strength;
+                sum.chance = sum.chance.max(resists.chance);
             }
             sum.by_mp = sum.by_mp.max(boosts.by_mp);
             sum.imbue = sum.imbue.or(boosts.imbue);
@@ -434,6 +477,31 @@ mod tests {
         let left = |boosts: Boosts| Ailment::ALL.map(|state| boosts.weakened(100, state));
         assert_eq!(left(one)[..6], [82, 100, 100, 82, 100, 100]);
         assert_eq!(left(both)[..6], [64, 100, 100, 64, 100, 100]);
+    }
+
+    /// `'bgra' 8 50` and `'reat' 8 40` leave 10 of a strength of 100 to state 3, and nothing
+    /// of one of 80.
+    #[test]
+    fn a_state_loses_a_share_of_its_strength_and_then_a_fixed_part() {
+        let boosts = boosts(&["1650946657", "8", "50", "1919246708", "8", "40"]);
+        let left = |strength| boosts.weakened(strength, Ailment::Burn);
+        assert_eq!([100, 80, 20].map(left), [10, 0, 0]);
+        assert_eq!(boosts.weakened(100, Ailment::Poison), 100);
+    }
+
+    /// `'real' 2048 50 2` takes 50 off the chance of state 11 up to the second level, 25 off
+    /// that of the third and 12 off that of the fourth. Of two only the one for the higher
+    /// level counts.
+    #[test]
+    fn a_resistance_is_for_the_states_up_to_a_level() {
+        let one = boosts(&["1919246700", "2048", "50", "2"]);
+        let chances =
+            |boosts: Boosts| [1, 2, 3, 4, 40].map(|level| boosts.rarer(60, Ailment::Bleed, level));
+        assert_eq!(chances(one), [10, 10, 35, 48, 60]);
+        assert_eq!(one.rarer(60, Ailment::Stun, 1), 60);
+        let higher = boosts(&["1919246700", "2048", "20", "3"]);
+        let both = [one, higher].into_iter().sum();
+        assert_eq!(chances(both), [40, 40, 40, 50, 60]);
     }
 
     /// `'odar' 7 20` takes a fifth off a physical hit and nothing off a magical

@@ -418,7 +418,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
         if skill.is_for_itself() {
-            special::call(world, uid, &skill);
+            special::call(world, uid, &skill, None);
         } else {
             combat::strike(world, uid, fight.target.uid, skill);
         }
