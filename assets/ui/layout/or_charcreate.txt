@@ -1,0 +1,93 @@
+Interface Text
+// Our places for the player's pscharactercreate*.txt (KONZEPT/06 §6.2.4): a
+// section names one of the original's, a block in it one of its controls.
+// A block with only a Rect moves the control, an empty block takes it as the
+// original has it. A section line is where the window stands; for a window
+// counted from the middle of the screen (WindowPlace::ScreenCenter) it is the
+// distance of its middle from the screen's.
+
+// The question before a character is created. Herkunft: [F OpenVSRO,
+// e404152d5] the original puts it in the middle of the screen, where our
+// modal stood.
+Section = WCreate,"0,0,248,128","0"
+{
+// pscharactercreate*.txt CreateChina/CreateEurope have it at 0,0,248,128
+// (warning_create.ddj).
+GDR_STA_WCREATE:CIFStatic
+{
+}
+}
+
+// The turn and zoom bar under the preview. Herkunft: [U] Lage setzt im
+// Original das Programm. Our earlier place, centred with its lower edge 18 %
+// of the screen above the bottom, on the 800x600 client the char selection
+// is placed for: its middle 164 px below the screen's (300 + 164 + 28 = 492
+// = 82 % of 600).
+Section = Rotate,"0,164,152,56","0"
+{
+// pscharactercreate*.txt CreateChina/CreateEurope have it at 0,0,152,56
+// (rotate_window.ddj).
+GDR_STA_ROTATE:CIFStatic
+{
+}
+}
+
+// The description box right of the customize panel. Herkunft: [U] Lage setzt
+// im Original das Programm. Our earlier place, 3 % of the screen from the
+// right edge and 22 % from the top, on the 800x600 client: its middle 270 px
+// right of and 43 px above the screen's (776 - 106 = 670, 132 + 125 = 257).
+// The section is Europe's size; China's frame is 70 px shorter and stands at
+// its top.
+Section = Explain,"270,-43,212,250","0"
+{
+// pscharactercreatechina.txt CreateChina has it at 0,0,212,180
+// (explain-window.ddj), pscharactercreate_europe.txt CreateEurope at
+// 0,0,212,250 (explain-window_02.ddj).
+GDR_STA_EXPLAIN:CIFStatic
+{
+}
+}
+
+// The creation's screen: title and backdrop at their places on the original's
+// 1600x1200 screen, so the blocks are empty and each takes its control as it
+// is. The backdrop comes first and lies under the title.
+Section = Screen,"0,0,1600,1200","0"
+{
+GDR_STA_BACKIMAGE:CIFStatic
+{
+}
+GDR_STA_TITLE:CIFStatic
+{
+}
+}
+
+// Confirm and Cancel. Herkunft: [U] Lage setzt im Original das Programm. Our
+// earlier place, the row's right edge 1 % of the screen from the right and
+// its lower edge 7.5 % from the bottom, 15 px apart, on the 800x600 client:
+// the row 593..793 x 514..556, its middle 293 px right of and 235 px below
+// the screen's.
+Section = Buttons,"293,235,200,42","0"
+{
+GDR_BTN_OK:CIFButton
+{
+Rect=RECT,"0,0,92,41"
+}
+GDR_BTN_BACK:CIFButton
+{
+Rect=RECT,"108,0,92,41"
+}
+}
+
+// The customize panel left of the preview. Herkunft: [U] Lage setzt im
+// Original das Programm. Our earlier place, 3 % of the screen from the left
+// edge and 22 % from the top, on the 800x600 client: its middle 244 px left
+// of and 10 px above the screen's (24 + 132 = 156, 132 + 158 = 290).
+Section = Custom,"-244,-10,264,316","0"
+{
+// pscharactercreatechina.txt CreateChina has it at 0,0,264,316
+// (customize_window.ddj), pscharactercreate_europe.txt CreateEurope too
+// (customize_window_europe.ddj).
+GDR_STA_CUSTOM:CIFStatic
+{
+}
+}
