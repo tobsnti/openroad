@@ -857,12 +857,12 @@ mod test {
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
         world.insert_resource(NpcDialogState::Open { npc, page, offers });
-        let lines = lines.iter().map(|&action| {
+        let lines = lines.iter().map(|action| {
             let enabled = DialogLine {
                 enabled: true,
                 color: OPTION_COLOR,
             };
-            let line = (action, enabled, TextColor(OPTION_COLOR));
+            let line = (action.clone(), enabled, TextColor(OPTION_COLOR));
             world.spawn(line).observe(on_dialog_line).id()
         });
         let lines: Vec<Entity> = lines.collect();

@@ -716,8 +716,10 @@ fn the_fall_of_the_boss_of_haroeris_opens_the_temple_of_seth() {
     let back = seth_gates().leave.at.in_layer(Layer::copy(56, 1));
     assert!(start_teleport(&mut world, uid, back));
     arrive(&mut world, who[0].0);
-    let mut gates_up = world.gates();
-    let (out, _) = gates_up.find(|(_, gate)| gate.position == back).unwrap();
+    let (out, _) = world
+        .gates()
+        .find(|(_, gate)| gate.position == back)
+        .unwrap();
     assert_eq!(go_through(&mut world, who[0].0, out)[..2], accepted());
     let uid = arrive(&mut world, who[0].0);
     let there = world.player(uid).unwrap().character.position;
@@ -758,7 +760,7 @@ fn the_points_of_a_quest_go_to_the_side_of_the_suit() {
         (hero.1, Shrine::Selkis, 7),
         (hero.1, Shrine::Anubis, 4),
     ] {
-        credit(&mut world, uid, shrine as u8, earned);
+        credit(&mut world, uid, shrine, earned);
     }
     assert_eq!(standing(&world, Shrine::Anubis).points, points(9, 3));
     assert_eq!(standing(&world, Shrine::Haroeris).points, points(2, 0));

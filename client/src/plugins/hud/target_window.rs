@@ -725,24 +725,25 @@ pub fn fill_effect_row(
         .entity(row)
         .despawn_related::<Children>()
         .with_children(|row| {
-            for effects in effects {
-                for (icon, source) in &effects.icons {
-                    row.spawn((
-                        BuffIcon(source.clone()),
-                        effects.bearer,
-                        Hovered::default(),
-                        Node {
-                            width: side,
-                            height: side,
-                            ..default()
-                        },
-                        ImageNode {
-                            image: asset_server.load(icon.clone()),
-                            image_mode: NodeImageMode::Stretch,
-                            ..default()
-                        },
-                    ));
-                }
+            let Some(effects) = effects else {
+                return;
+            };
+            for (icon, source) in &effects.icons {
+                row.spawn((
+                    BuffIcon(source.clone()),
+                    effects.bearer,
+                    Hovered::default(),
+                    Node {
+                        width: side,
+                        height: side,
+                        ..default()
+                    },
+                    ImageNode {
+                        image: asset_server.load(icon.clone()),
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                ));
             }
         });
 }

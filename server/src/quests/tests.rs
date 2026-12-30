@@ -496,7 +496,9 @@ fn the_three() -> [Quest; 3] {
             exp: 2752,
             skill_exp: 0,
             skill_points: 0,
+            shrine_points: None,
             items: vec![],
+            choice: vec![],
         },
         Quest {
             id: 48,
@@ -516,7 +518,9 @@ fn the_three() -> [Quest; 3] {
             exp: 33660,
             skill_exp: 5000,
             skill_points: 0,
+            shrine_points: None,
             items: vec![],
+            choice: vec![],
         },
         Quest {
             id: 154,
@@ -536,7 +540,9 @@ fn the_three() -> [Quest; 3] {
             exp: 4160,
             skill_exp: 1500,
             skill_points: 0,
+            shrine_points: None,
             items: vec![],
+            choice: vec![],
         },
     ]
 }
@@ -686,6 +692,25 @@ fn a_quest_can_give_items() {
     let items = data.quests().iter().map(|quest| quest.items.as_slice());
     let potions: &[(u32, u16)] = &[(4, 250), (4, 80)];
     assert_eq!(items.collect::<Vec<_>>(), [potions, &[], &[]]);
+}
+
+/// Only a shrine that the sides of the jobs fight for gets points.
+#[test]
+fn a_quest_can_give_points_for_a_shrine() {
+    let gives = |points: &str| {
+        let (said, instead) = ("2752\t0\t0\t0\txxx", format!("2752\t0\t0\t{points}"));
+        let tables = tables().map(|table| table.replace(said, &instead));
+        refdata(tables).map(|data| data.quests()[0].shrine_points)
+    };
+    assert_eq!(gives("0\txxx"), Ok(None));
+    let points = [
+        ("100\tTEMPLE_ANUBIS", (Shrine::Anubis, 100)),
+        ("300\tTEMPLE_HAROERIS", (Shrine::Haroeris, 300)),
+    ];
+    for (row, points) in points {
+        assert_eq!(gives(row), Ok(Some(points)));
+    }
+    assert!(gives("100\tTEMPLE_SELKIS").is_err());
 }
 
 #[test]
