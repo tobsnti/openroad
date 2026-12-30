@@ -177,7 +177,7 @@ graphics:
     # drawn while no shadow maps are (vanilla mode, or enabled false). Live.
     # circle: true
     # cascades: 2
-    distance: 120.0
+    distance: 240.0
     # map_size: 2048
     # Shadow-edge filtering: gaussian | hardware_2x2.
     #
@@ -210,7 +210,7 @@ graphics:
     density: 1.0
     # Grass casts sun shadows: one extra alpha-masked draw of every grass
     # mesh per shadow cascade — cheap with the scoped default shadows
-    # (2 cascades x 120 units), expensive with huge shadow distances.
+    # (2 cascades x 240 units), expensive with huge shadow distances.
     # false (default) = grass still receives shadows, just doesn't cast them.
     cast_shadows: false
     pack:
