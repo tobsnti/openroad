@@ -71,11 +71,7 @@ fn hero_among(refdata: RefData, level: u8) -> (World, SessionId, u32) {
 }
 
 /// The same, in a server that also has what `extra` registers.
-fn hero_with(
-    refdata: RefData,
-    level: u8,
-    extra: fn(&mut Registrar),
-) -> (World, SessionId, u32) {
+fn hero_with(refdata: RefData, level: u8, extra: fn(&mut Registrar)) -> (World, SessionId, u32) {
     let hero = Character {
         level,
         max_level: level,
