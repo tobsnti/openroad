@@ -5,8 +5,8 @@
 //! identically every time, so grass reappears in the same spots when a region
 //! streams back in. A splitmix64 stream seeded purely from
 //! (region, block, tile-or-cell, layer, pair) provides that; per tuft the
-//! stream is consumed in a fixed order (cell pick where applicable, jitter-x,
-//! jitter-z, yaw[, variant]).
+//! stream is consumed in a fixed order (native: cell pick, pack: variant; then
+//! jitter-x, jitter-z, yaw, size).
 //!
 //! All tufts of a block are baked into one mesh per material (positions
 //! pre-transformed, block-local space) instead of spawning per-tuft entities:
@@ -36,6 +36,11 @@ use super::{FoliageLibrary, FoliageModel, NativeModelState};
 const CELLS_PER_SIDE: usize = 16;
 /// World units per cell.
 const CELL_SIZE: f32 = 20.0;
+/// How far a tuft's size strays from its model either way (0.25: 0.75 to
+/// 1.25). Our own look value: the original never draws ground foliage
+/// (docs/formats/2dti-jmxv2dti.md), so there is no number to take, and
+/// without it every tuft of a model stands exactly as tall as the next.
+const TUFT_SIZE_SPREAD: f32 = 0.25;
 
 /// Scatter stream layer ids — native and pack draws must never correlate.
 pub const LAYER_NATIVE: u8 = 0;
@@ -242,7 +247,9 @@ pub fn build_block_foliage(
 }
 
 /// Stamp one tuft of `model` into the per-material merge buffers. Consumes the
-/// rng in fixed order (jx, jz, yaw) — keep in sync with the determinism test.
+/// rng in fixed order (jx, jz, yaw, size) — keep in sync with the determinism
+/// test. All four are drawn before the water check, so a drowned tuft leaves
+/// the stream where a dry one would.
 /// `rgb` is the tuft's linear environment tint; each part multiplies in its
 /// own authored `color_factor` and lands as a flat Float32x4 vertex color
 /// (alpha 1 — vertex color feeds the alpha mask, so it must stay opaque).
@@ -258,6 +265,7 @@ fn stamp_tuft(
     let jx = unit_f32(rng) * CELL_SIZE;
     let jz = unit_f32(rng) * CELL_SIZE;
     let yaw = unit_f32(rng) * std::f32::consts::TAU;
+    let size = 1.0 + TUFT_SIZE_SPREAD * (2.0 * unit_f32(rng) - 1.0);
 
     let y = cell_height(block, cx, cz, jx / CELL_SIZE, jz / CELL_SIZE);
     // authored underwater terrain gets no grass
@@ -280,7 +288,9 @@ fn stamp_tuft(
         let color = [tinted.x, tinted.y, tinted.z, 1.0];
         let base = buffers.positions.len() as u32;
         for p in &part.positions {
-            buffers.positions.push((rot * *p + offset).to_array());
+            buffers
+                .positions
+                .push((rot * (*p * size) + offset).to_array());
         }
         for n in &part.normals {
             buffers.normals.push((rot * *n).to_array());
@@ -516,9 +526,25 @@ mod tests {
         let block = flat_block(7);
         let library = test_library();
         let builds = neutral_build(&block, 0, &library, false);
-        // quad_model roots are at y=0 relative to the ground; flat height 5.0
+        // quad_model roots are at y=0 relative to the ground and its tips at 2,
+        // scaled by the tuft's size; flat height 5.0
         let ys: Vec<f32> = positions(&builds[0]).iter().map(|p| p[1]).collect();
-        assert!(ys.iter().all(|y| (5.0..=7.0).contains(y)));
+        let tip = 2.0 * (1.0 - TUFT_SIZE_SPREAD)..=2.0 * (1.0 + TUFT_SIZE_SPREAD);
+        assert!(ys.iter().all(|y| *y == 5.0 || tip.contains(&(y - 5.0))));
+    }
+
+    /// One model, yet the tufts do not all stand equally tall.
+    #[test]
+    fn tufts_vary_in_size() {
+        let block = flat_block(7);
+        let library = test_library();
+        let builds = neutral_build(&block, 0, &library, false);
+        // four vertices per quad_model tuft, the third one a tip
+        let tips: Vec<f32> = positions(&builds[0])
+            .chunks(4)
+            .map(|quad| quad[2][1])
+            .collect();
+        assert!(tips.windows(2).any(|pair| pair[0] != pair[1]));
     }
 
     #[test]
