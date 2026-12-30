@@ -43,7 +43,7 @@ fn catch(world: &mut World, uid: u32, monster: u32, captive: u32) -> Catch {
         return Catch::NoTarget;
     };
     let here = player.character.position;
-    if combat::stands(world, target).is_some_and(|(there, _)| distance(here, there) > REACH) {
+    if combat::stands(world, uid, target).is_some_and(|(there, _)| distance(here, there) > REACH) {
         return Catch::TooFar;
     }
     let prey = world.monster(target);

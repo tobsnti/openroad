@@ -474,6 +474,7 @@ mod tests {
     fn some_monsters_come_up_as_champions_and_giants() {
         let theirs = Tactics {
             aggressive: true,
+            sees_hidden: false,
             ..Tactics::default()
         };
         let nest = Nest {

@@ -204,6 +204,7 @@ pub(super) const SWING_WORD: u16 = 0x3002;
 /// Why an attack is refused whose target is dead or gone when it starts (0xB070
 /// `02 <code>`) [V capture, peer vSRO].
 pub(super) const NO_TARGET: u16 = 0x3006;
+const IN_A_FIGHT: u16 = 0x3028;
 
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
@@ -353,7 +354,7 @@ fn start_buff(
         return Err(Reason::NotHandled);
     }
     let queue_len = actions(world, uid);
-    if let Some(error) = buff::refusal(world, uid, buff) {
+    if let Some(error) = buff_refusal(world, uid, buff) {
         return Ok(casting::refused(error, queue_len).into());
     }
     if !buff.at_once {
@@ -579,7 +580,8 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
 /// shun ([`World::shuns`], but a game master shuns nobody) unless it wants one of the party,
 /// but `uid` only for a buff that goes on its caster. What raises the dead may be aimed at the
-/// living too, for nothing [F OpenVSRO, e404152d5].
+/// living too, for nothing. The hidden have to be found ([`buff::finds`])
+/// [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
@@ -589,7 +591,16 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
     let able = character.hp > 0 || buff.revives.is_some();
+    let able = able && buff::finds(world, uid, target);
     (able && theirs).then_some((character.position, 2.0 * CHARACTER_RADIUS))
+}
+
+/// Why `uid` may not cast `buff` now, if it may not ([`buff::refusal`]): nobody hides in a
+/// fight either [F OpenVSRO, e404152d5].
+fn buff_refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
+    let fights = buff.hides.is_some() && stance::fights(world, uid);
+    let refusal = buff::refusal(world, uid, buff);
+    refusal.or(fights.then_some(IN_A_FIGHT))
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
@@ -603,7 +614,7 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
-        Some(buff) => buff::refusal(world, uid, buff),
+        Some(buff) => buff_refusal(world, uid, buff),
         None => {
             let skill = resolve(world, uid, attack.skill);
             let refusal = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast));
@@ -681,6 +692,7 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
 /// chain's next step without one under that of the step before
 /// [F OpenVSRO, e404152d5].
 fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
+    buff::acts(world, uid);
     let now = world.steps();
     let instance = world.next_action();
     let chained = attack.imbue.filter(|_| attack.skill.is_some());

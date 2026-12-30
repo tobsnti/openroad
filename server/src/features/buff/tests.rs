@@ -27,6 +27,7 @@ use crate::world::{Event, Reason, SessionId, World};
 
 mod earned;
 mod ground;
+mod hidden;
 mod music;
 mod others;
 mod passive;

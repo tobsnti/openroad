@@ -317,6 +317,7 @@ fn bring(world: &mut World, call: Cast) {
         home_radius: STRAYS,
         chase: reach + FURTHER,
         aggressive: true,
+        sees_hidden: false,
         ..Tactics::default()
     };
     let row = refdata.skill(call.skill).expect("it was cast");

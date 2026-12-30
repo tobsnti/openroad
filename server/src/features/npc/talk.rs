@@ -10,6 +10,7 @@ use packets::agent::prelude::{
 use packets::Packet;
 
 use super::{gate, special, trade};
+use crate::features::buff::api as buff;
 use crate::monster::{self, Monster};
 use crate::outfit::{job_of, job_state};
 use crate::placed::{self, options};
@@ -33,8 +34,8 @@ pub(crate) fn register(r: &mut Registrar) {
 /// client was shown answers with its HP ([`monster::selection`]), a structure
 /// of a fortress too unless it is [vacant](Monster::is_vacant), a gate building
 /// with its options ([`gate::selection`]), a player with its job ([`selected_player`]),
-/// and oneself with nothing but the header [F OpenVSRO, e404152d5]. Selecting anything else
-/// is not handled yet.
+/// and oneself with nothing but the header; who is hidden has to be found ([`buff::finds`])
+/// [F OpenVSRO, e404152d5]. Selecting anything else is not handled yet.
 fn select(
     world: &mut World,
     session: SessionId,
@@ -48,6 +49,7 @@ fn select(
     }
     let gate = world.gate(uid).filter(|_| sees(world, session, uid));
     let player = world.player(uid).is_some() && sees(world, session, uid);
+    let player = player && buff::finds(world, character, uid);
     let answer = match (monster, gate) {
         (Some(m), _) => Some(monster::selection(uid, m)),
         (None, Some(gate)) => {
@@ -114,11 +116,12 @@ fn offered(world: &World, uid: u32, npc: u32, ref_id: u32) -> Vec<u8> {
 /// 0x7046. Talking to an NPC about an option it offers is answered `01` and the
 /// option; option 0x0C carries one byte more, 1 while there is a sale of special goods
 /// [F OpenVSRO, e404152d5]. The refusals 0, 3, 4 and 5 are the vSRO server's too, 3 for a gate
-/// building [V capture, peer vSRO].
+/// building [V capture, peer vSRO]. Who talks hides no longer [F OpenVSRO, e404152d5].
 fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResponse {
     let Ok(uid) = world.uid(session) else {
         return talk_refusal();
     };
+    buff::unveil(world, uid);
     let option = request.talk_flag;
     let ref_id = match near(world, uid, request.unique_id) {
         Ok(npc) => npc.ref_id,

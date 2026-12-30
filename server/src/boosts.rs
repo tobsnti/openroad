@@ -273,6 +273,7 @@ impl Boosts {
             }
         }
         boosts.by_mp = whole("dgmp", 0).min(100);
+        boosts.lost[Value::Speed as usize] = arg("hide", 2) as f32;
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
             skill: row.id(),
@@ -311,6 +312,12 @@ impl Boosts {
         let mut boosts = Boosts::default();
         boosts.lost[value as usize] = percent.min(100) as f32;
         boosts
+    }
+
+    /// Whom they slow down is faster by `percent` of what that leaves them.
+    pub fn speed_up(&mut self, percent: f32) {
+        let lost = &mut self.lost[Value::Speed as usize];
+        *lost = 100.0 - (100.0 - *lost) * (100.0 + percent) / 100.0;
     }
 
     /// `percent` is added to `value`, along with all others that are.

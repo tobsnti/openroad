@@ -10,6 +10,7 @@ use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
 use crate::boosts::Value;
+use crate::features::buff::api as buff;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
@@ -28,7 +29,7 @@ const SAME_PARTY: u16 = 0x3022;
 /// of the towns and in no party together. A companion that lives counts as its owner, a dead
 /// one too, but nobody may attack a grab pet. Around itself, which has no `target`, it may not
 /// strike in a town [F OpenVSRO, e404152d5]. Of a structure the war for its fortress says
-/// ([`World::structure_barred`]).
+/// ([`World::structure_barred`]). Nobody may attack who is hidden from it ([`buff::sees`]).
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
@@ -43,7 +44,8 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
             return world.structure_barred(uid, target);
         }
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
-        return (!monster.data.side.is_none_or(is_foe)).then_some(NO_TARGET);
+        let may = monster.data.side.is_none_or(is_foe) && buff::sees(world, uid, target);
+        return (!may).then_some(NO_TARGET);
     }
     let owner = world.master(target);
     let other = world.player(owner)?;
@@ -55,6 +57,8 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(NO_TARGET)
     } else if !death::attackable(world, target) {
         Some(SPARED)
+    } else if !buff::sees(world, uid, target) {
+        Some(NO_TARGET)
     } else if in_town(own) || in_town(other) {
         Some(TOWN)
     } else if world.comrades(uid).contains(&owner) {
@@ -82,9 +86,13 @@ pub(super) fn taken_in(world: &World, uid: u32, other: u32) -> bool {
 }
 
 /// Where the monster, the companion or the character `uid` is and whether it walks, if it can
-/// be struck ([`death::attackable`]). Not of a structure, which only a basic attack of a
-/// character strikes ([`place`]).
-pub(crate) fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
+/// be struck ([`death::attackable`]) and is not hidden from `by` ([`buff::sees`]). Not of a
+/// structure, which only a basic attack of a character strikes ([`place`]).
+pub(crate) fn stands(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
+    standing(world, uid).filter(|_| buff::sees(world, by, uid))
+}
+
+fn standing(world: &World, uid: u32) -> Option<(Position, bool)> {
     let (position, walk) = if let Some(monster) = world.monster(uid) {
         if monster.structure.is_some() {
             return None;
@@ -130,7 +138,7 @@ fn place(world: &World, target: u32, skill: Option<u32>) -> Option<(Position, f3
             let struck = skill.is_none() && structure.hp > 0;
             struck.then_some(structure.position)?
         }
-        None => stands(world, target)?.0,
+        None => standing(world, target)?.0,
     };
     Some((position, radius(world, target)))
 }

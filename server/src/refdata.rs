@@ -481,6 +481,16 @@ pub struct Buff {
     /// The percent of the hits on its caster that end it (`'skc'`, which has the rest of
     /// them) [F OpenVSRO, e404152d5].
     pub breaks: u32,
+    /// Whether it ends when who has it strikes or casts (a bit of `'skc'`)
+    /// [F OpenVSRO, e404152d5].
+    pub ends_by_acts: bool,
+    /// How it hides whom it is on (`'hide'`), what those see through who have it (`'dtt'`),
+    /// and what all see through on whom it is (`'dttp'`) [F OpenVSRO, e404152d5].
+    pub hides: Option<Veil>,
+    pub sees: Option<Veil>,
+    pub reveals: Option<Veil>,
+    /// How many ms a passive skill lets it run longer, if one may ([`RefData::learned_buff`]).
+    pub longer_ms: Option<u32>,
     /// What ties its caster to whom it is on (`'lnks'`).
     pub link: Option<Link>,
     /// The percent of each hit that the party of whom it is on takes for them
@@ -526,6 +536,22 @@ impl Buff {
         } else {
             0x3002
         }
+    }
+}
+
+/// What hides someone, or sees through that [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil {
+    /// The bits of the kinds: 1 for the stealth of a rogue, 2 for the invisibility of a
+    /// wizard, 4 for a trap.
+    pub kinds: u32,
+    pub level: u32,
+}
+
+impl Veil {
+    /// Whether who sees through this sees through `other`.
+    pub fn covers(self, other: Veil) -> bool {
+        self.kinds & other.kinds != 0 && self.level >= other.level
     }
 }
 
@@ -1329,25 +1355,38 @@ impl RefData {
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
+            "hide" | "dtt" | "dttp" | "bbuf" => true,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
         let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
         let kind = if lies { 3 } else { 1 + i64::from(aura) };
         let area = area(row, kind);
+        let whole = |n: i64| u32::try_from(n).ok();
+        let veil = |key| match row.param(key) {
+            Some(&[kinds, level, ..]) => Some(Veil {
+                kinds: whole(kinds)?,
+                level: whole(level)?,
+            }),
+            _ => None,
+        };
+        let reveals = veil("dttp");
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster if lies => a.whom == 7,
+            Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
             _ => false,
         };
         let all_read = row.params().all(|(key, _)| read(key));
         let squad = matches!(row.param("efr"), Some(&[1, 7, _, _, _, 1]));
-        let near = row.param("efr").is_none() || squad || area.is_some_and(near);
+        // The area of what sees is how far its client shows the hidden.
+        let sees = veil("dtt");
+        let none = row.param("efr").is_none() || sees.is_some();
+        let near = none || squad || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
-        let whole = |n: i64| u32::try_from(n).ok();
         let upkeep = match row.param("onff") {
             Some(&[every_ms, mp, ..]) => Some(Upkeep {
                 every_ms: whole(every_ms)?,
@@ -1382,10 +1421,13 @@ impl RefData {
             (None, Some(0x20)) => Some(Music::Dance),
             _ => return None,
         };
-        let breaks = match row.param("skc") {
-            Some(&[15, 0, kept, ..]) => 100u32.checked_sub(whole(kept)?)?,
+        // Nothing the original server does ends one by the bit 8 of its acts.
+        let (breaks, ends_by_acts) = match row.param("skc") {
+            Some(&[12 | 15, acts @ (0 | 2 | 10), kept, ..]) => {
+                (100u32.checked_sub(whole(kept)?)?, acts != 0)
+            }
             Some(_) => return None,
-            None => 0,
+            None => (0, false),
         };
         let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
         let revives = match (row.param("resu"), row.param("heal")) {
@@ -1475,6 +1517,11 @@ impl RefData {
             upkeep,
             music,
             breaks,
+            ends_by_acts,
+            hides: veil("hide"),
+            sees,
+            reveals,
+            longer_ms: row.carries("STDU").then_some(0),
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,
@@ -1509,6 +1556,11 @@ impl RefData {
         if let Some(area) = &mut buff.area {
             area.radius += adds("MUER") + adds("DSER");
         }
+        if let Some(longer) = &mut buff.longer_ms {
+            *longer = adds("STDU") as u32;
+            buff.dura_ms = buff.dura_ms.map(|ms| ms + *longer);
+        }
+        buff.boosts.speed_up(adds("STSP"));
         let seldom = adds("MUCR") + adds("DSCR");
         buff.breaks = buff.breaks.saturating_sub(seldom as u32);
         for (value, name) in [
