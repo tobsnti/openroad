@@ -35,7 +35,7 @@ use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos::state::{Cos, CosState};
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::{abs_node, text_line};
-use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::player_mini_info::{caution_frame, PlayerMiniInfoRoot};
@@ -217,6 +217,7 @@ pub fn spawn_pet_mini_info(
                         pet.spawn((abs_node(track, s), Pickable::IGNORE))
                             .with_children(|track| {
                                 let mut crop = track.spawn((
+                                    Glide::default(),
                                     gauge_crop_node(Val::Px(0.0), GAUGE_SIZE.1 * s),
                                     Pickable::IGNORE,
                                 ));
@@ -286,11 +287,6 @@ pub fn spawn_pet_mini_info(
     }
 }
 
-/// The width of the track of both gauges, at the scale of the HUD.
-fn gauge_track() -> f32 {
-    GAUGE_SIZE.0 * hud_scale()
-}
-
 /// Mirror the summoned pet onto the panel: visibility, name, level and the hunger gauge.
 #[allow(clippy::type_complexity)]
 pub fn refresh_pet_mini_info(
@@ -299,7 +295,7 @@ pub fn refresh_pet_mini_info(
     mut roots: Query<&mut Visibility, With<PetMiniInfoRoot>>,
     mut names: Query<&mut Text, (With<PetMiniInfoName>, Without<PetMiniInfoLevel>)>,
     mut levels: Query<&mut Text, (With<PetMiniInfoLevel>, Without<PetMiniInfoName>)>,
-    mut hgp_fills: Query<&mut Node, With<PetMiniInfoHgpFill>>,
+    mut hgp_fills: Query<&mut Glide, With<PetMiniInfoHgpFill>>,
 ) {
     if !cos.is_changed() {
         return;
@@ -330,8 +326,8 @@ pub fn refresh_pet_mini_info(
             .unwrap_or_default();
     }
     let fraction = summoned.and_then(|cos| cos.hgp_fraction()).unwrap_or(0.0);
-    for mut node in hgp_fills.iter_mut() {
-        node.width = gauge_fill_width(fraction, gauge_track());
+    for mut fill in &mut hgp_fills {
+        fill.set_if_neq(fill.to(fraction));
     }
 }
 
@@ -347,7 +343,7 @@ pub fn refresh_pet_vitals(
     list: Res<ActiveCosList>,
     index: Res<NetworkEntities>,
     vitals: Query<&EntityVitals>,
-    mut hp_fills: Query<&mut Node, With<PetMiniInfoHpFill>>,
+    mut hp_fills: Query<&mut Glide, With<PetMiniInfoHpFill>>,
     mut cautions: Query<(&mut Visibility, &mut ImageNode), With<PetMiniInfoCaution>>,
 ) {
     let hp_fraction = attack_pet(&cos)
@@ -364,11 +360,8 @@ pub fn refresh_pet_vitals(
                 .unwrap_or(1.0)
         })
         .unwrap_or(0.0);
-    let width = gauge_fill_width(hp_fraction.clamp(0.0, 1.0), gauge_track());
-    for mut node in hp_fills.iter_mut() {
-        if node.width != width {
-            node.width = width;
-        }
+    for mut fill in &mut hp_fills {
+        fill.set_if_neq(fill.to(hp_fraction));
     }
 
     let low = hp_fraction <= LOW_HP && hp_fraction != 0.0;
