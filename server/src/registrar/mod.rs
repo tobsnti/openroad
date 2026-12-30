@@ -153,7 +153,6 @@ pub struct Registrar {
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
-    guild_name: Option<GuildName>,
     mercenaries: Option<(Mercenaries, Abilities)>,
     earned_buffs: Vec<EarnedBuffs>,
     purses: HashMap<ShopCurrency, Purse>,
@@ -179,7 +178,7 @@ type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type BonusOf = fn(&mut World, u32, f32) -> KillBonus;
-type Foes = fn(&World, u32, u32) -> bool;
+type Foes = fn(&World, u32, u32) -> Option<bool>;
 type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
@@ -197,7 +196,6 @@ type PartWith = fn(&mut World, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
-type GuildName = fn(&World, u32) -> &str;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
 type Abilities = fn(&World, u32) -> u8;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
@@ -279,6 +277,15 @@ impl Cargo<'_> {
         items.any(|item| refdata.is_special_good(item.ref_id))
     }
 }
+
+/// The strifes between characters, by what one dies of there ([`Registrar::foes`]), the
+/// strongest first [F OpenVSRO, e404152d5].
+const STRIFES: [u8; 4] = [
+    CharacterDied::FORTRESS_WAR,
+    CharacterDied::FREE_BATTLE,
+    CharacterDied::JOB,
+    CharacterDied::GUILD_WAR,
+];
 
 /// How far a character may go with one that is no foe of its ([`Registrar::assault`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -870,13 +877,16 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who is in a party");
     }
 
-    /// Who may hurt whom: `foes` says whether the characters `a` and `b` are
-    /// enemies, in either order, and `cause` what one of them dies of by the other
-    /// ([`CharacterDied`]). Of several modules
-    /// one is enough. A fortress war counts before all else, and then the lowest of their
-    /// causes [F OpenVSRO, e404152d5].
-    pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> bool) {
+    /// Who may hurt whom in a strife of one kind: `foes` says whether the characters `a` and `b`
+    /// are enemies in it, in either order, and gives `None` where they do not share it. Asked of
+    /// a character and itself it says by that whether it is in one at all. `cause` is what one
+    /// dies of there by the other ([`CharacterDied`]). Of all that two share only the strongest
+    /// counts, as [`STRIFES`] has them.
+    pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> Option<bool>) {
+        let rank = |cause| STRIFES.iter().position(|strife| *strife == cause);
+        assert!(rank(cause).is_some(), "nobody dies of {cause} by a foe");
         self.foes.push((cause, foes));
+        self.foes.sort_by_key(|(cause, _)| rank(*cause));
     }
 
     /// How far one may go with who is no foe ([`Registrar::foes`]): `assault` says it for the
@@ -1038,9 +1048,10 @@ impl Registrar {
     }
 
     /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
-    /// the character `uid` is in, and `known` what others know of the guild with a number, or
-    /// `None` if it is no more. `set_post` gives the member with a character id a post in the
-    /// war for a fortress, or 0, and tells the guild. One module says so.
+    /// a character, given by its id in the store, is in, and `known` what others know of the
+    /// guild with a number, or `None` if it is no more. `set_post` gives the member with a
+    /// character id a post in the war for a fortress, or 0, and tells the guild. One module
+    /// says so.
     pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf, set_post: SetPost) {
         let other = self.guilds.replace((of, known, set_post));
         assert!(other.is_none(), "two modules have the guilds");
@@ -1191,13 +1202,6 @@ impl Registrar {
     pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
         let other = self.member_classes.insert(group, class);
         assert!(other.is_none(), "two modules have the group {group:?}");
-    }
-
-    /// Names the guild that a character, given by its id in the store, is in, with an empty
-    /// name for none. Other groups show it beside their members.
-    pub fn guild_name(&mut self, name: GuildName) {
-        let other = self.guild_name.replace(name);
-        assert!(other.is_none(), "two modules name the guilds");
     }
 
     /// How many mercenaries the character `uid` may call with a scroll: `allowed` gives the
@@ -1608,6 +1612,14 @@ impl World {
         together.unwrap_or_else(|| vec![uid])
     }
 
+    /// The strongest strife that the characters `a` and `b` share, by what one dies of there,
+    /// and whether they are enemies in it ([`Registrar::foes`]).
+    fn strife(&self, a: u32, b: u32) -> Option<(u8, bool)> {
+        let registrar = self.registrar();
+        let mut strifes = registrar.foes.iter();
+        strifes.find_map(|(cause, foes)| Some((*cause, foes(self, a, b)?)))
+    }
+
     /// Whether the characters `a` and `b` are enemies ([`Registrar::foes`]); none is
     /// its own. Whether they may fight where they are is another question
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
@@ -1618,18 +1630,18 @@ impl World {
     /// What one of the characters `a` and `b` dies of by the other, if they are enemies
     /// ([`Registrar::foes`]).
     pub(crate) fn foes_by(&self, a: u32, b: u32) -> Option<u8> {
-        let registrar = self.registrar();
-        let all = registrar.foes.iter();
-        let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
-        let causes = between.map(|(cause, _)| *cause);
-        causes.min_by_key(|cause| (*cause != CharacterDied::FORTRESS_WAR, *cause))
+        let (cause, are_foes) = self.strife(a, b)?;
+        (a != b && are_foes).then_some(cause)
     }
 
     /// How far the character `by` may go with the character `target`, which is no foe of its
-    /// ([`Registrar::assault`]); `None` where no module says so.
+    /// ([`Registrar::assault`]); `None` where no module says so, and for who is on its side in
+    /// a strife that they share [F OpenVSRO, e404152d5].
     pub(crate) fn assault(&self, by: u32, target: u32) -> Option<Assault> {
         let assault = self.registrar().assault?;
-        Some(assault(self, by, target))
+        let far = assault(self, by, target);
+        let is_barred = matches!(far, Assault::Barred(_));
+        (is_barred || self.strife(by, target).is_none()).then_some(far)
     }
 
     /// What the character `uid` has done to others that were no foes of its
@@ -1640,14 +1652,20 @@ impl World {
     }
 
     /// Whether the characters `a` and `b` do each other no good outside of a party: foes do
-    /// not, and from level 20 on nobody does to who has a [`Mark`], nor as long as it has one
-    /// itself [F OpenVSRO, e404152d5].
+    /// not, nor do two of which one is in a stronger strife than the other
+    /// ([`Registrar::foes`]). Where they share none, nobody from level 20 on does to who has a
+    /// [`Mark`], nor as long as it has one itself [F OpenVSRO, e404152d5].
     pub(crate) fn shuns(&self, a: u32, b: u32) -> bool {
         const GROWN: u8 = 20;
         let grown = |uid| self.player(uid).is_some_and(|p| p.character.level >= GROWN);
         let marked = |uid| self.guilt(uid).mark != Mark::None;
         let outlaws = || grown(a) && grown(b) && (marked(a) || marked(b));
-        a != b && (self.foes(a, b) || outlaws())
+        let own = |uid| self.strife(uid, uid).map(|(cause, _)| cause);
+        let are_foes = || match self.strife(a, b) {
+            Some((_, are_foes)) => are_foes,
+            None => outlaws(),
+        };
+        a != b && (own(a) != own(b) || are_foes())
     }
 
     /// Whether the character `uid` has penalty points ([`Registrar::guilt`]).
@@ -1788,7 +1806,7 @@ impl World {
     /// fortresses.
     pub(crate) fn guild_of(&self, uid: u32) -> Option<u32> {
         let (of, ..) = self.registrar().guilds?;
-        of(self, uid)
+        of(self, self.player(uid)?.character.id)
     }
 
     /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
@@ -1971,10 +1989,12 @@ impl World {
     }
 
     /// The name of the guild that the character with this id in the store is in, empty without
-    /// one ([`Registrar::guild_name`]). For the parties and the academies.
+    /// one ([`Registrar::guilds`]). For the parties, the academies and the mercenaries.
     pub(crate) fn guild_name(&self, character: u32) -> &str {
-        let name = self.registrar().guild_name;
-        name.map_or("", |name| name(self, character))
+        let guilds = self.registrar().guilds;
+        let number = guilds.and_then(|(of, ..)| of(self, character));
+        let guild = number.and_then(|number| self.known_guild(number));
+        guild.map_or("", |guild| guild.name)
     }
 
     /// How many mercenaries the character `uid` may call, or why none, if a module says

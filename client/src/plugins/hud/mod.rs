@@ -61,6 +61,7 @@ pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
+pub mod item_waits;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
@@ -239,6 +240,8 @@ impl Plugin for HudPlugin {
                 // The pictures of what works on somebody, for the windows that show them.
                 buff_viewer::BuffViewerPlugin,
                 recall::RecallPlugin,
+                // For how long an item cannot be used again.
+                item_waits::ItemWaitsPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
                 // How both sides stand in the war of the job guilds for the shrines of Egypt.

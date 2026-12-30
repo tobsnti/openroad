@@ -46,6 +46,7 @@ use crate::features::missions::{self, Missions};
 use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::consignment::model::Consignment;
+use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layer;
@@ -1670,34 +1671,17 @@ fn spawn_skill_cell(
                 },
                 Pickable::IGNORE,
             ));
-            // cooldown countdown, centered over the icon (hud/cooldown.rs)
             icon.spawn((
-                crate::plugins::hud::cooldown::CooldownOverlay,
+                clock(asset_server),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
+                    left: Val::ZERO,
+                    top: Val::ZERO,
                     width: Val::Px(ICON_SIZE * s),
                     height: Val::Px(ICON_SIZE * s),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
                     ..default()
                 },
-                // the original's clock sweep; the frame is picked per-frame in
-                // hud/cooldown.rs
-                crate::plugins::hud::cooldown::wedge_image(asset_server),
-                Visibility::Hidden,
-                Pickable::IGNORE,
-            ))
-            .with_children(|overlay| {
-                overlay.spawn((
-                    crate::plugins::hud::cooldown::CooldownText,
-                    Text::new(""),
-                    text_font(font_index_px(0)),
-                    TextColor(Color::WHITE),
-                    Pickable::IGNORE,
-                ));
-            });
+            ));
         }
     });
 

@@ -50,9 +50,9 @@ fn a_circle_on_the_ground_is_on_who_stands_in_it() {
     assert!(frames(&mut world, stranger).contains(&gone));
 }
 
-/// An enemy of who cast it gets nothing.
+/// No matter who cast it, unlike a buff that is given to some [F OpenVSRO, e404152d5].
 #[test]
-fn a_circle_on_the_ground_is_not_on_an_enemy() {
+fn a_circle_on_the_ground_is_on_an_enemy_too() {
     let (mut world, all) = four(false);
     let [(a, _), _, _, (d, _)] = all;
     for (session, cape) in [(a, 1), (d, 3)] {
@@ -61,5 +61,5 @@ fn a_circle_on_the_ground_is_not_on_an_enemy() {
     steps(&mut world, 301);
     send(&mut world, a, fight::cast(155));
     laid(&mut world);
-    assert_eq!(all.map(|(_, uid)| running(&world, uid).len()), [1, 1, 0, 0]);
+    assert_eq!(all.map(|(_, uid)| running(&world, uid).len()), [1, 1, 0, 1]);
 }

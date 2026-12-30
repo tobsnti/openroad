@@ -1,7 +1,6 @@
-//! Skill-cooldown overlays: while a skill in [`SkillCooldowns`] is not ready,
-//! its icon — underbar quickslot and skill-window cell alike — is covered by
-//! the original's clock sweep with the remaining whole seconds centered on it.
-//! One per-frame system owns BOTH surfaces.
+//! The clock over what cannot be used again yet: a skill ([`SkillCooldowns`]) or an item
+//! ([`ItemWaits`]), on the quickslots, in the skill window and in the bag. On a quickslot the
+//! time that is left stands in the middle of it.
 //!
 //! **The sweep is the original's own art, one frame per draw.**
 //! `interface/skill/skill_delay.ddj` is a 256x256 sheet that tiles as a 16x16
@@ -9,29 +8,35 @@
 //! opaque-pixel counts fall monotonically 256 -> 12, i.e. frame 0 is a full
 //! black disc and frame 235 a 2 px sliver at twelve o'clock
 //! (`docs/re/ui/hud-cooldown.md` §3, measured from the file). So the animation
-//! is an *index*, not a shader: the remaining fraction of the skill's
-//! `Action_ReuseDelay` picks one of the 236 frames, and `ImageNode::rect`
+//! is an *index*, not a shader: the remaining fraction of the whole wait
+//! picks one of the 236 frames, and `ImageNode::rect`
 //! samples it out of the sheet — bevy's documented one-off alternative to a
 //! `TextureAtlas`, which keeps this to two fields on an existing node instead
 //! of a new atlas asset.
 //!
-//! This replaces a flat blue multiplicative tint (#369): the tint was our own
-//! visual language and the wedge is the client's.
-//!
 //! Deviation: the sheet's frames are 16x16 while the surfaces they cover are
-//! 28 px (skill window) and 32 px (quickslot), so the frame is stretched to the
+//! 28 px (skill window) and 32 px (slots), so the frame is stretched to the
 //! icon instead of drawn at its authored size — a 16 px disc centred on a 32 px
 //! icon would leave the icon's corners uncovered, which is the one thing a
 //! cooldown overlay must not do.
-//!
-//! Still ours, not the original's: the remaining seconds are TTF text rather
-//! than the `effect/icon/cool_time_0..9.ddj` glyph strip (build step 3 of #369).
+
+use std::time::Duration;
 
 use bevy::prelude::*;
 
+use sro_textdata::media_path;
+
+use crate::plugins::hud::game_window::art_piece;
+use crate::plugins::hud::inventory::model::InventoryState;
+use crate::plugins::hud::inventory::ui::InventoryGridCell;
+use crate::plugins::hud::item_waits::ItemWaits;
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::skill_window::ui::SkillCell;
+use crate::plugins::hud::slot::{over_slot, stretched};
 use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
+use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
+use crate::plugins::player::Player;
 use crate::plugins::skills::cast::SkillCooldowns;
 use crate::plugins::textdata::Tables;
 
@@ -69,154 +74,228 @@ pub fn wedge_rect(index: usize) -> Rect {
     Rect::new(x, y, x + WEDGE_FRAME_PX, y + WEDGE_FRAME_PX)
 }
 
-/// The overlay's image node, for the two surfaces that spawn one.
-///
-/// Stretched, not centred — see the deviation note in the module comment.
-pub fn wedge_image(asset_server: &AssetServer) -> ImageNode {
-    ImageNode {
+/// The clock over an icon, as a child of what holds the icon: what is left of a wait and of how
+/// much, `None` when nothing waits.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[require(Node = over_slot(), Visibility = Visibility::Hidden, Pickable = Pickable::IGNORE)]
+pub struct Clock(Option<(Duration, Duration)>);
+
+/// The seconds that are left, on the clock of a quickslot.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[require(Node = over_slot(), ImageNode = stretched(), Pickable = Pickable::IGNORE)]
+pub struct Countdown(u64);
+
+/// A clock that stands still.
+pub fn clock(asset_server: &AssetServer) -> impl Bundle {
+    let face = ImageNode {
         image: asset_server.load(WEDGE_ART),
-        image_mode: NodeImageMode::Stretch,
         rect: Some(wedge_rect(0)),
-        ..default()
-    }
+        ..stretched()
+    };
+    (Clock::default(), face)
 }
 
-/// The flex-centered wrapper over an icon that holds the countdown text;
-/// hidden while the skill is ready.
-#[derive(Component)]
-pub struct CooldownOverlay;
-
-/// The countdown seconds text inside a [`CooldownOverlay`].
-#[derive(Component)]
-pub struct CooldownText;
-
-/// Remaining cooldown of `skill_id`, `None` when ready/absent.
-fn remaining(cooldowns: &SkillCooldowns, now: f64, skill_id: u32) -> Option<f32> {
-    cooldowns
-        .0
-        .get(&skill_id)
-        .map(|&at| (at - now) as f32)
-        .filter(|r| *r > 0.0)
-}
-
-/// Drive one icon's sweep + countdown from a remaining-time reading.
-///
-/// `total` is the skill's full `Action_ReuseDelay`; without it (skilldata not
-/// loaded, or a skill the table does not know) there is no fraction to sweep,
-/// so the overlay shows the full disc rather than a guessed position.
-fn apply(
-    remaining: Option<f32>,
-    total: Option<f32>,
-    cell_children: &Children,
-    overlays: &mut Query<(&mut Visibility, &mut ImageNode, &Children), With<CooldownOverlay>>,
-    texts: &mut Query<&mut Text, With<CooldownText>>,
-) {
-    for child in cell_children.iter() {
-        let Ok((mut visibility, mut wedge, overlay_children)) = overlays.get_mut(child) else {
-            continue;
-        };
-        let target = match remaining {
-            Some(_) => Visibility::Inherited,
-            None => Visibility::Hidden,
-        };
-        if *visibility != target {
-            *visibility = target;
-        }
-        if let Some(remaining) = remaining {
-            let fraction = total
-                .filter(|total| *total > 0.0)
-                .map(|total| remaining / total)
-                .unwrap_or(1.0);
-            let rect = Some(wedge_rect(wedge_frame(fraction)));
-            if wedge.rect != rect {
-                wedge.rect = rect;
-            }
-            let seconds = format!("{}", remaining.ceil() as u32);
-            for text_child in overlay_children.iter() {
-                if let Ok(mut text) = texts.get_mut(text_child) {
-                    if text.0 != seconds {
-                        text.0 = seconds.clone();
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Per-frame cooldown display over both skill surfaces. Accepted edge
-/// (cosmetic): leveling a skill mid-cooldown re-keys its slot to the new
-/// rung id, orphaning the running display until the old entry lapses.
-#[allow(clippy::type_complexity)]
-pub fn update_cooldown_overlays(
+/// Sets the clocks by what waits.
+#[allow(clippy::too_many_arguments)]
+fn set_clocks(
     time: Res<Time>,
-    cooldowns: Res<SkillCooldowns>,
-    quickslots: Res<QuickSlots>,
+    skills: Res<SkillCooldowns>,
+    items: Res<ItemWaits>,
     tables: Res<Tables>,
-    ub_cells: Query<(&UbSlotCell, &Children)>,
-    special_cells: Query<&Children, (With<UbSpecialSlotCell>, Without<UbSlotCell>)>,
-    window_cells: Query<(&SkillCell, &Children), Without<CooldownOverlay>>,
-    mut overlays: Query<(&mut Visibility, &mut ImageNode, &Children), With<CooldownOverlay>>,
-    mut texts: Query<&mut Text, With<CooldownText>>,
+    quickslots: Res<QuickSlots>,
+    bag: Res<InventoryState>,
+    inventories: Query<&Inventory, With<Player>>,
+    slots: Query<(&UbSlotCell, &Children)>,
+    special_slots: Query<&Children, With<UbSpecialSlotCell>>,
+    skill_cells: Query<(&SkillCell, &Children)>,
+    bag_cells: Query<(&InventoryGridCell, &Children)>,
+    mut clocks: Query<&mut Clock>,
 ) {
-    let skill_data = &tables.skill_data;
-    let now = time.elapsed_secs_f64();
-    // the sweep's denominator: skilldata col 14 Action_ReuseDelay, the same
-    // value the cooldown was started from
-    let total_secs = |skill_id: u32| -> Option<f32> {
-        skill_data
-            .get(&(skill_id as i32))
-            .map(|row| row.reuse_delay_ms() as f32 / 1000.0)
-            .filter(|secs| *secs > 0.0)
-    };
-    let slot_remaining = |action: Option<SlotAction>| -> (Option<f32>, Option<f32>) {
-        match action {
-            Some(SlotAction::Skill { ref_id }) => {
-                (remaining(&cooldowns, now, ref_id), total_secs(ref_id))
+    let mut set = |children: &Children, left| {
+        for child in children {
+            if let Ok(mut clock) = clocks.get_mut(*child) {
+                clock.set_if_neq(Clock(left));
             }
-            _ => (None, None),
         }
     };
+    let skill = |ref_id: u32| {
+        let left = skills.0.get(&ref_id)? - time.elapsed_secs_f64();
+        let left = Duration::try_from_secs_f64(left).ok()?;
+        let row = tables.skill_data.get(&(ref_id as i32));
+        let whole = row.map_or(left, |row| Duration::from_millis(row.reuse_delay_ms().into()));
+        (!left.is_zero()).then_some((left, whole))
+    };
+    let item = |ref_id: u32| {
+        let row = tables.item_data.get(&(ref_id as i32))?;
+        items.on(row, time.elapsed())
+    };
+    let action = |action| match action {
+        Some(SlotAction::Skill { ref_id }) => skill(ref_id),
+        Some(SlotAction::Item { ref_id }) => item(ref_id),
+        _ => None,
+    };
 
-    // underbar: the overlay is a child of the (image-less) hit-area cell
-    for (cell, children) in ub_cells.iter() {
-        let (left, total) = slot_remaining(quickslots.visible(cell.0));
-        apply(left, total, children, &mut overlays, &mut texts);
+    for (cell, children) in &slots {
+        set(children, action(quickslots.visible(cell.0)));
     }
-    for children in special_cells.iter() {
-        let (left, total) = slot_remaining(quickslots.special);
-        apply(left, total, children, &mut overlays, &mut texts);
+    for children in &special_slots {
+        set(children, action(quickslots.special));
     }
-
-    // skill window: only learned cells are eligible — an unlearned cell shows
-    // the gray/locked-book art and has no cooldown to run
-    for (cell, children) in window_cells.iter() {
-        let Some(learned_id) = cell.learned_id else {
-            continue;
-        };
-        let left = remaining(&cooldowns, now, learned_id as u32);
-        apply(
-            left,
-            total_secs(learned_id as u32),
-            children,
-            &mut overlays,
-            &mut texts,
-        );
+    // A cell that is not learned shows the gray art and has nothing to wait for.
+    for (cell, children) in &skill_cells {
+        set(children, cell.learned_id.and_then(|id| skill(id as u32)));
+    }
+    let inventory = inventories.single().ok();
+    for (cell, children) in &bag_cells {
+        let slot = BAG_FIRST_SLOT + bag.active_page * SLOTS_PER_PAGE + cell.index;
+        let lying = inventory.and_then(|inventory| inventory.get(slot));
+        set(children, lying.and_then(|lying| item(lying.ref_id)));
     }
 }
 
-/// Self-registration for the quickslot/skill cooldown overlays (#558). The HUD registry holds one line per
-/// window, so two windows landing in the same lap no longer collide on it.
+/// Draws the clocks that have moved.
+fn draw_clocks(
+    mut clocks: Query<
+        (&Clock, &mut ImageNode, &mut Visibility, Option<&Children>),
+        Changed<Clock>,
+    >,
+    mut countdowns: Query<&mut Countdown>,
+) {
+    for (clock, mut face, mut visibility, children) in &mut clocks {
+        let Some((left, whole)) = clock.0 else {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        face.rect = Some(wedge_rect(wedge_frame(left.div_duration_f32(whole))));
+        for child in children.into_iter().flatten() {
+            if let Ok(mut countdown) = countdowns.get_mut(*child) {
+                countdown.set_if_neq(Countdown(left.as_secs()));
+            }
+        }
+    }
+}
+
+/// What a countdown shows of so many seconds: the hours, the minutes or the seconds, never two
+/// of them, and the shade behind it. All of it is the original's
+/// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderCooldown]`.
+fn shown(seconds: u64) -> (u64, Color, &'static str) {
+    match seconds {
+        3_601.. => (seconds / 3_600, Color::srgb_u8(0, 12, 169), "int_effect"),
+        61.. => (seconds / 60, Color::srgb_u8(225, 231, 0), "icon_effect"),
+        _ => (seconds, Color::WHITE, "icon_effect"),
+    }
+}
+
+/// Writes the countdowns that have changed, in the middle of their slots.
+fn write_countdowns(
+    mut countdowns: Query<(Entity, &Countdown, &mut ImageNode), Changed<Countdown>>,
+    asset_server: Res<AssetServer>,
+    mut digits: Local<Vec<Handle<Image>>>,
+    mut commands: Commands,
+) {
+    // Held, so that none is read again from the archive when it is its turn.
+    if digits.is_empty() {
+        let path = |digit| media_path(&format!("effect/icon/cool_time_{digit}.ddj"));
+        *digits = (0..10).map(|digit| asset_server.load(path(digit))).collect();
+    }
+    for (entity, countdown, mut shade) in &mut countdowns {
+        let (number, color, art) = shown(countdown.0);
+        shade.image = asset_server.load(media_path(&format!("effect/icon/{art}.ddj")));
+        let number: Vec<usize> = number
+            .to_string()
+            .bytes()
+            .map(|digit| usize::from(digit - b'0'))
+            .collect();
+        let first = 16.0 - 4.0 * number.len() as f32;
+        let mut middle = commands.entity(entity);
+        middle.despawn_children().with_children(|middle| {
+            for (place, digit) in number.into_iter().enumerate() {
+                let rect = (first + 8.0 * place as f32, 10.0, 8.0, 12.0);
+                let art = digits[digit].clone();
+                middle
+                    .spawn(art_piece(art, NodeImageMode::Stretch, rect, hud_scale()))
+                    .entry::<ImageNode>()
+                    .and_modify(move |mut art| art.color = color);
+            }
+        });
+    }
+}
+
 pub struct CooldownPlugin;
 
 impl Plugin for CooldownPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, update_cooldown_overlays.run_if(super::hud_scenes));
+        let clocks = (set_clocks, draw_clocks, write_countdowns);
+        app.add_systems(Update, clocks.chain().run_if(super::hud_scenes));
     }
 }
 
 #[cfg(test)]
 mod test {
+    use packets::agent::character_data::ItemTypeData;
+
     use super::*;
+    use crate::assets::textdata::itemdata::{ItemData, Waiting};
+    use crate::assets::textdata::test_row;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::inventory::InventoryItem;
+    use crate::plugins::textdata::ClientItemData;
+
+    /// A scroll that waits for another minute and a half says so on its quickslot, and in the bag
+    /// only its clock runs.
+    #[test]
+    fn a_waiting_item_shows_it_wherever_it_is() {
+        const SCROLL: u32 = 42;
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(1, "42"), (9, "3"), (10, "3"), (11, "9"), (118, "300000")] {
+            columns[column] = value.to_owned();
+        }
+        columns[119] = String::from("COOLTIME:0x00000000");
+        let rows = [(SCROLL as i32, test_row(columns))].into();
+
+        let mut app = hud_app();
+        let world = app.world_mut();
+        world.resource_mut::<Tables>().item_data = ClientItemData::from_data(ItemData(rows));
+        let on_the_bar = SlotAction::Item { ref_id: SCROLL };
+        world.resource_mut::<QuickSlots>().slots[0] = Some(on_the_bar);
+        let mut slots = vec![None; 45];
+        slots[13] = Some(InventoryItem {
+            slot: 13,
+            rent: default(),
+            ref_id: SCROLL,
+            data: ItemTypeData::MagicCube { elixir_count: 1 },
+        });
+        world.spawn((Player, Inventory { slots, ..default() }));
+        let now = world.resource::<Time>().elapsed();
+        let [whole, left] = [300, 90].map(Duration::from_secs);
+        let mut waits = world.resource_mut::<ItemWaits>();
+        waits.begin(Waiting::Item(SCROLL), whole, left, now);
+        app.update();
+
+        let world = app.world_mut();
+        let mut clocks = world.query::<(&Visibility, &ChildOf, &Clock)>();
+        let cells: Vec<Entity> = clocks
+            .iter(world)
+            .filter(|(visibility, ..)| **visibility == Visibility::Inherited)
+            .map(|(_, cell, _)| cell.parent())
+            .collect();
+        assert_eq!(cells.len(), 2);
+        let on_bar = |cell: &Entity| world.get::<UbSlotCell>(*cell).is_some_and(|cell| cell.0 == 0);
+        assert!(cells.iter().any(on_bar));
+        let in_bag = |cell: &Entity| world.get::<InventoryGridCell>(*cell).is_some();
+        assert!(cells.iter().any(in_bag));
+
+        let mut countdowns = world.query::<(&Countdown, &Children)>();
+        let mut running = countdowns.iter(world).filter(|(countdown, _)| countdown.0 > 0);
+        let (_, digits) = running.next().expect("the number on the quickslot");
+        assert!(running.next().is_none());
+        let [digit] = digits[..] else {
+            panic!("the minutes that are left have one digit");
+        };
+        let yellow = Color::srgb_u8(225, 231, 0);
+        assert_eq!(world.get::<ImageNode>(digit).unwrap().color, yellow);
+    }
 
     /// #369: the sweep is an index into the original's own 236-frame sheet, so
     /// the two ends have to land exactly — frame 0 is the full disc (nothing of

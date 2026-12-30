@@ -17,7 +17,7 @@ repository. A data manifest of the folder has to be written anew afterwards
 | File | Table | Row type (`sro_textdata::nest`) | Holds |
 |---|---|---|---|
 | `refnest.tsv` | `Tab_RefNest` | `RefNest` | where monsters and NPCs come from: place, radius, number, time to the next one |
-| `refhive.tsv` | `Tab_RefHive` | `RefHive` | nests that count together, such as the places of a unique monster |
+| `refhive.tsv` | `Tab_RefHive` | `RefHive` | nests that count together: the places of a unique monster, or a hunting ground whose monsters come back sooner for a crowd |
 | `reftactics.tsv` | `Tab_RefTactics` | `RefTactics` | which monster a nest makes, how far it sees and follows, whether it attacks first |
 | `refaiskill.tsv` | `Tab_RefAISkill` | `RefAiSkill` | skills a monster casts at a share of its HP or at an interval |
 | `refobjcharextraskill.tsv` | `_RefObjCharExtraSkill` | `RefObjCharExtraSkill` | more skills of a monster than `characterdata` has room for |

@@ -350,11 +350,15 @@ factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 of the EXP each of them has, for a feature that gives EXP to something of theirs, as
 `server/src/features/cos/growth.rs` does to a pet.
 
-Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`. Of
-several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
-do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and
-two guilds at war (`server/src/features/guild/war/fight.rs`). `cause` is what one dies of by the
-other, as 0x3011 calls it, and what `on_death` gets.
+Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`.
+Each module that has a strife says who is in it and who is whose enemy there: the war for a fortress
+(`server/src/features/siege/war.rs`), the capes (`server/src/features/capes/mod.rs`), the job suits,
+a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and two guilds at
+war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do not share the
+strife. Of all that two share only the strongest counts, in this order. Who is on one side in it is
+not attacked, and two whose own strongest strifes differ do not help each other outside of a party
+(`world.shuns(a, b)`), as one in a suit and one without. `cause` is what one dies of by the other,
+as 0x3011 calls it, and what `on_death` gets.
 Whether two enemies may fight where they stand is a matter of the regions of both:
 `world.refdata().is_battlefield(region)`. A module that spares an enemy all the same says so with
 `r.bars_attack(barred)`, which gives the code the attack is refused with, as the jobs do for a
@@ -1027,6 +1031,26 @@ r.item_use((3, 3, 1, 1), may, used);
   used on, or who is hit.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
   (`server/src/features/combat/death.rs`): its `may` refuses the living.
+
+How long the character waits until it can use an item again is in one place,
+`server/src/waits.rs`. An item whose row says so (`COOLTIME`) needs nothing from its module:
+`use_item.rs` asks before `may` and begins the wait after the use. The row names a group, whose
+items wait together, or the item alone. A kind whose items hold each other up besides, as the
+potions do, asks in its `may` and begins in its `used`:
+
+```rust
+const HP: Waiting = Waiting::Kind((3, 3, 1, 1));
+waits::may_use(world, uid, HP)?;    // the refusal of an item that waits
+waits::begin(world, uid, HP, 1_100); // milliseconds
+```
+
+- A wait of less than five minutes ends with the visit of the character. A longer one is stored,
+  and the client is told what is left of it whenever the character comes into the world (0x3077).
+- Skills wait in the same place. A module that casts one goes through `server/src/casting.rs`:
+  `casting::refusal` before, `casting::cool` with the cast. A buff that goes on by itself, as that
+  of a scroll does after a teleport, does not wait anew.
+- A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
+  calls `waits::tell_penalty` when it begins and when the character comes into the world.
 
 ## A worn slot that is a module's
 

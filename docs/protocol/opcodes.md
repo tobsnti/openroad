@@ -223,7 +223,7 @@ Small S→C pushes decoded from a live vSRO 1.188 world-join capture
 client-side handling lands per-epic — `0x3153` has it since the silk balance
 landed (`client/src/plugins/net/silk.rs`). `0x3153`/`0x3809` bodies are
 capture-verified; `0x3077` was captured empty, so its list-entry shapes are
-unverified (see the struct docs in `agent/ingame.rs`).
+those of the original's source (see the struct docs in `agent/ingame.rs`).
 
 | Opcode | Name | Direction | Status | Notes |
 |---|---|---|---|---|
@@ -231,7 +231,7 @@ unverified (see the struct docs in `agent/ingame.rs`).
 | `0x3809` | WeatherUpdate | S→C | experimental | `{weather_type, intensity}` (u8×2); EP-27 (environment/weather) |
 | `0x34BA` | ServerEventUpdate | S→C | wired | `{u32 event, u8 state}`: an event of the whole server runs (1) or is over (0); event 1 makes it snow everywhere [F OpenVSRO, e404152d5]. In no capture |
 | `0x34F2` | ServerMission | S→C | wired | the missions that all players work on together: how far they are, what all get for one, and which rewards run (`agent/server_mission.rs`) [F OpenVSRO, e404152d5]. In no capture |
-| `0x3077` | CharacterFinished | S→C | wired | join-time cooldown replay (item + skill lists); captured empty; EP-07 |
+| `0x3077` | CharacterFinished | S→C | wired | how long items and skills still wait when a character comes into the world, two lists of a ref id and the milliseconds left; captured empty, the entries [F OpenVSRO, e404152d5]. Our server names the waits that lasted five minutes or more from their beginning, and sends it only if there is one (`server/src/waits.rs`) |
 
 ## Invites & petitions
 
@@ -285,7 +285,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 | `0xB0BE` | LinkAdd | S→C | wired | the caster's end of a link, told to it alone: skill, instance id, the partner and its name; from OpenVSRO, no capture |
 | `0xB0BC` | SkillEvent | S→C | wired | after `1` the part an entity takes of the hits on another: skill, `0x80` if it dies, entity, then a u24 for each hit; any other kind is kept whole; from OpenVSRO, no capture |
 | `0x3206` | BuffRemainTime | S→C | wired | `u8` sub-type: 0 = the player's own character, 8 = a pet of the player's, whose id comes first; no capture has the second [F OpenVSRO, e404152d5]; any other sub-type, and any body that does not end where its fields do, is kept whole |
-| `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`: 5 for the way back to the fortress of its guild), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
+| `0x320C` | WaitUpdate | S→C | experimental | how many seconds the character still has to wait (`i32`, at the end). The first byte says for what: 2 = a penalty, whose number follows (`u8`: 3 for the scroll that calls a guild together, 4 for that of its mercenaries, 5 for the way back to the fortress of its guild), 7 = the next special trade, 12 = the next visit to the worlds of a group, whose number follows (`u32`). No capture [F OpenVSRO, e404152d5] |
 | `0x325F` | ItemParamStarted | S→C | wired | an item's parameter starts: `u32` unique id of the character (the client does nothing with it), `u32` item behind it, `u32` code (four characters: `urep` EXP, `ursp` and `ures` SP-EXP), `u32` value in percent, `i32` seconds left. The server sends it with the use of the item and again at the login and after a teleport; the client shows a sign for the item if its `Param4` is 1 and the seconds are above 0. No capture [F OpenVSRO, e404152d5] |
 | `0x3261` | ItemParamEnded | S→C | wired | an item's parameter is over: `u32` unique id, `u32` item, `u32` code. The client takes the sign off for `urep` and `ursp`. No capture [F OpenVSRO, e404152d5] |
 
@@ -949,9 +949,6 @@ Major subsystems with **no** opcodes wired yet. These are the coverage frontier:
 - **Storage** — EP-17 (player exchange is wired above; own-side staging still missing)
 - **Quest** — EP-21
 - **Alchemy** (elixir/stone fusion) — P4/P5
-- **Item cooldown replay** — `0x3077` CharacterFinished is wired (experimental,
-  empty-capture only); its entry shape needs a capture with active cooldowns.
-  (Item use `0x704C`/`0xB04C` itself is now wired — see Inventory & equipment.)
 
 Received and deliberately **ignored** by the original, so not wired here either
 (kept out of the table above because `scripts/check_opcode_ledger.py` requires
