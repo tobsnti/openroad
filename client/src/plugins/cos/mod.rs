@@ -14,6 +14,7 @@
 //! and apply their transitions directly), which is how riding is testable
 //! without a server.
 
+pub mod appear;
 pub mod grab;
 pub mod pet;
 pub mod riding;
@@ -157,6 +158,7 @@ impl Plugin for CosPlugin {
                         on_pet_update,
                         respawn_grown_cos,
                         apply_cos_rename,
+                        appear::show,
                         grab::send_for_loot.run_if(not(player_is_dead)),
                     )
                         .run_if(resource_exists::<Tables>),

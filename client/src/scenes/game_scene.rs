@@ -94,7 +94,7 @@ use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_poin
 use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
-use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind, SpawnedEntity};
+use packets::agent::entity_spawn::{parse_group_spawn, SingleTail, SpawnKind, SpawnedEntity};
 use packets::agent::job::Job;
 use packets::agent::spawn_reader::GuildTag;
 
@@ -1482,7 +1482,14 @@ fn on_group_spawn(
             {
                 continue;
             }
-            spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
+            spawn_remote_entity(
+                &mut commands,
+                &asset_server,
+                &tables,
+                &origin,
+                entity,
+                false,
+            );
         }
     }
 }
@@ -1526,7 +1533,7 @@ pub(crate) fn on_single_spawn(
         };
         // One record and the tail only a single spawn has; its own reader
         // takes both, so the frame is read to its end.
-        let Some(entity) = read_single_spawn(&msg.raw, &resolver) else {
+        let Some((entity, how)) = read_single_spawn(&msg.raw, &resolver) else {
             continue;
         };
         // skip ourselves and anything already spawned
@@ -1537,7 +1544,15 @@ pub(crate) fn on_single_spawn(
             "network: single spawn uid={} ref={}",
             entity.unique_id, entity.ref_id
         );
-        spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
+        let came_up = how == SingleTail::CAME_UP;
+        spawn_remote_entity(
+            &mut commands,
+            &asset_server,
+            &tables,
+            &origin,
+            entity,
+            came_up,
+        );
     }
 }
 
@@ -1635,7 +1650,7 @@ fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec
 /// itemdata) at the server position, tagged with a [`RemoteEntity`] marker and a
 /// [`NetworkId`] so later per-entity packets resolve to it. Players also attach
 /// their equipment and get a [`RemoteMovement`] so `MovementResponse` can walk
-/// them.
+/// them. Whether it `came_up` there just now, a pet shows.
 #[allow(clippy::too_many_arguments)]
 fn spawn_remote_entity(
     commands: &mut Commands,
@@ -1643,6 +1658,7 @@ fn spawn_remote_entity(
     tables: &Tables,
     origin: &WorldOrigin,
     entity: SpawnedEntity,
+    came_up: bool,
 ) {
     let Tables {
         character_data: char_data,
@@ -1977,6 +1993,10 @@ fn spawn_remote_entity(
             }
             if let (Some(cos), Some((_, Some(mark), _))) = (cos, *owner_bytes) {
                 murder::mark(commands, cos, mark);
+            }
+            if let (Some(cos), true) = (cos, came_up && kind.is_pet()) {
+                let called = crate::plugins::cos::appear::JustCalled;
+                commands.entity(cos).insert(called);
             }
             let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
             match (cos, job) {
@@ -2602,6 +2622,7 @@ mod test {
                     &tables,
                     &WorldOrigin::default(),
                     entity.clone(),
+                    false,
                 );
             })
             .expect("the spawn runs");
