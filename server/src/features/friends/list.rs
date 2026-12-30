@@ -175,8 +175,8 @@ fn friends_of(world: &World, character: u32) -> Vec<u32> {
 /// Sends `packet` to the character, if it is in the game. The client of one that
 /// teleports takes no frame, and is sent the whole list when it is back.
 pub(super) fn tell(world: &mut World, character: u32, packet: Packet) {
-    let uid = world.uid_of(character);
-    if let Some(session) = uid.and_then(|uid| world.session_of(uid)) {
+    let there = world.player_of(character).map(|(_, player)| player.session);
+    if let Some(session) = there {
         world.send(session, packet);
     }
 }

@@ -34,9 +34,10 @@ impl Players {
         self.by_uid.iter_mut()
     }
 
-    /// The unique id of the character with the id `character` in the store.
-    pub fn uid_of(&self, character: u32) -> Option<u32> {
-        self.uids.get(&character).copied()
+    /// The character with the id `character` in the store, with its unique id.
+    pub fn of(&self, character: u32) -> Option<(u32, &Player)> {
+        let uid = *self.uids.get(&character)?;
+        Some((uid, self.by_uid.get(&uid)?))
     }
 }
 
@@ -67,7 +68,10 @@ mod tests {
         const HERO: u32 = 2;
         let cast = ["Kiro", "Hero"].map(|name| character(name, 969.0, 1419.0));
         let mut world = empty_shard(RefData::default(), |_| {}, cast.to_vec());
-        let found = |world: &World| [world.uid_of(HERO), world.uid_named("hERO")];
+        let found = |world: &World| {
+            let both = [world.player_of(HERO), world.player_named("hERO")];
+            both.map(|found| found.map(|(uid, _)| uid))
+        };
         enter(&mut world, "Kiro");
         let session = loading(&mut world, "Hero");
         assert_eq!(found(&world), [None; 2], "it logs in");
@@ -84,6 +88,6 @@ mod tests {
         assert_eq!(found(&world), [None; 2], "it is gone too");
         let (_, uid) = enter(&mut world, "Hero");
         assert_eq!(found(&world), [Some(uid); 2], "it is back");
-        assert_eq!(world.uid_named("Nobody"), None);
+        assert!(world.player_named("Nobody").is_none());
     }
 }

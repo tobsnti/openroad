@@ -1066,16 +1066,16 @@ impl World {
         self.players.get(&uid)
     }
 
-    /// The unique id of the character with the id `character` in the store, if it is in the
-    /// game.
-    pub(crate) fn uid_of(&self, character: u32) -> Option<u32> {
-        let uid = self.players.uid_of(character)?;
-        self.session_of(uid).map(|_| uid)
+    /// The character with the id `character` in the store, with its unique id, if it is in
+    /// the game.
+    pub(crate) fn player_of(&self, character: u32) -> Option<(u32, &Player)> {
+        let found = self.players.of(character);
+        found.filter(|(_, player)| self.uid(player.session).is_ok())
     }
 
-    /// [`World::uid_of`] the character with this name, in small letters or capital ones.
-    pub(crate) fn uid_named(&self, name: &str) -> Option<u32> {
-        self.uid_of(self.character_named(name)?)
+    /// [`World::player_of`] the name `name`. Capitals make no other name.
+    pub(crate) fn player_named(&self, name: &str) -> Option<(u32, &Player)> {
+        self.player_of(self.character_named(name)?)
     }
 
     /// The characters in `layer`, by unique id, those too whose clients still load it.

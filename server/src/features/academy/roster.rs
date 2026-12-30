@@ -192,7 +192,7 @@ pub(super) fn disband(world: &mut World, number: u32) {
 /// teleports takes no frame, and gets it when it is back.
 fn let_go(world: &mut World, member: &Member, how: AcademyUpdate) {
     let character = member.character;
-    let loads = !member.is_offline && in_the_game(world, character).is_none();
+    let loads = !member.is_offline && world.player_of(character).is_none();
     let academies = world.state_mut::<Academies>();
     academies.of.remove(&character);
     if loads {
@@ -210,7 +210,7 @@ pub(super) fn missed(world: &mut World, character: u32) -> Option<AcademyUpdate>
 /// no frame, and is sent the whole academy when it is back.
 pub(super) fn present(world: &World, number: u32) -> Vec<SessionId> {
     let members = academy(world, number).members.iter();
-    let members = members.filter_map(|member| in_the_game(world, member.character));
+    let members = members.filter_map(|member| world.player_of(member.character));
     members.map(|(_, player)| player.session).collect()
 }
 
@@ -225,17 +225,12 @@ pub(super) fn player(world: &World, uid: u32) -> &Player {
     player.expect("a character in the game has a player")
 }
 
-/// The unique id of the character and its player, if it is in the game.
-pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
-    let uid = world.uid_of(character)?;
-    Some((uid, player(world, uid)))
-}
-
 /// The whole academy as the wire has it.
 pub(super) fn record(world: &World, number: u32) -> Record {
     let academy = academy(world, number);
     let member = |m: &Member| {
-        let name = in_the_game(world, m.character).map(|(uid, _)| shown_name(world, uid));
+        let there = world.player_of(m.character);
+        let name = there.map(|(uid, _)| shown_name(world, uid));
         m.record(number, name.unwrap_or_default())
     };
     Record {

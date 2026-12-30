@@ -65,7 +65,7 @@ fn name_member(
         nickname: nickname.clone(),
     };
     let mut sessions = present(world, number);
-    if let Some(member) = world.uid_of(member_id) {
+    if let Some((member, _)) = world.player_of(member_id) {
         sessions.extend(world.observers(member));
     }
     sessions.sort_unstable();

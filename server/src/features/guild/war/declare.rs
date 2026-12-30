@@ -76,7 +76,7 @@ fn ask(world: &mut World, uid: u32, request: GuildWarStartRequest) -> Result<(),
 /// The master of the guild `number`, if it is in the game and stands by the character
 /// `uid`.
 fn master_near(world: &World, uid: u32, number: u32) -> Option<u32> {
-    let master = world.uid_of(guild(world, number).master().member_id)?;
+    let (master, _) = world.player_of(guild(world, number).master().member_id)?;
     let at = |uid| player(world, uid).character.position;
     (distance(at(uid), at(master)) <= REACH).then_some(master)
 }

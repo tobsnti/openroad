@@ -17,7 +17,7 @@ use super::board;
 use super::codes::*;
 use super::invite::{may_join, MAX_LEVEL};
 use super::penalty::{self, Barred};
-use super::roster::{self, academy, academy_of, in_the_game, player, role_at};
+use super::roster::{self, academy, academy_of, player, role_at};
 use crate::registrar::{Phases, Registrar};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
@@ -120,7 +120,7 @@ fn leader_to_ask(world: &World, uid: u32, number: u32) -> Result<(u32, SessionId
     if open.contains_key(&number) {
         return Err(ENTRY_IS_ASKED);
     }
-    let leader = in_the_game(world, academy.leader().character);
+    let leader = world.player_of(academy.leader().character);
     let (leader, player) = leader.ok_or(CANT_FIND_LEADER)?;
     if open
         .values()

@@ -106,9 +106,9 @@ fn find(world: &World, me: u32, my_name: &str, name: &str) -> Result<(u32, Sessi
     if friends.is_full(me) {
         return Err(FULL);
     }
-    let player = world.uid_named(name).and_then(|uid| world.player(uid));
-    let player = player.filter(|player| player.character.name == name);
-    let player = player.ok_or(NOT_THERE)?;
+    let named = world.player_named(name);
+    let named = named.filter(|(_, player)| player.character.name == name);
+    let (_, player) = named.ok_or(NOT_THERE)?;
     let other = player.character.id;
     if friends.is_full(other) {
         return Err(OTHER_FULL);
