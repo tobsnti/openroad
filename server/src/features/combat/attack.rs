@@ -42,6 +42,7 @@ use packets::Packet;
 use super::ailment;
 use super::batter;
 use super::blow::{self, Shares, Toll};
+use super::curse;
 use super::damage::{self, Dice};
 use super::death;
 use super::falcon;
@@ -141,8 +142,12 @@ pub(crate) fn actions(world: &World, uid: u32) -> u8 {
 }
 
 /// Whether `uid` is in the middle of a cast: its hits are still to land, or a
-/// step of its chain is still to come. A swing is none [F OpenVSRO, e404152d5].
+/// step of its chain is still to come. A swing is none, and a stone counts as one who casts
+/// [F OpenVSRO, e404152d5].
 pub(crate) fn casts(world: &World, uid: u32) -> bool {
+    if buff::petrified(world, uid) {
+        return true;
+    }
     let fighter = world.state::<Fighters>().0.get(&uid);
     let Some(attack) = fighter.and_then(|f| f.attack) else {
         return false;
@@ -288,7 +293,7 @@ fn request(
 /// The answers to `uid`'s request to attack `target` with `skill`, `None` for
 /// the basic attack, or to cast the buff `skill` ([`start_buff`]). A skill that
 /// needs no target drops the one it is asked for with, and an attack then hits
-/// around `uid` [F OpenVSRO, e404152d5]. While `uid` is frozen all are refused.
+/// around `uid` [F OpenVSRO, e404152d5]. While `uid` is frozen or a stone all are refused.
 fn start(
     world: &mut World,
     session: SessionId,
@@ -301,7 +306,8 @@ fn start(
         ActionTarget::Entity { unique_id } => (Some(unique_id), None),
         ActionTarget::Ground { place } => (None, Some(place)),
     };
-    if ailment::helpless(world, uid) || knockdown::lies(world, uid) {
+    let down = ailment::helpless(world, uid) || knockdown::lies(world, uid);
+    if down || buff::petrified(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
@@ -402,9 +408,13 @@ fn queue(
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether `uid`, which is no monster, can do nothing now: it is frozen, thaws, is stunned or
-/// was thrown.
+/// Whether `uid`, which is no monster, can do nothing now: it is [`numb`] or a stone.
 pub(crate) fn held(world: &World, uid: u32) -> bool {
+    numb(world, uid) || buff::petrified(world, uid)
+}
+
+/// Whether `uid`, which is no monster, is frozen, thaws, is stunned or was thrown.
+pub(super) fn numb(world: &World, uid: u32) -> bool {
     ailment::still(world, uid) || knockdown::thrown(world, uid).is_some()
 }
 
@@ -841,7 +851,7 @@ fn struck(
 }
 
 /// After the frame of `uid`'s `attack` with `skill`: what its hits did ([`landed`]), the
-/// curse comes on all it reaches ([`buff::curse`]), whom it threatens if it hits nobody ever,
+/// curse comes on all it reaches ([`curse::lay`]), whom it threatens if it hits nobody ever,
 /// and `uid` pays the MP of the skill once ([`casting::pay`]).
 fn complete(
     world: &mut World,
@@ -851,13 +861,10 @@ fn complete(
     tolls: Vec<(u32, Toll)>,
 ) {
     landed(world, uid, skill, tolls);
-    if skill.curse.is_some() {
-        for (on, ..) in reached(world, uid, attack.target, skill, None) {
-            buff::curse(world, uid, skill, on);
-            if skill.harmless && world.monster(on).is_some() {
-                stance::engage(world, uid);
-                threaten(world, uid, on, skill.taunt.threat([0]));
-            }
+    for on in curse::lay(world, uid, attack.target, skill) {
+        if skill.harmless && world.monster(on).is_some() {
+            stance::engage(world, uid);
+            threaten(world, uid, on, skill.taunt.threat([0]));
         }
     }
     casting::pay(world, uid, &skill.cast);

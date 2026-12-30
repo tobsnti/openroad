@@ -18,7 +18,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::any::{type_name, Any, TypeId};
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::panic::Location;
 
@@ -134,7 +134,7 @@ pub struct Registrar {
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
-    /// By the type of the request, each a [`RequestBar`] of it.
+    /// By the type of the request, the [`RequestBar`]s of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
     festivals: Vec<Festival>,
@@ -968,16 +968,16 @@ impl Registrar {
 
     /// `barred` says whether the character `uid` is kept from the request `P`, one sub-kind of a
     /// shared opcode or a whole one: it gives what its client is sent then, with the answer where
-    /// that waits for one. It is asked in the game, right before the handler. One module says so
-    /// of a request.
+    /// that waits for one. It is asked in the game, right before the handler. Of several modules
+    /// the first that bars a request answers it.
     pub fn bars_request<P: Body>(
         &mut self,
         barred: fn(&World, uid: u32, request: &P) -> Option<Vec<Packet>>,
     ) {
-        let other = self
-            .request_bars
-            .insert(TypeId::of::<P>(), Box::new(barred));
-        assert!(other.is_none(), "two modules bar {}", type_name::<P>());
+        let bars = self.request_bars.entry(TypeId::of::<P>());
+        let bars = bars.or_insert_with(|| Box::new(Vec::<RequestBar<P>>::new()));
+        let bars: Option<&mut Vec<RequestBar<P>>> = bars.downcast_mut();
+        bars.expect("kept by its request").push(barred);
     }
 
     /// `silenced` says whether nobody is to read what the character `uid` writes: it gives what
@@ -1767,9 +1767,9 @@ impl World {
     /// ([`Registrar::bars_request`]).
     fn request_barred<P: Body>(&self, uid: u32, request: &P) -> Option<Vec<Packet>> {
         let registrar = self.registrar();
-        let barred = registrar.request_bars.get(&TypeId::of::<P>())?;
-        let barred: &RequestBar<P> = barred.downcast_ref().expect("kept by its request");
-        barred(self, uid, request)
+        let bars = registrar.request_bars.get(&TypeId::of::<P>())?;
+        let bars: &Vec<RequestBar<P>> = bars.downcast_ref().expect("kept by its request");
+        bars.iter().find_map(|barred| barred(self, uid, request))
     }
 
     /// What the client of the character `uid` is told if nobody is to read what it writes

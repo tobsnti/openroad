@@ -71,6 +71,8 @@ struct Running(BTreeMap<u32, Vec<Active>>);
 #[derive(Clone, Copy)]
 pub(super) struct Active {
     pub buff: Buff,
+    /// Who gave it.
+    pub by: u32,
     /// The instance its 0xB0BD names, and its 0xB072 again.
     pub instance: u32,
     /// The step it started.
@@ -302,6 +304,7 @@ pub(crate) fn give(
     if runs {
         let active = Active {
             buff: *buff,
+            by,
             instance,
             since: world.steps(),
             gives: gives.filter(|_| !buff.aura),
@@ -367,6 +370,7 @@ fn fitted(world: &World, uid: u32, mut buff: Buff) -> Buff {
 fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     let end = Active {
         buff: *buff,
+        by: uid,
         instance,
         since: world.steps(),
         gives: None,
@@ -579,19 +583,21 @@ pub(crate) fn take(world: &mut World, uid: u32, amount: u32) {
 }
 
 /// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`), of its links that with
-/// `instance`, whichever end of it that is, but not one that [`Buff::stays`]
-/// [F OpenVSRO, e404152d5].
+/// `instance`, whichever end of it that is, but not one that [`Buff::stays`], unless it gave
+/// that itself [F OpenVSRO, e404152d5].
 pub(crate) fn cancel(world: &mut World, uid: u32, id: u32, instance: Option<u32>) {
     let asked = |b: &Active| instance.is_none_or(|instance| instance == b.instance);
+    let may_end = |b: &Active| !b.buff.stays || b.to.is_some();
     end(world, uid, |b| {
-        b.buff.cast.skill == id && !b.buff.stays && asked(b)
+        b.buff.cast.skill == id && may_end(b) && asked(b)
     });
 }
 
 /// `uid` dies, and its buffs end but for those that are [`Buff::kept`] or
-/// [`Buff::stays`] [F OpenVSRO, e404152d5].
+/// [`Buff::stays`], which no curse does then [F OpenVSRO, e404152d5].
 pub(crate) fn died(world: &mut World, uid: u32) {
-    end(world, uid, |b| !b.buff.kept && !b.buff.stays);
+    let stays = |b: &Active| b.buff.stays && b.buff.curse.is_none();
+    end(world, uid, |b| !b.buff.kept && !stays(b));
 }
 
 /// Monster or companion `uid` is gone, and all that ran on it.

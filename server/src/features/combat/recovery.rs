@@ -24,7 +24,7 @@ use packets::agent::ingame::BARS_SOURCE_REGEN;
 use sro_textdata::itemdata::Waiting;
 
 use super::ailment;
-use super::attack::held;
+use super::attack::numb;
 use super::blow::guard_strikes;
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
@@ -286,7 +286,7 @@ fn tend(world: &mut World) {
                 continue;
             }
             let thousandths = match motion(world, uid) {
-                _ if held(world, uid) => 0.0,
+                _ if numb(world, uid) => 0.0,
                 Motion::Stands => 8.0,
                 Motion::Sits => 80.0,
                 Motion::Walks | Motion::Runs | Motion::Changes => 0.0,

@@ -12,4 +12,4 @@ pub(crate) use super::penalty::SPARED_LEVEL;
 pub(crate) use super::recovery::{cure, potion_hp, SOURCE_POTION};
 pub use super::scene::play as play_scene;
 pub(crate) use super::stance::{engage, fights};
-pub(crate) use super::target::{barred, stands};
+pub(crate) use super::target::{barred, exposed, stands};

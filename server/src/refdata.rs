@@ -386,12 +386,13 @@ impl Taunt {
 }
 
 /// How an attack goes on that hits nobody itself, but is on each of its targets from its cast
-/// on, for `'dura'`: with [`Turns`], or taking from what its target has
+/// on, for `'dura'`: with [`Turns`], turning it to [`Stone`], or taking from what it has
 /// ([`crate::boosts::Boosts::of`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Curse {
     pub lasts_ms: u32,
     pub turns: Option<Turns>,
+    pub stone: Option<Stone>,
 }
 
 /// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
@@ -401,6 +402,15 @@ pub struct Turns {
     pub every_ms: u32,
     /// How many different ones a caster may have on one target.
     pub most: usize,
+}
+
+/// What a curse takes off whom it turns to stone (`'stns'`): `percent` of its most HP, once
+/// `first_ms` have passed and then every `every_ms` [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stone {
+    pub first_ms: u32,
+    pub percent: u32,
+    pub every_ms: u32,
 }
 
 /// The monsters an attack hits besides its target, or the characters a heal is on.
@@ -2252,8 +2262,20 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
     };
     let turns = turns().filter(|_| row.carries("lks2"));
     let takes = row.carries("terd") || row.carries("thrd");
-    let lasts_ms = row.duration_ms()?;
-    (turns.is_some() || takes).then_some(Curse { lasts_ms, turns })
+    let arg = |n| u32::try_from(row.param_arg("stns", n)?).ok();
+    let stone = || {
+        Some(Stone {
+            first_ms: arg(0)?,
+            percent: arg(1)?,
+            every_ms: arg(2)?,
+        })
+    };
+    let curse = Curse {
+        lasts_ms: row.duration_ms()?,
+        turns,
+        stone: stone(),
+    };
+    (takes || curse.turns.is_some() || curse.stone.is_some()).then_some(curse)
 }
 
 /// What a skill lays on the ground for a monster to step into.

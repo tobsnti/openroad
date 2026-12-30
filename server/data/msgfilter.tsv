@@ -8,7 +8,8 @@
 #
 # Facts: [F OpenVSRO, e404152d5], the filter rules of the game server; the last column gives
 # the lines of the rule and of its list there. The names are ours, [U] is not known.
-# `cast` is no filter rule of the original: its handlers of the two requests drop them.
+# `cast` is no filter rule of the original: its handlers of the two requests drop them, also
+# from who is a stone.
 # Its rule for riding (entry 9) is left out: the original never asks for it.
 #
 # dimension	value	name	mode	opcodes	lines
