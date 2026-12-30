@@ -42,7 +42,7 @@ use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
-use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
+use super::cos::unsummon_confirm::CosUnsummonConfirm;
 use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
@@ -645,9 +645,10 @@ fn own_stall() {
     });
 }
 
-/// The unsummon confirm reads its rects from the player's resinfo. There is no
-/// PK2 here, so opening it takes the error path: no panic, no box, and the
-/// request still standing — the box was asked for and refused to invent one.
+/// The unsummon confirm asks the yes/no box, which reads its rects from the
+/// player's resinfo. There is no PK2 here, so opening it takes the error path:
+/// no panic, no box, and the request still standing — the box was asked for and
+/// refused to invent one.
 #[test]
 fn cos_unsummon_confirm_without_its_resinfo() {
     let mut app = hud_app();
@@ -666,8 +667,8 @@ fn cos_unsummon_confirm_without_its_resinfo() {
         app.update();
     }
     let world = app.world_mut();
-    let mut boxes = world.query::<&CosUnsummonDialog>();
-    assert_eq!(boxes.iter(world).count(), 0, "drawn without its resinfo");
+    let yes = super::message_box::testing::control(world, super::yes_no::testing::YES);
+    assert_eq!(yes, None, "drawn without its resinfo");
     assert_eq!(world.resource::<CosUnsummonConfirm>().pending, Some(7));
 }
 
