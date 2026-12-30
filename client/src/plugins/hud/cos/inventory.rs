@@ -4,9 +4,9 @@
 //! the total price of the goods, the stars they have and the button that sells all of them
 //! [F OpenVSRO, e404152d5].
 //!
-//! **Capacity is not 28.** The grid is one *page*; how many slots actually
-//! exist is `0x30C8`'s `inventory_size` byte (growth pets 0, ability pets up
-//! to 140), so cells past the pet's capacity render dimmed and refuse drops.
+//! **Capacity is not 28.** The grid is one of [`PAGE_COUNT`] pages, which every bag has; how
+//! many slots there are says `0x30C8`'s `inventory_size` byte. The cells past them are blocked:
+//! they show a picture of that and nothing happens there.
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
@@ -67,9 +67,13 @@ const NUMBER: (f32, f32, f32) = (4.0, 18.0, 12.0);
 
 const LATTICE_DIR: &str = "media://interface/ifcommon/lattice_window/com_lattice_";
 
-/// Colour of a cell past the pet's `inventory_size` — the slot exists on the
-/// page but not in the bag.
-const BEYOND_CAPACITY_TINT: Color = Color::srgba(0.0, 0.0, 0.0, 0.45);
+/// How many pages every bag has, whatever fits into it
+/// `[F OpenVSRO, e404152d5: CIFCOSInventory::SetSlotCount]`.
+const PAGE_COUNT: u8 = 7;
+
+/// What a cell past the end of the bag shows
+/// `[F OpenVSRO, e404152d5: CIFCOSInventory::UpdatePageLayout]`.
+const BLOCKED: &str = "media://interface/pet/pt_block.ddj";
 
 /// One cell of the pet bag, indexed within the current page.
 #[derive(Component, Clone, Copy)]
@@ -81,7 +85,7 @@ pub struct CosGridCell {
 #[derive(Component, Clone, Copy)]
 pub struct CosSlotIcon;
 
-/// The dimming overlay for cells past capacity.
+/// The picture over a cell past the end of the bag.
 #[derive(Component, Clone, Copy)]
 pub struct CosSlotBlocked;
 
@@ -117,17 +121,11 @@ enum PageArrow {
     On,
 }
 
-/// Which page of the bag is shown; `inventory_size` decides how many exist.
+/// Which page of the bag is shown, from 0.
 #[derive(Resource, Default)]
 pub struct CosBagPage(pub u8);
 
 impl CosBagPage {
-    /// How many pages a bag of `capacity` slots needs (at least one, so an
-    /// empty growth-pet bag still draws its frame).
-    pub fn page_count(capacity: u8) -> u8 {
-        capacity.div_ceil(COS_INVENTORY_PAGE_SLOTS).max(1)
-    }
-
     /// The absolute bag slot a cell on this page stands for.
     pub fn slot_of(&self, index: u8) -> u8 {
         self.0 * COS_INVENTORY_PAGE_SLOTS + index
@@ -272,18 +270,13 @@ fn id_of(control: &Element) -> i32 {
     }
 }
 
-fn on_page_arrow(
-    activate: On<Activate>,
-    arrows: Query<&PageArrow>,
-    bag: ShownBag,
-    mut page: ResMut<CosBagPage>,
-) {
+fn on_page_arrow(activate: On<Activate>, arrows: Query<&PageArrow>, mut page: ResMut<CosBagPage>) {
     let Ok(arrow) = arrows.get(activate.entity) else {
         return;
     };
     page.0 = match arrow {
         PageArrow::Back => page.0.saturating_sub(1),
-        PageArrow::On => (page.0 + 1).min(CosBagPage::page_count(bag.capacity()) - 1),
+        PageArrow::On => (page.0 + 1).min(PAGE_COUNT - 1),
     };
 }
 
@@ -320,6 +313,7 @@ fn spawn_cells(
             };
             grid.spawn((
                 CosGridCell { index },
+                Pickable::default(),
                 Hovered::default(),
                 Node {
                     width: Val::Px(CELL * s),
@@ -334,50 +328,33 @@ fn spawn_cells(
             ))
             .observe(on_cos_slot_press)
             .with_children(|cell| {
-                cell.spawn((
-                    CosSlotIcon,
-                    over_slot(),
-                    ImageNode {
-                        image: Handle::default(),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                    Visibility::Hidden,
-                    Pickable::IGNORE,
-                ));
+                cell.spawn((CosSlotIcon, picture(Handle::default())));
                 cell.spawn(StackCount::default());
-                cell.spawn((
-                    CosSlotBlocked,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(0.0),
-                        top: Val::Px(0.0),
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        ..default()
-                    },
-                    BackgroundColor(BEYOND_CAPACITY_TINT),
-                    Visibility::Hidden,
-                    Pickable::IGNORE,
-                ));
+                cell.spawn((CosSlotBlocked, picture(asset_server.load(BLOCKED))));
             });
         }
     });
 }
 
+/// Something that can lie over the slot of a cell.
+fn picture(image: Handle<Image>) -> impl Bundle {
+    let image = ImageNode {
+        image,
+        image_mode: NodeImageMode::Stretch,
+        ..default()
+    };
+    (over_slot(), image, Visibility::Hidden, Pickable::IGNORE)
+}
+
 /// Mirror the bag onto the page.
-///
-/// Cells past `inventory_size` are dimmed rather than hidden: the lattice is a
-/// fixed 7×4 page in the art, so a 12-slot bag still draws 28 wells and marks
-/// the 16 that do not exist.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_cos_inventory(
     bag: ShownBag,
-    mut page: ResMut<CosBagPage>,
+    page: Res<CosBagPage>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     drawn: Query<(), Added<BagDrawn>>,
-    cells: Query<(&CosGridCell, &Children)>,
+    mut cells: Query<(&CosGridCell, &Children, &mut Pickable)>,
     mut icons: Query<(&mut ImageNode, &mut Visibility), With<CosSlotIcon>>,
     mut counts: Query<&mut StackCount>,
     mut blocked: Query<&mut Visibility, (With<CosSlotBlocked>, Without<CosSlotIcon>)>,
@@ -396,10 +373,6 @@ pub fn refresh_cos_inventory(
     }
     let item_data = &tables.item_data;
     let (owner, capacity) = (bag.owner(), bag.capacity());
-    let pages = CosBagPage::page_count(capacity);
-    if page.0 >= pages {
-        page.0 = pages - 1;
-    }
     let is_transport = owner.is_some_and(|cos| cos.kind == CosKind::Transport);
     let (key, english) = match is_transport {
         true => ("UIIT_STT_SPECIALTY_INVENTORY", "Special Item Inventory"),
@@ -412,7 +385,7 @@ pub fn refresh_cos_inventory(
             (_, None) => String::new(),
             (BagText::Title, Some(_)) => {
                 let title = tables.ui_strings.get_or(key, english);
-                format!("{title} ({number}/{pages})")
+                format!("{title} ({number}/{PAGE_COUNT})")
             }
             (BagText::Total, Some(cos)) => cost(&cos.body.items, item_data).to_string(),
         };
@@ -425,10 +398,14 @@ pub fn refresh_cos_inventory(
         };
     }
 
-    for (cell, children) in cells.iter() {
+    for (cell, children, mut pickable) in &mut cells {
         let slot = page.slot_of(cell.index);
         let item = owner.and_then(|cos| cos.bag_get(slot));
-        let beyond = slot >= capacity;
+        let is_blocked = slot >= capacity;
+        pickable.set_if_neq(match is_blocked {
+            true => Pickable::IGNORE,
+            false => Pickable::default(),
+        });
         for child in children.iter() {
             if let Ok((mut icon, mut visibility)) = icons.get_mut(child) {
                 match item {
@@ -450,7 +427,7 @@ pub fn refresh_cos_inventory(
                 shown.set_if_neq(StackCount::of(item, item_data));
             }
             if let Ok(mut visibility) = blocked.get_mut(child) {
-                *visibility = if beyond {
+                *visibility = if is_blocked {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
@@ -545,6 +522,19 @@ mod test {
         written
     }
 
+    /// How many cells of the page show that they are blocked, and how many are passed by the
+    /// pointer.
+    fn blocked(app: &mut App) -> [usize; 2] {
+        let world = app.world_mut();
+        let mut pictures = world.query_filtered::<&Visibility, With<CosSlotBlocked>>();
+        let pictures = pictures.iter(world);
+        let shown = pictures.filter(|picture| **picture != Visibility::Hidden);
+        let shown = shown.count();
+        let mut cells = world.query_filtered::<&Pickable, With<CosGridCell>>();
+        let passed = cells.iter(world).filter(|cell| **cell == Pickable::IGNORE);
+        [shown, passed.count()]
+    }
+
     fn has_button(app: &mut App) -> bool {
         let world = app.world_mut();
         let mut buttons = world.query_filtered::<&Visibility, With<SellAll>>();
@@ -561,8 +551,8 @@ mod test {
         seen.map(|(image, _)| image.color).collect()
     }
 
-    /// 10 pieces in slot 0 and one in slot 29, at 7 each. They have two stars, and then more
-    /// than there are.
+    /// 10 pieces in slot 0 and one in slot 29, the last there is, at 7 each. They have two
+    /// stars, and then more than there are.
     #[test]
     fn the_page_tells_what_a_transport_carries_and_what_that_costs() {
         let mut fields = vec![String::from("0"); 161];
@@ -600,20 +590,23 @@ mod test {
         app.update();
         app.update();
         let title = "Special Item Inventory";
-        let first = [format!("{title} (1/2)"), "1".into(), "77".into()];
-        assert_eq!(written(&mut app), first);
+        let told = |page: u8| [format!("{title} ({page}/7)"), page.to_string(), "77".into()];
+        assert_eq!(written(&mut app), told(1));
+        assert_eq!(blocked(&mut app), [0; 2]);
 
         let mut arrows = app.world_mut().query::<(Entity, &PageArrow)>();
         let mut arrows = arrows.iter(app.world());
         let (entity, _) = arrows
             .find(|(_, arrow)| matches!(arrow, PageArrow::On))
             .expect("the page has its arrows");
-        for _ in 0..2 {
-            app.world_mut().trigger(Activate { entity });
+        for (presses, page, past_the_end) in [(1, 2, 26), (8, 7, 28)] {
+            for _ in 0..presses {
+                app.world_mut().trigger(Activate { entity });
+            }
+            app.update();
+            assert_eq!(written(&mut app), told(page));
+            assert_eq!(blocked(&mut app), [past_the_end; 2], "page {page}");
         }
-        app.update();
-        let second = [format!("{title} (2/2)"), "2".into(), "77".into()];
-        assert_eq!(written(&mut app), second);
 
         assert!(stars(&mut app).is_empty());
         for (told, seen) in [(2, 2), (9, 5)] {
@@ -628,15 +621,8 @@ mod test {
         assert!(!has_button(&mut app));
     }
 
-    /// Capacity is the wire's byte, not the page size: a 140-slot ability pet
-    /// pages, a 0-slot growth pet still draws one empty page.
     #[test]
-    fn pages_follow_capacity_not_the_grid() {
-        assert_eq!(CosBagPage::page_count(0), 1);
-        assert_eq!(CosBagPage::page_count(28), 1);
-        assert_eq!(CosBagPage::page_count(29), 2);
-        assert_eq!(CosBagPage::page_count(140), 5);
-
+    fn a_cell_stands_for_a_slot_of_its_page() {
         let page = CosBagPage(2);
         assert_eq!(page.slot_of(0), 56);
         assert_eq!(page.slot_of(27), 83);
