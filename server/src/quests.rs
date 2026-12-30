@@ -91,6 +91,8 @@ pub struct Quest {
     /// The points it gives for a shrine, if it is a quest of the war of the jobs for them. It
     /// keeps the character in its job until it is over [F OpenVSRO, e404152d5].
     pub shrine_points: Option<(Shrine, u32)>,
+    /// The level that the berserk of the character gets, 0 where it keeps the one it has.
+    pub berserk_level: u8,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
     /// What the character gets one of, which it chooses.
@@ -122,7 +124,8 @@ pub type Stack = (u32, u16);
 
 /// What an NPC says until it has said all, by the keys of the texts: its words, what the
 /// character answers, its next words and so on. With its last words the character can do
-/// what there is to do. Empty where there is no text.
+/// what there is to do. [`Text::Reward`] can end with an answer instead, for which a quest
+/// without a reward to show is paid at once. Empty where there is no text.
 pub type Speech = Vec<String>;
 
 /// What is said of a quest, in the order of [`Quest::texts`].

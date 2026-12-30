@@ -2705,6 +2705,13 @@ pub(crate) struct KnockedDown {
     die: Option<AnimationNodeIndex>,
 }
 
+impl KnockedDown {
+    /// Whether it does not get up yet.
+    pub(crate) fn lies(&self) -> bool {
+        !matches!(self.phase, DownPhase::GettingUp)
+    }
+}
+
 /// The authored length of the clip behind a graph node, in seconds.
 ///
 /// Used as the last data-derived fallback for the prone dwell: one loop of the

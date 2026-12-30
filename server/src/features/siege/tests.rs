@@ -5,6 +5,7 @@ mod bound;
 mod build;
 mod officers;
 mod portal;
+mod ranks;
 mod rise;
 mod structures;
 mod taxes;

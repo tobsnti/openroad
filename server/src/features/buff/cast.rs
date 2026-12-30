@@ -27,6 +27,7 @@ use crate::casting;
 use crate::features::movement::api::update_speeds;
 use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
+use crate::sight::shown_name;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::walk::air_distance;
@@ -364,7 +365,7 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
     // A monster is told without a name.
-    let name = world.player(partner).map(|p| p.character.name.clone());
+    let name = world.player(partner).map(|_| shown_name(world, partner));
     let told = LinkAdd {
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,

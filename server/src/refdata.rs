@@ -28,7 +28,7 @@ use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
-use sro_textdata::siegefortress::Fortress;
+use sro_textdata::siegefortress::{BattleRankTable, Fortress};
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
@@ -634,6 +634,7 @@ pub struct RefData {
     /// the good.
     quotations: BTreeMap<(u32, u32), ItemQuotation>,
     fortresses: Table<Fortress>,
+    battle_ranks: BattleRankTable,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
     /// Which fortress a region is of, if it is of one.
@@ -680,6 +681,7 @@ impl Default for RefData {
             climates: Table::default(),
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
+            battle_ranks: BattleRankTable::default(),
             siege_places: Vec::new(),
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
@@ -702,8 +704,8 @@ impl Default for RefData {
 
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
-    /// under `textdata`, `npcpos.txt`, `siegefortress.txt`, `levelgold.txt`,
-    /// `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// under `textdata`, `npcpos.txt`, `siegefortress.txt`,
+    /// `siegefortressbattlerank.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
@@ -741,6 +743,9 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "siegefortress.txt" {
                 data.add_fortresses(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "siegefortressbattlerank.txt" {
+                data.add_battle_ranks(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
@@ -1782,6 +1787,16 @@ impl RefData {
 
     pub fn fortresses(&self) -> &[Fortress] {
         self.fortresses.rows()
+    }
+
+    /// The rows of `siegefortressbattlerank.txt`.
+    pub fn add_battle_ranks(&mut self, table: &str) -> Result<(), LoadError> {
+        self.battle_ranks = BattleRankTable::parse(table)?;
+        Ok(())
+    }
+
+    pub fn battle_ranks(&self) -> &BattleRankTable {
+        &self.battle_ranks
     }
 
     /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in

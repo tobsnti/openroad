@@ -1,13 +1,15 @@
 //! What the player hears and reads of the war for the fortresses: the notices of its plan, of a
-//! seal that falls, of a structure that is destroyed and of an application ([`news`]), the two
-//! counters of the war in the window of the player ([`countdown`]), the window in which the
-//! master of a guild applies for it ([`apply`]), the button that takes a barricade down
-//! ([`barricade`]), and the window of the taxes of a fortress ([`taxes`]).
+//! seal that falls, of a structure that is destroyed, of an application and of a rank ([`news`]),
+//! the two counters of the war in the window of the player ([`countdown`]) and its rank there
+//! ([`rank`]), the window in which the master of a guild applies for it ([`apply`]), the button
+//! that takes a barricade down ([`barricade`]), and the window of the taxes of a fortress
+//! ([`taxes`]).
 
 mod apply;
 mod barricade;
 mod countdown;
 mod news;
+mod rank;
 mod taxes;
 
 use bevy::prelude::*;
@@ -51,8 +53,9 @@ impl Plugin for SiegeHudPlugin {
             news::tell_answers,
             barricade::show_button,
             countdown::tell_countdowns,
-            countdown::spawn_icon,
+            countdown::spawn_icons,
             countdown::show_icon,
+            rank::show_rank,
         );
         let applying = (apply::show_window, apply::show_contents).chain();
         let taxes = (taxes::show_window, taxes::show_contents).chain();

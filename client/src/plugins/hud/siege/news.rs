@@ -1,17 +1,19 @@
 //! What the war for the fortresses says to the player in words: its plan, a seal that has fallen,
-//! a structure that is destroyed, and an application for it. The original shows each as a line of
-//! the system window and a notice over the world, the seal and the application as a notice alone,
-//! and the taxes of a fortress as a line alone [F OpenVSRO, e404152d5].
+//! a structure that is destroyed, an application for it, and a rank in it. The original shows each
+//! as a line of the system window and a notice over the world, the seal and the application as a
+//! notice alone, and the taxes of a fortress as a line alone [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
-use packets::agent::siege::{LastName, SiegeUpdate};
+use packets::agent::siege::{LastName, SiegeRank, SiegeUpdate};
 use packets::agent::siege_request::{SiegeDone, SiegeResponse};
 
 use crate::assets::textdata::characterdata::{CharacterDataRow, StructureKind};
 use crate::plugins::error_text::Shown;
 use crate::plugins::hud::gold_amount::format_thousands;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::net::siege::{FortressTax, FortressWar};
+use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
 /// The bit of a structure's state that says it is destroyed.
@@ -98,17 +100,38 @@ const WITHDRAWN: [Row; 2] = [
     ),
 ];
 
+const RANK_GAINED: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_FORT_BATTLERANK_GRANT",
+    "[%s] acquired position [%s].",
+);
+
 pub(super) fn tell_war_news(
     mut reader: MessageReader<SiegeUpdate>,
-    war: Res<FortressWar>,
-    tables: Res<Tables>,
+    players: Query<&CharacterInfo, With<Player>>,
+    (war, tables): (Res<FortressWar>, Res<Tables>),
     mut news: NewsTeller,
 ) {
     for update in reader.read() {
-        if let Some(told) = news_of(update, &war, &tables) {
+        let told = match update {
+            SiegeUpdate::Rank { gained } => {
+                let own = players.iter().next().and_then(|info| info.name.as_deref());
+                rank_news(&tables, own, gained)
+            }
+            _ => news_of(update, &war, &tables),
+        };
+        if let Some(told) = told {
             news.tell(told);
         }
     }
+}
+
+/// A rank that the player itself has gained, or the one that the server names.
+fn rank_news(tables: &Tables, own: Option<&str>, gained: &SiegeRank) -> Option<News> {
+    let rank = tables.battle_ranks.0.get(&gained.rank)?;
+    let name = gained.name.as_deref().or(own)?;
+    let title = super::rank::title(rank, tables)?;
+    Some(News(RANK_GAINED, vec![name.to_owned(), title.to_owned()]))
 }
 
 /// What the player did is told to it alone: the barricade that it took down, the rate of a tax
@@ -363,6 +386,26 @@ mod tests {
         assert_eq!(told(applied(1)), Some(News(APPLIED[1], fortress())));
         assert_eq!(told(withdrawn(0)), Some(News(WITHDRAWN[0], fortress())));
         assert_eq!(told(withdrawn(1)), Some(News(WITHDRAWN[1], fortress())));
+    }
+
+    /// Its own rank the player reads with its own name.
+    #[test]
+    fn a_rank_is_told_by_its_title_and_the_name_of_who_has_it() {
+        let tables = super::super::rank::test::ranked();
+        let told = |name: Option<&str>| {
+            let gained = SiegeRank {
+                own: u8::from(name.is_none()),
+                name: name.map(str::to_owned),
+                rank: 1,
+            };
+            rank_news(&tables, Some("Hero"), &gained)
+        };
+        let news = |name: &str| {
+            let args = vec![name.to_owned(), "Soldier".to_owned()];
+            Some(News(RANK_GAINED, args))
+        };
+        assert_eq!(told(None), news("Hero"));
+        assert_eq!(told(Some("Zoe")), news("Zoe"));
     }
 
     /// The seal is a notice alone, a structure that is destroyed a line of the window too.

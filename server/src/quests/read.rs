@@ -224,6 +224,7 @@ impl Tables<'_> {
             skill_exp: exp(reward.skill_exp)?,
             skill_points: reward.skill_points,
             shrine_points: shrine_points(reward)?,
+            berserk_level: reward.berserk_level,
             items,
             choice,
         };
@@ -519,18 +520,22 @@ impl Tables<'_> {
         Ok(parcel)
     }
 
+    /// What is `said` of the quest `code` in a list, with the last words the NPC's.
+    fn speech(&self, code: &str, said: &str) -> Result<Speech, String> {
+        match self.keys(code, said)? {
+            speech if speech.len() % 2 == 1 => Ok(speech),
+            _ => Err(format!("its NPC does not say {said}")),
+        }
+    }
+
     /// What is `said` of the quest `code` in a list: the numbers of its texts, 0 for
     /// "Next", or the whole key of one.
-    fn speech(&self, code: &str, said: &str) -> Result<Speech, String> {
+    fn keys(&self, code: &str, said: &str) -> Result<Speech, String> {
         let key = |said| match said {
             "0" => Ok("SN_TALK_COMMON_NEXT".to_owned()),
             said => self.key(code, said),
         };
-        let speech: Result<Speech, String> = said.split('>').map(key).collect();
-        match speech? {
-            speech if speech.len() % 2 == 1 => Ok(speech),
-            _ => Err(format!("its NPC does not say {said}")),
-        }
+        said.split('>').map(key).collect()
     }
 
     /// The key of the text `said` of the quest `code` in a list: its number, or the key
@@ -756,11 +761,13 @@ impl Tables<'_> {
         way: Option<&Visit>,
     ) -> Result<[Speech; 13], String> {
         if let Some(listed) = listed {
-            let said = |said| match said {
+            let said = |(at, said): (usize, &str)| match said {
                 "0" => Ok(Speech::new()),
+                said if at == Text::Reward as usize => self.keys(code, said),
                 said => self.speech(code, said),
             };
-            let texts: Result<Vec<Speech>, String> = listed.split(',').map(said).collect();
+            let texts = listed.split(',').enumerate().map(said);
+            let texts: Result<Vec<Speech>, String> = texts.collect();
             return widen(texts?).ok_or_else(|| format!("the list has {listed} for its texts"));
         }
         let there: Vec<u8> = (1..=9)

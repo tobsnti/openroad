@@ -10,15 +10,10 @@ use packets::agent::quest::{QUEST_MARK_COMPLETE, QUEST_MARK_HARD, QUEST_MARK_OPE
 
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::head::Head;
-use crate::plugins::hud::nameplates::NAME_GAP;
 use crate::plugins::net::entities::{NetworkEntities, NetworkId};
 use crate::plugins::net::quest::QuestMarks;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
-
-/// The sign is over the name. In the original a name hangs 2 over the head
-/// [F OpenVSRO, e404152d5], ours hangs higher, and the sign with it.
-const RAISED: f32 = NAME_GAP - 2.0;
 
 /// The mark an NPC shows now, a `QUEST_MARK_*`.
 #[derive(Component)]
@@ -68,7 +63,7 @@ fn show_signs(
         for row in rows.into_iter().flat_map(|rows| &rows.emissions) {
             let mut model = commands.spawn((
                 Name::from("quest sign"),
-                SignModel(row.start_offset + Vec3::Y * RAISED),
+                SignModel(row.start_offset),
                 UnloadedResource(asset_server.load(format!("data://{}", row.efp_path))),
                 Transform::default(),
                 Visibility::default(),
@@ -81,7 +76,7 @@ fn show_signs(
     }
 }
 
-/// How tall an NPC is gets known with its model, which may come after the sign.
+/// How tall an NPC is may be known after the sign is there.
 fn place_signs(mut models: Query<(&SignModel, &ChildOf, &mut Transform)>, npcs: Query<Head>) {
     for (sign, npc, mut place) in &mut models {
         if let Ok(head) = npcs.get(npc.parent()) {
@@ -186,7 +181,7 @@ mod tests {
         let npc = comes_into_view(&mut app);
         assert!(over(&mut app, npc).is_empty());
 
-        let sign = |file: &str| [(file.to_string(), MAN + RAISED)];
+        let sign = |file: &str| [(file.to_string(), MAN)];
         mark(&mut app, 1, QUEST_MARK_NEW);
         assert_eq!(over(&mut app, npc), sign("start.bsr"));
 

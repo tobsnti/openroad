@@ -486,7 +486,7 @@ fn the_chat_of_a_stall() {
 /// In the suit of its job a character goes by its alias at a stall too
 /// [F OpenVSRO, e404152d5].
 #[test]
-fn who_wears_a_suit_speaks_at_a_stall_by_its_alias() {
+fn who_wears_a_suit_goes_by_its_alias_at_a_stall() {
     let mut refdata = itemdata();
     add_suits(&mut refdata);
     let (world, who) = shard(refdata, |_| {}, cast());
@@ -496,13 +496,20 @@ fn who_wears_a_suit_speaks_at_a_stall_by_its_alias() {
     let worn = &mut scene.world.player_mut(bela).unwrap().character.equipment;
     worn.push(Item::one(SUIT_SLOT, SUITS[0]));
     scene.play(OPEN);
-    scene.play(ENTER_EMPTY);
+    scene.play(STOCK);
+    scene.play(ENTER);
     scene.play(
         "
         B> 7025 09 01 0200 4869
         A< 3026 09 0300 466F78 0200 4869
         B< B025 01 09 01
         B< 3026 09 0300 466F78 0200 4869
+        B> 70B4 00
+        A< 304E 01 6004000000000000 00
+        A< 30B7 03 00 0300 466F78 FF
+        B< 304E 01 7C01000000000000 00
+        B< B0B4 01 00
+        B< 30B7 03 00 0300 466F78 FF
         ",
     );
 }

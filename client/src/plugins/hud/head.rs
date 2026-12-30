@@ -1,34 +1,41 @@
-//! How high over its feet the labels of a character hang: its name, the numbers of
-//! a hit, what it says. A wolf is not as tall as a man, and Kerberos is taller.
-//!
-//! The height is in the data. Every model has a box around its body as it stands
-//! (`collision_mesh.box_0` of the `.bsr`), which knows that a raven flies and that
-//! the woman of the storage sits on her chest. The vertices of its meshes do not.
+//! How high over its feet the labels of a character hang: its name, what it says.
+//! A wolf is not as tall as a man, and Kerberos is taller. `skilleffect.txt` says how
+//! tall each of them is [F OpenVSRO, e404152d5].
 
+use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::query::QueryData;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::assets::bsr::resource::SroResource;
-use crate::commands::{SkeletonBinding, SpawnedFromResource};
-use crate::plugins::net::entities::RemoteEntity;
-use crate::plugins::player::Player;
+use crate::plugins::cos::RiderOf;
+use crate::plugins::net::entities::CharacterRef;
+use crate::plugins::player::sit::Posture;
+use crate::plugins::player::KnockedDown;
+use crate::plugins::textdata::Tables;
 
-/// The height of a man, for a model that has not loaded yet and for a building,
-/// whose name stays where one can read it.
-pub const MAN: f32 = 18.0;
-/// The tallest creature is the Roc, with 116. What is taller is a tower, or the ship
-/// of the ferryman with him on it.
-const TALLEST: f32 = 120.0;
+/// The height of a man. A gate has none in the sheet, and its name stays where one can
+/// read it.
+pub const MAN: f32 = 20.0;
+/// How much farther a label hangs over a ride than over who walks [F OpenVSRO, e404152d5].
+const RIDER: f32 = 5.0;
+/// How long the labels take to sink over who sits down, in seconds [F OpenVSRO, e404152d5].
+const SINKS: f32 = 1.0;
 
-/// How tall the model of a character is, before the character's own scale.
+/// How tall a character is, before its own scale.
 #[derive(Component)]
 pub struct ModelHeight(f32);
+
+/// How far the labels of a character have sunk, from 0 to 1: to half its height.
+#[derive(Component)]
+pub struct Sunk(f32);
 
 /// A character that something hangs over.
 #[derive(QueryData)]
 pub struct Head {
     pub feet: &'static GlobalTransform,
     height: Option<&'static ModelHeight>,
+    sunk: Option<&'static Sunk>,
+    ride: Option<&'static RiderOf>,
 }
 
 impl HeadItem<'_, '_> {
@@ -37,45 +44,85 @@ impl HeadItem<'_, '_> {
         self.height.map_or(MAN, |height| height.0)
     }
 
+    fn reach(&self) -> f32 {
+        self.feet.scale().y * self.top()
+    }
+
     /// The point `gap` over the top of the character.
     pub fn over(&self, gap: f32) -> Vec3 {
-        self.feet.transform_point(Vec3::Y * self.top()) + Vec3::Y * gap
+        self.feet.translation() + Vec3::Y * (self.reach() + gap)
     }
 }
 
-/// The top of the creature in this box, `None` if there is none in it.
-fn height((low, high): (Vec3, Vec3)) -> Option<f32> {
-    // The tiger woman and Uruchi have the box around the middle of their body.
-    let around_middle = -low.y > high.y;
-    let top = if around_middle {
-        high.y - low.y
-    } else {
-        high.y
-    };
-    (1.0 < top && top < TALLEST).then_some(top)
+/// What the characters ride on.
+#[derive(SystemParam)]
+pub struct Rides<'w, 's> {
+    rides: Query<'w, 's, Head>,
 }
 
-/// A character gets its height with its model, and a new one with each change of it.
-/// Weapons have a skeleton too, but hang on a bone.
+impl Rides<'_, '_> {
+    /// Where a label of this character hangs, `gap` over its top: lower while it sits or lies,
+    /// and over its ride if it has one [F OpenVSRO, e404152d5].
+    pub fn label(&self, character: &HeadItem, gap: f32) -> Vec3 {
+        let ride = character.ride.and_then(|ride| self.rides.get(ride.0).ok());
+        if let Some(ride) = ride {
+            return ride.over(RIDER + gap);
+        }
+        let sunk = character.sunk.map_or(0.0, |sunk| sunk.0);
+        character.over(gap - character.reach() * sunk / 2.0)
+    }
+}
+
+/// A character gets its height as it comes.
 fn measure(
-    models: Query<(&SpawnedFromResource, &ChildOf), Added<SkeletonBinding>>,
-    characters: Query<(), Or<(With<Player>, With<RemoteEntity>)>>,
-    resources: Res<Assets<SroResource>>,
+    characters: Query<(Entity, &CharacterRef), Changed<CharacterRef>>,
+    tables: Res<Tables>,
     mut commands: Commands,
 ) {
-    for (model, character) in &models {
-        let character = character.parent();
-        let Some(model) = resources.get(&model.0) else {
-            continue;
-        };
-        if !characters.contains(character) {
-            continue;
+    for (who, character) in &characters {
+        let row = tables.character_data.get(&(character.0 as i32));
+        let looks = tables.skill_effects.character(row);
+        if let Some(looks) = looks.filter(|looks| looks.height > 0.0) {
+            commands
+                .entity(who)
+                .try_insert(ModelHeight(looks.height * MAN));
         }
-        let mut character = commands.entity(character);
-        match height(model.collision_mesh.box_0) {
-            Some(height) => character.try_insert(ModelHeight(height)),
-            None => character.try_remove::<ModelHeight>(),
-        };
+    }
+}
+
+/// The labels sink over who sits down or is knocked down, and rise as it gets up.
+fn sink(
+    time: Res<Time>,
+    sitting: Query<(Entity, &Posture)>,
+    bodies: Query<(&KnockedDown, &ChildOf)>,
+    mut labels: Query<(Entity, &mut Sunk)>,
+    mut commands: Commands,
+) {
+    let sitting = sitting.iter().filter_map(|(who, posture)| match posture {
+        Posture::SitsDown { .. } => Some((who, 0.0)),
+        // Unless it sat down in view, it came into view so.
+        Posture::Sits => Some((who, 1.0)),
+        Posture::GetsUp { .. } | Posture::AtStall => None,
+    });
+    let lying = bodies.iter().filter(|(body, _)| body.lies());
+    let low: EntityHashMap<f32> = lying
+        .map(|(_, body)| (body.parent(), 0.0))
+        .chain(sitting)
+        .collect();
+    for (&who, &sunk) in &low {
+        if !labels.contains(who) {
+            commands.entity(who).try_insert(Sunk(sunk));
+        }
+    }
+    let step = time.delta_secs() / SINKS;
+    for (who, mut sunk) in &mut labels {
+        if low.contains_key(&who) {
+            sunk.0 = (sunk.0 + step).min(1.0);
+        } else if sunk.0 > step {
+            sunk.0 -= step;
+        } else {
+            commands.entity(who).try_remove::<Sunk>();
+        }
     }
 }
 
@@ -83,55 +130,92 @@ pub struct HeadPlugin;
 
 impl Plugin for HeadPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreUpdate, measure.run_if(super::hud_scenes));
+        app.add_systems(PreUpdate, (measure, sink).run_if(super::hud_scenes));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::time::TimeUpdateStrategy;
 
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::skilleffect::parse_skilleffect;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::textdata::{ClientCharacterData, ClientSkillEffects};
 
-    /// A wolf, a raven in the air, the tiger woman, the ship of the ferryman and a
-    /// bear whose box is flat.
+    /// Over a snake that is four times as tall as a man, over a champion of them, and over a
+    /// gate.
     #[test]
-    fn a_creature_reaches_as_high_as_its_box() {
-        let top = |low: f32, high: f32| height((Vec3::Y * low, Vec3::Y * high));
-        assert_eq!(top(0.0, 5.0), Some(5.0));
-        assert_eq!(top(19.0, 21.0), Some(21.0));
-        assert_eq!(top(-19.0, 8.0), Some(27.0));
-        assert_eq!(top(-19.0, 176.0), None);
-        assert_eq!(top(0.0, 1.0), None);
+    fn a_label_hangs_over_the_height_that_the_sheet_has() {
+        let named = |name: &str| {
+            let mut row = vec![String::from("0"); 105];
+            row[2] = name.to_string();
+            test_row(row)
+        };
+        let rest = "\tnone".repeat(13);
+        let sheet = format!("#section\tcharacterInfo\nSNAKE\tSNAKE\t8{rest}\nGATE\tGATE\t-5{rest}");
+        let mut world = World::new();
+        world.insert_resource(Tables {
+            character_data: ClientCharacterData::from_table(CharacterData(
+                [(4, named("SNAKE")), (5, named("GATE"))].into(),
+            )),
+            skill_effects: ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap()),
+            ..default()
+        });
+        let who = [(4, 1.0), (4, 1.5), (5, 1.0)].map(|(id, scale)| {
+            let place = Transform::from_xyz(10.0, 0.0, 0.0).with_scale(Vec3::splat(scale));
+            world
+                .spawn((CharacterRef(id), GlobalTransform::from(place)))
+                .id()
+        });
+        world.run_system_once(measure).unwrap();
+        let mut heads = world.query::<Head>();
+        let labels = who.map(|who| heads.get(&world, who).unwrap().over(3.0));
+        assert_eq!(labels, [83.0, 123.0, 23.0].map(|y| Vec3::new(10.0, y, 0.0)));
     }
 
     #[test]
-    fn a_label_hangs_over_the_model_and_not_over_its_sword() {
+    fn the_labels_of_a_rider_hang_over_his_ride() {
         let mut world = World::new();
-        let mut resources = Assets::<SroResource>::default();
-        let mut model = |high: f32| {
-            let mut bsr = SroResource::default();
-            bsr.collision_mesh.box_0.1.y = high;
-            let skeleton = SkeletonBinding {
-                bones: default(),
-                bind_poses: default(),
+        let at = |height: f32| GlobalTransform::from(Transform::from_xyz(5.0, height, 0.0));
+        let horse = world.spawn((ModelHeight(25.0), at(0.0))).id();
+        let rider = world.spawn((RiderOf(horse), at(17.0))).id();
+        let label =
+            move |heads: Query<Head>, rides: Rides| rides.label(&heads.get(rider).unwrap(), 2.0);
+        let label = world.run_system_once(label).unwrap();
+        assert_eq!(label, Vec3::new(5.0, 32.0, 0.0));
+    }
+
+    /// One sits down and one sat already as it came into view. Then both get up.
+    #[test]
+    fn the_labels_sink_over_who_sits() {
+        let quarter = TimeUpdateStrategy::ManualDuration(Duration::from_millis(250));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).insert_resource(quarter);
+        app.add_systems(Update, sink);
+        let who = [Posture::SitsDown { left: 1.5 }, Posture::Sits].map(|posture| {
+            app.world_mut()
+                .spawn((posture, GlobalTransform::default()))
+                .id()
+        });
+        app.update();
+        let heights = |app: &mut App| {
+            app.update();
+            let label = move |heads: Query<Head>, rides: Rides| {
+                who.map(|who| rides.label(&heads.get(who).unwrap(), 2.0).y)
             };
-            (SpawnedFromResource(resources.add(bsr)), skeleton)
+            app.world_mut().run_system_once(label).unwrap()
         };
-        let (wolf, sword) = (model(5.0), model(40.0));
-        world.insert_resource(resources);
-        let twice = Transform::from_xyz(10.0, 0.0, 0.0).with_scale(Vec3::splat(2.0));
-        let monster = (RemoteEntity::Monster, GlobalTransform::from(twice));
-        let monster = world.spawn(monster).id();
-        let mut heads = world.query::<Head>();
-
-        let label = heads.get(&world, monster).unwrap().over(3.0);
-        assert_eq!(label, Vec3::new(10.0, 2.0 * MAN + 3.0, 0.0));
-
-        let body = world.spawn((wolf, ChildOf(monster))).id();
-        world.spawn((sword, ChildOf(body)));
-        world.run_system_once(measure).unwrap();
-        let label = heads.get(&world, monster).unwrap().over(3.0);
-        assert_eq!(label, Vec3::new(10.0, 13.0, 0.0));
+        assert_eq!(heights(&mut app), [19.5, 12.0]);
+        assert_eq!(heights(&mut app), [17.0, 12.0]);
+        for who in who {
+            app.world_mut().entity_mut(who).remove::<Posture>();
+        }
+        assert_eq!(heights(&mut app), [19.5, 14.5]);
+        assert_eq!(heights(&mut app), [22.0, 17.0]);
     }
 }

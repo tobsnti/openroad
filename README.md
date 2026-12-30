@@ -38,7 +38,7 @@ commit they show, the films are the files of two releases,
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
 | **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, a sound for every skill, hit and block, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
 | **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
-| **Quests** | 456 of them, with log, counters, rewards and shared progress in a party, and hints for new players |
+| **Quests** | 458 of them, with log, counters, rewards and shared progress in a party, and hints for new players |
 | **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, a mall for silk with a basket |
 | **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, wars and elections, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
 | **Fortresses** | On the operator's command the fight begins: gates, towers and the heart can be broken, and the guild that hurts the heart most owns the fortress |

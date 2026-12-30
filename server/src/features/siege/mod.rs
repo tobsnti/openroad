@@ -7,7 +7,8 @@
 //! never out of date, and a guild that is no more holds nothing. A fortress changes hands in
 //! the war for them ([`war`]), or by the admin command `fortress`. The war comes when its plan
 //! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
-//! it comes back to its side ([`rise`]). Who holds one has the taxes of its town ([`taxes`]).
+//! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
+//! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]).
 
 pub(crate) mod api;
 mod applications;
@@ -15,6 +16,7 @@ mod build;
 mod calendar;
 mod officers;
 mod portal;
+mod ranks;
 mod rise;
 mod structures;
 mod tables;
@@ -43,6 +45,7 @@ pub(crate) fn register(r: &mut Registrar) {
     structures::register(r);
     taxes::register(r);
     war::register(r);
+    ranks::register(r);
 }
 
 /// By the fortresses' ids. One that nobody holds has no entry.
@@ -143,6 +146,12 @@ fn those_in(world: &World, fortress: u32) -> impl Iterator<Item = u32> + '_ {
     players.filter_map(move |(uid, p)| is_in(p.character.position.region).then_some(uid))
 }
 
+/// The fortress that the character `uid` is in.
+fn fortress_of(world: &World, uid: u32) -> Option<u32> {
+    let position = world.player(uid)?.character.position;
+    world.refdata().fortress_at(position.region)
+}
+
 fn tell_those_in(world: &mut World, fortress: u32, update: SiegeUpdate) {
     let sessions = those_in(world, fortress).filter_map(|uid| world.session_of(uid));
     let sessions: Vec<SessionId> = sessions.collect();
@@ -182,6 +191,14 @@ fn leads(world: &World, uid: u32, guild: &KnownGuild) -> bool {
 fn kin(world: &World, a: u32, b: u32) -> bool {
     let union = |guild| Some(world.known_guild(guild)?.union).filter(|union| *union != 0);
     a == b || union(a).is_some_and(|of| union(b) == Some(of))
+}
+
+/// Whether two characters are of one guild or of one union.
+fn are_kin(world: &World, a: u32, b: u32) -> bool {
+    match (world.guild_of(a), world.guild_of(b)) {
+        (Some(a), Some(b)) => kin(world, a, b),
+        _ => false,
+    }
 }
 
 /// The fortress and who holds it. No guild can write a greeting here yet.

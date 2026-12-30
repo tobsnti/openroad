@@ -15,14 +15,17 @@ use crate::plugins::error_text::Shown;
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::layout::{control_by_id, section_with, HudLayouts};
 use crate::plugins::hud::player_mini_info::PlayerMiniInfoRoot;
+use crate::plugins::hud::siege::rank::RankIcon;
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::net::siege::{FortressHolders, FortressWar};
 use crate::plugins::textdata::Tables;
 
-/// The file that draws the window of the player, and the `ID` of the icon in it
-/// (`GDR_PMI_FORTRESS_INFO`) [V PK2].
+/// The file that draws the window of the player, and the `ID`s in it of the icon of the war
+/// (`GDR_PMI_FORTRESS_INFO`) and that of the player's rank in it (`GDR_PMI_BATTLE_GRADE`)
+/// [V PK2].
 const WINDOW_FILE: &str = "ifplayerminiinfo.txt";
 const ICON_ID: i32 = 70;
+const RANK_ID: i32 = 60;
 
 const ENTER_NOTICE: Row = Row(
     Shown::Notice,
@@ -47,9 +50,9 @@ const HEART_LABEL: (&str, &str) = (
 #[derive(Component)]
 pub struct WarIcon;
 
-/// The window of the player has its icon, or has none to get.
+/// The window of the player has its icons, or has none to get.
 #[derive(Component)]
-pub struct IconMade;
+pub struct IconsMade;
 
 /// For how many seconds more each counter of the fortress of the player's guild runs. Both are 0
 /// outside a war, and for a guild without a fortress in it.
@@ -78,13 +81,13 @@ pub(super) fn request_layout(mut layouts: ResMut<HudLayouts>, asset_server: Res<
     layouts.request(&asset_server, WINDOW_FILE);
 }
 
-/// The icon is the control of the file, in the place that the file gives it. It stays hidden until
-/// there is a war to tell of.
-pub(super) fn spawn_icon(
+/// The icons are controls of the file, in the places that the file gives them. They stay hidden
+/// until there is a war to tell of, and a rank.
+pub(super) fn spawn_icons(
     mut windows: FileWindows,
     layouts: Res<HudLayouts>,
     files: Res<Assets<InterfaceTextAsset>>,
-    roots: Query<Entity, (With<PlayerMiniInfoRoot>, Without<IconMade>)>,
+    roots: Query<Entity, (With<PlayerMiniInfoRoot>, Without<IconsMade>)>,
 ) {
     let Ok(root) = roots.single() else {
         return;
@@ -92,19 +95,25 @@ pub(super) fn spawn_icon(
     let Some(file) = layouts.get(WINDOW_FILE, &files) else {
         if layouts.failed(WINDOW_FILE, &windows.asset_server) {
             warn!("siege: resinfo/{WINDOW_FILE} did not load; the window has no icon of the war");
-            windows.commands.entity(root).insert(IconMade);
+            windows.commands.entity(root).insert(IconsMade);
         }
         return;
     };
-    windows.commands.entity(root).insert(IconMade);
+    windows.commands.entity(root).insert(IconsMade);
     let section = section_with(file, "GDR_PMI_FORTRESS_INFO");
-    let Some(control) = section.and_then(|section| control_by_id(section, ICON_ID)) else {
-        warn!("siege: resinfo/{WINDOW_FILE} has no icon of the war");
-        return;
-    };
-    let (icon, _) = windows.spawn(&LayoutNode::from_element(control), root);
-    let made = (WarIcon, Visibility::Hidden, Pickable::default());
-    windows.commands.entity(icon).insert(made);
+    for id in [ICON_ID, RANK_ID] {
+        let Some(control) = section.and_then(|section| control_by_id(section, id)) else {
+            warn!("siege: resinfo/{WINDOW_FILE} has no icon {id} of the war");
+            continue;
+        };
+        let (icon, _) = windows.spawn(&LayoutNode::from_element(control), root);
+        let mut icon = windows.commands.entity(icon);
+        icon.insert((Visibility::Hidden, Pickable::default()));
+        match id {
+            RANK_ID => icon.insert(RankIcon),
+            _ => icon.insert(WarIcon),
+        };
+    }
 }
 
 /// The notice says each counter as the original's window does, once for each second.
@@ -283,28 +292,32 @@ mod tests {
         assert_eq!(said, told);
     }
 
-    /// The real HUD gives the window of the player its icon from the file of the window, hidden
+    /// The real HUD gives the window of the player its icons from the file of the window, hidden
     /// until there is a war.
     #[test]
-    fn the_window_of_the_player_gets_the_icon_from_its_file() {
+    fn the_window_of_the_player_gets_the_icons_from_its_file() {
         let mut app = hud_app();
-        let controls = [("GDR_PMI_FORTRESS_INFO", ICON_ID)];
+        let controls = [
+            ("GDR_PMI_FORTRESS_INFO", ICON_ID),
+            ("GDR_PMI_BATTLE_GRADE", RANK_ID),
+        ];
         plant_tree(&mut app, WINDOW_FILE, &controls);
         // Nobody finds the file in a test, so the window may have given up on it by now.
         let mut roots = app
             .world_mut()
             .query_filtered::<Entity, With<PlayerMiniInfoRoot>>();
         let root = roots.single(app.world()).expect("the window");
-        app.world_mut().entity_mut(root).remove::<IconMade>();
+        app.world_mut().entity_mut(root).remove::<IconsMade>();
         app.update();
+        type Icons = Or<(With<WarIcon>, With<RankIcon>)>;
         let mut icons = app
             .world_mut()
-            .query_filtered::<(&ChildOf, &Visibility), With<WarIcon>>();
+            .query_filtered::<(&ChildOf, &Visibility), Icons>();
         let icons: Vec<_> = icons
             .iter(app.world())
             .map(|(parent, visibility)| (parent.parent(), *visibility))
             .collect();
-        assert_eq!(icons, [(root, Visibility::Hidden)]);
+        assert_eq!(icons, [(root, Visibility::Hidden); 2]);
     }
 
     /// The icon is there while the guild is in a war: it lists the fortress, its guild and the

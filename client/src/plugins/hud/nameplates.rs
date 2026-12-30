@@ -39,7 +39,7 @@ use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::foes::{Foes, Standing, WornSuit};
 use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::head::Head;
+use crate::plugins::hud::head::{Head, Rides};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::murder::Marked;
@@ -64,8 +64,9 @@ const POOL_SIZE: usize = 96;
 /// Who has a slot counts as this much nearer than he is. Two who run side by
 /// side would otherwise take it from each other every frame.
 const KEEPS_SLOT: f32 = 0.9;
-/// How far over the top of a character its name hangs, in world units. **Ours**.
-pub(super) const NAME_GAP: f32 = 5.0;
+/// How far over the top of a character its name hangs, in world units [F OpenVSRO,
+/// e404152d5].
+pub(super) const NAME_GAP: f32 = 2.0;
 /// Label anchor above a ground item (a small pile, not a standing body).
 const ITEM_OFFSET: f32 = 8.0;
 /// Labels farther than this from the camera are hidden.
@@ -650,6 +651,7 @@ pub fn update_nameplates(
     >,
     // The mount the local player is sitting on, so it can be skipped below.
     rider: Query<&crate::plugins::cos::RiderOf, With<Player>>,
+    rides: Rides,
     mut lines: NameplateLines,
     occlusion: Occlusion,
     mut plates: Query<
@@ -803,7 +805,7 @@ pub fn update_nameplates(
             }
             head.feet.translation() + Vec3::Y * ITEM_OFFSET
         } else {
-            head.over(NAME_GAP)
+            rides.label(&head, NAME_GAP)
         };
         let Some(at) = project(world) else {
             continue;
@@ -843,7 +845,7 @@ pub fn update_nameplates(
             (true, Some(_), Some(alias)) => alias.to_owned(),
             (true, ..) => name.0.clone(),
         };
-        let world = head.over(NAME_GAP);
+        let world = rides.label(&head, NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && above.is_empty()));
         if let Some(at) = at {
             labels.push(Label {

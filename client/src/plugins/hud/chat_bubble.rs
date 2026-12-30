@@ -24,7 +24,7 @@ use crate::assets::FontAssets;
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::hud::chat::blocked::Unheard;
 use crate::plugins::hud::chat::net::npc_speech;
-use crate::plugins::hud::head::Head;
+use crate::plugins::hud::head::{Head, Rides};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::nameplates::NAME_GAP;
 use crate::plugins::hud::world_anchor::{
@@ -70,7 +70,7 @@ const MAX_TEXT_W: f32 = 310.0;
 const FONT_SIZE: f32 = font_index_px(7);
 /// How far over the top of the speaker the bubble starts, over the name so that the
 /// two do not overlap. **Ours** — the original's offset is not in the data.
-const BUBBLE_GAP: f32 = NAME_GAP + 11.0;
+const BUBBLE_GAP: f32 = NAME_GAP + 12.0;
 /// Seconds a bubble stays up. **Ours** — dwell time is not in the data.
 const LIFETIME: f32 = 5.0;
 
@@ -294,6 +294,7 @@ pub fn update_chat_bubbles(
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
     anchors: Query<Head, Without<StallOwner>>,
+    rides: Rides,
     mut slots: Query<
         (
             Entity,
@@ -370,7 +371,8 @@ pub fn update_chat_bubbles(
         active.age += time.delta_secs();
         let expired = active.age >= LIFETIME;
         // a speaker that is gone or keeps a stall takes its bubble with it
-        let world = anchors.get(active.anchor).map(|head| head.over(BUBBLE_GAP));
+        let speaker = anchors.get(active.anchor);
+        let world = speaker.map(|head| rides.label(&head, BUBBLE_GAP));
         let Ok(world) = world else {
             *visibility = Visibility::Hidden;
             commands.entity(entity).remove::<ActiveBubble>();

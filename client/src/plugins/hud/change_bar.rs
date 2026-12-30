@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
-use super::head::Head;
+use super::head::{Head, Rides};
 use super::layer;
 use super::nameplates::NAME_GAP;
 use super::world_anchor::{
@@ -70,6 +70,7 @@ type Bars<'w, 's> = Query<
 
 fn show_change_bars(
     changes: Query<(Entity, &OutfitChange, Head)>,
+    rides: Rides,
     mut bars: Bars,
     mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
@@ -82,7 +83,7 @@ fn show_change_bars(
             commands.entity(root.parent()).despawn();
             continue;
         };
-        let name = head.over(NAME_GAP);
+        let name = rides.label(&head, NAME_GAP);
         let name = camera.and_then(|(camera, eye)| project_world_anchor(camera, eye, name));
         let (Some(name), Ok(mut root)) = (name, roots.get_mut(root.parent())) else {
             visibility.set_if_neq(Visibility::Hidden);
