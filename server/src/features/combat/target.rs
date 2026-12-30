@@ -114,7 +114,7 @@ pub(super) fn aim(
     target: u32,
     skill: Option<u32>,
 ) -> Option<(Position, f32)> {
-    let (at, radius) = place(world, target, skill)?;
+    let (at, radius) = place(world, uid, target, skill)?;
     if barred(world, uid, Some(target)).is_some() {
         return None;
     }
@@ -126,10 +126,10 @@ pub(super) fn aim(
     Some((edge.unwrap_or(at), 0.0))
 }
 
-/// Where `target` is, and the radius of its body, whoever attacks it. A structure takes no
-/// skill [F OpenVSRO, e404152d5].
-fn place(world: &World, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
-    knockdown::taken(world, target, skill)?;
+/// Where `target` is, and the radius of its body, if `skill` of `uid` reaches it, whether
+/// that may attack it or not. A structure takes no skill [F OpenVSRO, e404152d5].
+fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
+    knockdown::taken(world, uid, target, skill)?;
     let structure = world.monster(target).filter(|m| m.structure.is_some());
     let position = match structure {
         Some(structure) => {
@@ -155,7 +155,7 @@ pub(super) fn known(
         None => prey(world, uid),
     };
     known.into_iter().filter_map(move |target| {
-        let (at, radius) = place(world, target, skill)?;
+        let (at, radius) = place(world, uid, target, skill)?;
         Some((target, at, radius))
     })
 }
