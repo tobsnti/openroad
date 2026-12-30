@@ -50,7 +50,7 @@ fn caravan_of(
     add_transport(&mut refdata, "99");
     add_trade_good(&mut refdata);
     add_special_good(&mut refdata);
-    refdata.add_regions(&format!("{REGION}{land}"));
+    refdata.add_regions(&format!("{REGION}{land}")).unwrap();
     let mut trader = armed(hero());
     trader.equipment.push(Item::one(SUIT_SLOT, suit));
     let body: fn(&World, u32) -> u8 = if spared {

@@ -110,6 +110,7 @@ pub struct Registrar {
     letter_groups: BTreeMap<u8, LetterGroup>,
     looks: Vec<Look>,
     companion_looks: Vec<Look>,
+    monster_looks: Vec<Look>,
     item_looks: Vec<ItemLook>,
     boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
@@ -139,6 +140,7 @@ pub struct Registrar {
     guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
+    fortress_tax: Option<(TaxPercent, TaxIncome)>,
     captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -186,6 +188,8 @@ type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WarPartOf = fn(&World, u32) -> Option<WarPart>;
+type TaxPercent = fn(&World, u32, Option<u32>) -> i16;
+type TaxIncome = fn(&mut World, u32, u64);
 type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
 type LeadsOne = fn(&World, u32, u32) -> bool;
 type PartWith = fn(&mut World, u32, u32);
@@ -554,6 +558,12 @@ impl Registrar {
     /// what the module knows of it, as [`Self::look`] does for a character.
     pub fn companion_look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
         self.companion_looks.push(look);
+    }
+
+    /// Calls `look` when the monster `uid` comes into the sight of a client, to fill in what
+    /// the module knows of it, as [`Self::look`] does for a character.
+    pub fn monster_look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
+        self.monster_looks.push(look);
     }
 
     /// Calls `look` when a client is sent the record of an item that somebody
@@ -1045,6 +1055,14 @@ impl Registrar {
     pub fn fortress_war(&mut self, in_war: InWar, comes_back: WarReturn, part: WarPartOf) {
         let other = self.fortress_war.replace((in_war, comes_back, part));
         assert!(other.is_none(), "two modules have the war");
+    }
+
+    /// The taxes of the fortresses, for whoever sells something in their towns. `percent` says
+    /// what a fortress puts on top of the prices for the guild with this number, or for who has
+    /// none, and `income` is called with the gold that came in. One module says so.
+    pub fn fortress_tax(&mut self, percent: TaxPercent, income: TaxIncome) {
+        let other = self.fortress_tax.replace((percent, income));
+        assert!(other.is_none(), "two modules have the taxes");
     }
 
     /// What a quest has a character catch, and what it leads then. All three get the unique id of
@@ -1837,6 +1855,33 @@ impl World {
         part(self, guild)
     }
 
+    /// What the fortress of the NPC or gate building `ref_id` puts on top of the prices there, in
+    /// percent, for the character `uid`; without one, what the fortress has set for everybody
+    /// ([`Registrar::fortress_tax`]).
+    pub(crate) fn tax_percent(&self, ref_id: u32, uid: Option<u32>) -> i16 {
+        let fortress = self.refdata().fortress_of(ref_id);
+        let taxes = fortress.zip(self.registrar().fortress_tax);
+        let guild = uid.and_then(|uid| self.guild_of(uid));
+        taxes.map_or(0, |(fortress, (percent, _))| percent(self, fortress, guild))
+    }
+
+    /// The tax on `gold` that passes between the character `uid` and the NPC or gate building
+    /// `ref_id`. It is less than 0 where the fortress makes a price better.
+    pub(crate) fn tax(&self, ref_id: u32, uid: u32, gold: u64) -> i64 {
+        let percent = i64::from(self.tax_percent(ref_id, Some(uid)));
+        i64::try_from(gold).map_or(0, |gold| gold.saturating_mul(percent) / 100)
+    }
+
+    /// A character has paid the `tax` at the NPC or gate building `ref_id`. The fortress gets it,
+    /// and pays nothing for a better price [F OpenVSRO, e404152d5].
+    pub(crate) fn take_tax(&mut self, ref_id: u32, tax: i64) {
+        let taxes = self.registrar().fortress_tax;
+        let fortress = self.refdata().fortress_of(ref_id);
+        if let (Some((_, income)), Some(fortress), true) = (taxes, fortress, tax > 0) {
+            income(self, fortress, tax.unsigned_abs());
+        }
+    }
+
     /// Whether the guild with this number is in the war for a fortress now.
     pub(crate) fn guild_in_war(&self, guild: u32) -> bool {
         self.war_part(guild).is_some_and(|part| part.is_on)
@@ -2026,6 +2071,13 @@ impl World {
     /// [`crate::companion`].
     pub(crate) fn complete_companion(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().companion_looks {
+            look(self, uid, shown);
+        }
+    }
+
+    /// The same for the monster `uid` ([`Registrar::monster_look`]). For [`crate::monster`].
+    pub(crate) fn complete_monster(&self, uid: u32, shown: &mut SpawnedEntity) {
+        for look in &self.registrar().monster_looks {
             look(self, uid, shown);
         }
     }

@@ -464,13 +464,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
             }
         }
-        Some("applications") => {
+        Some(what @ ("applications" | "taxes")) => {
             let open = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
                 ["on"] => true,
                 ["off"] => false,
-                _ => return json!({"ok": false, "error": "usage: applications <on|off>"}),
+                _ => return json!({"ok": false, "error": format!("usage: {what} <on|off>")}),
             };
-            match running.act(move |world| server::take_applications(world, open)) {
+            let take = match what {
+                "taxes" => server::take_taxes,
+                _ => server::take_applications,
+            };
+            match running.act(move |world| take(world, open)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "it is so already"}),
             }
@@ -506,6 +510,22 @@ fn answer(command: &str, running: &Running) -> Value {
             match running.act(move |world| server::have_say(world, ref_id, &key)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "no such NPC or monster in the game"}),
+            }
+        }
+        Some("scene") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let name = args.next();
+            let seconds = args.next().map(str::parse::<u32>);
+            let (Some(Ok(uid)), Some(name), Some(Ok(seconds)), None) =
+                (uid, name, seconds, args.next())
+            else {
+                return json!({"ok": false, "error": "usage: scene <uid> <name> <seconds>"});
+            };
+            let name = name.to_owned();
+            match running.act(move |world| server::play_scene(world, uid, &name, seconds)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
             }
         }
         Some("festival" | "snow") => {

@@ -88,10 +88,10 @@ amounts are in the client's `levelgold.txt` too, and the elixirs and return
 scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
 amounts are those of `levelgold.txt`, and its chances are in the code.
 
-With `refaiskill.tsv`, a monster casts its attacks and its calls for helpers
-when their time has come (`server/src/features/monster/special.rs`). Without it,
-it draws them like its other attacks. The server does not cast the buffs of the
-table yet.
+With `refaiskill.tsv`, a monster casts its attacks, its buffs and its calls for
+helpers when their time has come (`server/src/features/monster/special.rs`).
+Without it, it draws them like its other attacks. The server does not cast two
+of the buffs yet: the aura of Nephthys, and the Sphinx's that throws damage back.
 
 Haroeris and Seth change their shapes at a share of their HP, and have other
 skills in each. With `refobjcharextraskill.tsv` Seth has those of his third

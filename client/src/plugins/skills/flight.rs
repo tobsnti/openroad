@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 use super::cast::{spawn_impact_effect, AimedBoneEffect, OneShotCastEffect, SRO_MIRROR};
 use super::hold::{HeldFor, HeldFrom, OverHead};
+use super::size::Sizes;
 use super::sounds::sound_in;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilleffect::{Away, Cut, SkillEmission};
@@ -167,7 +168,11 @@ fn between([from, to]: [f32; 2]) -> f32 {
 impl Shot {
     /// Where it begins, how it is turned there, and its way if it has one. `None` if who it
     /// begins at or goes to has gone.
-    fn leaves(&self, places: &Query<&GlobalTransform>) -> Option<(Transform, Option<Flight>)> {
+    fn leaves(
+        &self,
+        places: &Query<&GlobalTransform>,
+        sizes: &Sizes,
+    ) -> Option<(Transform, Option<Flight>)> {
         let caster = places.get(self.caster).ok()?;
         let from = self.from.now(places)?;
         let mut looks = caster.rotation();
@@ -208,8 +213,14 @@ impl Shot {
                 left: Vec::new(),
             }
         });
+        // A cut goes by who has it, all else by who cast it.
+        let body = match self.row.act_type.as_str() {
+            "AT_DMG_POS" => self.from.on,
+            _ => self.caster,
+        };
+        let (size, _) = sizes.on(body, self.row.size);
         let place = Transform::from_translation(from).with_rotation(rotation);
-        Some((place.with_scale(SRO_MIRROR), flight))
+        Some((place.with_scale(SRO_MIRROR * size), flight))
     }
 }
 
@@ -238,6 +249,7 @@ impl Flight {
 pub(super) fn launch(
     time: Res<Time>,
     places: Query<&GlobalTransform>,
+    sizes: Sizes,
     mut shots: Query<(Entity, &mut Shot)>,
     mut commands: Commands,
 ) {
@@ -246,7 +258,7 @@ pub(super) fn launch(
             continue;
         }
         let mut object = commands.entity(object);
-        let Some((place, flight)) = shot.leaves(&places) else {
+        let Some((place, flight)) = shot.leaves(&places, &sizes) else {
             object.despawn();
             continue;
         };

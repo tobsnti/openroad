@@ -306,14 +306,24 @@ fn a_blade_goes_through_all_whom_it_strikes() {
     assert_eq!(stage.places("skill impact: burst.efp"), [first, second]);
 }
 
-/// The right hand of who looks along -Z is on the side of +x.
+/// It is as large as its victim. The right hand of who looks along -Z is on the side of +x.
 #[test]
 fn a_cut_is_on_the_victim_and_rolled_to_the_right_of_its_caster() {
-    let mut stage = Stage::new(&[&[(13, "AT_DMG_POS"), (18, "cut.efp"), (25, "SCT_RUT,90")]]);
+    let mut stage = Stage::new(&[&[
+        (6, "MOB_BASE"),
+        (13, "AT_DMG_POS"),
+        (18, "cut.efp"),
+        (25, "SCT_RUT,90"),
+    ]]);
+    let [victim, _] = stage.victims;
+    let large = Transform::from_scale(Vec3::splat(1.5));
+    stage.app.world_mut().entity_mut(victim).insert(large);
     stage.pass(0.6);
-    let (cut, place) = stage.seen("skill effect: cut.efp")[0];
-    assert_eq!(place, Vec3::NEG_Z * 50.0);
-    let up = stage.app.world().get::<Transform>(cut).unwrap().rotation * Vec3::Y;
+    let cut = stage.seen("skill effect: cut.efp")[0].0;
+    let place = stage.app.world().get::<Transform>(cut).unwrap();
+    assert_eq!(place.translation, Vec3::NEG_Z * 50.0);
+    assert_eq!(place.scale, SRO_MIRROR * 1.5);
+    let up = place.rotation * Vec3::Y;
     assert!(up.distance(Vec3::X) < 1e-4, "{up}");
 }
 

@@ -104,6 +104,7 @@ mod tests {
 
     use super::*;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
+    use crate::plugins::hud::npc_dialog::taxes::test::say_rate;
     use crate::plugins::hud::store::goods::GoodsPrices;
     use crate::plugins::hud::store::ui::testing::{drop_slot_13, store_of, tables};
     use crate::plugins::hud::store::ui::{sell_drop_on_store, StoreWindowRoot};
@@ -127,6 +128,7 @@ mod tests {
                 .init_resource::<SaleForGood>()
                 .add_systems(Update, draw_question);
             app.world_mut().spawn((StoreWindowRoot, Hovered(true)));
+            say_rate(app.world_mut(), 0);
             drop_slot_13(app.world_mut(), sell_drop_on_store);
             app.update();
             if item == GARLIC {

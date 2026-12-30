@@ -314,6 +314,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Have to unequip the previous job item before wearing a new job item.",
     },
     ErrorRow {
+        code: 0x1847,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_JOBCHANGE_COMPLETE",
+        fallback: "Cannot unequip job equipment for 10 seconds after wearing it.",
+    },
+    ErrorRow {
         code: 0x1848,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_DETACH_JOBITEM_IN_BATTLESTATE",
@@ -784,6 +790,13 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not allowed to install more structures.",
     },
     ErrorRow {
+        code: 0x18EB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
+        fallback:
+            "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
         code: 0x18EF,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ITEMUSE_ERR_NUMLIMIT",
@@ -1013,6 +1026,12 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_INVALID_TARGET",
         fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x2806,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
     },
     ErrorRow {
         code: 0x2807,
@@ -1862,6 +1881,14 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_ERROR_BREAK_WAR",
         fallback: "Cannot disband the guild during a war",
+    },
+    // Who asks for the storage reads the name of the member instead (`hud::guild_storage`).
+    ErrorRow {
+        code: 0x4C48,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_INTERRUPT",
+        fallback:
+            "Guild member is using guild storage, so corresponding command cannot be carried out.",
     },
     ErrorRow {
         code: 0x4C4A,

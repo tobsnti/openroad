@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use super::cast::{AimedBoneEffect, CancelSwing};
 use super::flight::Ends;
 use super::status::{Frozen, Stunned};
-use crate::assets::textdata::skilleffect::{Hold, SkillEmission};
+use crate::assets::textdata::skilleffect::{EffectSize, Hold, SkillEmission};
 use crate::commands::SkeletonBinding;
 use crate::plugins::effects::components::OneShotEffect;
 use crate::plugins::hud::head::Head;
@@ -48,6 +48,7 @@ pub struct HeldFrom {
     pub wait: Timer,
     /// The character, or the bone of it, that gets it.
     pub on: Entity,
+    pub size: EffectSize,
 }
 
 pub(super) fn take(
@@ -63,7 +64,7 @@ pub(super) fn take(
         let mut object = commands.entity(object);
         if bones.contains(held.on) {
             object.remove::<HeldFrom>();
-            object.insert((ChildOf(held.on), Visibility::Inherited));
+            object.insert((ChildOf(held.on), held.size, Visibility::Inherited));
         } else {
             object.despawn();
         }

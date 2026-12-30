@@ -99,8 +99,7 @@ fn may_give(world: &World, uid: u32, character: u32, post: u8) -> Result<u32, u1
 /// who sees the member.
 fn appoint(world: &mut World, guild_id: u32, char_id: u32, authority: u8) {
     world.set_siege_post(guild_id, char_id, authority);
-    let there = world.players().find(|(_, p)| p.character.id == char_id);
-    let Some((uid, player)) = there else {
+    let Some((uid, player)) = world.player_of(char_id) else {
         return;
     };
     let shown = SiegeAuthorityUpdate {

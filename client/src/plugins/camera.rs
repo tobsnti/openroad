@@ -20,6 +20,7 @@ pub mod arrival;
 pub mod obstacle;
 mod reach;
 pub mod shake;
+pub mod told;
 use obstacle::Obstacles;
 
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
@@ -60,7 +61,7 @@ const CAMERA_FOLLOW_SPEED: f32 = 8.0;
 
 /// Orbit state of the third-person follow camera: zoom via the scroll wheel,
 /// yaw via right-mouse drag.
-#[derive(Resource, Reflect)]
+#[derive(Resource, Reflect, Clone, Copy)]
 #[reflect(Resource)]
 pub struct CameraRig {
     /// Distance from the character as the wheel left it, see [`CameraRig::reach`].
@@ -80,6 +81,13 @@ impl Default for CameraRig {
             yaw: 0.0,
             pitch: CAMERA_START_PITCH,
         }
+    }
+}
+
+impl CameraRig {
+    /// The way from what the camera looks at to the camera, one unit long.
+    fn outward(&self) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * Vec3::new(0.0, self.pitch.sin(), self.pitch.cos())
     }
 }
 
@@ -312,7 +320,12 @@ impl Plugin for CameraPlugin {
             // player position every frame (avoids one-frame follow stutter).
             .add_systems(
                 PostUpdate,
-                (shake::rest, follow_player_camera, shake::shake)
+                (
+                    shake::rest,
+                    follow_player_camera.run_if(not(resource_exists::<told::CameraTold>)),
+                    told::obey.run_if(resource_exists::<told::CameraTold>),
+                    shake::shake,
+                )
                     .chain()
                     .before(TransformSystems::Propagate)
                     .run_if(in_playable_world),
@@ -1392,9 +1405,7 @@ fn follow_player_camera(
     let ride = ride.map(|(ride, head)| ride.scale.y * head.top());
 
     let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.
-    let offset = Quat::from_rotation_y(rig.yaw) * Vec3::new(0.0, rig.pitch.sin(), rig.pitch.cos());
-    let wanted = offset * rig.reach();
+    let wanted = rig.outward() * rig.reach();
     let seat = last.map_or(wanted, |(_, seat)| seat.lerp(wanted, t));
     // A saddle lifts what one looks at from one frame to the next.
     let height = reach::aim(player.scale.y, ride, seat.length());

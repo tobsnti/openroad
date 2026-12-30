@@ -1,7 +1,7 @@
 //! What the war for the fortresses says to the player in words: its plan, a seal that has fallen,
 //! a structure that is destroyed, and an application for it. The original shows each as a line of
-//! the system window and a notice over the world, the seal and the application as a notice alone
-//! [F OpenVSRO, e404152d5].
+//! the system window and a notice over the world, the seal and the application as a notice alone,
+//! and the taxes of a fortress as a line alone [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use packets::agent::siege::{LastName, SiegeUpdate};
@@ -9,8 +9,9 @@ use packets::agent::siege_request::{SiegeDone, SiegeResponse};
 
 use crate::assets::textdata::characterdata::{CharacterDataRow, StructureKind};
 use crate::plugins::error_text::Shown;
+use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::net::news::{News, NewsTeller, Row};
-use crate::plugins::net::siege::FortressWar;
+use crate::plugins::net::siege::{FortressTax, FortressWar};
 use crate::plugins::textdata::Tables;
 
 /// The bit of a structure's state that says it is destroyed.
@@ -50,6 +51,16 @@ const REMOVED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORT_STRUCTURE_DELETE_COMPLETE",
     "[%s] is removed.",
+);
+const RATE_SET: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_FORT_MANAGER_TAXCHANGE_COMPLETE",
+    "Tax rate of [%s] has been changed to [%d]%%.",
+);
+const TAXES_TAKEN: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_FORT_MANAGER_TAXLEVY_COMPLETE",
+    "[%s] gold was levied as the tax.",
 );
 const CAMP_DESTROYED: Row = Row(
     Shown::Both,
@@ -100,26 +111,41 @@ pub(super) fn tell_war_news(
     }
 }
 
-/// The barricade that the player took down is told to it alone.
-pub(super) fn tell_removals(
+/// What the player did is told to it alone: the barricade that it took down, the rate of a tax
+/// that it set and the gold that it took.
+pub(super) fn tell_answers(
     mut answers: MessageReader<SiegeResponse>,
-    tables: Res<Tables>,
+    (tables, tax): (Res<Tables>, Res<FortressTax>),
     mut news: NewsTeller,
 ) {
     for answer in answers.read() {
-        if let SiegeResponse::Done(SiegeDone::BarricadeRemoved { place }) = answer {
-            if let Some(told) = removal_news(&tables, *place) {
-                news.tell(told);
-            }
+        let SiegeResponse::Done(done) = answer else {
+            continue;
+        };
+        if let Some(told) = answer_news(&tables, &tax, done) {
+            news.tell(told);
         }
     }
 }
 
-fn removal_news(tables: &Tables, place: u32) -> Option<News> {
-    let mut places = tables.fortress_places.of_kind(StructureKind::Barricade);
-    let shows = &places.find(|known| known.id == place)?.shows;
-    let (_, name) = structure(tables, tables.character_index.id(shows)?)?;
-    Some(News(REMOVED, vec![name.to_owned()]))
+fn answer_news(tables: &Tables, tax: &FortressTax, done: &SiegeDone) -> Option<News> {
+    match *done {
+        SiegeDone::BarricadeRemoved { place } => {
+            let mut places = tables.fortress_places.of_kind(StructureKind::Barricade);
+            let shows = &places.find(|known| known.id == place)?.shows;
+            let (_, name) = structure(tables, tables.character_index.id(shows)?)?;
+            Some(News(REMOVED, vec![name.to_owned()]))
+        }
+        SiegeDone::TaxSet { percent } => {
+            let name = super::fortress_name(tables, tax.0?.fortress_id).unwrap_or_default();
+            Some(News(RATE_SET, vec![name.to_owned(), percent.to_string()]))
+        }
+        SiegeDone::TaxTaken { gold } => {
+            let gold = format_thousands(gold.max(0) as u64);
+            Some(News(TAXES_TAKEN, vec![gold]))
+        }
+        _ => None,
+    }
 }
 
 /// The row of a structure, and its name.
@@ -184,16 +210,15 @@ fn structure_news(tables: &Tables, ref_id: u32, state: u16, guild: &LastName) ->
 
 #[cfg(test)]
 mod tests {
-    use sro_textdata::names::TextdataNames;
-    use sro_textdata::Table;
-
     use super::*;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::siegeplaces::{BuildPlace, FortressPlaces};
     use crate::assets::textdata::test_row;
+    use crate::plugins::hud::siege::test::jangan;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::toast::ShowToast;
-    use crate::plugins::textdata::{ClientCharacterData, ClientCharacterIndex, ClientTextNames};
+    use crate::plugins::net::siege::Tax;
+    use crate::plugins::textdata::{ClientCharacterData, ClientCharacterIndex};
 
     const GATE: u32 = 70;
     const POST: u32 = 71;
@@ -294,23 +319,36 @@ mod tests {
             ..tables()
         };
         let removed = News(REMOVED, vec!["GATE_ONE".to_owned()]);
-        assert_eq!(removal_news(&tables, 42), Some(removed));
-        assert_eq!(removal_news(&tables, 43), None);
+        let told = |place| {
+            let done = SiegeDone::BarricadeRemoved { place };
+            answer_news(&tables, &FortressTax(None), &done)
+        };
+        assert_eq!(told(42), Some(removed));
+        assert_eq!(told(43), None);
+    }
+
+    /// The new rate is told with the name of its fortress, and the gold that came out alone.
+    #[test]
+    fn the_master_is_told_the_new_rate_and_the_gold_it_took() {
+        let tables = jangan();
+        let tax = Tax {
+            fortress_id: 1,
+            percent: 5,
+            chest: 80,
+        };
+        let told = |done| answer_news(&tables, &FortressTax(Some(tax)), &done);
+        let rate = vec!["Jangan Fortress".to_owned(), "-5".to_owned()];
+        let set = SiegeDone::TaxSet { percent: -5 };
+        assert_eq!(told(set), Some(News(RATE_SET, rate)));
+        let gold = vec!["1,234".to_owned()];
+        let taken = SiegeDone::TaxTaken { gold: 1234 };
+        assert_eq!(told(taken), Some(News(TAXES_TAKEN, gold)));
     }
 
     /// An application is told by the name of its fortress, in the words of its side.
     #[test]
     fn an_application_is_told_by_its_fortress_and_in_the_words_of_its_side() {
-        let row = "1\t1\tFORTRESS_JANGAN\t????\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL\t";
-        let names = [(
-            "SN_FORTRESS_JANGAN".to_owned(),
-            "Jangan Fortress".to_owned(),
-        )];
-        let tables = Tables {
-            fortresses: Table::parse(row).expect("a row of siegefortress.txt"),
-            text_names: ClientTextNames::from_table(TextdataNames(names.into())),
-            ..default()
-        };
+        let tables = jangan();
         let told = |update| news_of(&update, &FortressWar::default(), &tables);
         let fortress = || vec!["Jangan Fortress".to_owned()];
         let applied = |side| SiegeUpdate::Applied {

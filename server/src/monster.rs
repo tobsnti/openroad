@@ -178,8 +178,8 @@ fn options(monster: &Monster) -> &'static [u8] {
 /// as the vSRO server sends one (4323 monster records) [V capture, peer vSRO]:
 /// alive, the walk and run speeds and the rarity of its characterdata row (all
 /// records but the champions, which the server makes from normal ones at run
-/// time), Hwan speed 100, no buffs, no name, and interaction flag 2 with its
-/// option. Standing, it faces its heading. On its way, it carries its
+/// time), Hwan speed 100, no name, and interaction flag 2 with its
+/// option, and the buffs it has. Standing, it faces its heading. On its way, it carries its
 /// destination, with movement type 0 and motion state 2 when it walks and 1 and
 /// 3 when it runs (438 of 438 and 18 of 18 in 0x3015). Under a frostbite it
 /// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5]. A structure has
@@ -215,7 +215,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
     let options = options(monster);
     // A shape but the first is told as the number that the skill has which gave it.
     let shape = (monster.shape > 0).then(|| (2, u32::from(monster.shape) + 4));
-    SpawnedEntity {
+    let mut shown = SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
         position: world
@@ -247,7 +247,9 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
             ..Interaction::default()
         }),
         kind,
-    }
+    };
+    world.complete_monster(uid, &mut shown);
+    shown
 }
 
 /// The answer to selecting the monster (0x7045), as the vSRO server sends it

@@ -190,8 +190,8 @@ fn whispered_to(world: &World, uid: u32, name: &str, message: &str) -> Result<Ve
     if message.is_empty() {
         return Err(NOTHING_SAID);
     }
-    let mut players = world.players();
-    let named = players.find(|(_, player)| player.character.name == name);
+    let named = world.player_named(name);
+    let named = named.filter(|(_, player)| player.character.name == name);
     let (hearer, player) = named.ok_or(NO_SUCH_HEARER)?;
     Ok(if hearer == uid || blocked::blocks(world, hearer, uid) {
         Vec::new()

@@ -305,6 +305,10 @@ A character need not be in the game to be found by its name: `World::character_n
 `id` until it is erased. The lobby goes by it, so that no name is given twice
 (`server/src/features/lobby/creation.rs`).
 
+One that is in the game is asked for with `World::player_of` by that `id`, and with
+`World::player_named` by its name. Both give its unique id with it. `World::players()` goes through
+everybody, so no request and no step does that to find one of them (`server/src/players.rs`).
+
 ## When a monster comes up, is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
@@ -386,6 +390,12 @@ do at any time by that plan. The admin command `war <minutes>` begins a war at o
 `war end` ends it before its time. `applications <on|off>` lets guilds apply, and
 `apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
 
+The guild that holds a fortress has the taxes of its town (`siege/taxes.rs`). Its master sets them
+from -20 to 20 percent and takes out what came in, at the manager and after the war (Saturday from
+20:05 to Sunday 12:00 UTC by the plan, or `taxes <on|off>`). Whoever sells something for gold asks
+`World::tax` for what comes on top of a price and brings it in with `World::take_tax`. The module
+that has the fortresses answers with `r.fortress_tax(percent, income)`.
+
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
 the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
@@ -409,6 +419,7 @@ notice <text>
 say <character> <text key>
 festival [<name> <on|off|calendar>]
 mission <number> <uid>
+scene <uid> <name> <seconds>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
@@ -448,6 +459,10 @@ at the edge of the screen closes it and opens it again. More experience has a si
 The two come up near who did the last of it, for the level of that character, and attack nobody of
 themselves. Each goes when the next one comes, or with the festival. `mission` ends the wait: the
 mission `<number>` is done, as if the character `<uid>` had done the rest (`players` names them).
+
+`scene` has the client of a player play a scene: one of the files in `script/q_script` of the
+player's own Media, such as `roc_entrance`. Nobody strikes the character for so many seconds. A
+quest does the same with `combat::api::play_scene`.
 
 `penalty` keeps an account from logging in, from trading or from speaking for a while:
 
@@ -512,6 +527,11 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
   selects it how many of each side are there, in the two numbers that its client reads first
   (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
+- Whoever comes into the hall is untouchable for 15 s, from the desert or back from a temple.
+- Whoever leaves the game in a temple comes back in the desert, by the gate of the side of its job.
+  In the hall that is so for who has no suit on. The original looks at it only when the character
+  comes back: if its temple is still open, it is in there again, and it is not in the hall if its
+  side is too many there.
 - In the temple of Haroeris stands its boss, `MOB_SD_HAROERIS`, once for each opening. When it
   dies, a copy of `INS_TEMPLE_SETH` opens, with a gate to it in the temple of Haroeris
   (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
@@ -565,7 +585,8 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
   want to give away takes this one, as that of a party does.
 
 A companion has such a record too, and `r.companion_look(look)` is asked of its unique id. So
-the potion of growth puts its skill among the buffs of the pet it works on.
+the potion of growth puts its skill among the buffs of the pet it works on. For a monster it is
+`r.monster_look(look)`, by which the buffs it has from its own kind are shown.
 
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
@@ -723,6 +744,11 @@ clock starts when the client has loaded the copy. The trial is passed when the s
 dead, or when the character still lives when the time is up. Whoever dies there can ask the NPC
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
+
+If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character has to kill it in
+Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
+without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
+until the ghost comes up (0x3CA2), and nobody strikes the character meanwhile.
 
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
@@ -1071,7 +1097,8 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
 
 - `uid` is the speaker. It hears its own line, so its session is one of the hearers.
 - A session that loads the world must not be one: the original client crashes on a chat
-  frame before its 0x3012. `world.players()` gives only characters in the game.
+  frame before its 0x3012. `world.players()` and `world.player_of(id)` give only characters in
+  the game.
 - An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
   such as 0x200A without a party.
 - The line itself is the chat's: it cuts what is longer than 128 characters.

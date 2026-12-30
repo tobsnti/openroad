@@ -218,6 +218,7 @@ impl Cast<'_> {
                 HeldFrom {
                     wait,
                     on: self.bodies.part(model, &row.target_bone),
+                    size: row.size,
                 },
             ));
             if row.over_target {
@@ -229,7 +230,8 @@ impl Cast<'_> {
         }
         let on = self.bodies.part(self.swing.wrapper, &row.start_bone);
         let place = Transform::from_translation(row.start_offset).with_rotation(row.turn);
-        object.insert((place, HeldFrom { wait, on }));
+        let size = row.size;
+        object.insert((place, HeldFrom { wait, on, size }));
         hold(object, row);
         if row.fade_secs() > 0.0 {
             object.insert(EffectFade::into_sight(row.fade_secs()));

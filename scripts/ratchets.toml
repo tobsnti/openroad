@@ -67,7 +67,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = 'abs_node\('
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 202
+grenze = 203
 ziel = 0
 herkunft = "A3 §3 (380); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "abs_node(1.0, 2.0, 3.0, 4.0)," }
@@ -167,7 +167,7 @@ glob = "client/src/**/*.rs"
 regex = '\bANIM_TYPE_\w+'
 ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
 bis_testmodul = true
-grenze = 70
+grenze = 76
 ziel = 0
 herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }

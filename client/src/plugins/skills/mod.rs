@@ -19,6 +19,7 @@ use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
 pub mod berserk;
+pub mod body;
 pub mod book;
 pub mod cast;
 mod catch;
@@ -30,6 +31,7 @@ pub mod hold;
 mod item_use;
 mod keep;
 mod show;
+mod size;
 pub mod sounds;
 pub mod status;
 pub mod tempo;
@@ -260,7 +262,7 @@ impl Plugin for SkillsPlugin {
                     (
                         status::sync_ailment_effects,
                         (tempo::on_action_speed, tempo::pace_bodies).chain(),
-                        status::tint_ailing_bodies,
+                        (body::tint_bodies, body::grow_bodies),
                         berserk::show_berserk,
                         keep::show_kept,
                     ),
@@ -275,6 +277,7 @@ impl Plugin for SkillsPlugin {
                     cast::orient_aimed_bone_effects,
                     hold::hang_over_heads,
                     hold::keep_off_bones,
+                    size::size_effects,
                 )
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),

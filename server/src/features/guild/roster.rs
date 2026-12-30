@@ -247,7 +247,7 @@ pub(super) fn disband(world: &mut World, number: u32) {
 /// when it is back.
 fn let_go(world: &mut World, member: &GuildMember, how: GuildUpdate) {
     let character = member.member_id;
-    if let Some(entity_id) = uid_of(world, character) {
+    if let Some((entity_id, _)) = world.player_of(character) {
         let observers = world.observers(entity_id);
         let gone = EntityGuildRemove { entity_id };
         world.broadcast(&observers, Packet::EntityGuildRemove(gone));
@@ -261,12 +261,6 @@ fn let_go(world: &mut World, member: &GuildMember, how: GuildUpdate) {
 /// It is given once.
 pub(super) fn missed(world: &mut World, character: u32) -> Option<GuildUpdate> {
     world.state_mut::<Guilds>().missed.remove(&character)
-}
-
-/// The unique id of the character, if it is in the game.
-pub(super) fn uid_of(world: &World, character: u32) -> Option<u32> {
-    let mut players = world.players().map(|(uid, p)| (uid, p.character.id));
-    players.find(|(_, id)| *id == character).map(|(uid, _)| uid)
 }
 
 /// The id of the character in the store, and what its guild shows of it.
@@ -308,11 +302,10 @@ pub(super) fn present(world: &World, number: u32) -> Vec<SessionId> {
     members.map(|(_, player)| player.session).collect()
 }
 
-/// The members of the guild `number` that are in the game, by unique id.
+/// The members of the guild `number` that are in the game, with their unique ids.
 pub(super) fn here(world: &World, number: u32) -> impl Iterator<Item = (u32, &Player)> {
-    let of = &world.state::<Guilds>().of;
-    let players = world.players();
-    players.filter(move |(_, p)| of.get(&p.character.id) == Some(&number))
+    let members = guild(world, number).members.iter();
+    members.filter_map(move |member| world.player_of(member.member_id))
 }
 
 /// Sends `update` to the members that are in the game.
@@ -324,8 +317,8 @@ pub(super) fn tell(world: &mut World, number: u32, update: GuildUpdate) {
 /// Sends `update` to this member alone, if it is in the game. `character` is its
 /// id in the store.
 pub(super) fn tell_one(world: &mut World, character: u32, update: GuildUpdate) {
-    if let Some(uid) = uid_of(world, character) {
-        let session = player(world, uid).session;
+    if let Some((_, player)) = world.player_of(character) {
+        let session = player.session;
         world.send(session, Packet::GuildUpdate(update));
     }
 }

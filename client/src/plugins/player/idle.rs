@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use rand::Rng;
 
+use super::act::Still;
 use super::{play_emotes, play_knockdowns, resolve_or_add_clip, CharacterWrapperQuery};
 use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
@@ -66,7 +67,7 @@ pub(super) fn plugin(app: &mut App) {
 fn play_idle_moves(
     time: Res<Time>,
     mut clocks: Query<(Entity, &ChildOf, &mut IdleClock)>,
-    riders: Query<(), With<RiderOf>>,
+    calm: Query<(), Or<(With<RiderOf>, With<Still>)>>,
     mut bodies: CharacterWrapperQuery,
     mut libraries: Query<&mut AnimationLibrary>,
     sro_resources: Res<Assets<SroResource>>,
@@ -81,7 +82,7 @@ fn play_idle_moves(
         else {
             continue;
         };
-        let busy = acts.is_some() || dead || charging || riders.contains(owner.parent());
+        let busy = acts.is_some() || dead || charging || calm.contains(owner.parent());
         let stands = !busy && anims.current == ANIM_TYPE_STAND;
         if !clock.due(stands, time.delta_secs()) {
             continue;
@@ -113,7 +114,7 @@ fn play_idle_moves(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::time::Duration;
 
     use packets::agent::prelude::EmoteUpdate;
@@ -139,11 +140,8 @@ mod tests {
         assert!(clock.due(true, 0.2));
     }
 
-    /// A body that has the first of the moves and no other, so that it is the one it makes.
-    #[test]
-    fn a_move_ends_by_itself_with_a_step_and_with_an_emote() {
-        const MOVE: u32 = ANIM_TYPE_IDLE[0];
-        const EMOTE: u32 = u32::MAX;
+    /// Our own character and its body, which has clips of these types.
+    pub(in crate::plugins::player) fn character(types: &[u32]) -> (App, [Entity; 2]) {
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<PlayerCommands>()
@@ -153,17 +151,12 @@ mod tests {
             .init_resource::<Assets<AnimationGraph>>()
             .init_resource::<Assets<SroResource>>()
             .init_resource::<Assets<BskAsset>>()
-            .init_resource::<Assets<BanAsset>>()
-            .add_message::<EmoteUpdate>()
-            .add_systems(
-                Update,
-                (update_character_animation, play_emotes, play_idle_moves).chain(),
-            );
-        let entry = |anim_type, node| AnimationLibraryEntry {
+            .init_resource::<Assets<BanAsset>>();
+        let entry = |(nth, anim_type): (usize, &u32)| AnimationLibraryEntry {
             group: "default".to_owned(),
-            anim_type,
+            anim_type: *anim_type,
             label: String::new(),
-            node: AnimationNodeIndex::new(node),
+            node: AnimationNodeIndex::new(nth + 2),
             events: Vec::new(),
         };
         let body = (
@@ -172,41 +165,54 @@ mod tests {
             AnimationGraphHandle::default(),
             SpawnedFromResource(Handle::default()),
             AnimationLibrary {
-                entries: vec![entry(MOVE, 2), entry(ANIM_TYPE_EMOTE, 3)],
+                entries: types.iter().enumerate().map(entry).collect(),
             },
         );
         let world = app.world_mut();
         let body = world.spawn(body).id();
         let group = PreferredAnimationGroup("default".to_owned());
-        world.spawn((Player, NetworkId(7), group)).add_child(body);
+        let mut character = world.spawn((Player, NetworkId(7), group));
+        let character = character.add_child(body).id();
+        (app, [character, body])
+    }
 
-        // What the body plays after `secs` more.
-        let after = |app: &mut App, secs: f32| {
-            let mut time = app.world_mut().resource_mut::<Time>();
-            time.advance_by(Duration::from_secs_f32(secs));
-            app.update();
-            app.world().get::<MovementAnims>(body).unwrap().current
-        };
-        assert_eq!(after(&mut app, 1.9), ANIM_TYPE_STAND);
-        assert_eq!(after(&mut app, 5.2), MOVE);
-        assert_eq!(after(&mut app, 1.0), MOVE);
+    /// What the body plays after `secs` more.
+    pub(in crate::plugins::player) fn after(app: &mut App, body: Entity, secs: f32) -> u32 {
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs_f32(secs));
+        app.update();
+        app.world().get::<MovementAnims>(body).unwrap().current
+    }
+
+    /// A body that has the first of the moves and no other, so that it is the one it makes.
+    #[test]
+    fn a_move_ends_by_itself_with_a_step_and_with_an_emote() {
+        const MOVE: u32 = ANIM_TYPE_IDLE[0];
+        const EMOTE: u32 = u32::MAX;
+        let (mut app, [_, body]) = character(&[MOVE, ANIM_TYPE_EMOTE]);
+        let systems = (update_character_animation, play_emotes, play_idle_moves);
+        app.add_message::<EmoteUpdate>()
+            .add_systems(Update, systems.chain());
+        assert_eq!(after(&mut app, body, 1.9), ANIM_TYPE_STAND);
+        assert_eq!(after(&mut app, body, 5.2), MOVE);
+        assert_eq!(after(&mut app, body, 1.0), MOVE);
         let mut player = app.world_mut().get_mut::<AnimationPlayer>(body).unwrap();
         player.stop_all();
-        assert_eq!(after(&mut app, 0.0), ANIM_TYPE_STAND);
+        assert_eq!(after(&mut app, body, 0.0), ANIM_TYPE_STAND);
 
-        assert_eq!(after(&mut app, 15.1), MOVE);
+        assert_eq!(after(&mut app, body, 15.1), MOVE);
         let goal = Vec3::X;
         app.world_mut()
             .resource_mut::<PlayerCommands>()
             .move_to(goal);
-        assert_eq!(after(&mut app, 0.0), ANIM_TYPE_RUN);
+        assert_eq!(after(&mut app, body, 0.0), ANIM_TYPE_RUN);
         app.world_mut().resource_mut::<PlayerCommands>().stop();
-        assert_eq!(after(&mut app, 0.0), ANIM_TYPE_STAND);
+        assert_eq!(after(&mut app, body, 0.0), ANIM_TYPE_STAND);
 
-        assert_eq!(after(&mut app, 15.1), MOVE);
+        assert_eq!(after(&mut app, body, 15.1), MOVE);
         let (unique_id, emote) = (7, 0);
         app.world_mut()
             .write_message(EmoteUpdate { unique_id, emote });
-        assert_eq!(after(&mut app, 0.0), EMOTE);
+        assert_eq!(after(&mut app, body, 0.0), EMOTE);
     }
 }

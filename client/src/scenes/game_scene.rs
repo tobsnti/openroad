@@ -687,12 +687,16 @@ pub(crate) fn server_position_to_sro(region: u16, x: f32, y: f32, z: f32) -> Vec
 }
 
 /// Convert an SRO heading to a render-space Y rotation. The heading is a `u16`
-/// mapping `0..65536` onto `0..2π`, measured as `atan2(Z, X)` in region-offset
-/// space (see go-sro). Render space mirrors world X, and the SRO body faces `-Z`
+/// mapping `0..65536` onto `0..2π`.
+fn heading_to_render_rotation(heading: u16) -> Quat {
+    facing(heading as f32 / 65536.0 * std::f32::consts::TAU)
+}
+
+/// The render-space Y rotation of a body that looks along `theta`, measured as `atan2(Z, X)` in
+/// region-offset space (see go-sro). Render space mirrors world X, and the SRO body faces `-Z`
 /// — the same facing convention `PlayerPlugin` uses to turn the local player
 /// toward its move direction, so networked entities line up with it.
-fn heading_to_render_rotation(heading: u16) -> Quat {
-    let theta = heading as f32 / 65536.0 * std::f32::consts::TAU;
+pub(crate) fn facing(theta: f32) -> Quat {
     // Offset-space facing (cos θ, sin θ) over (X, Z); render mirrors the X axis.
     let render_dir_x = -theta.cos();
     let render_dir_z = theta.sin();

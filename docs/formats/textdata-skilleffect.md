@@ -19,7 +19,7 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 |-----|-------|-------|
 | 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
 | 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4), and one with neither the first of the file, a player's |
-| 2 | Size | |
+| 2 | Size | ✔ how tall it is, where a man is 2: 8 for the White Snake, 20 for Seth |
 | 3 | Ride Type | ✔ how the character and its ride go together. `none`: the character sits on the bone `saddle` of its ride (Tiger Girl, Uruchi). `RT_FIXED`: the ride does not turn with it (Ishade's ice). `RT_DUMMY`: the ride turns with it (Demon Shaitan's devil) |
 | 4 | ride | ✔ the model of the ride, a `.bsr` inside Data.pk2, on 10 rows; `none` on the others. It has clips under the animation types of its rider, and plays them along with it |
 | 5 | Die Bsr | ✔ the model that takes the place of its body when it dies on its feet, such as the shards of a tomb stone: a `.bsr` inside Data.pk2 with a fall (animation type 4) and what follows it (36) and no stand. 20 models on 50 rows, `none` on the others |
@@ -95,7 +95,8 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 1 | SkillEffectID | ✔ join key → aniset SkillID |
 | 2 | AniType | ✔ phase: `READY` / `SHOT` (and numbered `SHOT` variants) |
 | 3 | StartEvent | ✔ which combat-hit keytime fires the row |
-| 4–6 | DMG Event, DamageType, Scale | |
+| 4–5 | DMG Event, DamageType | |
+| 6 | Scale | ✔ `none`, `CHAR_BASE` or `MOB_BASE`: see [the size of an effect](#the-size-of-an-effect) |
 | 7 | ID | ✔ a number for what the row shows, by which a later row of the skill can mean it. 715 rows |
 | 8 | Attach | 0 throughout |
 | 9 | Trade | ✔ the row has no object of its own, but sends off what the caster holds under this number: the arrow that was in his hand. 66 rows. If he holds none, the row has its own after all [F OpenVSRO, e404152d5] |
@@ -114,9 +115,24 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 22 | TargetOffset | ✔ from there, where something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | ✔ degrees that an effect on its caster is turned by, in the frame of its bone: up to 360 from x towards z, the next 360 from y towards z, all after them from x towards y. So 810 is a quarter turn about the line ahead, and 990 the same the other way. In 262 rows: the cuts of swords and daggers, the smoke of guardians, balloons, the arrow in the hand. What flies or stands at the target is not turned, though 7 rows say so [F OpenVSRO, e404152d5] |
-| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon; `SCT_ARROW` on 186 arrows, which get cols 20 and 21 of the `skillaniset2` row; `SCT_RUT` on 235 cuts of blows, see below. Unparsed: `SCT_EFFECT_SCALE`, `SCT_CHAR_SCALE`, `SCT_MAT` |
+| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon; `SCT_EFFECT_SCALE` for [the size of an effect](#the-size-of-an-effect), in 75 rows. `SCT_MAT,64,16,0,140,32,0,1000`: as long as the state lasts, its body goes between two colours, red, green and blue, in so many ms from one to the other (16 rows: berserk, the Flame Master, who is turned to stone). `SCT_CHAR_SCALE,1.1,1000`: it grows to so many times its size in so many ms, and shrinks back afterwards (13 rows: berserk, the skills of the Devil's Spirit dresses). `SCT_ARROW` on 186 arrows, which get cols 20 and 21 of their `skillaniset2` row. `SCT_RUT` on 235 cuts of blows, see [below](#where-an-object-is-and-how-long-acttype) |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
+
+### The size of an effect
+
+It does not change once the effect is there [F OpenVSRO, e404152d5: `CIDecoSkill`]:
+
+| rows | size |
+|------|------|
+| of a cast (`READY`, `WAIT`, `SHOT`) | the scale of the caster × `SCT_EFFECT_SCALE` |
+| of these, `AT_TARGET`, and what a flying object bursts into | 1 |
+| of these, `AT_TARGET_F` and `AT_DMG_POS`; and what a state shows (`ACT_S`, `ACT_L`) | by `Scale`: 1 for `none`, half the `Size` of the body × its scale for `CHAR_BASE`, its scale × `SCT_EFFECT_SCALE` for `MOB_BASE` |
+
+The scale of a body is that of `characterdata` × that of its rarity. The height that a player
+chose does not count.
+
+What flies or stands beside a body has its size from the moment it leaves its caster.
 
 ## Orientation conventions (why the parsed columns are enough)
 
@@ -177,8 +193,6 @@ Either way it begins after the delay, the second value of `MovTypeSpeed`
   `(x,100,z)` to `(x,0,z)`. The `.efp` itself has no rotation, velocity or gravity. Its mesh
   is long along the z axis, and the trail is at −Z.
 - `ObjName2` shows where a flying object lands. An object that stands never shows it.
-
-The original makes the offset of what stands larger for a taller target. We do not yet.
 
 ## Known gaps (audited 2026-08-05)
 

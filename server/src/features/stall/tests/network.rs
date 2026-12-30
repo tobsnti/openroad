@@ -14,10 +14,12 @@ fn network(wild: bool) -> Scene {
     refdata.add_characters(&pet_rows()).unwrap();
     // Blades are of kind 2 and potions of kind 42.
     refdata.add_kinds("1\t2\t3\t1\t6\t3\n1\t42\t3\t3\t1\t1");
-    refdata.add_regions(&format!(
-        "{REGION}\t0\t0\tx\tx\t{}\t1\t-1\n",
-        u8::from(wild)
-    ));
+    refdata
+        .add_regions(&format!(
+            "{REGION}\t0\t0\tx\tx\t{}\t1\t-1\n",
+            u8::from(wild)
+        ))
+        .unwrap();
     let (world, who) = shard(refdata, |_| {}, cast());
     Scene { world, who }
 }

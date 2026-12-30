@@ -360,6 +360,13 @@ pub(super) fn foe(world: &World, uid: u32) -> Option<u32> {
     fight.map(|fight| fight.target.uid)
 }
 
+/// The monsters that fight whom monster `uid` fights, it among them.
+pub(super) fn squad(world: &World, uid: u32) -> Vec<u32> {
+    let fights = world.state::<Fights>();
+    let foe = fights.of.get(&uid).map(|fight| fight.target.uid);
+    foe.map_or_else(|| vec![uid], |foe| fights.hunting(foe).collect())
+}
+
 /// Monster `uid` goes for the character or pet `foe` of itself.
 pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
     let fight = Fight::with(foe, 0.0, world.steps());
@@ -417,8 +424,8 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let reaches = gap.trunc() <= reach && level && (walks || !moving);
     if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        if skill.is_for_itself() {
-            special::call(world, uid, &skill, None);
+        if skill.is_for_itself() || skill.helps {
+            special::cast(world, uid, &skill, None);
         } else {
             combat::strike(world, uid, fight.target.uid, skill);
         }

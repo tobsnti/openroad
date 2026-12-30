@@ -31,9 +31,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::players::Players;
 use crate::store::{AccountId, Character, Item, Storage, Store};
 use crate::tick::{fires, STEPS_PER_SECOND};
-use crate::world::{Player, SessionId, World};
+use crate::world::{SessionId, World};
 use rows::{Change, Rows};
 use tables::{Counters, Passed, CHANGE_SET};
 
@@ -236,7 +237,7 @@ impl Saving {
 
     /// Has the characters written whose turn it is in `step`. Every step has
     /// other ones, so that they do not all come at once.
-    pub fn snapshot(&mut self, step: u64, players: &BTreeMap<u32, Player>) {
+    pub fn snapshot(&mut self, step: u64, players: &Players) {
         let due = |uid: &&u32| fires(step + u64::from(**uid), SNAPSHOT_STEPS);
         for uid in players.keys().filter(due) {
             self.touched.push((*uid, true));
@@ -251,7 +252,7 @@ impl Saving {
 
     /// Gives the store the change set of the action that ends here, if it
     /// changed anything. The items the action made get their serial numbers.
-    pub fn settle(&mut self, players: &mut BTreeMap<u32, Player>) {
+    pub fn settle(&mut self, players: &mut Players) {
         let (mut before, mut after) = std::mem::take(&mut self.rows);
         self.touched.sort_unstable();
         self.touched.dedup_by(|later, first| {

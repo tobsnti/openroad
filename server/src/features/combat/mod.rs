@@ -16,6 +16,7 @@ mod knockdown;
 mod leap;
 mod penalty;
 mod recovery;
+mod scene;
 mod stance;
 mod target;
 #[cfg(test)]
