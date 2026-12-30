@@ -44,7 +44,7 @@ fn change(world: &mut World, uid: u32, request: InventoryMoveRequest) -> Result<
         let changes = may.is_ok();
         finish_move(world, uid, may.map(|()| request));
         if changes {
-            world.tell_owner_job(uid);
+            world.changed_suit(uid);
         }
     });
     Ok(())

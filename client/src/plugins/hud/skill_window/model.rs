@@ -21,6 +21,14 @@ pub enum SkillTreeRace {
 }
 
 impl SkillTreeRace {
+    /// The race in the column of a table that names a country.
+    pub fn country(self) -> u32 {
+        match self {
+            SkillTreeRace::Chinese => 0,
+            SkillTreeRace::European => 1,
+        }
+    }
+
     /// Fallback top-level tab labels, for when masterydata or textuisystem
     /// has not loaded — see [`top_tab_labels`], which is what the window
     /// shows. Kept because the offline preview scenes have neither table.

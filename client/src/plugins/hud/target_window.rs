@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Activate, Button};
 use sro_layout::tree::LayoutNode;
 
 use packets::agent::job::Job;
-use packets::agent::prelude::SelectEntityResponse;
+use packets::agent::prelude::{BadStatus, SelectEntityResponse};
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
@@ -47,14 +47,14 @@ use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control, control_by_id, section_with, HudLayouts};
-use crate::plugins::hud::magic_state_board::ailment_icon;
+use crate::plugins::hud::magic_state_board::{ailment_icon, Bearer, BuffIcon, GaugeSource};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityAilments, EntityVitals, MonsterRarity, NetworkEntities,
     RemoteEntity,
 };
-use crate::plugins::skills::status::ActiveBuffs;
+use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
@@ -690,11 +690,62 @@ pub fn update_target_window(
     }
 }
 
-/// The icons a buff list renders, in wire order. Split out from the system so
-/// the "no cap, no padding" rule of the descriptor's `0,0` size is testable:
-/// the result is exactly as long as the buffs that resolve to an icon.
-fn buff_icons(icons: impl IntoIterator<Item = Option<String>>) -> Vec<String> {
-    icons.into_iter().flatten().collect()
+/// A picture in a row of effects, and what its hint is about.
+pub type EffectIcon = (String, GaugeSource);
+
+/// What a row of effects shows, and who has them.
+#[derive(Clone, PartialEq)]
+pub struct Effects {
+    pub bearer: Bearer,
+    pub icons: Vec<EffectIcon>,
+}
+
+/// The picture of a buff, if its skill has one.
+pub fn buff_picture(buff: &BuffInstance) -> Option<EffectIcon> {
+    Some((buff.icon.clone()?, GaugeSource::Buff(buff.codename.clone())))
+}
+
+/// The pictures of ailments, the lowest bit first.
+pub fn ailment_pictures(ailments: BadStatus) -> impl Iterator<Item = EffectIcon> {
+    let ailments = ailments.ailments();
+    ailments.map(|ailment| (ailment_icon(ailment), GaugeSource::Ailment(ailment)))
+}
+
+/// Rebuild `row` as one picture of `side` for each of the `effects`, in order, which says under
+/// the pointer what it is (`skill_window::ui::update_skill_tooltip`). The buff row of the target
+/// window and the viewer of the pet mini info draw their rows with it.
+pub fn fill_effect_row(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    row: Entity,
+    effects: Option<&Effects>,
+    side: Val,
+) {
+    commands
+        .entity(row)
+        .despawn_related::<Children>()
+        .with_children(|row| {
+            let Some(effects) = effects else {
+                return;
+            };
+            for (icon, source) in &effects.icons {
+                row.spawn((
+                    BuffIcon(source.clone()),
+                    effects.bearer,
+                    Hovered::default(),
+                    Node {
+                        width: side,
+                        height: side,
+                        ..default()
+                    },
+                    ImageNode {
+                        image: asset_server.load(icon.clone()),
+                        image_mode: NodeImageMode::Stretch,
+                        ..default()
+                    },
+                ));
+            }
+        });
 }
 
 /// Fill the `CIFBuffViewer` row from the selected target's live
@@ -716,56 +767,34 @@ pub fn update_target_buff_row(
     targets: Query<&ActiveBuffs>,
     ailing: Query<&EntityAilments>,
     rows: Query<Entity, With<TwBuffRow>>,
-    mut shown: Local<(Vec<String>, u32)>,
+    mut shown: Local<Option<Effects>>,
     mut commands: Commands,
 ) {
     let Ok(row) = rows.single() else {
         return;
     };
-    let wanted: Vec<String> = selected
-        .0
-        .and_then(|entity| targets.get(entity).ok())
-        .map(|buffs| buff_icons(buffs.0.iter().map(|buff| buff.icon.clone())))
-        .unwrap_or_default();
-    // Debuffs come off the 0x3057 bad-status mask, the only live per-entity
-    // ailment source.
-    let ailments = selected
-        .0
-        .and_then(|entity| ailing.get(entity).ok())
-        .map(|a| a.0)
-        .unwrap_or_default();
-    if shown.0 == wanted && shown.1 == ailments.0 {
+    let wanted = selected.0.map(|body| {
+        let buffs = targets.get(body).ok().into_iter();
+        let buffs = buffs.flat_map(|buffs| buffs.0.iter().filter_map(buff_picture));
+        // Debuffs come off the 0x3057 bad-status mask, the only live per-entity
+        // ailment source.
+        let ailments = ailing.get(body).map(|a| a.0).unwrap_or_default();
+        Effects {
+            bearer: Bearer {
+                body,
+                is_own_pet: false,
+            },
+            // buffs first, then debuffs — the authored board keeps BLESS above CURSE
+            // (`hud/magic_state_board.rs`), so the same order reads consistently here
+            icons: buffs.chain(ailment_pictures(ailments)).collect(),
+        }
+    });
+    if *shown == wanted {
         return;
     }
-
     let side = Val::Px(ICON_SIZE * hud_scale());
-    // buffs first, then debuffs — the authored board keeps BLESS above CURSE
-    // (`hud/magic_state_board.rs`), so the same order reads consistently here
-    let icons: Vec<String> = wanted
-        .iter()
-        .cloned()
-        .chain(ailments.ailments().map(ailment_icon))
-        .collect();
-    commands
-        .entity(row)
-        .despawn_related::<Children>()
-        .with_children(|row| {
-            for icon in icons {
-                row.spawn((
-                    Node {
-                        width: side,
-                        height: side,
-                        ..default()
-                    },
-                    ImageNode {
-                        image: asset_server.load(icon),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                ));
-            }
-        });
-    *shown = (wanted, ailments.0);
+    fill_effect_row(&mut commands, &asset_server, row, wanted.as_ref(), side);
+    *shown = wanted;
 }
 
 // --- The page of a player in the suit of a job --------------------------------
@@ -1129,8 +1158,19 @@ mod tests {
     /// node for a buff whose skilldata row supplies no icon.
     #[test]
     fn buff_icons_follow_the_list_length_with_no_cap_and_no_padding() {
-        let lookup = |id: u32| (id != 7).then(|| format!("media://icon/{id}.ddj"));
-        let icons = |ids: &[u32]| buff_icons(ids.iter().map(|&id| lookup(id)));
+        let buff = |id: u32| BuffInstance {
+            codename: String::new(),
+            timer: Timer::default(),
+            loop_effects: Vec::new(),
+            icon: (id != 7).then(|| format!("media://icon/{id}.ddj")),
+            instance_id: None,
+            skill_id: None,
+            partner: None,
+        };
+        let icons = |ids: &[u32]| -> Vec<String> {
+            let pictures = ids.iter().filter_map(|&id| buff_picture(&buff(id)));
+            pictures.map(|(icon, _)| icon).collect()
+        };
         assert!(icons(&[]).is_empty());
         assert_eq!(icons(&[1, 2, 3]).len(), 3);
         // the unresolvable id contributes nothing rather than an empty slot

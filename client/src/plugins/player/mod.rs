@@ -1938,6 +1938,9 @@ fn play_skill_swings(
         // Its clips run slower by as much (`skills::tempo`), and so does its wind-up.
         let lasts = action_lasts(&speeds, swing.owner);
         let charge_secs = swing.charge_secs * lasts;
+        let skill = swing.skill_id;
+        let skill = skill.and_then(|id| tables.skill_data.get(&(id as i32)));
+        let is_last = skill.is_some_and(|skill| skill.ai_type() == b'D');
         let mut hit_times: Vec<f32> = Vec::new();
         let mut wrapper_entity = None;
         // How long the shot clip plays, so `RunningSwings` can tell "the next
@@ -1957,7 +1960,9 @@ fn play_skill_swings(
             let Some(mut movement) = movement else {
                 continue;
             };
-            if dead {
+            // The jars of a tomb have no clip for their death but that of the skill they
+            // cast then.
+            if dead && !is_last {
                 continue;
             }
             // A cast outranks every other one-shot, so this never refuses
@@ -3411,6 +3416,74 @@ mod test {
         assert_eq!(stands.get::<MovementAnims>().unwrap().current, u32::MAX);
     }
 
+    /// An app with what the clips of a body come from.
+    fn with_clips() -> App {
+        let mut app = App::new();
+        app.init_resource::<crate::plugins::map::objects::SroAnimationClips>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<SroResource>>()
+            .init_resource::<Assets<BskAsset>>()
+            .init_resource::<Assets<BanAsset>>();
+        app
+    }
+
+    /// A dead body plays no skill but the one that a monster casts as it dies.
+    #[test]
+    fn a_dead_body_casts_only_its_last_skill() {
+        let row = |id: u32, kind: u8| {
+            let mut row = vec!["0".to_string(); 119];
+            (row[1], row[67]) = (id.to_string(), kind.to_string());
+            (id as i32, crate::assets::textdata::test_row(row))
+        };
+        let skills = [row(1, b'P'), row(2, b'D')];
+        let mut app = with_clips();
+        app.init_resource::<Time>()
+            .init_resource::<PendingHits>()
+            .insert_resource(Tables {
+                skill_data: crate::plugins::textdata::ClientSkillData::from_rows(skills),
+                ..default()
+            })
+            .add_message::<SkillSwing>()
+            .add_message::<DamagePopup>()
+            .add_message::<SkillSwingStarted>()
+            .add_systems(Update, play_skill_swings);
+        let world = app.world_mut();
+        let stands = AnimationNodeIndex::new(0);
+        let body = (
+            SpawnedFromResource(Handle::default()),
+            MovementAnims::standing(stands, stands),
+            AnimationPlayer::default(),
+            AnimationGraphHandle::default(),
+            DeadWrapper,
+        );
+        let body = world.spawn(body).id();
+        let owner = world.spawn_empty().add_child(body).id();
+        for skill in [1, 2] {
+            world.write_message(SkillSwing {
+                owner,
+                skill_id: Some(skill),
+                codename: String::new(),
+                anim_group: None,
+                ready_anim_type: None,
+                wait_anim_type: None,
+                anim_type: None,
+                charge_secs: 0.0,
+                preparing_secs: 0.0,
+                flying_speed: None,
+                damage: None,
+                target: None,
+                popups: Vec::new(),
+                instance: None,
+            });
+        }
+        app.update();
+        let started = app.world().resource::<Messages<SkillSwingStarted>>();
+        let started = started.iter_current_update_messages();
+        let started: Vec<_> = started.map(|swing| swing.skill_id).collect();
+        assert_eq!(started, [Some(2)]);
+    }
+
     #[test]
     fn an_emote_ends_with_the_first_step() {
         let holds = |finished, gait| holds_the_body(ClipPriority::Emote, finished, false, gait);
@@ -3426,14 +3499,8 @@ mod test {
         use crate::plugins::combat::QueuedPopup;
 
         const BLOW: u32 = u32::MAX;
-        let mut app = App::new();
+        let mut app = with_clips();
         app.init_resource::<PlayerCommands>()
-            .init_resource::<crate::plugins::map::objects::SroAnimationClips>()
-            .init_resource::<Assets<AnimationClip>>()
-            .init_resource::<Assets<AnimationGraph>>()
-            .init_resource::<Assets<SroResource>>()
-            .init_resource::<Assets<BskAsset>>()
-            .init_resource::<Assets<BanAsset>>()
             .add_message::<AttackSwing>()
             .add_message::<AttackSwingStarted>()
             .add_message::<DamagePopup>()

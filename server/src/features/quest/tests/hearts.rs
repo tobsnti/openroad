@@ -2,13 +2,14 @@
 
 use packets::agent::ingame::SkillWithdrawalOffer;
 use packets::agent::party::PartySetup;
+use packets::agent::prelude::CloseTalkRequest;
 use packets::agent::quest::{QuestAbandonRequest, QuestRewardOffer, QuestRewardResponse};
 
 use super::{ask, choose, claim, menu, talk_to};
 use crate::features::inventory::api::held;
 use crate::features::quest::journal;
 use crate::features::testing::{
-    character, found_party, frames, npc_row, opcodes, row, shard, wire,
+    character, found_party, frames, npc, npc_row, opcodes, row, shard, wire,
 };
 use crate::quests::tests::given_hearts;
 use crate::store::{Character, Item, BAG_START};
@@ -118,10 +119,11 @@ fn a_dealer_gives_its_quest() {
         let offer = said(number, &["SN_TALK_COMMON_ACCEPT", "SN_TALK_COMMON_DENY"]);
         assert_eq!(ask_for_it(&mut world, session, model), [offer]);
         assert_eq!(choose(&mut world, session, 1), [first()]);
+        let unique_id = npc(&world, model);
+        ask(&mut world, session, CloseTalkRequest { unique_id }.into());
     }
     assert_eq!(journal::state(&world, uid, QUEST), None);
-    choose(&mut world, session, 0);
-    choose(&mut world, session, 0);
+    take(&mut world, session);
     assert_eq!(journal::state(&world, uid, QUEST), Some(journal::RUNNING));
 }
 

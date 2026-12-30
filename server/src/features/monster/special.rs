@@ -15,6 +15,7 @@ use packets::agent::ingame::{ActionKind, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
 
 use super::{fight, life};
+use crate::boosts::Boosts;
 use crate::features::combat::api as combat;
 use crate::nest::{Calls, OwnCast, Tactics, When};
 use crate::refdata::AttackSkill;
@@ -38,7 +39,7 @@ struct Special {
     /// The calls, by the step at which the helpers come.
     calls: BTreeMap<u64, Vec<Call>>,
     /// Who called each helper, by the helper's unique id.
-    callers: BTreeMap<u32, u32>,
+    callers: BTreeMap<u32, Caller>,
     /// The chests by the unique ids of Haroeris and Seth, who call them. Nobody can strike
     /// one: it dies when its caller does, and leaves its loot where it stands.
     chests: BTreeMap<u32, u32>,
@@ -75,8 +76,17 @@ impl Memory {
 #[derive(Clone, Copy)]
 struct Call {
     by: u32,
+    /// Who killed the caller, if it calls as it dies.
+    killer: Option<u32>,
     skill: u32,
     instance: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Caller {
+    uid: u32,
+    /// Whom the helper goes for as soon as it can: who killed the caller.
+    killer: Option<u32>,
 }
 
 /// What the original tells of a cast that is over at once has this word; a buff has another.
@@ -103,13 +113,40 @@ fn hurt(world: &mut World, _by: u32, uid: u32, damage: u32) {
     }
 }
 
-/// The character `killer` killed monster `uid`, and so its chest.
+/// The character `killer` killed monster `uid`, and so its chest. It casts its last skill on
+/// them.
 fn killed(world: &mut World, killer: u32, uid: u32) {
     let chest = world.state_mut::<Special>().chests.remove(&uid);
     forget(world, uid);
     if let Some(chest) = chest {
         combat::slay(world, (killer != 0).then_some(killer), chest);
     }
+    let Some(monster) = world.monster(uid).filter(|_| killer != 0) else {
+        return;
+    };
+    let skills = world.refdata().last_skills(monster.ref_id);
+    let drawn = world.chance().f32() * 100.0;
+    let Some(id) = last_of(&skills, drawn) else {
+        return;
+    };
+    let skill = world.refdata().attack_skill(id, None, &Boosts::default());
+    match skill.filter(AttackSkill::is_for_itself) {
+        Some(skill) => call(world, uid, &skill, Some(killer)),
+        None => combat::cast(world, uid, id, killer),
+    }
+}
+
+/// Which of `skills`, each with its weight, a monster casts as it dies, if it draws `drawn` of
+/// a hundred. What their weights leave is for none, and one without a weight is always cast
+/// when its turn comes [F OpenVSRO, e404152d5].
+fn last_of(skills: &[(u32, u32)], drawn: f32) -> Option<u32> {
+    let mut sum = 0;
+    let mut skills = skills.iter();
+    let last = skills.find(|(_, weight)| {
+        sum += weight;
+        *weight == 0 || sum as f32 >= drawn
+    });
+    last.map(|(id, _)| *id)
 }
 
 /// Monster `uid` is gone.
@@ -196,10 +233,12 @@ fn called_at(
 }
 
 /// Monster `uid` calls helpers or changes its shape with `skill`. Who sees it is told (0xB070,
-/// with no target); helpers come when it has cast it, the shape changes at once.
-pub(super) fn call(world: &mut World, uid: u32, skill: &AttackSkill) {
+/// with no target); helpers come when it has cast it, the shape changes at once. With a
+/// `killer` it calls as it dies of them.
+pub(super) fn call(world: &mut World, uid: u32, skill: &AttackSkill, killer: Option<u32>) {
     let call = Call {
         by: uid,
+        killer,
         skill: skill.cast.skill,
         instance: world.next_action(),
     };
@@ -234,11 +273,15 @@ fn step(world: &mut World) {
     }
 }
 
-/// The helpers of `call` come up around the caller (0xB071), unless it died or froze since.
+/// The helpers of `call` come up around the caller (0xB071), unless it froze since, or died of
+/// something else.
 fn bring(world: &mut World, call: Call) {
     let now = world.steps();
     let caller = world.monster(call.by);
-    let Some(caller) = caller.filter(|caller| caller.hp > 0 && caller.still_until <= now) else {
+    let Some(caller) = caller.filter(|caller| {
+        let can = caller.hp > 0 && caller.still_until <= now;
+        can || call.killer.is_some()
+    }) else {
         return;
     };
     let (at, body) = (caller.position, caller.data.radius);
@@ -304,7 +347,11 @@ fn bring(world: &mut World, call: Call) {
             if is_chest {
                 special.chests.insert(call.by, uid);
             } else {
-                special.callers.insert(uid, call.by);
+                let caller = Caller {
+                    uid: call.by,
+                    killer: call.killer,
+                };
+                special.callers.insert(uid, caller);
             }
         }
     }
@@ -329,27 +376,32 @@ fn place_name(caller: &str, skill: &str, helper: &str, kind: usize) -> Option<St
     Some(format!("{caller}_SUMMON{number}"))
 }
 
-/// Once a second: the helpers follow who called them, into its fight too. Those of one that is
-/// gone leave, but for those that still fight.
+/// Once a second: the helpers follow who called them, into its fight too. Those of one that
+/// called as it died go for who killed it. The helpers of one that is gone leave, but for those
+/// that still fight.
 fn tend(world: &mut World) {
     let now = world.steps();
     let callers = &world.state::<Special>().callers;
-    let callers: Vec<(u32, u32)> = callers.iter().map(|(uid, by)| (*uid, *by)).collect();
+    let callers: Vec<_> = callers.iter().map(|(uid, by)| (*uid, *by)).collect();
     for (uid, by) in callers {
         let is_calm = !fight::fights(world, uid);
-        let caller = world.monster(by).filter(|caller| caller.hp > 0);
-        let Some(at) = caller.map(|caller| caller.position) else {
+        let caller = world.monster(by.uid).filter(|caller| caller.hp > 0);
+        let at = caller.map(|caller| caller.position);
+        if at.is_none() && by.killer.is_none() {
             if is_calm {
                 life::take_away(world, uid);
             }
             continue;
-        };
+        }
         let helper = world
             .monster_mut(uid)
             .expect("it is forgotten when it is gone");
-        helper.home = at;
+        helper.home = at.unwrap_or(helper.home);
         let is_ready = is_calm && helper.new_until <= now && helper.still_until <= now;
-        if let Some(foe) = fight::foe(world, by).filter(|_| is_ready) {
+        let foe = by.killer.or_else(|| fight::foe(world, by.uid));
+        if let Some(foe) = foe.filter(|_| is_ready) {
+            let callers = &mut world.state_mut::<Special>().callers;
+            callers.insert(uid, Caller { killer: None, ..by });
             fight::open(world, uid, foe);
         }
     }
@@ -452,7 +504,7 @@ mod tests {
         assert_eq!(chosen(&mut world), [(161, None), (162, Some(1))].into());
         let all = world.refdata().monster_attacks(1933, 0);
         let turning = all.iter().find(|skill| skill.turns.is_some()).unwrap();
-        call(&mut world, mob, turning);
+        call(&mut world, mob, turning, None);
         assert_eq!(chosen(&mut world), [(163, None)].into());
         let shown = entity(mob, world.monster(mob).unwrap(), &world);
         let shown = shown.interaction.unwrap();
@@ -501,7 +553,7 @@ mod tests {
         refdata.add_shapes(tables).unwrap();
         let (mut world, _, hero, mob) = against(refdata, character("Hero", 985.0, 1419.0));
         let all = world.refdata().monster_attacks(1933, 0);
-        call(&mut world, mob, &all[0]);
+        call(&mut world, mob, &all[0], None);
         steps(&mut world, 1);
         let chest = world.monsters().find(|(uid, _)| *uid != mob);
         let (chest, at) = chest.map(|(uid, chest)| (uid, chest.position)).unwrap();
@@ -518,13 +570,19 @@ mod tests {
     fn helpers_fight_for_who_called_them() {
         let mut refdata = lair(MANGNYANG, "0");
         let own = [(77, "27"), (78, "2"), (83, "160"), (84, "161"), (85, "162")];
-        refdata
-            .add_characters(&monster_row(MONSTERS[0], &own))
-            .unwrap();
+        // Who is called bites like it, but has no call to draw.
+        let mut other = MONSTERS[0];
+        other[0] = "1954";
+        for of in [
+            monster_row(MONSTERS[0], &own),
+            monster_row(other, &own[..4]),
+        ] {
+            refdata.add_characters(&of).unwrap();
+        }
         let kind = [(1, "162"), (8, "2"), (12, "500"), (13, "500")];
         let kind = [&kind[..], &[(66, "80"), (67, "80")]].concat();
-        // `'ssou'`: two of the model 1933.
-        let calls = ["1936945013", "1933", "0", "2", "2"];
+        // `'ssou'`: two of the model 1954.
+        let calls = ["1936945013", "1954", "0", "2", "2"];
         let calls: Vec<_> = (69..).zip(calls).collect();
         refdata
             .add_skills(&row(119, &[kind, calls].concat()))
@@ -544,5 +602,57 @@ mod tests {
         }
         steps(&mut world, STEPS_PER_SECOND);
         assert_eq!(world.monsters().count(), 0);
+    }
+
+    /// The jars of a tomb have six skills for it, of which one weighs half of a hundred.
+    #[test]
+    fn a_monster_draws_what_it_casts_as_it_dies() {
+        let jar = [(1, 50), (2, 10)];
+        let drawn = [0.0, 50.0, 50.1, 60.0, 60.1].map(|drawn| last_of(&jar, drawn));
+        assert_eq!(drawn, [Some(1), Some(1), Some(2), Some(2), None]);
+        assert_eq!(last_of(&[(1, 0), (2, 100)], 99.0), Some(1));
+    }
+
+    /// Who kills a monster is struck by its last skill, gets the buff it is, or has to fight the
+    /// helper it calls.
+    #[test]
+    fn a_monster_casts_its_last_skill_on_who_kills_it() {
+        let kills = |last: String| {
+            let mut refdata = lair(MANGNYANG, "0");
+            let own = [(77, "27"), (78, "2"), (83, "162")];
+            let own = monster_row(MONSTERS[0], &own);
+            refdata.add_characters(&own).unwrap();
+            refdata.add_skills(&last).unwrap();
+            let (mut world, _, hero, mob) = against(refdata, character("Hero", 985.0, 1419.0));
+            combat::slay(&mut world, Some(hero), mob);
+            (world, hero, mob)
+        };
+        let hp = |world: &World, uid| world.player(uid).unwrap().character.hp;
+
+        // `'att'`
+        let strikes = skill("162", "68", &["6386804", "9", "100", "20", "20", "100"]);
+        let (world, hero, _) = kills(strikes);
+        let (unhurt, whole, _) = kills(skill("161", "68", &[]));
+        assert!(hp(&world, hero) < hp(&unhurt, whole));
+
+        // `'dura'` and `'dru'`
+        let buff = [(1, "162"), (8, "2"), (22, "1"), (23, "1"), (29, "1")];
+        let buff = [&buff[..], &[(66, "100"), (67, "68"), (68, "3")]].concat();
+        let params = [
+            (69, "1685418593"),
+            (70, "300000"),
+            (71, "6582901"),
+            (73, "5"),
+        ];
+        let (world, hero, _) = kills(row(119, &[&buff[..], &params].concat()));
+        assert_ne!(world.boosts(hero), unhurt.boosts(whole));
+
+        // `'ssou'`
+        let calls = skill("162", "68", &["1936945013", "1933", "0", "1", "1"]);
+        let (mut world, hero, mob) = kills(calls);
+        steps(&mut world, 5 * STEPS_PER_SECOND);
+        let helper = world.monsters().find(|(uid, it)| *uid != mob && it.hp > 0);
+        let (helper, _) = helper.expect("it was called");
+        assert_eq!(fight::foe(&world, helper), Some(hero));
     }
 }

@@ -29,6 +29,7 @@ use crate::world::World;
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Companions>();
     r.timer(Stage::Movement, walk_on);
+    r.on_suit(tell_owner_job);
 }
 
 /// The companions in the world, by their unique ids.
@@ -238,27 +239,6 @@ impl World {
         self.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
     }
 
-    /// The character `owner` put the suit of a job on, or took it off: whoever sees what
-    /// belongs to it is told (0x30CA), but not of its grab pet, which nobody can attack
-    /// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
-    /// said so.
-    pub(crate) fn tell_owner_job(&mut self, owner: u32) {
-        let job = job_state(job_of(self, owner));
-        let own = self.companions_of(owner);
-        let own = own.map(|(uid, companion)| (uid, companion.kind));
-        let own = own.filter(|(_, kind)| *kind != CosKind::GrabPet && !kind.is_of_a_quest());
-        for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
-            let state = PetStateUpdate {
-                unique_id: uid,
-                mask: 1,
-                state_bit0: Some(job),
-                state_bit1: None,
-            };
-            let observers = self.observers(uid);
-            self.broadcast(&observers, Packet::PetStateUpdate(state));
-        }
-    }
-
     /// The companion `uid` is at `place` at once. Whoever sees that place is shown
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
@@ -266,6 +246,27 @@ impl World {
         companion.walk = None;
         sight::put(self, uid, place);
         self.tell_stop(uid);
+    }
+}
+
+/// The character `owner` put the suit of a job on, or took it off: whoever sees what
+/// belongs to it is told (0x30CA), but not of its grab pet, which nobody can attack
+/// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
+/// said so.
+fn tell_owner_job(world: &mut World, owner: u32) {
+    let job = job_state(job_of(world, owner));
+    let own = world.companions_of(owner);
+    let own = own.map(|(uid, companion)| (uid, companion.kind));
+    let own = own.filter(|(_, kind)| *kind != CosKind::GrabPet && !kind.is_of_a_quest());
+    for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
+        let state = PetStateUpdate {
+            unique_id: uid,
+            mask: 1,
+            state_bit0: Some(job),
+            state_bit1: None,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::PetStateUpdate(state));
     }
 }
 
@@ -346,7 +347,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         *owner_bytes = owner_bytes.map(|(job, murderer, _)| (job, murderer, model));
     }
     let speeds = speeds(world, uid, companion);
-    SpawnedEntity {
+    let mut shown = SpawnedEntity {
         ref_id: companion.ref_id,
         unique_id: uid,
         position: ground.place(companion.walk, companion.position).into(),
@@ -370,7 +371,9 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         talk_options: Vec::new(),
         interaction: Some(Interaction::default()),
         kind,
-    }
+    };
+    world.complete_companion(uid, &mut shown);
+    shown
 }
 
 #[cfg(test)]

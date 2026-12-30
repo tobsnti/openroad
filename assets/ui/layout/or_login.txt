@@ -3,15 +3,11 @@ Interface Text
 // nothing: each block below names a control of the player's pstitle.txt and
 // gives only its rect (a placement, §6.1.6). The section line is where the
 // window stands, counted from the middle of the screen (WindowPlace::ScreenCenter).
+// As in the original's files, the first block lies on top.
 // Herkunft: [V capture-orig A-02-login.png, 800x600 client, measured 28-12-2026]:
 // the login window stands centred, its top 7 px below the middle of the screen.
 Section = Login,"0,102,288,191","0"
 {
-// Herkunft: pstitle.txt Title has it at 0,0,288,140 already; named to bring it in.
-GDR_STA_LOGINWINDOW:CIFStatic
-{
-Rect=RECT,"0,0,288,140"
-}
 // Herkunft: [V capture-orig A-02-login.png]: Connect 43 px from the window's
 // left edge, 150 px below its top (10 px under the window).
 GDR_BTN_OK:CIFButton
@@ -29,5 +25,11 @@ Rect=RECT,"152,150,91,41"
 GDR_STA_LOGO:CIFStatic
 {
 Rect=RECT,"17,-106,254,86"
+}
+// Herkunft: pstitle.txt Title has it at 0,0,288,140 already; named to bring it in.
+// Last, so it lies under the buttons and the logo (the first block is on top).
+GDR_STA_LOGINWINDOW:CIFStatic
+{
+Rect=RECT,"0,0,288,140"
 }
 }

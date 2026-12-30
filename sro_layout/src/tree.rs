@@ -195,6 +195,38 @@ impl LayoutDoc {
     }
 }
 
+/// Controls the program fills with a section of their own file: a
+/// `CIFSliderCtrl` holds section `Slider` (prev, thumb, next), whose rects
+/// count from the control. [U] The data names no `SubSection` for it; the
+/// link is the program's, and the template's rects fit the control's 120x24.
+const PARTS: [(&str, &str); 1] = [("CIFSliderCtrl", "Slider")];
+
+impl LayoutDoc {
+    /// Gives each control of a [`PARTS`] class its section as children. A
+    /// part's key gets the control's in front (`GDR_SLI_FIGURE/GDR_BTN_PREV`),
+    /// so it stays unique in the window.
+    pub fn fill_parts(&mut self) {
+        for (class, section) in PARTS {
+            let Some(part) = self.windows.iter().find(|w| w.section == section) else {
+                continue;
+            };
+            let part = part.root.clone();
+            for window in &mut self.windows {
+                for node in window.root.iter_mut().filter(|n| n.class == class) {
+                    let at = node.key.0.clone();
+                    node.children = part
+                        .iter()
+                        .map(|child| LayoutNode {
+                            key: CtlKey(format!("{at}/{}", child.key.0)),
+                            ..child.clone()
+                        })
+                        .collect();
+                }
+            }
+        }
+    }
+}
+
 impl LayoutWindow {
     fn from_section(section: &Section) -> Self {
         let [x, y, w, h] = section.rect;
@@ -582,6 +614,30 @@ Section = Create,"0,0,0,0","0"
     fn a_file_without_the_layout_header_is_no_layout() {
         let err = read_resinfo("effectsound.txt", b"1\tfoo\n", &Defines::default());
         assert_eq!(err.unwrap_err(), LayoutError::NotLayout);
+    }
+
+    /// Each slider holds the `Slider` section in its order, under keys of its
+    /// own; the template section itself stays.
+    #[test]
+    fn a_slider_holds_the_slider_section() {
+        let text = "Interface Text\nSection = Custom,\"0,0,0,0\",\"0\"\n{\n\
+            GDR_SLI_A:CIFSliderCtrl\n{\n}\nGDR_SLI_B:CIFSliderCtrl\n{\n}\n}\n\
+            Section = Slider,\"0,0,0,0\",\"0\"\n{\nGDR_BTN_THUMB:CIFButton\n{\n}\n\
+            GDR_BTN_PREV:CIFButton\n{\n}\n}\n";
+        let mut doc = read_resinfo("x.txt", text.as_bytes(), &Defines::default()).unwrap();
+        doc.fill_parts();
+        let template: Vec<&str> = doc.windows[1]
+            .root
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        for slider in &doc.windows[0].root {
+            let names: Vec<&str> = slider.children.iter().map(|n| n.name.as_str()).collect();
+            assert_eq!(names, template);
+            let first = &slider.children[0].key.0;
+            assert_eq!(*first, format!("{}/{}", slider.name, template[0]));
+        }
+        assert!(doc.duplicate_keys().is_empty());
     }
 
     #[test]

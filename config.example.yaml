@@ -51,7 +51,8 @@ window_settings:
   # of bevy's MonitorSelection cannot be written in this file: config-rs 0.14
   # cannot build a newtype enum variant from YAML (see #539).
   monitor: Primary
-  # How finished frames reach the display - this is the VSync switch.
+  # How finished frames reach the display - this is the VSync switch, and it
+  # applies live.
   #
   #   immediate     present as soon as a frame is ready; may tear. The default,
   #                 and the only mode that reports a true throughput number,
@@ -63,10 +64,11 @@ window_settings:
   #   auto_vsync    fifo_relaxed if available, else fifo.
   #   auto_no_vsync immediate, else mailbox, else fifo.
   #
-  # NOTE: this is a request, not a guarantee. Bevy falls back silently when the
-  # surface does not support a mode - immediate degrades to fifo with no log
-  # line - so the only way to know which mode is live is behaviour: on a 75 Hz
-  # display, fifo caps the frame at 13.33 ms and immediate does not.
+  # NOTE: this is a request, not a guarantee. Bevy falls back when the surface
+  # does not support a mode - immediate degrades to fifo - and logs it as one
+  # info line ("PresentMode Immediate requested but not available"). The auto_*
+  # modes fall back without a line. Behaviour tells too: on a 75 Hz display,
+  # fifo caps the frame at 13.33 ms and immediate does not.
   present_mode: immediate
   # Swapchain depth: how many frames the GPU may have in flight before the
   # renderer must wait for one to finish presenting. Unset uses the driver
@@ -361,11 +363,11 @@ graphics:
   # single-sampled; ultra uses 4 (Bevy's own default, and what this shipped
   # with before). The value applies to every camera drawing to the window at
   # once (they must agree — see `camera::apply_window_camera_msaa`); the
-  # offscreen portrait and paper-doll rigs are unaffected.
+  # offscreen portrait and paper-doll rigs are unaffected. Applies live.
   # msaa: 1
   # FXAA post pass on the window cameras: a full-screen pass (~1 ms at
   # 1920x1080 on an integrated GPU) and the only edge smoothing once msaa is 1.
-  # Applies to cameras spawned afterwards (the next scene).
+  # Applies live.
   # fxaa: true
   # Contrast-adaptive sharpening behind FXAA, 0.0 (off) to 1.0. The two cheap
   # quality levers above both pay in sharpness - fxaa blurs edges, a
@@ -375,7 +377,7 @@ graphics:
   # backend too. 0.6 is bevy's default; above 1.0 it would only add artifacts
   # and is clamped. The original client has no post-processing: this is a
   # deliberate readability improvement (ADR 0009), and 0.0 turns it off
-  # entirely. Applies to cameras spawned afterwards (the next scene).
+  # entirely. Applies live.
   # sharpening: 0.6
   # How much of each world texture's mip chain is uploaded: full | half |
   # quarter. half starts model textures and ground tiles one level down (half
