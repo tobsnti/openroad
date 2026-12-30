@@ -110,7 +110,8 @@ pub struct ErrorRow {
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
 /// 0xB168, an item that is not used, by 0xB04C, and a trade between two players
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
-/// a text that our server refuses with what this client can ask for. Our server's
+/// a text that our server refuses with what this client can ask for, and the codes of
+/// the job, the trade and the bag that the original has a text for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
 /// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x18AB`, `0x1C0D`) have
 /// none in the original either [F OpenVSRO, e404152d5].
@@ -955,7 +956,8 @@ const NOT_TO_THE_ROC: &str =
 /// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
 /// the other side refuses. The rows are the codes with a text that the original
 /// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
-/// `0x1C0F`) have none in the original either.
+/// `0x1C0F`) have none in the original either. The row `0x1C17` is a job request that
+/// a quest blocks [F OpenVSRO, e404152d5].
 const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0000,
@@ -2455,8 +2457,11 @@ const NOTICE: &[ErrorRow] = &[
 ];
 
 /// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3, 0xB0E5
-/// and 0xB0E6. Our server's `OTHER_GUILD`, `NO_JOB` and `NO_REWARD`, which this client never
-/// asks for, have no text in the original either [F OpenVSRO, e404152d5].
+/// and 0xB0E6, and the job's other refusals: a teleport with a transport (`0x4810`), a job
+/// request that a quest blocks (`0x4817`), the thieves' town for another job (`0x4818`)
+/// and a job suit without a guild (`0x4821`). Our server's `OTHER_GUILD`, `NO_JOB` and
+/// `NO_REWARD`, which this client never asks for, have no text in the original either
+/// [F OpenVSRO, e404152d5].
 const JOB: &[ErrorRow] = &[
     ErrorRow {
         code: job_error::NOT_NEAR,
