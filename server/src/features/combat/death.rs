@@ -34,7 +34,7 @@ use packets::Packet;
 use super::{attack, knockdown, penalty, recovery, stance};
 use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
-use crate::gameworld;
+use crate::gameworld::HALL;
 use crate::outfit::is_robbed_by;
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
@@ -392,10 +392,10 @@ fn lives(world: &mut World, uid: u32) {
 /// The character `uid`, which has just come to where it is or stood up there, is untouchable for as
 /// long as that place gives it.
 fn spare_at_first(world: &mut World, uid: u32) {
-    let region = world.player(uid).expect("it is there").character.position.region;
+    let at = world.player(uid).expect("it is there").character.position;
     let time = if world.in_war(uid) {
         UNTOUCHABLE_IN_WAR
-    } else if region == gameworld::HALL {
+    } else if at.region == HALL {
         UNTOUCHABLE_IN_THE_HALL
     } else {
         UNTOUCHABLE_STEPS
@@ -420,6 +420,13 @@ pub(crate) fn spare(world: &mut World, uid: u32, time: u64) {
         &observers,
         state(uid, STATE_KIND_BODY, BODY_STATE_UNTOUCHABLE),
     );
+}
+
+/// The character `uid` can be struck and can strike at once, and nobody is told: for the tests of
+/// what else happens to a character that has just come.
+#[cfg(test)]
+pub(crate) fn unspare(world: &mut World, uid: u32) {
+    world.state_mut::<Risen>().untouchable.remove(&uid);
 }
 
 /// Ends each untouchability whose time is up (body state 0), and has whoever has lain long

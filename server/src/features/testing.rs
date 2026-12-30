@@ -17,6 +17,7 @@ use packets::agent::pet::COS_HGP_FULL;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
+use super::combat::api::unspare;
 use super::travel::api::start_teleport;
 use crate::companion::{Companion, Task};
 use crate::persist::ask_account;
@@ -198,12 +199,19 @@ pub(crate) fn on_store(
     World::with(registrar, store, refdata, 1)
 }
 
-/// The character `name` comes into the game; its session and its unique id.
+/// The character `name` comes into the game; its session and its unique id. Whoever sees it was
+/// told that it is untouchable, but it is not: the test is about something else.
 pub(crate) fn enter(world: &mut World, name: &str) -> (SessionId, u32) {
     let session = loading(world, name);
+    (session, loaded(world, session))
+}
+
+/// The client of `session` has loaded the world, as in [`enter`]; its character's unique id.
+fn loaded(world: &mut World, session: SessionId) -> u32 {
     world.receive(session, 0x3012, Bytes::new());
     let uid = world.uid(session).expect("the character is in the game");
-    (session, uid)
+    unspare(world, uid);
+    uid
 }
 
 /// [`enter`] up to where the client loads the world: it was sent the
@@ -296,11 +304,10 @@ pub(crate) fn depart(world: &mut World, uid: u32) {
 }
 
 /// The client of `session` loads the place its character teleports to, and the
-/// character comes back; its new unique id.
+/// character comes back, as in [`enter`]; its new unique id.
 pub(crate) fn arrive(world: &mut World, session: SessionId) -> u32 {
     world.receive(session, 0x34B6, Bytes::new());
-    world.receive(session, 0x3012, Bytes::new());
-    world.uid(session).expect("the character came back")
+    loaded(world, session)
 }
 
 /// `packet` from the client of `session`.
