@@ -12,7 +12,7 @@
 use bevy::prelude::*;
 use sro_layout::tree::{LayoutNode, LayoutWindow};
 
-use crate::layout::{spawn_node, LayoutEntities};
+use crate::layout::{LayoutEntities, spawn_node};
 use crate::node::abs_node;
 use crate::strings::UiStrings;
 
@@ -89,7 +89,7 @@ pub(crate) mod test {
     use bevy::ui::{ComputedNode, UiGlobalTransform};
     use sro_layout::preprocess::Defines;
     use sro_layout::resinfo::DEFINE_FILE;
-    use sro_layout::tree::{read_resinfo, CtlKey, IRect};
+    use sro_layout::tree::{CtlKey, IRect, read_resinfo};
     use sro_textdata::decode_textdata;
 
     use bevy::asset::RenderAssetUsages;
@@ -98,7 +98,7 @@ pub(crate) mod test {
 
     use super::*;
     use crate::layout::{
-        media_path, uv_pixel_rect, HudLayoutPlugin, LayoutArt, LayoutFrame, FRAME_PIECES,
+        FRAME_PIECES, HudLayoutPlugin, LayoutArt, LayoutFrame, media_path, uv_pixel_rect,
     };
 
     /// Image sizes by Media path (`interface/x/box.ddj`), as the loader would
@@ -457,14 +457,18 @@ pub(crate) mod test {
         assert_eq!(pieces, 6);
     }
 
-    /// The data names the left piece of a bar. The caps keep the shape of their art.
     #[test]
     fn a_bar_has_two_caps_and_a_middle() {
+        ["left", "mid", "right"].map(bar_named_by);
+    }
+
+    /// The data names one of the three pieces. The caps keep the shape of their art.
+    fn bar_named_by(piece: &str) {
         let mut window = fixture();
         let node = window.root.iter_mut().find(|n| n.name == "GDR_BOX");
         let node = node.unwrap();
         node.class = "CNIFBarWnd".into();
-        node.art = Art::Image("interface\\x\\bar_left.ddj".into());
+        node.art = Art::Image(format!("interface\\x\\bar_{piece}.ddj"));
         let mut app = ui_app();
         let (_, spawned) = spawn(&mut app, &window, 2.0);
         let world = app.world_mut();
@@ -642,11 +646,7 @@ pub(crate) mod test {
                         && mu.y == ru.y
                         && ld.y == md.y
                         && md.y == rd.y;
-                    if lined_up {
-                        "8, slice"
-                    } else {
-                        "8"
-                    }
+                    if lined_up { "8, slice" } else { "8" }
                 }
                 NO_MIDS => "6, no mids",
                 CORNERS => "4 corners",

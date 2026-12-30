@@ -14,6 +14,7 @@ use crate::plugins::hud::npc_dialog::arena::{ArenaRound, ChooseArena};
 use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
 use crate::scenes::SceneState;
 
+mod members;
 mod news;
 mod rules;
 #[cfg(test)]
@@ -79,11 +80,7 @@ fn register(
     }
 }
 
-fn cancel(
-    _: On<Activate>,
-    mut registering: ResMut<Registering>,
-    mut question: ResMut<YesNo>,
-) {
+fn cancel(_: On<Activate>, mut registering: ResMut<Registering>, mut question: ResMut<YesNo>) {
     registering.0 = None;
     question.withdraw(Asker::Arena);
 }
@@ -101,7 +98,15 @@ impl Plugin for ArenaEntryPlugin {
             .add_systems(OnExit(SceneState::GameWorld), forget)
             .add_systems(
                 Update,
-                (begin, register, rules::sync_window, rules::show, news::tell)
+                (
+                    begin,
+                    register,
+                    members::sync_window,
+                    members::write_lists,
+                    rules::sync_window,
+                    rules::show,
+                    news::tell,
+                )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
             );

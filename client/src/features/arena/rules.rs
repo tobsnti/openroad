@@ -66,8 +66,8 @@ pub(super) fn sync_window(
         return;
     };
     add_lit_plates(&mut parts, PLATE);
-    let mut games = ArenaGame::ALL.iter().copied();
-    let mut games = games.by_ref().filter(|game| round.games & game.bit() != 0);
+    let games = ArenaGame::ALL.into_iter();
+    let mut games = games.filter(|game| round.games & game.bit() != 0);
     for part in &mut parts {
         if SCROLL_BARS.contains(&part.id) {
             continue;
@@ -77,13 +77,18 @@ pub(super) fn sync_window(
             part.valign = 0;
         }
         let (control, text) = files.spawn(part, window);
-        let mut made = files.commands.entity(control);
+        if !part.children.is_empty() {
+            spawn_row(&mut files, &part.children, control, games.next());
+        }
         match (part.id, text) {
-            (REGISTER, _) => _ = made.observe(ask),
-            (CANCEL, _) => _ = made.observe(cancel),
-            (DESCRIPTION, Some(text)) => _ = files.commands.entity(text).insert(Description),
-            _ if !part.children.is_empty() => {
-                spawn_row(&mut files, &part.children, control, games.next());
+            (REGISTER, _) => {
+                files.commands.entity(control).observe(ask);
+            }
+            (CANCEL, _) => {
+                files.commands.entity(control).observe(cancel);
+            }
+            (DESCRIPTION, Some(text)) => {
+                files.commands.entity(text).insert(Description);
             }
             _ => {}
         }
@@ -105,16 +110,18 @@ fn spawn_row(files: &mut FileWindows, parts: &[LayoutNode], row: Entity, game: O
         files.commands.entity(row).insert(button()).observe(pick);
     }
     for part in parts {
-        let (control, text) = files.spawn(part, row);
-        if part.id == LIT_PLATE {
-            files.commands.entity(control).insert(Visibility::Hidden);
+        if part.id == LIT_PLATE && game.is_none() {
+            continue;
         }
+        let (control, text) = files.spawn(part, row);
         match (part.id, game, text) {
-            (LIT_PLATE, Some(game), _) => _ = files.commands.entity(control).insert(Lit(game)),
+            (LIT_PLATE, Some(game), _) => {
+                let lit = (Lit(game), Visibility::Hidden);
+                files.commands.entity(control).insert(lit);
+            }
             (NAME, Some(game), Some(text)) => {
                 let (key, english) = game_label(game);
-                let name = files.tables.ui_strings.get_or(key, english);
-                let name = Text::new(name);
+                let name = Text::new(files.tables.ui_strings.get_or(key, english));
                 files.commands.entity(text).insert(name);
             }
             _ => {}
@@ -146,18 +153,13 @@ pub(super) fn show(
     mut plates: Query<(&Lit, &mut Visibility)>,
     mut descriptions: Query<&mut Text, With<Description>>,
 ) {
-    let picked = registering
-        .0
-        .as_ref()
-        .and_then(|registration| registration.game);
-    let Some(picked) = picked else {
-        return;
-    };
+    let registration = registering.0.as_ref();
+    let picked = registration.and_then(|registration| registration.game);
     for (Lit(game), mut visibility) in &mut plates {
-        visibility.set_if_neq(shown_if(*game == picked));
+        visibility.set_if_neq(shown_if(Some(*game) == picked));
     }
-    let (key, english) = description(picked);
-    let words = tables.ui_strings.get_or(key, english);
+    let words = picked.map(description);
+    let words = words.map_or("", |(key, english)| tables.ui_strings.get_or(key, english));
     for mut text in &mut descriptions {
         if text.0 != words {
             text.0 = words.to_owned();

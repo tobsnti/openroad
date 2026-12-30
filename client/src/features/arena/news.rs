@@ -48,8 +48,8 @@ const BACK_IN: &str = "10";
 
 pub(super) fn tell(mut updates: MessageReader<ArenaUpdate>, mut teller: NewsTeller) {
     for update in updates.read() {
-        for news in news(update, &teller) {
-            teller.tell(news);
+        for line in news(update, &teller) {
+            teller.tell(line);
         }
     }
 }
