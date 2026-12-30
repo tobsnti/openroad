@@ -40,7 +40,7 @@ use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
-use crate::plugins::unseen::{hide_grab_pets, Unseen};
+use crate::plugins::unseen::{hide_unwanted, Unseen, UnseenPlugin};
 use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
@@ -86,7 +86,8 @@ pub struct EntitySelectionPlugin;
 
 impl Plugin for EntitySelectionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<crate::plugins::config::selection::HighlightColors>()
+        app.add_plugins(UnseenPlugin)
+            .init_resource::<crate::plugins::config::selection::HighlightColors>()
             .init_resource::<crate::plugins::config::selection::SelectionDecalColors>()
             .add_systems(
                 PreUpdate,
@@ -107,7 +108,7 @@ impl Plugin for EntitySelectionPlugin {
                 Update,
                 (
                     enable_entity_picking_camera,
-                    hide_grab_pets,
+                    hide_unwanted,
                     tag_hoverable_entities,
                     maintain_hit_proxies,
                     untarget_entities,
@@ -777,8 +778,8 @@ mod tests {
     use crate::plugins::capes::WornCape;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::net::entities::NetworkEntities;
-    use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::Player;
+    use crate::plugins::siege_sides::tests::at_peace;
     use packets::agent::cape::Cape;
 
     #[test]
@@ -896,13 +897,13 @@ mod tests {
             (Monster, Cape::Red, None, true, CTRL, [0, 0]),
         ] {
             let mut app = App::new();
+            at_peace(&mut app);
             app.add_message::<AttackOrder>()
                 .add_message::<PickupOrder>()
                 .add_message::<TalkOrder>()
                 .init_resource::<ChatState>()
                 .init_resource::<SelectedEntity>()
                 .init_resource::<NetworkEntities>()
-                .init_resource::<GuildRoster>()
                 .add_systems(Update, update_selection);
             let world = app.world_mut();
             let mut keys = ButtonInput::default();
