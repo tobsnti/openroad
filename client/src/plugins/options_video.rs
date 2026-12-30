@@ -74,8 +74,8 @@ const ROW_H: f32 = 22.0;
 /// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
 /// (`ifverticalscroll.txt`).
 const BAR: f32 = 16.0;
-/// The name column of a row: 180 px holds the widest label, "Grass Sight Range
-/// (openroad)" at 167 px in Arimo 12 px, which the original's 146
+/// The name column of a row: 180 px holds the widest label, "Dynamic Resolution
+/// (openroad)" at 174 px in Arimo 12 px, which the original's 146
 /// (`ifvideooptionslot.txt:56`) would cut. The value column keeps 132 px:
 /// 336 list - 16 bar - 8 padding - 180.
 const NAME_W: f32 = 180.0;
@@ -918,6 +918,9 @@ pub(crate) enum ExtraRow {
     /// answer to "can I have DLSS": it needs no vendor and no SDK, and it
     /// works on every backend we run on.
     RenderScale,
+    /// `graphics.dynamic_resolution.enabled`: the render scale follows the
+    /// frame time, starting at [`ExtraRow::RenderScale`]'s value. Live.
+    DynamicResolution,
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus, 0 for none. Live (`frame_pacing`).
     FpsLimit,
@@ -933,9 +936,10 @@ pub(crate) enum ExtraRow {
     Preset,
 }
 
-const EXTRA_ROWS: [ExtraRow; 6] = [
+const EXTRA_ROWS: [ExtraRow; 7] = [
     ExtraRow::Preset,
     ExtraRow::RenderScale,
+    ExtraRow::DynamicResolution,
     ExtraRow::FpsLimit,
     ExtraRow::FoliageMode,
     ExtraRow::FoliageDensity,
@@ -967,6 +971,7 @@ impl ExtraRow {
             ExtraRow::FoliageSightRange => "Grass Sight Range (openroad)",
             ExtraRow::Preset => "Graphics Preset (openroad)",
             ExtraRow::RenderScale => "Render Scale (openroad)",
+            ExtraRow::DynamicResolution => "Dynamic Resolution (openroad)",
             ExtraRow::FpsLimit => "FPS Limit (openroad)",
         }
     }
@@ -978,6 +983,7 @@ impl ExtraRow {
         match self {
             ExtraRow::Preset => None,
             ExtraRow::RenderScale => Some(Extra::RenderScale),
+            ExtraRow::DynamicResolution => Some(Extra::DynamicResolution),
             ExtraRow::FpsLimit => Some(Extra::FpsLimit),
             ExtraRow::FoliageMode => Some(Extra::FoliageMode),
             ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
@@ -995,6 +1001,12 @@ impl ExtraRow {
             ExtraRow::RenderScale => {
                 "Size of the 3D view against the window. Below 100% buys frames, \
                  above 100% supersamples at a cost that grows with the square of the scale."
+            }
+            ExtraRow::DynamicResolution => {
+                "The 3D view's resolution follows the frame time: it drops while frames run \
+                 slow and the graphics card is the reason, and climbs back when there is \
+                 room, within the bounds of config.yaml (50% to 100% unless you set them). \
+                 Render Scale is where it starts."
             }
             ExtraRow::FpsLimit => {
                 "Caps the frame rate while the window has focus. Unlimited draws as fast as \
@@ -1041,6 +1053,13 @@ impl ExtraRow {
                     format!("{percent:.0}% (upscaled)")
                 } else {
                     "100% (native)".to_string()
+                }
+            }
+            ExtraRow::DynamicResolution => {
+                if config.graphics.dynamic_resolution.enabled {
+                    "On".to_string()
+                } else {
+                    "Off".to_string()
                 }
             }
             ExtraRow::FpsLimit => {
@@ -2363,6 +2382,29 @@ mod tests {
         );
         config.window_settings.fps_limit = 144.0;
         assert_eq!(ExtraRow::FpsLimit.value_text(&config, &options), "144 fps");
+    }
+
+    /// A switch: one click turns it over, a second turns it back, and the row
+    /// reads as a word either way.
+    #[test]
+    fn the_dynamic_resolution_row_is_a_switch() {
+        let enabled = |app: &App| {
+            app.world()
+                .resource::<ClientConfig>()
+                .graphics
+                .dynamic_resolution
+                .enabled
+        };
+        let mut app = settled();
+        let before = enabled(&app);
+        assert_eq!(
+            shown(&app, ExtraRow::DynamicResolution),
+            if before { "On" } else { "Off" }
+        );
+        click(&mut app, ExtraRow::DynamicResolution);
+        assert_eq!(enabled(&app), !before);
+        click(&mut app, ExtraRow::DynamicResolution);
+        assert_eq!(enabled(&app), before);
     }
 
     /// One lap hands the choice back to `config.yaml`. Without that step a

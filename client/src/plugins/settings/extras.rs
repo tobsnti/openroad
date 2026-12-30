@@ -34,6 +34,10 @@ pub enum Extra {
     /// [`RenderScale::factor`], the scale in effect, so a hand-edited value
     /// outside the range shows where it landed.
     RenderScale,
+    /// `graphics.dynamic_resolution.enabled`, kept as 0 or 1: the render scale
+    /// follows the frame time between the config's own bounds
+    /// (`plugins::dynamic_resolution`). Live.
+    DynamicResolution,
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus; 0 is no cap. `plugins::frame_pacing` applies it live.
     FpsLimit,
@@ -47,9 +51,10 @@ pub enum Extra {
 }
 
 impl Extra {
-    pub const ALL: [Extra; 6] = [
+    pub const ALL: [Extra; 7] = [
         Extra::CautionPercent,
         Extra::RenderScale,
+        Extra::DynamicResolution,
         Extra::FpsLimit,
         Extra::FoliageMode,
         Extra::FoliageDensity,
@@ -61,6 +66,7 @@ impl Extra {
         match self {
             Extra::CautionPercent => "hud.low_vitals_caution_percent",
             Extra::RenderScale => "graphics.render_scale",
+            Extra::DynamicResolution => "graphics.dynamic_resolution.enabled",
             Extra::FpsLimit => "window_settings.fps_limit",
             Extra::FoliageMode => "graphics.foliage.mode",
             Extra::FoliageDensity => "graphics.foliage.density",
@@ -76,6 +82,7 @@ impl Extra {
             // 1.0 is the native default and sits in the middle: the two below
             // buy frames, the two above spend them on supersampling
             Extra::RenderScale => &[0.5, 0.75, 1.0, 1.5, 2.0],
+            Extra::DynamicResolution => &[0.0, 1.0],
             // the rates displays run at `[U]`: the original has no cap to copy
             Extra::FpsLimit => &[0.0, 30.0, 60.0, 120.0, 144.0, 240.0],
             Extra::FoliageMode => &[0.0, 1.0, 2.0, 3.0],
@@ -95,6 +102,7 @@ impl Extra {
             Extra::CautionPercent => "%",
             Extra::FpsLimit => " fps",
             Extra::RenderScale
+            | Extra::DynamicResolution
             | Extra::FoliageMode
             | Extra::FoliageDensity
             | Extra::FoliageSightRange => "",
@@ -106,6 +114,13 @@ impl Extra {
         match self {
             Extra::CautionPercent => f32::from(config.hud.low_vitals_caution_percent),
             Extra::RenderScale => config.graphics.render_scale.factor(),
+            Extra::DynamicResolution => {
+                if config.graphics.dynamic_resolution.enabled {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             Extra::FpsLimit => config.window_settings.fps_limit,
             Extra::FoliageMode => match config.graphics.foliage.mode {
                 FoliageMode::Off => 0.0,
@@ -122,6 +137,7 @@ impl Extra {
         match self {
             Extra::CautionPercent => config.hud.low_vitals_caution_percent = value as u8,
             Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
+            Extra::DynamicResolution => config.graphics.dynamic_resolution.enabled = value >= 0.5,
             Extra::FpsLimit => config.window_settings.fps_limit = value,
             Extra::FoliageMode => {
                 config.graphics.foliage.mode = match value as usize {
