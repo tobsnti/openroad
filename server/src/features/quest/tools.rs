@@ -12,8 +12,10 @@ use packets::agent::quest::{
     QuestGatheringBegin, QuestGatheringCancelRequest, QuestGatheringCancelResponse, QuestNotice,
 };
 
+use super::catch::{self, NO_TARGET};
 use super::foe::come_up;
-use super::{catch, journal, snare};
+use super::{journal, snare, trial};
+use crate::features::combat::api::stands;
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
 use crate::quests::{Foe, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
@@ -29,6 +31,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.handle(stop, Phases::GAME);
     r.on_kill(|world, _, uid| forget(world, uid));
     r.on_dismiss(forget);
+    r.on_items(found);
     r.timer(Stage::Timers, tick);
 }
 
@@ -76,10 +79,15 @@ fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
     })
 }
 
-/// The tool that `item` is for the character `uid`, or the key of what its client shows if
-/// it cannot be used now.
-fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
-    let character = &world.player(uid).ok_or(CANNOT)?.character;
+/// Whether the tool `item` is gone when the character `uid` uses it now, or the key of what its
+/// client shows if it cannot be used.
+fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
+    let player = world.player(uid).ok_or(CANNOT)?;
+    let character = &player.character;
+    let skill = world.refdata().skill_of_item(item);
+    if skill.is_some_and(|skill| trial::stands(world, uid, skill).is_some()) {
+        return snare::fits(world, uid, item).map(|()| true);
+    }
     let Some((_, tool)) = needed(world, uid, item) else {
         let quests = world.refdata().quests().iter();
         let taken = quests.filter(|quest| journal::state(world, uid, quest.id).is_some());
@@ -101,11 +109,22 @@ fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
     if !near && !tool.places.is_empty() {
         return Err(tool.elsewhere.as_deref().unwrap_or(CANNOT));
     }
+    if let Some((monsters, reach)) = &tool.on {
+        let target = world.selected(player.session).ok_or(NO_TARGET)?;
+        let monster = world.monster(target).ok_or(NO_TARGET)?.ref_id;
+        let (there, _) = stands(world, target).ok_or(NO_TARGET)?;
+        if distance(character.position, there) > *reach {
+            return Err(CANNOT);
+        }
+        if !monsters.contains(&monster) {
+            return Err(tool.elsewhere.as_deref().unwrap_or(CANNOT));
+        }
+    }
     if tool.calls.is_empty() && character.free_slots().next().is_none() {
         return Err(tool.no_room.as_deref().unwrap_or(FULL));
     }
     snare::fits(world, uid, item)?;
-    Ok(tool)
+    Ok(!tool.stays())
 }
 
 /// Whether one of the tools `item` is gone when the character `uid` uses it now. If it
@@ -115,7 +134,7 @@ fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
         return thrown;
     }
     let text = match can(world, uid, item) {
-        Ok(tool) => return Ok(!tool.stays()),
+        Ok(gone) => return Ok(gone),
         Err(text) => text.to_owned(),
     };
     tell(world, uid, Some(text));
@@ -169,7 +188,6 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
     let Some(player) = world.player(uid) else {
         return false;
     };
-    let session = player.session;
     if player.character.free_slots().next().is_none() {
         tell(world, uid, tool.no_room.or(Some(FULL.to_owned())));
         return false;
@@ -186,12 +204,31 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
             return false;
         }
     };
-    let Ok(held) = stow(world, uid, Item::one(0, found), GIVEN) else {
+    let has = find(world, uid, found);
+    if has {
+        tell(world, uid, told);
+    }
+    has
+}
+
+/// The character `uid` has a piece more of `item`, if its bag has room for that.
+pub(super) fn find(world: &mut World, uid: u32, item: u32) -> bool {
+    let Some(session) = world.session_of(uid) else {
         return false;
     };
-    tell_given(world, session, &held);
-    tell(world, uid, told);
-    true
+    let held = stow(world, uid, Item::one(0, item), GIVEN);
+    if let Ok(held) = &held {
+        tell_given(world, session, held);
+    }
+    held.is_ok()
+}
+
+/// The character `uid` has `more` of the item `ref_id` in its bag, or fewer. Of a tool that it
+/// got it may read what that is for.
+fn found(world: &mut World, uid: u32, ref_id: u32, more: i32) {
+    let tool = needed(world, uid, ref_id).filter(|_| more > 0);
+    let text = tool.and_then(|(_, tool)| tool.found.clone());
+    tell(world, uid, text);
 }
 
 /// The monsters `models` come up around the character `uid`, so many of each.
