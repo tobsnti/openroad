@@ -19,7 +19,6 @@ const TO_GATE: Duration = Duration::from_secs(10);
 const TO_CAMP: Duration = Duration::from_secs(30);
 
 const SIZE: (f32, f32) = (400.0, 86.0);
-const LINE: (f32, f32, f32, f32) = (0.0, 50.0, 400.0, 16.0);
 
 /// The box on the screen.
 #[derive(Component)]
@@ -71,7 +70,7 @@ fn open(
     let line = boxes.commands.spawn((line, Pickable::IGNORE)).id();
     let middle = Node {
         justify_content: JustifyContent::Center,
-        ..plate_node(LINE)
+        ..plate_node((0.0, 50.0, SIZE.0, 16.0))
     };
     let middle = (middle, Pickable::IGNORE, ChildOf(on.plate));
     boxes.commands.spawn(middle).add_child(line);

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
+use sro_textdata::media_path;
 
 use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::MessageBoxes;
@@ -111,10 +112,8 @@ fn run(
         let (minutes, seconds) = (left / 60, left % 60);
         let digits = [minutes / 10, minutes % 10, seconds / 10, seconds % 10];
         for (control, digit) in face.digits.into_iter().zip(digits) {
-            boxes.picture(
-                control,
-                format!("media://interface/timer/timer_{digit}.ddj"),
-            );
+            let picture = media_path(&format!("interface/timer/timer_{digit}.ddj"));
+            boxes.picture(control, picture);
         }
     }
 }

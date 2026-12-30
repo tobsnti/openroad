@@ -410,6 +410,7 @@ mod tests {
             chase: 300.0,
             sight,
             aggressive: true,
+            relentless: false,
         };
         assert_eq!(Tactics::alone(&rows, 1933, 0), of(1, 100.0));
         assert_eq!(Tactics::alone(&rows, 1933, 4), of(3, 150.0));
