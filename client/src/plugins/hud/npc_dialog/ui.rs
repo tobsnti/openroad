@@ -43,7 +43,8 @@ use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_AIDE,
-    FORTRESS_MANAGER, FORTRESS_OFFICIAL, GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
+    FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD, MAGIC_OPTION,
+    ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
@@ -111,6 +112,10 @@ const SAFE_TRADES: (&str, &str) = (
 );
 /// The line of the aide of a fortress that asks for its structures.
 pub const STRUCTURES: (&str, &str) = ("SN_FORTRESS_BATTLEAIDE_STRUCTURE", "Structure management");
+/// The line of its smith, who makes wares for the war.
+pub const PRODUCTION: (&str, &str) = ("SN_FORTRESS_SMITH_PRODUCT", "Item production");
+/// The line of its trainer, who raises beasts of burden.
+pub const TRAINING: (&str, &str) = ("UIIT_STT_FORT_ETC_TRAINING", "Training");
 /// The line of the official of a fortress that asks for its applications.
 const FORTRESS_APPLICATION: (&str, &str) = (
     "SN_FORTRESS_OFFICIAL_WARAPPLY",
@@ -458,16 +463,27 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::TaxChest { fortress_id });
                             lines.push((ui(key, fallback), action, true));
                         }
-                        // The union of the guild that holds the fortress does not see it.
-                        let aided = fortress.filter(|_| offers.contains(&FORTRESS_AIDE));
-                        let own = aided.filter(|id| {
-                            let post = holders.battle_post(*id, &roster, &vitals.name);
-                            post.is_some()
-                        });
-                        if let Some(fortress_id) = own {
-                            let (key, fallback) = STRUCTURES;
-                            let action = DialogAction::Siege(SiegeAsk::BuildTimes { fortress_id });
-                            lines.push((ui(key, fallback), action, true));
+                        // The union of the guild that holds the fortress does not see these.
+                        let post = |id| holders.post(id, &roster, &vitals.name);
+                        if let Some(fortress_id) = fortress.filter(|id| post(*id).is_some()) {
+                            let own = [
+                                (
+                                    FORTRESS_AIDE,
+                                    STRUCTURES,
+                                    SiegeAsk::BuildTimes { fortress_id },
+                                ),
+                                (FORTRESS_SMITH, PRODUCTION, SiegeAsk::Forge { fortress_id }),
+                                (
+                                    FORTRESS_TRAINER,
+                                    TRAINING,
+                                    SiegeAsk::Training { fortress_id },
+                                ),
+                            ];
+                            for (option, (key, fallback), ask) in own {
+                                if offers.contains(&option) {
+                                    lines.push((ui(key, fallback), DialogAction::Siege(ask), true));
+                                }
+                            }
                         }
                         let moved = row.and_then(|npc| tables.fortress_places.of_winch(npc));
                         let member = (&*roster, &*vitals.name);
@@ -1115,5 +1131,22 @@ mod test {
         assert_eq!(to_others, ["1. End conversation."]);
         assert_eq!(to_own, ["1. Structure management", "2. End conversation."]);
         assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 24, 1, 0, 0, 0])]);
+    }
+
+    /// So do its smith and its trainer, for what they make.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 13 or
+    /// 17 and the fortress.
+    #[test]
+    fn the_smith_and_the_trainer_of_a_fortress_are_asked_for_what_they_make() {
+        for (option, line, kind) in [
+            (FORTRESS_SMITH, "1. Item production", 13),
+            (FORTRESS_TRAINER, "1. Training", 17),
+        ] {
+            let ([to_others, to_own], asked) = asked_in_a_fortress(option);
+            assert_eq!(to_others, ["1. End conversation."]);
+            assert_eq!(to_own, [line, "2. End conversation."]);
+            assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
+        }
     }
 }
