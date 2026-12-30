@@ -735,21 +735,21 @@ impl Tables<'_> {
     /// [`Quest::texts`] of the quest `code`, from the list or by how many there are:
     /// of a hunt, or of the `way` to the NPC that pays. The first may have the number
     /// 2, and the fifth of seven is for the full bag. An NPC that hands nothing over
-    /// has no text for that.
+    /// has no text for that. The list has 10 of them, or 13 with the last three that only
+    /// some quests have ([`widen`]).
     fn talk(
         &self,
         code: &str,
         listed: Option<&str>,
         way: Option<&Visit>,
-    ) -> Result<[Speech; 10], String> {
+    ) -> Result<[Speech; 13], String> {
         if let Some(listed) = listed {
             let said = |said| match said {
                 "0" => Ok(Speech::new()),
                 said => self.speech(code, said),
             };
             let texts: Result<Vec<Speech>, String> = listed.split(',').map(said).collect();
-            let texts: Result<[Speech; 10], _> = texts?.try_into();
-            return texts.map_err(|_| format!("the list has {listed} for its texts"));
+            return widen(texts?).ok_or_else(|| format!("the list has {listed} for its texts"));
         }
         let there: Vec<u8> = (1..=9)
             .filter(|number| self.has_text(&talk_key(code, *number)))
@@ -781,6 +781,7 @@ impl Tables<'_> {
             number => vec![talk_key(code, number)],
         };
         let texts = texts.map(|texts| texts.map(one));
+        let texts = texts.and_then(|texts| widen(texts.to_vec()));
         texts.ok_or_else(|| format!("its NPC has the texts {there:?}"))
     }
 
@@ -877,6 +878,15 @@ impl Tables<'_> {
         models.sort_unstable();
         models
     }
+}
+
+/// The texts of a quest, which are the usual 10, or those and the 3 that only some have, in the
+/// order of [`Text`].
+fn widen(mut texts: Vec<Speech>) -> Option<[Speech; 13]> {
+    if texts.len() == 10 {
+        texts.resize(13, Speech::new());
+    }
+    texts.try_into().ok()
 }
 
 /// The key of the text `number` of the quest `code`.

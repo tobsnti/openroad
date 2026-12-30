@@ -243,6 +243,30 @@ pub(crate) fn given_muster() -> RefData {
     with_ways(errand("Come back"), "1,1,2,3,4,0,6,0,0,7", &[way])
 }
 
+/// The three where the soldier hands over a box that Tina takes and answers with a confirmation,
+/// and wants 20 weasels besides, as the special traders of the user's data do. He pays 5 potions
+/// and nothing else. He says another text where only the kills, only the errand or both are left,
+/// and one where the bag is too full for the box, which is not the one for the reward.
+pub(crate) fn given_trade() -> RefData {
+    let mut tables = tables();
+    let (first, second) = (format!("SN_CON_{WEASELS}"), format!("SN_CON_{WEASELS}_2"));
+    tables[1] = tables[1].replace(&format!("{first}\txxx"), &format!("{first}\t{second}"));
+    tables[4] = tables[4].replace("Hunt 14 Weasel (%d)", "Deliver the box to Tina");
+    tables[4] += &text(&second, "Hunt 20 Weasel (%d)");
+    tables[5] += &talk(WEASELS, 7..=13);
+    tables[3] += &gift("ITEM_ETC_HP_POTION_01", 5);
+    let tables = tables.map(|table| table.replace("1000\t2752\t0", "0\t0\t0"));
+    let texts = "1,1,2,3,6,8,12,13,0,0,4,5,7";
+    let list = THREE.replacen(
+        "\t-\t-\t-\n",
+        &format!("\t-\tMOB_CH_GYO+MOB_CH_GYO_CLON\t{texts}\n"),
+        1,
+    );
+    let own = format!("ITEM_{WEASELS}");
+    let tina = format!("{WEASELS}\t1\tNPC_EU_SPECIAL\t{own}_01\t{own}_02\t9\t10\t11\t-\n");
+    listed([&list, &tina, "", "", "", ""], tables).unwrap()
+}
+
 /// The quests of `tables`, where the list has `texts` for the one of the soldier, and one
 /// of `ways` for each of its lines.
 fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
@@ -468,8 +492,15 @@ fn speech(code: &str, numbers: &[u8]) -> Speech {
     numbers.iter().map(key).collect()
 }
 
-/// Texts of the quest `code` that are said at once, by their numbers, 0 for none.
-fn said(code: &str, numbers: [u8; 10]) -> [Speech; 10] {
+/// Texts of the quest `code` that are said at once, by their numbers, 0 for none, and none of
+/// the three that only some quests have.
+fn said(code: &str, numbers: [u8; 10]) -> [Speech; 13] {
+    let [a, b, c, d, e, f, g, h, i, j] = numbers;
+    said_all(code, [a, b, c, d, e, f, g, h, i, j, 0, 0, 0])
+}
+
+/// The same with those three.
+fn said_all(code: &str, numbers: [u8; 13]) -> [Speech; 13] {
     numbers.map(|number| match number {
         0 => Speech::new(),
         number => speech(code, &[number]),
@@ -897,6 +928,33 @@ fn an_npc_can_say_that_the_bag_is_full() {
     assert_eq!(data.quests()[0].texts, texts);
 }
 
+/// The list has the usual ten texts, and after them the three that only some quests have, but no
+/// other number of them.
+#[test]
+fn a_list_has_ten_texts_or_thirteen() {
+    let mut tables = tables();
+    tables[5] += &talk(WEASELS, 7..=9);
+    let read = |texts: &str| {
+        let list = format!("{WEASELS}\t-\t-\t{texts}\n");
+        listed([&list, "", "", "", "", ""], tables.clone())
+    };
+    let usual = read("1,1,2,3,4,0,5,6,0,0").unwrap();
+    assert_eq!(
+        usual.quests()[0].texts,
+        said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0])
+    );
+    let more = read("1,1,2,3,4,0,5,6,0,0,7,8,9").unwrap();
+    let texts = said_all(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0, 7, 8, 9]);
+    assert_eq!(more.quests()[0].texts, texts);
+    for texts in [
+        "1,1,2,3,4,0,5,6,0,0,7",
+        "1,1,2,3,4,0,5,6,0,0,7,8",
+        "1,1,2,3,4,0,5,6,0,0,7,8,9,9",
+    ] {
+        assert!(read(texts).is_err(), "{texts}");
+    }
+}
+
 /// The way of the errand, with what the soldier hands over for it.
 fn way(takes: &[Stack]) -> Goal {
     Goal {
@@ -931,6 +989,37 @@ fn a_quest_without_a_monster_sends_to_an_npc() {
     let mut tables = errand("Letter Delivery");
     tables[6] = tables[6].replace("Specialty Trader Tina<br>", "Specialty Trader Marta<br>");
     assert!(refdata(tables).is_err());
+}
+
+/// The soldier hands over the box that Tina takes, and she gives the confirmation. The errand is
+/// the first line, the kills are the second, and the texts of the list are in the order of
+/// [`Text`], the last three after the usual ten.
+#[test]
+fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
+    let data = given_trade();
+    let quest = &data.quests()[0];
+    assert_eq!(quest.parcel(), [(3950, 1)]);
+    assert!(quest.owns(3951));
+    let tina = Visit {
+        npc: 7500,
+        takes: vec![(3950, 1)],
+        gives: vec![(3951, 1)],
+        says: speech(WEASELS, &[9]),
+        again: speech(WEASELS, &[10]),
+        no_room: speech(WEASELS, &[11]),
+        ..Default::default()
+    };
+    let line = |end: &str| format!("SN_CON_{WEASELS}{end}");
+    let errand = Goal {
+        line: line(""),
+        task: Task::Visit(tina),
+        count: 1,
+    };
+    let kills = hunt(&line("_2"), &[1937, 1936], 20);
+    assert_eq!(quest.goals, [errand, kills]);
+    let texts = said_all(WEASELS, [1, 1, 2, 3, 6, 8, 12, 13, 0, 0, 4, 5, 7]);
+    assert_eq!(quest.texts, texts);
+    assert_eq!(quest.items, [(4, 5)]);
 }
 
 /// The list names each way with what is said there, and the NPC hands over what is taken
