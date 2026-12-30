@@ -15,11 +15,9 @@ use packets::Packet;
 use sro_textdata::itemdata::Waiting;
 
 use crate::clock::unix_now;
-use crate::persist::rows::{Reader, Rows, Table};
-use crate::persist::{Kept, Persist, Record};
+use crate::persist::waits::{Ends, Long, Used};
 use crate::refdata::{cooldown_group, Cast};
 use crate::registrar::Registrar;
-use crate::store::Store;
 use crate::tick::steps;
 use crate::world::World;
 
@@ -69,19 +67,6 @@ impl What {
             _ => Self::Skills(group),
         }
     }
-}
-
-/// The long waits, by the characters' ids in the store.
-struct Long(Kept<Ends>);
-
-/// The second each of them ends at, in Unix time, by what began it.
-#[derive(Clone, Default)]
-struct Ends(BTreeMap<Used, u64>);
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Used {
-    Item(u32),
-    Skill(u32),
 }
 
 /// The id in the store of the character `uid`.
@@ -211,44 +196,4 @@ pub(crate) fn tell_penalty(world: &mut World, uid: u32, penalty: u8, seconds: u6
     let seconds = i32::try_from(seconds).unwrap_or(i32::MAX);
     let update = WaitUpdate::Penalty { penalty, seconds };
     world.send(session, Packet::WaitUpdate(update));
-}
-
-static WAITS: Table = Table {
-    name: "waits",
-    key: 3,
-    columns: &["character_id", "is_skill", "used_id", "ends_at"],
-    unique: &[],
-};
-
-impl Record for Ends {
-    fn add_rows(&self, character: u32, rows: &mut Rows) {
-        for (used, end) in &self.0 {
-            let (is_skill, id) = match *used {
-                Used::Item(id) => (false, id),
-                Used::Skill(id) => (true, id),
-            };
-            let row = vec![character.into(), is_skill.into(), id.into(), (*end).into()];
-            rows.add(&WAITS, row);
-        }
-    }
-}
-
-impl Persist for Long {
-    fn load(store: &dyn Store) -> Result<Self, String> {
-        let mut waits: BTreeMap<u32, Ends> = BTreeMap::new();
-        for row in store.read(&WAITS, &[])? {
-            let mut row = Reader::new(&WAITS, &row);
-            let ends = waits.entry(row.take()?).or_default();
-            let used = match row.take()? {
-                true => Used::Skill(row.take()?),
-                false => Used::Item(row.take()?),
-            };
-            ends.0.insert(used, row.take()?);
-        }
-        Ok(Self(waits.into_iter().collect()))
-    }
-
-    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
-        self.0.changed(before, after);
-    }
 }
