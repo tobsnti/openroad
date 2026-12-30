@@ -1006,7 +1006,7 @@ mod test {
 
         app.world_mut().trigger(Activate { entity: options[0] });
         app.update();
-        let (places, texts) = lines(&mut app);
+        let (_, texts) = lines(&mut app);
         let expected = [
             "1. Teleport to [GATE_WC]area. [5000]Gold",
             "2. Teleport to [GATE_TD]area.",

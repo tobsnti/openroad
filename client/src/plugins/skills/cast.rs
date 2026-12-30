@@ -2054,7 +2054,7 @@ mod tests {
         pending.offer(skill(a, 6), 0.0);
         pending.offer(skill(b, 6), 0.0);
         // only `b` reports free; `a` stays held
-        let released = pending.drain_due(0.1, |owner| owner == b);
+        let released = pending.drain_due(0.1, |swing| swing.owner == b);
         assert_eq!(released.len(), 1);
     }
 
