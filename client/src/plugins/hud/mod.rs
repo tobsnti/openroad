@@ -111,6 +111,7 @@ pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
 pub mod worn_gear;
+pub mod yes_no;
 
 use bevy::prelude::*;
 
@@ -240,6 +241,7 @@ impl Plugin for HudPlugin {
                 // The bars over the heads of the characters the player asked to watch.
                 quick_state::QuickStatePlugin,
                 splat::SplatPlugin,
+                yes_no::YesNoPlugin,
             ),
             (
                 // What serves all windows and is none itself.

@@ -5,15 +5,12 @@
 
 use bevy::prelude::*;
 use bevy::text::LineHeight;
-use bevy::ui_widgets::Activate;
 
 use super::ui::{QuantityModal, QuantityPrompt};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
-use crate::scenes::SceneState;
+use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
 
 pub(in crate::plugins::hud) const SECTION: &str = "MsgBoxSimple";
-/// The original makes the box wider for longer words. Here they take a second line.
-const WIDTH: i32 = 360;
 const HEIGHT: f32 = 151.0;
 
 // Its controls, by their `ID`.
@@ -22,43 +19,43 @@ pub(in crate::plugins::hud) const YES: i32 = 252;
 pub(in crate::plugins::hud) const NO: i32 = 253;
 pub(in crate::plugins::hud) const SHOWN: [i32; 3] = [WORDS, YES, NO];
 
+const QUESTION: &[UiText] = &[(
+    "UIIT_MSG_CANNOT_BUYBACK_ITEM_SELL",
+    "This item is not available for repurchase. Are you sure you want to sell the item?",
+)];
+
 /// The sale that waits for a yes.
 #[derive(Resource, Default)]
 pub struct SaleForGood(pub Option<QuantityPrompt>);
 
-#[derive(Component)]
-pub struct ForGoodBox;
-
-pub fn draw_question(
-    sale: Res<SaleForGood>,
-    drawn: Query<Entity, With<ForGoodBox>>,
-    mut boxes: MessageBoxes,
+/// Ask about a sale that comes to wait, and take the question back when the sale goes without an
+/// answer. After a yes the box for how many comes, after a no the sale is gone.
+pub fn ask_first(
+    mut sale: ResMut<SaleForGood>,
+    mut question: ResMut<YesNo>,
+    mut answers: MessageReader<Answered>,
+    mut modal: ResMut<QuantityModal>,
 ) {
     if sale.is_changed() {
-        for old in &drawn {
-            boxes.commands.entity(old).despawn();
+        if sale.0.is_some() {
+            question.ask(Asker::SaleForGood, QUESTION);
+        } else {
+            question.withdraw(Asker::SaleForGood);
         }
-    } else if !drawn.is_empty() {
-        return;
     }
-    if sale.0.is_none() {
-        return;
+    for answer in answers.read() {
+        if answer.asker != Asker::SaleForGood {
+            continue;
+        }
+        if let Some(prompt) = sale.0.take().filter(|_| answer.yes) {
+            modal.prompt = Some(prompt);
+        }
     }
-    let gone_with = DespawnOnExit(SceneState::GameWorld);
-    let root = (ForGoodBox, gone_with, Name::from("Sale For Good"));
-    let words = (
-        "UIIT_MSG_CANNOT_BUYBACK_ITEM_SELL",
-        "This item is not available for repurchase. Are you sure you want to sell the item?",
-    );
-    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, &[words]) else {
-        return;
-    };
-    boxes.commands.entity(yes).observe(on_yes);
-    boxes.commands.entity(no).observe(on_no);
 }
 
 /// The box of `root` with these `rows` of words, a yes and a no: the two buttons, or `None` until
-/// its file has come. It has room for two lines.
+/// its file has come. It has room for two lines. For the questions that still draw a box of their
+/// own; a new one asks [`YesNo`].
 pub(in crate::plugins::hud) fn ask(
     boxes: &mut MessageBoxes,
     root: impl Bundle,
@@ -88,25 +85,17 @@ pub(in crate::plugins::hud) fn ask(
     Some([yes, no])
 }
 
-fn on_yes(_: On<Activate>, mut sale: ResMut<SaleForGood>, mut modal: ResMut<QuantityModal>) {
-    if let Some(prompt) = sale.0.take() {
-        modal.prompt = Some(prompt);
-    }
-}
-
-fn on_no(_: On<Activate>, mut sale: ResMut<SaleForGood>) {
-    sale.0 = None;
-}
-
 #[cfg(test)]
 mod tests {
     use bevy::picking::hover::Hovered;
+    use bevy::ui_widgets::Activate;
 
     use super::*;
-    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
+    use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
     use crate::plugins::hud::store::goods::GoodsPrices;
     use crate::plugins::hud::store::ui::testing::{drop_slot_13, store_of, tables};
     use crate::plugins::hud::store::ui::{sell_drop_on_store, StoreWindowRoot};
+    use crate::plugins::hud::yes_no::testing::{file_comes, the_box, NO, WORDS, YES};
 
     /// Garlic is of an event. The box for how many comes at once for a potion, and for garlic only
     /// after a yes.
@@ -125,12 +114,13 @@ mod tests {
                 .insert_resource(tables(item, 3))
                 .init_resource::<GoodsPrices>()
                 .init_resource::<SaleForGood>()
-                .add_systems(Update, draw_question);
+                .add_systems(Update, ask_first);
+            the_box(&mut app);
             app.world_mut().spawn((StoreWindowRoot, Hovered(true)));
             drop_slot_13(app.world_mut(), sell_drop_on_store);
             app.update();
             if item == GARLIC {
-                file_comes(&mut app, SECTION, SHOWN);
+                file_comes(&mut app);
                 let words = text_on(app.world_mut(), WORDS).expect("the question");
                 assert!(words.starts_with("This item is not available for repurchase."));
             }
