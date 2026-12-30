@@ -42,7 +42,9 @@ pub(super) fn crowd(
     skills: &[u32],
     capes: &[u8],
 ) -> (World, Vec<(SessionId, u32)>) {
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let extra = |r: &mut Registrar| {
         r.state::<Untouchable>();
         r.dimension("body", |world, uid| {

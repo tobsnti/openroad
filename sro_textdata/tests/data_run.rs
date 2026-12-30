@@ -19,7 +19,7 @@ use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::eventguide::HintRow;
 use sro_textdata::gameguide::GuideRow;
-use sro_textdata::gameworld::{EventZone, GameWorld, RefGameWorldNpc, WorldSetting};
+use sro_textdata::gameworld::{EventZone, GameWorld, RefGameWorldNpc, Region, WorldSetting};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
@@ -100,6 +100,7 @@ fn every_textdata_file_reads() {
         check::<NpcPos>,
         check::<Fortress>,
         check::<EventZone>,
+        check::<Region>,
         check::<GameWorld>,
         check::<WorldSetting>,
         check::<Level>,

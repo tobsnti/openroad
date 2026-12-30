@@ -68,7 +68,9 @@ pub(super) fn fortress() -> RefData {
         .add_teleports([gates, &leads_in, &buildings])
         .unwrap();
     for region in [INSIDE, REVIVAL] {
-        refdata.add_regions(&format!("{region}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"));
+        refdata
+            .add_regions(&format!("{region}\t0\t0\tFORT_JA_AREA\tx\t1\t1\t-1\n"))
+            .unwrap();
     }
     let mut zones = String::new();
     for (x, (place, name, object, kind, id, hp)) in (950_u16..).zip(PLACES) {

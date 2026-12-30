@@ -1,12 +1,31 @@
-//! The places of the map that the server puts something at (`eventzonedata.txt`), and which world
-//! they are in (`gameworlddata.txt`, `gameworldconfigdata.txt`). A fortress is such a world: its
-//! gates, towers and heart stand at such places.
+//! The regions of the map (`refregion.txt`), the places of it that the server puts something at
+//! (`eventzonedata.txt`), and which world they are in (`gameworlddata.txt`,
+//! `gameworldconfigdata.txt`). A fortress is such a world: its gates, towers and heart stand at
+//! such places.
 //!
 //! Idea: no row names the fortress of a place. A place names its world, the world its group, and
 //! a setting of the group the fortress, all by code names.
 
 use crate::npcpos::region as unsigned;
 use crate::{Row, Table};
+
+/// One row of `refregion.txt`: a region of the map, with what the server knows of it
+/// [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["refregion.txt"], columns = 21)]
+pub struct Region {
+    /// Signed in the file, as in `npcpos.txt`.
+    #[row(with = unsigned)]
+    pub id: u16,
+    /// The land that it is of, `CHINA`, or in a fortress its area, `FORT_JA_AREA`.
+    #[row(skip = 2)]
+    pub land: String,
+    /// Whether characters may fight each other there. In a town they may not.
+    #[row(skip = 1)]
+    pub battlefield: bool,
+    /// Its climate, by the id of a [`crate::climate::RefClimate`].
+    pub climate: u32,
+}
 
 /// One row of `eventzonedata.txt`.
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
@@ -145,8 +164,8 @@ pub fn fortress_of_world<'a>(
     fortress_of_group(settings, &world.group)
 }
 
-/// The areas of `refregion.txt` in which the fortresses lie, each with the code name of its
-/// fortress.
+/// The areas in which the fortresses lie, by the [`Region::land`] of their regions, each with the
+/// code name of its fortress.
 pub fn fortress_areas(settings: &Table<WorldSetting>) -> impl Iterator<Item = (&str, &str)> {
     let areas = settings.rows().iter();
     let areas = areas.filter(|row| row.key == "REF_REGION_BIND_ASSOC_SERVER");
@@ -178,6 +197,26 @@ mod tests {
             around: 7.0,
         };
         assert_eq!(numbered::<RefGameWorldNpc>(None).rows(), [place]);
+    }
+
+    /// The first columns of two rows of the user's table: a dungeon, and Jangan.
+    #[test]
+    fn a_region_knows_its_land() {
+        let rows = "-32767\t0\t0\tWest_China\t?\t1\t1005\t-1\r\n\
+                    25000\t168\t97\tCHINA\tTown_Jangan\t0\t1001\t-1\r\n";
+        let region = |id, land: &str, battlefield, climate| Region {
+            id,
+            land: land.to_owned(),
+            battlefield,
+            climate,
+        };
+        assert_eq!(
+            Table::<Region>::parse(rows).unwrap().rows(),
+            [
+                region(0x8001, "West_China", true, 1005),
+                region(25000, "CHINA", false, 1001)
+            ]
+        );
     }
 
     /// Transcribed from the user's tables: a gate of the fortress Jangan and what leads to it.

@@ -45,7 +45,9 @@ const OF_20: &str = "20\t282000\t53\t0\t0\t470";
 /// With the sword of [`arena`], and characters may fight where the general stands.
 fn refdata() -> RefData {
     let mut refdata = arena("");
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     refdata.add_levels(OF_20).unwrap();
     refdata
         .add_characters(&npc_row(2021, "NPC_CH_GENARAL_SP"))
