@@ -27,9 +27,9 @@ fn a_potion_heals_a_wolf() {
     let script = "
         A> 704C 0D EC20 {pet}
         A< B04C 01 0D 0800 EC20
-        A< 305C {A} 5F080000
+        A< 305C {pet} 5F080000
         A< 3057 {pet} 2000 05 CC010000 00000000
-        B< 305C {A} 5F080000
+        B< 305C {pet} 5F080000
         A> 704C 0D EC20 {pet}
         A< B04C 02 5B18
     ";
@@ -59,12 +59,12 @@ fn a_pill_is_for_a_wolf() {
     let script = "
         A> 704C 0D 6C39 {pet}
         A< B04C 01 0D 0800 6C39
-        A< 305C {A} 0A240000
-        B< 305C {A} 0A240000
+        A< 305C {pet} 0A240000
+        B< 305C {pet} 0A240000
         A> 704C 0D 6C39 {pet}
         A< B04C 01 0D 0700 6C39
-        A< 305C {A} 0A240000
-        B< 305C {A} 0A240000
+        A< 305C {pet} 0A240000
+        B< 305C {pet} 0A240000
     ";
     play(&mut scene, wolf, script);
 }
