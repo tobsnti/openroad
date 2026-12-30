@@ -43,6 +43,7 @@ pub mod small_popup;
 pub mod system_window;
 pub mod texani;
 pub mod ui_v2;
+pub mod unseen;
 pub mod world_origin;
 pub mod zone_ambience;
 pub mod zone_bgm;

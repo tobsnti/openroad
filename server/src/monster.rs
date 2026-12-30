@@ -197,7 +197,9 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
     };
     let (spawn_rarity, kind) = match monster.structure {
         Some(structure) => {
-            let guild = world.known_guild(structure.guild);
+            // Only a command post says whose it is.
+            let named = structure.kind == StructureKind::CommandPost;
+            let guild = world.known_guild(structure.guild).filter(|_| named);
             let kind = SpawnKind::SiegeStructure {
                 hp: monster.hp,
                 place: structure.place,

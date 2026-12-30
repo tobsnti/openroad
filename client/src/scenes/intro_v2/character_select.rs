@@ -10,6 +10,7 @@ use bevy::ui_widgets::Activate;
 use bevy_tweening::TweenAnim;
 
 use packets::agent::prelude::*;
+use sro_ui::bind::WindowSpec;
 use sro_ui::windows::Windows;
 
 use crate::assets::bmt::sheen::ShineColor;

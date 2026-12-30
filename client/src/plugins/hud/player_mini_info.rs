@@ -46,7 +46,7 @@ use crate::plugins::hud::character_info::model::{balance_text, CharacterInfoStat
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::scaled;
-use crate::plugins::hud::gauge::{gauge, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge, Glide};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -631,6 +631,7 @@ fn mini_info(
             }
             Children [
                 MiniInfoHpFill
+                Glide
                 @gauge(hp_image, hpb_w, hpb_h)
         ]
         --
@@ -645,6 +646,7 @@ fn mini_info(
             }
             Children [
                 MiniInfoMpFill
+                Glide
                 @gauge(mp_image, mpb_w, mpb_h)
         ]
         --
@@ -1162,7 +1164,7 @@ fn gauge_text(cur: u32, max: Option<u32>) -> String {
 
 /// Fill fraction (0.0-1.0) for a current/maximum pair; an unknown or zero
 /// maximum draws no fill rather than a full bar (see [`gauge_text`]).
-fn gauge_fill(cur: u32, max: Option<u32>) -> f32 {
+pub(super) fn gauge_fill(cur: u32, max: Option<u32>) -> f32 {
     match max {
         Some(max) if max > 0 => (cur as f32 / max as f32).clamp(0.0, 1.0),
         _ => 0.0,
@@ -1179,10 +1181,9 @@ pub fn refresh_mini_info(
     level_q: Query<Entity, With<MiniInfoLevelText>>,
     hp_text_q: Query<Entity, With<MiniInfoHpText>>,
     mp_text_q: Query<Entity, With<MiniInfoMpText>>,
-    hp_fill_q: Query<Entity, With<MiniInfoHpFill>>,
-    mp_fill_q: Query<Entity, With<MiniInfoMpFill>>,
+    mut hp_fills: Query<&mut Glide, (With<MiniInfoHpFill>, Without<MiniInfoMpFill>)>,
+    mut mp_fills: Query<&mut Glide, With<MiniInfoMpFill>>,
     mut texts: Query<&mut Text>,
-    mut nodes: Query<&mut Node>,
     mut pips: Query<(&MiniInfoPip, &mut Visibility), Without<MiniInfoJahwanButton>>,
     mut jahwan_button: Query<&mut Visibility, (With<MiniInfoJahwanButton>, Without<MiniInfoPip>)>,
 ) {
@@ -1208,26 +1209,11 @@ pub fn refresh_mini_info(
         set_text(entity, gauge_text(vitals.mp, vitals.max_mp));
     }
 
-    // The crop node carries the fill; its art child keeps its native size.
-    let mut set_fill = |entity: Entity, cur: u32, max: Option<u32>, track_w: f32| {
-        if let Ok(mut node) = nodes.get_mut(entity) {
-            // Compared before writing, like `set_text` above: a `Node` write
-            // marks the UI tree dirty and bevy_ui re-runs the whole Taffy
-            // layout, so an unguarded gauge fill costs a relayout every frame
-            // whether or not the bar moved.
-            let width = gauge_fill_width(gauge_fill(cur, max), track_w);
-            if node.width != width {
-                node.width = width;
-            }
-        }
-    };
-    let hp_track_w = HP_BAR_RECT.2 * hud_scale();
-    let mp_track_w = MP_BAR_RECT.2 * hud_scale();
-    for entity in hp_fill_q.iter() {
-        set_fill(entity, vitals.hp, vitals.max_hp, hp_track_w);
+    for mut fill in &mut hp_fills {
+        fill.set_if_neq(fill.to(gauge_fill(vitals.hp, vitals.max_hp)));
     }
-    for entity in mp_fill_q.iter() {
-        set_fill(entity, vitals.mp, vitals.max_mp, mp_track_w);
+    for mut fill in &mut mp_fills {
+        fill.set_if_neq(fill.to(gauge_fill(vitals.mp, vitals.max_mp)));
     }
 
     for (pip, mut visibility) in pips.iter_mut() {
@@ -2284,12 +2270,7 @@ impl Plugin for PlayerMiniInfoPlugin {
                         crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
                         crate::plugins::hud::pet_mini_info::refresh_pet_vitals,
                         crate::plugins::hud::pet_mini_info::show_pet_picture,
-                        // once a second, as the original's viewer is
-                        crate::plugins::hud::pet_mini_info::refresh_pet_mini_effects.run_if(
-                            bevy::time::common_conditions::on_timer(
-                                std::time::Duration::from_secs(1),
-                            ),
-                        ),
+                        crate::plugins::hud::pet_mini_info::bind_pet_mini_effects,
                     ),
                     refresh_mini_info.run_if(mini_info_needs_refresh),
                 )

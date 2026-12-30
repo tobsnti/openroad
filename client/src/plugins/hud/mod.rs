@@ -27,6 +27,7 @@ pub mod appearance_change;
 pub mod arena;
 pub mod art;
 pub mod autopotion;
+pub mod buff_viewer;
 pub mod cast_gauge;
 pub mod change_bar;
 pub mod character_info;
@@ -236,6 +237,8 @@ impl Plugin for HudPlugin {
             ),
             (
                 // These have a group of their own because the others are full.
+                // The pictures of what works on somebody, for the windows that show them.
+                buff_viewer::BuffViewerPlugin,
                 recall::RecallPlugin,
                 // For how long an item cannot be used again.
                 item_waits::ItemWaitsPlugin,
@@ -246,6 +249,8 @@ impl Plugin for HudPlugin {
                 // The bars over the heads of the characters the player asked to watch.
                 quick_state::QuickStatePlugin,
                 splat::SplatPlugin,
+                // The gauges that glide to their share.
+                gauge::GaugePlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -383,8 +388,6 @@ mod test {
         // pooled overlays (#661) — likewise pure functions, no systems and no
         // state; giving it a plugin would hand a helper a schedule it does not
         // need.
-        // `gauge` is the shared CIFGauge crop recipe (#630) — node builders and
-        // one BSN scene, driven by each window's own fill system.
         // `pet_mini_info` is the one child panel that is not a window at all:
         // `ifplayerminiinfo.txt` declares it *inside* the mini-info panel
         // (`53,55,154,40`, #303), so its two systems belong to that panel's
@@ -424,7 +427,6 @@ mod test {
             "game_window",
             "modal_dialog",
             "world_anchor",
-            "gauge",
             "flipbook",
             "pet_mini_info",
             "quest_reward_confirm",
