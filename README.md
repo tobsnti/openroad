@@ -4,12 +4,16 @@ Rust-based, cross-platform **clone** of the Silkroad Online client, built with B
 and a server of its own to play on.
 
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a><br>
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><b>Watch the newest film</b></a>, ten minutes in play with sound and music
 </p>
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch it scene by scene, with sound and music</b></a> ·
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/settings.webp" alt="Every setting, side by side" width="560"></a><br>
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><b>Every setting, side by side</b></a>: what grass, water, shadows, snow and the rest change, two minutes
+</p>
+<p align="center">
+  <a href="https://github.com/tobsnti/openroad/tree/media#readme">Every scene by itself</a> ·
   <a href="https://github.com/tobsnti/openroad/releases/tag/tour">The whole tour in a row</a> ·
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4">The newest film</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
 
