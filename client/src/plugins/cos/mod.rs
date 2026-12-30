@@ -14,6 +14,7 @@
 //! and apply their transitions directly), which is how riding is testable
 //! without a server.
 
+mod fight;
 pub mod grab;
 pub mod pet;
 pub mod riding;
@@ -158,13 +159,18 @@ impl Plugin for CosPlugin {
                         respawn_grown_cos,
                         apply_cos_rename,
                         grab::send_for_loot.run_if(not(player_is_dead)),
+                        (
+                            fight::join_the_fight,
+                            fight::keep_quarry,
+                            fight::give_up_quarry,
+                        )
+                            .chain(),
                     )
                         .run_if(resource_exists::<Tables>),
                     give_summoned_hp,
                     on_pet_mounted,
                     resolve_pending_mounts,
                     pet::handle_pet_commands,
-                    pet::send_pet_attack_with_player,
                     pet::on_pet_action_response,
                     grab::on_refused_loot,
                     grab::on_unlocked_loot,
