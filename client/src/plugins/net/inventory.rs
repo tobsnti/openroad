@@ -38,6 +38,18 @@ pub const MAX_DURABILITY_SLOT: u8 = 0x6F;
 /// The avatar inventory's slot count (go-sro hardcodes 5 on the wire).
 pub const AVATAR_SLOT_COUNT: u8 = 5;
 
+/// A devil's spirit has its time instead of a durability. This bit says that it was awakened, and
+/// the others for how many seconds it is awake yet [F OpenVSRO, e404152d5].
+const WAS_AWAKENED: u32 = 1 << 31;
+
+/// For how many seconds a devil's spirit is awake yet. `None` for one that was never awakened.
+pub fn awake_for(spirit: &InventoryItem) -> Option<u32> {
+    match &spirit.data {
+        ItemTypeData::Equipment(data) => data.durability.checked_sub(WAS_AWAKENED),
+        _ => None,
+    }
+}
+
 #[derive(Component, Clone, Debug, Default)]
 pub struct Inventory {
     /// One entry per wire slot; `None` is an empty slot.
@@ -412,16 +424,39 @@ impl Inventory {
         }
     }
 
-    /// `seconds` go by for every pet that is rented.
-    pub fn run_rents(&mut self, seconds: u32) {
-        for item in self.slots.iter_mut().flatten() {
-            if let ItemTypeData::CosPet {
-                rent_seconds: Some(left),
-                ..
-            } = &mut item.data
-            {
-                *left = left.saturating_sub(seconds);
+    /// `seconds` go by for every pet that is rented and every devil's spirit that is awake.
+    /// Whether the time of a spirit ran out.
+    pub fn run_times(&mut self, seconds: u32) -> bool {
+        let mut ran_out = false;
+        let items = self.slots.iter_mut().chain(&mut self.avatar_slots);
+        for item in items.flatten() {
+            match &mut item.data {
+                ItemTypeData::CosPet {
+                    rent_seconds: Some(left),
+                    ..
+                } => *left = left.saturating_sub(seconds),
+                ItemTypeData::Equipment(data) if data.durability > WAS_AWAKENED => {
+                    let left = data.durability.saturating_sub(seconds);
+                    data.durability = left.max(WAS_AWAKENED);
+                    ran_out |= data.durability == WAS_AWAKENED;
+                }
+                _ => {}
             }
+        }
+        ran_out
+    }
+
+    /// The devil's spirit in `slot` is awake for so many seconds from now on. Below those of the
+    /// bag that is a slot of the avatar.
+    pub fn set_awake(&mut self, slot: u8, seconds: u32) {
+        let slots = if slot < BAG_FIRST_SLOT {
+            &mut self.avatar_slots
+        } else {
+            &mut self.slots
+        };
+        let item = slots.get_mut(usize::from(slot)).and_then(Option::as_mut);
+        if let Some(ItemTypeData::Equipment(data)) = item.map(|item| &mut item.data) {
+            data.durability = WAS_AWAKENED | seconds;
         }
     }
 
@@ -618,9 +653,9 @@ mod test {
         inventory.set_cos_state(2, COS_STATE_SUMMONED);
         inventory.set_rent(2, 3);
         assert_eq!(inventory.rent_left(), Some(3));
-        inventory.run_rents(1);
+        inventory.run_times(1);
         assert_eq!(inventory.rent_left(), Some(2));
-        inventory.run_rents(5);
+        inventory.run_times(5);
         assert_eq!(inventory.rent_left(), Some(0));
     }
 

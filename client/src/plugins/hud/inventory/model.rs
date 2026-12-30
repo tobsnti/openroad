@@ -152,11 +152,14 @@ pub fn on_inventory_deltas(
     }
 }
 
-/// A second goes by for the pets that are rented. The bag does not count as changed by it:
-/// who shows the time asks for it again.
-pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
+/// A second goes by for what runs out ([`Inventory::run_times`]). The bag does not count as
+/// changed by it, but when the time of a devil's spirit is over: who shows the time asks for it
+/// again.
+pub fn run_times(mut inventories: Query<&mut Inventory, With<Player>>) {
     for mut inventory in &mut inventories {
-        inventory.bypass_change_detection().run_rents(1);
+        if inventory.bypass_change_detection().run_times(1) {
+            inventory.set_changed();
+        }
     }
 }
 

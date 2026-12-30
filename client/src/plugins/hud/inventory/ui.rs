@@ -63,7 +63,9 @@ use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::inventory::{wear, Inventory, Wear, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
+use crate::plugins::net::inventory::{
+    awake_for, wear, Inventory, Wear, BAG_FIRST_SLOT, SLOTS_PER_PAGE,
+};
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::skills::book::SkillBook;
@@ -1886,9 +1888,9 @@ fn right_click_action(
     type_ids: Option<(u32, u32, u32, u32)>,
     inventory: &Inventory,
 ) -> RightClick {
-    if inventory.get(slot).is_none() {
+    let Some(item) = inventory.get(slot) else {
         return RightClick::Nothing;
-    }
+    };
     // An equipped item goes back to the first free bag slot — the same target
     // `bag_panel_drop` picks when a carried item is dropped on the bag.
     if slot < BAG_FIRST_SLOT {
@@ -1900,8 +1902,10 @@ fn right_click_action(
     if let Some(target) = type_ids.and_then(|ids| equip_target_slot(ids, inventory)) {
         return RightClick::Move(target);
     }
-    if let Some(kind) = CostumeKind::of(type_ids) {
-        return RightClick::PutOn(kind);
+    match CostumeKind::of(type_ids) {
+        Some(CostumeKind::DevilSpirit) if awake_for(item).is_none() => return RightClick::Use,
+        Some(kind) => return RightClick::PutOn(kind),
+        None => {}
     }
     // The classes that act on a second inventory item arm instead of firing —
     // their 0x704C body needs that item's slot, which a right-click alone
