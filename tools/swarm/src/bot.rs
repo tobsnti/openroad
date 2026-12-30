@@ -18,6 +18,7 @@ use packets::agent::prelude::{
 };
 use packets::gateway::{ShardListRequest, ShardListResponse};
 use packets::login::{LoginRequest, LoginResponse};
+use packets::region::REGION_SIZE;
 use packets::Packet;
 
 use crate::accounts::{Account, Place};
@@ -399,19 +400,9 @@ impl Bot {
                 if self.sitting {
                     self.toggle_sitting()?;
                 }
-                let x = scene.x + self.rng.between(-scene.radius, scene.radius);
-                let radius_z = scene.radius_z.unwrap_or(scene.radius);
-                let z = scene.z + self.rng.between(-radius_z, radius_z);
-                let region = scene.region;
-                send(
-                    &mut self.link,
-                    MovementRequest::ToLocation {
-                        region,
-                        x,
-                        y: scene.y,
-                        z,
-                    },
-                )?;
+                let (region, x, y, z) = walk_target(&mut self.rng, self.place, scene);
+                let to = MovementRequest::ToLocation { region, x, y, z };
+                send(&mut self.link, to)?;
             }
             Action::Sit => self.toggle_sitting()?,
             Action::Say => {
@@ -434,5 +425,60 @@ impl Bot {
                 action: CHARACTER_ACTION_SIT_STAND,
             },
         )
+    }
+}
+
+/// Where a walk of the beat goes: a spot within the radius of the scene's centre
+/// or, when the scene says `own_place`, of the bot's own place; that one stays in
+/// the place's region.
+fn walk_target(rng: &mut Rng, place: Option<Place>, scene: &Scene) -> (u16, i32, i32, i32) {
+    let dx = rng.between(-scene.radius, scene.radius);
+    let radius_z = scene.radius_z.unwrap_or(scene.radius);
+    let dz = rng.between(-radius_z, radius_z);
+    match place.filter(|_| scene.own_place) {
+        Some(at) => {
+            let inside = |v: f64, d: i32| (v.round() as i32 + d).clamp(0, REGION_SIZE as i32 - 1);
+            let y = at.y.round() as i32;
+            (at.region, inside(at.x, dx), y, inside(at.z, dz))
+        }
+        None => (scene.region, scene.x + dx, scene.y, scene.z + dz),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WALK: &str = r#"
+name = "w"
+region = 25000
+x = 969
+y = 0
+z = 1419
+own_place = true
+radius = 300
+beat_ms = 2500
+
+[weights]
+walk = 1
+"#;
+
+    #[test]
+    fn a_bot_with_its_own_place_walks_about_it_and_stays_in_its_region() {
+        let scene = Scene::parse(WALK).unwrap();
+        let place = Place {
+            region: 24999,
+            x: 1900.0,
+            y: 5.0,
+            z: 10.0,
+        };
+        let mut rng = Rng::new(3);
+        for _ in 0..100 {
+            let (region, x, y, z) = walk_target(&mut rng, Some(place), &scene);
+            assert_eq!((region, y), (24999, 5));
+            assert!((1600..1920).contains(&x), "{x}");
+            assert!((0..=310).contains(&z), "{z}");
+        }
+        assert_eq!(walk_target(&mut rng, None, &scene).0, 25000);
     }
 }

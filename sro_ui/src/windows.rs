@@ -11,6 +11,7 @@
 //! does not know them.
 
 mod compose;
+mod fade;
 
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
@@ -23,6 +24,8 @@ use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
 use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode};
 
 use self::compose::{compose, Wanted};
+use self::fade::Fading;
+pub use self::fade::{WindowClosing, WindowFades};
 use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, UiCommandPlugin, UiCtl, UiRef, WindowId};
@@ -177,8 +180,15 @@ impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
             .init_resource::<WindowRegister>()
             .init_resource::<WindowStack>()
             .init_resource::<WindowLook>()
+            .init_resource::<WindowFades>()
             .add_observer(close_by_its_button)
-            .add_systems(Update, (close_windows, build_windows::<S>).chain());
+            .add_systems(Update, (close_windows, build_windows::<S>).chain())
+            .add_systems(
+                PostUpdate,
+                fade::fade_windows
+                    .run_if(any_with_component::<Fading>)
+                    .before(bevy::ui::UiSystems::Prepare),
+            );
     }
 }
 
@@ -286,8 +296,12 @@ fn contain_on_screen<W: WindowSpec>(
     node.top = Val::Percent(50.0);
     node.margin.left = Val::Px(-w / 2.0);
     node.margin.top = Val::Px(-h / 2.0);
-    commands.entity(add.entity).insert(UiTransform::IDENTITY);
+    commands.entity(add.entity).insert(Contained);
 }
+
+/// On the root of a contained window: [`scale_contained`] writes its scale.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+struct Contained;
 
 /// How much a box of `size` grows to fit `target`: the smaller of the two
 /// ratios, so all of it shows and the other axis keeps bars.
@@ -303,27 +317,41 @@ fn scale_contained<W: WindowSpec>(
         &Node,
         &bevy::ui::ComputedUiRenderTargetInfo,
         &mut UiTransform,
+        Option<&Fading>,
     )>,
 ) {
-    for (WindowRoot(id), node, target, mut transform) in &mut roots {
+    for (WindowRoot(id), node, target, mut transform, fading) in &mut roots {
         let (true, Val::Px(w), Val::Px(h)) = (*id == W::ID, node.width, node.height) else {
             continue;
         };
-        let scale = Vec2::splat(contain_scale(target.logical_size(), Vec2::new(w, h)));
+        let fade = fading.map_or(1.0, |fading| fading.scale());
+        let scale = Vec2::splat(contain_scale(target.logical_size(), Vec2::new(w, h)) * fade);
         if transform.scale != scale {
             transform.scale = scale;
         }
     }
 }
 
-fn close_windows(mut stack: ResMut<WindowStack>, mut commands: Commands) {
+/// A window no longer wanted goes, at once or after it faded out
+/// ([`fade`]); one wanted again while it fades out turns round.
+fn close_windows(
+    mut stack: ResMut<WindowStack>,
+    fades: Res<WindowFades>,
+    closing: Query<&WindowClosing>,
+    mut commands: Commands,
+) {
     let WindowStack { wanted, built } = &mut *stack;
     built.retain(|id, root| {
-        let keep = wanted.contains(id);
-        if !keep {
-            commands.entity(*root).despawn();
+        match (wanted.contains(id), closing.get(*root).ok()) {
+            (true, Some(closing)) => fade::reopen(&mut commands, *root, *closing),
+            (true, None) | (false, Some(_)) => {}
+            (false, None) if fades.0 => fade::close(&mut commands, *root),
+            (false, None) => {
+                commands.entity(*root).despawn();
+                return false;
+            }
         }
-        keep
+        true
     });
 }
 
@@ -336,6 +364,7 @@ fn build_windows<S: UiStringsSource>(
     asset_server: Res<AssetServer>,
     strings: Res<S>,
     look: Res<WindowLook>,
+    fades: Res<WindowFades>,
     mut commands: Commands,
 ) {
     let waiting: Vec<WindowId> = (stack.wanted.iter())
@@ -427,6 +456,9 @@ fn build_windows<S: UiStringsSource>(
             commands.entity(root).insert(HudWindow {
                 close_button: *close,
             });
+        }
+        if fades.0 {
+            fade::open(&mut commands, root);
         }
         stack.built.insert(id, root);
     }

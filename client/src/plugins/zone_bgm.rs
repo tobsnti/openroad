@@ -12,11 +12,8 @@
 //!
 //! Stated openroad decisions (ADR-0009):
 //!
-//! * **The swap is a hard cut.** The original's fade
-//!   behaviour is not in our data — `effectenvsnd.txt` carries no fade column
-//!   and no envelope — so a crossfade duration would be an invented number,
-//!   while a cut is the one behaviour the data does describe (one track per
-//!   zone, no overlap).
+//! * **The swap fades, as in the original.** The old track fades out and the
+//!   new one starts after it at full level, never over it (`music_fade`).
 //! * A zone with no `effectenvsnd` entry (보상인던, and every off-table
 //!   position) **keeps** the current track instead of falling silent, and says
 //!   so once per crossing in the log. Silence would otherwise be indis-
@@ -30,6 +27,7 @@ use bevy::prelude::*;
 
 use crate::assets::textdata::zonesound::ZoneSound;
 use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
+use crate::plugins::music_fade::MusicFadeOut;
 use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::settings::options::GameOptions;
 use crate::scenes::SceneState;
@@ -47,6 +45,8 @@ pub struct ZoneBackgroundMusic;
 pub struct ZoneBgmState {
     pub region: Option<u16>,
     pub zone: Option<String>,
+    /// The zone's track, waiting until no music fades out any more.
+    pub pending: Option<String>,
 }
 
 /// What a crossing into `zone` should do to the music, given the zone whose
@@ -81,14 +81,13 @@ pub fn zone_bgm_action(playing: Option<&str>, zone: Option<&ZoneSound>) -> ZoneB
     }
 }
 
-/// Swaps the zone track when the player crosses into a *different zone*.
+/// Hands the zone track over when the player crosses into a *different zone*:
+/// the old track fades, the new one waits in [`ZoneBgmState::pending`].
 ///
 /// The region id gate keeps this to one table lookup per sector crossing;
 /// everything else is the pure [`zone_bgm_action`].
 pub fn update_zone_bgm(
     place: PlayerPlace,
-    options: Res<GameOptions>,
-    asset_server: Res<AssetServer>,
     playing: Query<Entity, With<ZoneBackgroundMusic>>,
     mut state: ResMut<ZoneBgmState>,
     mut commands: Commands,
@@ -117,25 +116,44 @@ pub fn update_zone_bgm(
         }
         ZoneBgmAction::Swap { zone, track } => {
             info!("zone {zone}: background music {track}");
-            // Hard cut, not a crossfade: no fade duration exists anywhere in
-            // the zone-sound data, so a fade time would be invented (see the
-            // module note, ADR-0009).
             for entity in playing.iter() {
-                commands.entity(entity).despawn();
+                commands
+                    .entity(entity)
+                    .remove::<ZoneBackgroundMusic>()
+                    .insert(MusicFadeOut::default());
             }
-            let sound = Sound::new(asset_server.load(track.clone()), Channel::Music);
-            if let Some(mut music) = spawn_sound(&mut commands, &options.audio, sound) {
-                music.insert((ZoneBackgroundMusic, Name::from("Zone Background Music")));
-            }
+            state.pending = Some(track);
             state.zone = Some(zone);
         }
     }
 }
 
-/// Leaving the world stops the zone music and forgets the zone, so re-entering
-/// starts the right track instead of believing it is still playing.
+/// Starts the pending track once no music fades out any more, so the old track
+/// has gone quiet before the new one is heard.
+fn start_pending_zone_bgm(
+    options: Res<GameOptions>,
+    asset_server: Res<AssetServer>,
+    fading: Query<(), With<MusicFadeOut>>,
+    mut state: ResMut<ZoneBgmState>,
+    mut commands: Commands,
+) {
+    if !fading.is_empty() {
+        return;
+    }
+    let Some(track) = state.pending.take() else {
+        return;
+    };
+    let sound = Sound::new(asset_server.load(track), Channel::Music);
+    if let Some(mut music) = spawn_sound(&mut commands, &options.audio, sound) {
+        music.insert((ZoneBackgroundMusic, Name::from("Zone Background Music")));
+    }
+}
+
+/// Leaving the world stops the zone music at once, a fading track included,
+/// and forgets the zone, so re-entering starts the right track instead of
+/// believing it is still playing.
 fn cleanup_zone_bgm(
-    playing: Query<Entity, With<ZoneBackgroundMusic>>,
+    playing: Query<Entity, Or<(With<ZoneBackgroundMusic>, With<MusicFadeOut>)>>,
     mut state: ResMut<ZoneBgmState>,
     mut commands: Commands,
 ) {
@@ -155,7 +173,10 @@ impl Plugin for ZoneBgmPlugin {
             .add_systems(OnExit(SceneState::GameWorld), cleanup_zone_bgm)
             .add_systems(
                 Update,
-                update_zone_bgm.run_if(in_state(SceneState::GameWorld)),
+                // chained: the next track must see the fade the swap began
+                (update_zone_bgm, start_pending_zone_bgm)
+                    .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
             );
     }
 }

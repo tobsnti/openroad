@@ -25,7 +25,7 @@ mod united;
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
-    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BODY_STATE_BERSERK,
+    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BERSERK_SECONDS, BODY_STATE_BERSERK,
     BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
     HWAN_ACTION_BERSERK, STATE_KIND_BODY,
 };
@@ -64,7 +64,7 @@ struct Rage {
     united: bool,
 }
 
-const LASTS: u64 = 60 * STEPS_PER_SECOND;
+const LASTS: u64 = BERSERK_SECONDS as u64 * STEPS_PER_SECOND;
 
 /// Why the request is refused (0xB0A7 `02 <code>`) [F OpenVSRO, e404152d5]. The
 /// original also has 5, for a transformed character, which this server has not.

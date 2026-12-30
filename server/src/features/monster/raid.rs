@@ -151,7 +151,6 @@ fn come_up(world: &mut World, side: Job, level: u8, at: Position) {
         chase: f32::INFINITY,
         sight: SIGHT,
         aggressive: true,
-        sees_hidden: false,
         ..Tactics::default()
     };
     sight::monster_returned(world, uid);

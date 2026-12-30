@@ -156,6 +156,10 @@ pub struct HudSettings {
     /// [`Self::quickslot_arm_hold_seconds`] has elapsed. `0` makes it vanish
     /// instantly at the end of the hold.
     pub quickslot_arm_fade_seconds: f32,
+    /// Windows fade in when they open and out when they close
+    /// (`sro_ui::windows::WindowFades`). The original's appear and vanish at
+    /// once, which off gives back; on is what was asked for.
+    pub window_fades: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -174,6 +178,7 @@ impl Default for HudSettings {
             icon_effect_frame_ms: crate::plugins::hud::inventory::ui::DEFAULT_ICON_EFFECT_FRAME_MS,
             quickslot_arm_hold_seconds: 2.5,
             quickslot_arm_fade_seconds: 0.5,
+            window_fades: true,
             party: PartySettings::default(),
         }
     }

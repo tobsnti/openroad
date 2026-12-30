@@ -27,6 +27,10 @@ pub struct Scene {
     pub radius: i32,
     /// The same along z; `radius` unless set, so a street can be long and narrow.
     pub radius_z: Option<i32>,
+    /// Each bot walks about its own place, where the world file's `steht` put it,
+    /// instead of about the centre: for a world spread over many squares.
+    #[serde(default)]
+    pub own_place: bool,
     /// Milliseconds between two decisions of one bot (each varies by a third); 0 = no beat.
     #[serde(default)]
     pub beat_ms: u64,
@@ -343,5 +347,12 @@ emote = 5
         assert!(first.iter().all(|n| (-5..=5).contains(n)));
         let other: Vec<i32> = (0..20).map(|_| b.between(-5, 5)).collect();
         assert_ne!(first, other);
+    }
+
+    #[test]
+    fn the_scenes_that_come_with_the_program_read() {
+        for (name, text) in crate::SCENES {
+            assert!(Scene::parse(text).is_ok(), "{name}");
+        }
     }
 }

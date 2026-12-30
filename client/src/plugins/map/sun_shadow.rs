@@ -3,8 +3,8 @@
 //! Bevy measures cascade bounds as view depth from the camera
 //! (`bevy_light::cascade`), and our camera sits 40 to 400 units behind the
 //! character (`CameraRig::distance`, 150 at the start). A reach counted from
-//! the lens leaves him outside every cascade at the start zoom (120 against
-//! 150), so `graphics.shadows.distance` counts from him: the first cascade ends
+//! the lens leaves him outside every cascade at the far zoom (240 against
+//! 400), so `graphics.shadows.distance` counts from him: the first cascade ends
 //! half of it past him, the last all of it, and both move with the zoom. The
 //! near end stays at Bevy's minimum distance, so a camera that a wall pushes in
 //! still has him inside the first cascade.

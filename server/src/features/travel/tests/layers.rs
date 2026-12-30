@@ -32,7 +32,6 @@ fn who_is_in_a_copy_is_nowhere_near_who_is_outside() {
     world.monster_mut(outside).unwrap().tactics = Tactics {
         sight: 100.0,
         aggressive: true,
-        sees_hidden: false,
         ..Tactics::default()
     };
     steps(&mut world, 10 * STEPS_PER_SECOND);

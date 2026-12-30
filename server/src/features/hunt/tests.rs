@@ -79,7 +79,6 @@ fn a_snowman_comes_in_place_of_every_other_champion() {
     for nest in &mut refdata.nests {
         let theirs = Tactics {
             aggressive: true,
-            sees_hidden: false,
             ..nest.tactics
         };
         (nest.count, nest.champions) = (2, Some((101, theirs)));

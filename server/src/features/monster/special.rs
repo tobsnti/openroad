@@ -317,7 +317,6 @@ fn bring(world: &mut World, call: Cast) {
         home_radius: STRAYS,
         chase: reach + FURTHER,
         aggressive: true,
-        sees_hidden: false,
         ..Tactics::default()
     };
     let row = refdata.skill(call.skill).expect("it was cast");
@@ -582,7 +581,7 @@ mod tests {
         let (chest, at) = chest.map(|(uid, chest)| (uid, chest.position)).unwrap();
         let from = world.monster(mob).unwrap().position;
         assert_eq!((at.x - from.x, at.z - from.z), (20.0, 30.0));
-        assert_eq!(combat::stands(&world, chest), None);
+        assert_eq!(combat::stands(&world, hero, chest), None);
         combat::slay(&mut world, Some(hero), mob);
         assert_eq!(world.monster(chest).map(|chest| chest.hp), Some(0));
     }

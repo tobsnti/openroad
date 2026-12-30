@@ -187,7 +187,6 @@ fn a_champion_comes_up_with_numbers_of_its_own() {
     let mut world = nests(1, |nest| {
         let theirs = Tactics {
             aggressive: true,
-            sees_hidden: false,
             ..nest.tactics
         };
         nest.champions = Some((101, theirs));

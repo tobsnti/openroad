@@ -9,6 +9,7 @@ use packets::agent::prelude::MovementRequest;
 use packets::Packet;
 
 use super::hero;
+use crate::features::monster::fight::foe;
 use crate::features::testing::fight::{armed, attack, lair, over};
 use crate::features::testing::{character, frames, send, shard, REGION};
 use crate::monster::Pace;
@@ -88,9 +89,8 @@ pub(super) fn blows(
     seen.filter_map(blow).collect()
 }
 
-/// Its first blow comes within a turn of the hit, and the next ones once to
-/// twice their duration (72 or 75 steps) apart, and up to a turn or two of 9
-/// steps later. Hero's client is told its HP after each.
+/// Its first blow comes within a turn of the hit, and the next ones after their
+/// delay of 3 s and up to a fifth more. Hero's client is told its HP after each.
 #[test]
 fn a_hurt_monster_strikes_back() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
@@ -121,15 +121,16 @@ fn a_hurt_monster_strikes_back() {
     assert!(steps[0] <= 10 && steps.len() >= 3, "{steps:?}");
     let apart = steps.windows(2).map(|two| two[1] - two[0]);
     assert!(
-        apart.clone().all(|gap| (72..=168).contains(&gap)),
+        apart.clone().all(|gap| (90..=108).contains(&gap)),
         "{steps:?}"
     );
     assert!(hp < 239);
 }
 
-/// Under a frostbite its blows are two to four times their duration apart.
+/// Under a frostbite its blows last twice as long, 144 or 150 steps, which is
+/// longer than their delay.
 #[test]
-fn a_frostbitten_monster_strikes_half_as_often() {
+fn a_frostbitten_monster_strikes_less_often() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
     world.monster_mut(mob).unwrap().pace = Pace {
         goes: 0.5,
@@ -139,7 +140,7 @@ fn a_frostbitten_monster_strikes_half_as_often() {
     let blows = blows(&mut world, cast[0].0, mob, 900);
     let mut apart = blows.windows(2).map(|two| two[1].0 - two[0].0);
     assert!(blows.len() >= 3, "{blows:?}");
-    assert!(apart.all(|gap| (144..=318).contains(&gap)), "{blows:?}");
+    assert!(apart.all(|gap| (144..=153).contains(&gap)), "{blows:?}");
 }
 
 /// A blow of a skill with a casting time comes without its hits (0xB070), which
@@ -330,4 +331,43 @@ fn a_monster_turns_to_who_hurts_it_more() {
         !then.is_empty() && then.iter().all(|blow| blow.1 == cast[1].1),
         "{then:?}"
     );
+}
+
+/// Hero hurts the Mangnyang badly and walks off. It does not turn to Second, who
+/// hits it a little, while it runs after Hero, until there was no blow between
+/// the two for twice its pause, 216 steps at most.
+#[test]
+fn a_monster_that_gets_no_blow_in_turns_to_the_next() {
+    let second = character("Second", 989.0, 1419.0);
+    let (mut world, cast, mob) = beside(vec![hero(), second], "0");
+    let [(s, hero), (_, second)] = cast[..] else {
+        panic!("two came in");
+    };
+    world.hurt(hero, mob, 50);
+    walk_to(&mut world, s, REGION, 669);
+    for (steps, whom) in [(30, hero), (216, second)] {
+        over(&mut world, s, steps);
+        world.hurt(second, mob, 1);
+        assert_eq!(foe(&world, mob), Some(whom));
+    }
+}
+
+/// One like Tiger Girl does not let go of Hero, who is 500 units ahead of it after
+/// 13 s, but strikes Second, who hit it once, as it comes by him.
+#[test]
+fn a_relentless_monster_never_lets_go() {
+    let second = character("Second", 700.0, 1419.0);
+    let (mut world, cast, mob) = beside(vec![hero(), second], "0");
+    let [(s, hero), (_, second)] = cast[..] else {
+        panic!("two came in");
+    };
+    world.monster_mut(mob).unwrap().tactics.relentless = true;
+    world.hurt(hero, mob, 50);
+    walk_to(&mut world, s, REGION, 60);
+    over(&mut world, s, 9);
+    world.hurt(second, mob, 1);
+    for (seconds, whom) in [(15, hero), (25, second)] {
+        over(&mut world, s, seconds * 30);
+        assert_eq!(foe(&world, mob), Some(whom));
+    }
 }

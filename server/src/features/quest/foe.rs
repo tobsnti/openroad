@@ -25,7 +25,6 @@ pub(super) fn come_up(world: &mut World, layer: Layer, foe: &Foe) -> u32 {
         chase: f32::INFINITY,
         sight: SIGHT,
         aggressive: true,
-        sees_hidden: false,
         ..Tactics::default()
     };
     sight::monster_returned(world, uid);
