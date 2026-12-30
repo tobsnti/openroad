@@ -518,13 +518,19 @@ mod tests {
     fn helpers_fight_for_who_called_them() {
         let mut refdata = lair(MANGNYANG, "0");
         let own = [(77, "27"), (78, "2"), (83, "160"), (84, "161"), (85, "162")];
-        refdata
-            .add_characters(&monster_row(MONSTERS[0], &own))
-            .unwrap();
+        // Who is called bites like it, but has no call to draw.
+        let mut other = MONSTERS[0];
+        other[0] = "1954";
+        for of in [
+            monster_row(MONSTERS[0], &own),
+            monster_row(other, &own[..4]),
+        ] {
+            refdata.add_characters(&of).unwrap();
+        }
         let kind = [(1, "162"), (8, "2"), (12, "500"), (13, "500")];
         let kind = [&kind[..], &[(66, "80"), (67, "80")]].concat();
-        // `'ssou'`: two of the model 1933.
-        let calls = ["1936945013", "1933", "0", "2", "2"];
+        // `'ssou'`: two of the model 1954.
+        let calls = ["1936945013", "1954", "0", "2", "2"];
         let calls: Vec<_> = (69..).zip(calls).collect();
         refdata
             .add_skills(&row(119, &[kind, calls].concat()))
