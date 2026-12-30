@@ -66,11 +66,11 @@ pub struct BattleRank {
     /// Points at which the rank is reached: 45, 75, 135, 210, 300, 450.
     #[row(skip = 1)]
     pub points: u32,
-    /// `characterdata` id of the guard unit, **not** a text id — 21234..=21239
-    /// are `COS_GUARD_EU_BOW_01_116`..`_121` in `characterdata_25000.txt`.
-    pub guard_character_id: u32,
-    /// `etc\rank_centurion.ddj`. The file stem is the only English name this
-    /// drop carries for a rank.
+    /// The skill whose buff the rank brings, and whose name it has: 21234..=21239 are
+    /// `SKILL_FORT_ASSAULTING_SOILDER`..`SKILL_FORT_COMBAT_COMMANDER` in `skilldata_25000.txt`
+    /// [F OpenVSRO, e404152d5].
+    pub skill_id: u32,
+    /// `etc\rank_centurion.ddj`.
     pub icon: String,
 }
 
@@ -194,21 +194,15 @@ mod tests {
          1\t5\t?????\t300\t21238\tetc\\rank_elite_guard.ddj\t\n\
          1\t6\t????\t450\t21239\tetc\\rank_combat_commander.ddj\t";
 
-    /// Six ranks, a rising threshold, and the fifth column read as what it
-    /// resolves to: a guard character id.
     #[test]
-    fn the_rank_ladder_rises_and_its_fifth_column_is_a_character_id() {
+    fn the_rank_ladder_rises_and_each_rank_has_its_skill() {
         let table = BattleRankTable::parse(RANK_ROWS).unwrap();
         assert_eq!(
             table.0.values().map(|r| r.points).collect::<Vec<_>>(),
             vec![45, 75, 135, 210, 300, 450]
         );
         assert_eq!(
-            table
-                .0
-                .values()
-                .map(|r| r.guard_character_id)
-                .collect::<Vec<_>>(),
+            table.0.values().map(|r| r.skill_id).collect::<Vec<_>>(),
             vec![21234, 21235, 21236, 21237, 21238, 21239]
         );
         assert_eq!(table.0[&3].icon, "etc\\rank_centurion.ddj");
