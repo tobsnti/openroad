@@ -51,6 +51,7 @@ use crate::plugins::textdata::{
 };
 
 mod devil_spirit;
+mod item_set;
 
 #[derive(Component)]
 pub struct InventoryTooltipRoot;
@@ -237,7 +238,7 @@ pub fn refresh_tooltip(
         row.map(|row| equip_criteria(row, profile, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
-    let lines = match (item, &*hovered_store, &*pointed_good) {
+    let mut lines = match (item, &*hovered_store, &*pointed_good) {
         (Some(item), ..) => {
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
@@ -254,7 +255,7 @@ pub fn refresh_tooltip(
                     row.icon_path(),
                 );
             }
-            tooltip_lines(item, row, &tables, criteria(row), pets, reuse)
+            tooltip_lines(item, row, &tables, criteria(row), pets, reuse, inventory)
         }
         (None, StoreHover::Good { ref_id, prices }, _) => {
             let mut lines =
@@ -276,6 +277,8 @@ pub fn refresh_tooltip(
             return;
         }
     };
+    let of_its_set = row.and_then(|row| item_set::lines(row, inventory, &tables));
+    lines.extend(of_its_set.unwrap_or_default());
 
     let s = hud_scale();
     let mut root_commands = commands.entity(root);
@@ -667,6 +670,7 @@ fn tooltip_lines(
     criteria: EquipCriteria,
     pets: PetContext<'_>,
     reuse: Option<u64>,
+    own: &Inventory,
 ) -> Vec<(String, Color)> {
     let (names, ui_strings) = (&tables.text_names, &tables.ui_strings);
     let mut lines: Vec<(String, Color)> = Vec::new();
@@ -720,7 +724,12 @@ fn tooltip_lines(
             lines.extend(devil_spirit::lines(item.ref_id, row, Some(item), tables));
         }
         ItemTypeData::Equipment(eq) => {
-            equipment_lines(&mut lines, row, eq, &tables.magic_options, ui_strings)
+            let of_its_set = item_set::plus(item, row, own, tables);
+            let eq = EquipmentData {
+                opt_level: eq.opt_level.saturating_add(of_its_set),
+                ..eq.clone()
+            };
+            equipment_lines(&mut lines, row, &eq, &tables.magic_options, ui_strings)
         }
         ItemTypeData::Expendable { stack_count, .. }
         | ItemTypeData::TradeGood { stack_count, .. } => {

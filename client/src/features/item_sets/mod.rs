@@ -10,10 +10,11 @@
 //! armor the look of a whole set too. And it is the item that changes its model there, not the one
 //! who wears it: all others who wear it change with them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
 use bevy::prelude::*;
+use sro_textdata::setitem::{SetItem, SetItems};
 
 use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
@@ -27,25 +28,38 @@ use crate::plugins::skills::item_use::Bodies;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-/// How many slots each set has a piece for.
+/// The sets, by the id that their pieces name.
 #[derive(Default)]
-pub struct ItemSets(HashMap<u32, usize>);
+pub struct ItemSets {
+    /// The ids of the pieces of each, and the slots that they go in.
+    pieces: HashMap<u32, BTreeMap<i32, &'static [u8]>>,
+    rows: SetItems,
+}
 
 impl ItemSets {
-    pub fn count(items: &ItemData) -> Self {
-        let mut sets: HashMap<u32, HashSet<u8>> = HashMap::new();
-        for item in items.0.values() {
+    pub fn of(items: &ItemData, rows: SetItems) -> Self {
+        let mut pieces: HashMap<u32, BTreeMap<i32, &'static [u8]>> = HashMap::new();
+        for (id, item) in &items.0 {
             let slots = item.type_ids().and_then(equip_slots);
             if let (Some(set), Some(slots)) = (item.set_id(), slots) {
-                sets.entry(set).or_default().extend(slots);
+                pieces.entry(set).or_default().insert(*id, slots);
             }
         }
-        let sets = sets.into_iter().map(|(set, slots)| (set, slots.len()));
-        Self(sets.collect())
+        Self { pieces, rows }
     }
 
+    pub fn get(&self, set: u32) -> Option<&SetItem> {
+        self.rows.get(set)
+    }
+
+    pub fn pieces(&self, set: u32) -> Option<&BTreeMap<i32, &'static [u8]>> {
+        self.pieces.get(&set)
+    }
+
+    /// How many slots a set has a piece for.
     pub fn slots(&self, set: u32) -> Option<usize> {
-        self.0.get(&set).copied()
+        let slots = self.pieces(set)?.values().copied().flatten();
+        Some(slots.collect::<HashSet<_>>().len())
     }
 }
 
@@ -235,7 +249,7 @@ mod tests {
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
             .init_asset::<SroResource>()
             .insert_resource(Tables {
-                item_sets: ItemSets::count(&items),
+                item_sets: ItemSets::of(&items, SetItems::default()),
                 item_data: ClientItemData::from_data(items),
                 ..default()
             })
