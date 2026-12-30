@@ -279,6 +279,7 @@ impl CastEffects<'_, '_> {
             wrapper: self.bodies.model(owner),
             skill_id: None,
             codename: codename.to_string(),
+            anim_type: None,
             charge_secs: 0.0,
             hit_times: Vec::new(),
             duration_secs: 0.0,
