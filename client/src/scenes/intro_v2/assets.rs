@@ -111,16 +111,6 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/woman_off_press.ddj")]
     pub woman_off_press: Handle<Image>,
 
-    // Captcha
-    #[asset(path = "media://interface/outer/imagecode_window.ddj")]
-    pub captcha_window: Handle<Image>,
-    #[asset(path = "media://interface/ifcommon/com_mid_button.ddj")]
-    pub captcha_confirm_button: Handle<Image>,
-    #[asset(path = "media://interface/ifcommon/com_mid_button_focus.ddj")]
-    pub captcha_confirm_button_focus: Handle<Image>,
-    #[asset(path = "media://interface/ifcommon/com_mid_button_press.ddj")]
-    pub captcha_confirm_button_press: Handle<Image>,
-
     // Sounds
     #[asset(path = "data://prim/snd/ui/uibutton_a.wav")]
     pub sound_button_sound_a: Handle<AudioSource>,

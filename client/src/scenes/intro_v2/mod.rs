@@ -173,6 +173,11 @@ impl Plugin for IntroV2ScenePlugin {
             .add_window::<char_custom_window::CharCustomWindow<people::China>>()
             .add_window::<char_custom_window::CharCustomWindow<people::Europe>>()
             .add_observer(char_custom_window::wire_char_custom)
+            // the image code check of the login, from the player's
+            // `ifconfirmbox.txt` (`captcha`)
+            .init_resource::<captcha::CaptchaScreen>()
+            .add_window::<captcha::CaptchaWindow>()
+            .add_observer(captcha::wire_captcha)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
@@ -227,7 +232,7 @@ impl Plugin for IntroV2ScenePlugin {
                 OnExit(IntroV2State::LoginForm),
                 (
                     fade::hide_screen::<login_form::LoginFormRoot>,
-                    captcha::despawn_captcha_modal,
+                    captcha::drop_captcha,
                 ),
             )
             .add_systems(
@@ -413,12 +418,9 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 Update,
-                // A new challenge replaces the modal it finds, it does not
-                // stack a second one on top of it (`close_open_captcha_modal`).
-                (captcha::close_open_captcha_modal, captcha::spawn_captcha)
-                    .chain()
-                    .run_if(in_state(SceneState::IntroV2))
-                    .run_if(resource_added::<captcha::CaptchaImageV2>),
+                // the window follows the challenge, also when it goes with the scene
+                captcha::follow_the_challenge
+                    .run_if(resource_changed_or_removed::<captcha::CaptchaImageV2>),
             )
             // The gateway connect runs off-thread, so a failure can land after
             // the login form is shown — surface it as info text when it does.
