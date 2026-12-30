@@ -114,6 +114,7 @@ pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
 pub mod worn_gear;
+pub mod yes_no;
 
 use bevy::prelude::*;
 
@@ -251,6 +252,7 @@ impl Plugin for HudPlugin {
                 splat::SplatPlugin,
                 // The gauges that glide to their share.
                 gauge::GaugePlugin,
+                yes_no::YesNoPlugin,
             ),
             (
                 // What serves all windows and is none itself.

@@ -82,6 +82,21 @@ ziel = 0
 herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }
 
+# The yes/no questions on `MsgBoxSimple` that draw a box of their own instead of asking
+# plugins/hud/yes_no.rs. Left at the target: the alarm (one button) and the progress box of
+# the trade goods, which ask nothing.
+[[ratsche]]
+name = "msgbox_simple"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = '"MsgBoxSimple"'
+ohne = ["client/src/plugins/hud/yes_no.rs"]
+bis_testmodul = true
+grenze = 9
+ziel = 2
+herkunft = "9 in 7 files on 01e2f5901 (fork/stamm/zug17); KONZEPT/06 6.6.1"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "const SECTION: &str = \"MsgBoxSimple\";" }
+
 [[ratsche]]
 name = "get_sender_ausserhalb_netzkern"
 gruppe = "draht"
