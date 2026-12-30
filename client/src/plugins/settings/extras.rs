@@ -29,15 +29,19 @@ pub enum Extra {
     /// level is not in its data, so the player picks one and no step is the
     /// game's.
     CautionPercent,
+    /// `hud.low_vitals_caution_sound`: the beep when HP or MP falls to that
+    /// level. A switch: its two steps are off and on.
+    CautionSound,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 1] = [Extra::CautionPercent];
+    pub const ALL: [Extra; 2] = [Extra::CautionPercent, Extra::CautionSound];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
     pub fn key(self) -> &'static str {
         match self {
             Extra::CautionPercent => "hud.low_vitals_caution_percent",
+            Extra::CautionSound => "hud.low_vitals_caution_sound",
         }
     }
 
@@ -46,6 +50,7 @@ impl Extra {
     pub fn steps(self) -> &'static [f32] {
         match self {
             Extra::CautionPercent => &[0.0, 10.0, 20.0, 30.0, 40.0, 50.0],
+            Extra::CautionSound => &[0.0, 1.0],
         }
     }
 
@@ -53,19 +58,28 @@ impl Extra {
     pub fn unit(self) -> &'static str {
         match self {
             Extra::CautionPercent => "%",
+            Extra::CautionSound => "",
         }
+    }
+
+    /// Whether the value is a yes or a no, which a row writes as On or Off
+    /// rather than as a number.
+    pub fn is_switch(self) -> bool {
+        matches!(self, Extra::CautionSound)
     }
 
     /// The value in effect.
     pub fn get(self, config: &ClientConfig) -> f32 {
         match self {
             Extra::CautionPercent => f32::from(config.hud.low_vitals_caution_percent),
+            Extra::CautionSound => f32::from(u8::from(config.hud.low_vitals_caution_sound)),
         }
     }
 
     fn set(self, config: &mut ClientConfig, value: f32) {
         match self {
             Extra::CautionPercent => config.hud.low_vitals_caution_percent = value as u8,
+            Extra::CautionSound => config.hud.low_vitals_caution_sound = value > 0.0,
         }
     }
 
@@ -140,6 +154,13 @@ mod test {
             .low_vitals_caution_percent
     }
 
+    fn tone(app: &App) -> bool {
+        app.world()
+            .resource::<ClientConfig>()
+            .hud
+            .low_vitals_caution_sound
+    }
+
     /// A click goes to the next larger step and wraps to off after the last; a
     /// value the file has between two steps is not skipped.
     #[test]
@@ -205,5 +226,29 @@ mod test {
         let older: GameOptions =
             serde_yaml::from_str("gameplay:\n  toggles: {}\n").expect("an older file reads");
         assert!(older.extras.is_empty());
+    }
+
+    /// The warning tone is a switch: a click flips it, and the choice lies over
+    /// the file's value like any other and goes back with it.
+    #[test]
+    fn the_warning_tone_is_a_switch_that_a_click_flips() {
+        let extra = Extra::CautionSound;
+        assert!(extra.is_switch());
+        assert!(!Extra::CautionPercent.is_switch());
+        let config = test_config();
+        assert_eq!(extra.get(&config), 1.0, "the example has the tone on");
+        let mut options = GameOptions::default();
+        extra.step(&mut options, &config);
+        assert_eq!(options.extras.get(extra.key()), Some(&0.0));
+
+        let mut app = App::new();
+        app.insert_resource(options)
+            .insert_resource(config)
+            .add_systems(Update, apply_extras);
+        app.update();
+        assert!(!tone(&app));
+        app.world_mut().resource_mut::<GameOptions>().extras.clear();
+        app.update();
+        assert!(tone(&app), "taking the choice back gives the file's value");
     }
 }

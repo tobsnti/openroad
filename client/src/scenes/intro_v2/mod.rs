@@ -31,6 +31,15 @@ use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
 pub mod captcha;
+pub mod char_buttons_window;
+pub mod char_create_confirm_window;
+pub mod char_create_screen_window;
+pub mod char_custom_window;
+pub mod char_delete_window;
+pub mod char_explain_window;
+pub mod char_info_window;
+pub mod char_loading_window;
+pub mod char_rotate_window;
 pub mod character_create;
 pub mod character_select;
 pub mod chrome;
@@ -41,8 +50,10 @@ pub mod login_form;
 pub mod login_window;
 pub mod net;
 pub mod open_options;
+pub mod people;
 pub mod region_select;
 pub mod scene_data;
+pub mod scrim;
 pub mod server_select;
 pub mod splash;
 
@@ -115,6 +126,53 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<login_window::LoginScreen>()
             .add_window::<login_window::LoginWindow>()
             .add_observer(login_window::wire_login)
+            // the info box of the character selection, from the player's
+            // `pscharacterselect.txt` (`char_info_window`)
+            .init_resource::<char_info_window::CharInfo>()
+            .add_window::<char_info_window::CharInfoWindow>()
+            .add_observer(char_info_window::wire_char_info)
+            // the delete warning and the remaining time of a pending
+            // character, from the same file (`char_delete_window`)
+            .init_resource::<char_delete_window::DeleteWarning>()
+            .init_resource::<char_delete_window::DeleteRemain>()
+            .add_window::<char_delete_window::CharDeleteWindow>()
+            .add_window::<char_delete_window::CharRemainWindow>()
+            .add_observer(char_delete_window::wire_char_delete)
+            .add_observer(scrim::remove_scrim)
+            // the button row of the selection (`char_buttons_window`)
+            .init_resource::<char_buttons_window::CharButtons>()
+            .add_window::<char_buttons_window::CharButtonsWindow>()
+            .add_observer(char_buttons_window::wire_char_buttons)
+            // the loading screen while the world join is in flight (`char_loading_window`)
+            .init_resource::<char_loading_window::CharLoading>()
+            .add_window::<char_loading_window::CharLoadingWindow>()
+            .add_observer(char_loading_window::wire_char_loading)
+            // the question before a character is created (`char_create_confirm_window`)
+            .init_resource::<char_create_confirm_window::CreateConfirm>()
+            .add_window::<char_create_confirm_window::CharCreateConfirmWindow>()
+            .add_observer(char_create_confirm_window::wire_char_create_confirm)
+            // the turn and zoom bar under the preview (`char_rotate_window`)
+            .init_resource::<char_rotate_window::CharRotate>()
+            .add_window::<char_rotate_window::CharRotateWindow>()
+            .add_observer(char_rotate_window::wire_char_rotate)
+            // the description box, one window per people (`char_explain_window`)
+            .init_resource::<char_explain_window::CharExplain>()
+            .add_window::<char_explain_window::CharExplainWindow<people::China>>()
+            .add_window::<char_explain_window::CharExplainWindow<people::Europe>>()
+            .add_observer(char_explain_window::wire_char_explain)
+            // title, backdrop and buttons, two windows per people
+            // (`char_create_screen_window`)
+            .init_resource::<char_create_screen_window::CharCreateScreen>()
+            .add_window::<char_create_screen_window::CharCreateScreenWindow<people::China>>()
+            .add_window::<char_create_screen_window::CharCreateScreenWindow<people::Europe>>()
+            .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::China>>()
+            .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::Europe>>()
+            .add_observer(char_create_screen_window::wire_char_create_screen)
+            // the customize panel, one window per people (`char_custom_window`)
+            .init_resource::<char_custom_window::CharCustom>()
+            .add_window::<char_custom_window::CharCustomWindow<people::China>>()
+            .add_window::<char_custom_window::CharCustomWindow<people::Europe>>()
+            .add_observer(char_custom_window::wire_char_custom)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
@@ -183,8 +241,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
                     character_select::request_character_list,
-                    character_select::spawn_control_buttons,
-                    fade::show_screen::<character_select::CharSelectControls>,
+                    character_select::open_char_buttons,
                 )
                     .chain(),
             )
@@ -200,13 +257,7 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
                     character_select::spawn_selection_ui
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
-                    // the respawned Create/Cancel row starts transparent, so the
-                    // fade-in is chained right after the teardown
-                    (
-                        character_select::on_deselect,
-                        fade::show_screen::<character_select::CharSelectControls>,
-                    )
-                        .chain()
+                    character_select::on_deselect
                         .run_if(resource_removed::<character_select::SelectedCharacterV2>),
                     character_select::on_character_delete_response,
                     character_select::on_character_join_response,
@@ -216,7 +267,6 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnExit(IntroV2State::CharacterList),
                 (
-                    character_select::despawn_controls,
                     character_select::despawn_selection_ui,
                     character_select::despawn_characters,
                     character_select::disconnect_from_agent_server,
@@ -280,9 +330,8 @@ impl Plugin for IntroV2ScenePlugin {
                     // a focus change.
                     character_create::update_explain_panel
                         .run_if(resource_exists::<character_create::CharCreateFocus>),
-                    character_create::update_slider_thumbs.run_if(
-                        resource_exists_and_changed::<character_create::CharCreateSelection>,
-                    ),
+                    character_create::update_slider_thumbs
+                        .run_if(resource_exists::<character_create::CharCreateSelection>),
                     // `Section = Rotate`: yaw + zoom are applied whenever the
                     // view state changes (and once on enter, via the added
                     // resource), so the preview keeps them across re-spawns.

@@ -40,6 +40,7 @@ pub(crate) use state::States;
 
 use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
+use crate::gameworld::Shrine;
 use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
@@ -85,9 +86,13 @@ pub struct Registrar {
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
+    suits: Vec<fn(&mut World, u32)>,
+    shrine_quests: Vec<fn(&mut World, u32)>,
+    shrine_points: Vec<fn(&mut World, u32, Shrine, u32)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     quests_to_do: Vec<QuestToDo>,
+    has_shrine_quest: Vec<fn(&World, u32) -> bool>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
@@ -104,6 +109,7 @@ pub struct Registrar {
     /// By the group's number on the wire.
     letter_groups: BTreeMap<u8, LetterGroup>,
     looks: Vec<Look>,
+    companion_looks: Vec<Look>,
     item_looks: Vec<ItemLook>,
     boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
@@ -120,6 +126,7 @@ pub struct Registrar {
     hang_up: Option<fn(&mut World, u32)>,
     suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
+    passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
     /// By the type of the request, each a [`RequestBar`] of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
@@ -312,6 +319,17 @@ pub enum CaptiveLost {
     Died,
     /// Its owner was.
     OwnerDied,
+}
+
+/// Where a gate that a module put up leads one character, and whether it may go
+/// ([`Registrar::passage`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Passage {
+    /// The places that the client is told of when it selects the gate, in the order in which it
+    /// names them.
+    pub ways: Vec<Position>,
+    /// Why the character may not go through, if it may not: the code its request is refused with.
+    pub barred: Option<u16>,
 }
 
 /// What a character has done to others that were no foes of its ([`Registrar::guilt`]).
@@ -529,6 +547,12 @@ impl Registrar {
         self.looks.push(look);
     }
 
+    /// Calls `look` when the companion `uid` comes into the sight of a client, to fill in
+    /// what the module knows of it, as [`Self::look`] does for a character.
+    pub fn companion_look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
+        self.companion_looks.push(look);
+    }
+
     /// Calls `look` when a client is sent the record of an item that somebody
     /// holds, to fill in what the module keeps of it, such as the companion behind
     /// a summoner. The record has by then what every new item of its kind has. No
@@ -700,6 +724,27 @@ impl Registrar {
         self.rises.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that put the suit of a job on, or took
+    /// it off. Who sees it was told.
+    pub fn on_suit(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.suits.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that took a quest which gives points for
+    /// a shrine, or has it no more. Its client was told.
+    pub fn on_shrine_quest(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.shrine_quests.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that a quest gives `points` for a
+    /// `shrine`.
+    pub fn on_shrine_points(
+        &mut self,
+        hook: fn(&mut World, uid: u32, shrine: Shrine, points: u32),
+    ) {
+        self.shrine_points.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
     /// EXP it gets back of what the death took, which may be none. Who sees it was told that
     /// it lives.
@@ -757,6 +802,13 @@ impl Registrar {
         self.quests_to_do.push(to_do);
     }
 
+    /// Whether the character `uid` has a quest that gives points for a shrine
+    /// ([`Quest::shrine_points`](crate::quests::Quest::shrine_points)), done or not: `has` says
+    /// so. Of several modules one is enough. The war of the jobs asks for it.
+    pub fn shrine_quest(&mut self, has: fn(&World, uid: u32) -> bool) {
+        self.has_shrine_quest.push(has);
+    }
+
     /// Calls `hook` when the character `uid` has `more` of the item `ref_id` in
     /// its bag, or fewer where `more` is negative: it picked it up, sold it,
     /// bought it back, or moved it into its storage or out of it. Its client is
@@ -777,7 +829,8 @@ impl Registrar {
     }
 
     /// What the character `uid` hears of the NPC `npc` as it selects it, by their unique ids:
-    /// the bytes `greeting` gives stand behind what the NPC offers (0xB045).
+    /// the bytes `greeting` gives stand behind what the NPC offers (0xB045), and in front of what
+    /// a gate building offers [F OpenVSRO, e404152d5].
     pub fn greeting(&mut self, greeting: fn(&World, uid: u32, npc: u32) -> Vec<u8>) {
         self.greetings.push(greeting);
     }
@@ -850,6 +903,14 @@ impl Registrar {
     /// `to`, if none may: the code its request is refused with.
     pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
         self.gate_bars.push(barred);
+    }
+
+    /// `passage` says where the gate `gate`, a gate building that the module put up with
+    /// [`World::add_gate`], leads the character `uid`, or `None` if the gate is not its own. The
+    /// gate offers that to the client, which asks for one of the ways by its place in the list
+    /// [F OpenVSRO, e404152d5]. Of several modules the first that knows the gate answers.
+    pub fn passage(&mut self, passage: fn(&World, uid: u32, gate: u32) -> Option<Passage>) {
+        self.passages.push(passage);
     }
 
     /// `barred` says why and until when an account may not log in, if it may not: what its
@@ -1391,6 +1452,30 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` changed the suit of its job
+    /// ([`Registrar::on_suit`]).
+    pub(crate) fn changed_suit(&mut self, uid: u32) {
+        for hook in &self.registrar().suits {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` took a quest for a shrine, or has it no more
+    /// ([`Registrar::on_shrine_quest`]).
+    pub(crate) fn changed_shrine_quest(&mut self, uid: u32) {
+        for hook in &self.registrar().shrine_quests {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that a quest gives the character `uid` `points` for a `shrine`
+    /// ([`Registrar::on_shrine_points`]).
+    pub(crate) fn gave_shrine_points(&mut self, uid: u32, shrine: Shrine, points: u32) {
+        for hook in &self.registrar().shrine_points {
+            hook(self, uid, shrine, points);
+        }
+    }
+
     /// Tells the modules that the character `uid` gets back `exp` EXP
     /// ([`Registrar::on_regain`]).
     pub(crate) fn regained(&mut self, uid: u32, exp: u32) {
@@ -1547,6 +1632,14 @@ impl World {
         let registrar = self.registrar();
         let mut bars = registrar.gate_bars.iter();
         bars.find_map(|barred| barred(self, uid, to))
+    }
+
+    /// Where the gate `gate` leads the character `uid`, if a module put it up
+    /// ([`Registrar::passage`]).
+    pub(crate) fn passage(&self, uid: u32, gate: u32) -> Option<Passage> {
+        let registrar = self.registrar();
+        let mut passages = registrar.passages.iter();
+        passages.find_map(|passage| passage(self, uid, gate))
     }
 
     /// Why and until when `account` may not log in, if a module minds
@@ -1748,6 +1841,13 @@ impl World {
         modules.any(|to_do| to_do(self, uid, quest))
     }
 
+    /// Whether a module says that the character `uid` has a quest for a shrine
+    /// ([`Registrar::shrine_quest`]).
+    pub(crate) fn has_shrine_quest(&self, uid: u32) -> bool {
+        let registrar = self.registrar();
+        registrar.has_shrine_quest.iter().any(|has| has(self, uid))
+    }
+
     /// Tells the modules that the character `uid` has `more` of the item `ref_id`
     /// in its bag, or fewer ([`Registrar::on_items`]).
     pub(crate) fn items_changed(&mut self, uid: u32, ref_id: u32, more: i32) {
@@ -1886,6 +1986,14 @@ impl World {
     /// record others are shown of it ([`Registrar::look`]). For the sight.
     pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().looks {
+            look(self, uid, shown);
+        }
+    }
+
+    /// The same for the companion `uid` ([`Registrar::companion_look`]). For
+    /// [`crate::companion`].
+    pub(crate) fn complete_companion(&self, uid: u32, shown: &mut SpawnedEntity) {
+        for look in &self.registrar().companion_looks {
             look(self, uid, shown);
         }
     }

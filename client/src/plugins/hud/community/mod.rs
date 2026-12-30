@@ -20,6 +20,7 @@ pub mod new_master;
 pub mod nickname;
 pub mod notice_write;
 pub mod page;
+pub mod posts;
 pub mod relations;
 pub mod rights;
 pub mod ui;
@@ -128,6 +129,7 @@ impl Plugin for CommunityPlugin {
                 Update,
                 (
                     notice_write::apply_guild_notice_write,
+                    notice_write::count_notice,
                     notice_write::keep_enter_in_the_notice.before(confirm_focused_dialog_on_enter),
                 )
                     .run_if(
