@@ -243,6 +243,8 @@ pub struct Passives {
     pub lasts: Option<&'static str>,
     /// How many percent less MP it costs.
     pub mp: Option<&'static str>,
+    /// What each hit adds to its attack if it comes out of stealth.
+    pub ambush: Option<&'static str>,
 }
 
 /// What a passive skill adds to the values of who learned it, as long as they wear what it
@@ -290,6 +292,9 @@ pub struct AttackSkill {
     /// What it adds to the least and the most attack (`'att'`, third and
     /// fourth).
     pub adds: (f32, f32),
+    /// What it adds to both as it comes out of stealth ([`Passives::ambush`]), after all that
+    /// grows them [F OpenVSRO, e404152d5].
+    pub ambush: f32,
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
@@ -2086,6 +2091,7 @@ fn passives(row: &SkillDataRow) -> Passives {
         reach: named(&["CBRA", "WIRU"]),
         lasts: named(&["DTDR"]),
         mp: named(&["WIMD", "BDMD", "HLMD"]),
+        ambush: named(&["DGAA"]),
     }
 }
 
@@ -2109,6 +2115,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
+        ambush: 0.0,
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
         dru: row.param_after("att").is_some_and(|kind| kind & 3 != 0),

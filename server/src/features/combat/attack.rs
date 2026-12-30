@@ -34,7 +34,7 @@ use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
     PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP,
-    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
+    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, BODY_STATE_STEALTH, LIFE_STATE_DEAD,
     STATE_KIND_LIFE,
 };
 use packets::Packet;
@@ -114,6 +114,9 @@ struct Attack {
     place: Option<HitPosition>,
     /// The skill it casts, `None` for the weapon's basic attack.
     skill: Option<u32>,
+    /// Whether it was asked for in stealth ([`refdata::Passives::ambush`]). If it casts no
+    /// skill, only its first swing comes out of that [F OpenVSRO, e404152d5].
+    from_stealth: bool,
     /// Whether it passed the checks of its start ([`refusal_at_start`]).
     started: bool,
     /// The step its running swing or cast ends; `None` before the first.
@@ -376,12 +379,14 @@ fn queue(
     place: Option<HitPosition>,
     skill: Option<u32>,
 ) -> Packet {
+    let from_stealth = world.body_state(uid) == BODY_STATE_STEALTH;
     let f = fighter(world, uid);
     f.pickup = None;
     let attack = Attack {
         target,
         place,
         skill,
+        from_stealth,
         started: false,
         swing_ends: None,
         hits_at: None,
@@ -478,6 +483,8 @@ fn attack(world: &mut World, uid: u32) {
     } else if ended && attack.skill.is_some() {
         end(world, uid);
         return;
+    } else if ended {
+        attack.from_stealth = false;
     }
     let starts = !attack.started;
     if starts {
@@ -811,7 +818,12 @@ fn struck(
     if skill.curse.is_some() {
         return (ActionKind::None, Vec::new());
     }
-    let (damage, tolls) = hits(world, uid, attack.target, skill, attack.imbue);
+    let mut skill = *skill;
+    if attack.from_stealth {
+        let learned = &world.player(uid).expect("an attacker is a player").character.skills;
+        skill.ambush = world.refdata().passive(learned, skill.cast.passives.ambush);
+    }
+    let (damage, tolls) = hits(world, uid, attack.target, &skill, attack.imbue);
     let damage = Some(damage);
     (ActionKind::Attack { damage }, tolls)
 }

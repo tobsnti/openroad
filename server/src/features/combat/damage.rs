@@ -193,7 +193,9 @@ pub(crate) fn hitter(
         .map_or(1.0, |pair| values::growth(&c.masteries, pair));
     let passive = |name| refdata.passive(&c.skills, name);
     let power = 1.0 + f64::from(passive(skill.cast.passives.power)) / 100.0;
-    let grown = |base: f32, add: f32| values::grown(values::grown(base + add, growth), power);
+    let grown = |base: f32, add: f32| {
+        values::grown(values::grown(base + add, growth), power) + skill.ambush
+    };
     Hitter {
         attack: (grown(base.0, skill.adds.0), grown(base.1, skill.adds.1)),
         hit: f32::from(v.hit),
@@ -223,6 +225,7 @@ pub(crate) fn imbued(skill: &AttackSkill, imbue: Imbue) -> AttackSkill {
         },
         percent: imbue.percent,
         adds: imbue.adds,
+        ambush: 0.0,
         critical: false,
         magical: true,
         dru: false,

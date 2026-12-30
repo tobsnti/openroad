@@ -1,5 +1,6 @@
 mod ailing;
 mod ailment;
+mod ambush;
 mod ammo;
 mod area;
 mod attack;
