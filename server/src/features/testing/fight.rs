@@ -204,7 +204,7 @@ pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
 /// 68 comes first: 0 for a heal or a cure that works once, 3 for any other. A heal that
 /// counts the weapon is one that monsters mind (column 67). The skill 124 has the code
 /// name `SKILL_124`.
-fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
+pub(crate) fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
     let name = format!("SKILL_{}", words[0]);
