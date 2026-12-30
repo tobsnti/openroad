@@ -6,7 +6,9 @@
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 
-use super::ui::{QuantityModal, QuantityPrompt};
+use super::model::PendingStoreOp;
+use super::ui::{self, QuantityModal, QuantityPrompt};
+use crate::net::out::NetOut;
 use crate::plugins::hud::message_box::{place, MessageBoxes};
 use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
 
@@ -26,7 +28,11 @@ const QUESTION: &[UiText] = &[(
 
 /// The sale that waits for a yes.
 #[derive(Resource, Default)]
-pub struct SaleForGood(pub Option<QuantityPrompt>);
+pub struct SaleForGood {
+    pub prompt: Option<QuantityPrompt>,
+    /// It is a quick trade: nobody asks how many.
+    pub at_once: bool,
+}
 
 /// Ask about a sale that comes to wait, and take the question back when the sale goes without an
 /// answer. After a yes the box for how many comes, after a no the sale is gone.
@@ -35,9 +41,11 @@ pub fn ask_first(
     mut question: ResMut<YesNo>,
     mut answers: MessageReader<Answered>,
     mut modal: ResMut<QuantityModal>,
+    mut pending: ResMut<PendingStoreOp>,
+    out: NetOut,
 ) {
     if sale.is_changed() {
-        if sale.0.is_some() {
+        if sale.prompt.is_some() {
             question.ask(Asker::SaleForGood, QUESTION);
         } else {
             question.withdraw(Asker::SaleForGood);
@@ -47,7 +55,13 @@ pub fn ask_first(
         if answer.asker != Asker::SaleForGood {
             continue;
         }
-        if let Some(prompt) = sale.0.take().filter(|_| answer.yes) {
+        let Some(prompt) = sale.prompt.take().filter(|_| answer.yes) else {
+            continue;
+        };
+        if sale.at_once {
+            let all = prompt.max;
+            ui::trade(prompt, all, &out, &mut pending);
+        } else {
             modal.prompt = Some(prompt);
         }
     }
@@ -89,13 +103,16 @@ pub(in crate::plugins::hud) fn ask(
 mod tests {
     use bevy::picking::hover::Hovered;
     use bevy::ui_widgets::Activate;
+    use packets::agent::prelude::{InventoryOperationRequest, StoreSellRequest};
 
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::net::out::{queued, sent_by};
     use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
     use crate::plugins::hud::npc_dialog::taxes::test::say_rate;
     use crate::plugins::hud::store::goods::GoodsPrices;
     use crate::plugins::hud::store::ui::testing::{drop_slot_13, store_of, tables};
-    use crate::plugins::hud::store::ui::{sell_drop_on_store, StoreWindowRoot};
+    use crate::plugins::hud::store::ui::{sell_drop_on_store, StoreWindowRoot, Trade};
     use crate::plugins::hud::yes_no::testing::{file_comes, the_box, NO, WORDS, YES};
 
     /// Garlic is of an event. The box for how many comes at once for a potion, and for garlic only
@@ -114,6 +131,7 @@ mod tests {
             app.insert_resource(store_of(7))
                 .insert_resource(tables(item, 3))
                 .init_resource::<GoodsPrices>()
+                .init_resource::<PendingStoreOp>()
                 .init_resource::<SaleForGood>()
                 .add_systems(Update, ask_first);
             the_box(&mut app);
@@ -135,5 +153,46 @@ mod tests {
             let asks = &app.world().resource::<QuantityModal>().prompt;
             assert_eq!(asks.is_some(), is_sold, "{item}, answer {answer:?}");
         }
+    }
+    /// After the yes to a quick trade all of it goes, and nobody asks how many.
+    #[test]
+    fn a_quick_sale_goes_out_with_the_yes() {
+        let (slot, npc_id) = (13, 7);
+        let mut app = box_app();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        app.init_resource::<QuantityModal>()
+            .init_resource::<PendingStoreOp>()
+            .insert_resource(SaleForGood {
+                prompt: Some(QuantityPrompt {
+                    trade: Trade::Sell { slot },
+                    ref_id: 7,
+                    name: String::new(),
+                    prices: Vec::new(),
+                    tax: 0,
+                    max: 5,
+                    npc_id,
+                }),
+                at_once: true,
+            })
+            .add_systems(Update, ask_first);
+        the_box(&mut app);
+        app.update();
+        file_comes(&mut app);
+
+        let world = app.world_mut();
+        let entity = control(world, YES).expect("the box is drawn");
+        world.trigger(Activate { entity });
+        app.update();
+        let world = app.world_mut();
+        assert!(world.resource::<QuantityModal>().prompt.is_none());
+        let want = sent_by(move |out: NetOut| {
+            out.send(InventoryOperationRequest::Sell(StoreSellRequest {
+                slot,
+                quantity: 5,
+                npc_unique_id: npc_id,
+            }));
+        });
+        assert_eq!(queued::<AgentConnection>(world), want);
     }
 }
