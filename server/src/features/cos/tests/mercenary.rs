@@ -392,6 +392,11 @@ fn the_soldiers_and_the_lock_outlive_a_restart_of_the_server() {
     world.disconnect(hero);
     let mut world = on_store(world.take_store(), refdata(""), |_| {});
     let (hero, uid) = enter(&mut world, "Hero");
+    let sent = frames(&mut world, hero);
+    let (_, lock) = sent.iter().find(|frame| frame.0 == 0x320C).unwrap();
+    assert_eq!(lock[..2], [2, 4]);
+    let left = u32::from_le_bytes(lock[2..].try_into().unwrap());
+    assert!((1_190..=1_200).contains(&left), "{left}");
     let mut hp: Vec<u32> = soldiers(&world, uid).iter().map(|(_, hp)| *hp).collect();
     hp.sort_unstable();
     assert_eq!(hp, [123, LEVEL_20_HP, LEVEL_20_HP]);

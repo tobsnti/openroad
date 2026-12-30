@@ -188,8 +188,8 @@ pub(crate) fn bestow(world: &mut World, by: u32, buff: &Buff, on: u32) {
     give(world, by, buff, (on, 100), None);
 }
 
-/// Who knows `uid` is told that it casts `buff`, and the instance of the cast.
-fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
+/// Who knows `uid` is told that it casts `buff`, and the instance of the cast, for [`finish`].
+pub(super) fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     let instance = world.next_action();
     let update = ObjectActionUpdate::Success {
         unknown: buff.word(),

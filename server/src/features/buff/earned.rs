@@ -1,7 +1,7 @@
 //! The buffs that characters have as long as they earn them. Which they are and who earns
 //! them, other modules say ([`Registrar::earned_buffs`]).
 
-use super::cast::{begin, end, finish, on};
+use super::cast::{announce, end, finish, on};
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::world::World;
@@ -38,7 +38,7 @@ fn has(world: &World, uid: u32, skill: u32) -> bool {
 
 fn cast(world: &mut World, uid: u32, skill: u32) {
     if let Some(buff) = world.refdata().buff(skill) {
-        let cast = begin(world, uid, &buff, None);
+        let cast = announce(world, uid, &buff, None);
         finish(world, uid, &buff, cast, Some(uid));
     }
 }
