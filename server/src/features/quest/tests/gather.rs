@@ -100,7 +100,7 @@ fn the_list_says_how_often_a_tiger_drops_something() {
     assert!(always.iter().all(|items| *items == [MOLAR]));
     let both = drops("MOB_CH_TIGER=100\tx");
     assert!(both.iter().all(|items| *items == [MOLAR, CLAW]));
-    let few = drops("MOB_CH_TIGER=1\t-");
+    let few = drops("MOB_CH_TIGER=1.5\t-");
     let few = few.iter().filter(|items| !items.is_empty()).count();
     assert!((1..60).contains(&few), "{few}");
 }

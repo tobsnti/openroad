@@ -20,7 +20,7 @@ pub(super) fn register(r: &mut Registrar) {
 
 /// How many of 100 monsters drop a piece or a tool where the original's number is not known.
 /// This is our own choice [U].
-const CHANCE: u8 = 50;
+const CHANCE: f32 = 50.0;
 
 /// What the monsters of the model `monster` drop for the `goal`, if they do. Those that a tool
 /// calls have what there is with it, so many of 100 times.
@@ -37,7 +37,7 @@ fn dropped(goal: &Goal, monster: u32) -> Option<(u32, Option<u8>)> {
 }
 
 /// How many of 100 monsters of the model `monster` drop something for the `quest`.
-fn chance(quest: &Quest, monster: u32) -> u8 {
+fn chance(quest: &Quest, monster: u32) -> f32 {
     let mut known = quest.drops.chances.iter();
     known
         .find(|(model, _)| *model == monster)
@@ -60,12 +60,13 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
         let goals = open(world, uid).filter(|(quest, _)| quest.id == id);
         let items = goals.filter_map(|(quest, goal)| {
             let (item, called) = dropped(goal, monster)?;
-            Some((item, called.unwrap_or_else(|| chance(quest, monster))))
+            let known = || chance(quest, monster);
+            Some((item, called.map_or_else(known, f32::from)))
         });
         let items: Vec<_> = items.collect();
         let most = if several { items.len() } else { 1 };
         let fallen = items.into_iter();
-        let fallen = fallen.filter(|(_, chance)| world.chance().u8(..100) < *chance);
+        let fallen = fallen.filter(|(_, chance)| world.chance().f32() * 100.0 < *chance);
         let fallen: Vec<_> = fallen.map(|(item, _)| item).take(most).collect();
         if !fallen.is_empty() {
             turns::had_turn(world, id, uid);

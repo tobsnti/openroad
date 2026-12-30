@@ -1290,9 +1290,9 @@ fn the_list_says_how_monsters_drop_something() {
         let drops = format!("{TIGERS}\t{drops}\n");
         listed([THREE, "", "", "", "", "", &drops], tables())
     };
-    let data = read("MOB_CH_TIGER_CLON=40+MOB_CH_TIGER=1\tx").unwrap();
+    let data = read("MOB_CH_TIGER_CLON=40+MOB_CH_TIGER=1.5\tx").unwrap();
     let drops = Drops {
-        chances: vec![(1946, 40), (1947, 1)],
+        chances: vec![(1946, 40.0), (1947, 1.5)],
         several: true,
     };
     assert_eq!(data.quests()[1].drops, drops);

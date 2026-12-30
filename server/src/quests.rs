@@ -279,7 +279,7 @@ pub struct Supply {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drops {
     /// How many of 100 of these monsters do.
-    pub chances: Vec<(u32, u8)>,
+    pub chances: Vec<(u32, f32)>,
     /// Whether one monster can drop several of these things.
     pub several: bool,
 }
