@@ -32,7 +32,7 @@ use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::{BattleRankTable, Fortress};
-use sro_textdata::skilldata::{SkillData, SkillDataRow};
+use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
@@ -537,22 +537,6 @@ impl Buff {
         } else {
             0x3002
         }
-    }
-}
-
-/// What hides someone, or sees through that [F OpenVSRO, e404152d5].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Veil {
-    /// The bits of the kinds: 1 for the stealth of a rogue, 2 for the invisibility of a
-    /// wizard, 4 for a trap.
-    pub kinds: u32,
-    pub level: u32,
-}
-
-impl Veil {
-    /// Whether who sees through this sees through `other`.
-    pub fn covers(self, other: Veil) -> bool {
-        self.kinds & other.kinds != 0 && self.level >= other.level
     }
 }
 
@@ -1390,14 +1374,7 @@ impl RefData {
         let kind = if lies { 3 } else { 1 + i64::from(aura) };
         let area = area(row, kind);
         let whole = |n: i64| u32::try_from(n).ok();
-        let veil = |key| match row.param(key) {
-            Some(&[kinds, level, ..]) => Some(Veil {
-                kinds: whole(kinds)?,
-                level: whole(level)?,
-            }),
-            _ => None,
-        };
-        let reveals = veil("dttp");
+        let reveals = row.veil("dttp");
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster if lies => a.whom == 7,
             Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
@@ -1408,7 +1385,7 @@ impl RefData {
         let all_read = row.params().all(|(key, _)| read(key));
         let squad = matches!(row.param("efr"), Some(&[1, 7, _, _, _, 1]));
         // The area of what sees is how far its client shows the hidden.
-        let sees = veil("dtt");
+        let sees = row.veil("dtt");
         let none = row.param("efr").is_none() || sees.is_some();
         let near = none || squad || area.is_some_and(near);
         if !imbue && !(all_read && near) {
@@ -1545,7 +1522,7 @@ impl RefData {
             music,
             breaks,
             ends_by_acts,
-            hides: veil("hide"),
+            hides: row.veil("hide"),
             sees,
             reveals,
             longer_ms: row.carries("STDU").then_some(0),

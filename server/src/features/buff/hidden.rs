@@ -9,9 +9,10 @@ use packets::agent::ingame::{
     BODY_STATE_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH, STATE_KIND_BODY,
 };
 use packets::Packet;
+use sro_textdata::skilldata::Veil;
 
 use super::cast::{end, on, HELD};
-use crate::refdata::{Buff, Veil};
+use crate::refdata::Buff;
 use crate::registrar::Registrar;
 use crate::world::World;
 

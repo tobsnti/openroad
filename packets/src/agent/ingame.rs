@@ -3344,46 +3344,6 @@ pub const BODY_STATE_GM_INVISIBLE: u8 = 4;
 pub const BODY_STATE_STEALTH: u8 = 6;
 pub const BODY_STATE_INVISIBLE: u8 = 7;
 
-/// How a hidden entity should be drawn for *somebody else's* character.
-///
-/// [`body_state_is_invisible`] answers "is this entity hidden", which is the
-/// right question for your **own** body — all three values mean you are hidden
-/// — but the wrong one for drawing another character, because GM invisibility
-/// and stealth are not the same secret. A GM is meant to see other GMs as
-/// translucent ghosts; nobody is meant to see a stealthed player at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HiddenRender {
-    /// Draw normally.
-    Visible,
-    /// Draw translucent — GM invisibility, seen by a GM.
-    Ghost,
-    /// Do not draw.
-    Hidden,
-}
-
-/// Resolve [`HiddenRender`] for another character's body state.
-///
-/// **Caveat, and the reason callers must scope this to players.** A census of
-/// `packet_dump/0x30bf.log` (2982 bodies, all 6 bytes) finds kind 4 on **217
-/// distinct unique ids**, 229 of those events carrying value 4 — and only 4 of
-/// those ids ever emit a life state, so most are not monsters in combat. If
-/// value 4 really meant GM-invisible for all of them, applying this to every
-/// entity would hide two hundred of them from a non-GM. What value 4 means for
-/// a **non-player** entity is therefore **UNKNOWN**, and this must be asked
-/// only about characters until a capture settles it.
-pub fn hidden_render(body_state: u8, viewer_is_gm: bool) -> HiddenRender {
-    match body_state {
-        // A GM's own invisibility: fellow GMs see the ghost, nobody else sees
-        // anything.
-        BODY_STATE_GM_INVISIBLE if viewer_is_gm => HiddenRender::Ghost,
-        BODY_STATE_GM_INVISIBLE => HiddenRender::Hidden,
-        // Stealth and player invisibility are gameplay, not moderation: being
-        // a GM does not entitle you to see through them here.
-        BODY_STATE_STEALTH | BODY_STATE_INVISIBLE => HiddenRender::Hidden,
-        _ => HiddenRender::Visible,
-    }
-}
-
 /// 0xB0BD — server → client: a buff landed on an entity. The original reads
 /// the target, the skill and the buff's instance id, then up to three more
 /// fields that the skill's skilldata row decides [V original handler]: an u8
@@ -6089,34 +6049,6 @@ mod test {
             crate::judge::judge(0x30BF, &[1, 0, 0, 0, STATE_KIND_BODY, 1, 9]),
             crate::judge::Verdict::Exact
         );
-    }
-
-    /// GM invisibility and stealth are not the same secret, which is why the
-    /// render needs the value and not `body_state_is_invisible`'s yes/no: a GM
-    /// is meant to see another GM's ghost, and nobody is meant to see a
-    /// stealthed player.
-    #[test]
-    fn only_gm_invisibility_is_a_ghost_and_only_for_a_gm() {
-        use HiddenRender::*;
-        assert_eq!(hidden_render(BODY_STATE_GM_INVISIBLE, true), Ghost);
-        assert_eq!(hidden_render(BODY_STATE_GM_INVISIBLE, false), Hidden);
-
-        // being a GM buys no sight of stealth or player invisibility
-        for state in [BODY_STATE_STEALTH, BODY_STATE_INVISIBLE] {
-            assert_eq!(hidden_render(state, true), Hidden);
-            assert_eq!(hidden_render(state, false), Hidden);
-        }
-
-        // everything else draws normally, GM or not — including the two states
-        // that are about damage rather than sight
-        for state in [
-            BODY_STATE_NONE,
-            BODY_STATE_UNTOUCHABLE,
-            BODY_STATE_GM_INVINCIBLE,
-        ] {
-            assert_eq!(hidden_render(state, true), Visible);
-            assert_eq!(hidden_render(state, false), Visible);
-        }
     }
 
     /// The three "you are hidden" values stay grouped for your OWN body, where

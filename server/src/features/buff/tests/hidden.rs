@@ -3,13 +3,13 @@
 
 use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{SelectEntityRequest, BODY_STATE_NONE, BODY_STATE_STEALTH};
+use sro_textdata::skilldata::Veil;
 
 use crate::features::buff::api::{sees, struck, unveil};
 use crate::features::buff::cast::running;
 use crate::features::combat::api::{barred, engage, stands};
 use crate::features::testing::fight::{arena, cast, hide, learn_one, HIDING, MANGNYANG};
 use crate::features::testing::{character, frames, send, shard, steps};
-use crate::refdata::Veil;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
