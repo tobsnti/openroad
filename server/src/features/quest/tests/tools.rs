@@ -7,8 +7,12 @@ use packets::agent::quest::{
 };
 
 use super::*;
+use crate::features::testing::client::select;
+use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{arrive, depart};
-use crate::quests::tests::{given_tool, HORN, KNIFE};
+use crate::placed::Dropped;
+use crate::quests::tests::{given_tool, CHARM, HORN, KNIFE};
+use crate::sight;
 use crate::store::{Item, BAG_START};
 use crate::walk::distance;
 
@@ -190,6 +194,42 @@ fn monsters_can_drop_a_tool() {
     assert!(tools.iter().all(|drop| *drop == tool));
     fill(&mut world, uid, &[(SKIN, 2)]);
     assert_eq!(drops(&mut world), []);
+}
+
+/// The hero reads what the charm is for when it picks one up.
+#[test]
+fn a_tool_can_say_what_it_is_for() {
+    let (mut world, s, _) = skinner(CHARM, &[]);
+    let charm = Dropped::Item(Item::one(0, TOOL));
+    let charm = fall(&mut world, charm, 350.0, 1419.0);
+    frames(&mut world, s);
+    send(&mut world, s, pickup(charm));
+    steps(&mut world, 1);
+    assert!(frames(&mut world, s).contains(&notice("10")));
+}
+
+/// The hero selects a weasel or a wolf, goes away from it, and uses the charm.
+#[test]
+fn a_tool_can_be_for_a_monster() {
+    const WEASEL: u32 = 1937;
+    let (mut world, s, uid) = skinner(CHARM, &[(TOOL, 2)]);
+    let text = "UIIT_SKILL_USE_FAIL_NONESELECTETARGET".to_owned();
+    let nobody = wire(QuestNotice { text });
+    assert_eq!(uses(&mut world, s), refused(nobody));
+
+    let beside = world.player(uid).unwrap().character.position;
+    let mut uses_on = |model, away| {
+        world.player_mut(uid).unwrap().character.position = beside;
+        let beast = world.place_monster(model, beside).unwrap();
+        sight::monster_returned(&mut world, beast);
+        select(&mut world, s, beast);
+        world.player_mut(uid).unwrap().character.position.x += away;
+        uses(&mut world, s)
+    };
+    assert_eq!(uses_on(WEASEL, 299.0), refused(notice("08")));
+    assert_eq!(uses_on(WOLF, 301.0), refused(cannot()));
+    uses_on(WOLF, 299.0);
+    assert_eq!(bag(&world, uid), [(TOOL, 1), (SKIN, 1)]);
 }
 
 /// The soldier hands over the horn with the quest. The wolves have a skin each, and leave

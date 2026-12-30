@@ -6,14 +6,15 @@ use packets::agent::character_data::{
 use packets::agent::quest::{QuestNotice, QuestRewardOffer};
 
 use super::{
-    choose, claim, done, frames, hero, hunt, kill, line, refdata, state, take_from, talk_to,
-    MERCHANT,
+    choose, claim, done, frames, hero, hero_among, hunt, kill, line, refdata, state, take_from,
+    talk_to, with_givers, MERCHANT,
 };
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{
     loading, on_store, opcodes, own_record, send, steps, unnumbered, wire,
 };
 use crate::placed::Dropped;
+use crate::quests::tests::given_claws;
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
@@ -78,6 +79,30 @@ fn every_second_tiger_drops_a_molar() {
     assert_eq!(drops(&mut world, WOLF), []);
     find(&mut world, s);
     assert_eq!(drops(&mut world, TIGERS[1]), []);
+}
+
+/// Where the number of the original is known, so many do, and one tiger drops a molar or a claw,
+/// or both of them if the list says so.
+#[test]
+fn the_list_says_how_often_a_tiger_drops_something() {
+    const CLAW: u32 = 3956;
+    let drops = |listed: &str| {
+        let refdata = with_givers(given_claws(listed));
+        let (mut world, s, uid) = hero_among(refdata, 13);
+        take_from(&mut world, s, MERCHANT);
+        let beside = world.player(uid).unwrap().character.position;
+        let tiger = world.place_monster(1947, beside).unwrap();
+        let drops = (0..1000).map(|_| world.more_drops(uid, tiger));
+        let items = drops.map(|drops| drops.iter().map(|(_, item)| item.ref_id).collect());
+        items.collect::<Vec<Vec<u32>>>()
+    };
+    let always = drops("MOB_CH_TIGER=100\t-");
+    assert!(always.iter().all(|items| *items == [MOLAR]));
+    let both = drops("MOB_CH_TIGER=100\tx");
+    assert!(both.iter().all(|items| *items == [MOLAR, CLAW]));
+    let few = drops("MOB_CH_TIGER=1\t-");
+    let few = few.iter().filter(|items| !items.is_empty()).count();
+    assert!((1..60).contains(&few), "{few}");
 }
 
 /// The client is told how many there are before it is given the molar, as by the

@@ -180,6 +180,25 @@ pub(crate) fn given_apart() -> RefData {
     with_a_second_line("MOB_CH_GYO=normal/MOB_CH_GYO=champion").unwrap()
 }
 
+/// The three where the merchant wants two claws of tigers besides their molars, which these
+/// drop as `drops` has it.
+pub(crate) fn given_claws(drops: &str) -> RefData {
+    let mut data = given();
+    let claw = item("3956", "ITEM_QNO_CH_SPECIAL_1_02");
+    data.add_items(&claw).unwrap();
+    let drops = format!("{TIGERS}\t{drops}\n");
+    with_quests(data, [THREE, "", "", "", "", "", &drops], claws()).unwrap()
+}
+
+fn claws() -> [String; 8] {
+    let mut tables = tables();
+    let (first, second) = (format!("SN_CON_{TIGERS}"), format!("SN_CON_{TIGERS}_2"));
+    tables[1] = tables[1].replace(&format!("{first}\txxx"), &format!("{first}\t{second}"));
+    tables[4] += &text(&second, "2 Tiger's Claw (%d)");
+    tables[6] = tables[6].replace("Young Tiger/ Tiger", "Tiger");
+    tables
+}
+
 /// The hunt for weasels has two lines, and the list has `monsters` for them.
 fn with_a_second_line(monsters: &str) -> Result<RefData, String> {
     let mut tables = tables();
@@ -348,6 +367,11 @@ pub(crate) const HORN: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t-\tMOB_EU_BARUSW
 pub(crate) const NET: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\t-\t-\t\
     ITEM_QNO_CH_SOLDIER_EA1_1_02\t2\tITEM_QNO_EU_SPECIAL_1_01=28\t0\t0,9,10,11,8\t\
     12\t13\t14";
+
+/// One more, a charm that weasels drop. The hero has a skin when it uses that on a wolf.
+pub(crate) const CHARM: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tMOB_CH_GYO_CLON+MOB_CH_GYO\t\
+    MOB_EU_BARUSWOLF_CLON 300\t-\tITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t\
+    8,9,0,0,0,10\t-\t-\t-";
 
 /// The three where the soldier wants two skins, which the hero gets with the `tool`.
 pub(crate) fn given_tool(tool: &str) -> RefData {
@@ -558,7 +582,7 @@ fn the_three() -> [Quest; 3] {
             payer: 2033,
             texts: said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
             goals: vec![hunt("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
-            drops: Vec::new(),
+            drops: Drops::default(),
             gold: 1000,
             exp: 2752,
             skill_exp: 0,
@@ -582,7 +606,7 @@ fn the_three() -> [Quest; 3] {
             payer: 2010,
             texts: said(TIGERS, [2, 2, 3, 4, 5, 0, 6, 7, 0, 0]),
             goals: vec![pieces("SN_CON_QNO_CH_SPECIAL_1", &[1946, 1947], 7, 3955)],
-            drops: Vec::new(),
+            drops: Drops::default(),
             gold: 4400,
             exp: 33660,
             skill_exp: 5000,
@@ -606,7 +630,7 @@ fn the_three() -> [Quest; 3] {
             payer: 7500,
             texts: said(WOLVES, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
             goals: vec![hunt("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
-            drops: Vec::new(),
+            drops: Drops::default(),
             gold: 950,
             exp: 4160,
             skill_exp: 1500,
@@ -707,23 +731,10 @@ fn of_two_lines_each_has_its_own_monster() {
 /// and for one piece if it says no more.
 #[test]
 fn a_monster_can_drop_something_for_each_line() {
-    let mut tables = tables();
-    tables[1] = tables[1].replace(
-        "SN_CON_QNO_CH_SPECIAL_1\txxx",
-        "SN_CON_QNO_CH_SPECIAL_1\tSN_CON_QNO_CH_SPECIAL_1_2",
-    );
-    tables[4] += &text("SN_CON_QNO_CH_SPECIAL_1_2", "2 Tiger's Claw (%d)");
-    tables[6] = tables[6].replace("Young Tiger/ Tiger", "Tiger");
+    let mut tables = claws();
     assert!(refdata(tables.clone()).is_err());
 
-    let mut data = given();
-    data.add_items(&item("3956", "ITEM_QNO_CH_SPECIAL_1_02"))
-        .unwrap();
-    data.add_quests(
-        [THREE, "", "", "", "", "", ""],
-        tables.each_ref().map(String::as_str),
-    )
-    .unwrap();
+    let mut data = given_claws("-\t-");
     let goals = [
         pieces("SN_CON_QNO_CH_SPECIAL_1", &[1947], 7, 3955),
         pieces("SN_CON_QNO_CH_SPECIAL_1_2", &[1947], 2, 3956),
@@ -1233,7 +1244,17 @@ fn the_list_says_what_a_tool_does() {
         no_room: text(11),
         ..horn.clone()
     };
-    for (row, tool) in [(KNIFE, knife), (HORN, horn), (NET, net)] {
+    let charm = Tool {
+        places: vec![],
+        on: Some((vec![5854], 300.0)),
+        chance: 100,
+        bad: None,
+        seconds: 0,
+        no_room: None,
+        found: text(10),
+        ..knife.clone()
+    };
+    for (row, tool) in [(KNIFE, knife), (HORN, horn), (NET, net), (CHARM, charm)] {
         let data = given_tool(row);
         let quest = &data.quests()[0];
         assert_eq!(quest.parcel(), tool.supply.things);
@@ -1245,18 +1266,39 @@ fn the_list_says_what_a_tool_does() {
         assert_eq!(goal.tool(), Some(&tool));
     }
 
-    for (said, instead) in [
-        ("+MOB_CH_GYO\t", "+MOB_CH_NOBODY\t"),
-        ("3 40", "3"),
-        ("\t70\t", "\t-\t"),
-        ("8,9,0,11,10", "8,9,0,11"),
-        ("8,9,0,11,10", "8,9,0,11,15"),
-        ("SPECIAL_1_01", "SPECIAL_1_01=x"),
-        ("\t-\t-", "\t12\t-"),
+    for (tool, said, instead) in [
+        (KNIFE, "+MOB_CH_GYO\t", "+MOB_CH_NOBODY\t"),
+        (KNIFE, "3 40", "3"),
+        (KNIFE, "\t70\t", "\t-\t"),
+        (KNIFE, "8,9,0,11,10", "8,9,0,11"),
+        (KNIFE, "8,9,0,11,10", "8,9,0,11,15"),
+        (KNIFE, "SPECIAL_1_01", "SPECIAL_1_01=x"),
+        (KNIFE, "\t-\t-", "\t12\t-"),
+        (CHARM, " 300", ""),
+        (CHARM, "BARUSWOLF", "NOBODY"),
+        (CHARM, "0,10\t", "0,15\t"),
     ] {
-        assert!(KNIFE.contains(said), "{said}");
-        let read = with_tool(&KNIFE.replace(said, instead));
+        assert!(tool.contains(said), "{said}");
+        let read = with_tool(&tool.replace(said, instead));
         assert!(read.is_err(), "{instead}");
+    }
+}
+
+#[test]
+fn the_list_says_how_monsters_drop_something() {
+    let read = |drops: &str| {
+        let drops = format!("{TIGERS}\t{drops}\n");
+        listed([THREE, "", "", "", "", "", &drops], tables())
+    };
+    let data = read("MOB_CH_TIGER_CLON=40+MOB_CH_TIGER=1\tx").unwrap();
+    let drops = Drops {
+        chances: vec![(1946, 40), (1947, 1)],
+        several: true,
+    };
+    assert_eq!(data.quests()[1].drops, drops);
+    assert_eq!(data.quests()[0].drops, Drops::default());
+    for wrong in ["MOB_CH_TIGER", "MOB_CH_TIGER=x", "MOB_CH_NOBODY=1"] {
+        assert!(read(&format!("{wrong}\t-")).is_err(), "{wrong}");
     }
 }
 

@@ -85,8 +85,7 @@ pub struct Quest {
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
     pub texts: [Speech; 13],
     pub goals: Vec<Goal>,
-    /// How many of 100 of these monsters drop what it asks for, where that is known.
-    pub drops: Vec<(u32, u8)>,
+    pub drops: Drops,
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
@@ -274,6 +273,15 @@ pub struct Supply {
     /// That the character had it today already. If the NPC does not say this, it hands it over
     /// as often as it is asked.
     pub tomorrow: Speech,
+}
+
+/// How monsters drop what a quest asks for, or the tool for it, as far as that is known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drops {
+    /// How many of 100 of these monsters do.
+    pub chances: Vec<(u32, u8)>,
+    /// Whether one monster can drop several of these things.
+    pub several: bool,
 }
 
 /// Pieces of an item that the character gets when it uses another one, the tool, one of

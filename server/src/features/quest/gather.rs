@@ -38,35 +38,39 @@ fn dropped(goal: &Goal, monster: u32) -> Option<(u32, Option<u8>)> {
 
 /// How many of 100 monsters of the model `monster` drop something for the `quest`.
 fn chance(quest: &Quest, monster: u32) -> u8 {
-    let mut known = quest.drops.iter();
+    let mut known = quest.drops.chances.iter();
     known
         .find(|(model, _)| *model == monster)
         .map_or(CHANCE, |(_, chance)| *chance)
 }
 
-/// What `monster`, which the character `killer` killed, drops for quests: for each
-/// quest one piece for a goal at most, and for who is next in turn. Its turn is
-/// over once something fell.
+/// What `monster`, which the character `killer` killed, drops for quests, and for who is next
+/// in turn. For a quest that is one piece at most, or one for each of its goals where the list
+/// of the [`Drops`](crate::quests::Drops) says so [F OpenVSRO, e404152d5]. The turn is over
+/// once something fell.
 fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
     let Some(monster) = world.monster(monster) else {
         return Vec::new();
     };
     let monster = monster.ref_id;
     let mut drops = Vec::new();
-    for (quest, hunters) in turns::in_turn(world, killer, |goal| dropped(goal, monster).is_some()) {
+    for (id, hunters) in turns::in_turn(world, killer, |goal| dropped(goal, monster).is_some()) {
         let uid = hunters[0];
-        let goals = open(world, uid).filter(|(open, _)| open.id == quest);
-        let mut items: Vec<_> = goals
-            .filter_map(|(quest, goal)| {
-                let (item, called) = dropped(goal, monster)?;
-                Some((item, called.unwrap_or_else(|| chance(quest, monster))))
-            })
-            .collect();
-        items.retain(|(_, chance)| world.chance().u8(..100) < *chance);
-        if !items.is_empty() {
-            turns::had_turn(world, quest, uid);
+        let several = quest(world, id).is_some_and(|quest| quest.drops.several);
+        let goals = open(world, uid).filter(|(quest, _)| quest.id == id);
+        let items = goals.filter_map(|(quest, goal)| {
+            let (item, called) = dropped(goal, monster)?;
+            Some((item, called.unwrap_or_else(|| chance(quest, monster))))
+        });
+        let items: Vec<_> = items.collect();
+        let most = if several { items.len() } else { 1 };
+        let fallen = items.into_iter();
+        let fallen = fallen.filter(|(_, chance)| world.chance().u8(..100) < *chance);
+        let fallen: Vec<_> = fallen.map(|(item, _)| item).take(most).collect();
+        if !fallen.is_empty() {
+            turns::had_turn(world, id, uid);
         }
-        drops.extend(items.into_iter().map(|(item, _)| (uid, Item::one(0, item))));
+        drops.extend(fallen.into_iter().map(|item| (uid, Item::one(0, item))));
     }
     drops
 }

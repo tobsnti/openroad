@@ -12,8 +12,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Bad, Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit,
-    HEARTS,
+    Bad, Drops, Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial,
+    Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -77,7 +77,7 @@ pub(crate) fn read(
         tables.catches.entry(quest).or_default().push(catch);
     }
     for line in tsv::lines(drops) {
-        let [quest, drops] = tsv::columns(line);
+        let [quest, drops @ ..] = tsv::columns::<3>(line);
         tables.drops.insert(quest, drops);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(list).map(entry).collect();
@@ -159,7 +159,7 @@ struct Tables<'a> {
     takers: BTreeMap<&'a str, [&'a str; 3]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
-    drops: BTreeMap<&'a str, &'a str>,
+    drops: BTreeMap<&'a str, [&'a str; 2]>,
 }
 
 impl Tables<'_> {
@@ -829,18 +829,18 @@ impl Tables<'_> {
         text.ok_or_else(|| format!("no text for {}", key.unwrap_or("xxx")))
     }
 
-    /// How many of 100 of its monsters drop what the quest `code` asks for, where that is known.
-    fn drops(&self, code: &str) -> Result<Vec<(u32, u8)>, String> {
-        let listed = self.drops.get(code).copied().unwrap_or("-");
-        let mut drops = Vec::new();
-        for drop in parts(listed, '+') {
+    /// How monsters drop what the quest `code` asks for, as far as the list has it.
+    fn drops(&self, code: &str) -> Result<Drops, String> {
+        let [chances, several] = self.drops.get(code).copied().unwrap_or(["-"; 2]);
+        let mut drops = Drops {
+            several: listed(several).is_some(),
+            ..Default::default()
+        };
+        for drop in parts(chances, '+') {
             let (code, chance) = drop.split_once('=').ok_or("a drop has no chance")?;
-            let chance = whole(chance)?;
-            drops.extend(
-                self.monster(code)?
-                    .into_iter()
-                    .map(|monster| (monster, chance)),
-            );
+            let (monsters, chance) = (self.monster(code)?, whole(chance)?);
+            let chances = monsters.into_iter().map(|monster| (monster, chance));
+            drops.chances.extend(chances);
         }
         Ok(drops)
     }
