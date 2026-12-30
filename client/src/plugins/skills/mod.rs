@@ -36,6 +36,7 @@ mod keep;
 mod show;
 mod size;
 pub mod sounds;
+mod spine;
 pub mod status;
 pub mod tempo;
 
@@ -292,6 +293,7 @@ impl Plugin for SkillsPlugin {
                     hold::hang_over_heads,
                     hold::keep_off_bones,
                     size::size_effects,
+                    spine::bend_at_targets,
                 )
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),

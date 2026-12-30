@@ -22,6 +22,13 @@
 //! system seeds the derived value at boot and refreshes it afterwards. One code
 //! path, no separate initialisation, nothing to keep in sync.
 //!
+//! The seed only lands if the target already exists on that frame. A target
+//! that appears later, such as the water material that loading creates, needs
+//! its apply system to run again when it does: `.or_else(resource_added::<T>)`
+//! for a resource (`map::water_options::plugin`), `Ref<C>::is_added()` in the
+//! query for an entity (`camera::apply_window_camera_msaa`), or the builder
+//! reads the setting itself.
+//!
 //! # Adding a setting
 //!
 //! Put the field in its settings struct, read it in an `apply_*` system in the

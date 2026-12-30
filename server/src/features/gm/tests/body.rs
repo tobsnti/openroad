@@ -53,7 +53,7 @@ fn a_game_master_comes_invisible() {
 /// 03:48:35 and 03:48:48) [V capture, peer vSRO].
 #[test]
 fn a_game_master_is_invisible_or_invincible() {
-    let (mut world, [(op, uid), (hero, _)]) = two(1);
+    let (mut world, [(op, uid), (hero, other)]) = two(1);
     let steps = [(14, 4), (15, 3), (15, 0), (15, 3), (14, 4), (14, 0)];
     for (code, state) in steps {
         let command = match code {
@@ -64,7 +64,7 @@ fn a_game_master_is_invisible_or_invincible() {
         let answer = (0xB010, vec![1, code, 0]);
         assert_eq!(frames(&mut world, op), [body(uid, state), answer]);
         assert_eq!(states(&mut world, hero), [body(uid, state)]);
-        assert_eq!(stands(&world, uid).is_some(), state == 0);
+        assert_eq!(stands(&world, other, uid).is_some(), state == 0);
     }
 
     let raging = |r: &mut crate::registrar::Registrar| {

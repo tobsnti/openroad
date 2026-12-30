@@ -163,7 +163,7 @@ fn on_name_button(
 mod test {
     use super::*;
     use crate::assets::FontAssets;
-    use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
+    use crate::plugins::cos::{ActiveCosList, CosStatus};
     use crate::plugins::hud::cos::info::test::wolf;
     use crate::plugins::hud::cos::state::CosState;
     use crate::plugins::hud::cos_command::CosBarSubject;
@@ -195,7 +195,6 @@ mod test {
         .insert_resource(CosState { cos: vec![wolf] })
         .insert_resource(ActiveCosList(vec![summon]))
         .init_resource::<CosBarSubject>()
-        .init_resource::<RiderState>()
         .insert_resource(FontAssets {
             one: Handle::default(),
             two: Handle::default(),

@@ -59,7 +59,7 @@ use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
 use sro_textdata::setitem::SetItems;
-use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
+use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
@@ -1201,6 +1201,8 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    /// What the smiths and the trainers of the fortresses make.
+    pub forge_wares: Table<ForgeWare>,
     pub fortress_flags: Table<FortressFlag>,
     pub fortress_places: FortressPlaces,
     pub fortress_rewards: FortressRewardTable,
@@ -1539,6 +1541,9 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let forge_wares = table("siegefortressitemforge", || {
+            Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
+        });
         let battle_ranks = table("siegefortressbattlerank", || {
             Ok(BattleRankTable::parse(&textdata(
                 "siegefortressbattlerank.txt",
@@ -1614,6 +1619,7 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            forge_wares: forge_wares.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
             fortress_places: fortress_places.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),

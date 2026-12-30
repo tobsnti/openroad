@@ -143,6 +143,7 @@ mod tests {
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::ActiveCosList;
     use crate::plugins::error_text::Refusal;
+    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::item_waits::ItemWaits;
     use crate::plugins::hud::message_box::testing::box_app;
     use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
@@ -169,6 +170,7 @@ mod tests {
         })
         .insert_resource(example_config())
         .init_resource::<ActiveCosList>()
+        .init_resource::<CosBarSubject>()
         .init_resource::<ItemUseGate>()
         .init_resource::<ItemWaits>()
         .init_resource::<PendingPetition>()

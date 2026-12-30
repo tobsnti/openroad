@@ -24,6 +24,7 @@ use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::config::graphics::{ObjectLodSettings, ViewSettings};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::terrain::{REGION_SIZE, UNLOAD_BUFFER};
+use crate::plugins::unseen::Unseen;
 
 /// The derived view distances. Read it; only [`apply_view_range`] and the
 /// environment's `live_cull` follow-up write it.
@@ -213,8 +214,8 @@ pub const MIN_CHARACTER_DISTANCE: f32 = 1000.0;
 
 /// Marks a character [`cull_distant_characters`] hid, so it restores only
 /// what it hid itself and never reveals one another system keeps hidden.
-/// A pass that sets `Visibility` every frame has to read the marker as well,
-/// or it shows the character again (`gm::render_remote_invisibility` does).
+/// What shows a character again has to read the marker as well
+/// (`unseen::hide_unwanted` does).
 #[derive(Component)]
 pub struct SightCulled;
 
@@ -222,7 +223,8 @@ pub struct SightCulled;
 /// character_distance` (0 = never), measured from the camera, and shows them
 /// again once they are back inside 90% of it. The 10% band keeps a character
 /// walking along the edge from flickering. Only characters that are visible
-/// get hidden, and only the ones hidden here get shown again.
+/// get hidden, and only the ones hidden here get shown again, but none that is
+/// [`Unseen`].
 pub fn cull_distant_characters(
     mut commands: Commands,
     config: Res<ClientConfig>,
@@ -233,6 +235,7 @@ pub fn cull_distant_characters(
         &crate::plugins::net::entities::RemoteEntity,
         &mut Visibility,
         Has<SightCulled>,
+        Has<Unseen>,
     )>,
 ) {
     use crate::plugins::net::entities::RemoteEntity;
@@ -241,19 +244,21 @@ pub fn cull_distant_characters(
         _ => 0.0,
     };
     let camera = main_world_camera(&cameras).map(GlobalTransform::translation);
-    for (entity, global, kind, mut visibility, culled) in &mut characters {
+    for (entity, global, kind, mut visibility, culled, unseen) in &mut characters {
         if *kind == RemoteEntity::Item {
             continue;
         }
         let dist_sq = camera.map_or(0.0, |c| global.translation().distance_squared(c));
         let beyond = range > 0.0 && dist_sq > range * range;
         let inside = range <= 0.0 || dist_sq < (range * 0.9) * (range * 0.9);
-        if beyond && !culled && *visibility != Visibility::Hidden {
+        if beyond && !culled && (unseen || *visibility != Visibility::Hidden) {
             *visibility = Visibility::Hidden;
             // It may have left with its region this very frame.
             commands.entity(entity).try_insert(SightCulled);
         } else if inside && culled {
-            visibility.set_if_neq(Visibility::Inherited);
+            if !unseen {
+                visibility.set_if_neq(Visibility::Inherited);
+            }
             commands.entity(entity).remove::<SightCulled>();
         }
     }

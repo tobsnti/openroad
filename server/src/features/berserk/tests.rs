@@ -3,7 +3,7 @@
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
 use packets::agent::ingame::{
     ActionKind, CharacterPointsUpdate, DamageValue, EntitySpeedUpdate, HitEffect,
-    HwanActionRequest, HwanLevelUpdate, MovementRequest, ObjectActionUpdate,
+    HwanActionRequest, HwanLevelUpdate, MovementRequest, ObjectActionUpdate, BODY_STATE_STEALTH,
     BODY_STATE_UNTOUCHABLE,
 };
 use packets::agent::party::PartySetup;
@@ -254,13 +254,18 @@ fn a_request_is_refused_with_the_originals_code() {
     give(&mut world, 5);
     assert_eq!(ask(&mut world, hero, 1), [refused(3)], "in berserk already");
 
-    let untouchable = |r: &mut Registrar| {
-        r.dimension("body", |_, _| BODY_STATE_UNTOUCHABLE);
-    };
-    let cast = vec![character("Hero", 969.0, 1419.0)];
-    let (mut world, cast) = shard(RefData::default(), untouchable, cast);
-    give(&mut world, 5);
-    assert_eq!(ask(&mut world, cast[0].0, 1), [refused(4)], "untouchable");
+    type Body = fn(&World, u32) -> u8;
+    let bodies: [(Body, u8); 2] = [
+        (|_, _| BODY_STATE_UNTOUCHABLE, 4),
+        (|_, _| BODY_STATE_STEALTH, 5),
+    ];
+    for (body, code) in bodies {
+        let cast = vec![character("Hero", 969.0, 1419.0)];
+        let look = |r: &mut Registrar| r.dimension("body", body);
+        let (mut world, cast) = shard(RefData::default(), look, cast);
+        give(&mut world, 5);
+        assert_eq!(ask(&mut world, cast[0].0, 1), [refused(code)]);
+    }
 }
 
 #[test]

@@ -494,6 +494,19 @@ impl SkillDataRow {
         })
     }
 
+    /// How it hides who has it (`'hide'`), or what it lets see through, its holder (`'dtt'`) or
+    /// everybody who looks at him (`'dttp'`).
+    pub fn veil(&self, key: &str) -> Option<Veil> {
+        let whole = |n: i64| u32::try_from(n).ok();
+        match self.param(key) {
+            Some(&[kinds, level, ..]) => Some(Veil {
+                kinds: whole(kinds)?,
+                level: whole(level)?,
+            }),
+            _ => None,
+        }
+    }
+
     /// The shape that a monster has from this skill on (`'msch'`), see [`shape`].
     pub fn turns_into(&self) -> Option<u8> {
         self.param_after("msch").and_then(shape)
@@ -663,6 +676,22 @@ impl SkillDataRow {
             }
         }
         lines
+    }
+}
+
+/// What hides someone, or sees through that [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil {
+    /// The bits of the kinds: 1 for the stealth of a rogue, 2 for the invisibility of a
+    /// wizard, 4 for a trap.
+    pub kinds: u32,
+    pub level: u32,
+}
+
+impl Veil {
+    /// Whether who sees through this sees through `other`.
+    pub fn covers(self, other: Veil) -> bool {
+        self.kinds & other.kinds != 0 && self.level >= other.level
     }
 }
 

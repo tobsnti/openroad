@@ -1,6 +1,7 @@
 //! Headless smoke test: every HUD window opens and closes without a panic.
 //!
-//! `make ci` never starts the app, so two crash classes reach a player
+//! `make ci` starts the app headless, but without game data and without a
+//! login, so no HUD window opens there and two crash classes reach a player
 //! unseen: a system taking a resource nobody registered (Bevy's parameter
 //! validation panics the schedule) and a spawn whose bundle carries one
 //! component twice (H-6, "Bundle … has duplicate components"). Both fire only

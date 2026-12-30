@@ -28,7 +28,7 @@ use packets::agent::pet::{
 };
 
 use crate::plugins::cos::spawn::pet_display_name;
-use crate::plugins::cos::{ActiveCosList, RiderState};
+use crate::plugins::cos::ActiveCosList;
 use crate::plugins::hud::cos_command::{bar_subject, CosBarSubject};
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -161,7 +161,6 @@ pub struct ShownCos<'w> {
     pub state: Res<'w, CosState>,
     subject: Res<'w, CosBarSubject>,
     summons: Res<'w, ActiveCosList>,
-    rider: Res<'w, RiderState>,
 }
 
 impl ShownCos<'_> {
@@ -171,7 +170,7 @@ impl ShownCos<'_> {
 
     /// Its id. The bar has it before the record of it is there.
     pub fn id(&self) -> Option<u32> {
-        bar_subject(&self.subject, &self.summons, &self.rider).map(|cos| cos.unique_id)
+        bar_subject(&self.subject, &self.summons).map(|cos| cos.unique_id)
     }
 
     pub fn is_out(&self, unique_id: u32) -> bool {
@@ -179,10 +178,7 @@ impl ShownCos<'_> {
     }
 
     pub fn is_changed(&self) -> bool {
-        self.state.is_changed()
-            || self.subject.is_changed()
-            || self.summons.is_changed()
-            || self.rider.is_changed()
+        self.state.is_changed() || self.subject.is_changed() || self.summons.is_changed()
     }
 }
 

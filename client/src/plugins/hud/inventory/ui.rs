@@ -61,6 +61,7 @@ use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
+use crate::plugins::hud::store::quick::{QuickHand, QuickTrade};
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::character_info::CharacterInfo;
@@ -1978,7 +1979,7 @@ pub fn on_slot_press(
     store: Res<crate::plugins::hud::store::model::StoreState>,
     tables: Res<Tables>,
     mut modes: ArmedModes,
-    offer: Offer,
+    (mut quick, offer): (QuickHand, Offer),
     mut cos_bag: CosBag,
     out_of_reach: OutOfReach,
     mut item_uses: MessageWriter<crate::plugins::hud::underbar::cast::UseItemRequest>,
@@ -2061,7 +2062,8 @@ pub fn on_slot_press(
         });
         return;
     }
-    if was_idle && (cos_bag.put_by_alt(slot) || offer.put_by_alt(slot)) {
+    let sells = was_idle && slot >= BAG_FIRST_SLOT && quick.takes(QuickTrade::Sell(slot));
+    if sells || was_idle && (cos_bag.put_by_alt(slot) || offer.put_by_alt(slot)) {
         return;
     }
     match state.drag {

@@ -81,11 +81,9 @@ No control may pretend to work. A control that can change nothing at the moment 
 drawn dimmed, as the mouse pair under `zoom_orbit` (below) or the Beginner's Mark of a
 character past the beginner's levels. Two tests hold the rows to what the code reads:
 `the_live_rows_are_exactly_the_ids_a_system_reads` (`options_game.rs`) for the switches
-of the Setting tab, and `every_bound_key_is_either_consumed_or_declared_unwired`
-(`settings/keymap.rs`) for every key the Key Map offers. A key that no system reads yet
-has to be listed there as not yet wired. A row of ours, one the original does not have,
-is drawn in a colour of its own (`OPENROAD_COLOR`), so that a picture never suggests the
-original has it.
+of the Setting tab, and `every_bound_key_is_read_by_a_system` (`settings/keymap.rs`) for
+every key the Key Map offers. A row of ours, one the original does not have, is drawn in a
+colour of its own (`OPENROAD_COLOR`), so that a picture never suggests the original has it.
 
 A row that keeps the player's choice keeps it in one of three ways:
 

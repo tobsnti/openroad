@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use packets::agent::guild_crest::CrestUpdate;
 use packets::agent::siege::{FortressStatus, SiegeUpdate, StructureStatus};
 use packets::agent::siege_request::{
-    BuildTime, OwnApplication, PlanTime, SiegeDone, SiegeResponse, SiegeReturnResponse,
+    BuildTime, ForgeInfo, OwnApplication, PlanTime, SiegeDone, SiegeResponse, SiegeReturnResponse,
 };
 
 use super::guild::crest::{worn, Crests};
@@ -55,14 +55,20 @@ impl FortressHolders {
             .map(|(id, _)| *id)
     }
 
-    /// Whether the player `name` has a post for the battle: the master, the deputy or the
-    /// administrator of the battle [F OpenVSRO, e404152d5]. `None` if its guild does not hold
-    /// the fortress.
-    pub fn battle_post(&self, fortress_id: u32, roster: &GuildRoster, name: &str) -> Option<bool> {
+    /// The posts of the player `name` in the guild that holds the fortress, a bit for each.
+    /// `None` if its guild does not hold it.
+    pub fn post(&self, fortress_id: u32, roster: &GuildRoster, name: &str) -> Option<u8> {
         let guild = roster.data.as_ref()?;
         let holds = self.of(fortress_id)?.guild == guild.name;
         let post = roster.member(name).map_or(0, |own| own.fortress_position);
-        holds.then_some(post & BATTLE_POSTS != 0)
+        holds.then_some(post)
+    }
+
+    /// Whether one of them is for the battle: the master, the deputy or the administrator of
+    /// the battle [F OpenVSRO, e404152d5].
+    pub fn battle_post(&self, fortress_id: u32, roster: &GuildRoster, name: &str) -> Option<bool> {
+        let post = self.post(fortress_id, roster, name)?;
+        Some(post & BATTLE_POSTS != 0)
     }
 
     /// Whether the player's guild or one of its union holds the fortress.
@@ -357,6 +363,83 @@ fn on_tax(mut answers: MessageReader<SiegeResponse>, mut tax: ResMut<FortressTax
     }
 }
 
+/// What the smith or the trainer of a fortress makes (0xB05E 13 to 20), for the window that shows
+/// it. `None` while that window is closed, as with [`FortressApplication`].
+#[derive(Resource, Default, Clone, Debug, PartialEq)]
+pub struct FortressForge(pub Option<Forge>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forge {
+    pub fortress_id: u32,
+    pub maker: Maker,
+    pub job: Option<Job>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Maker {
+    Smith,
+    Trainer,
+}
+
+/// The one order there is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Job {
+    pub item: u32,
+    /// So many have not been taken yet.
+    pub count: u16,
+    /// In the client's time, as the server says how long it still takes.
+    pub done_at: Duration,
+}
+
+/// An order that is given, called off or taken changes what an open window shows.
+fn on_forge(
+    mut answers: MessageReader<SiegeResponse>,
+    mut forge: ResMut<FortressForge>,
+    time: Res<Time>,
+) {
+    let job = |item, count, seconds: i64| Job {
+        item,
+        count,
+        done_at: time.elapsed() + Duration::from_secs(seconds.max(0) as u64),
+    };
+    for answer in answers.read() {
+        let SiegeResponse::Done(done) = answer else {
+            continue;
+        };
+        let opens = |maker, info: &ForgeInfo| Forge {
+            fortress_id: info.fortress_id,
+            maker,
+            job: info
+                .job
+                .as_ref()
+                .map(|now| job(now.item, now.count, now.seconds)),
+        };
+        let now = match done {
+            SiegeDone::Forge(info) => Some(opens(Maker::Smith, info)),
+            SiegeDone::Training(info) => Some(opens(Maker::Trainer, info)),
+            SiegeDone::ForgeOrdered(new) | SiegeDone::TrainingOrdered(new) => {
+                let job = Some(job(new.item, new.count, new.seconds));
+                forge.0.clone().map(|shown| Forge { job, ..shown })
+            }
+            SiegeDone::ForgeCancelled(_) | SiegeDone::TrainingCancelled(_) => {
+                forge.0.clone().map(|shown| Forge { job: None, ..shown })
+            }
+            SiegeDone::ForgeCollected(taken) | SiegeDone::TrainingCollected(taken) => {
+                let left = |job: Job| {
+                    let count = job.count.saturating_sub(taken.count);
+                    (count > 0).then_some(Job { count, ..job })
+                };
+                forge.0.clone().map(|shown| Forge {
+                    job: shown.job.and_then(left),
+                    ..shown
+                })
+            }
+            _ => continue,
+        };
+        forge.set_if_neq(FortressForge(now));
+    }
+}
+
 fn span(from: &PlanTime, to: &PlanTime) -> Option<[PlanTime; 2]> {
     let zero = PlanTime::default();
     (*from != zero || *to != zero).then(|| [from.clone(), to.clone()])
@@ -474,19 +557,20 @@ fn on_refusals(
     }
 }
 
-/// Owns [`FortressHolders`], [`FortressWar`], [`FortressApplication`], [`FortressTax`] and
-/// [`FortressPlan`]. The list comes before there is a HUD.
+/// Owns [`FortressHolders`], [`FortressWar`], [`FortressApplication`], [`FortressTax`],
+/// [`FortressForge`] and [`FortressPlan`]. The list comes before there is a HUD.
 pub struct SiegePlugin;
 
 impl Plugin for SiegePlugin {
     fn build(&self, app: &mut App) {
         let holders = (on_siege_update, on_crest_updates).chain();
-        let answers = (on_refusals, on_application, on_tax, on_structures);
+        let answers = (on_refusals, on_application, on_tax, on_forge, on_structures);
         let read = (holders, on_war_update, answers);
         app.init_resource::<FortressHolders>()
             .init_resource::<FortressWar>()
             .init_resource::<FortressApplication>()
             .init_resource::<FortressTax>()
+            .init_resource::<FortressForge>()
             .init_resource::<FortressPlan>()
             .add_message::<Refusal>()
             .add_systems(OnExit(SceneState::GameWorld), |mut commands: Commands| {
@@ -498,6 +582,8 @@ impl Plugin for SiegePlugin {
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::siege_request::{ForgeCancelled, ForgeCollected, ForgeOrdered};
+
     use super::*;
     use crate::plugins::error_text::refusals_told;
 
@@ -819,6 +905,57 @@ mod tests {
         };
         let shown = told(&mut app, none).expect("the plan opens it");
         assert_eq!((shown.war, shown.applications), (None, None));
+    }
+
+    /// What a smith tells opens the window, and what the master orders, takes and calls off then
+    /// changes it. Without the window an order opens none.
+    #[test]
+    fn a_smith_tells_what_it_makes_and_the_master_changes_it() {
+        let mut app = app();
+        let mut forge = |done| {
+            app.world_mut().write_message(SiegeResponse::Done(done));
+            app.update();
+            let shown = app.world().resource::<FortressForge>().0.clone();
+            shown.map(|it| (it.maker, it.job.map(|job| (job.item, job.count))))
+        };
+        let ordered = ForgeOrdered {
+            fortress_id: 1,
+            item: 11,
+            count: 5,
+            seconds: 60,
+        };
+        let taken = ForgeCollected {
+            fortress_id: 1,
+            item: 11,
+            count: 3,
+        };
+        let off = ForgeCancelled {
+            fortress_id: 1,
+            item: 11,
+        };
+        let nothing = ForgeInfo {
+            fortress_id: 1,
+            job: None,
+        };
+        let [smith, trainer] = [Maker::Smith, Maker::Trainer];
+        assert_eq!(forge(SiegeDone::ForgeOrdered(ordered.clone())), None);
+        assert_eq!(
+            forge(SiegeDone::Forge(nothing.clone())),
+            Some((smith, None))
+        );
+        let now = forge(SiegeDone::ForgeOrdered(ordered.clone()));
+        assert_eq!(now, Some((smith, Some((11, 5)))));
+        let now = forge(SiegeDone::ForgeCollected(taken.clone()));
+        assert_eq!(now, Some((smith, Some((11, 2)))));
+        assert_eq!(forge(SiegeDone::ForgeCollected(taken)), Some((smith, None)));
+
+        forge(SiegeDone::Training(nothing));
+        let now = forge(SiegeDone::TrainingOrdered(ordered));
+        assert_eq!(now, Some((trainer, Some((11, 5)))));
+        assert_eq!(
+            forge(SiegeDone::TrainingCancelled(off)),
+            Some((trainer, None))
+        );
     }
 
     /// What a manager tells opens the window, and what the master sets and takes then changes it.

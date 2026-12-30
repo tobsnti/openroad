@@ -429,8 +429,8 @@ pub(crate) fn unspare(world: &mut World, uid: u32) {
     world.state_mut::<Risen>().untouchable.remove(&uid);
 }
 
-/// Ends each untouchability whose time is up (body state 0), and has whoever has lain long
-/// enough in the war for a fortress come back.
+/// Ends each untouchability whose time is up (body state 0, or that of who hides), and has
+/// whoever has lain long enough in the war for a fortress come back.
 fn tend(world: &mut World) {
     let now = world.steps();
     let deaths = world.state::<Risen>().deaths.iter();
@@ -448,7 +448,8 @@ fn tend(world: &mut World) {
     for uid in ended {
         world.state_mut::<Risen>().untouchable.remove(&uid);
         let observers = world.observers(uid);
-        world.broadcast(&observers, state(uid, STATE_KIND_BODY, BODY_STATE_NONE));
+        let left = world.body_state(uid);
+        world.broadcast(&observers, state(uid, STATE_KIND_BODY, left));
     }
 }
 

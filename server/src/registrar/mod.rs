@@ -18,7 +18,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::any::{type_name, Any, TypeId};
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::panic::Location;
 
@@ -71,6 +71,8 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     stirs: Vec<Hook>,
+    deeds: Vec<Hook>,
+    talks: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
@@ -132,7 +134,7 @@ pub struct Registrar {
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
-    /// By the type of the request, each a [`RequestBar`] of it.
+    /// By the type of the request, the [`RequestBar`]s of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
     festivals: Vec<Festival>,
@@ -669,6 +671,17 @@ impl Registrar {
         self.stirs.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that strikes or casts, or sends its pet
+    /// to [F OpenVSRO, e404152d5].
+    pub fn on_deed(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.deeds.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose client asks to talk to an NPC.
+    pub fn on_talk(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.talks.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
     /// shown it.
     pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
@@ -955,16 +968,16 @@ impl Registrar {
 
     /// `barred` says whether the character `uid` is kept from the request `P`, one sub-kind of a
     /// shared opcode or a whole one: it gives what its client is sent then, with the answer where
-    /// that waits for one. It is asked in the game, right before the handler. One module says so
-    /// of a request.
+    /// that waits for one. It is asked in the game, right before the handler. Of several modules
+    /// the first that bars a request answers it.
     pub fn bars_request<P: Body>(
         &mut self,
         barred: fn(&World, uid: u32, request: &P) -> Option<Vec<Packet>>,
     ) {
-        let other = self
-            .request_bars
-            .insert(TypeId::of::<P>(), Box::new(barred));
-        assert!(other.is_none(), "two modules bar {}", type_name::<P>());
+        let bars = self.request_bars.entry(TypeId::of::<P>());
+        let bars = bars.or_insert_with(|| Box::new(Vec::<RequestBar<P>>::new()));
+        let bars: Option<&mut Vec<RequestBar<P>>> = bars.downcast_mut();
+        bars.expect("kept by its request").push(barred);
     }
 
     /// `silenced` says whether nobody is to read what the character `uid` writes: it gives what
@@ -1412,6 +1425,22 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` strikes or casts, or sends its pet to
+    /// ([`Registrar::on_deed`]).
+    pub(crate) fn deed(&mut self, uid: u32) {
+        for hook in &self.registrar().deeds {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` asks to talk to an NPC
+    /// ([`Registrar::on_talk`]).
+    pub(crate) fn talk(&mut self, uid: u32) {
+        for hook in &self.registrar().talks {
+            hook(self, uid);
+        }
+    }
+
     /// Tells the modules that `monster` came up ([`Registrar::on_appear`]).
     pub(crate) fn appeared(&mut self, monster: u32) {
         for hook in &self.registrar().appears {
@@ -1738,9 +1767,9 @@ impl World {
     /// ([`Registrar::bars_request`]).
     fn request_barred<P: Body>(&self, uid: u32, request: &P) -> Option<Vec<Packet>> {
         let registrar = self.registrar();
-        let barred = registrar.request_bars.get(&TypeId::of::<P>())?;
-        let barred: &RequestBar<P> = barred.downcast_ref().expect("kept by its request");
-        barred(self, uid, request)
+        let bars = registrar.request_bars.get(&TypeId::of::<P>())?;
+        let bars: &Vec<RequestBar<P>> = bars.downcast_ref().expect("kept by its request");
+        bars.iter().find_map(|barred| barred(self, uid, request))
     }
 
     /// What the client of the character `uid` is told if nobody is to read what it writes

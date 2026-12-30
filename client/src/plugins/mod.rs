@@ -42,6 +42,7 @@ pub mod siege_sides;
 pub mod skills;
 pub mod skybox;
 pub mod small_popup;
+pub mod stealth;
 pub mod system_window;
 pub mod texani;
 pub mod ui_v2;

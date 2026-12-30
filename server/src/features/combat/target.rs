@@ -9,11 +9,14 @@ use super::blow::{radius, striker};
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
-use crate::boosts::Value;
+use crate::boosts::{Returns, Value};
+use crate::features::buff::api as buff;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
 use crate::store::Position;
+use crate::values;
+use crate::walk::distance;
 use crate::world::{Player, World};
 
 /// One of the two is in a town.
@@ -28,7 +31,7 @@ const SAME_PARTY: u16 = 0x3022;
 /// of the towns and in no party together. A companion that lives counts as its owner, a dead
 /// one too, but nobody may attack a grab pet. Around itself, which has no `target`, it may not
 /// strike in a town [F OpenVSRO, e404152d5]. Of a structure the war for its fortress says
-/// ([`World::structure_barred`]).
+/// ([`World::structure_barred`]). Nobody may attack who is hidden from it ([`buff::sees`]).
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
@@ -43,7 +46,8 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
             return world.structure_barred(uid, target);
         }
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
-        return (!monster.data.side.is_none_or(is_foe)).then_some(NO_TARGET);
+        let may = monster.data.side.is_none_or(is_foe) && buff::sees(world, uid, target);
+        return (!may).then_some(NO_TARGET);
     }
     let owner = world.master(target);
     let other = world.player(owner)?;
@@ -55,6 +59,8 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(NO_TARGET)
     } else if !death::attackable(world, target) {
         Some(SPARED)
+    } else if !buff::sees(world, uid, target) {
+        Some(NO_TARGET)
     } else if in_town(own) || in_town(other) {
         Some(TOWN)
     } else if world.comrades(uid).contains(&owner) {
@@ -98,11 +104,27 @@ pub(super) fn at(world: &World, uid: u32) -> Option<(Position, bool)> {
     Some((position, walk.is_some()))
 }
 
-/// Where `uid` is and whether it walks ([`at`]), if it can be struck ([`death::attackable`]).
-/// Not of a structure, which only a basic attack of a character strikes ([`place`]).
-pub(crate) fn stands(world: &World, uid: u32) -> Option<(Position, bool)> {
+/// Where `uid` is and whether it walks, if it can be struck ([`standing`]) and is not hidden from
+/// `by` ([`buff::sees`]).
+pub(crate) fn stands(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
+    standing(world, uid).filter(|_| buff::sees(world, by, uid))
+}
+
+/// Where `uid` is and whether it walks ([`at`]), if it can be struck ([`death::attackable`]). Not
+/// of a structure, which only a basic attack of a character strikes ([`place`]).
+fn standing(world: &World, uid: u32) -> Option<(Position, bool)> {
     let is_structure = world.monster(uid).is_some_and(|m| m.structure.is_some());
     at(world, uid).filter(|_| !is_structure && death::attackable(world, uid))
+}
+
+/// Where `uid` is and whether it walks, if the monster `by` strikes it ([`stands`]): no character
+/// that is a stone [F OpenVSRO, e404152d5].
+pub(crate) fn exposed(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
+    stands(world, by, uid).filter(|_| !is_statue(world, uid))
+}
+
+fn is_statue(world: &World, uid: u32) -> bool {
+    world.player(uid).is_some() && buff::petrified(world, uid)
 }
 
 /// Where `target` is, and what the bodies of both add to a reach, if it lives, the character
@@ -136,7 +158,7 @@ fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Po
             let struck = skill.is_none() && structure.hp > 0;
             struck.then_some(structure.position)?
         }
-        None => stands(world, target)?.0,
+        None => standing(world, target)?.0,
     };
     Some((position, radius(world, target)))
 }
@@ -169,7 +191,7 @@ fn prey(world: &World, uid: u32) -> Vec<u32> {
         let pets = world.companions_of(owner).map(|(pet, _)| pet);
         std::iter::once(owner).chain(pets.filter(|pet| !world.is_mercenary(*pet)))
     });
-    with_pets.collect()
+    with_pets.filter(|uid| !is_statue(world, *uid)).collect()
 }
 
 /// The row of the monster, the companion or the mount `uid`.
@@ -187,6 +209,15 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
         Some(player) => player.character.level,
         None => creature(world, uid).map_or(0, |creature| creature.level),
     }
+}
+
+/// What `target` may give back of a hit of `by`, unless that is a structure or too far away. In
+/// the saddle it gives nothing, for the mount takes the hits [F OpenVSRO, e404152d5].
+pub(super) fn returns(world: &World, by: u32, target: u32) -> Option<Returns> {
+    let returns = world.boosts(target).returns()?;
+    let (from, _) = standing(world, by)?;
+    let (to, _) = standing(world, target).filter(|_| !world.rides(target))?;
+    (distance(from, to) < returns.range).then_some(returns)
 }
 
 /// How `uid`, or the mount under it, defends itself against `skill`.
@@ -210,6 +241,15 @@ pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let monster = world.monster(uid);
     guard.frail = monster.is_some_and(|monster| world.is_guest(monster.ref_id));
     guard
+}
+
+/// The most HP of `uid`, or of the mount under it.
+pub(super) fn most_hp(world: &World, uid: u32) -> u32 {
+    let uid = world.mover(uid);
+    match world.player(uid) {
+        Some(player) => values::maxima(&player.character, &world.boosts(uid)).0,
+        None => creature(world, uid).map_or(0, |creature| creature.max_hp),
+    }
 }
 
 /// The HP that hits on `uid` are taken off.
