@@ -124,7 +124,8 @@ pub type Stack = (u32, u16);
 
 /// What an NPC says until it has said all, by the keys of the texts: its words, what the
 /// character answers, its next words and so on. With its last words the character can do
-/// what there is to do. Empty where there is no text.
+/// what there is to do. [`Text::Reward`] can end with an answer instead, for which a quest
+/// without a reward to show is paid at once. Empty where there is no text.
 pub type Speech = Vec<String>;
 
 /// What is said of a quest, in the order of [`Quest::texts`].

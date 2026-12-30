@@ -410,6 +410,7 @@ say <character> <text key>
 festival [<name> <on|off|calendar>]
 mission <number> <uid>
 scene <uid> <name> <seconds>
+berserk <uid> <level>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
@@ -453,6 +454,9 @@ mission `<number>` is done, as if the character `<uid>` had done the rest (`play
 `scene` has the client of a player play a scene: one of the files in `script/q_script` of the
 player's own Media, such as `roc_entrance`. Nobody strikes the character for so many seconds. A
 quest does the same with `combat::api::play_scene`.
+
+`berserk` gives the berserk of a player a level from 1 to 6, as the quests of the Hwan chain do, or
+takes it away with 0.
 
 `penalty` keeps an account from logging in, from trading or from speaking for a while:
 
@@ -733,6 +737,13 @@ If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character h
 Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
 without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
 until the ghost comes up (0x3CA2), and nobody strikes the character meanwhile.
+
+A quest can give the berserk of the character a level (column 16 of its row in `refqusetreward.txt`).
+The quests know nothing of what that does: a module that wants to hear of it asks for it
+(`r.on_berserk_level`), as with the points for a shrine. `features/berserk/level.rs` keeps it, tells
+everyone who sees the character (0x30DF) and takes something off each hit on it while it is in
+berserk. Two of a party that shares its EXP and its items hit harder still while they are close to
+each other, both in berserk and both with a level (`features/berserk/united.rs`).
 
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the

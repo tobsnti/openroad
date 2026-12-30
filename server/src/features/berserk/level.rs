@@ -19,7 +19,7 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     let steps = &[include_str!("migrations/0001_levels.sql")];
     r.persist::<Levels>("berserk_level", steps);
-    r.on_berserk_level(rise);
+    r.on_berserk_level(set);
     r.look(look);
     r.record(
         |record| record.stats.as_mut().map(|stats| &mut stats.berserk_level),
@@ -47,12 +47,16 @@ pub(super) fn of(world: &World, character: u32) -> u8 {
     level.map_or(0, |level| level.0)
 }
 
-/// The berserk of the character `uid` has this `level` from now on, and whoever sees it is
-/// told (0x30DF).
-fn rise(world: &mut World, uid: u32, level: u8) {
-    let character = world.player(uid).expect("whose reward it is").character.id;
+/// The berserk of the character `uid` has this `level` from now on, 0 for none, and whoever sees
+/// it is told (0x30DF).
+pub(super) fn set(world: &mut World, uid: u32, level: u8) {
+    let character = world.player(uid).expect("in the game").character.id;
     let levels = &mut world.state_mut::<Levels>().0;
-    levels.insert(character, Level(level));
+    if level > 0 {
+        levels.insert(character, Level(level));
+    } else {
+        levels.remove(character);
+    }
     let told = HwanLevelUpdate {
         unique_id: uid,
         level,
