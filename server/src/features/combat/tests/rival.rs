@@ -97,6 +97,19 @@ fn a_foe_strikes_the_transport_of_a_trader() {
     assert!(dead);
 }
 
+/// From level 20 on, where anybody may be struck, a hunter still leaves a trader alone
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_hunter_never_strikes_a_trader() {
+    let [trader, _, hunter] = SUITS;
+    let (mut world, cast) = suited(&[hunter, trader]);
+    for (_, uid) in &cast {
+        world.player_mut(*uid).unwrap().character.level = 20;
+    }
+    let strikes = attack(cast[1].1);
+    assert_eq!(refused(&mut world, cast[0].0, strikes), Some(0x3006));
+}
+
 /// A thief learns for its job by the blow that kills the transport of a trader, on its own legs
 /// or under that one: 75 at the level of both, which is worth so much.
 #[test]
