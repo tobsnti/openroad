@@ -1,5 +1,5 @@
-//! Who goes into the hall in front of the shrines from the desert, and what the gates there say
-//! of it [F OpenVSRO, e404152d5].
+//! Who goes into the hall in front of the shrines from the desert, what the gates there say of it,
+//! and where whoever left the game in there comes back [F OpenVSRO, e404152d5].
 //!
 //! Idea: the way into the hall is an ordinary link of the user's data between two teleporters, with
 //! its level and its ban on a transport. What the hall asks on top is its own: a job suit of the
@@ -12,13 +12,18 @@ use packets::agent::job::Job;
 use sro_textdata::teleport::TeleportInfo;
 
 use super::{career, character, region, HALL, SHRINES};
+use crate::features::combat::api::spare;
 use crate::outfit::{in_suit, wears_cape, worn_suit};
 use crate::registrar::Registrar;
+use crate::store::Position;
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.bars_gate(barred);
     r.greeting(greeting);
+    r.on_enter(came);
+    r.on_leave(left);
 }
 
 /// The two gates in the desert that lead into the hall, and the points that they lead to.
@@ -41,6 +46,16 @@ const OTHER_GATE: u16 = 0x1C2F;
 /// thief likewise [V PK2, gameworldconfigdata.txt, GROUP_TEMPLE_DEFAULT].
 const AT_LEAST: usize = 30;
 const SHARE: usize = 70;
+
+/// How long nobody strikes a character that has come into the hall [V PK2,
+/// gameworldconfigdata.txt, GROUP_TEMPLE_DEFAULT].
+const UNTOUCHABLE: u64 = 15 * STEPS_PER_SECOND;
+
+/// Where a character is in the desert that may not come back to where it was: by the gate of the
+/// traders and the hunters, or by that of the thieves. It is the same for the hall and for all the
+/// temples [V PK2, gameworldconfigdata.txt].
+const BY_MERCHANT_HUNTER_GATE: Position = Position::at(22347, 965.0, 49.0, 423.0);
+const BY_THIEF_GATE: Position = Position::at(21067, 815.0, 20.0, 574.0);
 
 /// Why the character `uid` may not go to the point `to`, if that is in the hall. The checks that
 /// its link makes, the level and a transport, come on top.
@@ -122,4 +137,38 @@ fn greeting(world: &World, _: u32, gate: u32) -> Vec<u8> {
     let mut tail = BytesMut::new();
     users.write(&mut tail);
     tail.to_vec()
+}
+
+/// The character `uid` came into the game or to another place of it. In the hall nobody strikes it
+/// at first, wherever it came from.
+fn came(world: &mut World, uid: u32) {
+    if region(world, uid) == HALL {
+        spare(world, uid, UNTOUCHABLE);
+    }
+}
+
+/// The character `uid` leaves. If it leaves the game in a temple, it comes back in the desert, by
+/// the gate of the side of its job, and so does who has no suit on in the hall, which lets nobody
+/// in without one. One without a job is by the gate of the thieves. The dead come back elsewhere.
+///
+/// The original looks at that only when the character comes back, and has it in the temple again
+/// if that is still open.
+fn left(world: &mut World, uid: u32) {
+    let alive = world.player(uid).filter(|player| !player.dead);
+    let Some(c) = alive.map(|player| &player.character) else {
+        return;
+    };
+    let may_come_back = match c.position.region {
+        HALL => in_suit(c),
+        other => !SHRINES.contains(&other),
+    };
+    if may_come_back || world.session_of(uid).is_some() {
+        return;
+    }
+    let gate = match career(world, c.id).job {
+        Some(Job::Trader | Job::Hunter) => BY_MERCHANT_HUNTER_GATE,
+        Some(Job::Thief) | None => BY_THIEF_GATE,
+    };
+    let player = world.player_mut(uid).expect("it was just seen");
+    player.character.go_to(gate);
 }

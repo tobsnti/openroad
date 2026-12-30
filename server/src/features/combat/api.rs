@@ -5,7 +5,7 @@ pub(crate) use super::attack::{actions, break_off, casts, held, picked, pickers,
 pub(crate) use super::blow::{cast, choose, draw, forget, pause, radius, strike};
 pub(crate) use super::credit::groups;
 pub use super::death::kill;
-pub(crate) use super::death::rise_at;
+pub(crate) use super::death::{rise_at, spare};
 pub(crate) use super::penalty::SPARED_LEVEL;
 pub(crate) use super::recovery::{cure, potion_hp, SOURCE_POTION};
 pub use super::scene::play as play_scene;

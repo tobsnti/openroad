@@ -517,6 +517,11 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
   selects it how many of each side are there, in the two numbers that its client reads first
   (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
+- Whoever comes into the hall is untouchable for 15 s, from the desert or back from a temple.
+- Whoever leaves the game in a temple comes back in the desert, by the gate of the side of its job.
+  In the hall that is so for who has no suit on. The original looks at it only when the character
+  comes back: if its temple is still open, it is in there again, and it is not in the hall if its
+  side is too many there.
 - In the temple of Haroeris stands its boss, `MOB_SD_HAROERIS`, once for each opening. When it
   dies, a copy of `INS_TEMPLE_SETH` opens, with a gate to it in the temple of Haroeris
   (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
