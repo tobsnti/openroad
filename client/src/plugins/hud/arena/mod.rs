@@ -11,6 +11,7 @@ use packets::agent::barena::{
     ArenaGame, ArenaKind, ArenaNotice, ArenaOutcome, ArenaRank, ArenaUpdate,
 };
 
+use crate::plugins::hud::hitcount::PointsEarned;
 use crate::plugins::hud::match_clock::MatchClock;
 use crate::scenes::SceneState;
 
@@ -119,6 +120,18 @@ fn hear(
     }
 }
 
+/// What the player earns stands over it for a moment, as a blow does.
+fn show_points(mut updates: MessageReader<ArenaUpdate>, mut earned: MessageWriter<PointsEarned>) {
+    for update in updates.read() {
+        if let ArenaUpdate::Notice {
+            notice: ArenaNotice::Points { points },
+        } = update
+        {
+            earned.write(PointsEarned(*points));
+        }
+    }
+}
+
 /// How long the fight still lasts, if `update` tells it.
 fn left(update: &ArenaUpdate) -> Option<Duration> {
     let left = match update {
@@ -146,7 +159,7 @@ pub struct ArenaPlugin;
 impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ArenaState>()
-            .add_systems(Update, hear)
+            .add_systems(Update, (hear, show_points))
             .add_systems(OnExit(SceneState::GameWorld), forget)
             .add_plugins((scoreboard::ArenaScoreboardPlugin, result::ArenaResultPlugin));
     }

@@ -24,12 +24,20 @@ use crate::scenes::SceneState;
 const SCREEN: Vec2 = Vec2::new(1600.0, 1200.0);
 /// A number starts this far over the feet of who was hit, however tall.
 const OVER_FEET: f32 = 20.0;
+/// And one of points, which is about the middle of a body.
+const MIDDLE: f32 = 10.0;
+const POINTS: Color = Color::srgb(0.227, 0.227, 1.0);
 /// It rises so far in the second it lives.
 const RISE: f32 = 50.0;
 /// The blows of others show this near to the own figure.
 const NEAR: f32 = 200.0;
 /// So many numbers from the fights of others at once. Ours: the original draws them all.
 const MOST_OF_OTHERS: usize = 64;
+
+/// The player earned points in a fight of two teams. They come from the middle of its body and go
+/// down, in blue [F OpenVSRO, e404152d5].
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PointsEarned(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -112,6 +120,8 @@ struct HitNumber {
     kind: Kind,
     /// The own figure struck or was struck.
     mine: bool,
+    /// It goes down where the others go up.
+    sinks: bool,
     age: f32,
     /// It rises from here, since that age, up to there.
     from: f32,
@@ -120,6 +130,20 @@ struct HitNumber {
 }
 
 impl HitNumber {
+    fn new(victim: Entity, at: Vec3, kind: Kind, mine: bool) -> Self {
+        Self {
+            victim,
+            at,
+            kind,
+            mine,
+            sinks: false,
+            age: 0.0,
+            from: 0.0,
+            since: 0.0,
+            to: RISE,
+        }
+    }
+
     fn height(&self) -> f32 {
         self.from + (self.to - self.from) * (self.age - self.since).min(1.0)
     }
@@ -167,7 +191,16 @@ fn drop_art(mut commands: Commands) {
     commands.remove_resource::<NumberArt>();
 }
 
-/// Raises a number for every blow that lands now.
+/// Pushes what is over the `victim` already, for one more.
+fn make_room<'a>(victim: Entity, numbers: impl Iterator<Item = &'a mut HitNumber>) {
+    let mut earlier: Vec<_> = numbers.filter(|number| number.victim == victim).collect();
+    let newest = earlier.iter().min_by(|a, b| a.age.total_cmp(&b.age));
+    if let Some(room) = newest.map(|newest| newest.kind.room()) {
+        earlier.iter_mut().for_each(|number| number.push(room));
+    }
+}
+
+/// Raises a number for every blow that lands now, and for what the player earned.
 #[allow(clippy::too_many_arguments)]
 fn raise_numbers(
     time: Res<Time>,
@@ -176,6 +209,7 @@ fn raise_numbers(
     me: Query<(Entity, &GlobalTransform), With<Player>>,
     figures: Query<(&GlobalTransform, Option<&RemoteEntity>)>,
     mut popups: MessageReader<DamagePopup>,
+    mut earned: MessageReader<PointsEarned>,
     mut coming: Local<Vec<(f32, DamagePopup)>>,
     mut numbers: Query<&mut HitNumber>,
     mut commands: Commands,
@@ -220,27 +254,29 @@ fn raise_numbers(
         of_others += usize::from(!mine);
 
         let raised_now = raised.iter_mut().rev().map(|(number, ..)| number);
-        let mut earlier: Vec<&mut HitNumber> = raised_now
-            .chain(numbers.iter_mut().map(Mut::into_inner))
-            .filter(|number| number.victim == victim)
-            .collect();
-        let newest = earlier.iter().min_by(|a, b| a.age.total_cmp(&b.age));
-        if let Some(room) = newest.map(|newest| newest.kind.room()) {
-            earlier.iter_mut().for_each(|number| number.push(room));
-        }
-
-        let number = HitNumber {
+        make_room(
             victim,
-            at: feet + Vec3::Y * OVER_FEET,
-            kind,
-            mine,
-            age: 0.0,
-            from: 0.0,
-            since: 0.0,
-            to: RISE,
-        };
+            raised_now.chain(numbers.iter_mut().map(Mut::into_inner)),
+        );
+        let number = HitNumber::new(victim, feet + Vec3::Y * OVER_FEET, kind, mine);
         let on_player = on_me || figure == Some(&RemoteEntity::Player);
         raised.push((number, shown, colour(popup.set, on_player)));
+    }
+    for &PointsEarned(points) in earned.read() {
+        let Some((me, feet)) = me else {
+            continue;
+        };
+        let raised_now = raised.iter_mut().rev().map(|(number, ..)| number);
+        make_room(
+            me,
+            raised_now.chain(numbers.iter_mut().map(Mut::into_inner)),
+        );
+        let at = feet.translation() + Vec3::Y * MIDDLE;
+        let number = HitNumber {
+            sinks: true,
+            ..HitNumber::new(me, at, Kind::Normal, true)
+        };
+        raised.push((number, pictures(Kind::Normal, points), POINTS));
     }
 
     for (number, shown, colour) in raised {
@@ -306,7 +342,9 @@ fn move_numbers(
         let shown = point.map_or(Visibility::Hidden, |_| Visibility::Inherited);
         visibility.set_if_neq(shown);
         if let Some(point) = point {
-            move_ui_node(&mut place, point - Vec2::Y * number.height() * stretch);
+            let up = if number.sinks { -1.0 } else { 1.0 };
+            let way = Vec2::Y * up * number.height() * stretch;
+            move_ui_node(&mut place, point - way);
         }
         for &picture in pictures {
             // Bevy lays an image out again whenever it is written.
@@ -324,7 +362,8 @@ pub struct HitcountPlugin;
 impl Plugin for HitcountPlugin {
     fn build(&self, app: &mut App) {
         let numbers = (raise_numbers, move_numbers).chain();
-        app.add_systems(OnEnter(SceneState::GameWorld), load_art)
+        app.add_message::<PointsEarned>()
+            .add_systems(OnEnter(SceneState::GameWorld), load_art)
             .add_systems(OnExit(SceneState::GameWorld), drop_art)
             .add_systems(Update, numbers.run_if(in_state(SceneState::GameWorld)));
     }
@@ -445,6 +484,7 @@ mod tests {
                 blocking: image(),
             })
             .add_message::<DamagePopup>()
+            .add_message::<PointsEarned>()
             .add_systems(Update, raise_numbers);
         app.world_mut().spawn(Camera2d);
         let me = (Player, GlobalTransform::default());
@@ -516,6 +556,20 @@ mod tests {
         let burns = HitcountSet::Ailment { on_monster: true };
         strike(&mut app, far, burns, 0.0);
         assert_eq!(hit_after(&mut app, 0.0), [near, far, far]);
+    }
+
+    #[test]
+    fn earned_points_go_down_from_the_player() {
+        let (mut app, me) = arena();
+        strike(&mut app, me, HitcountSet::Received, 0.0);
+        hit_after(&mut app, 0.0);
+        app.world_mut().write_message(PointsEarned(6));
+        assert_eq!(hit_after(&mut app, 0.0), [me, me]);
+        let mut numbers = app.world_mut().query::<&HitNumber>();
+        let ways = numbers
+            .iter(app.world())
+            .map(|number| (number.sinks, number.height()));
+        assert_eq!(Vec::from_iter(ways), [(false, 40.0), (true, 0.0)]);
     }
 
     #[test]
