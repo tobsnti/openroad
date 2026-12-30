@@ -54,6 +54,7 @@ use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
 use sro_textdata::hwanleveldata::BerserkTitle;
+use sro_textdata::optlevel::OptLevelTable;
 use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
@@ -1210,6 +1211,7 @@ pub struct Tables {
     pub mastery_data: ClientMasteryData,
     pub npc_chat: ClientNpcChat,
     pub npc_pos: ClientNpcPos,
+    pub opt_levels: OptLevelTable,
     pub optional_teleports: ClientOptionalTeleports,
     pub quest_rewards: ClientQuestRewards,
     pub quest_table: ClientQuestTable,
@@ -1414,6 +1416,10 @@ impl Tables {
         let npc_pos = table("npcpos", || {
             Ok(NpcPositions::parse(&textdata("npcpos.txt")?)?)
         });
+        let opt_levels = table("refabilitybyitemoptleveldata", || {
+            let [levels, options, skills] = OptLevelTable::FILES.map(textdata);
+            Ok(OptLevelTable::parse([&levels?, &options?, &skills?])?)
+        });
         let optional_teleports = table("refoptionalteleport", || {
             Ok(OptionalTeleportTable::parse(&textdata(
                 "refoptionalteleport.txt",
@@ -1601,6 +1607,7 @@ impl Tables {
             mastery_data: ClientMasteryData(mastery_data),
             npc_chat: ClientNpcChat(npc_chat),
             npc_pos: ClientNpcPos(npc_pos),
+            opt_levels: opt_levels.unwrap_or_default(),
             optional_teleports: ClientOptionalTeleports(optional_teleports),
             quest_rewards: ClientQuestRewards(quest_rewards),
             quest_table: ClientQuestTable(quest_table),
