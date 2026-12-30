@@ -16,13 +16,13 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use bevy::input::InputSystems;
-use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use packets::agent::prelude::QuestScene;
 use rand::Rng;
 use sro_formats::scene_script::{Place, Scene, Step};
 
 use crate::assets::textdata::decode::decode_textdata;
+use crate::core::keys::let_go;
 use crate::plugins::assets::sro::MediaArchive;
 use crate::plugins::hud::hide_all::Away;
 use crate::plugins::world_origin::WorldOrigin;
@@ -44,7 +44,7 @@ impl Plugin for ScenePlugin {
             .add_observer(clear)
             .add_systems(
                 PreUpdate,
-                hands_off
+                let_go
                     .after(InputSystems)
                     .run_if(resource_exists::<Playing>),
             )
@@ -159,16 +159,6 @@ fn clear(
     for entity in &of_scene {
         commands.entity(entity).try_despawn();
     }
-}
-
-fn hands_off(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut buttons: ResMut<ButtonInput<MouseButton>>,
-    mut focus: ResMut<InputFocus>,
-) {
-    keys.reset_all();
-    buttons.reset_all();
-    focus.clear();
 }
 
 /// Where a point of a region is in the world as it is drawn.
