@@ -236,7 +236,7 @@ mod tests {
         let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(
             names,
-            ["GDR_STA_LOGINWINDOW", CONNECT, EXIT, "GDR_STA_LOGO"]
+            [CONNECT, EXIT, "GDR_STA_LOGO", "GDR_STA_LOGINWINDOW"]
         );
         assert!(section.structs.iter().all(is_placement));
     }

@@ -50,13 +50,13 @@ GDR_STA_EXPLAIN:CIFStatic
 
 // The creation's screen: title and backdrop at their places on the original's
 // 1600x1200 screen, so the blocks are empty and each takes its control as it
-// is. The backdrop comes first and lies under the title.
+// is. The first block lies on top, so the backdrop comes last, under the title.
 Section = Screen,"0,0,1600,1200","0"
 {
-GDR_STA_BACKIMAGE:CIFStatic
+GDR_STA_TITLE:CIFStatic
 {
 }
-GDR_STA_TITLE:CIFStatic
+GDR_STA_BACKIMAGE:CIFStatic
 {
 }
 }
