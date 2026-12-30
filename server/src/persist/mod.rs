@@ -239,10 +239,9 @@ impl Saving {
     /// Has the characters written whose turn it is in `step`. Every step has
     /// other ones, so that they do not all come at once.
     pub fn snapshot(&mut self, step: u64, players: &Players) {
-        let due = |uid: &&u32| fires(step + u64::from(**uid), SNAPSHOT_STEPS);
-        for uid in players.keys().filter(due) {
-            self.touched.push((*uid, true));
-        }
+        let due = |uid: &u32| fires(step + u64::from(*uid), SNAPSHOT_STEPS);
+        let uids = players.iter().map(|(uid, _)| *uid);
+        self.touched.extend(uids.filter(due).map(|uid| (uid, true)));
     }
 
     /// For the rows that the running action changed, as they were before it and
