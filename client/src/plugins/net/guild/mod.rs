@@ -14,6 +14,7 @@ pub mod election;
 pub mod level;
 mod news;
 pub mod nickname;
+pub mod posts;
 pub mod union;
 mod update;
 pub mod war;
@@ -42,6 +43,7 @@ use packets::agent::guild_union::{
 };
 use packets::agent::guild_war::{
     GuildWarEndRequest, GuildWarPrizeRequest, GuildWarRewardRequest, GuildWarStartRequest,
+    SiegeAuthorityUpdateRequest,
 };
 use packets::agent::ingame::GuildInviteRequest;
 use packets::agent::spawn_reader::GuildTag;
@@ -266,6 +268,9 @@ pub enum GuildAction {
     FetchPrize { npc: u32, gold: u32 },
     /// 0x7256 — give the member of this number a nickname: the master's alone.
     Nickname { member_id: u32, nickname: String },
+    /// 0x70FF — give the member of this number the post of this one in the war for a fortress, or
+    /// with 0 take away what it has: the master's alone.
+    Appoint { member_id: u32, post: u8 },
     /// 0x7501 — ask what the guild's points went for.
     AskHistory { npc: u32 },
     /// 0x7259 — give all mercenaries this ability, or for 0 take away what they have: the master's
@@ -371,6 +376,10 @@ fn send_guild_action(out: &NetOut, action: &GuildAction) {
         } => out.send(GuildNicknameRequest {
             member_id: *member_id,
             nickname: nickname.clone(),
+        }),
+        GuildAction::Appoint { member_id, post } => out.send(SiegeAuthorityUpdateRequest {
+            char_id: *member_id,
+            authority: *post,
         }),
         GuildAction::AskHistory { npc } => out.send(GuildGpHistoryRequest {
             npc_unique_id: *npc,
@@ -559,6 +568,7 @@ impl Plugin for GuildPlugin {
                     war::on_war_acks,
                     nickname::on_nicknames,
                     nickname::on_nickname_ack,
+                    (posts::on_posts, posts::on_post_ack),
                     send_guild_actions,
                     on_guild_command_acks,
                     on_guild_master_acks,
@@ -588,6 +598,7 @@ mod tests {
     use packets::agent::guild_union::{UnionExpelAck, UnionInviteAck, UnionLeaveAck};
     use packets::agent::guild_war::{
         GuildWarEndAck, GuildWarInfo, GuildWarPrizeAck, GuildWarRewardAck, GuildWarStartAck,
+        SiegeAuthorityUpdate, SiegeAuthorityUpdateAck,
     };
 
     use crate::plugins::net::entities::NetworkId;
@@ -661,6 +672,8 @@ mod tests {
             .add_message::<GuildWarRewardAck>()
             .add_message::<GuildNicknameUpdate>()
             .add_message::<GuildNicknameAck>()
+            .add_message::<SiegeAuthorityUpdate>()
+            .add_message::<SiegeAuthorityUpdateAck>()
             .add_message::<GuildElectionUpdate>()
             .add_message::<GuildElectionStartAck>()
             .add_message::<GuildElectionRoster>()
@@ -755,6 +768,13 @@ mod tests {
                 member_id: 2
             }),
             [(0x7103, vec![7, 0, 0, 0, 2, 0, 0, 0])]
+        );
+        assert_eq!(
+            sent(GuildAction::Appoint {
+                member_id: 2,
+                post: 32
+            }),
+            [(0x70FF, vec![2, 0, 0, 0, 32])]
         );
         assert_eq!(
             sent(GuildAction::StartElection { npc: 7 }),

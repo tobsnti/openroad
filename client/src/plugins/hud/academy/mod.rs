@@ -14,7 +14,7 @@
 //! icon of the model.
 
 mod appraisal;
-mod circles;
+pub mod circles;
 pub mod matching;
 mod newcomers;
 pub mod points;
