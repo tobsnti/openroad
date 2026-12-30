@@ -7,7 +7,7 @@ use bytes::Buf;
 
 use crate::assets::read_str_and_jump;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[allow(dead_code)]
 pub struct ColorGraph {
     pub key_count: i32,
@@ -41,7 +41,7 @@ impl ColorGraph {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[allow(dead_code)]
 pub struct FloatGraph {
     pub key_count: i32,
@@ -167,7 +167,7 @@ impl From<&mut Cursor<&[u8]>> for Environment {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[allow(dead_code)]
 pub struct EnvironmentProfile {
     pub id: u16,

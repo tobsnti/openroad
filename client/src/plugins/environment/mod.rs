@@ -326,10 +326,14 @@ impl EnvSample {
                 .terrain_ambient_color
                 .sample(t)
                 .unwrap_or(ambient_color),
+            // The original fogs with the square root of each stored channel, clamped
+            // to [0, 1] first [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58822-58829].
             fog_color: profile
                 .fog_color
                 .sample(t)
-                .unwrap_or(Vec3::new(0.1, 0.2, 0.4)),
+                .map_or(Vec3::new(0.1, 0.2, 0.4), |c| {
+                    c.clamp(Vec3::ZERO, Vec3::ONE).sqrt()
+                }),
             fog_near: profile
                 .fog_near_plane
                 .sample(t)
@@ -1200,6 +1204,19 @@ mod tests {
         let (start, far) = envi_fog_range(1.0, 1.0, end, 1.5);
         assert_eq!(far, end);
         assert!(start <= far * 0.9 + 1e-3);
+    }
+
+    #[test]
+    fn the_fog_is_the_square_root_of_the_stored_color() {
+        let profile = EnvironmentProfile {
+            fog_color: ColorGraph {
+                key_count: 1,
+                keys: vec![Vec4::new(0.25, 0.04, 1.5, 0.0)],
+            },
+            ..Default::default()
+        };
+        let fog = EnvSample::from_profile(&profile, 0.5).fog_color;
+        assert!(fog.distance(Vec3::new(0.5, 0.2, 1.0)) < 1e-6, "{fog}");
     }
 
     #[test]
