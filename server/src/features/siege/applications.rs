@@ -13,7 +13,7 @@ use packets::agent::siege_request::{
 use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
-use super::{calendar, holder, holds, kin, leads, winch};
+use super::{calendar, holder, holds, kin, leads, taxes, tell_everybody, winch};
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -82,6 +82,28 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
     let uid = world.uid(session)?;
     let npc = request.target;
     match request.ask {
+        SiegeAsk::TaxChest { fortress_id } => {
+            let chest = taxes::chest(world, uid, npc, fortress_id);
+            answer(world, session, 0, chest);
+        }
+        SiegeAsk::SetTax {
+            fortress_id,
+            percent,
+        } => {
+            let done = taxes::set(world, uid, npc, fortress_id, percent);
+            let rate = done.is_ok().then_some(SiegeUpdate::TaxRate {
+                fortress_id,
+                percent,
+            });
+            answer(world, session, 1, done);
+            if let Some(rate) = rate {
+                tell_everybody(world, rate);
+            }
+        }
+        SiegeAsk::TakeTaxes { fortress_id, gold } => {
+            let done = taxes::take(world, uid, npc, fortress_id, gold);
+            answer(world, session, 2, done);
+        }
         SiegeAsk::Schedule { fortress_id } => {
             let schedule = schedule(world, fortress_id, unix_now());
             answer(world, session, 5, schedule);
@@ -163,7 +185,7 @@ fn tell_guild(world: &mut World, guild: u32, update: SiegeUpdate) {
     world.broadcast(&sessions, Packet::SiegeUpdate(update));
 }
 
-fn row(world: &World, fortress: u32) -> Option<&Fortress> {
+pub(super) fn row(world: &World, fortress: u32) -> Option<&Fortress> {
     let mut rows = world.refdata().fortresses().iter();
     rows.find(|row| row.id == fortress)
 }

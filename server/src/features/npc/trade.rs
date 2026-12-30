@@ -108,7 +108,9 @@ fn buy(
     }
     let mut free = (0..cargo.size).filter(|slot| in_slot(cargo.items, *slot).is_none());
     let lands = free.next().ok_or(NO_ROOM)?;
-    let cost = good.price * u64::from(quantity);
+    let price = good.price * u64::from(quantity);
+    let tax = world.tax(trader, uid, price);
+    let cost = price.saturating_add_signed(tax);
     if cost > c.gold {
         return Err(NOT_ENOUGH_GOLD);
     }
@@ -123,6 +125,7 @@ fn buy(
     let player = world.player_mut(uid).expect("it buys something");
     player.character.gold -= cost;
     tell_gold(world, uid, 0);
+    world.take_tax(trader, tax);
     if of_the_sale {
         special::bought(world, uid);
     }
@@ -153,9 +156,9 @@ fn sell(
     let cargo = world.cargo(uid).filter(|cargo| cargo.pet == pet);
     let good = cargo.and_then(|cargo| in_slot(cargo.items, slot));
     let good = good.ok_or(NOTHING_THERE)?;
-    let paid = selling::offer(world, uid, trader, &good, quantity)?;
+    let price = selling::offer(world, uid, trader, &good, quantity)?;
     market::stock_up(world, npc, good.ref_id, quantity);
-    selling::pay(world, uid, good.ref_id, quantity, paid);
+    let paid = selling::pay(world, uid, trader, good.ref_id, quantity, price);
     let cargo = world.cargo_mut(uid).expect("it was just looked into");
     let sold = selling::take(cargo, slot, quantity);
     let number = selling::keep(world, uid, sold, paid);
@@ -195,7 +198,7 @@ pub(super) fn shared(world: &World, uid: u32, profit: u64, paid: u64) -> (u64, V
             let profit_of_all = profit * (19 + traders) / 20;
             let hunters = partners(world, uid, Job::Hunter);
             let parts = 4 + hunters.len() as u64;
-            let own = paid - profit + profit_of_all * 4 / parts;
+            let own = paid.saturating_sub(profit) + profit_of_all * 4 / parts;
             let each = profit_of_all * 21 / (20 * parts);
             let hunters = hunters.into_iter().map(|uid| (uid, each));
             let shares = iter::once((uid, own)).chain(hunters);

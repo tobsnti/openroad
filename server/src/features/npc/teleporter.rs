@@ -70,9 +70,8 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// - 2 goes to a teleporter linked from this one (else 2), with a transport that
 ///   is out if it stands in reach (else 0x1C13), unless a module minds
 ///   ([`World::gate_barred`]) or the link does ([`travel::link`]), for the
-///   link's fee above level 20 (0x1C07 when the gold is short) and the items it
-///   takes. A fortress tax would add to the fee; no fortress has an owner here
-///   [F OpenVSRO, e404152d5].
+///   link's fee above level 20, the tax of the fortress on it (0x1C07 when the
+///   gold is short) and the items it takes [F OpenVSRO, e404152d5].
 /// - 3 goes where a gate leads that the character opened, for nothing. It is 2 at
 ///   another character's gate, and for any place but the one that the gate lists
 ///   [F OpenVSRO, e404152d5]. A gate that a module put up ([`World::passage`]) leads any
@@ -120,6 +119,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let barred = barred.or((gate.is_some() && world.is_murderer(uid)).then_some(MURDERER));
     let leads = leads(world, uid, request.npc_unique_id, request.extra);
     let table = world.refdata().teleports();
+    let model = teleporter.as_ref().map_or(0, |(ref_id, ..)| *ref_id);
     let found = match teleporter {
         _ if travel::scroll_works(world, uid) => Err(SCROLL_WORKS),
         None => Err(NO_TELEPORTER),
@@ -132,6 +132,12 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
             route(table, from, c, transport, barred, leads, &request)
         }
     };
+    let found = found.and_then(|(to, mut price)| {
+        price.tax = world.tax(model, uid, price.gold);
+        price.gold = price.gold.saturating_add_signed(price.tax);
+        let is_short = c.gold < price.gold;
+        (!is_short).then_some((to, price)).ok_or(SHORT_OF_GOLD)
+    });
     let late = match (request.kind, &found) {
         (3, _) if transport.is_some() => Some(HAS_TRANSPORT),
         (3, Ok((to, _))) => travel::may_enter(world, uid, to.layer).err(),
@@ -160,6 +166,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
             .character;
         c.gold -= price.gold;
         tell_gold(world, uid, 0);
+        world.take_tax(model, price.tax);
     }
     for item in price.items {
         for left in take(world, uid, item, 1) {
@@ -260,10 +267,11 @@ fn leads(world: &World, uid: u32, gate: u32, way: Option<u8>) -> Result<Position
     own.map(|gate| gate.to).ok_or(NO_TARGET)
 }
 
-/// What a teleport costs: gold, and one piece of each of the items.
+/// What a teleport costs: gold, with the `tax` in it, and one piece of each of the items.
 #[derive(Default)]
 struct Price {
     gold: u64,
+    tax: i64,
     items: Vec<u32>,
 }
 
@@ -296,15 +304,16 @@ fn route(
             let (to, link) = travel::link(table, from, to, c, transport.is_some(), barred)?;
             let is_new = c.max_level <= NEWBIE_LEVEL;
             let gold = if is_new { 0 } else { link.fee };
-            if c.gold < gold {
-                return Err(SHORT_OF_GOLD);
-            }
             let taken = link.restrictions.iter().filter_map(|it| match it {
                 LinkRestriction::Takes(item) => Some(*item),
                 _ => None,
             });
-            let items = taken.collect();
-            Ok((to, Price { gold, items }))
+            let price = Price {
+                gold,
+                items: taken.collect(),
+                ..Price::default()
+            };
+            Ok((to, price))
         }
         3 => leads.map(|to| (to, Price::default())),
         5 => for_nothing(match request.extra {

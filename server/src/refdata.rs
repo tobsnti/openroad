@@ -1820,23 +1820,24 @@ impl RefData {
         Some((row.structure_kind()?, ordinary(row)))
     }
 
-    /// Whether the original client reads a fortress's two bytes when an
-    /// entity of model `ref_id` is selected: for an NPC row and a TID1 4 row
-    /// whose fortress `siegefortress.txt` lists [V original handler]. The TID1
-    /// 4 rows of the user's data are the gate buildings of
-    /// `teleportbuilding.txt`.
-    pub fn in_listed_fortress(&self, ref_id: u32) -> bool {
-        let listed = |name: &str| self.fortresses.rows().iter().any(|f| f.codename == name);
-        if let Some(row) = self.row(ref_id) {
-            let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
-            return typed && row.fortress().is_some_and(listed);
-        }
-        let building = i32::try_from(ref_id)
-            .ok()
-            .and_then(|owner| self.teleports.buildings.get(&owner));
-        building
-            .and_then(|b| b.fortress.as_deref())
-            .is_some_and(listed)
+    /// The fortress that taxes the entity of model `ref_id`: that of an NPC row or a TID1 4 row,
+    /// if `siegefortress.txt` lists it. When such an entity is selected, the original client
+    /// reads two bytes for the tax [V original handler]. The TID1 4 rows of the user's data are
+    /// the gate buildings of `teleportbuilding.txt`.
+    pub fn fortress_of(&self, ref_id: u32) -> Option<u32> {
+        let name = match self.row(ref_id) {
+            Some(row) if matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _))) => {
+                row.fortress()
+            }
+            Some(_) => None,
+            None => {
+                let owner = i32::try_from(ref_id).ok()?;
+                self.teleports.buildings.get(&owner)?.fortress.as_deref()
+            }
+        };
+        let name = name?;
+        let mut fortresses = self.fortresses.rows().iter();
+        Some(fortresses.find(|row| row.codename == name)?.id)
     }
 
     /// The characterdata row `ref_id` of a player's model, as far as the

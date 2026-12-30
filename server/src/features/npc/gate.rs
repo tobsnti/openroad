@@ -18,14 +18,12 @@ const SPECIAL: [&str; 1] = ["STORE_TOMB_GATE_IN"];
 
 /// The answer to selecting gate `uid`, as the vSRO server answered for the
 /// Jangan gate (`01 0c000000 02 07 08 0000`, 11 of 11): what the modules say of the
-/// gate, none for that one, the building's
-/// services, then two bytes for a building of a listed fortress, as for an
-/// NPC ([`crate::refdata::RefData::in_listed_fortress`]). The original writes
-/// a building's services so [V original server]; in the user's data the
-/// seven town gates offer 7 and 8, `STORE_TD_GATE` 9, 45 buildings 8 and two
-/// none. A gate that a character opened, or that a module put up
-/// ([`crate::registrar::Registrar::passage`]), says where it leads after that
-/// ([`way`]). `None` for a gate of [`SPECIAL`].
+/// gate, none for that one, the building's services, then the tax of its fortress, if
+/// it has one, as for an NPC ([`crate::refdata::RefData::fortress_of`]). The original
+/// writes a building's services so [V original server]; in the user's data the seven
+/// town gates offer 7 and 8, `STORE_TD_GATE` 9, 45 buildings 8 and two none. A gate that
+/// a character opened, or that a module put up ([`crate::registrar::Registrar::passage`]),
+/// says where it leads after that ([`way`]). `None` for a gate of [`SPECIAL`].
 pub(crate) fn selection(
     world: &World,
     character: u32,
@@ -44,8 +42,8 @@ pub(crate) fn selection(
     tail.put_slice(&world.greeting(character, uid));
     tail.put_u8(u8::try_from(services.len()).expect("four services at most"));
     tail.put_slice(&services);
-    if world.refdata().in_listed_fortress(gate.ref_id) {
-        tail.put_u16_le(0);
+    if world.refdata().fortress_of(gate.ref_id).is_some() {
+        tail.put_i16_le(world.tax_percent(gate.ref_id, None));
     }
     match (&gate.opened, &passage) {
         (Some(opened), _) => way(&mut tail, &[opened.to]),
