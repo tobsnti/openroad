@@ -17,7 +17,11 @@ use crate::walk::distance;
 
 /// All three are in the fortress, five seconds after a war of an hour has begun.
 pub(super) fn sides() -> (World, [(SessionId, u32); 3]) {
-    let (mut world, cast) = crowd_in(with_items(fortress()));
+    sides_in(with_items(fortress()))
+}
+
+pub(super) fn sides_in(refdata: RefData) -> (World, [(SessionId, u32); 3]) {
+    let (mut world, cast) = crowd_in(refdata);
     let [hero, kiro, zoe] = [cast[0], cast[1], cast[2]];
     for (who, guild) in [(hero, "Reds"), (kiro, "Blues"), (zoe, "Greens")] {
         founds(&mut world, who.0, guild);

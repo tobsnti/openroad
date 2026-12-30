@@ -10,7 +10,7 @@ use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{defends, part, structures, war};
+use super::{defends, fortress_of, part, structures, war};
 use crate::features::travel::api::arrival;
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
@@ -32,11 +32,6 @@ pub(super) fn register(r: &mut Registrar) {
 
 fn in_war(world: &World, uid: u32) -> bool {
     war::is_on(world) && fortress_of(world, uid).is_some()
-}
-
-fn fortress_of(world: &World, uid: u32) -> Option<u32> {
-    let region = world.player(uid)?.character.position.region;
-    world.refdata().fortress_at(region)
 }
 
 fn comes_back(world: &mut World, uid: u32) -> Option<Position> {

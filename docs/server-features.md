@@ -406,6 +406,10 @@ In the war nobody in a fortress uses a return scroll, logs out or changes its ca
 ends there is at its return point when it comes back. A member of the guild that holds a fortress
 goes back to it from anywhere, once in ten minutes (0x705D, `siege/portal.rs`).
 
+Who kills others in the war gets ranks by it (`siege/ranks.rs`), as `siegefortressbattlerank.txt` has
+them, and with each the buff of its skill (`r.earned_buffs(skills, earned)`). Its party around it
+shares its kills. The ranks and the numbers of all kills and deaths end with the war.
+
 ## What the operator can do
 
 The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
