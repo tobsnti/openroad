@@ -27,6 +27,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{drag_ghost_bundle, end_carry, DragGhost, InventoryRoot};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::storage::model::HoverTeller;
+use crate::plugins::hud::store::quick::{QuickHand, QuickTrade};
 use crate::plugins::net::inventory::{stack_count, Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -140,6 +141,7 @@ pub fn on_cos_slot_press(
     bag: CosBag,
     own: Res<InventoryState>,
     on_cursor: Query<(), With<Carried>>,
+    mut quick: QuickHand,
     asset_server: Res<AssetServer>,
     cameras: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<CosCarry>,
@@ -155,6 +157,13 @@ pub fn on_cos_slot_press(
     let Some(item) = cos.bag_get(bag.page.slot_of(cell.index)) else {
         return;
     };
+    let sale = QuickTrade::SellFrom {
+        cos: cos.unique_id,
+        slot: item.slot,
+    };
+    if quick.takes(sale) {
+        return;
+    }
     if bag.alt() {
         if own.open {
             bag.take(cos, item, None);
