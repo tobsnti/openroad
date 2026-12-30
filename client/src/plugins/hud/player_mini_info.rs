@@ -1095,7 +1095,6 @@ pub fn refresh_mini_info(
     mut hp_fills: Query<&mut Glide, (With<MiniInfoHpFill>, Without<MiniInfoMpFill>)>,
     mut mp_fills: Query<&mut Glide, With<MiniInfoMpFill>>,
     mut texts: Query<&mut Text>,
-    mut nodes: Query<&mut Node>,
     mut jahwan_button: Query<&mut Visibility, With<MiniInfoJahwanButton>>,
 ) {
     let mut set_text = |entity: Entity, value: String| {
