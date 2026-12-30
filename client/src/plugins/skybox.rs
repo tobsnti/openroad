@@ -22,21 +22,17 @@ pub struct SkyboxPlugin;
 pub(crate) struct Skybox;
 
 /// Extra offset applied on top of the camera position by `follow_active_camera` —
-/// the cloud discs float this far above the camera.
+/// the cloud disc floats this far above the camera.
 #[derive(Component)]
 struct SkyboxOffset(Vec3);
 
-/// Clouds are rendered as two textured layers scrolling at different speeds/scales
-/// over the gradient sky cuboid, mimicking the original client's parallax cloud effect.
-/// Cloud layer material handles, exposed so `plugins/environment` can drive the layers'
-/// tint and opacity from the profile's cloud graphs over the day cycle (unlit white
-/// clouds would otherwise glow at full brightness through the night). `near` shows
-/// cloud1.ddj (ENVI cloud_near_alpha), `far` shows cloud99.ddj (cloud_far_alpha).
+/// The original's one cloud layer: cloud1.ddj on a plane above the camera, tinted by
+/// graph 4 and faded by graph 12 of the environment profile
+/// [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58682-58692]. The handle is exposed so
+/// `plugins/environment` can drive both over the day cycle; an unlit white cloud would
+/// otherwise glow through the night.
 #[derive(Resource)]
-pub struct CloudMaterials {
-    pub near: Handle<CloudMaterial>,
-    pub far: Handle<CloudMaterial>,
-}
+pub struct CloudLayerMaterial(pub Handle<CloudMaterial>);
 
 /// Uniform block of `shaders/cloud_layer.wesl` — see there for the field semantics.
 #[derive(ShaderType, Clone, Copy, Debug)]
@@ -63,7 +59,7 @@ pub struct CloudMaterial {
     #[texture(1)]
     #[sampler(2)]
     pub texture: Handle<Image>,
-    /// Sort-order tie breaker between the two nearly co-located layers.
+    /// Pins the layer to the back of the transparent phase (see `setup`).
     pub depth_bias: f32,
 }
 
@@ -132,10 +128,10 @@ impl Material for SkyGradientMaterial {
         AlphaMode::Blend
     }
 
-    /// First in the transparent phase, before the cloud layers (-1,000,100
-    /// and -1,000,000) and the sun and moon (`CELESTIAL_DEPTH_BIAS`), which
-    /// all draw over it. The cube is centred on the camera, so its
-    /// unbiased sort distance would put it last.
+    /// First in the transparent phase, before the cloud layer (-1,000,000)
+    /// and the sun and moon (`CELESTIAL_DEPTH_BIAS`), which all draw over
+    /// it. The cube is centred on the camera, so its unbiased sort distance
+    /// would put it last.
     fn depth_bias(&self) -> f32 {
         -2_000_000.0
     }
@@ -170,8 +166,7 @@ pub fn default_sky_gradient() -> SkyGradient {
     }
 }
 
-const CLOUD_LAYER_NEAR_SCROLL_SPEED: Vec2 = Vec2::new(0.006, 0.0015);
-const CLOUD_LAYER_FAR_SCROLL_SPEED: Vec2 = Vec2::new(0.0025, 0.0006);
+const CLOUD_LAYER_SCROLL_SPEED: Vec2 = Vec2::new(0.006, 0.0015);
 
 /// Flat sky color, exposed so the high-quality water shader's faked reflection tint
 /// (see `water_hq_material.rs`) can match it instead of drifting out of sync.
@@ -208,7 +203,7 @@ pub fn setup(
         gradient: default_sky_gradient(),
     });
     commands.insert_resource(SkyboxMaterial(skybox_material.clone()));
-    // Wide enough (110k half extent) that the 90k/95k cloud discs stay fully inside
+    // Wide enough (110k half extent) that the 90k cloud disc stays fully inside
     // it. The cube writes no depth any more, but a cloud poking through a wall would
     // still be drawn over by nothing and look cut. The projection has no far clip
     // (infinite reverse-Z), so the corners at ~190k are drawn too.
@@ -222,34 +217,23 @@ pub fn setup(
         Name::from("Skybox"),
     ));
 
-    // Large negative depth biases pin the cloud layers to the very back of the
+    // A large negative depth bias pins the cloud layer to the very back of the
     // transparent phase (drawn before the sun/moon at CELESTIAL_DEPTH_BIAS and before
-    // every regular world transparent): the discs' origins float almost directly above
+    // every regular world transparent): the disc's origin floats almost directly above
     // the camera with near-zero forward depth, so the default view-depth sort would
-    // otherwise place them in front of everything.
-    let far = spawn_cloud_layer(
-        &mut commands,
-        &mut meshes,
-        &mut cloud_materials,
-        maps_assets.cloud_layer_2.clone(),
-        95_000.0,
-        17_000.0,
-        CLOUD_LAYER_FAR_SCROLL_SPEED,
-        -1_000_100.0,
-        "CloudLayerFar",
-    );
-    let near = spawn_cloud_layer(
+    // otherwise place it in front of everything.
+    let clouds = spawn_cloud_layer(
         &mut commands,
         &mut meshes,
         &mut cloud_materials,
         maps_assets.cloud_layer_1.clone(),
         90_000.0,
         14_000.0,
-        CLOUD_LAYER_NEAR_SCROLL_SPEED,
+        CLOUD_LAYER_SCROLL_SPEED,
         -1_000_000.0,
-        "CloudLayerNear",
+        "CloudLayer",
     );
-    commands.insert_resource(CloudMaterials { near, far });
+    commands.insert_resource(CloudLayerMaterial(clouds));
 }
 
 /// Flat cloud disc; the rim fade happens per-fragment in the shader, so the mesh is a
@@ -300,8 +284,7 @@ fn spawn_cloud_layer(
     depth_bias: f32,
     name: &'static str,
 ) -> Handle<CloudMaterial> {
-    // See the call site for the depth_bias scheme; the two layers' biases also order
-    // the near layer over the far one.
+    // See the call site for the depth_bias scheme.
     let uv_tiles = 2.0 * radius / 90_000.0;
     let material = materials.add(CloudMaterial {
         settings: CloudSettings {

@@ -133,7 +133,6 @@ fn build_app() -> App {
         object_index: Handle::default(),
         environment_info: Handle::default(),
         cloud_layer_1: Handle::default(),
-        cloud_layer_2: Handle::default(),
     });
 
     let ring = app.world().resource::<ViewRange>().load_ring + UNLOAD_HYSTERESIS;

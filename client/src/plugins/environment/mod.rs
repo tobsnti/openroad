@@ -43,7 +43,7 @@ use crate::plugins::map::terrain::{
 use crate::plugins::map::water_hq_material::HighQualityWaterMaterial;
 use crate::plugins::map::water_material::LowQualityWaterMaterial;
 use crate::plugins::skybox::{
-    CloudMaterial, CloudMaterials, SkyGradientMaterial, SkyboxMaterial, SKY_COLOR_HEX,
+    CloudLayerMaterial, CloudMaterial, SkyGradientMaterial, SkyboxMaterial, SKY_COLOR_HEX,
 };
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::{in_playable_world, SceneState};
@@ -228,8 +228,7 @@ struct EnvSample {
     sky_bottom_color: Vec3,
     water_color: Vec3,
     cloud_color: Vec3,
-    cloud_near_alpha: f32,
-    cloud_far_alpha: f32,
+    cloud_alpha: f32,
     /// 0 at noon, 1 at midnight (mapped from the [-1, 1] NightIntensity graph); drives
     /// the procedural star field in the sky gradient.
     night_intensity: f32,
@@ -252,7 +251,7 @@ struct QuantizedEnvColors {
     night_intensity: i32,
     sun_disc: IVec3,
     cloud: IVec3,
-    cloud_alphas: [i32; 2],
+    cloud_alpha: i32,
     water: IVec3,
     /// feeds the water's sky reflection tint (and the sky gradient)
     sky_bottom: IVec3,
@@ -271,7 +270,7 @@ impl QuantizedEnvColors {
             night_intensity: qf(sample.night_intensity),
             sun_disc: q(sample.sun_disc_color),
             cloud: q(sample.cloud_color),
-            cloud_alphas: [qf(sample.cloud_near_alpha), qf(sample.cloud_far_alpha)],
+            cloud_alpha: qf(sample.cloud_alpha),
             water: q(sample.water_color),
             sky_bottom: q(sample.sky_bottom_color),
         }
@@ -286,7 +285,7 @@ struct EnvMaterials<'w> {
     skybox: Option<Res<'w, SkyboxMaterial>>,
     sky: ResMut<'w, Assets<SkyGradientMaterial>>,
     celestial: Option<Res<'w, CelestialMaterials>>,
-    clouds: Option<Res<'w, CloudMaterials>>,
+    clouds: Option<Res<'w, CloudLayerMaterial>>,
     cloud_assets: ResMut<'w, Assets<CloudMaterial>>,
     standard: ResMut<'w, Assets<StandardMaterial>>,
     water_handle: Option<Res<'w, WaterNormalMaterial>>,
@@ -339,22 +338,17 @@ impl EnvSample {
             // Falls back to the top color => flat sky, exactly the pre-gradient look.
             sky_bottom_color: profile.sky_bottom_color.sample(t).unwrap_or(sky_color),
             water_color: profile.water_color.sample(t).unwrap_or(Vec3::ONE),
-            // Cloud tint falls back to the diffuse color (the pre-identification
-            // behavior); the alphas to their authoring defaults from the data.
+            // Graph 4 tints the cloud layer and graph 12 fades it, as (v + 1) / 2
+            // [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58690-58692]. The tint falls
+            // back to the diffuse color, the opacity to the middle of its range.
             cloud_color: profile
                 .cloud_color
                 .sample(t)
                 .unwrap_or_else(|| profile.diffuse_color.sample(t).unwrap_or(Vec3::ONE)),
-            cloud_near_alpha: profile
-                .cloud_near_alpha
+            cloud_alpha: profile
+                .graph12
                 .sample(t)
-                .unwrap_or(0.5)
-                .clamp(0.0, 1.0),
-            cloud_far_alpha: profile
-                .cloud_far_alpha
-                .sample(t)
-                .unwrap_or(0.9)
-                .clamp(0.0, 1.0),
+                .map_or(0.5, |v| ((v + 1.0) / 2.0).clamp(0.0, 1.0)),
             // Empty graph => no stars (dungeon-style profiles have no sky to show them).
             night_intensity: profile
                 .night_intensity
@@ -377,8 +371,7 @@ impl EnvSample {
             fog_near: (self.fog_near - 1.0) / 2.0,
             sky_color: grey(self.sky_color),
             sky_bottom_color: fog_color,
-            cloud_near_alpha: 0.0,
-            cloud_far_alpha: 0.0,
+            cloud_alpha: 0.0,
             night_intensity: 0.0,
             ..self
         }
@@ -399,10 +392,7 @@ impl EnvSample {
             sky_bottom_color: self.sky_bottom_color.lerp(target.sky_bottom_color, s),
             water_color: self.water_color.lerp(target.water_color, s),
             cloud_color: self.cloud_color.lerp(target.cloud_color, s),
-            cloud_near_alpha: self.cloud_near_alpha
-                + (target.cloud_near_alpha - self.cloud_near_alpha) * s,
-            cloud_far_alpha: self.cloud_far_alpha
-                + (target.cloud_far_alpha - self.cloud_far_alpha) * s,
+            cloud_alpha: self.cloud_alpha + (target.cloud_alpha - self.cloud_alpha) * s,
             night_intensity: self.night_intensity
                 + (target.night_intensity - self.night_intensity) * s,
         }
@@ -1047,22 +1037,14 @@ fn apply_environment(
         }
     }
 
-    // Clouds are unlit, so tint and opacity come straight from the profile's cloud
-    // graphs: white/dense at noon, warm at dusk, dark and thinner at night.
-    if prev.is_none_or(|p| p.cloud != colors.cloud || p.cloud_alphas != colors.cloud_alphas) {
-        let cloud_handles = materials.clouds.as_ref().map(|c| {
-            [
-                (c.near.clone(), sample.cloud_near_alpha),
-                (c.far.clone(), sample.cloud_far_alpha),
-            ]
-        });
-        if let Some(handles) = cloud_handles {
-            for (handle, alpha) in handles {
-                if let Some(mut material) = materials.cloud_assets.get_mut(&handle) {
-                    let mut tint = srgb_to_linear_vec4(sample.cloud_color);
-                    tint.w = alpha;
-                    material.settings.tint = tint;
-                }
+    // The cloud layer is unlit, so its tint and opacity come straight from the
+    // profile (see `EnvSample::from_profile`).
+    if prev.is_none_or(|p| p.cloud != colors.cloud || p.cloud_alpha != colors.cloud_alpha) {
+        if let Some(handle) = materials.clouds.as_ref().map(|c| c.0.clone()) {
+            if let Some(mut material) = materials.cloud_assets.get_mut(&handle) {
+                let mut tint = srgb_to_linear_vec4(sample.cloud_color);
+                tint.w = sample.cloud_alpha;
+                material.settings.tint = tint;
             }
         }
     }
@@ -1156,8 +1138,7 @@ mod tests {
             sky_bottom_color: Vec3::ONE,
             water_color: Vec3::ONE,
             cloud_color: Vec3::ONE,
-            cloud_near_alpha: 0.5,
-            cloud_far_alpha: 0.9,
+            cloud_alpha: 0.5,
             night_intensity: 1.0,
         };
         let rainy = clear.overcast();
@@ -1168,7 +1149,19 @@ mod tests {
         close(rainy.fog_color, Vec3::splat(0.6));
         let start = |sample: &EnvSample| envi_fog_range(sample.fog_near, 1.0, 1_000.0, 1.0).0;
         assert!((start(&rainy) - start(&clear) / 2.0).abs() < 1e-2);
-        assert_eq!((rainy.cloud_far_alpha, rainy.night_intensity), (0.0, 0.0));
+        assert_eq!((rainy.cloud_alpha, rainy.night_intensity), (0.0, 0.0));
+    }
+
+    #[test]
+    fn the_clouds_are_as_opaque_as_graph_12_says() {
+        let profile = EnvironmentProfile {
+            graph12: FloatGraph {
+                key_count: 1,
+                keys: vec![Vec2::new(0.5, 0.0)],
+            },
+            ..Default::default()
+        };
+        assert_eq!(EnvSample::from_profile(&profile, 0.5).cloud_alpha, 0.75);
     }
 
     #[test]
