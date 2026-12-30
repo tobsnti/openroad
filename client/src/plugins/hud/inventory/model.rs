@@ -843,7 +843,7 @@ mod test {
         }
         app.add_message::<LocalAttackLanded>()
             .add_message::<AmmoLeft>()
-            .insert_resource(EquippedWeapon { class, reach: None })
+            .insert_resource(EquippedWeapon { class, ..default() })
             .add_systems(Update, predict_ammo_consumption);
         app.world_mut().spawn((
             Player,

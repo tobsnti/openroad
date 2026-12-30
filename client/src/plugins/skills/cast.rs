@@ -23,7 +23,7 @@ use crate::assets::textdata::skilleffect::{
 };
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
-    ActiveAttack, AttackOrder, AttackSwing, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
+    ActiveAttack, AttackOrder, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
@@ -76,8 +76,8 @@ pub struct SkillSwing {
     pub anim_type: Option<u32>,
     /// An ordinary blow. The next one ends its clip, and so does setting off.
     pub blow: bool,
-    /// Whether the blow waited behind a cast (`PendingSwings`). Who is on the way by then
-    /// does not strike any more, and only its numbers are left.
+    /// Whether it waited behind a cast ([`PendingSwings`]). Who is on the way by then does
+    /// not strike any more, and only the numbers of the blow are left.
     pub waited: bool,
     /// Wind-up before the shot fires, in seconds (skilldata preparing +
     /// casting time) — the charge phase plays the ready clip then the wait
@@ -110,8 +110,7 @@ pub struct SkillSwing {
     pub target: Option<Entity>,
     /// Real server-computed damage popups (`combat::queue_damage_popups`),
     /// released once this swing's clip resolves its combat-hit keytimes —
-    /// each `hit_index` picks the matching keytime, same recipe as
-    /// [`crate::plugins::combat::AttackSwing::popups`]. Online path only;
+    /// each `hit_index` picks the matching keytime. Online path only;
     /// empty for offline sim and for the click-predicted swing (whose real
     /// damage hasn't arrived yet — see [`SkillSwingTimings`]).
     pub popups: Vec<QueuedPopup>,
@@ -501,31 +500,14 @@ pub struct CancelSwing(pub Entity);
 /// The damage popups ride their own segment's [`SkillSwing`] (see
 /// [`SkillSwing::popups`]), so holding a segment holds its numbers with it —
 /// they still land on the hit keytime of the swing that produced them.
+///
+/// The ordinary blows queue here as well: the server strikes on the moment a chain ends,
+/// while its clip still plays.
 #[derive(Resource, Default)]
 pub struct PendingSwings {
     /// Per caster: the queued swings, and when the one in flight frees the
     /// body (`Time::elapsed_secs_f64`).
     casters: std::collections::HashMap<Entity, CasterQueue>,
-}
-
-/// One presentation waiting its turn on a caster's body. Basic attacks queue
-/// alongside skill segments because they contend for the same wrapper: the
-/// server restarts its auto-attack loop the moment a chain ends, and an
-/// `AttackSwing` presented on arrival `stop_all()`s whatever skill clip is
-/// still playing (`player::play_attack_swings`) — the "auto attacks between
-/// the skill animation" report.
-pub enum PendingSwing {
-    Skill(Box<SkillSwing>),
-    Attack(AttackSwing),
-}
-
-impl PendingSwing {
-    fn owner(&self) -> Entity {
-        match self {
-            PendingSwing::Skill(s) => s.owner,
-            PendingSwing::Attack(a) => a.owner,
-        }
-    }
 }
 
 /// Anti-stall bound: how long a queued swing may wait for the body to free up
@@ -542,26 +524,22 @@ const MAX_SWING_QUEUE_LAG_SECS: f64 = 6.0;
 #[derive(Default)]
 pub struct CasterQueue {
     /// `(swing, the time it must be released by)`.
-    queued: std::collections::VecDeque<(PendingSwing, f64)>,
+    queued: std::collections::VecDeque<(SkillSwing, f64)>,
 }
 
 impl PendingSwings {
-    /// Offer a server-driven swing. Returns it back when nothing is queued
-    /// ahead of it — the caller presents it and the body-busy check in
-    /// [`advance_pending_swings`] takes over from there; otherwise it is held
-    /// behind what is already waiting.
-    pub fn offer(&mut self, swing: PendingSwing, now: f64) -> Option<PendingSwing> {
-        let queue = self.casters.entry(swing.owner()).or_default();
+    /// Hold a swing that the server told of, behind those of its owner that wait already.
+    pub fn offer(&mut self, swing: SkillSwing, now: f64) {
+        let queue = self.casters.entry(swing.owner).or_default();
         // Bounded: a burst longer than any real combo is a desync, and
         // dropping its tail is better than parking the body for seconds.
         if queue.queued.len() >= MAX_CHAIN_STEPS as usize {
             warn_once!("skills: swing queue full for one caster — dropping a swing");
-            return None;
+            return;
         }
         queue
             .queued
             .push_back((swing, now + MAX_SWING_QUEUE_LAG_SECS));
-        None
     }
 
     /// Take the swings that may begin (`is_free`), plus any that
@@ -569,11 +547,7 @@ impl PendingSwings {
     ///
     /// One per caster per call: releasing a second in the same frame would
     /// stack it on the clip the first just started.
-    fn drain_due(
-        &mut self,
-        now: f64,
-        is_free: impl Fn(&PendingSwing) -> bool,
-    ) -> Vec<PendingSwing> {
+    fn drain_due(&mut self, now: f64, is_free: impl Fn(&SkillSwing) -> bool) -> Vec<SkillSwing> {
         let mut released = Vec::new();
         for queue in self.casters.values_mut() {
             let due = queue
@@ -585,10 +559,7 @@ impl PendingSwings {
                 released.push(swing);
             }
             for (swing, _) in &mut queue.queued {
-                match swing {
-                    PendingSwing::Attack(blow) => blow.waited = true,
-                    PendingSwing::Skill(cast) => cast.waited = cast.blow,
-                }
+                swing.waited = true;
             }
         }
         self.casters.retain(|_, q| !q.queued.is_empty());
@@ -616,23 +587,12 @@ pub fn advance_pending_swings(
     turning: Query<(), With<Turning>>,
     running: Res<RunningSwings>,
     mut swings: MessageWriter<SkillSwing>,
-    mut attacks: MessageWriter<AttackSwing>,
 ) {
     let released = pending.drain_due(time.elapsed_secs_f64(), |swing| {
-        let owner = swing.owner();
-        let mid_cast = || crate::plugins::player::is_mid_cast(owner, &children, &casting);
-        !turning.contains(owner) && (running.is_of(swing) || !mid_cast())
+        let mid_cast = || crate::plugins::player::is_mid_cast(swing.owner, &children, &casting);
+        !turning.contains(swing.owner) && (running.is_again(swing) || !mid_cast())
     });
-    for swing in released {
-        match swing {
-            PendingSwing::Skill(skill) => {
-                swings.write(*skill);
-            }
-            PendingSwing::Attack(attack) => {
-                attacks.write(attack);
-            }
-        }
-    }
+    swings.write_batch(released);
 }
 
 /// Record every resolved swing's timing ([`SkillSwingStarted`]) into
@@ -736,13 +696,11 @@ impl RunningSwings {
         );
     }
 
-    /// Whether the clip that `swing` begins is that of the skill which began last on its owner.
-    fn is_of(&self, swing: &PendingSwing) -> bool {
-        let PendingSwing::Skill(swing) = swing else {
-            return false;
-        };
-        let running = self.0.get(&swing.owner);
-        running.is_some_and(|running| running.codename == swing.codename)
+    /// Whether `swing` is once more what its owner began last, and no later part of it.
+    fn is_again(&self, swing: &SkillSwing) -> bool {
+        self.0.get(&swing.owner).is_some_and(|running| {
+            running.codename == swing.codename && swing.skill_id <= running.segment
+        })
     }
 
     /// Claim `hits` hit events for a continuation of `codename` on `owner`,
@@ -789,6 +747,7 @@ impl RunningSwings {
 
 /// The presentation data a server-announced cast resolves to (a
 /// [`SkillSwing`] minus owner/damage).
+#[derive(Default)]
 pub struct OnlineSwingSpec {
     pub codename: String,
     pub anim_group: Option<String>,
@@ -802,9 +761,9 @@ pub struct OnlineSwingSpec {
 }
 
 impl OnlineSwingSpec {
-    /// The swing of `owner`, before the server has told of it: it has no numbers yet, and
-    /// `SkillSwingStarted` files it under the id of its skill.
-    pub fn ahead(self, owner: Entity, skill_id: u32, target: Option<Entity>) -> SkillSwing {
+    /// The swing of `owner` with this look, as long as the server has not told of it: without
+    /// an instance and without numbers.
+    pub fn by(self, owner: Entity, skill_id: u32, target: Option<Entity>) -> SkillSwing {
         SkillSwing {
             owner,
             skill_id: Some(skill_id),
@@ -1038,18 +997,24 @@ pub fn apply_cooldown_replay(
 /// is not the action type (see [`ActionRefused`]).
 pub fn retract_refused_casts(
     mut refusals: MessageReader<ActionRefused>,
+    weapon: Res<EquippedWeapon>,
     players: Query<Entity, With<Player>>,
     mut predicted: ResMut<PredictedCasts>,
     mut cancels: MessageWriter<CancelSwing>,
 ) {
     for ActionRefused(action) in refusals.read() {
-        let Action::Cast { skill_id, .. } = action else {
-            continue; // a refused attack or pickup animates nothing to retract
+        let skill_id = match action {
+            Action::Cast { skill_id, .. } => Some(*skill_id),
+            Action::Attack(_) => weapon.blow,
+            _ => None, // a refused pickup animates nothing to retract
+        };
+        let Some(skill_id) = skill_id else {
+            continue;
         };
         // Drop the prediction either way, so the server's eventual 0xB070 for
         // a *later* attempt is not mistaken for this one's echo — which would
         // swallow the presentation of the cast that actually succeeded.
-        if predicted.forget(*skill_id) {
+        if predicted.forget(skill_id) {
             info!("skills: cast {skill_id} refused — retracting its predicted swing");
             if let Ok(caster) = players.single() {
                 cancels.write(CancelSwing(caster));
@@ -1301,7 +1266,7 @@ pub fn dispatch_casts(
                 {
                     // The victim travels along, so the cast's projectile and impact effects
                     // have somewhere to fly. The damage is the server's, see above.
-                    swings.write(spec.ahead(caster, request.skill_id, wire_target));
+                    swings.write(spec.by(caster, request.skill_id, wire_target));
                     predicted.record(request.skill_id, time.elapsed_secs_f64());
                 }
             }
@@ -1829,40 +1794,11 @@ mod tests {
         assert_eq!(flies("AT_TARGET"), 0.0);
     }
 
-    /// A bare queued skill swing for the queue tests.
-    fn skill(owner: Entity, skill_id: u32) -> PendingSwing {
-        PendingSwing::Skill(Box::new(queued_swing(owner, skill_id)))
+    /// A bare swing for the queue tests.
+    fn skill(owner: Entity, skill_id: u32) -> SkillSwing {
+        OnlineSwingSpec::default().by(owner, skill_id, None)
     }
 
-    /// The skill id of a released queue entry, for the ordering assertions.
-    fn skill_id_of(swing: &PendingSwing) -> Option<u32> {
-        match swing {
-            PendingSwing::Skill(s) => s.skill_id,
-            PendingSwing::Attack(_) => None,
-        }
-    }
-
-    /// A bare swing for the queue tests — only `owner` is read there.
-    fn queued_swing(owner: Entity, skill_id: u32) -> SkillSwing {
-        SkillSwing {
-            owner,
-            skill_id: Some(skill_id),
-            codename: String::new(),
-            anim_group: None,
-            ready_anim_type: None,
-            wait_anim_type: None,
-            anim_type: None,
-            blow: false,
-            waited: false,
-            charge_secs: 0.0,
-            preparing_secs: 0.0,
-            flying_speed: None,
-            damage: None,
-            target: None,
-            popups: Vec::new(),
-            instance: None,
-        }
-    }
     /// A press inside the queue window is held until the cooldown ends, then
     /// handed back as an ordinary request; a newer press drops it.
     #[test]
@@ -2022,14 +1958,14 @@ mod tests {
     fn the_queue_releases_when_the_body_is_free() {
         let caster = Entity::from_raw_u32(1).unwrap();
         let mut pending = PendingSwings::default();
-        assert!(pending.offer(skill(caster, 6), 0.0).is_none());
+        pending.offer(skill(caster, 6), 0.0);
 
         assert!(
             pending.drain_due(0.5, |_| false).is_empty(),
             "held while the body is playing something"
         );
         let released = pending.drain_due(1.0, |_| true);
-        assert_eq!(skill_id_of(released.first().expect("released")), Some(6));
+        assert_eq!(released.first().expect("released").skill_id, Some(6));
     }
 
     /// Only one swing per caster per frame — releasing two would stack the
@@ -2061,45 +1997,49 @@ mod tests {
         );
     }
 
-    /// A blow takes the place of the one before it, and waits only for a cast to end.
+    /// A blow takes the place of the one before it, and waits only for a cast to end. The same
+    /// skill once more waits for nothing, but a later part of it does.
     #[test]
-    fn a_blow_waits_for_a_cast_but_for_no_other_blow() {
+    fn a_swing_waits_for_the_cast_of_another_skill() {
         use crate::plugins::player::{ClipPriority, OneShotAttack};
 
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<PendingSwings>()
+            .init_resource::<RunningSwings>()
             .add_message::<SkillSwing>()
-            .add_message::<AttackSwing>()
             .add_systems(Update, advance_pending_swings);
         let body = app.world_mut().spawn_empty().id();
         let owner = app.world_mut().spawn_empty().add_child(body).id();
+        let mut running = app.world_mut().resource_mut::<RunningSwings>();
+        let timing = timing_with_hits(0.0, &[]);
+        running.begin(owner, Some(7), "BITE".into(), timing, 1.0);
 
-        // The blows that go out, by whether they waited, while the body plays a clip of
-        // that rank and the server tells of one more blow, or of none.
-        let mut go_out = |playing: ClipPriority, one_more: bool| {
+        // The swings that go out, by whether they waited, while the body plays a clip of
+        // that rank and the server tells of one more, or of none.
+        let mut go_out = |playing: ClipPriority, one_more: Option<(&str, u32)>| {
             let world = app.world_mut();
             world.entity_mut(body).insert(OneShotAttack(playing));
-            if one_more {
-                let blow = AttackSwing {
-                    owner,
-                    skill: None,
-                    popups: Vec::new(),
-                    replay_clip: true,
-                    waited: false,
+            if let Some((codename, skill_id)) = one_more {
+                let swing = SkillSwing {
+                    codename: codename.into(),
+                    ..skill(owner, skill_id)
                 };
-                let mut pending = world.resource_mut::<PendingSwings>();
-                pending.offer(PendingSwing::Attack(blow), 0.0);
+                world.resource_mut::<PendingSwings>().offer(swing, 0.0);
             }
             app.update();
-            let mut blows = app.world_mut().resource_mut::<Messages<AttackSwing>>();
-            blows.drain().map(|blow| blow.waited).collect::<Vec<_>>()
+            let mut swings = app.world_mut().resource_mut::<Messages<SkillSwing>>();
+            swings.drain().map(|swing| swing.waited).collect::<Vec<_>>()
         };
-        assert_eq!(go_out(ClipPriority::Action, true), [false]);
-        assert_eq!(go_out(ClipPriority::Reaction, true), [false]);
-        assert!(go_out(ClipPriority::Cast, true).is_empty());
-        assert!(go_out(ClipPriority::Cast, false).is_empty());
-        assert_eq!(go_out(ClipPriority::Action, false), [true]);
+        for (other, skill_id) in [("BLOW", 1), ("BITE", 8)] {
+            let other = Some((other, skill_id));
+            assert_eq!(go_out(ClipPriority::Action, other), [false]);
+            assert_eq!(go_out(ClipPriority::Reaction, other), [false]);
+            assert_eq!(go_out(ClipPriority::Cast, Some(("BITE", 7))), [false]);
+            assert!(go_out(ClipPriority::Cast, other).is_empty());
+            assert!(go_out(ClipPriority::Cast, None).is_empty());
+            assert_eq!(go_out(ClipPriority::Action, None), [true]);
+        }
     }
 
     /// Two casters never block each other — the queue is per body.
@@ -2148,6 +2088,10 @@ mod tests {
         fn cancels_for(refused: Action, predict: bool) -> usize {
             let mut app = App::new();
             app.init_resource::<PredictedCasts>()
+                .insert_resource(EquippedWeapon {
+                    blow: Some(7185),
+                    ..Default::default()
+                })
                 .add_message::<ActionRefused>()
                 .add_message::<CancelSwing>()
                 .add_systems(Update, retract_refused_casts);
@@ -2179,28 +2123,20 @@ mod tests {
             0,
             "a refused cast we never predicted must not touch the body"
         );
-        // A refused attack or pickup animates nothing through this path, so it
-        // must never reach for the body either.
+        // A refused attack goes the same way with the blow of the weapon.
+        let attack = Action::Attack(Entity::from_raw_u32(1).unwrap());
         assert_eq!(
-            cancels_for(Action::Attack(Entity::from_raw_u32(1).unwrap()), true),
-            0,
-            "only casts are retracted here"
+            [true, false].map(|predict| cancels_for(attack, predict)),
+            [1, 0]
         );
-    }
-
-    /// The auto-attack slot is independent of the skill map, and only the
-    /// opening swing is ever suppressed — the rest of the loop stays
-    /// server-timed so its cadence cannot drift.
-    #[test]
-    fn only_the_opening_auto_attack_swing_is_suppressed() {
-        let mut predicted = PredictedCasts::default();
-        predicted.record_auto_attack(100.0);
-        assert!(predicted.claim_auto_attack_echo(100.1));
-        assert!(!predicted.claim_auto_attack_echo(100.2));
-        // and it does not collide with a skill prediction
-        predicted.record(7185, 100.0);
-        assert!(!predicted.claim_auto_attack_echo(100.1));
-        assert!(predicted.claim_echo(7185, 100.1));
+        // A refused pickup animates nothing through this path, so it
+        // must never reach for the body either.
+        let pickup = Action::Pickup(Entity::from_raw_u32(1).unwrap());
+        assert_eq!(
+            cancels_for(pickup, true),
+            0,
+            "only swings are retracted here"
+        );
     }
 
     /// Real chain rows from the user's `skilldata_5000.txt`:
@@ -2250,9 +2186,9 @@ mod tests {
         assert_eq!(replay_remaining_ms(0, 3_000), 0);
     }
 
-    /// The swing of `BITE_CLON`, a copy of `BITE` with times of its own. `BITE` has these
-    /// clips: ready, wait, shot.
-    fn copied_swing(clips: [&str; 3]) -> OnlineSwingSpec {
+    /// How `BITE_CLON` looks, a copy of `BITE` with times of its own, on this tab of the skill
+    /// window. `BITE` has these clips, ready, wait and shot, and an effect in this phase.
+    fn look_of_copy(clips: [&str; 3], tab: &str, phase: &str) -> Option<OnlineSwingSpec> {
         let row = |code: &str, original: &str, casting: &str| {
             let mut row = vec![String::from("0"); 119];
             row[3] = code.into();
@@ -2260,6 +2196,7 @@ mod tests {
             row[6] = original.into();
             row[11] = "200".into();
             row[12] = casting.into();
+            row[57] = tab.into();
             skill_row(row)
         };
         let bite = (3, row("BITE", "0", "500"));
@@ -2269,9 +2206,46 @@ mod tests {
         aniset[0] = "1";
         aniset[2] = "BITE";
         aniset[7..10].copy_from_slice(&clips);
-        let sheet = format!("#section\tskillaniset2\n{}", aniset.join("\t"));
+        let mut effect = [""; 28];
+        [effect[1], effect[2], effect[18]] = ["BITE", phase, "bite.efp"];
+        let sheet = format!(
+            "#section\tskillaniset2\n{}\n#section\tskilleffectset\n{}",
+            aniset.join("\t"),
+            effect.join("\t")
+        );
         let effects = ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
-        resolve_online_swing(4, &skills, &effects).unwrap()
+        resolve_online_swing(4, &skills, &effects)
+    }
+
+    /// The swing of a copy in the skill window.
+    fn copied_swing(clips: [&str; 3]) -> OnlineSwingSpec {
+        look_of_copy(clips, "0", "ACT_L").unwrap()
+    }
+
+    /// What strikes and stays out of the skill window is an ordinary blow, with any of its
+    /// clips. The skills of a harp strike as well.
+    #[test]
+    fn an_ordinary_blow_does_nothing_but_strike() {
+        let blow = |clips, tab| look_of_copy(clips, tab, "SHOT").unwrap().blow;
+        assert!(blow(["none", "none", "ANI_ATTACK1,ANI_ATTACK2"], "255"));
+        assert!(!blow(["none", "none", "ANI_ATTACK1"], "3"));
+        assert!(!blow(["ANI_READY01", "none", "ANI_ATTACK1"], "255"));
+        assert!(!blow(["none", "none", "ANI_SKILL_1"], "255"));
+
+        let clips = (0..64).filter_map(|_| {
+            let clips = ["none", "none", "ANI_ATTACK1,ANI_ATTACK2"];
+            look_of_copy(clips, "255", "SHOT").unwrap().anim_type
+        });
+        let clips: std::collections::BTreeSet<u32> = clips.collect();
+        assert_eq!(Vec::from_iter(clips), [2, 5]);
+    }
+
+    /// A tower has no clip, but what it shoots flies. What only lasts is no swing.
+    #[test]
+    fn a_shot_without_a_clip_is_a_swing_too() {
+        let none = ["none"; 3];
+        assert!(look_of_copy(none, "255", "SHOT").is_some());
+        assert!(look_of_copy(none, "255", "ACT_L").is_none());
     }
 
     /// `skilleffect.txt` has nothing under the name of a copy, so it is shown as its original
