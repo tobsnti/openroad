@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
+use sro_ui::bind::WindowSpec;
 use sro_ui::windows::Windows;
 
 use packets::agent::prelude::*;

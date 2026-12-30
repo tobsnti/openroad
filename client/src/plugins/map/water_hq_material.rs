@@ -11,16 +11,17 @@ use crate::plugins::skybox::SKY_COLOR_HEX;
 
 // Idea: high-quality (default/high graphics) water is a `StandardMaterial` extended with a
 // custom fragment shader (`water_hq.wesl`), so Bevy's built-in screen-space specular
-// transmission keeps doing the heavy lifting of actually rendering what's behind the water,
-// refracted by `ior`/`thickness` on `base`. The extension only bolts on the parts that make
-// flat transmissive glass read as *moving water*: a scrolling diffuse, a real (procedurally
-// generated, see `tools/src/bin/gen_water_normal`) tangent-space ripple normal map sampled at
-// two independently scrolling octaves, and a Fresnel blend toward a sky-colored tint at
-// grazing angles to fake a reflection. See the shader file itself for the per-step breakdown.
-// This mirrors Bevy's own `examples/3d/ssr.rs` water demo (`ExtendedMaterial<StandardMaterial,
-// Water>` + a scrolling normal map), minus that example's `ScreenSpaceReflections` + deferred
-// rendering — deferred is a renderer-wide switch that would also drop `specular_transmission`
-// support, so real reflections are a separate, deliberate follow-up rather than bundled here.
+// transmission renders what's behind the water, refracted by `ior`/`thickness` on `base`.
+// Deep water transmits only what the lit surface leaves over (`WATER_SURFACE_SHARE`), so it
+// keeps the water texture's own colour as in the original; the shore fade below hands the
+// whole pixel to the lakebed where the water runs out. The extension adds the parts that make
+// the surface read as *moving water*: a scrolling diffuse, a real (procedurally generated, see
+// `tools/src/bin/gen_water_normal`) tangent-space ripple normal map sampled at two
+// independently scrolling octaves, and a Fresnel blend toward a screen-space reflection, or
+// the sky tint where that misses. See the shader file itself for the per-step breakdown.
+// Bevy's own `examples/3d/ssr.rs` water demo is the model; its `ScreenSpaceReflections` need
+// deferred rendering, which would drop `specular_transmission`, so the shader raymarches the
+// reflection itself.
 //
 // Two of the parts are depth cues rather than surface detail, and they are *fed into* the
 // base material rather than blended on top of it: the fragment shader measures the water
@@ -50,23 +51,29 @@ pub struct WaterExtension {
     pub normal_map: Handle<Image>,
 }
 
-/// Water column, in world units, over which the shore fades — the shipped default.
+/// Water depth, in world units, over which the shore fades — the shipped default.
 ///
-/// A look parameter, not a measurement, and the ranking report says so (`§3.2`: "die
-/// Absorptionskurve selbst ist ein freier Parameter"). The anchor is this game's own scale:
-/// one terrain block is 320 units (`water_patch_mesh`), so 24 units is a fourteenth of a
-/// block — wide enough that a beach reads as a gradient from a normal camera distance, narrow
-/// enough that a knee-deep ford still shows its water.
-pub const DEFAULT_SHORE_FADE: f32 = 24.0;
+/// The original's number: its water reaches full opacity at 30 units of depth, a per-vertex
+/// alpha of `clamp(trunc(depth / 2), 0, 15) / 15` [F OpenSRO, 5d43ef307: world.ts]. Both
+/// measure the depth straight down, the original below each water vertex and the shader at
+/// the lakebed point behind the pixel; over a sloping bed seen at a low angle the two differ.
+pub const DEFAULT_SHORE_FADE: f32 = 30.0;
 
 /// Depth, in world units, at which the transmitted light has fallen to the water texture's
 /// own colour once — i.e. what `graphics.water.absorption = 1.0` means.
 ///
-/// Same class of value as [`DEFAULT_SHORE_FADE`] and the same anchor. 64 units is a fifth of
-/// a terrain block; with the player's `water101.ddj` (linear ~0.10/0.23/0.22, so red is
+/// A look parameter anchored on this game's own scale: 64 units is a fifth of a 320-unit
+/// terrain block; with the player's `water101.ddj` (linear ~0.10/0.23/0.22, so red is
 /// absorbed about twice as fast as green and blue — real water's own order) that is a gentle
 /// gradient over a pond and a dark bottom in a lake.
 pub const ABSORPTION_FULL_DEPTH: f32 = 64.0;
+
+/// Share of a deep-water pixel that is the lit surface rather than what lies behind it, the
+/// same in both tiers so switching `graphics.water.quality` keeps the water's colour: the low
+/// tier blends its surface at this alpha, the high tier transmits the rest
+/// (`specular_transmission`). The original's number: it draws its normal water at 180/255
+/// times the depth mask behind [`DEFAULT_SHORE_FADE`] [F OpenSRO, 5d43ef307: world.ts].
+pub const WATER_SURFACE_SHARE: f32 = 180.0 / 255.0;
 
 /// `graphics.water.absorption` (0..=1) as bevy's `StandardMaterial::attenuation_distance`.
 ///
@@ -114,6 +121,11 @@ pub struct WaterHqSettings {
     pub ripple_tiling: f32,
     /// Multiplier on the combined tangent-space slope from both normal map octaves before
     /// it's rebuilt into a world-space normal — turn down for calmer water.
+    ///
+    /// **Ours**, like `fresnel_power`: the original's default water has no normals to tilt.
+    /// 0.3 tilts the normal about 5° (p90 9°) on `water_normal.png`; 1.2 tilts it 19° (p90
+    /// 32°), which at a low camera swings the Fresnel blend over its whole range between
+    /// neighbouring ripples and reads as marble.
     pub distortion_strength: f32,
     /// Fresnel exponent; higher values narrow the reflection tint to shallower angles.
     ///
@@ -124,11 +136,11 @@ pub struct WaterHqSettings {
     /// (`:12-40`). There is no value to adopt, so this is a modern addition
     /// under ADR-0009, not an unsourced number.
     pub fresnel_power: f32,
-    /// Water column, in world units, over which the surface fades into whatever is behind it
-    /// (`graphics.water.shore_fade`; 0 switches the fade off). It is a *column* width, not a
-    /// screen width: the shore softens over the first `shore_fade` units of water the view ray
-    /// passes through, so a shallow slope fades over more ground than a steep one, which is
-    /// what makes a beach and a quay wall look different.
+    /// Water depth, in world units, over which the surface fades into whatever is behind it
+    /// (`graphics.water.shore_fade`; 0 switches the fade off). It is a depth, not a screen
+    /// width: the shore softens until the water is `shore_fade` units deep, so a shallow slope
+    /// fades over more ground than a steep one, which is what makes a beach and a quay wall
+    /// look different.
     ///
     /// Took the slot the explicit `_padding` float held, so the std140 size is unchanged —
     /// see `the_uniform_layout_still_fits_three_std140_rows`.
@@ -146,7 +158,7 @@ impl Default for WaterHqSettings {
             scroll_speed_a: Vec2::new(0.031, 0.04),
             scroll_speed_b: Vec2::new(-0.03, 0.02),
             ripple_tiling: 2.3,
-            distortion_strength: 1.2,
+            distortion_strength: 0.3,
             fresnel_power: 4.0,
             shore_fade: DEFAULT_SHORE_FADE,
         }

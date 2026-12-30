@@ -25,7 +25,7 @@ impl Plugin for CosPlugin {
 
         app.init_resource::<model::CosWindowState>()
             .init_resource::<state::CosState>()
-            .init_resource::<setup::CosSetupState>()
+            .init_resource::<setup::PickedSettings>()
             .init_resource::<inventory::CosBagPage>()
             .init_resource::<carry::CosCarry>()
             .init_resource::<super::cos_command::CosBarSubject>()
@@ -66,9 +66,12 @@ impl Plugin for CosPlugin {
                     carry::put_drop_on_cos,
                     carry::throw_away.run_if(not(pointer_over_ui)),
                     carry::tell_tooltip,
-                    // ifcossetup.txt page: 0x30C8/0xB420 -> the flag controls
-                    setup::apply_cos_settings,
-                    setup::refresh_cos_setup,
+                    (
+                        setup::draw_setup_page,
+                        setup::follow_pet,
+                        setup::show_picked,
+                    )
+                        .chain(),
                     // The confirm in front of a destructive unsummon: the bar
                     // writes the pending uid, this draws the box, and the
                     // stale-drop keeps Yes from naming a COS that is gone.

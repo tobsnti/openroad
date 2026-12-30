@@ -9,7 +9,7 @@ use bytes::Bytes;
 use packets::agent::prelude::{CharacterCreate, CharacterSelectionActionRequest, LobbyCharacter};
 
 use crate::features::testing::{
-    self, character, choosing, empty_shard, frames, on_store, row, wire, MODEL,
+    self, character, choosing, empty_shard, frames, on_store, row, wire, EUROPEAN, MODEL,
 };
 use crate::refdata::RefData;
 use crate::world::{SessionId, World};
@@ -25,12 +25,15 @@ const SHIELD: u32 = 10886;
 const LIGHT_LEGS: u32 = 3644;
 const CHEST_FOR_MEN: u32 = 3650;
 const EUROPEAN_SWORD: u32 = 10000;
+const EUROPEAN_SHIELD: u32 = 10896;
+const CROSSBOW: u32 = 10891;
+const BOLTS: u32 = 10885;
 /// The sword two captured requests asked for in vain.
 const SOLD_SWORD: u32 = 71;
 
 /// An item, its code name, its TypeIDs 2 to 4, and its race, its sex and
 /// whether it takes both hands.
-const ITEMS: [(u32, &str, [&str; 3], [&str; 3]); 12] = [
+const ITEMS: [(u32, &str, [&str; 3], [&str; 3]); 15] = [
     (CHEST, "CHEST_DEF", ["1", "3", "3"], ["0", "2", "0"]),
     (LEGS, "LEGS_DEF", ["1", "3", "4"], ["0", "2", "0"]),
     (BOOTS, "BOOTS_DEF", ["1", "3", "6"], ["0", "2", "0"]),
@@ -52,6 +55,19 @@ const ITEMS: [(u32, &str, [&str; 3], [&str; 3]); 12] = [
     (LIGHT_LEGS, "LIGHT_DEF", ["1", "2", "4"], ["0", "2", "0"]),
     (CHEST_FOR_MEN, "MEN_DEF", ["1", "3", "3"], ["0", "1", "0"]),
     (EUROPEAN_SWORD, "EU_DEF", ["1", "6", "2"], ["1", "2", "0"]),
+    (
+        EUROPEAN_SHIELD,
+        "ITEM_EU_SHIELD_01_A_DEF",
+        ["1", "4", "2"],
+        ["1", "2", "0"],
+    ),
+    (CROSSBOW, "CROSSBOW_DEF", ["1", "6", "12"], ["1", "2", "1"]),
+    (
+        BOLTS,
+        "ITEM_ETC_AMMO_BOLT_01_DEF",
+        ["3", "4", "2"],
+        ["3", "2", "0"],
+    ),
     (SOLD_SWORD, "SWORD", ["1", "6", "2"], ["0", "2", "0"]),
 ];
 

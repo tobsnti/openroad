@@ -5,7 +5,7 @@ use packets::agent::ingame::CharacterActionRequest;
 use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 
 use crate::features::testing::{
-    character, empty_shard, enter, frames, model_row, row, send, steps, MODEL, REGION,
+    character, empty_shard, enter, frames, row, send, steps, EUROPEAN, MODEL, REGION,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
@@ -18,9 +18,6 @@ const HP_POTION: (u32, u8, u16) = (4, 13, 0x08EC);
 const MP_POTION: (u32, u8, u16) = (11, 14, 0x10EC);
 const VIGOR_POTION: (u32, u8, u16) = (18, 15, 0x18EC);
 const HP_GRAIN: (u32, u8, u16) = (9, 16, 0x08EC);
-
-/// A model from Europe, of which the user's characterdata has none.
-const EUROPEAN: u32 = 14717;
 
 /// A potion's itemdata row as far as the server reads it: TypeID 3/3/1/`kind` and
 /// its `params`, `Param1` to `Param4`.
@@ -41,10 +38,6 @@ fn entered(hp: u32, mp: u32) -> (World, SessionId, u32) {
 /// Hero of the model `ref_id`, as [`entered`] else.
 fn entered_as(ref_id: u32, hp: u32, mp: u32) -> (World, SessionId, u32) {
     let mut refdata = RefData::default();
-    let european = model_row(EUROPEAN, [1, 1, 0], [16, 50]);
-    let mut european: Vec<&str> = european.split('\t').collect();
-    european[14] = "1";
-    refdata.add_characters(&european.join("\t")).unwrap();
     let potions = [
         (HP_POTION, "1", ["120", "0", "0", "0"]),
         (MP_POTION, "2", ["0", "0", "120", "0"]),

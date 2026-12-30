@@ -45,12 +45,13 @@ use crate::plugins::hud::context_menu::{
     ContextMenuRow,
 };
 use crate::plugins::hud::game_window::{self, abs_node, text_line};
-use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::layout::{section_with, spawn_controls, HudLayouts};
 use crate::plugins::hud::party::model::{
     effective_setup, mastery_icons, member_vitals, mode_keys, roster_rows, we_lead,
     PartyWindowState, PARTY_ROWS,
 };
+use crate::plugins::hud::player_mini_info::{gauge_fill, PlayerVitals};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::DisplayName;
 use crate::plugins::net::party::{PartyAction, PartyCreateSetup, PartyRoster};
@@ -575,7 +576,8 @@ fn spawn_gauge<M: Component>(
             track
                 .spawn((
                     marker,
-                    gauge_crop_node(gauge_fill_width(1.0, w), h),
+                    Glide::default(),
+                    gauge_crop_node(Val::Px(0.0), h),
                     Pickable::IGNORE,
                 ))
                 .with_children(|crop| {
@@ -829,14 +831,12 @@ pub fn refresh_party_text(
 }
 
 /// Paint everything that is art or visibility: the row backgrounds, portraits,
-/// race marks, crowns, mastery badges, both gauges and the leave button.
+/// race marks, crowns, mastery badges and the leave button.
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_party_visuals(
     views: Res<PartyRowViews>,
     asset_server: Res<AssetServer>,
     mut slots: Query<(&PartyRowSlot, &mut Visibility), Without<PartyLeaveButton>>,
-    mut hp: Query<(&PartyHpFill, &mut Node)>,
-    mut mp: Query<(&PartyMpFill, &mut Node), Without<PartyHpFill>>,
     mut portraits: Query<(&PartyPortrait, &mut ImageNode, &mut Visibility), Without<PartyRowSlot>>,
     mut races: Query<
         (&PartyRaceMark, &mut ImageNode, &mut Visibility),
@@ -886,20 +886,11 @@ pub fn refresh_party_visuals(
         ),
     >,
 ) {
-    let s = hud_scale();
     for (slot, mut visibility) in slots.iter_mut() {
         *visibility = visible(views.get(slot.0).is_some());
     }
     for mut visibility in header_deco.iter_mut() {
         *visibility = visible(views.get(0).is_some());
-    }
-    for (marker, mut node) in hp.iter_mut() {
-        let fill = views.get(marker.0).map(|row| row.hp).unwrap_or(0.0);
-        node.width = gauge_fill_width(fill, H_HP.2 * s);
-    }
-    for (marker, mut node) in mp.iter_mut() {
-        let fill = views.get(marker.0).map(|row| row.mp).unwrap_or(0.0);
-        node.width = gauge_fill_width(fill, H_MP.2 * s);
     }
     for (marker, mut image, mut visibility) in portraits.iter_mut() {
         match views.get(marker.0) {
@@ -943,6 +934,42 @@ pub fn refresh_party_visuals(
     }
     for (marker, mut visibility) in buttons.iter_mut() {
         *visibility = visible(views.get(marker.0).is_some_and(|row| row.is_local));
+    }
+}
+
+/// The gauges follow the views, and the player's own ones the player's HP and MP.
+pub fn party_gauges_need_refresh(
+    state: Res<PartyWindowState>,
+    views: Res<PartyRowViews>,
+    vitals: Res<PlayerVitals>,
+) -> bool {
+    state.open && (views.is_changed() || vitals.is_changed())
+}
+
+/// Paint both gauges of every row. The player's own ones show what the player's panel does, not the
+/// tenths the server tells the party. They glide there, but only in the row of a member: the row of
+/// the leader jumps like those of the others [F OpenVSRO, e404152d5: CIFPartySlot, CIFParty].
+pub fn refresh_party_gauges(
+    views: Res<PartyRowViews>,
+    vitals: Res<PlayerVitals>,
+    mut hp: Query<(&PartyHpFill, &mut Glide)>,
+    mut mp: Query<(&PartyMpFill, &mut Glide), Without<PartyHpFill>>,
+) {
+    let next = |row: usize, gauge: Glide, own: f32, told: fn(&RowView) -> f32| {
+        let view = views.get(row);
+        match view {
+            Some(view) if view.is_local && row > 0 => gauge.to(own),
+            Some(view) if view.is_local => Glide::at(own),
+            view => Glide::at(view.map_or(0.0, told)),
+        }
+    };
+    let own = gauge_fill(vitals.hp, vitals.max_hp);
+    for (row, mut gauge) in &mut hp {
+        gauge.set_if_neq(next(row.0, *gauge, own, |view| view.hp));
+    }
+    let own = gauge_fill(vitals.mp, vitals.max_mp);
+    for (row, mut gauge) in &mut mp {
+        gauge.set_if_neq(next(row.0, *gauge, own, |view| view.mp));
     }
 }
 
@@ -1185,11 +1212,57 @@ mod tests {
             compute_party_views,
             refresh_party_text,
             refresh_party_visuals,
+            refresh_party_gauges,
             apply_party_visibility,
         ));
         schedule
             .initialize(&mut world)
             .expect("the party painters must build a valid schedule");
+    }
+
+    /// The player's own row has the HP of the player's panel, 75 of 100, and glides there. What the
+    /// server tells of the others is there at once, and so is the own HP in the row of the leader.
+    #[test]
+    fn only_the_own_row_of_a_member_glides() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let row = |is_local, hp| {
+            Some(RowView {
+                member_id: None,
+                name: String::new(),
+                level: String::new(),
+                guild: String::new(),
+                hp,
+                mp: 0.0,
+                portrait: None,
+                european: false,
+                crown: false,
+                is_local,
+                masteries: [None, None],
+            })
+        };
+        let mut world = World::new();
+        world.insert_resource(PlayerVitals {
+            hp: 75,
+            max_hp: Some(100),
+            ..default()
+        });
+        let full = Glide::at(1.0);
+        let gauges = [0, 1, 2].map(|row| world.spawn((PartyHpFill(row), full)).id());
+        let mut painted = |rows| {
+            let mode = ("", "");
+            world.insert_resource(PartyRowViews { rows, mode });
+            world.run_system_once(refresh_party_gauges).unwrap();
+            gauges.map(|gauge| *world.get::<Glide>(gauge).unwrap())
+        };
+        assert_eq!(
+            painted(vec![row(false, 0.9), row(true, 0.8), row(false, 0.7)]),
+            [Glide::at(0.9), full.to(0.75), Glide::at(0.7)]
+        );
+        assert_eq!(
+            painted(vec![row(true, 0.8), row(false, 0.5), None]),
+            [Glide::at(0.75), Glide::at(0.5), Glide::at(0.0)]
+        );
     }
 
     /// The header row sits one 33-unit pitch above the first slot, on

@@ -424,26 +424,29 @@ impl Inventory {
         }
     }
 
-    /// `seconds` go by for every pet that is rented and every devil's spirit that is awake.
-    /// Whether the time of a spirit ran out.
+    /// `seconds` go by for every pet that is rented and every devil's spirit that is awake. Says
+    /// whether a minute ended for one, or its time.
     pub fn run_times(&mut self, seconds: u32) -> bool {
-        let mut ran_out = false;
+        let shown = |left: u32| (left / 60, left > 0);
+        let mut changed = false;
         let items = self.slots.iter_mut().chain(&mut self.avatar_slots);
         for item in items.flatten() {
-            match &mut item.data {
+            let (left, over) = match &mut item.data {
                 ItemTypeData::CosPet {
                     rent_seconds: Some(left),
                     ..
-                } => *left = left.saturating_sub(seconds),
+                } => (left, 0),
                 ItemTypeData::Equipment(data) if data.durability > WAS_AWAKENED => {
-                    let left = data.durability.saturating_sub(seconds);
-                    data.durability = left.max(WAS_AWAKENED);
-                    ran_out |= data.durability == WAS_AWAKENED;
+                    (&mut data.durability, WAS_AWAKENED)
                 }
-                _ => {}
-            }
+                _ => continue,
+            };
+            let before = *left - over;
+            let after = before.saturating_sub(seconds);
+            changed |= shown(after) != shown(before);
+            *left = over + after;
         }
-        ran_out
+        changed
     }
 
     /// The devil's spirit in `slot` is awake for so many seconds from now on. Below those of the
@@ -657,6 +660,11 @@ pub(crate) mod test {
         assert_eq!(inventory.rent_left(), Some(2));
         inventory.run_times(5);
         assert_eq!(inventory.rent_left(), Some(0));
+        inventory.set_rent(2, 61);
+        assert_eq!(
+            [1, 1].map(|second| inventory.run_times(second)),
+            [false, true]
+        );
     }
 
     /// Worn or not, but not for one that still sleeps.

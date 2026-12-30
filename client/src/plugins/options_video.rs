@@ -33,10 +33,11 @@ use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
-use crate::plugins::config::graphics::{FoliageMode, RenderMode, RenderScale, WaterQuality};
+use crate::plugins::config::graphics::{FoliageMode, RenderMode, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::settings::extras::Extra;
 use crate::plugins::settings::options::{GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -73,8 +74,10 @@ const ROW_H: f32 = 22.0;
 /// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
 /// (`ifverticalscroll.txt`).
 const BAR: f32 = 16.0;
-/// The name column of a row. The value column keeps its 132 px, so the bar takes
-/// its width from this column, which was 196.
+/// The name column of a row: 180 px holds the widest label, "Dynamic Resolution
+/// (openroad)" at 174 px in Arimo 12 px, which the original's 146
+/// (`ifvideooptionslot.txt:56`) would cut. The value column keeps 132 px:
+/// 336 list - 16 bar - 8 padding - 180.
 const NAME_W: f32 = 180.0;
 
 /// Every text in the pane takes its size from the tree: all eight blocks of the
@@ -937,9 +940,11 @@ pub(crate) fn spawn_video_pane(
 // the original's vocabulary. They sit below the 13 original rows so the
 // vanilla list is untouched.
 //
-// They write `ClientConfig` directly and are applied by
-// `map::foliage::apply_foliage_settings` on the live-settings mechanism
-// (`plugins::settings::live`) — no restart, no scene reload.
+// A click saves the next step in `GameOptions::extras`, which is kept, and
+// `settings::extras::apply_extras` lays it over `ClientConfig`; the config's
+// own apply systems (`map::foliage::apply_foliage_settings` and the like, on
+// the live-settings mechanism of `plugins::settings::live`) take it from there
+// — no restart, no scene reload.
 // ---------------------------------------------------------------------------
 
 /// openroad-added rows, drawn below the original's detail list.
@@ -961,6 +966,12 @@ pub(crate) enum ExtraRow {
     /// answer to "can I have DLSS": it needs no vendor and no SDK, and it
     /// works on every backend we run on.
     RenderScale,
+    /// `graphics.dynamic_resolution.enabled`: the render scale follows the
+    /// frame time, starting at [`ExtraRow::RenderScale`]'s value. Live.
+    DynamicResolution,
+    /// `window_settings.fps_limit`: the cap on the frame rate while the window
+    /// has focus, 0 for none. Live (`frame_pacing`).
+    FpsLimit,
     /// The graphics preset (`graphics.preset`): the one row that moves every
     /// other value at once, which is what a weak machine needs first.
     ///
@@ -973,29 +984,20 @@ pub(crate) enum ExtraRow {
     Preset,
 }
 
-const EXTRA_ROWS: [ExtraRow; 5] = [
+const EXTRA_ROWS: [ExtraRow; 7] = [
     ExtraRow::Preset,
     ExtraRow::RenderScale,
+    ExtraRow::DynamicResolution,
+    ExtraRow::FpsLimit,
     ExtraRow::FoliageMode,
     ExtraRow::FoliageDensity,
     ExtraRow::FoliageSightRange,
 ];
 
-/// Density steps. 1.0 is the authored baseline, so the scale is centred on it
-/// rather than starting there.
-const DENSITY_STEPS: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
-/// Sight-range steps in world units. 300 is the config default and covers the
-/// camera's working range (`camera.rs`: 40..400); 0 means "never cull", which
-/// is what shipped before #366 and is kept reachable but is not a step anyone
-/// lands on by accident.
-const SIGHT_RANGE_STEPS: [f32; 4] = [150.0, 300.0, 600.0, 0.0];
 /// Preset steps. `None` — "follow `config.yaml`" — is a step of its own, and
 /// deliberately the first: without it a single click would take the choice
 /// away from the file for good, and there would be no way back to it from the
 /// window. The rest follow the order `config.example.yaml` documents.
-/// Render-scale steps. 1.0 is the native default and sits in the middle: the
-/// two below it buy frames, the two above spend them on supersampling.
-const RENDER_SCALE_STEPS: [f32; 5] = [0.5, 0.75, 1.0, 1.5, 2.0];
 const PRESET_STEPS: [Option<QualityPreset>; 7] = [
     None,
     Some(QualityPreset::Auto),
@@ -1008,9 +1010,6 @@ const PRESET_STEPS: [Option<QualityPreset>; 7] = [
 /// Openroad additions are drawn in their own colour so a screenshot never
 /// suggests the original had this control.
 pub(crate) const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
-/// Marks a row whose change applies instantly but does **not** survive a
-/// restart — see [`ExtraRow::value_text`].
-const SESSION_ONLY: &str = "(session only)";
 
 impl ExtraRow {
     fn label(self) -> &'static str {
@@ -1020,37 +1019,68 @@ impl ExtraRow {
             ExtraRow::FoliageSightRange => "Grass Sight Range (openroad)",
             ExtraRow::Preset => "Graphics Preset (openroad)",
             ExtraRow::RenderScale => "Render Scale (openroad)",
+            ExtraRow::DynamicResolution => "Dynamic Resolution (openroad)",
+            ExtraRow::FpsLimit => "FPS Limit (openroad)",
         }
     }
 
-    /// What the row shows, with the [`SESSION_ONLY`] suffix where the write
-    /// does not survive a restart.
-    ///
-    /// The suffix is not decoration. A row that writes `ClientConfig` is
-    /// lost on the next launch: `config.yaml` is an **author-owned,
-    /// read-only input** (`settings/persistence.rs:1-6`), the player's own
-    /// store is `user_settings.yaml`, and `ClientConfig` never reaches it.
-    /// Saying so in the value is the same honesty idiom this pane already
-    /// uses for its restart notes; mirroring these fields into
-    /// [`GameOptions`] is the real fix and is a bigger change than these rows
-    /// deserve. The preset row is exempt because it writes `GameOptions` and
-    /// already names its own timing.
+    /// The value of `config.yaml` the row steps. A click saves the next step in
+    /// `GameOptions::extras`, where it is kept. The preset is no value of the
+    /// config but a choice read before the config exists, and keeps its own.
+    fn extra(self) -> Option<Extra> {
+        match self {
+            ExtraRow::Preset => None,
+            ExtraRow::RenderScale => Some(Extra::RenderScale),
+            ExtraRow::DynamicResolution => Some(Extra::DynamicResolution),
+            ExtraRow::FpsLimit => Some(Extra::FpsLimit),
+            ExtraRow::FoliageMode => Some(Extra::FoliageMode),
+            ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
+            ExtraRow::FoliageSightRange => Some(Extra::FoliageSightRange),
+        }
+    }
+
+    /// The row's tooltip. The original has no text for these rows, so it is ours.
+    fn help(self) -> &'static str {
+        match self {
+            ExtraRow::Preset => {
+                "Quality tier, applied at the next start. config: config.yaml decides. \
+                 yours: your saved tier is running. next: your saved tier waits for a restart."
+            }
+            ExtraRow::RenderScale => {
+                "Size of the 3D view against the window. Below 100% buys frames, \
+                 above 100% supersamples at a cost that grows with the square of the scale."
+            }
+            ExtraRow::DynamicResolution => {
+                "The 3D view's resolution follows the frame time: it drops while frames run \
+                 slow and the graphics card is the reason, and climbs back when there is \
+                 room, within the bounds of config.yaml (50% to 100% unless you set them). \
+                 Render Scale is where it starts."
+            }
+            ExtraRow::FpsLimit => {
+                "Caps the frame rate while the window has focus. Unlimited draws as fast as \
+                 the graphics card allows, which runs a laptop hot; a cap at or above your \
+                 display's refresh rate costs nothing you can see."
+            }
+            ExtraRow::FoliageMode => {
+                "Grass the original never draws. Off is the original, Authored takes the \
+                 tufts placed in your own data, Bundled scatters the pack that ships with \
+                 openroad."
+            }
+            ExtraRow::FoliageDensity => {
+                "How many tufts of the authored grass are drawn; 1.0x is the authored \
+                 count. The bundled pack keeps its own count."
+            }
+            ExtraRow::FoliageSightRange => {
+                "How far from the camera grass is drawn, in world units. Unlimited draws \
+                 all of it and costs frames."
+            }
+        }
+    }
+
+    /// What the row shows, on one line: the widest text it can take,
+    /// "medium, next medium", is 124 px in Arimo 12 px, and the value column
+    /// has 132 ([`NAME_W`]).
     fn value_text(self, config: &ClientConfig, options: &GameOptions) -> String {
-        let text = self.raw_value_text(config, options);
-        if self.session_only() {
-            format!("{text} {SESSION_ONLY}")
-        } else {
-            text
-        }
-    }
-
-    /// Whether the row's write is gone on the next launch — true for every
-    /// row that writes `ClientConfig`, which is all of them but the preset.
-    fn session_only(self) -> bool {
-        !matches!(self, ExtraRow::Preset)
-    }
-
-    fn raw_value_text(self, config: &ClientConfig, options: &GameOptions) -> String {
         let foliage = &config.graphics.foliage;
         match self {
             ExtraRow::FoliageMode => match foliage.mode {
@@ -1073,6 +1103,21 @@ impl ExtraRow {
                     "100% (native)".to_string()
                 }
             }
+            ExtraRow::DynamicResolution => {
+                if config.graphics.dynamic_resolution.enabled {
+                    "On".to_string()
+                } else {
+                    "Off".to_string()
+                }
+            }
+            ExtraRow::FpsLimit => {
+                let limit = config.window_settings.fps_limit;
+                if limit > 0.0 {
+                    format!("{limit:.0}{}", Extra::FpsLimit.unit())
+                } else {
+                    "Unlimited".to_string()
+                }
+            }
             ExtraRow::FoliageSightRange => {
                 if foliage.view_distance > 0.0 {
                     format!("{:.0}", foliage.view_distance)
@@ -1091,40 +1136,21 @@ impl ExtraRow {
                     tier => tier.name().to_string(),
                 };
                 match options.video.preset_override {
-                    None => format!("{running}; config.yaml"),
+                    None => format!("{running}; config"),
                     Some(saved) if saved == resolved.requested => format!("{running}; yours"),
-                    Some(saved) => format!("{} (next start; now {running})", saved.name()),
+                    Some(saved) => format!("{}, next {}", resolved.tier.name(), saved.name()),
                 }
             }
         }
     }
 
-    /// Advances the row one step. The foliage rows write `ClientConfig` (they
-    /// are live); the preset row writes `GameOptions`, because it is read
-    /// before the next `ClientConfig` exists.
-    fn cycle(self, config: &mut ClientConfig, options: &mut GameOptions) {
-        let foliage = &mut config.graphics.foliage;
-        match self {
-            ExtraRow::FoliageMode => {
-                foliage.mode = match foliage.mode {
-                    FoliageMode::Off => FoliageMode::Native,
-                    FoliageMode::Native => FoliageMode::Pack,
-                    FoliageMode::Pack => FoliageMode::Both,
-                    FoliageMode::Both => FoliageMode::Off,
-                }
-            }
-            ExtraRow::FoliageDensity => {
-                foliage.density = next_step(&DENSITY_STEPS, foliage.density)
-            }
-            ExtraRow::FoliageSightRange => {
-                foliage.view_distance = next_step(&SIGHT_RANGE_STEPS, foliage.view_distance)
-            }
-            ExtraRow::RenderScale => {
-                let graphics = &mut config.graphics;
-                graphics.render_scale =
-                    RenderScale(next_step(&RENDER_SCALE_STEPS, graphics.render_scale.0))
-            }
-            ExtraRow::Preset => {
+    /// Advances the row one step. A value of the config is saved as the next
+    /// [`Extra`] step, counted from the value in effect; the preset writes its
+    /// own choice, which is read before the next `ClientConfig` exists.
+    fn cycle(self, config: &ClientConfig, options: &mut GameOptions) {
+        match self.extra() {
+            Some(extra) => extra.step(options, config),
+            None => {
                 let at = PRESET_STEPS
                     .iter()
                     .position(|step| *step == options.video.preset_override)
@@ -1135,17 +1161,12 @@ impl ExtraRow {
     }
 }
 
-/// The step after `current`, wrapping. A hand-edited `config.yaml` value that
-/// is not on the scale snaps to the first step rather than being preserved —
-/// the row is a stepper, and silently keeping an off-scale value would make
-/// the next click look like it did nothing.
-fn next_step(steps: &[f32], current: f32) -> f32 {
-    match steps
-        .iter()
-        .position(|s| (*s - current).abs() < f32::EPSILON)
-    {
-        Some(i) => steps[(i + 1) % steps.len()],
-        None => steps[0],
+/// The Default button of this tab takes back the choices of these rows too. They
+/// are kept in `extras`, outside the `video` group the button replaces, so they
+/// would stand otherwise.
+pub(crate) fn reset_extras(options: &mut GameOptions) {
+    for extra in EXTRA_ROWS.into_iter().filter_map(ExtraRow::extra) {
+        options.extras.remove(extra.key());
     }
 }
 
@@ -1170,11 +1191,12 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
     ));
     entity.observe(
         move |_activate: On<Activate>,
-              mut config: ResMut<ClientConfig>,
+              config: Res<ClientConfig>,
               mut options: ResMut<GameOptions>| {
-            row.cycle(&mut config, &mut options);
+            row.cycle(&config, &mut options);
         },
     );
+    attach_tooltip(&mut entity, row.help());
     entity.with_children(|r| {
         r.spawn((
             Text::new(row.label()),
@@ -1193,6 +1215,8 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
         r.spawn((
             row,
             Text::new(String::new()),
+            // a second line would lie over the row below
+            TextLayout::no_wrap(),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
@@ -1789,7 +1813,9 @@ pub(crate) fn apply_brightness_option(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::config::graphics::RenderScale;
     use crate::plugins::hud::window_smoke::layout_app;
+    use crate::plugins::settings::extras::apply_extras;
     use bevy::camera::ImageRenderTarget;
     use bevy::ui::ComputedNode;
     use bevy::window::WindowRef;
@@ -2256,20 +2282,15 @@ mod tests {
     #[test]
     fn every_extra_row_cycles_back_to_its_starting_value() {
         for row in EXTRA_ROWS {
-            let mut config = test_config();
-            let mut options = GameOptions::default();
-            let start = row.value_text(&config, &options);
-            let steps = match row {
-                ExtraRow::FoliageMode => 4,
-                ExtraRow::FoliageDensity => DENSITY_STEPS.len(),
-                ExtraRow::FoliageSightRange => SIGHT_RANGE_STEPS.len(),
-                ExtraRow::Preset => PRESET_STEPS.len(),
-                ExtraRow::RenderScale => RENDER_SCALE_STEPS.len(),
+            let mut app = settled();
+            let steps = match row.extra() {
+                Some(extra) => extra.steps().len(),
+                None => PRESET_STEPS.len(),
             };
-            let mut seen = vec![start.clone()];
+            let mut seen = vec![shown(&app, row)];
             for _ in 0..steps {
-                row.cycle(&mut config, &mut options);
-                seen.push(row.value_text(&config, &options));
+                click(&mut app, row);
+                seen.push(shown(&app, row));
             }
             assert_eq!(seen.first(), seen.last(), "{row:?} does not wrap: {seen:?}");
             assert_eq!(
@@ -2295,7 +2316,7 @@ mod tests {
         let mut options = GameOptions::default();
         assert_eq!(
             ExtraRow::Preset.value_text(&config, &options),
-            "auto (high); config.yaml"
+            "auto (high); config"
         );
 
         options.video.preset_override = Some(QualityPreset::Auto);
@@ -2308,7 +2329,7 @@ mod tests {
         options.video.preset_override = Some(QualityPreset::Low);
         assert_eq!(
             ExtraRow::Preset.value_text(&config, &options),
-            "low (next start; now auto (high))",
+            "high, next low",
             "a pending choice must name both halves, or the row looks broken"
         );
     }
@@ -2420,12 +2441,17 @@ mod tests {
     /// than stopping there.
     #[test]
     fn the_render_scale_row_reaches_both_sides_of_native() {
-        let mut config = test_config();
-        let mut options = GameOptions::default();
+        let mut app = settled();
         let mut seen = Vec::new();
-        for _ in 0..RENDER_SCALE_STEPS.len() {
-            seen.push(config.graphics.render_scale.0);
-            ExtraRow::RenderScale.cycle(&mut config, &mut options);
+        for _ in 0..Extra::RenderScale.steps().len() {
+            seen.push(
+                app.world()
+                    .resource::<ClientConfig>()
+                    .graphics
+                    .render_scale
+                    .0,
+            );
+            click(&mut app, ExtraRow::RenderScale);
         }
         assert!(
             seen.iter().any(|scale| *scale < 1.0),
@@ -2441,26 +2467,63 @@ mod tests {
             "native must be reachable exactly once per lap: {seen:?}"
         );
         // and the row names which side of native it is on
+        let (mut config, options) = (test_config(), GameOptions::default());
         config.graphics.render_scale = RenderScale(2.0);
         assert_eq!(
-            ExtraRow::RenderScale.raw_value_text(&config, &options),
+            ExtraRow::RenderScale.value_text(&config, &options),
             "200% (supersampled)"
         );
         config.graphics.render_scale = RenderScale(0.5);
         assert_eq!(
-            ExtraRow::RenderScale.raw_value_text(&config, &options),
+            ExtraRow::RenderScale.value_text(&config, &options),
             "50% (upscaled)"
         );
+    }
+
+    /// 0 is the config's word for no cap, and the row says so in words; any
+    /// other value reads as the rate.
+    #[test]
+    fn the_fps_limit_row_names_no_cap_and_otherwise_the_rate() {
+        let (mut config, options) = (test_config(), GameOptions::default());
+        assert_eq!(
+            ExtraRow::FpsLimit.value_text(&config, &options),
+            "Unlimited"
+        );
+        config.window_settings.fps_limit = 144.0;
+        assert_eq!(ExtraRow::FpsLimit.value_text(&config, &options), "144 fps");
+    }
+
+    /// A switch: one click turns it over, a second turns it back, and the row
+    /// reads as a word either way.
+    #[test]
+    fn the_dynamic_resolution_row_is_a_switch() {
+        let enabled = |app: &App| {
+            app.world()
+                .resource::<ClientConfig>()
+                .graphics
+                .dynamic_resolution
+                .enabled
+        };
+        let mut app = settled();
+        let before = enabled(&app);
+        assert_eq!(
+            shown(&app, ExtraRow::DynamicResolution),
+            if before { "On" } else { "Off" }
+        );
+        click(&mut app, ExtraRow::DynamicResolution);
+        assert_eq!(enabled(&app), !before);
+        click(&mut app, ExtraRow::DynamicResolution);
+        assert_eq!(enabled(&app), before);
     }
 
     /// One lap hands the choice back to `config.yaml`. Without that step a
     /// single click would take the setting away from the file for good.
     #[test]
     fn the_preset_row_can_hand_the_choice_back_to_the_file() {
-        let mut config = test_config();
+        let config = test_config();
         let mut options = GameOptions::default();
         for _ in 0..PRESET_STEPS.len() {
-            ExtraRow::Preset.cycle(&mut config, &mut options);
+            ExtraRow::Preset.cycle(&config, &mut options);
         }
         assert_eq!(options.video.preset_override, None);
     }
@@ -2473,39 +2536,53 @@ mod tests {
         let config = test_config();
         assert_eq!(config.graphics.foliage.mode, FoliageMode::Off);
         assert_eq!(
-            ExtraRow::FoliageMode.raw_value_text(&config, &GameOptions::default()),
+            ExtraRow::FoliageMode.value_text(&config, &GameOptions::default()),
             "Off (vanilla)",
             "the off state has to name itself as the original behaviour"
         );
     }
 
-    /// Every row that writes `ClientConfig` says so, because no
-    /// player-facing store persists it — `config.yaml` is an author-owned
-    /// read-only input. A change that applies instantly and is gone next
-    /// launch must say so in the row. The preset row writes `GameOptions`
-    /// and names its own timing, so it must *not* carry the suffix.
+    /// A second line would lie over the row below: the row is 22 px high.
     #[test]
-    fn every_config_writing_extra_row_declares_that_its_change_is_session_only() {
-        let config = test_config();
-        let options = GameOptions::default();
-        for row in EXTRA_ROWS {
-            let text = row.value_text(&config, &options);
-            assert_eq!(
-                text.contains(SESSION_ONLY),
-                row.session_only(),
-                "{row:?} misreports whether its change survives a restart: {text:?}"
-            );
+    fn the_value_of_an_extra_row_stays_on_one_line() {
+        let mut app = laid_out();
+        let world = app.world_mut();
+        let mut values = world.query::<(&ExtraRow, &TextLayout)>();
+        let mut seen = 0;
+        for (row, layout) in values.iter(world) {
+            assert_eq!(layout.linebreak, bevy::text::LineBreak::NoWrap, "{row:?}");
+            seen += 1;
         }
+        assert_eq!(seen, EXTRA_ROWS.len());
     }
 
-    /// A hand-edited `config.yaml` value that is not on the stepper's scale
-    /// must snap onto it, or the first click looks like it did nothing.
-    #[test]
-    fn an_off_scale_value_snaps_onto_the_first_step() {
-        assert_eq!(next_step(&DENSITY_STEPS, 0.37), DENSITY_STEPS[0]);
-        assert_eq!(next_step(&SIGHT_RANGE_STEPS, 1234.0), SIGHT_RANGE_STEPS[0]);
-        // and an on-scale value advances rather than snapping
-        assert_eq!(next_step(&DENSITY_STEPS, 1.0), 1.5);
+    /// The shipped config and no choice yet, with the system that lays the
+    /// choices over it, the way the game runs it.
+    fn settled() -> App {
+        let mut app = App::new();
+        app.insert_resource(test_config())
+            .insert_resource(GameOptions::default())
+            .add_systems(Update, apply_extras);
+        app.update();
+        app
+    }
+
+    /// One click on `row`, and the frame that lays its choice over the config.
+    fn click(app: &mut App, row: ExtraRow) {
+        app.world_mut()
+            .resource_scope(|world, mut options: Mut<GameOptions>| {
+                row.cycle(world.resource::<ClientConfig>(), &mut options);
+            });
+        app.update();
+    }
+
+    /// What the row shows now.
+    fn shown(app: &App, row: ExtraRow) -> String {
+        let world = app.world();
+        row.value_text(
+            world.resource::<ClientConfig>(),
+            world.resource::<GameOptions>(),
+        )
     }
 
     /// `config.example.yaml` through the loader `main()` uses — the same file a

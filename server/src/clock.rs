@@ -15,8 +15,12 @@ use packets::agent::prelude::ServerTime;
 /// Steps per game minute: 1.2 s of 1/30 s steps.
 pub const GAME_MINUTE_STEPS: u64 = 36;
 
-/// The seconds since 1970-01-01 UTC by the system's clock.
+/// The seconds since 1970-01-01 UTC by the system's clock. In the tests of this crate it stands
+/// still at a moment when nothing is open or on sale, so none of them hangs on the time of day.
 pub fn unix_now() -> u64 {
+    if cfg!(test) {
+        return 1_794_474_000; // 2026-11-12 09:00 UTC, a Thursday
+    }
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| d.as_secs())
 }

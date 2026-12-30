@@ -23,6 +23,7 @@ mod tables;
 mod taxes;
 #[cfg(test)]
 mod tests;
+mod upgrade;
 mod war;
 mod winch;
 
@@ -80,8 +81,9 @@ fn tell_all(world: &mut World, uid: u32) {
     world.send(session, Packet::SiegeUpdate(list));
 }
 
-/// The guild of the character `uid`, which is in the game, holds the fortress from now on, and
-/// everybody is told [F OpenVSRO, e404152d5]. Whether there is such a fortress and such a guild.
+/// The guild of the character `uid`, which is in the game, holds the fortress from now on, whose
+/// structures stand as at first, and everybody is told [F OpenVSRO, e404152d5]. Whether there is
+/// such a fortress and such a guild.
 pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
     let mut fortresses = world.refdata().fortresses().iter();
     let there = fortresses.any(|row| row.id == fortress_id);
@@ -89,6 +91,7 @@ pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
         return false;
     };
     hold(world, fortress_id, guild);
+    structures::renew(world, fortress_id);
     true
 }
 

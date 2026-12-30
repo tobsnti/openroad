@@ -9,7 +9,7 @@ use packets::agent::party::{
 
 use super::*;
 use crate::clock::unix_now;
-use crate::features::testing::{row, steps, teleport};
+use crate::features::testing::{steps, teleport, EUROPEAN};
 use crate::tick::STEPS_PER_SECOND;
 
 /// 0x7069 from `session`: an entry for levels 5 to 20. The body of its answer.
@@ -123,18 +123,11 @@ fn a_character_without_a_party_puts_up_an_entry() {
 /// 24 entries, the last one of a character from Europe.
 #[test]
 fn a_page_has_23_entries_and_the_own_one_on_top() {
-    const EUROPEAN: u32 = 14717;
-    let mut refdata = RefData::default();
-    let speeds = [(46, "16"), (47, "50")];
-    let model = [(1, "14717"), (9, "1"), (10, "1"), (14, "1")];
-    refdata
-        .add_characters(&row(105, &[&model[..], &speeds[..]].concat()))
-        .unwrap();
     let mut cast: Vec<Character> = (1..=25)
         .map(|n| character(&format!("P{n}"), 900.0 + n as f32, 1419.0))
         .collect();
     cast[23].ref_id = EUROPEAN;
-    let (mut world, cast) = shard(refdata, |_| {}, cast);
+    let (mut world, cast) = shard(RefData::default(), |_| {}, cast);
     for (session, _) in &cast[..24] {
         put_up(&mut world, *session, 7, PARTY_PURPOSE_HUNTING);
     }

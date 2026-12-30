@@ -298,9 +298,13 @@ mod tests {
         };
         let who = [
             world.spawn((Player, seen)).id(),
-            world.spawn((RemoteEntity::Npc, NetworkId(7), pet, seen)).id(),
+            world
+                .spawn((RemoteEntity::Npc, NetworkId(7), pet, seen))
+                .id(),
             world.spawn((RemoteEntity::Player, seen)).id(),
-            world.spawn((RemoteEntity::Npc, NetworkId(8), pet, seen)).id(),
+            world
+                .spawn((RemoteEntity::Npc, NetworkId(8), pet, seen))
+                .id(),
             world.spawn((RemoteEntity::Npc, seen)).id(),
         ];
         let away = |app: &App| {

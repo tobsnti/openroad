@@ -133,10 +133,8 @@ pub mod test {
         let guild = record();
         let own = FortressHolders::with(1, &guild.name, "Master");
         let other = FortressHolders::with(1, "Others", "Master");
-        let roster = GuildRoster {
-            data: Some(guild),
-            ..default()
-        };
+        let mut roster = GuildRoster::default();
+        roster.data = Some(guild);
         let paid = |rate, holders| percent(&NpcTax(Some((1, rate))), holders, &roster);
         assert_eq!([paid(10, &own), paid(10, &other)], [0, 10]);
         assert_eq!([paid(-10, &own), paid(-10, &other)], [-10, -10]);

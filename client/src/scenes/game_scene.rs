@@ -31,6 +31,7 @@ use packets::agent::prelude::{
     LIFE_STATE_DEAD, MOTION_STATE_SIT, MOTION_STATE_WALK,
 };
 use packets::Packet;
+use sro_ui::fade::FadeOut;
 
 use crate::commands::SpawnedFromResource;
 use packets::agent::character_data::{parse_character_info, EntityMovement, ItemClass};
@@ -46,6 +47,7 @@ use crate::plugins::camera::{
 };
 use crate::plugins::capes::{wear, CapeCut, OutfitChange};
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
+use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
@@ -94,7 +96,7 @@ use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_poin
 use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
-use packets::agent::entity_spawn::{parse_group_spawn, SpawnKind, SpawnedEntity};
+use packets::agent::entity_spawn::{parse_group_spawn, SingleTail, SpawnKind, SpawnedEntity};
 use packets::agent::job::Job;
 use packets::agent::spawn_reader::GuildTag;
 
@@ -507,7 +509,6 @@ fn spawn_overlay(
                 overflow: bevy::ui::Overflow::clip(),
                 ..default()
             },
-            BackgroundColor(Color::BLACK),
             layer::LOADING,
             // no `Pickable::IGNORE`: a click must not reach a world nobody sees
             UiTargetCamera(camera),
@@ -527,6 +528,12 @@ fn spawn_overlay(
 /// (the standalone `SCENE=game` dev path) from trapping the player behind the
 /// overlay forever. Reaching it is a defect, so the dismissal says so.
 const MAX_WAIT_SECS: f32 = 30.0;
+
+/// How long the overlay fades out with `scenes.soft_transitions`: the time the
+/// original's own dialogs take to fade
+/// [F OpenVSRO, e404152d5: CPSCharacterSelect::SetRenameDialogVisible]. Its
+/// loading screen does not fade at all ([`lift`]).
+const FADE_SECS: f32 = 0.5;
 
 /// How far around the player every model stands before the overlay goes, in
 /// world units. **Ours**: what fills the screen at first. The rest comes in the
@@ -566,6 +573,7 @@ const SURROUNDINGS: f32 = 600.0;
 fn dismiss_loading_overlay_when_ready(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<ClientConfig>,
     local: Res<LocalPlayer>,
     agent: Query<(), With<AgentConnection>>,
     mut overlay: Query<(Entity, &mut GameLoadingOverlay)>,
@@ -644,7 +652,7 @@ fn dismiss_loading_overlay_when_ready(
             node.width = Val::Percent(100.0 * state.progress);
         }
         if ready {
-            commands.entity(entity).despawn();
+            lift(&mut commands, entity, config.scenes.soft_transitions);
         } else if state.elapsed > MAX_WAIT_SECS {
             warn!(
                 "loading overlay dismissed by the {MAX_WAIT_SECS}s safety net: \
@@ -652,8 +660,24 @@ fn dismiss_loading_overlay_when_ready(
                  terrain={done}/{total} models coming={coming:?}",
                 local.region
             );
-            commands.entity(entity).despawn();
+            lift(&mut commands, entity, config.scenes.soft_transitions);
         }
+    }
+}
+
+/// Takes the overlay away. The original deletes its loading screen in one
+/// frame [F OpenVSRO, e404152d5: CPSMission::UpdateLoadingProgress]; `soft`
+/// fades it out over [`FADE_SECS`] instead. It stops being the overlay at
+/// once either way: clicks reach the world under the fade, and the next
+/// teleport puts up an overlay of its own.
+fn lift(commands: &mut Commands, overlay: Entity, soft: bool) {
+    let mut overlay = commands.entity(overlay);
+    if soft {
+        overlay
+            .remove::<GameLoadingOverlay>()
+            .insert((FadeOut { secs: FADE_SECS }, Pickable::IGNORE));
+    } else {
+        overlay.despawn();
     }
 }
 
@@ -1482,7 +1506,14 @@ fn on_group_spawn(
             {
                 continue;
             }
-            spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
+            spawn_remote_entity(
+                &mut commands,
+                &asset_server,
+                &tables,
+                &origin,
+                entity,
+                false,
+            );
         }
     }
 }
@@ -1526,7 +1557,7 @@ pub(crate) fn on_single_spawn(
         };
         // One record and the tail only a single spawn has; its own reader
         // takes both, so the frame is read to its end.
-        let Some(entity) = read_single_spawn(&msg.raw, &resolver) else {
+        let Some((entity, how)) = read_single_spawn(&msg.raw, &resolver) else {
             continue;
         };
         // skip ourselves and anything already spawned
@@ -1537,7 +1568,15 @@ pub(crate) fn on_single_spawn(
             "network: single spawn uid={} ref={}",
             entity.unique_id, entity.ref_id
         );
-        spawn_remote_entity(&mut commands, &asset_server, &tables, &origin, entity);
+        let came_up = how == SingleTail::CAME_UP;
+        spawn_remote_entity(
+            &mut commands,
+            &asset_server,
+            &tables,
+            &origin,
+            entity,
+            came_up,
+        );
     }
 }
 
@@ -1635,7 +1674,7 @@ fn goal_of(way: &EntityMovement, here: Vec3, origin: &WorldOrigin) -> Option<Vec
 /// itemdata) at the server position, tagged with a [`RemoteEntity`] marker and a
 /// [`NetworkId`] so later per-entity packets resolve to it. Players also attach
 /// their equipment and get a [`RemoteMovement`] so `MovementResponse` can walk
-/// them.
+/// them. Whether it `came_up` there just now, a pet shows.
 #[allow(clippy::too_many_arguments)]
 fn spawn_remote_entity(
     commands: &mut Commands,
@@ -1643,6 +1682,7 @@ fn spawn_remote_entity(
     tables: &Tables,
     origin: &WorldOrigin,
     entity: SpawnedEntity,
+    came_up: bool,
 ) {
     let Tables {
         character_data: char_data,
@@ -1953,6 +1993,7 @@ fn spawn_remote_entity(
             owner_uid,
             owner_bytes,
         } => {
+            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
             let cos = crate::plugins::cos::spawn::spawn_cos_entity(
                 commands,
                 asset_server,
@@ -1966,6 +2007,7 @@ fn spawn_remote_entity(
                     pet_name: pet_name.clone(),
                     // A mercenary has its owner's guild over its head instead.
                     owner_name: owner_name.clone().filter(|_| !kind.is_mercenary()),
+                    suit: job.map(WornSuit),
                     owner_uid: *owner_uid,
                     transform,
                     movement,
@@ -1978,13 +2020,12 @@ fn spawn_remote_entity(
             if let (Some(cos), Some((_, Some(mark), _))) = (cos, *owner_bytes) {
                 murder::mark(commands, cos, mark);
             }
-            let job = owner_bytes.and_then(|(job, ..)| Job::from_wire(job));
-            match (cos, job) {
-                (Some(cos), Some(job)) => {
-                    commands.entity(cos).insert(WornSuit(job));
-                }
-                (Some(_), None) => {}
-                _ => warn!("network: no characterdata for COS ref {}", entity.ref_id),
+            if let (Some(cos), true) = (cos, came_up && kind.is_pet()) {
+                let called = crate::plugins::cos::appear::JustCalled;
+                commands.entity(cos).insert(called);
+            }
+            if cos.is_none() {
+                warn!("network: no characterdata for COS ref {}", entity.ref_id);
             }
         }
         SpawnKind::Item {
@@ -2176,7 +2217,7 @@ mod test {
 
     /// Boots just enough of an app to hold a real world-entry overlay: the
     /// asset pools the chrome's `load()` calls need, a `Camera2d` for
-    /// `UiTargetCamera`, and the two resources the dismissal reads.
+    /// `UiTargetCamera`, and the resources the dismissal reads.
     fn overlay_app() -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -2185,7 +2226,8 @@ mod test {
         ))
         .init_asset::<Image>()
         .init_resource::<Time>()
-        .init_resource::<LocalPlayer>();
+        .init_resource::<LocalPlayer>()
+        .insert_resource(crate::plugins::config::tests::example_config());
         app.world_mut().spawn(Camera2d);
         app.world_mut()
             .run_system_once(spawn_game_loading_overlay)
@@ -2307,6 +2349,33 @@ mod test {
         app.world_mut().despawn(house);
         run_one_frame(&mut app, Duration::from_millis(16));
         assert!(!overlay_is_up(&mut app), "the overlay waits for nothing");
+    }
+
+    /// With `scenes.soft_transitions` the lifted overlay fades out and lets
+    /// clicks through meanwhile; without, it goes in the same frame.
+    #[test]
+    fn a_lifted_overlay_fades_out_or_goes_at_once() {
+        for soft in [true, false] {
+            let mut app = overlay_app();
+            app.world_mut()
+                .resource_mut::<ClientConfig>()
+                .scenes
+                .soft_transitions = soft;
+            satisfy_player_and_stream(&mut app);
+            spawn_finished_regions(&mut app, 4);
+            let mut overlays = app
+                .world_mut()
+                .query_filtered::<Entity, With<GameLoadingOverlay>>();
+            let root = overlays.iter(app.world()).next().expect("no overlay");
+
+            run_one_frame(&mut app, Duration::from_millis(16));
+            assert!(!overlay_is_up(&mut app), "soft={soft}");
+            assert_eq!(app.world().get_entity(root).is_ok(), soft);
+            assert_eq!(app.world().get::<FadeOut>(root).is_some(), soft);
+            if soft {
+                assert_eq!(app.world().get::<Pickable>(root), Some(&Pickable::IGNORE));
+            }
+        }
     }
 
     /// Right after a teleport the regions left behind are still there, all of
@@ -2602,6 +2671,7 @@ mod test {
                     &tables,
                     &WorldOrigin::default(),
                     entity.clone(),
+                    false,
                 );
             })
             .expect("the spawn runs");

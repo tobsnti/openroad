@@ -96,8 +96,8 @@ pub fn begin(world: &mut World, minutes: u32) -> bool {
     start(world, u64::from(minutes) * MINUTE)
 }
 
-/// A war of so many steps begins for all fortresses, and their structures stand whole. Whether
-/// it does: there is one at a time.
+/// A war of so many steps begins for all fortresses, whose structures stand as the last one has
+/// left them. Whether it does: there is one at a time.
 pub(super) fn start(world: &mut World, steps: u64) -> bool {
     let all = fortresses(world);
     if steps == 0 || all.is_empty() || is_on(world) {
@@ -112,9 +112,6 @@ pub(super) fn start(world: &mut World, steps: u64) -> bool {
     };
     *world.state_mut() = war;
     tell_everybody(world, SiegeUpdate::WarBegins);
-    for fortress in all {
-        structures::renew(world, fortress);
-    }
     true
 }
 
@@ -127,6 +124,12 @@ pub fn end(world: &mut World) -> bool {
     }
     tell_everybody(world, SiegeUpdate::WarEnds);
     for fortress in fortresses(world) {
+        let before = war.held.iter().find(|(id, _)| *id == fortress);
+        if before.map(|(_, guild)| *guild) == holder(world, fortress) {
+            structures::rest(world, fortress);
+        } else {
+            structures::renew(world, fortress);
+        }
         oust(world, fortress, defends, in_town);
     }
     applications::clear(world);
@@ -258,8 +261,8 @@ fn struck(world: &mut World, by: u32, uid: u32, damage: u32) {
 }
 
 /// The heart of the fortress is destroyed. The guild that has done the most to it holds the
-/// fortress now, of several the first to strike it. The structures stand whole again, and
-/// attackers are put out, but the war goes on [F OpenVSRO, e404152d5].
+/// fortress now, of several the first to strike it. The structures stand whole again, a step
+/// back, and attackers are put out, but the war goes on [F OpenVSRO, e404152d5].
 fn fall(world: &mut World, fortress: u32) {
     let open_from = Some(world.steps() + SHUT_STEPS);
     let front = world.state_mut::<War>().fronts.entry(fortress).or_default();
@@ -277,7 +280,7 @@ fn fall(world: &mut World, fortress: u32) {
     for uid in everyone {
         tell_all(world, uid);
     }
-    structures::renew(world, fortress);
+    structures::set_back(world, fortress);
     oust(world, fortress, defends, rise::outside);
     tell_defenders(world, fortress);
 }

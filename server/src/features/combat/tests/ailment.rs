@@ -392,6 +392,8 @@ fn a_touch_deals_nothing_but_brings_its_state_and_a_threat() {
     assert!(seen.contains(&(0x3057, of(mob, &[1, 1, 4, 2, 0, 0, 0]))));
     assert_eq!(world.monster(mob).unwrap().hp, hp);
 
+    // Until it has chosen its first blow, it goes for the last who hit it.
+    steps(&mut world, 9);
     send(&mut world, b, attack(mob));
     let bitten = |(_, packet): &(u64, Packet)| match packet {
         Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, target, .. }) => {
