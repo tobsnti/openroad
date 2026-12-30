@@ -32,7 +32,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::cos_command::{CosBarSubject, CosOrder};
 use crate::plugins::hud::game_window::scaled;
-use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::store::stable::OpenStable;
@@ -332,7 +332,11 @@ pub fn sync_cos_status_slots(
                     Pickable::IGNORE,
                 ))
                 .with_children(|track| {
-                    let mut crop = track.spawn((gauge_crop_node(Val::Px(w), h), Pickable::IGNORE));
+                    let mut crop = track.spawn((
+                        Glide::default(),
+                        gauge_crop_node(Val::Px(w), h),
+                        Pickable::IGNORE,
+                    ));
                     if hunger {
                         crop.insert((CosSlotHgpFill(uid), Visibility::Hidden));
                     } else {
@@ -366,12 +370,11 @@ pub fn update_cos_status(
     index: Res<NetworkEntities>,
     selected: Res<SelectedEntity>,
     vitals: Query<&EntityVitals>,
-    mut fills: Query<(&CosSlotHpFill, &mut Node), Without<CosSlotHgpFill>>,
-    mut hunger: Query<(&CosSlotHgpFill, &mut Node, &mut Visibility), Without<CosSlotOutline>>,
+    mut fills: Query<(&CosSlotHpFill, &mut Glide), Without<CosSlotHgpFill>>,
+    mut hunger: Query<(&CosSlotHgpFill, &mut Glide, &mut Visibility), Without<CosSlotOutline>>,
     mut outlines: Query<(&CosSlotOutline, &mut Visibility), Without<CosSlotHgpFill>>,
 ) {
-    let s = hud_scale();
-    for (fill, mut node) in fills.iter_mut() {
+    for (fill, mut gauge) in fills.iter_mut() {
         let ratio = index
             .get(fill.0)
             .and_then(|e| vitals.get(e).ok())
@@ -381,12 +384,14 @@ pub fn update_cos_status(
                     .map(|s| s.hp as f32 / s.hp_max.max(1) as f32)
             })
             .unwrap_or(1.0);
-        let width = gauge_fill_width(ratio, HP_RECT.2 * s);
-        if node.width != width {
-            node.width = width;
-        }
+        // A new picture starts at the HP its companion has.
+        gauge.set_if_neq(if gauge.is_added() {
+            Glide::at(ratio)
+        } else {
+            gauge.to(ratio)
+        });
     }
-    for (fill, mut node, mut visibility) in hunger.iter_mut() {
+    for (fill, mut gauge, mut visibility) in hunger.iter_mut() {
         // No HGP at all is not a starving pet: a pick pet carries no growth
         // block, so its first value arrives only with 0x30C9 arm 4. Hide the
         // gauge until then rather than drawing an empty one.
@@ -395,12 +400,15 @@ pub fn update_cos_status(
             Some(_) => Visibility::Inherited,
             None => Visibility::Hidden,
         };
+        // The first value is there at once, like the HP.
+        let share = fraction.unwrap_or(0.0);
+        gauge.set_if_neq(if *visibility == Visibility::Hidden {
+            Glide::at(share)
+        } else {
+            gauge.to(share)
+        });
         if *visibility != wanted {
             *visibility = wanted;
-        }
-        let width = gauge_fill_width(fraction.unwrap_or(0.0), HGP_RECT.2 * s);
-        if node.width != width {
-            node.width = width;
         }
     }
     for (outline, mut visibility) in outlines.iter_mut() {
@@ -444,6 +452,7 @@ mod tests {
     use super::*;
     use crate::plugins::cos::{CosStatus, RiderState};
     use crate::plugins::hud::cos::state::HGP_FULL;
+    use crate::plugins::hud::gauge::{arrive, GaugePlugin};
     use crate::plugins::hud::window_smoke::click_with;
 
     fn app_with(summons: Vec<CosStatus>) -> App {
@@ -451,8 +460,9 @@ mod tests {
         // alone does not create.
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut app = App::new();
-        app.add_plugins(bevy::asset::AssetPlugin::default())
+        app.add_plugins((bevy::asset::AssetPlugin::default(), GaugePlugin))
             .init_asset::<Image>()
+            .init_resource::<Time>()
             .init_resource::<ActiveCosList>()
             .init_resource::<CosState>()
             .init_resource::<RiderState>()
@@ -633,14 +643,14 @@ mod tests {
                 kind: CosKind::GrowthPet,
                 body: packets::agent::pet::CosBody {
                     hp: 360,
-                    unk_b: 0,
+                    mp: 0,
                     growth: None,
-                    unk_f: None,
+                    settings: None,
                     name: None,
                     inventory_size: 0,
                     items: Vec::new(),
-                    unk_g: None,
-                    unk_h: None,
+                    owner: None,
+                    summon_slot: None,
                 },
                 hgp: Some(9_932),
                 exp: 77,
@@ -666,7 +676,7 @@ mod tests {
             .get_mut(8)
             .unwrap()
             .hgp = Some(HGP_FULL / 2);
-        app.update();
+        arrive(&mut app);
         let width = app
             .world_mut()
             .query::<(&CosSlotHgpFill, &Node)>()

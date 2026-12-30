@@ -1,17 +1,16 @@
 //! Who pays the tax of a fortress, and who has it.
 
 use packets::agent::ingame::CharacterPointsUpdate;
+use packets::agent::ingame::{TeleportRequest, TeleportResponse};
 use packets::agent::prelude::{InventoryOperationRequest, StoreBuyRequest, StoreSellRequest};
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeResponse};
-use packets::agent::teleport::{TeleportRequest, TeleportResponse};
 
-use super::applications::{allies, answered, asks, crowd_in, joins, refused};
+use super::applications::{allies, answered, asks, crowd_in, joins, refused, rises};
 use super::*;
 use crate::features::siege::calendar::take_taxes;
 
 /// The ferry of Jangan, which sells and buys herbs here. Its town is the fortress's.
 const FERRY: u32 = 2011;
-const HERB: u32 = 5;
 /// The teleport point on the other side of the water.
 const ACROSS: u32 = 4;
 
@@ -49,8 +48,11 @@ fn refdata() -> RefData {
 fn town() -> (World, [(SessionId, u32); 3]) {
     let (mut world, cast) = crowd_in(refdata());
     let [hero, kiro, zoe] = [cast[0], cast[1], cast[2]];
-    founds(&mut world, hero.0, "Reds");
-    founds(&mut world, kiro.0, "Blues");
+    for (who, guild) in [(hero, "Reds"), (kiro, "Blues")] {
+        founds(&mut world, who.0, guild);
+        rises(&mut world, who);
+        world.player_mut(who.1).unwrap().character.gold = 10_000;
+    }
     allies(&mut world, hero.0, kiro);
     give(&mut world, 1, hero.1);
     take_taxes(&mut world, true);

@@ -50,8 +50,7 @@ fn act(
 ) {
     for (character, acts, children) in &acting {
         for child in children.iter() {
-            let Ok((body, spawned, mut player, graph, Some(mut anims), ..)) =
-                bodies.get_mut(child)
+            let Ok((body, spawned, mut player, graph, Some(mut anims), ..)) = bodies.get_mut(child)
             else {
                 continue;
             };

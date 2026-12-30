@@ -387,6 +387,12 @@ Players build two of them with an item while there is war (`siege/build.rs`): a 
 fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
 free again.
 
+What a war has damaged or destroyed stays so after it (`siege/structures.rs`), until the guild that
+holds the fortress has the battle aide in it repair that (`siege/upgrade.rs`, 0x705E). It costs
+gold. He also builds a structure up to its next step, for gold and points of the guild, and builds
+barricades in peace. When a guild takes the fortress in the war, each structure is one step back
+and whole, and when the war ends with a new holder, the first ones stand there again.
+
 Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
 (`server/data/fortress_plan.tsv`, every Saturday from 18:00 to 20:00 UTC, or the file that
 `OPENROAD_FORTRESS_PLAN` names), for the guilds that have applied for it (0x705E), which they can
@@ -618,8 +624,10 @@ guild and `world.known_guild(number)` for what others know of one: its name, its
 union, its members and the crests of both (`Registrar::guilds`). The fortresses do, which keep the
 number of the guild that holds each (`server/src/features/siege/`). The post that a member has in
 the war for one is kept by the guild, and `world.set_siege_post(guild, character, post)` changes
-it. The admin command `fortress <id> <uid>` gives a fortress to the guild of a character in the
-game, and all clients are told (0x385F).
+it. `world.spend_guild_points(guild, uid, points, reason)` takes points of the guild, and its
+history says who has spent them for what. The admin command `fortress <id> <uid>` gives a fortress
+to the guild of a character in the game, with its first structures, all whole, and all clients are
+told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -1031,6 +1039,26 @@ r.item_use((3, 3, 1, 1), may, used);
   used on, or who is hit.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
   (`server/src/features/combat/death.rs`): its `may` refuses the living.
+
+How long the character waits until it can use an item again is in one place,
+`server/src/waits.rs`. An item whose row says so (`COOLTIME`) needs nothing from its module:
+`use_item.rs` asks before `may` and begins the wait after the use. The row names a group, whose
+items wait together, or the item alone. A kind whose items hold each other up besides, as the
+potions do, asks in its `may` and begins in its `used`:
+
+```rust
+const HP: Waiting = Waiting::Kind((3, 3, 1, 1));
+waits::may_use(world, uid, HP)?;    // the refusal of an item that waits
+waits::begin(world, uid, HP, 1_100); // milliseconds
+```
+
+- A wait of less than five minutes ends with the visit of the character. A longer one is stored,
+  and the client is told what is left of it whenever the character comes into the world (0x3077).
+- Skills wait in the same place. A module that casts one goes through `server/src/casting.rs`:
+  `casting::refusal` before, `casting::cool` with the cast. A buff that goes on by itself, as that
+  of a scroll does after a teleport, does not wait anew.
+- A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
+  calls `waits::tell_penalty` when it begins and when the character comes into the world.
 
 ## A worn slot that is a module's
 

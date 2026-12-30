@@ -38,6 +38,7 @@ use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
 use super::academy::AcademyWindowState;
+use super::buff_viewer::fill_viewers;
 use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityPage, CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
@@ -66,7 +67,7 @@ use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, S
 use super::store::ui::RepairConfirmRoot;
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
-use super::target_window::{spawn_target_window, update_target_buff_row, TwBuffRow, TwRarityRow};
+use super::target_window::{bind_target_effects, spawn_target_window, TwRarityRow};
 use super::toast::{ShowToast, Toast, ToastKind};
 use super::underbar::model::{PlayerProgress, QuickSlots};
 use super::underbar::ui::spawn_underbar;
@@ -1127,7 +1128,13 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
                 spawn_underbar,
             ),
         )
-        .add_systems(Update, (spawn_pet_mini_info, update_target_buff_row));
+        .add_systems(
+            Update,
+            (
+                spawn_pet_mini_info,
+                (bind_target_effects, fill_viewers).chain(),
+            ),
+        );
     let world = app.world_mut();
     world.entity_mut(camera).insert(RenderTarget::None { size });
     let buff = BuffInstance {
@@ -1139,7 +1146,8 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
         skill_id: None,
         partner: None,
     };
-    let target = world.spawn(ActiveBuffs(vec![buff])).id();
+    let target = (RemoteEntity::Monster, ActiveBuffs(vec![buff]));
+    let target = world.spawn(target).id();
     world.insert_resource(SelectedEntity(Some(target)));
     app.update();
     app.update();
@@ -1159,19 +1167,15 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
         &ComputedNode,
         &InheritedVisibility,
     )>();
-    let mut places: Vec<(String, Vec2)> = pictures
+    let places: Vec<(String, Vec2)> = pictures
         .iter(world)
         .filter(|(_, _, node, shown)| shown.get() && node.size() != Vec2::ZERO)
         .map(|(picture, transform, ..)| {
             (format!("{:?}", picture.image.path()), transform.translation)
         })
         .collect();
-    // a buff hangs over the lower edge of the plate
-    let mut rows = world.query_filtered::<&Children, With<TwBuffRow>>();
-    let buff = rows.single(world).expect("one buff row")[0];
-    let middle = world.get::<UiGlobalTransform>(buff).unwrap().translation;
-    let half = world.get::<ComputedNode>(buff).unwrap().size().y / 2.0;
-    places.push(("a buff".to_string(), middle + Vec2::Y * (half - 1.0)));
+    let is_buff = |(art, _): &(String, Vec2)| art.contains("buff.ddj");
+    assert!(places.iter().any(is_buff), "the buff of the target shows");
 
     let mut taken = |position: Vec2| {
         let world = app.world_mut();

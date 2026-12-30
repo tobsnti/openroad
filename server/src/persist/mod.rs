@@ -22,6 +22,7 @@ pub mod rows;
 pub mod tables;
 #[cfg(test)]
 mod tests;
+pub(crate) mod waits;
 
 pub use kept::{Kept, Record};
 

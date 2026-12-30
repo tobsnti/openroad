@@ -4,12 +4,16 @@ Rust-based, cross-platform **clone** of the Silkroad Online client, built with B
 and a server of its own to play on.
 
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a>
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a><br>
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><b>Watch the newest film</b></a>, ten minutes in play with sound and music
 </p>
 <p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme"><b>Watch it scene by scene, with sound and music</b></a> ·
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/settings.webp" alt="Every setting, side by side" width="560"></a><br>
+  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><b>Every setting, side by side</b></a>: what grass, water, shadows, snow and the rest change, two minutes
+</p>
+<p align="center">
+  <a href="https://github.com/tobsnti/openroad/tree/media#readme">Every scene by itself</a> ·
   <a href="https://github.com/tobsnti/openroad/releases/tag/tour">The whole tour in a row</a> ·
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4">The newest film</a> ·
   <a href="CHANGELOG.md">What is new</a>
 </p>
 
@@ -33,24 +37,24 @@ commit they show, the films are the files of two releases,
 
 | | |
 |---|---|
-| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow, the name of every area as you walk in, minimap and world map |
+| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow that stays on the ground, shadows of the sun, feasts at Christmas, New Year and Halloween, the name of every area as you walk in, minimap and world map |
 | **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
-| **Combat** | Weapons and nearly all Chinese skills, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, a sound for every skill, hit and block, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
-| **Monsters** | Nests, champions and giants, party monsters, unique monsters, loot from the drop tables |
-| **Quests** | 458 of them, with log, counters, rewards and shared progress in a party, and hints for new players |
-| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, a mall for silk with a basket |
-| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, wars and elections, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
-| **Fortresses** | On the operator's command the fight begins: gates, towers and the heart can be broken, and the guild that hurts the heart most owns the fortress |
-| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars and safe trips for traders, and a list of the best |
+| **Combat** | Weapons and nearly all Chinese skills, taunts that draw monsters off others, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, sounds when a skill starts and when it lands, for hits and for blocks, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
+| **Monsters** | Nests, champions and giants, party monsters, unique monsters that call helpers and change their shape, loot from the drop tables |
+| **Quests** | 458 of them, with log, counters, rewards, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, other looks, a bigger storage, a mall for silk with a basket |
+| **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, crests, wars, elections and mercenaries, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
+| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress |
+| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars, safe trips and special goods for traders, a war for the shrines, and a list of the best |
 | **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
-| **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
+| **Game masters** | Commands for travel, monsters and items, with a console in the client; the operator hands out the rights and can announce to everyone |
 
-**Not there yet:** the rest of the fortress war: upgrades, hired guards and ranks. Some European skills are missing. This is early development:
-expect rough edges.
+**Not there yet:** the upgrades and repairs of a fortress, its smith and its trainer. European skills cannot be learned
+on our server yet. This is early development: expect rough edges.
 
-The client is not tied to our server. Against a real vSRO server, login, character select,
-world streaming, movement, combat and a good part of the windows work as well.
+The client is not tied to our server. Many of its packets are pinned to captures of a real
+vSRO server: login, character select, movement, combat and a good part of the windows.
 [`docs/protocol/opcodes.md`](docs/protocol/opcodes.md) lists every wired opcode, and the
 gate fails if it disagrees with the `packets!` macro. Plans live in the issue tracker, not
 in a document.

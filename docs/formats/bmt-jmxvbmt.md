@@ -43,7 +43,7 @@ Only 6 bits are ever set; nothing above 0x200 is used. The wiki is wrong on two:
 | Hex | Freq | Meaning |
 |--|--|--|
 | `0x0001` | 26.3% | two-sided / no backface cull (hair, foliage, flags, ropes, caps, talismans); the material apply fn additionally copies diffuse→ambient into the D3DMATERIAL9 when set |
-| `0x0004` | 0.2% | classic D3D sun specular — verified in sro_client.exe: the material apply fn (~0xc82300) does `SetRenderState(D3DRS_SPECULARENABLE, TRUE)` for the draw (restore fn ~0xc82450 sets it FALSE) and fills a D3DMATERIAL9 from the BMT (Diffuse ← +0x4c, Specular ← +0x6c, Power ← +0x8c → D3DMATERIAL9.Power at +0x40). 19 materials total: Jangan palace set, cj_portal, stone lions `cj3_lion*`, `oas_tarim_skull_horse`, `cj_table_chair`, one power=0 flower; specular colors like (0.5,0.25,0)/(0.5,0.5,0.5)/(1,1,1), power 7–170 |
+| `0x0004` | 0.2% | classic D3D sun specular — verified in sro_client.exe: the material apply fn does `SetRenderState(D3DRS_SPECULARENABLE, TRUE)` for the draw (its restore fn sets it FALSE) and fills a D3DMATERIAL9 from the BMT (Diffuse, Specular, Power). 19 materials total: Jangan palace set, cj_portal, stone lions `cj3_lion*`, `oas_tarim_skull_horse`, `cj_table_chair`, one power=0 flower; specular colors like (0.5,0.25,0)/(0.5,0.5,0.5)/(1,1,1), power 7–170 |
 | `0x0008` | 0.9% | emissive / self-illuminated (window lights, jewels; the flag, not the emissive color field, is the render signal). Exe: also does `SetRenderState(D3DRS_LIGHTING, FALSE)` for the draw |
 | `0x0040` | 100% | mandatory format marker — the wiki's "ColorTint?" is wrong, it is always set |
 | `0x0100` | 96.4% | has diffuse map |
@@ -52,8 +52,8 @@ Only 6 bits are ever set; nothing above 0x200 is used. The wiki is wrong on two:
 `0x2000` "BumpMap" is never set in this build. Parse the first material's
 flag as the u32 at offset `88 + name_len`.
 
-**Exe flag-apply ground truth** (sro_client.exe @0xc42a95 and the twin
-@0xc6c740, verified 2026-07-30): `0x1` → `CULLMODE = NONE`; `0x4` →
+**Exe flag-apply ground truth** (sro_client.exe, one site and its twin,
+verified 2026-07-30): `0x1` → `CULLMODE = NONE`; `0x4` →
 `SPECULARENABLE = TRUE`; `0x0200` (unless `0x20000000` is also set, never
 in this build) → `ALPHATESTENABLE = TRUE`, `ALPHAREF = 0x80`
 (+ `ALPHAFUNC = GREATEREQUAL` in the twin) — the engine-default alpha

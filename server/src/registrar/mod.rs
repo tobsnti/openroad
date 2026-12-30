@@ -138,7 +138,7 @@ pub struct Registrar {
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
-    guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
+    guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
     fortress_tax: Option<(TaxPercent, TaxIncome)>,
@@ -153,7 +153,6 @@ pub struct Registrar {
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
-    guild_name: Option<GuildName>,
     mercenaries: Option<(Mercenaries, Abilities)>,
     earned_buffs: Vec<EarnedBuffs>,
     purses: HashMap<ShopCurrency, Purse>,
@@ -184,6 +183,7 @@ type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
 type SetPost = fn(&mut World, u32, u32, u8);
+type SpendPoints = fn(&mut World, u32, u32, u32, u8);
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
@@ -197,7 +197,6 @@ type PartWith = fn(&mut World, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
-type GuildName = fn(&World, u32) -> &str;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
 type Abilities = fn(&World, u32) -> u8;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
@@ -234,6 +233,7 @@ pub struct Guest {
 pub struct KnownGuild<'a> {
     pub name: &'a str,
     pub level: u8,
+    pub points: u32,
     pub master: &'a str,
     /// The revision of its crest, 0 without one.
     pub crest: u32,
@@ -1050,11 +1050,19 @@ impl Registrar {
     }
 
     /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
-    /// the character `uid` is in, and `known` what others know of the guild with a number, or
-    /// `None` if it is no more. `set_post` gives the member with a character id a post in the
-    /// war for a fortress, or 0, and tells the guild. One module says so.
-    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf, set_post: SetPost) {
-        let other = self.guilds.replace((of, known, set_post));
+    /// a character, given by its id in the store, is in, and `known` what others know of the
+    /// guild with a number, or `None` if it is no more. `set_post` gives the member with a
+    /// character id a post in the war for a fortress, or 0, and tells the guild. `spend` takes
+    /// points of the guild that the character `uid` spends, tells the guild and notes it in its
+    /// history. One module says so.
+    pub fn guilds(
+        &mut self,
+        of: GuildOf,
+        known: KnownGuildOf,
+        set_post: SetPost,
+        spend: SpendPoints,
+    ) {
+        let other = self.guilds.replace((of, known, set_post, spend));
         assert!(other.is_none(), "two modules have the guilds");
     }
 
@@ -1203,13 +1211,6 @@ impl Registrar {
     pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
         let other = self.member_classes.insert(group, class);
         assert!(other.is_none(), "two modules have the group {group:?}");
-    }
-
-    /// Names the guild that a character, given by its id in the store, is in, with an empty
-    /// name for none. Other groups show it beside their members.
-    pub fn guild_name(&mut self, name: GuildName) {
-        let other = self.guild_name.replace(name);
-        assert!(other.is_none(), "two modules name the guilds");
     }
 
     /// How many mercenaries the character `uid` may call with a scroll: `allowed` gives the
@@ -1814,20 +1815,29 @@ impl World {
     /// fortresses.
     pub(crate) fn guild_of(&self, uid: u32) -> Option<u32> {
         let (of, ..) = self.registrar().guilds?;
-        of(self, uid)
+        of(self, self.player(uid)?.character.id)
     }
 
     /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn known_guild(&self, number: u32) -> Option<KnownGuild<'_>> {
-        let (_, known, _) = self.registrar().guilds?;
+        let (_, known, ..) = self.registrar().guilds?;
         known(self, number)
     }
 
     /// The member `character` of the guild `number` has the `post` in the war for a fortress
     /// from now on, none if 0 ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn set_siege_post(&mut self, number: u32, character: u32, post: u8) {
-        if let Some((.., set_post)) = self.registrar().guilds {
+        if let Some((_, _, set_post, _)) = self.registrar().guilds {
             set_post(self, number, character, post);
+        }
+    }
+
+    /// The guild `number` has `points` less, which it has, as the character `uid` spent them on
+    /// `reason` (`packets::agent::guild_leadership::GuildGpHistoryEntry::reason`)
+    /// ([`Registrar::guilds`]). For the fortresses.
+    pub(crate) fn spend_guild_points(&mut self, number: u32, uid: u32, points: u32, reason: u8) {
+        if let Some((.., spend)) = self.registrar().guilds {
+            spend(self, number, uid, points, reason);
         }
     }
 
@@ -1997,10 +2007,12 @@ impl World {
     }
 
     /// The name of the guild that the character with this id in the store is in, empty without
-    /// one ([`Registrar::guild_name`]). For the parties and the academies.
+    /// one ([`Registrar::guilds`]). For the parties, the academies and the mercenaries.
     pub(crate) fn guild_name(&self, character: u32) -> &str {
-        let name = self.registrar().guild_name;
-        name.map_or("", |name| name(self, character))
+        let guilds = self.registrar().guilds;
+        let number = guilds.and_then(|(of, ..)| of(self, character));
+        let guild = number.and_then(|number| self.known_guild(number));
+        guild.map_or("", |guild| guild.name)
     }
 
     /// How many mercenaries the character `uid` may call, or why none, if a module says

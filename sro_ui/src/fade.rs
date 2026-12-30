@@ -1,0 +1,219 @@
+//! Fading UI: one factor laid over the alpha of every colour in a subtree.
+//!
+//! Bevy 0.20 has no opacity for a subtree; each node draws its own colours
+//! (`bevy_ui_render` `extract_uinode_images`: `color: image.color`). So a fade
+//! walks the subtree each frame and lays its factor over the alpha of the
+//! background, border, image and text of every node, nodes that come in during
+//! the fade included. It keeps the alpha it found and the one it wrote; a
+//! colour another system wrote since (a hover, a disabled button) becomes the
+//! new found alpha, and at the end only an alpha that is still the fade's is
+//! put back. RGB it never touches.
+//!
+//! [`FadeOut`] fades any UI root out and despawns it; the windows fade in and
+//! out on the same walk (`crate::windows`).
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+/// Fades a UI root out over `secs` and despawns it at the end.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[require(Left)]
+pub struct FadeOut {
+    pub secs: f32,
+}
+
+/// How much of a [`FadeOut`] is still shown, from 1 down to 0.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+struct Left(f32);
+
+impl Default for Left {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// Runs [`FadeOut`]; the window service brings its own fades.
+pub struct FadePlugin;
+
+impl Plugin for FadePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            fade_out
+                .run_if(any_with_component::<FadeOut>)
+                .before(bevy::ui::UiSystems::Prepare),
+        );
+    }
+}
+
+/// How far a fade shows at `shown` (0 to 1): decelerating on the way in, so
+/// accelerating on the way out, the same curve run back ([F Material Design 2,
+/// "Easing"]).
+pub(crate) fn amount(shown: f32) -> f32 {
+    EaseFunction::CubicOut.sample_clamped(shown)
+}
+
+fn fade_out(
+    time: Res<Time>,
+    mut roots: Query<(Entity, &FadeOut, &mut Left)>,
+    mut subtrees: Subtrees,
+    mut commands: Commands,
+) {
+    for (root, fade, mut left) in &mut roots {
+        left.0 = (left.0 - time.delta_secs() / fade.secs).max(0.0);
+        if left.0 == 0.0 {
+            commands.entity(root).despawn();
+        } else {
+            subtrees.lay(root, Some(amount(left.0)), &mut commands);
+        }
+    }
+}
+
+/// The alpha a colour had and the one the fade wrote over it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Alpha {
+    found: f32,
+    written: f32,
+}
+
+/// What a fade wrote on one node.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Faded {
+    background: Option<Alpha>,
+    border: [Option<Alpha>; 4],
+    image: Option<Alpha>,
+    text: Option<Alpha>,
+}
+
+type Colours = (
+    Option<&'static mut BackgroundColor>,
+    Option<&'static mut BorderColor>,
+    Option<&'static mut ImageNode>,
+    Option<&'static mut TextColor>,
+    Option<&'static Faded>,
+);
+
+/// The colours of a subtree, for a fade to lay its factor over.
+#[derive(SystemParam)]
+pub(crate) struct Subtrees<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    colours: Query<'w, 's, Colours>,
+}
+
+impl Subtrees<'_, '_> {
+    /// Lays `factor` over `root` and everything in it; `None` ends the fade and
+    /// gives back what is still the fade's.
+    pub(crate) fn lay(&mut self, root: Entity, factor: Option<f32>, commands: &mut Commands) {
+        for node in std::iter::once(root).chain(self.children.iter_descendants(root)) {
+            let Ok((background, border, image, text, faded)) = self.colours.get_mut(node) else {
+                continue;
+            };
+            let mut now = faded.copied().unwrap_or_default();
+            let lay = |slot: &mut Option<Alpha>, mut colour: Color| {
+                match factor {
+                    Some(factor) => lay_over(slot, &mut colour, factor),
+                    None => give_back(*slot, &mut colour),
+                }
+                colour
+            };
+            // written only when it differs: every write marks the node for the
+            // renderer to take again
+            if let Some(mut c) = background {
+                let next = lay(&mut now.background, c.0);
+                if next != c.0 {
+                    c.0 = next;
+                }
+            }
+            if let Some(mut c) = border {
+                let [top, right, bottom, left] = &mut now.border;
+                let next = BorderColor {
+                    top: lay(top, c.top),
+                    right: lay(right, c.right),
+                    bottom: lay(bottom, c.bottom),
+                    left: lay(left, c.left),
+                };
+                if next != *c {
+                    *c = next;
+                }
+            }
+            if let Some(mut c) = image {
+                let next = lay(&mut now.image, c.color);
+                if next != c.color {
+                    c.color = next;
+                }
+            }
+            if let Some(mut c) = text {
+                let next = lay(&mut now.text, c.0);
+                if next != c.0 {
+                    c.0 = next;
+                }
+            }
+            match factor {
+                None if faded.is_some() => {
+                    commands.entity(node).remove::<Faded>();
+                }
+                Some(_) if faded != Some(&now) => {
+                    commands.entity(node).insert(now);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn lay_over(slot: &mut Option<Alpha>, colour: &mut Color, factor: f32) {
+    let now = colour.alpha();
+    let found = match *slot {
+        Some(alpha) if alpha.written == now => alpha.found,
+        _ => now,
+    };
+    let written = found * factor;
+    colour.set_alpha(written);
+    *slot = Some(Alpha { found, written });
+}
+
+fn give_back(slot: Option<Alpha>, colour: &mut Color) {
+    if let Some(alpha) = slot.filter(|alpha| alpha.written == colour.alpha()) {
+        colour.set_alpha(alpha.found);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Halfway, the root and what is in it are see-through; at the end the
+    /// root is gone.
+    #[test]
+    fn a_faded_out_root_goes_at_the_end() {
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(FadePlugin);
+        let root = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                FadeOut { secs: 0.5 },
+            ))
+            .id();
+        let text = app
+            .world_mut()
+            .spawn((Node::default(), TextColor(Color::WHITE), ChildOf(root)))
+            .id();
+        let pass = |app: &mut App, secs: f32| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            app.update();
+        };
+        pass(&mut app, 0.25);
+        let half = app.world().get::<BackgroundColor>(root).unwrap().0.alpha();
+        assert!(0.0 < half && half < 1.0, "{half}");
+        assert_eq!(app.world().get::<TextColor>(text).unwrap().0.alpha(), half);
+
+        pass(&mut app, 0.5);
+        assert!(app.world().get_entity(root).is_err());
+        assert!(app.world().get_entity(text).is_err());
+    }
+}

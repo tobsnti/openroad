@@ -27,6 +27,7 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::map::view_range::{cull_distant_characters, SightCulled};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{BodyState, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
@@ -81,7 +82,8 @@ impl Plugin for GmPlugin {
                     invisibility_from_character_data,
                     body_state_from_updates,
                     render_invisibility,
-                    render_remote_invisibility,
+                    // after the sight range, whose marker it reads
+                    render_remote_invisibility.after(cull_distant_characters),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -678,17 +680,22 @@ fn render_invisibility(
 /// The hiding half is a plain `Visibility` on the character root and needs none
 /// of the material machinery — but a hidden root is also un-ghosted first, so a
 /// character that comes back into view does not surface still translucent.
+///
+/// The sight range hides a character through the same `Visibility`, and this
+/// pass writes it every frame, so a character [`cull_distant_characters`] hid
+/// ([`SightCulled`]) stays hidden here until the cull lets it go. Left alone
+/// the pass showed it again at once, and no player was ever culled.
 fn render_remote_invisibility(
     gm: Res<GmState>,
     mut remotes: Query<
-        (Entity, &BodyState, &mut Visibility),
+        (Entity, &BodyState, &mut Visibility, Has<SightCulled>),
         (With<RemoteEntity>, Without<Player>),
     >,
     kinds: Query<&RemoteEntity>,
     mut mats: GhostMaterials,
     mut commands: Commands,
 ) {
-    for (entity, body, mut visibility) in remotes.iter_mut() {
+    for (entity, body, mut visibility, out_of_sight) in remotes.iter_mut() {
         // Characters only. `BodyState` is only inserted on players, but
         // the query cannot say so, and the census in `hidden_render` is why
         // this must not widen by accident.
@@ -696,7 +703,7 @@ fn render_remote_invisibility(
             continue;
         }
         let render = hidden_render(body.0, gm.is_gm);
-        let hide = render == HiddenRender::Hidden;
+        let hide = out_of_sight || render == HiddenRender::Hidden;
         let wanted = if hide {
             Visibility::Hidden
         } else {
@@ -719,6 +726,7 @@ mod test {
     use super::*;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
+    use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE};
     use std::collections::HashMap;
 
     /// The two ids used throughout: the staff from the request that prompted
@@ -1066,6 +1074,88 @@ mod test {
         let states = [own, other, monster].map(|who| app.world().get::<BodyState>(who));
         let berserk = BodyState(BODY_STATE_BERSERK);
         assert_eq!(states, [Some(&berserk), Some(&berserk), None]);
+    }
+
+    /// One remote player `distance` from a camera at the origin, the sight
+    /// range at its shortest (1000), and the two passes that write the
+    /// player's `Visibility` scheduled the way the game schedules them.
+    fn player_at(body_state: u8, distance: f32) -> (App, Entity) {
+        use bevy::camera::{Camera, Camera3d, RenderTarget};
+        use bevy::window::WindowRef;
+
+        let mut config = crate::plugins::config::tests::example_config();
+        config.graphics.view.character_distance = 1000.0;
+        let mut app = App::new();
+        app.insert_resource(config)
+            .init_resource::<GmState>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<SroRimMaterial>>()
+            .init_resource::<Assets<SroSheenMaterial>>()
+            .add_systems(
+                Update,
+                (
+                    cull_distant_characters,
+                    render_remote_invisibility.after(cull_distant_characters),
+                ),
+            );
+        let world = app.world_mut();
+        world.spawn((
+            Camera3d::default(),
+            Camera {
+                is_active: true,
+                ..default()
+            },
+            RenderTarget::Window(WindowRef::Primary),
+            GlobalTransform::default(),
+        ));
+        let player = world
+            .spawn((
+                RemoteEntity::Player,
+                BodyState(body_state),
+                Visibility::Inherited,
+                GlobalTransform::from_translation(Vec3::new(0.0, 0.0, distance)),
+            ))
+            .id();
+        (app, player)
+    }
+
+    /// The sight range hides a player past it. The invisibility pass writes the
+    /// same `Visibility` every frame and showed the player again, so only NPCs
+    /// and monsters were ever culled.
+    #[test]
+    fn a_player_beyond_the_sight_range_stays_hidden() {
+        let (mut app, player) = player_at(BODY_STATE_NONE, 2000.0);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().get::<Visibility>(player),
+            Some(&Visibility::Hidden)
+        );
+    }
+
+    /// Inside nine tenths of the range again, the body state decides: a player
+    /// is shown, and one this viewer must not see stays hidden, with no frame
+    /// of the wrong state in between.
+    #[test]
+    fn a_player_back_in_the_sight_range_is_drawn_by_its_body_state() {
+        for (body_state, drawn) in [
+            (BODY_STATE_NONE, Visibility::Inherited),
+            (BODY_STATE_GM_INVISIBLE, Visibility::Hidden),
+        ] {
+            let (mut app, player) = player_at(body_state, 2000.0);
+            app.update();
+            app.update();
+            let back = GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 500.0));
+            app.world_mut().entity_mut(player).insert(back);
+            app.update();
+            assert_eq!(
+                app.world().get::<Visibility>(player),
+                Some(&drawn),
+                "body state {body_state}"
+            );
+            assert!(app.world().get::<SightCulled>(player).is_none());
+        }
     }
 
     /// The original's words for the rarity; without one it is the model's own

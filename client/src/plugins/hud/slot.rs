@@ -112,7 +112,7 @@ const WORN_OUT: Flipbook = Flipbook {
     sheet: (128.0, 64.0),
 };
 
-fn stretched() -> ImageNode {
+pub(super) fn stretched() -> ImageNode {
     ImageNode {
         image_mode: NodeImageMode::Stretch,
         ..default()

@@ -300,6 +300,8 @@ pub struct GuildGpHistoryEntry {
     pub reason: u8,
 }
 
+/// A structure of the fortress of the guild was built up.
+pub const GP_FOR_STRUCTURE: u8 = 1;
 /// The guild rose to its next level.
 pub const GP_FOR_LEVEL: u8 = 5;
 /// The master bought something in the store for guilds.
