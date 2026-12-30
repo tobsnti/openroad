@@ -302,6 +302,8 @@ pub struct GuildGpHistoryEntry {
 
 /// A structure of the fortress of the guild was built up.
 pub const GP_FOR_STRUCTURE: u8 = 1;
+/// The smith or the trainer of the fortress of the guild was given an order.
+pub const GP_FOR_FORGE: u8 = 4;
 /// The guild rose to its next level.
 pub const GP_FOR_LEVEL: u8 = 5;
 /// The master bought something in the store for guilds.
