@@ -745,6 +745,11 @@ dead, or when the character still lives when the time is up. Whoever dies there 
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
 
+If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character has to kill it in
+Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
+without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
+until the ghost comes up (0x3CA2), and nobody strikes the character meanwhile.
+
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have

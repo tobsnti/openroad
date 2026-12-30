@@ -286,13 +286,24 @@ fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
 /// A trial for the quest of the soldier, as the list has it: the wolf comes up after two
 /// seconds, a weasel with it and one more every ten, and the hero has to live for a minute.
 /// The soldier hands over the letter for it.
-const TRIAL: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t9\t2\t\
+const TRIAL: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t9\t9\t2\t-\t\
     MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 5 6\tMOB_CH_GYO 25000 900 0 1400 0 0\t10\t1\t\
-    10\t11\tITEM_QNO_CH_SOLDIER_EA1_1_01\n";
+    10\t11\t-\tITEM_QNO_CH_SOLDIER_EA1_1_01\t-\n";
+
+/// Another, where the wolf is a ghost. A scene comes first, and who kills the wolf in Berserk
+/// has a skin instead of the letter.
+const GHOST: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t9\t2\tROC\t\
+    MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 0 0\t-\t0\t1\t10\t-\t11\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02\n";
 
 /// The three where the soldier sends the hero into that trial.
 pub(crate) fn given_trial() -> RefData {
     with_trial(TRIAL).unwrap()
+}
+
+/// The three where he sends it to the ghost.
+pub(crate) fn given_ghost() -> RefData {
+    with_trial(GHOST).unwrap()
 }
 
 fn with_trial(trial: &str) -> Result<RefData, String> {
@@ -1089,13 +1100,17 @@ fn the_list_says_what_a_trial_is() {
         open: 120_000,
         enter: text(8),
         suit: Some(text(9)),
+        cargo: Some(text(9)),
         waits: 2,
+        scene: None,
         foe: foe(5854, [5.0, 6.0]),
         helper: Some((foe(1937, [0.0, 0.0]), 10)),
         lasts: 60,
         half: text(10),
-        lost: text(11),
+        lost: Some(text(11)),
+        calm: None,
         takes: vec![(3950, 1)],
+        gives: Vec::new(),
     };
     assert_eq!(quest.trial(), Some((1, &trial)));
 
@@ -1109,6 +1124,20 @@ fn the_list_says_what_a_trial_is() {
         let read = with_trial(&TRIAL.replace(said, instead));
         assert!(read.is_err(), "{instead}");
     }
+}
+
+/// What it gives belongs to the quest like what it takes.
+#[test]
+fn the_list_says_what_a_ghost_is() {
+    let data = given_ghost();
+    let quest = &data.quests()[0];
+    let (_, trial) = quest.trial().unwrap();
+    let text = |number| Some(speech(WEASELS, &[number]).concat());
+    assert!(trial.suit.is_none() && trial.helper.is_none() && trial.lost.is_none());
+    assert_eq!([&trial.cargo, &trial.calm], [&text(9), &text(11)]);
+    assert_eq!(trial.scene.as_deref(), Some("ROC"));
+    assert_eq!(trial.gives, [(3951, 1)]);
+    assert!(quest.owns(3950) && quest.owns(3951));
 }
 
 /// The line says how many pieces the quest asks for. What only an NPC has comes with the

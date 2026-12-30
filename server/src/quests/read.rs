@@ -60,7 +60,7 @@ pub(crate) fn read(
         tables.visits.entry(quest).or_default().push(visit);
     }
     for line in tsv::lines(trials) {
-        let [quest, trial @ ..] = tsv::columns::<13>(line);
+        let [quest, trial @ ..] = tsv::columns::<17>(line);
         tables.trials.insert(quest, trial);
     }
     for line in tsv::lines(takers) {
@@ -150,7 +150,7 @@ struct Tables<'a> {
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
-    trials: BTreeMap<&'a str, [&'a str; 12]>,
+    trials: BTreeMap<&'a str, [&'a str; 16]>,
     takers: BTreeMap<&'a str, [&'a str; 3]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
@@ -348,21 +348,22 @@ impl Tables<'_> {
         let Some(row) = self.trials.get(code) else {
             return Ok(None);
         };
-        let [line, open, enter, suit, waits, foe, helper, every, lasts, half, lost, takes] = *row;
+        let [line, open, enter, suit, cargo, waits, scene, foe, rest @ ..] = *row;
+        let [helper, every, lasts, half, lost, calm, takes, gives] = rest;
         let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
         let time = |column: &str| {
             let time: Result<u32, _> = column.parse();
             time.map_err(|_| format!("the time {column}"))
         };
+        let text = |said: &str| listed(said).map(|said| self.key(code, said)).transpose();
         let trial = Trial {
             world: format!("INS_{code}"),
             open: time(open)? * 60_000,
             enter: self.key(code, enter)?,
-            suit: match listed(suit) {
-                Some(suit) => Some(self.key(code, suit)?),
-                None => None,
-            },
+            suit: text(suit)?,
+            cargo: text(cargo)?,
             waits: time(waits)?,
+            scene: listed(scene).map(str::to_owned),
             foe: self.foe(foe)?,
             helper: match listed(helper) {
                 Some(helper) => Some((self.foe(helper)?, time(every)?)),
@@ -370,8 +371,10 @@ impl Tables<'_> {
             },
             lasts: time(lasts)? * 60,
             half: self.key(code, half)?,
-            lost: self.key(code, lost)?,
+            lost: text(lost)?,
+            calm: text(calm)?,
             takes: self.parcel(takes)?,
+            gives: self.parcel(gives)?,
         };
         Ok(Some((line, trial)))
     }

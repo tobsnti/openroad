@@ -217,7 +217,7 @@ pub struct Visit {
 
 /// A fight in a world of its own, into which the NPC that gives the quest sends the
 /// character. It is passed when the foe is dead, or when the character lives when the
-/// time is up. Its texts go by their keys.
+/// time is up. A ghost has to be killed in Berserk. Its texts go by their keys.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trial {
     /// The code name of the world.
@@ -226,22 +226,31 @@ pub struct Trial {
     pub open: u32,
     /// What the character answers its NPC to go there.
     pub enter: String,
-    /// What the player reads who comes in a job suit or with a transport, if the character
-    /// cannot.
+    /// What the player reads who comes in a job suit, and who comes with a transport, if the
+    /// character cannot.
     pub suit: Option<String>,
-    /// How many seconds the character is there before the foe comes up.
+    pub cargo: Option<String>,
+    /// How many seconds the character is there before the foe comes up, and the scene that its
+    /// client plays meanwhile.
     pub waits: u32,
+    pub scene: Option<String>,
     pub foe: Foe,
     /// Who comes to help the foe for the first half of the time, and how many seconds
     /// after one the next comes, 0 if there is only one.
     pub helper: Option<(Foe, u32)>,
     /// How many seconds the character has to live from then on.
     pub lasts: u32,
-    /// What the player reads when half of them are over, and when the character is dead.
+    /// What the player reads when half of them are over.
     pub half: String,
-    pub lost: String,
-    /// What the NPC hands over for it, with the quest.
+    /// What the player reads when the character is dead, if that ends the trial.
+    pub lost: Option<String>,
+    /// If the foe is a ghost, what the player reads whose character killed it without being in
+    /// Berserk. Such a trial is not passed when the time is up, either.
+    pub calm: Option<String>,
+    /// What the NPC hands over for it, with the quest, and what this becomes when the trial is
+    /// passed.
     pub takes: Vec<Stack>,
+    pub gives: Vec<Stack>,
 }
 
 /// What the NPC that gives a quest hands over with it for the character to use, and once more
@@ -469,7 +478,9 @@ impl Quest {
     pub fn owns(&self, item: u32) -> bool {
         let gathered = self.goals.iter().any(|goal| goal.owns(item));
         let given = self.visits().flat_map(|visit| &visit.gives);
-        gathered || self.needs().chain(given).any(|(owned, _)| *owned == item)
+        let won = self.trial().into_iter().flat_map(|(_, trial)| &trial.gives);
+        let mut own = self.needs().chain(given).chain(won);
+        gathered || own.any(|(owned, _)| *owned == item)
     }
 }
 
