@@ -21,7 +21,7 @@ use super::news::{self, news};
 use super::{catch, quest, text};
 use crate::clock;
 use crate::persist::Kept;
-use crate::quests::{Goal, Quest, Text};
+use crate::quests::{Answer, Goal, Quest, Text};
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::World;
@@ -51,7 +51,8 @@ pub(super) struct Journal {
     pub taken: BTreeMap<u32, Deeds>,
     /// How often it finished a quest.
     pub finished: BTreeMap<u32, u32>,
-    /// The quests it gave up and cannot take again.
+    /// The quests that are closed to it: it gave them up and cannot take them again, or one of
+    /// its [`Answer`]s closed them.
     pub lost: BTreeSet<u32>,
 }
 
@@ -285,6 +286,21 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
         world.send(session, QuestNotice { text }.into());
     }
     came_or_went(world, uid, id);
+}
+
+/// The quest `id` is closed to the character `uid` from now on, and none of the others that its
+/// `answers` to the same offer close: it can say something else than before.
+pub(super) fn close(world: &mut World, uid: u32, id: u32, answers: &[Answer]) {
+    let Some(character) = world.player(uid).map(|player| player.character.id) else {
+        return;
+    };
+    let journal = world.state::<Journals>().0.get(character);
+    let mut journal = journal.cloned().unwrap_or_default();
+    let of_others = |id: &u32| answers.iter().any(|answer| answer.closes == *id);
+    journal.lost.retain(|id| !of_others(id));
+    journal.lost.insert(id);
+    world.state_mut::<Journals>().0.insert(character, journal);
+    look_again(world, uid);
 }
 
 /// The quest `id` came into the journal of the character `uid` or left it, and its client knows.

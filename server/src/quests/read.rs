@@ -12,8 +12,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Bad, Drops, Foe, Goal, Lists, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap,
-    Trial, Visit, HEARTS,
+    Answer, Bad, Drops, Foe, Goal, Lists, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool,
+    Trap, Trial, Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -50,6 +50,7 @@ pub(crate) fn read(
         tools: BTreeMap::new(),
         catches: BTreeMap::new(),
         drops: BTreeMap::new(),
+        answers: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -64,7 +65,7 @@ pub(crate) fn read(
         tables.trials.insert(quest, trial);
     }
     for line in tsv::lines(lists.takers) {
-        let [quest, taker @ ..] = tsv::columns::<4>(line);
+        let [quest, taker @ ..] = tsv::columns::<5>(line);
         tables.takers.insert(quest, taker);
     }
     for line in tsv::lines(lists.tools) {
@@ -79,6 +80,10 @@ pub(crate) fn read(
         let [quest, drops @ ..] = tsv::columns::<3>(line);
         tables.drops.insert(quest, drops);
     }
+    for line in tsv::lines(lists.answers) {
+        let [quest, answer @ ..] = tsv::columns::<4>(line);
+        tables.answers.entry(quest).or_default().push(answer);
+    }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
     for (id, row) in &tables.quests.by_id {
@@ -90,6 +95,15 @@ pub(crate) fn read(
     given.extend(tables.hearts());
     given.sort_by_key(|quest| quest.id);
     Ok(given)
+}
+
+/// Who can take a quest, by the fields of [`Quest`].
+struct Taker {
+    from: u8,
+    country: Option<u8>,
+    suit: Option<Suit>,
+    after: BTreeMap<u32, u32>,
+    instead: BTreeSet<u32>,
 }
 
 /// What the list has for a quest where its texts are wrong or say nothing: its
@@ -155,10 +169,11 @@ struct Tables<'a> {
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
     trials: BTreeMap<&'a str, [&'a str; 17]>,
-    takers: BTreeMap<&'a str, [&'a str; 3]>,
+    takers: BTreeMap<&'a str, [&'a str; 4]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
     drops: BTreeMap<&'a str, [&'a str; 2]>,
+    answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
 }
 
 impl Tables<'_> {
@@ -171,7 +186,7 @@ impl Tables<'_> {
         let times = described.find_map(times).or_else(|| times(often));
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let contents = self.quests.contents(code).ok_or("it has no lines")?;
-        let after = self.before(code);
+        let before = self.before(code);
         let gifts = self.gifts(id)?;
         let (items, choice) = if reward.choose_one {
             (Vec::new(), gifts)
@@ -209,22 +224,24 @@ impl Tables<'_> {
         let texts = self.talk(code, entry.texts, way)?;
         let visits = visits.into_iter();
         tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
-        let (from, country, suit) = self.taker(row)?;
+        let taker = self.taker(row, &before)?;
         let quest = Quest {
             id,
             code: code.to_owned(),
             level: row.required_level,
-            from,
-            country,
-            suit,
+            from: taker.from,
+            country: taker.country,
+            suit: taker.suit,
             times: times.ok_or_else(|| format!("how often is {often:?}"))?,
             once: contents.once,
             npc,
             payer,
             texts,
-            goals: self.goals(row, &after, entry.monsters, tasks)?,
+            answers: self.answers(code)?,
+            goals: self.goals(row, &before, entry.monsters, tasks)?,
             drops: self.drops(code)?,
-            after,
+            after: taker.after,
+            instead: taker.instead,
             gold: reward.gold,
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
@@ -513,18 +530,59 @@ impl Tables<'_> {
         Ok(supply)
     }
 
-    /// The level that a character needs to take the quest of `row`, the country that it has
-    /// to be from, if not from any, and what it has to wear, if that matters.
-    fn taker(&self, row: &QuestRow) -> Result<(u8, Option<u8>, Option<Suit>), String> {
-        let Some([level, country, worn]) = self.takers.get(row.codename.as_str()) else {
-            return Ok((row.required_level.saturating_sub(EARLY), None, None));
+    /// Who can take the quest of `row`: everybody from ten levels below it on who did those
+    /// that lead to it, which are `before`, unless the list says something else.
+    fn taker(&self, row: &QuestRow, before: &BTreeSet<u32>) -> Result<Taker, String> {
+        let mut taker = Taker {
+            from: row.required_level.saturating_sub(EARLY),
+            country: None,
+            suit: None,
+            after: before.iter().map(|id| (*id, 1)).collect(),
+            instead: BTreeSet::new(),
+        };
+        let Some([level, country, worn, after]) = self.takers.get(row.codename.as_str()) else {
+            return Ok(taker);
         };
         let number = |column: &str| {
             let number: Result<u8, _> = column.parse();
             number.map_err(|_| format!("who takes it is {column}"))
         };
-        let country = listed(country).map(number).transpose()?;
-        Ok((number(level)?, country, listed(worn).map(suit).transpose()?))
+        taker.from = number(level)?;
+        taker.country = listed(country).map(number).transpose()?;
+        taker.suit = listed(worn).map(suit).transpose()?;
+        if let Some(after) = listed(after) {
+            taker.after.clear();
+            for code in after.split('+') {
+                if let Some(closed) = code.strip_prefix('!') {
+                    taker.instead.insert(self.id(closed)?);
+                    continue;
+                }
+                let (code, times) = code.split_once('=').unwrap_or((code, "1"));
+                taker.after.insert(self.id(code)?, number(times)?.into());
+            }
+        }
+        Ok(taker)
+    }
+
+    /// The number of the quest with the code name `code`.
+    fn id(&self, code: &str) -> Result<u32, String> {
+        let mut rows = self.quests.by_id.iter();
+        let row = rows.find(|(_, row)| row.codename == code);
+        let (id, _) = row.ok_or_else(|| format!("there is no quest {code}"))?;
+        Ok(*id)
+    }
+
+    /// What a character can answer to who offers it the quest `code`, as the list has it.
+    fn answers(&self, code: &str) -> Result<Vec<Answer>, String> {
+        let rows = self.answers.get(code).into_iter().flatten();
+        let answers = rows.map(|[says, reply, closes]| {
+            Ok(Answer {
+                says: self.key(code, says)?,
+                reply: self.key(code, reply)?,
+                closes: self.id(closes)?,
+            })
+        });
+        answers.collect()
     }
 
     /// The items in a `column` of a list, with a `/` between them and a

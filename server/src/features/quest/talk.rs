@@ -63,14 +63,16 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
         let times = |id| journal.map_or(0, |journal| journal.times(id));
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
-        let next = quest.after.iter().all(|before| times(*before) > 0);
-        let lost = journal.is_some_and(|journal| journal.lost.contains(&quest.id));
+        let next = quest.after.iter().all(|(id, often)| times(*id) >= *often);
+        let lost = |id: &u32| journal.is_some_and(|journal| journal.lost.contains(id));
+        let next = next && quest.instead.iter().all(lost);
         let country = world.refdata().country(character.ref_id);
         let fits = character.level >= quest.from && [None, country].contains(&quest.country);
         let worn = worn_suit(world.refdata(), character);
         let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
         let place = |(_, trial)| trial::place(world, trial).is_some();
-        let can = left && next && !lost && fits && dressed && quest.trial().is_none_or(place);
+        let can =
+            left && next && !lost(&quest.id) && fits && dressed && quest.trial().is_none_or(place);
         let offer = match alone && quest.is_hunt() {
             true => Matter::Alone,
             false => Matter::Offer {
@@ -176,9 +178,14 @@ fn open(world: &mut World, uid: u32, about: u32) {
     let speech = speech(quest, matter, room);
     let said = |at: usize| speech.get(at).cloned();
     let (words, answer) = (said(2 * page), said(2 * page + 1));
-    if let Some(answer) = answer {
-        let entries = vec![Entry::new(answer, open, about + PAGE)];
-        return say(world, uid, words, entries);
+    let on = answer.map(|answer| Entry::new(answer, open, about + PAGE));
+    let mut answers: Vec<Entry> = on.into_iter().collect();
+    if page == 0 && matches!(matter, Matter::Offer { .. }) && !journal::full(world, uid) {
+        let own = (0..).zip(&quest.answers);
+        answers.extend(own.map(|(n, answer)| Entry::new(&answer.says, reply, id + n * PAGE)));
+    }
+    if !answers.is_empty() {
+        return say(world, uid, words, answers);
     }
     let entries = match matter {
         Matter::Offer { .. } => {
@@ -238,18 +245,39 @@ fn running(quest: &Quest, left: Left) -> &Speech {
     }
 }
 
-/// The NPC hands over what goes with the quest, if there is room in the bag. If it can be
-/// paid for at once, as a quest that only asks to listen, the talk goes on.
+/// The character says one of the [`Quest::answers`]: `about` is the number of the quest and
+/// which one it is ([`PAGE`]).
+fn reply(world: &mut World, uid: u32, about: u32) {
+    let (id, which) = (about % PAGE, (about / PAGE) as usize);
+    let answers = quest(world, id).map_or(Vec::new(), |quest| quest.answers.clone());
+    let Some(answer) = answers.get(which).cloned() else {
+        return talk::dismiss(world, uid);
+    };
+    journal::close(world, uid, answer.closes, &answers);
+    match answer.closes == id {
+        true => last_word(world, uid, Some(answer.reply)),
+        false => take(world, uid, id, Some(answer.reply)),
+    }
+}
+
 fn accept(world: &mut World, uid: u32, id: u32) {
+    let words = quest(world, id).and_then(|quest| text(quest, Text::Taken));
+    take(world, uid, id, words);
+}
+
+/// The NPC hands over what goes with the quest, if there is room in the bag, and says
+/// `thanks`. If it can be paid for at once, as a quest that only asks to listen, the talk
+/// goes on.
+fn take(world: &mut World, uid: u32, id: u32, thanks: Option<String>) {
     let parcel = quest(world, id).map(Quest::parcel).unwrap_or_default();
     let taken = visit::hand_over(world, uid, &parcel);
     if taken {
         journal::take(world, uid, id);
     }
-    let words = quest(world, id).and_then(|quest| match taken {
-        true => text(quest, Text::Taken),
-        false => full(quest),
-    });
+    let words = match taken {
+        true => thanks,
+        false => quest(world, id).and_then(full),
+    };
     if let Some((_, Matter::Reward)) = matter_with(world, uid, id) {
         let on = vec![Entry::new("SN_TALK_COMMON_NEXT", open, id)];
         return say(world, uid, words, on);

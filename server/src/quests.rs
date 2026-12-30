@@ -10,7 +10,7 @@ mod read;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::job::Job;
 
@@ -35,11 +35,13 @@ pub const QUEST_FILES: [&str; 8] = [
 
 /// The quests that are given; where some of them send the character, if their texts do
 /// not say all of it; the trials of some; who can take those that are not for everybody
-/// from ten levels below; the tools of some; and what others have the character catch. Each
+/// from ten levels below, or not right after those before them; the tools of some; and what
+/// others have the character catch. Each
 /// asks for kills, for what monsters drop or a tool gives, for a way to other NPCs, for a
 /// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
 /// and items, none of them to choose from, and follows only quests that are given, too: the
-/// user's files say so of every one. The last list says how often monsters drop something.
+/// user's files say so of every one. The last lists say how often monsters drop something, and
+/// what a character can answer to an offer besides yes and no.
 pub const LISTS: Lists = Lists {
     quests: include_str!("../data/quests.tsv"),
     visits: include_str!("../data/quest_visits.tsv"),
@@ -48,6 +50,7 @@ pub const LISTS: Lists = Lists {
     tools: include_str!("../data/quest_tools.tsv"),
     catches: include_str!("../data/quest_catches.tsv"),
     drops: include_str!("../data/quest_drops.tsv"),
+    answers: include_str!("../data/quest_answers.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -60,6 +63,7 @@ pub struct Lists<'a> {
     pub tools: &'a str,
     pub catches: &'a str,
     pub drops: &'a str,
+    pub answers: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -87,8 +91,11 @@ pub struct Quest {
     pub times: u8,
     /// Whether a character that gives it up cannot take it again.
     pub once: bool,
-    /// The quests that a character has to do before it.
-    pub after: BTreeSet<u32>,
+    /// How often a character has to do others before it, by their numbers.
+    pub after: BTreeMap<u32, u32>,
+    /// The quests that have to be closed to a character before it: it gave them up, or one of its
+    /// [`Answer`]s closed them.
+    pub instead: BTreeSet<u32>,
     /// The NPC that gives it.
     pub npc: u32,
     /// The NPC that takes it back and pays for it: the same, or the one that the
@@ -96,6 +103,8 @@ pub struct Quest {
     pub payer: u32,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
     pub texts: [Speech; 13],
+    /// What the character can answer besides that to the first words of [`Text::Offer`].
+    pub answers: Vec<Answer>,
     pub goals: Vec<Goal>,
     pub drops: Drops,
     pub gold: u64,
@@ -141,6 +150,19 @@ pub type Stack = (u32, u16);
 /// what there is to do. [`Text::Reward`] can end with an answer instead, for which a quest
 /// without a reward to show is paid at once. Empty where there is no text.
 pub type Speech = Vec<String>;
+
+/// What a character can answer to who offers it a quest, and what that leads to. Where the first
+/// words of the offer have no other answer, these stand for taking it and denying it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The key of what it says.
+    pub says: String,
+    /// The key of what the NPC says to that.
+    pub reply: String,
+    /// The quest that is closed to the character from then on. If it is the one that was offered,
+    /// it does not take that, with any other it does.
+    pub closes: u32,
+}
 
 /// What is said of a quest, in the order of [`Quest::texts`].
 #[derive(Clone, Copy)]

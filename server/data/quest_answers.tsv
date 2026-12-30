@@ -1,0 +1,12 @@
+# What a character can answer to the first words of the offer of a quest of quests.tsv, besides what
+# the texts there have, and the quest that this closes to it. Where these have no answer to them, the
+# answers here stand for yes and no.
+#
+# says: the number of the text with what the character says.
+# reply: the number of the text with what the NPC says to that.
+# closes: the quest that the character cannot take from then on. If it is the one that is offered,
+#   it does not take that, with any other it does.
+#
+# quest	says	reply	closes
+QNO_CA_THIEF_5	2	3	QNO_CA_THIEF_6_2
+QNO_CA_THIEF_5	4	5	QNO_CA_THIEF_6_1

@@ -461,9 +461,25 @@ fn with_trap(trap: &str) -> Result<RefData, String> {
     )
 }
 
+/// The three where the hunt for weasels has three more texts, and the lists have `texts` for it and
+/// `answers` to its offer. The merchant asks from level 3 on, `after` other quests.
+pub(crate) fn given_answers(texts: &str, answers: &str, after: &str) -> RefData {
+    let mut tables = tables();
+    tables[5] += &talk(WEASELS, 7..=9);
+    let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
+    let takers = format!("{TIGERS}\t3\t-\t-\t{after}\n");
+    let lists = Lists {
+        quests: &list,
+        takers: &takers,
+        answers,
+        ..Lists::default()
+    };
+    listed(lists, tables).unwrap()
+}
+
 /// The three where the soldier gives his quest to who the list has as `taker`.
 pub(crate) fn given_to(taker: &str) -> RefData {
-    let takers = format!("{WEASELS}\t{taker}\n");
+    let takers = format!("{WEASELS}\t{taker}\t-\n");
     listed(
         Lists {
             quests: THREE,
@@ -642,10 +658,12 @@ fn the_three() -> [Quest; 3] {
             suit: None,
             times: 1,
             once: false,
-            after: BTreeSet::new(),
+            after: BTreeMap::new(),
+            instead: BTreeSet::new(),
             npc: 2033,
             payer: 2033,
             texts: said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
+            answers: Vec::new(),
             goals: vec![hunt("SN_CON_QNO_CH_SOLDIER_EA1_1", &[1936, 1937], 14)],
             drops: Drops::default(),
             gold: 1000,
@@ -666,10 +684,12 @@ fn the_three() -> [Quest; 3] {
             suit: None,
             times: 1,
             once: false,
-            after: BTreeSet::new(),
+            after: BTreeMap::new(),
+            instead: BTreeSet::new(),
             npc: 2010,
             payer: 2010,
             texts: said(TIGERS, [2, 2, 3, 4, 5, 0, 6, 7, 0, 0]),
+            answers: Vec::new(),
             goals: vec![pieces("SN_CON_QNO_CH_SPECIAL_1", &[1946, 1947], 7, 3955)],
             drops: Drops::default(),
             gold: 4400,
@@ -690,10 +710,12 @@ fn the_three() -> [Quest; 3] {
             suit: None,
             times: 1,
             once: false,
-            after: BTreeSet::new(),
+            after: BTreeMap::new(),
+            instead: BTreeSet::new(),
             npc: 7500,
             payer: 7500,
             texts: said(WOLVES, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0]),
+            answers: Vec::new(),
             goals: vec![hunt("SN_CON_QNO_EU_CONS_5", &[5854], 20)],
             drops: Drops::default(),
             gold: 950,
@@ -732,7 +754,14 @@ fn the_users_quests_can_be_given() {
     for quest in others {
         let code = quest.code.as_str();
         let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
-        assert!(quest.after.iter().all(given), "{code} follows another");
+        assert!(quest.after.keys().all(given), "{code} follows another");
+        assert!(
+            quest.instead.iter().all(given),
+            "{code} is there instead of another"
+        );
+        for answer in &quest.answers {
+            assert!(given(&answer.closes), "an answer to {code} closes another");
+        }
         assert!(
             placed(&quest.npc) && placed(&quest.payer),
             "{code} has no NPC"
@@ -919,7 +948,7 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
 #[test]
 fn the_list_says_what_to_wear_for_a_quest() {
     let read = |column: &str| {
-        let takers = format!("{WEASELS}\t5\t-\t{column}\n");
+        let takers = format!("{WEASELS}\t5\t-\t{column}\t-\n");
         let data = listed(
             Lists {
                 quests: THREE,
@@ -940,6 +969,32 @@ fn the_list_says_what_to_wear_for_a_quest() {
         assert_eq!(read(column), Ok(suit), "{column}");
     }
     assert!(read("smith").is_err());
+}
+
+/// The quests before one, how often each has to be done, and those that have to be closed. The
+/// user's files have the first ones for most.
+#[test]
+fn the_list_says_what_comes_before_a_quest() {
+    let read = |after: &str| {
+        let takers = format!("{WOLVES}\t5\t-\t-\t{after}\n");
+        let lists = Lists {
+            quests: THREE,
+            takers: &takers,
+            ..Lists::default()
+        };
+        let data = listed(lists, tables())?;
+        let wolves = &data.quests()[2];
+        Ok::<_, String>((wolves.after.clone(), wolves.instead.clone()))
+    };
+    let none = BTreeSet::new();
+    assert_eq!(read("-"), Ok((BTreeMap::new(), none.clone())));
+    let thrice = BTreeMap::from([(48, 3)]);
+    assert_eq!(read(&format!("{TIGERS}=3")), Ok((thrice, none)));
+    let both = (BTreeMap::from([(48, 1)]), BTreeSet::from([5]));
+    assert_eq!(read(&format!("{TIGERS}+!{WEASELS}")), Ok(both));
+    for wrong in ["QNO_NOBODY", "!QNO_NOBODY", "QNO_CH_SPECIAL_1=often"] {
+        assert!(read(wrong).is_err(), "{wrong}");
+    }
 }
 
 /// Its NPC, its monsters, and which of its texts is for what. What the list names
@@ -1478,7 +1533,7 @@ fn a_quest_can_follow_another() {
     tables[4] = tables[4].replace("Hunt 20", "Collect 20");
     let data = refdata(tables).unwrap();
     let wolves = &data.quests()[2];
-    assert_eq!(wolves.after, BTreeSet::from([48]));
+    assert_eq!(wolves.after, BTreeMap::from([(48, 1)]));
     assert_eq!(wolves.goals[0].item(), Some(3955));
 }
 
