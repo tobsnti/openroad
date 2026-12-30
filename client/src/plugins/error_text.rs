@@ -1869,6 +1869,14 @@ const GUILD: &[ErrorRow] = &[
         key: "UIIT_MSG_GUILD_ERROR_BREAK_WAR",
         fallback: "Cannot disband the guild during a war",
     },
+    // Who asks for the storage reads the name of the member instead (`hud::guild_storage`).
+    ErrorRow {
+        code: 0x4C48,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_INTERRUPT",
+        fallback:
+            "Guild member is using guild storage, so corresponding command cannot be carried out.",
+    },
     ErrorRow {
         code: 0x4C4A,
         shown: Shown::Both,
