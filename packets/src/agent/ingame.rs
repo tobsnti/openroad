@@ -3335,6 +3335,8 @@ pub const BODY_STATE_NONE: u8 = 0;
 /// The minute the five points of the gauge buy (0x70A7) `[F OpenVSRO,
 /// e404152d5]`. No capture of a vSRO server has it.
 pub const BODY_STATE_BERSERK: u8 = 1;
+/// How long a berserk lasts. No packet says it `[F OpenVSRO, e404152d5]`.
+pub const BERSERK_SECONDS: u32 = 60;
 /// Post-resurrect invulnerability (skrillax: `Untouchable`). All three captured
 /// revives set it in the same millisecond as life→alive and clear it after
 /// 6.13–6.29 s; it occurs nowhere else in the capture
