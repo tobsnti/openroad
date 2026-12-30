@@ -52,12 +52,14 @@ impl WindowModeConfig {
 /// why every reading in `docs/perf-baselines.md` was taken on it); `fifo` waits
 /// for the display's refresh, which is what most players mean by VSync.
 ///
-/// **The configured value is a request, not a fact.** Bevy falls back silently
-/// when the surface does not support a mode — `Immediate` degrades to `Fifo`
-/// with no log line at all (`bevy_render::view::window`, the `present_mode`
-/// fallback table). So a capture cannot assume it got what it asked for, and
-/// the only way to know which mode is live is to compare behaviour: at 75 Hz,
-/// `fifo` caps the frame at 13.33 ms and `immediate` does not.
+/// **The configured value is a request, not a fact.** Bevy falls back when the
+/// surface does not support a mode: `Immediate` degrades to `Fifo`, and bevy
+/// logs one `info!` line ("PresentMode Immediate requested but not available")
+/// each time it configures the surface
+/// (`bevy_render-0.20.1/src/view/window/mod.rs:509-510`). The `auto_*` modes
+/// fall back without a line, by design. So a capture cannot assume it got what
+/// it asked for; besides that line, behaviour tells: at 75 Hz, `fifo` caps the
+/// frame at 13.33 ms and `immediate` does not.
 ///
 /// The backend matters here too, not just the mode: on Windows, Vulkan has an
 /// open frame-pacing/input-latency bug specific to vsync-based present modes

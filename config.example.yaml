@@ -64,10 +64,11 @@ window_settings:
   #   auto_vsync    fifo_relaxed if available, else fifo.
   #   auto_no_vsync immediate, else mailbox, else fifo.
   #
-  # NOTE: this is a request, not a guarantee. Bevy falls back silently when the
-  # surface does not support a mode - immediate degrades to fifo with no log
-  # line - so the only way to know which mode is live is behaviour: on a 75 Hz
-  # display, fifo caps the frame at 13.33 ms and immediate does not.
+  # NOTE: this is a request, not a guarantee. Bevy falls back when the surface
+  # does not support a mode - immediate degrades to fifo - and logs it as one
+  # info line ("PresentMode Immediate requested but not available"). The auto_*
+  # modes fall back without a line. Behaviour tells too: on a 75 Hz display,
+  # fifo caps the frame at 13.33 ms and immediate does not.
   present_mode: immediate
   # Swapchain depth: how many frames the GPU may have in flight before the
   # renderer must wait for one to finish presenting. Unset uses the driver
