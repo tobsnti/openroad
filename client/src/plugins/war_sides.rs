@@ -24,7 +24,7 @@ use crate::scenes::SceneState;
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WarSide {
     /// It or the player has no guild.
-    None,
+    Neutral,
     Friend,
     /// Another guild that attacks the fortress, as that of the player does.
     Rival,
@@ -35,7 +35,7 @@ impl WarSide {
     /// `own` are the guild of the player and those of its union.
     fn of(guild: Option<u32>, own: &[u32], war: &FortressWar) -> Self {
         let (Some(guild), Some(first)) = (guild, own.first()) else {
-            return Self::None;
+            return Self::Neutral;
         };
         match (war.is_defended_by(*first), war.is_defended_by(guild)) {
             (true, true) => Self::Friend,
@@ -70,28 +70,21 @@ fn take_sides(
     mut commands: Commands,
 ) {
     let is_there = war.on && place.fortress().is_some();
-    let own: Vec<u32> = match &roster.data {
-        Some(own) if is_there => {
-            let allies = roster.allies().into_iter().map(|ally| ally.guild_id);
-            std::iter::once(own.guild_id).chain(allies).collect()
+    let allies = roster.union.iter().flat_map(|union| &union.guilds);
+    let own = roster.data.iter().map(|own| own.guild_id);
+    let own: Vec<u32> = own.chain(allies.map(|guild| guild.guild_id)).collect();
+    for (who, is_player, guild, known) in &characters {
+        let guild = guild.map(|guild| guild.0);
+        let guild = guild.or(own.first().copied().filter(|_| is_player));
+        let side = is_there.then(|| WarSide::of(guild, &own, &war));
+        if side.as_ref() == known {
+            continue;
         }
-        _ => Vec::new(),
-    };
-    for (who, is_player, guild, side) in &characters {
-        let now = is_there.then(|| {
-            let guild = guild.map(|guild| guild.0);
-            let guild = guild.or(own.first().copied().filter(|_| is_player));
-            WarSide::of(guild, &own, &war)
-        });
-        match now {
-            _ if now.as_ref() == side => {}
-            Some(now) => {
-                commands.entity(who).try_insert(now);
-            }
-            None => {
-                commands.entity(who).try_remove::<WarSide>();
-            }
-        }
+        let mut who = commands.entity(who);
+        match side {
+            Some(side) => who.try_insert(side),
+            None => who.try_remove::<WarSide>(),
+        };
     }
 }
 

@@ -462,6 +462,7 @@ fn label_color(
         RemoteEntity::Npc => colors.npc,
         RemoteEntity::Player => match standing {
             Standing::Foe => colors.enemy,
+            Standing::Rival => colors.rival,
             Standing::Outlaw(mark) => mark_color(colors, mark),
             Standing::Friend | Standing::Stranger => colors.player,
         },
@@ -1466,6 +1467,7 @@ mod tests {
         for (standing, color) in [
             (Standing::Stranger, colors.player),
             (Standing::Foe, colors.enemy),
+            (Standing::Rival, colors.rival),
             (assaulter, colors.assaulter),
             (murderer, colors.enemy),
         ] {

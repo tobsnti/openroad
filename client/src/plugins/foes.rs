@@ -109,7 +109,7 @@ impl Foes<'_, '_> {
             Ok(WarSide::Friend) => return Standing::Friend,
             Ok(WarSide::Rival) => return Standing::Rival,
             Ok(WarSide::Enemy) => return Standing::Foe,
-            Ok(WarSide::None) | Err(_) => {}
+            Ok(WarSide::Neutral) | Err(_) => {}
         }
         let worn = own.and_then(|own| self.worn.get(own).ok());
         let (Some(worn), Ok(other)) = (worn, self.worn.get(who)) else {

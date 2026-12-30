@@ -38,6 +38,8 @@ pub struct NameplateColorSettings {
     pub player: String,
     /// Foes by cape, job or guild, and murderers.
     pub enemy: String,
+    /// Who attacks the same fortress as you, for another guild.
+    pub rival: String,
     /// Who struck somebody that did nothing a moment ago.
     pub assaulter: String,
     /// Over a player of your own guild, and over yourself.
@@ -72,6 +74,7 @@ impl Default for NameplateColorSettings {
             player: "FFB2D9FF".into(),
             // [F OpenVSRO, e404152d5]
             enemy: "FFFF6262".into(),
+            rival: "FF1ABAFF".into(),
             assaulter: "FFFF58FE".into(),
             own_guild: "FFFEAD2E".into(),
             allied_guild: "FFA0FE68".into(),
@@ -97,6 +100,7 @@ pub struct NameplateColors {
     pub local_player: Color,
     pub player: Color,
     pub enemy: Color,
+    pub rival: Color,
     pub assaulter: Color,
     pub own_guild: Color,
     pub allied_guild: Color,
@@ -136,6 +140,7 @@ impl NameplateColorSettings {
             local_player: parse("local_player", &self.local_player, &defaults.local_player),
             player: parse("player", &self.player, &defaults.player),
             enemy: parse("enemy", &self.enemy, &defaults.enemy),
+            rival: parse("rival", &self.rival, &defaults.rival),
             assaulter: parse("assaulter", &self.assaulter, &defaults.assaulter),
             own_guild: parse("own_guild", &self.own_guild, &defaults.own_guild),
             allied_guild: parse("allied_guild", &self.allied_guild, &defaults.allied_guild),
