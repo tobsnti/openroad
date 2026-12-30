@@ -17,7 +17,7 @@ use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
     fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefGameWorldNpc, RefStartPos,
-    RefWorldGroup, StructureUpgrade, WorldGroupSetting,
+    RefWorldGroup, Region, StructureUpgrade, WorldGroupSetting,
 };
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::leveldata::LevelData;
@@ -729,7 +729,8 @@ impl RefData {
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "refregion.txt" {
-                data.add_regions(&decode_textdata(&std::fs::read(&path)?));
+                data.add_regions(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "fmntidgroupmapdata.txt" {
                 data.add_kinds(&decode_textdata(&std::fs::read(&path)?));
             } else if name == "leveldata.txt" {
@@ -1015,31 +1016,21 @@ impl RefData {
         }
     }
 
-    /// The rows of `refregion.txt`: in front the id of a region, signed as in
-    /// `npcpos.txt`, in the sixth column 1 where characters may fight each other
-    /// and 0 in a town [F OpenVSRO, e404152d5], and in the seventh its climate. The
-    /// client does not read the file, so its columns are named here (decision
-    /// 0017).
-    pub(crate) fn add_regions(&mut self, table: &str) {
-        for row in table.lines() {
-            let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
-            let Ok(id) = cells[0].parse().map(i16::cast_unsigned) else {
-                continue;
-            };
+    /// The rows of `refregion.txt`.
+    pub(crate) fn add_regions(&mut self, table: &str) -> Result<(), LoadError> {
+        for region in Table::<Region>::parse(table)?.rows() {
+            let id = region.id;
             self.regions.push(id);
-            if let Some(land) = cells.get(3) {
-                if EUROPE.contains(land) {
-                    self.european.insert(id);
-                }
-                self.lands.insert(id, (*land).to_owned());
+            if EUROPE.contains(&region.land.as_str()) {
+                self.european.insert(id);
             }
-            if cells.get(5) == Some(&"1") {
+            if region.battlefield {
                 self.battlefields.insert(id);
             }
-            if let Some(climate) = cells.get(6).and_then(|cell| cell.parse().ok()) {
-                self.region_climates.insert(id, climate);
-            }
+            self.lands.insert(id, region.land.clone());
+            self.region_climates.insert(id, region.climate);
         }
+        Ok(())
     }
 
     /// The rows of `fmntidgroupmapdata.txt`: 1, a kind of goods from the tree of
@@ -1840,23 +1831,24 @@ impl RefData {
         Some((row.structure_kind()?, ordinary(row)))
     }
 
-    /// Whether the original client reads a fortress's two bytes when an
-    /// entity of model `ref_id` is selected: for an NPC row and a TID1 4 row
-    /// whose fortress `siegefortress.txt` lists [V original handler]. The TID1
-    /// 4 rows of the user's data are the gate buildings of
-    /// `teleportbuilding.txt`.
-    pub fn in_listed_fortress(&self, ref_id: u32) -> bool {
-        let listed = |name: &str| self.fortresses.rows().iter().any(|f| f.codename == name);
-        if let Some(row) = self.row(ref_id) {
-            let typed = matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _)));
-            return typed && row.fortress().is_some_and(listed);
-        }
-        let building = i32::try_from(ref_id)
-            .ok()
-            .and_then(|owner| self.teleports.buildings.get(&owner));
-        building
-            .and_then(|b| b.fortress.as_deref())
-            .is_some_and(listed)
+    /// The fortress that taxes the entity of model `ref_id`: that of an NPC row or a TID1 4 row,
+    /// if `siegefortress.txt` lists it. When such an entity is selected, the original client
+    /// reads two bytes for the tax [V original handler]. The TID1 4 rows of the user's data are
+    /// the gate buildings of `teleportbuilding.txt`.
+    pub fn fortress_of(&self, ref_id: u32) -> Option<u32> {
+        let name = match self.row(ref_id) {
+            Some(row) if matches!(row.type_ids(), Some((1, 2, 2, _) | (4, _, _, _))) => {
+                row.fortress()
+            }
+            Some(_) => None,
+            None => {
+                let owner = i32::try_from(ref_id).ok()?;
+                self.teleports.buildings.get(&owner)?.fortress.as_deref()
+            }
+        };
+        let name = name?;
+        let mut fortresses = self.fortresses.rows().iter();
+        Some(fortresses.find(|row| row.codename == name)?.id)
     }
 
     /// The characterdata row `ref_id` of a player's model, as far as the
@@ -2434,8 +2426,8 @@ mod tests {
     fn a_region_is_read_by_its_id() {
         let mut data = RefData::default();
         let dungeon = "-32767\t0\t0\tWest_China\t?\t1\t1005\t-1\r\n";
-        let jangan = "25000\t168\t97\tCHINA\tTown_Jangan\t0\r\n";
-        data.add_regions(&(dungeon.to_owned() + jangan));
+        let jangan = "25000\t168\t97\tCHINA\tTown_Jangan\t0\t1001\t-1\r\n";
+        data.add_regions(&(dungeon.to_owned() + jangan)).unwrap();
         assert_eq!(data.regions, [0x8001, 25000]);
         assert_eq!(
             [0x8001, 25000].map(|id| data.is_battlefield(id)),
@@ -2443,7 +2435,7 @@ mod tests {
         );
         assert_eq!(
             (data.climate_of(0x8001), data.climate_of(25000)),
-            (Some(1005), None)
+            (Some(1005), Some(1001))
         );
     }
 

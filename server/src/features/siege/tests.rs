@@ -7,6 +7,7 @@ mod officers;
 mod portal;
 mod rise;
 mod structures;
+mod taxes;
 mod war;
 mod winch;
 
@@ -27,6 +28,8 @@ use crate::store::{Character, Position};
 const GENERAL: u32 = 2021;
 /// The official of its fortress. The one of the bandits' is not in this world.
 const OFFICIAL: u32 = 19498;
+/// The manager of its fortress.
+const MANAGER: u32 = 19499;
 
 /// The fortresses of Jangan and of the bandits, each with places for four.
 fn refdata() -> RefData {
@@ -35,7 +38,11 @@ fn refdata() -> RefData {
 
 fn town_data(mut refdata: RefData) -> RefData {
     let of_jangan = "NPC_CH_FORTRESS_OFFICIAL";
-    for (npc, name) in [(GENERAL, "NPC_CH_GENARAL_SP"), (OFFICIAL, of_jangan)] {
+    for (npc, name) in [
+        (GENERAL, "NPC_CH_GENARAL_SP"),
+        (OFFICIAL, of_jangan),
+        (MANAGER, "NPC_CH_FORTRESS_MANAGER1"),
+    ] {
         refdata.add_characters(&npc_row(npc, name)).unwrap();
         let there = format!("{npc}\t25000\t990.0\t0.0\t1419.0\r\n");
         refdata.add_npcs(&there).unwrap();

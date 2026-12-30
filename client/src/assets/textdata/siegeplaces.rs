@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use sro_formats::object_ifo::NamedObject;
 use sro_textdata::characterdata::{CharacterDataRow, StructureKind};
 use sro_textdata::gameworld::{
-    fortress_of_world, EventZone, GameWorld, StructureUpgrade, WorldSetting,
+    fortress_areas, fortress_of_world, EventZone, GameWorld, Region, StructureUpgrade, WorldSetting,
 };
 use sro_textdata::siegefortress::Fortress;
 use sro_textdata::{LoadError, Table};
@@ -42,31 +42,41 @@ pub struct FortressPlaces {
     places: Vec<BuildPlace>,
     /// The fortress of each gate, by the name of its place.
     gates: HashMap<String, u32>,
+    /// The fortress that each region lies in.
+    regions: HashMap<u16, u32>,
 }
 
 impl FortressPlaces {
-    /// From the rows of `eventzonedata.txt`, `gameworlddata.txt`, `gameworldconfigdata.txt` and
-    /// `siegestructupgradedata.txt`, in that order, and the lines of `objectstring.ifo`. A place
-    /// of no fortress in `fortresses`, or that the map does not name, is left out.
+    /// From the rows of `eventzonedata.txt`, `gameworlddata.txt`, `gameworldconfigdata.txt`,
+    /// `siegestructupgradedata.txt` and `refregion.txt`, in that order, and the lines of
+    /// `objectstring.ifo`. A place of no fortress in `fortresses`, or that the map does not name,
+    /// is left out.
     pub fn parse(
-        tables: [&str; 4],
+        tables: [&str; 5],
         objects: &str,
         fortresses: &Table<Fortress>,
     ) -> Result<Self, LoadError> {
-        let [zones, worlds, settings, upgrades] = tables;
+        let [zones, worlds, settings, upgrades, regions] = tables;
         let zones = Table::<EventZone>::parse(zones)?;
         let worlds = Table::<GameWorld>::parse(worlds)?;
         let settings = Table::<WorldSetting>::parse(settings)?;
         let upgrades = Table::<StructureUpgrade>::parse(upgrades)?;
+        let regions = Table::<Region>::parse(regions)?;
         let on_map: HashMap<String, NamedObject> = objects
             .lines()
             .filter_map(NamedObject::parse)
             .map(|object| (object.name.clone(), object))
             .collect();
-        let fortress_id = |zone: &EventZone| {
-            let fortress = fortress_of_world(&worlds, &settings, &zone.world)?;
+        let id_of = |fortress: &str| {
             let mut known = fortresses.rows().iter();
             Some(known.find(|row| row.codename == fortress)?.id)
+        };
+        let fortress_id =
+            |zone: &EventZone| id_of(fortress_of_world(&worlds, &settings, &zone.world)?);
+        let areas: HashMap<&str, &str> = fortress_areas(&settings).collect();
+        let region = |region: &Region| {
+            let fortress = areas.get(region.land.as_str())?;
+            Some((region.id, id_of(fortress)?))
         };
         let gate = |zone: &EventZone| {
             let fortress_id = fortress_id(zone).filter(|_| zone.kind == "GATE")?;
@@ -100,7 +110,13 @@ impl FortressPlaces {
         Ok(Self {
             places: zones.rows().iter().filter_map(place).collect(),
             gates: zones.rows().iter().filter_map(gate).collect(),
+            regions: regions.rows().iter().filter_map(region).collect(),
         })
+    }
+
+    /// The fortress that `region` lies in.
+    pub fn fortress_at(&self, region: u16) -> Option<u32> {
+        self.regions.get(&region).copied()
     }
 
     /// The places for `kind`.
@@ -111,6 +127,12 @@ impl FortressPlaces {
     #[cfg(test)]
     pub fn with(mut self, place: BuildPlace) -> Self {
         self.places.push(place);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_region(mut self, region: u16, fortress_id: u32) -> Self {
+        self.regions.insert(region, fortress_id);
         self
     }
 
@@ -141,6 +163,7 @@ mod tests {
     const WORLDS: &str = "2\tINS_FORT_JA\t0\t1\t300\tGROUP_FORTRESS_JANGAN\t\n\
         4\tINS_FORT_HT\t0\t1\t300\tGROUP_FORTRESS_HOTAN\t\n";
     const SETTINGS: &str = "GROUP_FORTRESS_JANGAN\tREF_SIEGE_FORTRESS\tSTRING\tFORTRESS_JANGAN\t\n\
+        GROUP_FORTRESS_JANGAN\tREF_REGION_BIND_ASSOC_SERVER\tSTRING\tFORT_JA_AREA\t\n\
         GROUP_FORTRESS_HOTAN\tREF_SIEGE_FORTRESS\tSTRING\tFORTRESS_HOTAN\t\n";
     const UPGRADES: &str = "1\tSTRUCTURE_HEADQUARTERS_00\tSTRUCTURE_HEADQUARTERS_00\t\
         STRUCTURE_HEADQUARTERS_01\txxx\txxx\txxx\t\n\
@@ -163,7 +186,10 @@ mod tests {
     #[test]
     fn a_fortress_knows_where_a_command_post_and_a_barricade_are_built() {
         let fortresses = Table::<Fortress>::parse(FORTRESSES).unwrap();
-        let tables = [ZONES, WORLDS, SETTINGS, UPGRADES];
+        // The region of its manager, and the one of the official in the town.
+        let regions = "17990\t70\t70\tFORT_JA_AREA\t????\t1\t1001\n\
+            25256\t168\t98\tCHINA\t????\t0\t1001\n";
+        let tables = [ZONES, WORLDS, SETTINGS, UPGRADES, regions];
         let places = FortressPlaces::parse(tables, OBJECTS, &fortresses).unwrap();
         let place = |id, kind, shows: &str, region, at| BuildPlace {
             id,
@@ -194,5 +220,9 @@ mod tests {
         assert_eq!(posts, [&post]);
         let gate = ("STRUCTURE_POS_JA_GATE_01".to_owned(), 1);
         assert_eq!(places.gates, HashMap::from([gate]));
+        assert_eq!(
+            [17990, 25256].map(|at| places.fortress_at(at)),
+            [Some(1), None]
+        );
     }
 }

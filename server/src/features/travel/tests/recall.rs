@@ -27,7 +27,9 @@ fn three() -> (World, [(SessionId, u32); 3]) {
     let cast = [("Ada", 1800.0), ("Bela", 100.0), ("Cleo", 100.0)];
     let cast = cast.map(|(name, x)| character(name, x, 1419.0)).to_vec();
     let mut refdata = RefData::default();
-    refdata.add_regions(&format!("{}\t0\t0\tx\tx\t1\t1\t-1\n", REGION + 1));
+    refdata
+        .add_regions(&format!("{}\t0\t0\tx\tx\t1\t1\t-1\n", REGION + 1))
+        .unwrap();
     let (world, who) = shard(refdata, extra, cast);
     (world, who.try_into().expect("three came in"))
 }

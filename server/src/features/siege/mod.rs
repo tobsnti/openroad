@@ -7,7 +7,7 @@
 //! never out of date, and a guild that is no more holds nothing. A fortress changes hands in
 //! the war for them ([`war`]), or by the admin command `fortress`. The war comes when its plan
 //! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
-//! it comes back to its side ([`rise`]).
+//! it comes back to its side ([`rise`]). Who holds one has the taxes of its town ([`taxes`]).
 
 pub(crate) mod api;
 mod applications;
@@ -18,6 +18,7 @@ mod portal;
 mod rise;
 mod structures;
 mod tables;
+mod taxes;
 #[cfg(test)]
 mod tests;
 mod war;
@@ -40,6 +41,7 @@ pub(crate) fn register(r: &mut Registrar) {
     portal::register(r);
     rise::register(r);
     structures::register(r);
+    taxes::register(r);
     war::register(r);
 }
 
@@ -64,10 +66,12 @@ fn tell_all(world: &mut World, uid: u32) {
     let held = fortresses.iter().find(|held| Some(held.guild_id) == guild);
     let applied = guild.and_then(|guild| applications::of(world, guild));
     let held = held.map(|held| held.fortress_id);
+    let phases = u8::from(war::is_on(world))
+        | u8::from(calendar::takes_applications(world)) << 1
+        | u8::from(calendar::takes_taxes(world)) << 2;
     let list = SiegeUpdate::Fortresses {
         own_fortress: held.or(applied.map(|its| its.fortress)).unwrap_or(0),
-        // The bit 4 is for the taxes, which nobody can set yet.
-        phases: u8::from(war::is_on(world)) | u8::from(calendar::takes_applications(world)) << 1,
+        phases,
         fortresses,
     };
     world.send(session, Packet::SiegeUpdate(list));

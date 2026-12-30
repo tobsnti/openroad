@@ -71,7 +71,10 @@ fn buy(
     }
     let c = character(world, uid);
     let bought = landing(c, &good, quantity).ok_or(NO_ROOM)?;
-    let cost = good.price * u64::from(quantity);
+    let price = good.price * u64::from(quantity);
+    let store = world.npc(npc).map_or(0, |npc| npc.ref_id);
+    let tax = world.tax(store, uid, price);
+    let cost = price.saturating_add_signed(tax);
     if cost > c.gold {
         return Err(NOT_ENOUGH_GOLD);
     }
@@ -87,6 +90,7 @@ fn buy(
     c.gold -= cost;
     c.bag.extend(bought);
     tell_gold(world, uid, 0);
+    world.take_tax(store, tax);
     for (pay, due) in dues {
         pay(world, uid, due);
     }

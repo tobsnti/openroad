@@ -78,9 +78,9 @@ fn sell(
     }
     let store = counter(world, uid, npc, STORE_OPTION)?;
     let held = in_slot(&c.bag, slot).ok_or(NOTHING_THERE)?;
-    let paid = offer(world, uid, store, &held, quantity)?;
+    let price = offer(world, uid, store, &held, quantity)?;
     market::stock_up(world, npc, held.ref_id, quantity);
-    pay(world, uid, held.ref_id, quantity, paid);
+    let paid = pay(world, uid, store, held.ref_id, quantity, price);
     let c = &mut world.player_mut(uid).expect("found above").character;
     let item = take(&mut c.bag, slot, quantity);
     let number = keep(world, uid, item, paid);
@@ -88,8 +88,8 @@ fn sell(
     Ok(InventoryOperationResult::sell(slot, quantity, npc, number))
 }
 
-/// What the model `store` pays the character `uid` for `quantity` of `held`, or the
-/// code of the refusal.
+/// What the model `store` pays the character `uid` for `quantity` of `held` before the tax, or
+/// the code of the refusal.
 pub(super) fn offer(
     world: &World,
     uid: u32,
@@ -123,17 +123,29 @@ pub(super) fn take(items: &mut Vec<Item>, slot: u8, quantity: u16) -> Item {
     }
 }
 
-/// The character `uid` gets the gold for `quantity` of the item `ref_id`, which it still has. A
-/// party shares what trade goods bring.
-pub(super) fn pay(world: &mut World, uid: u32, ref_id: u32, quantity: u16, paid: u64) {
-    let Some(profit) = trade::profit(world.refdata(), ref_id, quantity, paid) else {
-        return receive(world, uid, paid);
+/// The character `uid` gets the gold for `quantity` of the item `ref_id`, which it still has, at
+/// the model `store`: their `price` without the tax. A party shares what trade goods bring.
+pub(super) fn pay(
+    world: &mut World,
+    uid: u32,
+    store: u32,
+    ref_id: u32,
+    quantity: u16,
+    price: u64,
+) -> u64 {
+    let tax = world.tax(store, uid, price);
+    world.take_tax(store, tax);
+    let paid = price.saturating_sub_signed(tax);
+    let Some(profit) = trade::profit(world.refdata(), ref_id, quantity, price) else {
+        receive(world, uid, paid);
+        return paid;
     };
     let (profit, shares) = trade::shared(world, uid, profit, paid);
     for (uid, gold) in shares {
         receive(world, uid, gold);
     }
     world.traded(uid, paid, profit);
+    paid
 }
 
 fn receive(world: &mut World, uid: u32, gold: u64) {

@@ -197,7 +197,9 @@ fn a_transport_goes_on_in_a_direction() {
 fn a_transport_is_for_a_trader_or_a_thief_who_has_none() {
     for (battlefield, thief) in [(0, Err(0x1895)), (1, Ok(()))] {
         let mut refdata = refdata();
-        refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t{battlefield}\t1\t-1\n"));
+        refdata
+            .add_regions(&format!("{REGION}\t0\t0\tx\tx\t{battlefield}\t1\t-1\n"))
+            .unwrap();
         let (world, who) = shard(refdata, |_| {}, vec![hero()]);
         let mut scene = Scene { world, who };
         let who = scene.who[0];

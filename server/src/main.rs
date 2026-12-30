@@ -464,13 +464,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
             }
         }
-        Some("applications") => {
+        Some(what @ ("applications" | "taxes")) => {
             let open = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
                 ["on"] => true,
                 ["off"] => false,
-                _ => return json!({"ok": false, "error": "usage: applications <on|off>"}),
+                _ => return json!({"ok": false, "error": format!("usage: {what} <on|off>")}),
             };
-            match running.act(move |world| server::take_applications(world, open)) {
+            let take = match what {
+                "taxes" => server::take_taxes,
+                _ => server::take_applications,
+            };
+            match running.act(move |world| take(world, open)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "it is so already"}),
             }

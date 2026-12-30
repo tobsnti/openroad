@@ -75,8 +75,8 @@ fn select(
         tail.put_u16_le(gate.map_or(STRUCTURE_DESTROYED, |(_, gate)| gate.state));
     }
     tail.put_u8(0);
-    if world.refdata().in_listed_fortress(ref_id) {
-        tail.put_u16_le(0);
+    if world.refdata().fortress_of(ref_id).is_some() {
+        tail.put_i16_le(world.tax_percent(ref_id, None));
     }
     tail.put_slice(&world.greeting(character, uid));
     let answer = SelectEntityResponse {

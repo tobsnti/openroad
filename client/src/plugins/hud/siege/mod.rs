@@ -1,13 +1,14 @@
 //! What the player hears and reads of the war for the fortresses: the notices of its plan, of a
 //! seal that falls, of a structure that is destroyed and of an application ([`news`]), the two
 //! counters of the war in the window of the player ([`countdown`]), the window in which the
-//! master of a guild applies for it ([`apply`]), and the button that takes a barricade down
-//! ([`barricade`]).
+//! master of a guild applies for it ([`apply`]), the button that takes a barricade down
+//! ([`barricade`]), and the window of the taxes of a fortress ([`taxes`]).
 
 mod apply;
 mod barricade;
 mod countdown;
 mod news;
+mod taxes;
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -18,7 +19,7 @@ use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// The name of a fortress, by its id in `siegefortress.txt`.
-fn fortress_name(tables: &Tables, fortress_id: u32) -> Option<&str> {
+pub fn fortress_name(tables: &Tables, fortress_id: u32) -> Option<&str> {
     let fortress = tables.fortresses.get(fortress_id)?;
     tables.text_names.name(&fortress.name_key)
 }
@@ -47,19 +48,69 @@ impl Plugin for SiegeHudPlugin {
     fn build(&self, app: &mut App) {
         let told = (
             news::tell_war_news,
-            news::tell_removals,
+            news::tell_answers,
             barricade::show_button,
             countdown::tell_countdowns,
             countdown::spawn_icon,
             countdown::show_icon,
         );
-        let window = (apply::show_window, apply::show_contents).chain();
+        let applying = (apply::show_window, apply::show_contents).chain();
+        let taxes = (taxes::show_window, taxes::show_contents).chain();
         app.add_systems(
             OnEnter(SceneState::GameWorld),
-            (countdown::request_layout, apply::request_layouts),
+            (
+                countdown::request_layout,
+                apply::request_layouts,
+                taxes::request_layout,
+            ),
         )
-        .add_systems(OnExit(SceneState::GameWorld), apply::close)
-        .add_systems(Update, told.run_if(in_state(SceneState::GameWorld)))
-        .add_systems(Update, window.run_if(in_state(SceneState::GameWorld)));
+        .add_systems(OnExit(SceneState::GameWorld), (apply::close, taxes::close))
+        .add_systems(
+            Update,
+            (told, applying, taxes).run_if(in_state(SceneState::GameWorld)),
+        );
+    }
+}
+
+#[cfg(test)]
+pub(super) mod test {
+    use packets::agent::siege_request::{SiegeDone, SiegeResponse};
+    use sro_textdata::names::TextdataNames;
+    use sro_textdata::Table;
+
+    use super::*;
+    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::assets::textdata::test_row;
+    use crate::plugins::textdata::{ClientCharacterData, ClientTextNames};
+
+    /// An NPC of a fortress says yes to what the player asked.
+    pub fn hear(app: &mut App, done: SiegeDone) {
+        app.world_mut().write_message(SiegeResponse::Done(done));
+        for _ in 0..3 {
+            app.update();
+        }
+    }
+
+    /// The number of an NPC in `characterdata` that pays the fortress of Jangan.
+    pub const NPC: u32 = 2001;
+
+    /// The fortress of Jangan, by its row of `siegefortress.txt` and its name, and an NPC of it.
+    pub fn jangan() -> Tables {
+        let row = "1\t1\tFORTRESS_JANGAN\t????\tSN_FORTRESS_JANGAN\tGATE_CH\t0\t300\t30\t25\t63\t1000000\tetc\\fort_jangan.ddj\tNPC_CH_FORTRESS_OFFICIAL\t";
+        let names = [(
+            "SN_FORTRESS_JANGAN".to_owned(),
+            "Jangan Fortress".to_owned(),
+        )];
+        let mut npc = vec![String::from("0"); 105];
+        npc[1] = NPC.to_string();
+        npc[55] = "FORTRESS_JANGAN".to_owned();
+        let npc: CharacterDataRow = test_row(npc);
+        let npcs = CharacterData([(NPC as i32, npc)].into());
+        Tables {
+            fortresses: Table::parse(row).expect("a row of siegefortress.txt"),
+            text_names: ClientTextNames::from_table(TextdataNames(names.into())),
+            character_data: ClientCharacterData::from_table(npcs),
+            ..default()
+        }
     }
 }

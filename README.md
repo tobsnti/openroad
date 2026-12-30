@@ -46,7 +46,7 @@ commit they show, the films are the files of two releases,
 | **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
 | **Game masters** | Commands for rights, travel, monsters, items and announcements, with a console in the client |
 
-**Not there yet:** the rest of the fortress war: signing up, a timetable, taxes and upgrades. Some European skills are missing. This is early development:
+**Not there yet:** the rest of the fortress war: upgrades, hired guards and ranks. Some European skills are missing. This is early development:
 expect rough edges.
 
 The client is not tied to our server. Against a real vSRO server, login, character select,

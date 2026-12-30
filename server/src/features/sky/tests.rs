@@ -22,7 +22,9 @@ const DELTA: u16 = REGION + 2;
 fn refdata() -> RefData {
     let mut refdata = RefData::default();
     let region = |id: u16, climate: u32| format!("{id}\t0\t0\tx\tx\t1\t{climate}\t-1\n");
-    refdata.add_regions(&(region(REGION, 1) + &region(WET, 2) + &region(DELTA, 4001)));
+    refdata
+        .add_regions(&(region(REGION, 1) + &region(WET, 2) + &region(DELTA, 4001)))
+        .unwrap();
     let rows = "1\t1\t180\t1\t60\t600000\t0\t0\t0\t0\t120\t0\t100\n\
                 2\t2\t100\t1\t60\t600000\t0\t0\t0\t0\t0\t0\t0\n\
                 4001\t2\t100\t1\t60\t600000\t0\t0\t0\t0\t0\t0\t0\n";

@@ -274,7 +274,9 @@ fn a_bomb_hits_the_character_that_is_selected() {
 #[test]
 fn no_bomb_is_thrown_outside_a_town() {
     let mut refdata = refdata("");
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let (mut world, [(hero, _), (_, hers)]) = throwers(refdata);
     select(&mut world, hero, hers);
     let refused = [wire(ItemUseResponse::Error { code: NOT_IN_TOWN })];

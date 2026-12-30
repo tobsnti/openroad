@@ -45,6 +45,7 @@ fn prompt(ref_id: i32, npc_id: u32, tables: &Tables) -> Option<QuantityPrompt> {
         ref_id,
         name: name.unwrap_or("?").to_string(),
         prices: vec![(ShopCurrency::Gold, price)],
+        tax: 0,
         max: 1,
         npc_id,
     })
