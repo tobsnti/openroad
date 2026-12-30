@@ -1,7 +1,8 @@
-//! A leap (`'tele'`, the ghost walk): the skill goes out for the place on the ground under the
-//! pointer, and the server answers with the one where it ends. Its caster runs there, faster than
-//! anyone walks, rather than being there at once, and what his skill shows is left standing
-//! behind him all along the way [F OpenVSRO, e404152d5].
+//! A leap: a skill that brings its caster to another place, and only the server says to which.
+//! The ghost walk (`'tele'`) and the teleport (`'tel2'`) go out for the place on the ground under
+//! the pointer, the charge (`'tel3'`) for a target. A teleport is over at once. On the other two
+//! he runs, faster than anyone walks, and what his skill shows is left standing behind him all
+//! along the way [F OpenVSRO, e404152d5].
 
 use std::f32::consts::PI;
 
@@ -11,6 +12,7 @@ use packets::agent::ingame::{ActionKind, HitPosition};
 use packets::agent::prelude::ObjectActionUpdate;
 
 use super::{ActiveAttack, FaceTarget};
+use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::EffectPhase;
 use crate::plugins::cursor::GameCursorCamera;
 use crate::plugins::dungeon::ActiveDungeon;
@@ -33,6 +35,15 @@ const AHEAD: f32 = 500.0;
 /// After every so many units of a leap something is left standing [F OpenVSRO, e404152d5].
 const APART: f32 = 20.0;
 
+/// Whether the skill of `row` is a leap.
+pub(crate) fn is_leap(row: &SkillDataRow) -> bool {
+    is_for_a_place(row) || row.param("tel3").is_some()
+}
+
+fn is_for_a_place(row: &SkillDataRow) -> bool {
+    ["tele", "tel2"].iter().any(|key| row.param(key).is_some())
+}
+
 /// What a leap is aimed with.
 #[derive(SystemParam)]
 pub struct Aim<'w, 's> {
@@ -45,9 +56,10 @@ pub struct Aim<'w, 's> {
 }
 
 impl Aim<'_, '_> {
-    /// The place that a cast of `skill` is for, if it is a leap.
+    /// The place that a cast of `skill` is for, if it is a leap to one.
     pub fn place(&self, skill: u32) -> Option<HitPosition> {
-        self.tables.skill_data.get(&(skill as i32))?.param("tele")?;
+        let row = self.tables.skill_data.get(&(skill as i32))?;
+        is_for_a_place(row).then_some(())?;
         let ray = self.cameras.iter().find_map(|camera| camera.cursor_ray)?;
         let goal = match self.ground.cast(&ray) {
             Some(hit) => hit.point,
@@ -70,8 +82,9 @@ pub(super) struct Trail {
     next: f32,
 }
 
-/// Whoever leaps runs to where that ends, turned that way, and is done with whom it fought. All
-/// that its skill does goes on until then.
+/// Whoever leaps comes to where that ends, and is done with whom it fought unless it charges at
+/// one. Whoever runs there is turned that way, and all that a ghost walk does goes on until then.
+/// What the others do shows as with any other skill.
 pub(super) fn run_leaps(
     mut updates: MessageReader<ObjectActionUpdate>,
     net: Res<NetworkEntities>,
@@ -88,7 +101,8 @@ pub(super) fn run_leaps(
             source,
             skill_id,
             instance,
-            kind: ActionKind::Teleport { to },
+            target,
+            kind: ActionKind::Leap { to, runs, damage },
             ..
         } = update
         else {
@@ -97,31 +111,41 @@ pub(super) fn run_leaps(
         let Some(body) = net.get(*source) else {
             continue;
         };
+        let foe = net.get(*target).and_then(|foe| bodies.get(foe).ok());
+        let foe = foe.map(|(place, _)| place.translation);
         let Ok((mut transform, own)) = bodies.get_mut(body) else {
             continue;
         };
         let to = server_position_to_sro(to.region, to.x as f32, to.y as f32, to.z as f32);
         let to = origin.to_render(to);
-        let way = (to - transform.translation).xz();
-        if way != Vec2::ZERO {
-            transform.rotation = Quat::from_rotation_y(way.x.atan2(way.y) + PI);
+        let way = (to - transform.translation).xz().length();
+        let left = if *runs { way / SPEED } else { 0.0 };
+        commands.entity(body).try_insert(Thrown { to, left });
+        if *target == 0 {
+            commands.entity(body).try_remove::<FaceTarget>();
+            if own {
+                active.target = None;
+            }
         }
-        if own {
-            active.target = None;
+        if !runs {
+            continue;
         }
-        let left = way.length() / SPEED;
-        commands
-            .entity(body)
-            .try_remove::<FaceTarget>()
-            .try_insert(Thrown { to, left });
+        // Who charges at one too near steps back from it, and still looks at it.
+        let ahead = (foe.unwrap_or(to) - transform.translation).xz();
+        if ahead != Vec2::ZERO {
+            transform.rotation = Quat::from_rotation_y(ahead.x.atan2(ahead.y) + PI);
+        }
 
         let Some(look) = resolve_online_swing(*skill_id, &tables.skill_data, &tables.skill_effects)
         else {
             continue;
         };
-        if let Some(efp) = left_behind(&look.codename, &tables) {
-            let next = way.length() - APART;
+        if let Some(efp) = left_behind(&look.codename, damage.is_some(), &tables) {
+            let next = way - APART;
             commands.entity(body).try_insert(Trail { efp, next });
+        }
+        if damage.is_some() {
+            continue;
         }
         let mut swing = look.by(body, *skill_id, None);
         // It takes as long as the way does, whatever the tempo of its caster.
@@ -133,11 +157,15 @@ pub(super) fn run_leaps(
     }
 }
 
-/// What stands behind who leaps with the skill of `codename`: that of the row which begins last
-/// on the way, the lightning of the ghost walk.
-fn left_behind(codename: &str, tables: &Tables) -> Option<String> {
+/// What stands behind who runs with the skill of `codename`: that of the row which begins last
+/// on the way, the lightning of the ghost walk. Who `strikes` is at that from the first step.
+fn left_behind(codename: &str, strikes: bool, tables: &Tables) -> Option<String> {
     let mut rows = tables.skill_effects.get(codename)?.emissions.iter();
-    let last = rows.rfind(|row| matches!(row.phase, EffectPhase::Ready | EffectPhase::Wait))?;
+    let last = rows.rfind(|row| match row.phase {
+        EffectPhase::Ready | EffectPhase::Wait => true,
+        EffectPhase::Shot => strikes && row.start_event == 0,
+        _ => false,
+    })?;
     Some(last.efp_path.clone())
 }
 

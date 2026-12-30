@@ -22,6 +22,7 @@ use crate::assets::textdata::skilleffect::{
     slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission, SkillEntry,
 };
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
+use crate::plugins::combat::leap::is_leap;
 use crate::plugins::combat::{
     ActiveAttack, AttackOrder, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
 };
@@ -1271,7 +1272,7 @@ pub fn dispatch_casts(
                     );
                 } else if !slot.occupied()
                     // Where a leap goes the server alone says.
-                    && row.is_none_or(|row| row.param("tele").is_none())
+                    && !row.is_some_and(is_leap)
                     && within_cast_range(
                         caster,
                         wire_target,

@@ -16,7 +16,7 @@ mod afterimage;
 mod hit_effects;
 mod hit_shakes;
 pub(crate) mod hit_sounds;
-mod leap;
+pub(crate) mod leap;
 mod orbs;
 
 use packets::agent::prelude::{
@@ -824,10 +824,7 @@ fn on_object_action_update(
             }
             continue;
         };
-        if let ActionKind::Attack {
-            damage: Some(damage),
-        } = kind
-        {
+        if let Some(damage) = kind.damage() {
             if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                 continue;
             }
@@ -866,8 +863,13 @@ fn on_object_action_update(
                 }
             }
         }
-        // A leap shows what it does by itself ([`leap::run_leaps`]).
-        if matches!(kind, ActionKind::Teleport { .. }) {
+        // A ghost walk shows what it does by itself ([`leap::run_leaps`]).
+        if let ActionKind::Leap {
+            runs: true,
+            damage: None,
+            ..
+        } = kind
+        {
             continue;
         }
         // Of an attack that the data has no look for a blow is seen all the same.
@@ -878,12 +880,9 @@ fn on_object_action_update(
             };
             matches!(kind, ActionKind::Attack { .. }).then_some(blow)
         });
-        let damage = match kind {
-            ActionKind::Attack { damage } => damage.as_ref(),
-            // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071.
-            ActionKind::None | ActionKind::Teleport { .. } => None,
-        };
+        // kind-None cast starts (and self-buffs): skill presentation
+        // only, the damage follows in 0xB071.
+        let damage = kind.damage();
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,
         // off the packet itself, rather than off the swing presentation — every
@@ -1338,10 +1337,7 @@ fn on_skill_end(
                 target,
                 kind,
             } => {
-                if let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                {
+                if let Some(damage) = kind.damage() {
                     if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                         continue;
                     }
@@ -1352,10 +1348,7 @@ fn on_skill_end(
                 if local_uid.is_some() && info.as_ref().map(|i| i.source) == local_uid {
                     local_ends.write(LocalCastEnded);
                 }
-                let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                else {
+                let Some(damage) = kind.damage() else {
                     continue;
                 };
                 let queued = queue_damage_popups(
