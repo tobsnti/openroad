@@ -34,7 +34,7 @@ use packets::agent::guild::{GuildData, GuildMember};
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::members::MembersHost;
 use crate::plugins::hud::community::page::{
-    caption, label_static, race_mark, spawn_long_text, text_font,
+    label_static, race_mark, spawn_long_text, spawn_window_button, text_font,
 };
 use crate::plugins::hud::community::rights::RightsHost;
 use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, text_line, tiles};
@@ -238,13 +238,9 @@ const NOTICE_TEXT_RECT: (f32, f32, f32, f32) = (27.0, 27.0, 371.0, 101.0);
 const NOTICE_SCROLL_RECT: (f32, f32, f32, f32) = (406.0, 32.0, 16.0, 75.0);
 /// `_BG_01:CIFNormalTile` (`:91`, `16,140,408,21`) — `com_bg_tile_b.ddj`.
 const NOTICE_BG01_RECT: (f32, f32, f32, f32) = (16.0, 140.0, 408.0, 21.0);
-/// `_BUTTON:CIFButton` (`:53`, `182,145,0,0`) — art-sized `com_button.ddj`,
-/// measured 76x24, FontColor `255,255,245,218`, Text `UIIS_CTL_CONFIRM`. It
+/// `_BUTTON:CIFButton` (`:53`, `182,145,0,0`), Text `UIIS_CTL_CONFIRM`. It
 /// closes the pane, which is the only thing a read pane's OK can do.
-const NOTICE_OK_RECT: (f32, f32, f32, f32) = (182.0, 145.0, 76.0, 24.0);
-const NOTICE_OK_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
-/// `FontColor=255,255,245,218` — the read pane's Confirm caption.
-pub(super) const NOTICE_OK_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
+const NOTICE_OK_AT: (f32, f32) = (182.0, 145.0);
 
 /// Which of its three panes the lower half of the page shows. The original gives
 /// them one place, and only one of them stands there.
@@ -577,21 +573,9 @@ pub fn spawn_guild_page(
             );
             let places = (NOTICE_TEXT_RECT, NOTICE_SCROLL_RECT);
             spawn_long_text(pane, asset_server, places, text, s);
-            pane.spawn((
-                Button,
-                Hovered::default(),
-                abs_node(NOTICE_OK_RECT, s),
-                ImageNode {
-                    image: asset_server.load(NOTICE_OK_DDJ),
-                    image_mode: NodeImageMode::Stretch,
-                    ..default()
-                },
-            ))
-            .observe(on_notice_confirm)
-            .with_children(|button| {
-                let text = ui_strings.get_or("UIIS_CTL_CONFIRM", "OK");
-                button.spawn(caption(text, &font, NOTICE_OK_COLOR, s));
-            });
+            let text = ui_strings.get_or("UIIS_CTL_CONFIRM", "Confirm");
+            spawn_window_button(pane, asset_server, NOTICE_OK_AT, text, &font, s)
+                .observe(on_notice_confirm);
         });
 }
 
@@ -660,6 +644,10 @@ fn ring(w: f32, h: f32, p: f32) -> [((f32, f32, f32, f32), &'static str); 8] {
 #[cfg(test)]
 pub(crate) mod test {
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::test_row;
+    use crate::plugins::hud::community::page::WINDOW_BTN_SIZE;
+    use crate::plugins::textdata::ClientCharacterData;
     use packets::agent::guild::{GUILD_CLASS_MASTER, GUILD_CLASS_MEMBER};
 
     pub fn member(name: &str, is_master: bool) -> GuildMember {
@@ -718,7 +706,12 @@ pub(crate) mod test {
             NOTICE_TEXT_RECT,
             NOTICE_SCROLL_RECT,
             NOTICE_BG01_RECT,
-            NOTICE_OK_RECT,
+            (
+                NOTICE_OK_AT.0,
+                NOTICE_OK_AT.1,
+                WINDOW_BTN_SIZE.0,
+                WINDOW_BTN_SIZE.1,
+            ),
         ] {
             assert!(
                 x + w <= NOTICE_PANE_RECT.2,
@@ -860,6 +853,39 @@ pub(crate) mod test {
             GuildInfoField::GpValue,
         ] {
             assert_eq!(shown(field, None), "", "{field:?}");
+        }
+    }
+
+    /// The mark is that of the master's race, and shows with a guild only.
+    #[test]
+    fn the_mark_tells_the_race_of_the_master() {
+        let mut body = vec![String::from("0"); 105];
+        body[2] = "CHAR_EU_MAN_FIGHTER".into();
+        let bodies = CharacterData([(14000, test_row(body))].into());
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_resource::<GuildRoster>()
+            .insert_resource(Tables {
+                character_data: ClientCharacterData::from_table(bodies),
+                ..default()
+            })
+            .add_systems(Update, update_guild_info);
+        let mark = (LeaderRace, ImageNode::default(), Visibility::Hidden);
+        let mark = app.world_mut().spawn(mark).id();
+        for (model, race) in [(Some(14000), "europe"), (Some(1907), "china"), (None, "")] {
+            let data = model.map(|model_id| {
+                let mut data = record();
+                data.members[1].model_id = model_id;
+                data
+            });
+            app.world_mut().resource_mut::<GuildRoster>().data = data;
+            app.update();
+            let mark = app.world().entity(mark);
+            let art = mark.get::<ImageNode>().unwrap().image.path();
+            assert!(art.unwrap().to_string().contains(race), "{model:?}");
+            let shows = mark.get::<Visibility>() != Some(&Visibility::Hidden);
+            assert_eq!(shows, model.is_some());
         }
     }
 

@@ -107,6 +107,9 @@ const ROW_BAR_CAP: f32 = 4.0;
 const COMMAND_X: f32 = 352.0;
 const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
 const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
+/// The button of a window with a caption, measured.
+pub(super) const WINDOW_BTN_SIZE: (f32, f32) = (76.0, 24.0);
+const WINDOW_BTN_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,255,245,218` on all of them.
 const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
@@ -327,6 +330,27 @@ pub(super) fn spawn_command<'a>(
     let caption = caption(text, font, COMMAND_TEXT_COLOR, s);
     let place = (COMMAND_X, y, w, h);
     spawn_button(page, asset_server, place, COMMAND_BTN_DDJ, caption, s)
+}
+
+/// A button of a window with its caption, at `x` and `y`. The window says what a press does.
+pub(in crate::plugins::hud) fn spawn_window_button<'a>(
+    window: &'a mut ChildSpawnerCommands<'_>,
+    asset_server: &AssetServer,
+    (x, y): (f32, f32),
+    text: &str,
+    font: &TextFont,
+    s: f32,
+) -> EntityCommands<'a> {
+    let (w, h) = WINDOW_BTN_SIZE;
+    let caption = caption(text, font, COMMAND_TEXT_COLOR, s);
+    spawn_button(
+        window,
+        asset_server,
+        (x, y, w, h),
+        WINDOW_BTN_DDJ,
+        caption,
+        s,
+    )
 }
 
 /// The 3 pieces of a row's plate over a rect: two caps and the middle.
