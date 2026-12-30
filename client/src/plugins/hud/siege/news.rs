@@ -210,7 +210,7 @@ fn works_news(tables: &Tables, war: &FortressWar, done: &SiegeDone) -> Option<Ne
 }
 
 /// The row of a structure, and its name.
-fn structure(tables: &Tables, ref_id: i32) -> Option<(&CharacterDataRow, &str)> {
+pub(super) fn structure(tables: &Tables, ref_id: i32) -> Option<(&CharacterDataRow, &str)> {
     let row = tables.character_data.get(&ref_id)?;
     let name = row.name_key().and_then(|key| tables.text_names.name(key));
     Some((row, name.unwrap_or(row.code_name().as_str())))

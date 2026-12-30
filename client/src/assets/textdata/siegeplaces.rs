@@ -126,6 +126,11 @@ impl FortressPlaces {
         })
     }
 
+    /// The place of this number in `eventzonedata.txt`.
+    pub fn get(&self, id: u32) -> Option<&BuildPlace> {
+        self.places.iter().find(|place| place.id == id)
+    }
+
     /// What the structure of this code name can be built up to. Only a tower of the first step
     /// has more than one to choose from.
     pub fn steps(&self, object: &str) -> &[String] {
@@ -245,7 +250,11 @@ mod tests {
             0x4649,
             [100.0, 20.0, 50.0],
         );
-        assert_eq!(places.places, [barricade.clone(), post.clone(), gate]);
+        assert_eq!(
+            places.places,
+            [barricade.clone(), post.clone(), gate.clone()]
+        );
+        assert_eq!([88, 110].map(|id| places.get(id)), [Some(&gate), None]);
         let steps = |object| places.steps(object).to_vec();
         assert_eq!(steps("STRUCTURE_HEADQUARTERS_00"), [post.shows.as_str()]);
         assert!(steps("STRUCTURE_HEADQUARTERS_01").is_empty());

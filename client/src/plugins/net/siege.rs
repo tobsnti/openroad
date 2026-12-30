@@ -1,7 +1,8 @@
 //! Which guild holds which fortress (`0x385F`): of all of them when the character comes into
 //! the world, and of one when a guild takes it. The banner of a fortress town and the world map
 //! say it. The war for them is kept too, as far as the notices and the counters of the player
-//! need it, and what an official of the fortresses says of the application for it.
+//! need it, and what the NPCs of a fortress say of the application for it, of its tax and of its
+//! structures.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,7 +11,7 @@ use bevy::prelude::*;
 use packets::agent::guild_crest::CrestUpdate;
 use packets::agent::siege::{FortressStatus, SiegeUpdate, StructureStatus};
 use packets::agent::siege_request::{
-    OwnApplication, PlanTime, SiegeDone, SiegeResponse, SiegeReturnResponse,
+    BuildTime, OwnApplication, PlanTime, SiegeDone, SiegeResponse, SiegeReturnResponse,
 };
 
 use super::guild::crest::{worn, Crests};
@@ -205,6 +206,12 @@ impl FortressWar {
         self.structures.get(&(fortress_id, place))
     }
 
+    /// All that stands in the fortress, by its places.
+    pub fn structures_of(&self, fortress_id: u32) -> impl Iterator<Item = &StructureStatus> {
+        let places = (fortress_id, 0)..=(fortress_id, u32::MAX);
+        self.structures.range(places).map(|(_, one)| one)
+    }
+
     #[cfg(test)]
     pub fn with_structure(mut self, fortress_id: u32, place: u32, ref_id: u32) -> Self {
         let one = StructureStatus {
@@ -395,6 +402,58 @@ fn on_application(
     }
 }
 
+/// What the war aide of a fortress has told of its structures (0xB05E 24), for the window that
+/// shows them. `None` while that window is closed, as with [`FortressApplication`].
+#[derive(Resource, Default, Clone, Debug, PartialEq)]
+pub struct FortressPlan(pub Option<Plan>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub fortress_id: u32,
+    /// By place: from when on its structure can be built up.
+    ready_at: BTreeMap<u32, Duration>,
+}
+
+impl Plan {
+    /// How many minutes more the structure at `place` has to stand before it can be built up.
+    pub fn minutes_left(&self, place: u32, now: Duration) -> u32 {
+        seconds_left(self.ready_at.get(&place), now).div_ceil(60)
+    }
+}
+
+/// A repair is told by its answer alone, while what is built up comes with a new list of the
+/// structures.
+fn on_structures(
+    mut answers: MessageReader<SiegeResponse>,
+    (mut plan, mut war): (ResMut<FortressPlan>, ResMut<FortressWar>),
+    time: Res<Time>,
+) {
+    for answer in answers.read() {
+        match answer {
+            SiegeResponse::Done(SiegeDone::BuildTimes { fortress_id, times }) => {
+                let ready_at = |one: &BuildTime| {
+                    let wait = Duration::from_secs(60 * u64::from(one.minutes));
+                    (one.place, time.elapsed() + wait)
+                };
+                plan.0 = Some(Plan {
+                    fortress_id: *fortress_id,
+                    ready_at: times.iter().map(ready_at).collect(),
+                });
+            }
+            SiegeResponse::Done(SiegeDone::Repaired {
+                fortress_id,
+                place,
+                hp,
+            }) => {
+                if let Some(one) = war.structures.get_mut(&(*fortress_id, *place)) {
+                    one.hp = *hp;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What a fortress refuses is told as the original tells it, by the group of its table that the
 /// answer belongs to: 30 for a request, 31 for the way back. The answers that say yes are for the
 /// windows of the fortress.
@@ -415,18 +474,20 @@ fn on_refusals(
     }
 }
 
-/// Owns [`FortressHolders`], [`FortressWar`], [`FortressApplication`] and [`FortressTax`]. The
-/// list comes before there is a HUD.
+/// Owns [`FortressHolders`], [`FortressWar`], [`FortressApplication`], [`FortressTax`] and
+/// [`FortressPlan`]. The list comes before there is a HUD.
 pub struct SiegePlugin;
 
 impl Plugin for SiegePlugin {
     fn build(&self, app: &mut App) {
         let holders = (on_siege_update, on_crest_updates).chain();
-        let read = (holders, on_war_update, on_refusals, on_application, on_tax);
+        let answers = (on_refusals, on_application, on_tax, on_structures);
+        let read = (holders, on_war_update, answers);
         app.init_resource::<FortressHolders>()
             .init_resource::<FortressWar>()
             .init_resource::<FortressApplication>()
             .init_resource::<FortressTax>()
+            .init_resource::<FortressPlan>()
             .add_message::<Refusal>()
             .add_systems(OnExit(SceneState::GameWorld), |mut commands: Commands| {
                 commands.insert_resource(FortressWar::default());
@@ -652,6 +713,51 @@ mod tests {
         assert_eq!(model(1, 3), Some(102));
         assert_eq!(model(1, 4), None, "it is not listed any more");
         assert_eq!(model(6, 3), Some(200));
+        assert_eq!(war.structures_of(1).count(), 1, "the others are of the 6");
+    }
+
+    /// The aide tells the minutes once, and the clock of the player counts them down. A repair
+    /// has its new HP in the answer.
+    #[test]
+    fn an_aide_tells_when_a_structure_can_be_built_up_and_what_is_mended() {
+        let mut app = app();
+        let gate = StructureStatus {
+            place: 3,
+            ref_id: 100,
+            hp: 40,
+            ..default()
+        };
+        let list = SiegeUpdate::Structures {
+            fortress_id: 1,
+            structures: vec![gate],
+        };
+        hear(&mut app, list);
+        let wait = BuildTime {
+            place: 3,
+            minutes: 90,
+        };
+        for done in [
+            SiegeDone::BuildTimes {
+                fortress_id: 1,
+                times: vec![wait],
+            },
+            SiegeDone::Repaired {
+                fortress_id: 1,
+                place: 3,
+                hp: 936,
+            },
+        ] {
+            app.world_mut().write_message(SiegeResponse::Done(done));
+        }
+        app.update();
+
+        let plan = app.world().resource::<FortressPlan>().0.as_ref();
+        let plan = plan.expect("the aide has answered");
+        let left = |place, seconds| plan.minutes_left(place, Duration::from_secs(seconds));
+        assert_eq!([left(3, 0), left(3, 61), left(3, 90 * 60)], [90, 89, 0]);
+        assert_eq!(left(4, 0), 0, "the aide has not named this one");
+        let war = app.world().resource::<FortressWar>();
+        assert_eq!(war.structure_at(1, 3).map(|one| one.hp), Some(936));
     }
 
     fn at(month: u8, day: u8, hour: u8) -> PlanTime {
