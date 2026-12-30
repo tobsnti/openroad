@@ -93,6 +93,12 @@ impl GuildRoster {
         self.data.as_ref().map(|d| d.level)
     }
 
+    /// Whether the player's guild has this name.
+    pub fn is_own(&self, guild: &str) -> bool {
+        let own = self.data.as_ref();
+        own.is_some_and(|own| own.name == guild)
+    }
+
     /// The member of this name.
     ///
     /// Name-matched because the record carries no "this is you" marker: the

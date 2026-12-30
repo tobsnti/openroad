@@ -67,6 +67,7 @@ use crate::plugins::hud::underbar::menu_popup::{
     STALL_ROW_ID,
 };
 use crate::plugins::hud::underbar::model::SlotAction;
+use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{RemoteEntity, RemoteMovement};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::FortressHolders;
@@ -677,7 +678,7 @@ fn carry_out(
     mut menu: MenuRowTargets,
     mut free_pvp: ResMut<FreePvpState>,
     mut unavailable: MessageWriter<Unavailable>,
-    (bound, mut move_orders): (Bound, MoveOrders),
+    (bound, mut move_orders, mut ring): (Bound, MoveOrders, ResMut<Ring>),
     mut way_back: WayBack,
     out: NetOut,
 ) {
@@ -713,6 +714,7 @@ fn carry_out(
             SlotVerb::OnSelf(SelfVerb::AutoRun) => {
                 if let Ok((place, _)) = player.single() {
                     move_orders.go_to(bound.auto_run(place));
+                    *ring = Ring::Nowhere;
                 }
                 continue;
             }
@@ -1028,6 +1030,7 @@ mod test {
         let mut app = App::new();
         at_peace(&mut app);
         app.init_resource::<SelectedEntity>()
+            .init_resource::<Ring>()
             .init_resource::<FreePvpState>()
             .init_resource::<Time>()
             .init_resource::<PlayerCommands>()

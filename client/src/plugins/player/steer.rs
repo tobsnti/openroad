@@ -19,6 +19,7 @@ use super::{ahead, Player, PlayerCommands, PlayerMoveOrder, Posture, AHEAD};
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cos::RiderState;
+use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{NetworkEntities, RemoteMovement};
 use crate::plugins::settings::options::GameOptions;
 
@@ -99,7 +100,7 @@ pub fn steer(
     players: Query<(&Transform, Has<Posture>), With<Player>>,
     body: Body,
     bound: Bound,
-    mut orders: MessageWriter<PlayerMoveOrder>,
+    (mut orders, mut ring): (MessageWriter<PlayerMoveOrder>, ResMut<Ring>),
     mut last: Local<Steered>,
 ) {
     let Ok((place, sits)) = players.single() else {
@@ -138,6 +139,8 @@ pub fn steer(
     let goal = place.translation + way;
     if held || on_the_way {
         orders.write(PlayerMoveOrder(goal));
+        // Such a walk has no goal to show [F OpenVSRO, e404152d5].
+        *ring = Ring::Nowhere;
     }
     *last = Steered {
         arrows: Some(arrows),
@@ -172,6 +175,7 @@ mod tests {
             .init_resource::<PlayerCommands>()
             .init_resource::<RiderState>()
             .init_resource::<NetworkEntities>()
+            .init_resource::<Ring>()
             .add_message::<PlayerMoveOrder>()
             .add_systems(Update, (steer, apply_local_move_order).chain());
         app.world_mut().spawn((Player, Transform::default()));
