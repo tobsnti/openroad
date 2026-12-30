@@ -2412,6 +2412,38 @@ mod tests {
         assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
     }
 
+    /// A cast shows as soon as its key is pressed, but not a leap, as only the server says where
+    /// that goes.
+    #[test]
+    fn a_leap_shows_nothing_before_the_server_answers() {
+        let letters = |key: &str| key.bytes().fold(0, |n, b| n << 8 | u32::from(b));
+        for (key, shows) in [
+            ("att", true),
+            ("tele", false),
+            ("tel2", false),
+            ("tel3", false),
+        ] {
+            let mut columns = vec![String::from("0"); 119];
+            columns[5] = "LOOK".into();
+            columns[8] = "2".into(); // castable
+            columns[69] = letters(key).to_string();
+            let mut app = cast_app([columns]);
+            let mut look = [""; 27];
+            (look[0], look[2], look[9]) = ("1", "LOOK", "ANI_SKILL_1");
+            let sheet = format!("#section\tskillaniset2\n{}", look.join("\t"));
+            app.world_mut().resource_mut::<Tables>().skill_effects =
+                ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+            app.world_mut().write_message(CastRequest {
+                skill_id: 1,
+                target: None,
+            });
+            app.update();
+
+            let swings = app.world().resource::<Messages<SkillSwing>>();
+            assert_eq!(!swings.is_empty(), shows, "{key}");
+        }
+    }
+
     /// An attack goes to a monster, but not to a player that did nothing.
     #[test]
     fn an_attack_spares_who_is_no_foe() {

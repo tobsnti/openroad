@@ -195,6 +195,7 @@ mod tests {
     use bevy::app::TaskPoolPlugin;
     use bevy::asset::AssetPlugin;
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::ingame::DamageContent;
 
     use super::*;
     use crate::assets::efp::JMXVEFF;
@@ -203,10 +204,13 @@ mod tests {
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects};
 
-    const LEAP: u32 = 114;
+    const WALK: u32 = 114;
+    const TELEPORT: u32 = 10619;
+    const CHARGE: u32 = 8479;
 
-    /// The tables of one leap: it sounds, runs with a clip of its own and has lightning on the
-    /// way, and what a buff would have comes last in its sheet.
+    /// The tables of a ghost walk and a charge. The one sounds, runs with a clip of its own and
+    /// has lightning on the way, and what a buff would have comes last in its sheet. The other
+    /// burns until its hit, which has more to show.
     fn tables() -> Tables {
         let row = |width: usize, cells: &[(usize, &str)]| {
             let mut row = vec![""; width];
@@ -215,27 +219,41 @@ mod tests {
             }
             row.join("\t")
         };
-        let effect = |phase, file| row(28, &[(1, "LEAP"), (2, phase), (18, file)]);
+        let effect =
+            |look, phase, event, file| row(28, &[(1, look), (2, phase), (3, event), (18, file)]);
         let sheet = [
             "#section\tskillaniset2".to_string(),
-            row(27, &[(0, "1"), (2, "LEAP"), (8, "ANI_SKILL_7")]),
+            row(27, &[(0, "1"), (2, "WALK"), (8, "ANI_SKILL_7")]),
+            row(27, &[(0, "1"), (2, "CHARGE"), (9, "ANI_SKILL_30")]),
             "#section\tskilleffectset".to_string(),
-            effect("READY", "swing.efp"),
-            effect("WAIT", "lightning.efp"),
-            effect("ACT_L", "buff.efp"),
+            effect("WALK", "READY", "0", "swing.efp"),
+            effect("WALK", "WAIT", "0", "lightning.efp"),
+            effect("WALK", "SHOT", "0", "there.efp"),
+            effect("WALK", "ACT_L", "0", "buff.efp"),
+            effect("CHARGE", "SHOT", "0", "fire.efp"),
+            effect("CHARGE", "SHOT", "1", "hit.efp"),
         ];
         let effects = parse_skilleffect(&sheet.join("\n")).expect("two sections of a sheet");
-        let mut columns = vec!["0".to_string(); 119];
-        (columns[1], columns[5]) = (LEAP.to_string(), "LEAP".to_string());
+        let skills = [(WALK, "WALK"), (CHARGE, "CHARGE")].map(|(id, look)| {
+            let mut columns = vec!["0".to_string(); 119];
+            (columns[1], columns[5]) = (id.to_string(), look.to_string());
+            (id as i32, test_row(columns))
+        });
         Tables {
-            skill_data: ClientSkillData::from_rows([(LEAP as i32, test_row(columns))]),
+            skill_data: ClientSkillData::from_rows(skills),
             skill_effects: ClientSkillEffects::from_table(effects),
             ..default()
         }
     }
 
-    /// Someone who stands at x = 900 and is told to leap to 1000, and what he shows for it.
-    fn leaps(world: &mut World, speed: MovementSpeed) -> (Entity, Vec3, Vec<SkillSwing>) {
+    /// Someone who stands at x = 900 and is told of `skill`, which brings him to `x`: a charge at
+    /// his foe, who stands at 1010. That one, where he goes, and what he shows for it.
+    fn leaps(
+        world: &mut World,
+        speed: MovementSpeed,
+        skill: u32,
+        x: i32,
+    ) -> (Entity, Vec3, Vec<SkillSwing>) {
         world.init_resource::<Messages<ObjectActionUpdate>>();
         world.init_resource::<Messages<SkillSwing>>();
         world.init_resource::<NetworkEntities>();
@@ -243,27 +261,35 @@ mod tests {
         world.insert_resource(tables());
         let origin = WorldOrigin::default();
         let here = |x: f32| origin.to_render(server_position_to_sro(25000, x, 0.0, 900.0));
-        let start = Transform::from_translation(here(900.0));
-        let foe = world.spawn_empty().id();
+        let [start, there] = [900.0, 1010.0].map(|x| Transform::from_translation(here(x)));
+        let foe = world.spawn((there, NetworkId(8))).id();
         let body = world
             .spawn((start, NetworkId(7), Player, FaceTarget(foe), speed))
             .id();
-        let far = here(1000.0);
+        let far = here(x as f32);
         world.insert_resource(origin);
         world.resource_mut::<ActiveAttack>().target = Some(foe);
         let to = HitPosition {
             region: 25000,
-            x: 1000,
+            x,
             y: 0,
             z: 900,
         };
+        let damage = (skill == CHARGE).then(|| DamageContent {
+            instance_count: 1,
+            entities: Vec::new(),
+        });
         world.write_message(ObjectActionUpdate::Success {
             unknown: 0x3002,
-            skill_id: LEAP,
+            skill_id: skill,
             source: 7,
             instance: 1,
-            target: 0,
-            kind: ActionKind::Teleport { to },
+            target: if damage.is_some() { 8 } else { 0 },
+            kind: ActionKind::Leap {
+                to,
+                runs: skill != TELEPORT,
+                damage,
+            },
         });
         world.run_system_once(run_leaps).unwrap();
         let swings = world.resource_mut::<Messages<SkillSwing>>().drain();
@@ -273,7 +299,7 @@ mod tests {
     #[test]
     fn who_leaps_runs_there_and_fights_nobody_any_more() {
         let mut world = World::new();
-        let (who, far, _) = leaps(&mut world, MovementSpeed::DEFAULT);
+        let (who, far, _) = leaps(&mut world, MovementSpeed::DEFAULT, WALK, 1000);
         let body = world.entity(who);
         let leap = body.get::<Thrown>().expect("it runs");
         assert_eq!((leap.to, leap.left), (far, 0.2));
@@ -282,6 +308,40 @@ mod tests {
         assert!((ahead.rotation * Vec3::NEG_Z).abs_diff_eq(way, 1e-4));
         assert!(!body.contains::<FaceTarget>());
         assert_eq!(world.resource::<ActiveAttack>().target, None);
+    }
+
+    /// He turns nowhere on his way, for there is none.
+    #[test]
+    fn who_teleports_is_there_at_once() {
+        let mut world = World::new();
+        let (who, far, swings) = leaps(&mut world, MovementSpeed::DEFAULT, TELEPORT, 1000);
+        let body = world.entity(who);
+        let leap = body.get::<Thrown>().expect("he is brought there");
+        assert_eq!((leap.to, leap.left), (far, 0.0));
+        assert_eq!(body.get::<Transform>().unwrap().rotation, Quat::IDENTITY);
+        assert!(!body.contains::<FaceTarget>() && !body.contains::<Trail>());
+        assert_eq!(world.resource::<ActiveAttack>().target, None);
+        assert!(swings.is_empty());
+    }
+
+    /// He looks at his foe, be it that he steps back from it, and fights on. What shows of his
+    /// skill is for whoever shows the hit.
+    #[test]
+    fn who_charges_runs_to_his_foe_and_fights_on() {
+        for (x, secs) in [(1000, 0.2), (895, 0.01)] {
+            let mut world = World::new();
+            let (who, far, swings) = leaps(&mut world, MovementSpeed::DEFAULT, CHARGE, x);
+            let foe = world.resource::<ActiveAttack>().target.expect("he fights");
+            let ahead = world.get::<Transform>(foe).unwrap().translation;
+            let body = world.entity(who);
+            let leap = body.get::<Thrown>().expect("he runs");
+            assert!(leap.to == far && (leap.left - secs).abs() < 1e-4);
+            assert_eq!(body.get::<FaceTarget>().map(|at| at.0), Some(foe));
+            let place = body.get::<Transform>().unwrap();
+            let way = (ahead - place.translation).normalize();
+            assert!((place.rotation * Vec3::NEG_Z).abs_diff_eq(way, 1e-4));
+            assert!(swings.is_empty());
+        }
     }
 
     /// The clip of the way, and all that belongs to it, takes as long as the way.
@@ -294,7 +354,7 @@ mod tests {
                 ..MovementSpeed::DEFAULT
             };
             let lasts = speed.action_lasts();
-            let (who, _, swings) = leaps(&mut world, speed);
+            let (who, _, swings) = leaps(&mut world, speed, WALK, 1000);
             let [swing] = &swings[..] else {
                 panic!("one cast, not {}", swings.len());
             };
@@ -305,15 +365,20 @@ mod tests {
         }
     }
 
-    /// The lightning of the way stands at every 20 units of it, however far a frame reaches,
-    /// and none where it ends.
+    /// The lightning of the way, or the fire of a charge, stands at every 20 units of it, however
+    /// far a frame reaches, and none where it ends.
     #[test]
-    fn who_leaps_leaves_one_standing_after_every_part_of_his_way() {
+    fn who_runs_leaves_one_standing_after_every_part_of_his_way() {
+        stand_on_the_way(WALK, "skill impact: lightning.efp");
+        stand_on_the_way(CHARGE, "skill impact: fire.efp");
+    }
+
+    fn stand_on_the_way(skill: u32, trail: &str) {
         let mut app = App::new();
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
             .init_asset::<JMXVEFF>()
             .add_systems(Update, leave_trails);
-        let (who, far, _) = leaps(app.world_mut(), MovementSpeed::DEFAULT);
+        let (who, far, _) = leaps(app.world_mut(), MovementSpeed::DEFAULT, skill, 1000);
         let start = app.world().get::<Transform>(who).unwrap().translation;
         let stand = |app: &mut App, gone: f32| {
             let mut body = app.world_mut().entity_mut(who);
@@ -327,7 +392,7 @@ mod tests {
             let mut all = app.world_mut().query::<(&Name, &Transform)>();
             let mut ways = Vec::new();
             for (name, place) in all.iter(app.world()) {
-                assert_eq!(name.as_str(), "skill impact: lightning.efp");
+                assert_eq!(name.as_str(), trail);
                 ways.push(place.translation.distance(start).round() as i32);
             }
             ways.sort();
