@@ -27,8 +27,6 @@ const NAME_TAKEN: u16 = 0x410;
 pub(super) struct Origin {
     /// The places around one of which it stands, by chance.
     starts: [(u16, [f32; 3]); 3],
-    /// All at level 0.
-    masteries: &'static [u32],
     /// What comes with a weapon for one hand.
     pub shield: &'static str,
     /// The gate building of its start town, which a return scroll takes it to
@@ -46,7 +44,6 @@ pub(super) const ORIGINS: [Origin; 2] = [
             (0x62A8, [958.0, 40.0, 1087.0]),
             (0x61A8, [951.0, 0.0, 170.0]),
         ],
-        masteries: &[257, 258, 259, 273, 274, 275, 276],
         shield: "ITEM_CH_SHIELD_01_A_DEF",
         gate: 2094,
     },
@@ -56,7 +53,6 @@ pub(super) const ORIGINS: [Origin; 2] = [
             (0x694D, [1466.0, 79.0, 1488.0]),
             (0x694D, [1466.0, 79.0, 1488.0]),
         ],
-        masteries: &[513, 514, 515, 516, 517, 518],
         shield: "ITEM_EU_SHIELD_01_A_DEF",
         gate: 19554,
     },
@@ -114,7 +110,8 @@ pub(super) fn create(
     });
     character.equipment.extend(off_hand);
     character.return_point = origin.gate;
-    character.masteries = origin.masteries.iter().map(|id| (*id, 0)).collect();
+    let masteries = refdata.masteries_of(wish.ref_obj_id);
+    character.masteries = masteries.iter().map(|id| (*id, 0)).collect();
     world.add_character(session, character);
     Ok(())
 }
