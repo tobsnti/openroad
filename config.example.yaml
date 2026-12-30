@@ -678,8 +678,9 @@ scenes:
   # Note: dev_fast_login only runs in intro_v2.
   startup: intro_v2
   # The loading picture fades out into the world over 0.5 s, the time the
-  # original's own dialogs take to fade. The original's loading screen goes in
-  # one frame; false gives that back.
+  # original's own dialogs take to fade, and the names over the heads fade in
+  # and out over 0.15 s. The original's loading screen goes in one frame and
+  # its names pop; false gives that back.
   soft_transitions: true
 # The whole developer surface, off by default. Covers:
 #   - the egui world/resource inspectors and the "dev" corner button that

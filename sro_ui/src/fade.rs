@@ -1,13 +1,14 @@
 //! Fading UI: one factor laid over the alpha of every colour in a subtree.
 //!
 //! Bevy 0.20 has no opacity for a subtree; each node draws its own colours
-//! (`bevy_ui_render` `extract_uinode_images`: `color: image.color`). So a fade
-//! walks the subtree each frame and lays its factor over the alpha of the
-//! background, border, image and text of every node, nodes that come in during
-//! the fade included. It keeps the alpha it found and the one it wrote; a
-//! colour another system wrote since (a hover, a disabled button) becomes the
-//! new found alpha, and at the end only an alpha that is still the fade's is
-//! put back. RGB it never touches.
+//! (`bevy_ui_render` `extract_uinode_images`: `color: image.color`), and the
+//! shadow of a text its own (`extract_text_shadows`: `color: shadow.color`). So
+//! a fade walks the subtree each frame and lays its factor over the alpha of the
+//! background, border, image, text and text shadow of every node, nodes that
+//! come in during the fade included. It keeps the alpha it found and the one it
+//! wrote; a colour another system wrote since (a hover, a disabled button)
+//! becomes the new found alpha, and at the end only an alpha that is still the
+//! fade's is put back. RGB it never touches.
 //!
 //! [`FadeOut`] fades any UI root out and despawns it, [`FadeTo`] fades one in
 //! or out and keeps it; the windows fade in and out on the same walk
@@ -140,6 +141,7 @@ pub(crate) struct Faded {
     border: [Option<Alpha>; 4],
     image: Option<Alpha>,
     text: Option<Alpha>,
+    shadow: Option<Alpha>,
 }
 
 type Colours = (
@@ -147,6 +149,7 @@ type Colours = (
     Option<&'static mut BorderColor>,
     Option<&'static mut ImageNode>,
     Option<&'static mut TextColor>,
+    Option<&'static mut TextShadow>,
     Option<&'static Faded>,
 );
 
@@ -162,7 +165,8 @@ impl Subtrees<'_, '_> {
     /// gives back what is still the fade's.
     pub(crate) fn lay(&mut self, root: Entity, factor: Option<f32>, commands: &mut Commands) {
         for node in std::iter::once(root).chain(self.children.iter_descendants(root)) {
-            let Ok((background, border, image, text, faded)) = self.colours.get_mut(node) else {
+            let Ok((background, border, image, text, shadow, faded)) = self.colours.get_mut(node)
+            else {
                 continue;
             };
             let mut now = faded.copied().unwrap_or_default();
@@ -203,6 +207,12 @@ impl Subtrees<'_, '_> {
                 let next = lay(&mut now.text, c.0);
                 if next != c.0 {
                     c.0 = next;
+                }
+            }
+            if let Some(mut c) = shadow {
+                let next = lay(&mut now.shadow, c.color);
+                if next != c.color {
+                    c.color = next;
                 }
             }
             match factor {
@@ -255,9 +265,18 @@ mod tests {
                 FadeOut { secs: 0.5 },
             ))
             .id();
+        let shadow = TextShadow {
+            color: Color::BLACK,
+            ..default()
+        };
         let text = app
             .world_mut()
-            .spawn((Node::default(), TextColor(Color::WHITE), ChildOf(root)))
+            .spawn((
+                Node::default(),
+                TextColor(Color::WHITE),
+                shadow,
+                ChildOf(root),
+            ))
             .id();
         let pass = |app: &mut App, secs: f32| {
             let mut time = app.world_mut().resource_mut::<Time>();
@@ -268,6 +287,10 @@ mod tests {
         let half = app.world().get::<BackgroundColor>(root).unwrap().0.alpha();
         assert!(0.0 < half && half < 1.0, "{half}");
         assert_eq!(app.world().get::<TextColor>(text).unwrap().0.alpha(), half);
+        assert_eq!(
+            app.world().get::<TextShadow>(text).unwrap().color.alpha(),
+            half
+        );
 
         pass(&mut app, 0.5);
         assert!(app.world().get_entity(root).is_err());
