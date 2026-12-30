@@ -84,7 +84,8 @@ fn seconds(world: &World, ref_id: u32) -> u64 {
 fn may_extend(world: &World, uid: u32, _: u32, slot: u32) -> Result<(), u16> {
     let player = world.player(uid).expect("who uses an item is a player");
     let c = &player.character;
-    if !(BAG_START.into()..c.inventory_size.into()).contains(&slot) {
+    let slots = u32::from(BAG_START)..u32::from(c.inventory_size);
+    if !slots.contains(&slot) {
         return Err(NOT_IN_BAG);
     }
     let mut bag = c.bag.iter();
