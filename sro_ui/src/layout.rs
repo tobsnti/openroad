@@ -1068,6 +1068,7 @@ mod test {
         let frame = LayoutFrame {
             pieces: std::array::from_fn(|_| piece.clone()),
             turns_sides: false,
+            caption_in_band: false,
             size: Vec2::splat(64.0),
             scale: 1.0,
         };
