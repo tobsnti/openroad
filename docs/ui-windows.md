@@ -156,6 +156,10 @@ Outside the table:
   windows are drawn by their own drawing rule.
 - The scroll bar (`CIFVerticalScroll`) is not a building block yet: the window
   with the list builds it itself.
+- The buff viewer (`CIFBuffViewer`) stands as a `0×0` rect in the data. The
+  window puts the component `BuffViewer`
+  (`client/src/plugins/hud/buff_viewer.rs`) there with the grid of the
+  pictures and says whose effects it shows; the rest is not the window's.
 
 ## Tooltips
 

@@ -27,6 +27,7 @@ pub mod appearance_change;
 pub mod arena;
 pub mod art;
 pub mod autopotion;
+pub mod buff_viewer;
 pub mod cast_gauge;
 pub mod change_bar;
 pub mod character_info;
@@ -235,6 +236,8 @@ impl Plugin for HudPlugin {
             ),
             (
                 // These have a group of their own because the others are full.
+                // The pictures of what works on somebody, for the windows that show them.
+                buff_viewer::BuffViewerPlugin,
                 recall::RecallPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,

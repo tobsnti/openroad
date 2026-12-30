@@ -34,7 +34,7 @@ use bevy::ui_widgets::{Activate, Button};
 use sro_layout::tree::LayoutNode;
 
 use packets::agent::job::Job;
-use packets::agent::prelude::{BadStatus, SelectEntityResponse};
+use packets::agent::prelude::SelectEntityResponse;
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
@@ -42,19 +42,19 @@ use crate::assets::FontAssets;
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::foes::WornSuit;
+use crate::plugins::hud::buff_viewer::{BuffViewer, Grid};
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control, control_by_id, section_with, HudLayouts};
-use crate::plugins::hud::magic_state_board::{ailment_icon, Bearer, BuffIcon, GaugeSource};
+use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::net::entities::{
-    CharacterRef, DisplayName, EntityAilments, EntityVitals, MonsterRarity, NetworkEntities,
-    RemoteEntity,
+    CharacterRef, DisplayName, EntityVitals, MonsterRarity, NetworkEntities, RemoteEntity,
 };
-use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
+use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
@@ -100,22 +100,15 @@ const RARITY_ROW: (f32, f32, f32, f32) = (0.0, 54.0, 196.0, 16.0);
 const NAME_FONT_SIZE: f32 = font_index_px(0);
 const ICON_SIZE: f32 = 16.0;
 
-/// `GDR_TW_BUFF:CIFBuffViewer` (`resinfo/iftargetwindow.txt:6`) is
-/// `Rect="0,37,0,0"` — a control the original grows at runtime. The `0,0` is
-/// the data saying "sized by its contents", so this row declares **no width and
-/// no slot count**: it is a flex row whose children are the live buffs, and an
-/// empty buff list renders nothing at all.
-///
-/// The descriptor's `top = 37` is exactly [`BAR_RECT`]'s top, the HP groove's
-/// own row (`docs/re/ui/hud-target-window.md:58`). resinfo carries no z-order
-/// key, so which of the two draws over the other is not in the data; the row is
-/// spawned after the groove and therefore covers it while a target is buffed.
-/// That is the descriptor's coincidence, not a chosen offset — moving the row
-/// to a clear y would be an invented constant.
-const BUFF_ROW_TOP: f32 = 37.0;
-/// Icons grow rightward from the panel's left inset, which is the groove's own
-/// left edge — the only inset the frame art gives us ([`BAR_RECT`]`.0`).
-const BUFF_ROW_LEFT: f32 = BAR_RECT.0;
+/// What works on the target stands under its plate, `GDR_TW_BUFF`
+/// [F OpenVSRO, e404152d5: CIFTargetWindow::SetTarget, CIFTargetWindow::SetTargetStatusIcons].
+const EFFECTS: Grid = Grid {
+    columns: 8,
+    pitch: 23.0,
+    picture: 20.0,
+    rows: None,
+};
+const EFFECTS_GAP: f32 = 1.0;
 
 /// The mark of a race, China and Europe, 24x24 (`GetKindredIconPath`, not the small one)
 /// [F OpenVSRO, e404152d5].
@@ -146,7 +139,7 @@ pub struct TwRarityText;
 pub struct TwCloseButton;
 #[derive(Component, Clone, Default)]
 pub struct TwBarFill;
-/// The `CIFBuffViewer` row; its children are rebuilt from the target's buffs.
+/// The [`BuffViewer`] of the target.
 #[derive(Component, Clone, Default)]
 pub struct TwBuffRow;
 
@@ -154,10 +147,6 @@ pub struct TwBuffRow;
 /// [F OpenVSRO, e404152d5]. It stays on the player until a later answer says otherwise.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JobLevel(pub u8);
-
-/// The scale the window was built with, for what is moved later.
-#[derive(Component, Clone, Copy)]
-pub struct TwScale(f32);
 
 /// The window has had its page of a player in a suit built, or will not get one.
 #[derive(Component)]
@@ -169,7 +158,6 @@ pub struct PageMade;
 pub struct TwJobPage {
     /// How high the plate is, in the units of its file. The window grows to it.
     height: f32,
-    scale: f32,
     kindred: Entity,
     icon: Entity,
     alias: Option<Entity>,
@@ -340,7 +328,6 @@ pub fn spawn_target_window(
     let (bar_l, bar_t, bar_w, bar_h) = scaled(BAR_RECT, s);
     let (close_l, close_t, close_w, close_h) = scaled(CLOSE_RECT, s);
     let (rar_l, rar_t, rar_w, rar_h) = scaled(RARITY_ROW, s);
-    let (buff_l, buff_t) = (BUFF_ROW_LEFT * s, BUFF_ROW_TOP * s);
     let scene = bsn! {
         TargetWindowRoot
         Name("Target Window")
@@ -427,15 +414,13 @@ pub fn spawn_target_window(
                 TextColor(Color::WHITE)
         ]
         --
-            // GDR_TW_BUFF: no width, no slot count — the row is whatever its
-            // children are (see BUFF_ROW_TOP)
             TwBuffRow
+            BuffViewer { grid: {EFFECTS}, scale: {s} }
             Node {
                 position_type: PositionType::Absolute,
-                left: px(buff_l),
-                top: px(buff_t),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::FlexStart,
+                left: px(0.0),
+                top: percent(100),
+                margin: {UiRect::top(px(EFFECTS_GAP * s))},
             }
             Pickable::IGNORE
         --
@@ -457,8 +442,7 @@ pub fn spawn_target_window(
         ]
     ]
     };
-    let root = (UiTargetCamera(camera), TwScale(s));
-    commands.spawn_scene(scene).insert(root);
+    commands.spawn_scene(scene).insert(UiTargetCamera(camera));
     commands.insert_resource(assets);
 }
 
@@ -690,111 +674,27 @@ pub fn update_target_window(
     }
 }
 
-/// A picture in a row of effects, and what its hint is about.
-pub type EffectIcon = (String, GaugeSource);
-
-/// What a row of effects shows, and who has them.
-#[derive(Clone, PartialEq)]
-pub struct Effects {
-    pub bearer: Bearer,
-    pub icons: Vec<EffectIcon>,
-}
-
-/// The picture of a buff, if its skill has one.
-pub fn buff_picture(buff: &BuffInstance) -> Option<EffectIcon> {
-    Some((buff.icon.clone()?, GaugeSource::Buff(buff.codename.clone())))
-}
-
-/// The pictures of ailments, the lowest bit first.
-pub fn ailment_pictures(ailments: BadStatus) -> impl Iterator<Item = EffectIcon> {
-    let ailments = ailments.ailments();
-    ailments.map(|ailment| (ailment_icon(ailment), GaugeSource::Ailment(ailment)))
-}
-
-/// Rebuild `row` as one picture of `side` for each of the `effects`, in order, which says under
-/// the pointer what it is (`skill_window::ui::update_skill_tooltip`). The buff row of the target
-/// window and the viewer of the pet mini info draw their rows with it.
-pub fn fill_effect_row(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    row: Entity,
-    effects: Option<&Effects>,
-    side: Val,
-) {
-    commands
-        .entity(row)
-        .despawn_related::<Children>()
-        .with_children(|row| {
-            let Some(effects) = effects else {
-                return;
-            };
-            for (icon, source) in &effects.icons {
-                row.spawn((
-                    BuffIcon(source.clone()),
-                    effects.bearer,
-                    Hovered::default(),
-                    Node {
-                        width: side,
-                        height: side,
-                        ..default()
-                    },
-                    ImageNode {
-                        image: asset_server.load(icon.clone()),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    },
-                ));
-            }
-        });
-}
-
-/// Fill the `CIFBuffViewer` row from the selected target's live
-/// [`ActiveBuffs`] — the list 0xB0BD/0xB072 keep current, seeded from the
-/// spawn record (`skills::status::apply_network_buffs`). It used to read the
-/// spawn record's id list alone, which nothing ever updated, so the row
-/// showed whatever the target wore when it came into view.
-///
-/// The row is rebuilt only when the id list changes (the same `Local`
-/// signature the magic state board uses), and it is built from the list alone:
-/// no slot count, no maximum, no placeholder — the descriptor's `0,0` size is
-/// the data refusing to name a limit. A buff whose skilldata row supplies no
-/// icon contributes no node, so nothing is drawn that we cannot source.
-///
-/// The icons take the pointer themselves: they stick out below the plate.
-pub fn update_target_buff_row(
+/// Whose effects stand under the plate: those of a player, a monster or a pet. A structure and
+/// somebody to talk to have no viewer
+/// [F OpenVSRO, e404152d5: CIFTargetWindow::SetTarget].
+pub fn bind_target_effects(
     selected: Res<SelectedEntity>,
-    asset_server: Res<AssetServer>,
-    targets: Query<&ActiveBuffs>,
-    ailing: Query<&EntityAilments>,
-    rows: Query<Entity, With<TwBuffRow>>,
-    mut shown: Local<Option<Effects>>,
-    mut commands: Commands,
+    targets: Query<(&RemoteEntity, Has<CosEntity>, Has<SiegeStructure>)>,
+    mut viewers: Query<&mut BuffViewer, With<TwBuffRow>>,
 ) {
-    let Ok(row) = rows.single() else {
-        return;
+    let has_viewer = |&body: &Entity| {
+        targets.get(body).is_ok_and(|(kind, is_cos, is_structure)| {
+            let fights = matches!(kind, RemoteEntity::Player | RemoteEntity::Monster);
+            is_cos || fights && !is_structure
+        })
     };
-    let wanted = selected.0.map(|body| {
-        let buffs = targets.get(body).ok().into_iter();
-        let buffs = buffs.flat_map(|buffs| buffs.0.iter().filter_map(buff_picture));
-        // Debuffs come off the 0x3057 bad-status mask, the only live per-entity
-        // ailment source.
-        let ailments = ailing.get(body).map(|a| a.0).unwrap_or_default();
-        Effects {
-            bearer: Bearer {
-                body,
-                is_own_pet: false,
-            },
-            // buffs first, then debuffs — the authored board keeps BLESS above CURSE
-            // (`hud/magic_state_board.rs`), so the same order reads consistently here
-            icons: buffs.chain(ailment_pictures(ailments)).collect(),
-        }
+    let bearer = selected.0.filter(has_viewer).map(|body| Bearer {
+        body,
+        is_own_pet: false,
     });
-    if *shown == wanted {
-        return;
+    for mut viewer in &mut viewers {
+        viewer.bearer = bearer;
     }
-    let side = Val::Px(ICON_SIZE * hud_scale());
-    fill_effect_row(&mut commands, &asset_server, row, wanted.as_ref(), side);
-    *shown = wanted;
 }
 
 // --- The page of a player in the suit of a job --------------------------------
@@ -850,9 +750,9 @@ fn build_job_page(
     mut windows: FileWindows,
     layouts: Res<HudLayouts>,
     files: Res<Assets<InterfaceTextAsset>>,
-    roots: Query<(Entity, &TwScale), (With<TargetWindowRoot>, Without<PageMade>)>,
+    roots: Query<Entity, (With<TargetWindowRoot>, Without<PageMade>)>,
 ) {
-    let Ok((root, scale)) = roots.single() else {
+    let Ok(root) = roots.single() else {
         return;
     };
     let [plate, page] = [PLATE_FILE, PAGE_FILE].map(|file| layouts.get(file, &files));
@@ -911,7 +811,6 @@ fn build_job_page(
         .map(|control| windows.spawn(&LayoutNode::from_element(control), host).1);
     let page = TwJobPage {
         height: plate.rect.h as f32,
-        scale: scale.0,
         kindred,
         icon,
         alias,
@@ -937,7 +836,6 @@ struct PageParts<'w, 's> {
     visibilities: Query<'w, 's, &'static mut Visibility>,
     texts: Query<'w, 's, &'static mut Text>,
     images: Query<'w, 's, &'static mut ImageNode>,
-    buff_rows: Query<'w, 's, &'static mut Node, With<TwBuffRow>>,
     /// What the pages of the others have in the place of the page of a player in a suit.
     others: Query<'w, 's, Entity, Or<(With<TwGemIcon>, With<TwNameText>)>>,
 }
@@ -1028,14 +926,6 @@ fn update_job_page(
     for other in others {
         parts.show(other, wanted.is_none());
     }
-    // The buffs hang under the plate that is there.
-    let top = match wanted {
-        Some(_) => page.height + 1.0,
-        None => BUFF_ROW_TOP,
-    };
-    for mut row in &mut parts.buff_rows {
-        row.top = px(top * page.scale);
-    }
     if let Some(now) = &wanted {
         let strings = &tables.ui_strings;
         parts.picture(page.kindred, assets.kindred(now.country));
@@ -1053,8 +943,10 @@ fn update_job_page(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::pet::CosKind;
+
     use super::*;
-    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow, StructureKind};
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use crate::plugins::textdata::ClientCharacterData;
@@ -1141,67 +1033,42 @@ mod tests {
         assert_eq!(rarity_label(&strings, 0, false), "General");
     }
 
-    /// `GDR_TW_BUFF` is `Rect="0,37,0,0"` (`iftargetwindow.txt:6`): the row's
-    /// top is the descriptor's, and the `0,0` means there is no authored size
-    /// to transcribe — so there must be no width and no slot-count constant in
-    /// this module at all.
+    /// A player, a monster and a pet have a viewer of their effects, and a structure and somebody to
+    /// talk to have none.
     #[test]
-    fn the_buff_row_takes_its_top_from_the_descriptor_and_declares_no_size() {
-        assert_eq!(BUFF_ROW_TOP, 37.0);
-        // the descriptor's coincidence with the HP groove, recorded not smoothed
-        assert_eq!(BUFF_ROW_TOP, BAR_RECT.1);
-        // and it starts at the only inset the frame art gives us
-        assert_eq!(BUFF_ROW_LEFT, BAR_RECT.0);
-    }
-
-    /// The row is exactly as long as the buff list: no cap, no padding, and no
-    /// node for a buff whose skilldata row supplies no icon.
-    #[test]
-    fn buff_icons_follow_the_list_length_with_no_cap_and_no_padding() {
-        let buff = |id: u32| BuffInstance {
-            codename: String::new(),
-            timer: Timer::default(),
-            loop_effects: Vec::new(),
-            icon: (id != 7).then(|| format!("media://icon/{id}.ddj")),
-            instance_id: None,
-            skill_id: None,
-            partner: None,
-        };
-        let icons = |ids: &[u32]| -> Vec<String> {
-            let pictures = ids.iter().filter_map(|&id| buff_picture(&buff(id)));
-            pictures.map(|(icon, _)| icon).collect()
-        };
-        assert!(icons(&[]).is_empty());
-        assert_eq!(icons(&[1, 2, 3]).len(), 3);
-        // the unresolvable id contributes nothing rather than an empty slot
-        assert_eq!(icons(&[1, 7, 3]).len(), 2);
-        // 64 buffs are 64 icons — a slot count would show up here
-        let many: Vec<u32> = (100..164).collect();
-        assert_eq!(icons(&many).len(), many.len());
-        assert_eq!(icons(&[5])[0], "media://icon/5.ddj");
-    }
-
-    /// The row is a pure function of the buff list: no buffs, no children —
-    /// not an empty trough. Driving the real system in an `App` also proves the
-    /// new query set is disjoint (a B0001 panic no helper test would catch).
-    #[test]
-    fn the_buff_row_system_runs_and_renders_nothing_without_buffs() {
+    fn who_fights_has_a_viewer_and_a_structure_and_a_shopkeeper_have_none() {
         let mut app = App::new();
-        // TaskPoolPlugin BEFORE AssetPlugin: the system reaches
-        // `asset_server.load()` as soon as a target has a resolvable buff icon,
-        // and that path touches the IoTaskPool. The repo's existing
-        // `AssetPlugin`-only app tests (nav/, net/entities.rs) are green only
-        // because they never load by path — a model is a model only when it
-        // exercises the same predicate.
-        app.add_plugins((
-            bevy::app::TaskPoolPlugin::default(),
-            bevy::asset::AssetPlugin::default(),
-        ))
-        .init_resource::<SelectedEntity>()
-        .add_systems(Update, update_target_buff_row);
-        let row = app.world_mut().spawn(TwBuffRow).id();
-        app.update();
-        assert!(app.world().entity(row).get::<Children>().is_none());
+        app.init_resource::<SelectedEntity>()
+            .add_systems(Update, bind_target_effects);
+        let world = app.world_mut();
+        world.spawn((TwBuffRow, BuffViewer::default()));
+        let [player, monster, shopkeeper] = [
+            RemoteEntity::Player,
+            RemoteEntity::Monster,
+            RemoteEntity::Npc,
+        ]
+        .map(|kind| world.spawn(kind).id());
+        let pet = CosEntity {
+            kind: CosKind::GrowthPet,
+            owner_uid: None,
+        };
+        let pet = world.spawn((RemoteEntity::Npc, pet)).id();
+        let gate = SiegeStructure::new(46, 0, StructureKind::Gate);
+        let gate = world.spawn((RemoteEntity::Monster, gate)).id();
+        let mut bearer_with = |selected: Option<Entity>| {
+            app.world_mut().resource_mut::<SelectedEntity>().0 = selected;
+            app.update();
+            let world = app.world_mut();
+            let mut viewers = world.query::<&BuffViewer>();
+            let bearer = viewers.single(world).expect("one viewer").bearer;
+            bearer.map(|bearer| bearer.body)
+        };
+        for who in [player, monster, pet] {
+            assert_eq!(bearer_with(Some(who)), Some(who));
+        }
+        for who in [Some(shopkeeper), Some(gate), None] {
+            assert_eq!(bearer_with(who), None);
+        }
     }
 
     /// A player in the suit of a thief, of level 4 in its job, and a monster, and the page of a window
@@ -1235,7 +1102,6 @@ mod tests {
         let [alias, title, grade] = [(); 3].map(|()| world.spawn(Text::default()).id());
         let page = TwJobPage {
             height: 58.0,
-            scale: 1.5,
             kindred,
             icon,
             alias: Some(alias),
@@ -1245,7 +1111,6 @@ mod tests {
         world.spawn((page, Visibility::Hidden));
         world.spawn((TwGemIcon, Visibility::Inherited));
         world.spawn((TwNameText, Visibility::Inherited));
-        world.spawn((TwBuffRow, Node::default()));
         let who = (DisplayName("Fox".into()), CharacterRef(1907));
         let thief = (RemoteEntity::Player, WornSuit(Job::Thief), JobLevel(4));
         let thief = world.spawn((who.clone(), thief)).id();
@@ -1254,21 +1119,20 @@ mod tests {
     }
 
     /// What the page and the plate of the others show.
-    fn on_show(app: &mut App) -> (Visibility, [Visibility; 2], Val) {
+    fn on_show(app: &mut App) -> (Visibility, [Visibility; 2]) {
         let world = app.world_mut();
         let mut pages = world.query_filtered::<&Visibility, With<TwJobPage>>();
         let mut others =
             world.query_filtered::<&Visibility, Or<(With<TwGemIcon>, With<TwNameText>)>>();
-        let mut rows = world.query_filtered::<&Node, With<TwBuffRow>>();
         let page = *pages.single(world).unwrap();
         let others: Vec<_> = others.iter(world).copied().collect();
         let others: [Visibility; 2] = others.try_into().unwrap();
-        (page, others, rows.single(world).unwrap().top)
+        (page, others)
     }
 
     /// A player in a suit that is selected has the page: its race, its alias with the star, the
-    /// picture and the title of its job and its level in it, and the buffs hang under the plate.
-    /// Nothing else has it, and the gem and the name come back.
+    /// picture and the title of its job and its level in it. Nothing else has it, and the gem and
+    /// the name come back.
     #[test]
     fn a_player_in_a_suit_has_a_page_of_its_own() {
         let (mut app, thief, monster) = page_app();
@@ -1277,10 +1141,8 @@ mod tests {
 
         app.world_mut().resource_mut::<SelectedEntity>().0 = Some(thief);
         app.update();
-        let (page, others, buffs) = on_show(&mut app);
         let hidden = Visibility::Hidden;
-        assert_eq!((page, others), (Visibility::Inherited, [hidden; 2]));
-        assert_eq!(buffs, Val::Px((58.0 + 1.0) * 1.5));
+        assert_eq!(on_show(&mut app), (Visibility::Inherited, [hidden; 2]));
         let world = app.world_mut();
         let mut pages = world.query::<&TwJobPage>();
         let page = pages.single(world).unwrap();
@@ -1294,12 +1156,7 @@ mod tests {
 
         app.world_mut().resource_mut::<SelectedEntity>().0 = Some(monster);
         app.update();
-        let (page, others, buffs) = on_show(&mut app);
-        assert_eq!(
-            (page, others),
-            (Visibility::Hidden, [Visibility::Inherited; 2])
-        );
-        assert_eq!(buffs, Val::Px(BUFF_ROW_TOP * 1.5));
+        assert_eq!(on_show(&mut app), (hidden, [Visibility::Inherited; 2]));
     }
 
     /// The answer to the selection of a player tells its level in its job, and a later one that tells
@@ -1392,7 +1249,7 @@ impl Plugin for TargetWindowPlugin {
             (
                 wire_close_button,
                 update_target_window,
-                update_target_buff_row,
+                bind_target_effects,
                 (remember_job_level, build_job_page, update_job_page).chain(),
             )
                 .run_if(super::hud_scenes),
