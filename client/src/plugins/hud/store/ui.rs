@@ -2005,7 +2005,7 @@ mod test {
     fn a_tax_is_on_the_gold_for_all_pieces() {
         let of_all = |currency| [0, 10, -10].map(|tax| due((currency, 3), 250, tax));
         assert_eq!(of_all(ShopCurrency::Gold), [750, 825, 675]);
-        assert_eq!(of_all(ShopCurrency::Other), [750; 3]);
+        assert_eq!(of_all(ShopCurrency::Silk), [750; 3]);
     }
 
     /// The fee is for the whole stack. The storage hears of it with the answer, once.

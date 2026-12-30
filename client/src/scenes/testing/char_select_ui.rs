@@ -7,6 +7,7 @@
 use bevy::prelude::*;
 
 use packets::agent::prelude::LobbyCharacter;
+use sro_ui::bind::WindowSpec;
 use sro_ui::windows::Windows;
 
 use crate::assets::FontAssets;

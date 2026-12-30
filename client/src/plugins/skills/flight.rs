@@ -179,7 +179,9 @@ impl Shot {
         let to = match self.goal {
             Goal::Stays => None,
             Goal::To(place) | Goal::Down(place) => Some(place.now(places)?),
-            Goal::Away(Away { turned, distance }) => {
+            Goal::Away(Away {
+                turned, distance, ..
+            }) => {
                 looks *= Quat::from_rotation_y(turned);
                 Some(caster.translation() + looks * Vec3::NEG_Z * distance)
             }
