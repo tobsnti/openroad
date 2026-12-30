@@ -100,6 +100,7 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     }
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
     let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
+    let berserk_level = quest.berserk_level;
     let told = quest
         .visits()
         .filter(|way| way.npc == quest.payer)
@@ -122,6 +123,9 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     }
     if let Some((shrine, points)) = shrine_points {
         world.gave_shrine_points(uid, shrine, points);
+    }
+    if berserk_level > 0 {
+        world.gave_berserk_level(uid, berserk_level);
     }
     journal::finish(world, uid, id);
     let over = QuestNotice {

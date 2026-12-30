@@ -74,8 +74,9 @@ pub(crate) struct Hitter {
     pub ignore_block: f32,
     /// The chance that a hit on what is no character passes its defense ([`comes_up`]).
     pub pierces: i32,
-    /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
-    pub berserk: bool,
+    /// By how much its berserk makes it hit harder, if it is in one ([`Value::BerserkDamage`]).
+    /// The hit is marked then [F OpenVSRO, e404152d5].
+    pub berserk: Option<f32>,
     /// The share of its damage that each hit has at the end ([`Value::Dealt`]).
     pub deals: f32,
     /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
@@ -204,7 +205,7 @@ pub(crate) fn hitter(
         critical: i32::from(chance),
         ignore_block: boosts.on(Value::IgnoreBlock, 0.0),
         pierces: boosts.on(Value::Pierce, 0.0) as i32,
-        berserk,
+        berserk: berserk.then(|| boosts.on(Value::BerserkDamage, 2.0)),
         deals: boosts.on(Value::Dealt, 1.0),
         class: 1.0,
         magical: skill.magical,
@@ -264,7 +265,7 @@ pub(crate) fn roll(
     if guard.walled {
         return (vec![NOTHING; usize::from(skill.hits)], 0);
     }
-    let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
+    let berserk = h.berserk.map_or(0, |_| DamageValue::BERSERK);
     if skill.harmless {
         let alone = if skill.states {
             DamageValue::STATES_ALONE
@@ -365,7 +366,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         critical: if skill.critical { monster.critical } else { 0 },
         ignore_block: 0.0,
         pierces: 0,
-        berserk: false,
+        berserk: None,
         deals: 1.0,
         class,
         magical: skill.magical,
@@ -446,7 +447,7 @@ pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
         critical: 0,
         ignore_block: 0.0,
         pierces: 0,
-        berserk: false,
+        berserk: None,
         deals: 1.0,
         class: 1.0,
         magical: false,
@@ -471,9 +472,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     if critical {
         x *= 2.0;
     }
-    if h.berserk {
-        x *= 2.0;
-    }
+    x *= h.berserk.unwrap_or(1.0);
     x *= 1.0 + lead;
     x *= h.balance;
     // At or under a twentieth of the attack rolled, the hit is a draw
@@ -595,7 +594,7 @@ mod tests {
             critical: if critical { 100 } else { 0 },
             ignore_block: 0.0,
             pierces: 0,
-            berserk: false,
+            berserk: None,
             deals: 1.0,
             class: 1.0,
             magical: false,

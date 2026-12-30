@@ -89,6 +89,7 @@ pub struct Registrar {
     suits: Vec<fn(&mut World, u32)>,
     shrine_quests: Vec<fn(&mut World, u32)>,
     shrine_points: Vec<fn(&mut World, u32, Shrine, u32)>,
+    berserk_levels: Vec<fn(&mut World, u32, u8)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     quests_to_do: Vec<QuestToDo>,
@@ -756,6 +757,11 @@ impl Registrar {
         hook: fn(&mut World, uid: u32, shrine: Shrine, points: u32),
     ) {
         self.shrine_points.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose berserk a quest gives a `level`.
+    pub fn on_berserk_level(&mut self, hook: fn(&mut World, uid: u32, level: u8)) {
+        self.berserk_levels.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
@@ -1513,6 +1519,14 @@ impl World {
     pub(crate) fn gave_shrine_points(&mut self, uid: u32, shrine: Shrine, points: u32) {
         for hook in &self.registrar().shrine_points {
             hook(self, uid, shrine, points);
+        }
+    }
+
+    /// Tells the modules that a quest gives the berserk of the character `uid` this `level`
+    /// ([`Registrar::on_berserk_level`]).
+    pub(crate) fn gave_berserk_level(&mut self, uid: u32, level: u8) {
+        for hook in &self.registrar().berserk_levels {
+            hook(self, uid, level);
         }
     }
 

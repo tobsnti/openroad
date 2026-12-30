@@ -237,6 +237,14 @@ pub(crate) fn given_tale() -> RefData {
     with_ways(tables, "1,1,2,3,4,0,5>0>6,0,0,0", &[way])
 }
 
+/// The same where the hero has the last word, and its berserk gets the second level for it.
+pub(crate) fn given_pill() -> RefData {
+    let (paid, risen) = ("1000\t2752\t0\t0\t0\txxx\t0", "0\t0\t0\t0\t0\txxx\t2");
+    let tables = errand("Listen").map(|table| table.replace(paid, risen));
+    let way = "NPC_CH_SOLDIER_EA1\t-\t-\t-\t-\t-\t-".to_owned();
+    with_ways(tables, "1,1,2,3,4,0,5>0>6>7,0,0,0", &[way])
+}
+
 /// The same where the soldier waits for the hero to come back in a party.
 pub(crate) fn given_muster() -> RefData {
     let way = "NPC_CH_SOLDIER_EA1\t-\t-\t-\t-\t-\t-".to_owned();
@@ -545,6 +553,7 @@ fn the_three() -> [Quest; 3] {
             skill_exp: 0,
             skill_points: 0,
             shrine_points: None,
+            berserk_level: 0,
             items: vec![],
             choice: vec![],
         },
@@ -567,6 +576,7 @@ fn the_three() -> [Quest; 3] {
             skill_exp: 5000,
             skill_points: 0,
             shrine_points: None,
+            berserk_level: 0,
             items: vec![],
             choice: vec![],
         },
@@ -589,6 +599,7 @@ fn the_three() -> [Quest; 3] {
             skill_exp: 1500,
             skill_points: 0,
             shrine_points: None,
+            berserk_level: 0,
             items: vec![],
             choice: vec![],
         },
@@ -849,6 +860,9 @@ fn the_list_says_what_the_texts_leave_open() {
     let quest = &data.quests()[0];
     assert_eq!([quest.npc, quest.payer], [2033, 7500]);
     assert_eq!(quest.text(Text::Offer), &speech(WEASELS, &[1, 2, 4]));
+    let data = read(npc, tigers, "1,2,4,5,6,8,7>9,0,0,0").unwrap();
+    let paid = data.quests()[0].text(Text::Reward);
+    assert_eq!(paid, &speech(WEASELS, &[7, 9]));
     let other = "SN_TALK_QNO_EU_CONS_5_01,2,4,5,6,8,7,9,0,0";
     let data = read(npc, tigers, other).unwrap();
     assert_eq!(data.quests()[0].text(Text::Offer), &speech(WOLVES, &[1]));

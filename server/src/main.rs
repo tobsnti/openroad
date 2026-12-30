@@ -528,6 +528,18 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player in the game"}),
             }
         }
+        Some("berserk") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let level = args.next().map(str::parse::<u8>);
+            let (Some(Ok(uid)), Some(Ok(level @ 0..=6)), None) = (uid, level, args.next()) else {
+                return json!({"ok": false, "error": "usage: berserk <uid> <level from 0 to 6>"});
+            };
+            match running.act(move |world| server::set_berserk_level(world, uid, level)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("festival" | "snow") => {
             let words = command.split_whitespace();
             let words: Vec<_> = words.skip_while(|word| *word == "festival").collect();

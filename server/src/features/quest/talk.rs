@@ -189,7 +189,7 @@ fn open(world: &mut World, uid: u32, about: u32) {
             vec![first, Entry::new("SN_TALK_COMMON_DENY", deny, id)]
         }
         Matter::Reward if room && pays => return reward::show(world, uid, id, words),
-        // There is nothing to show, and it may have nothing to say either.
+        // There is nothing to show, and nothing more to say.
         Matter::Reward if room && words.is_none() => return reward::settle(world, uid, id),
         Matter::Reward if room => vec![Entry::new("SN_TALK_COMMON_OK", reward::settle, id)],
         Matter::Visit { .. } => vec![Entry::new("SN_TALK_COMMON_OK", visit::arrive, id)],
