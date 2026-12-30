@@ -8,10 +8,10 @@
 //!
 //! [`Curse`]: crate::refdata::Curse
 
-use super::cast::{all, give, place, running, Active, HELD, TOO_MANY};
+use super::cast::{all, give, on, place, running, Active, HELD, TOO_MANY};
 use crate::boosts::Boosts;
 use crate::refdata::{AttackSkill, Buff, Link};
-use crate::tick::STEPS_PER_SECOND;
+use crate::tick::{steps, STEPS_PER_SECOND};
 use crate::world::World;
 
 /// The curse `skill` as it is on its targets. One with turns belongs to no group, for it
@@ -29,6 +29,7 @@ fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
         group_id: if tied { 0 } else { row.group_id() },
         level: row.basic_level(),
         dura_ms: Some(curse.lasts_ms),
+        stays: row.param("nbuf").is_some(),
         link: tied.then_some(link),
         curse: Some(curse),
         boosts: Boosts::of(row),
@@ -78,4 +79,25 @@ pub(crate) fn turns(world: &World) -> Vec<(u32, Option<u32>, u32)> {
         due.then_some((uid, b.to, b.buff.cast.skill))
     };
     all(world).filter_map(|(uid, b)| turn(uid, b)).collect()
+}
+
+/// Whether a curse has turned `uid` to stone ([`Stone`]).
+///
+/// [`Stone`]: crate::refdata::Stone
+pub(crate) fn petrified(world: &World, uid: u32) -> bool {
+    let is_stone = |b: &Active| b.buff.curse.is_some_and(|curse| curse.stone.is_some());
+    on(world, uid).any(is_stone)
+}
+
+/// Who is a stone and loses HP to its curse in this step: who that is, who cursed it, with
+/// which skill, and how much in percent of its most HP.
+pub(crate) fn stones(world: &World) -> Vec<(u32, u32, u32, u32)> {
+    let now = world.steps();
+    let loses = |(uid, b): (u32, &Active)| {
+        let stone = b.buff.curse?.stone?;
+        let ran = (now - b.since).checked_sub(steps(stone.first_ms))?;
+        let takes = ran.is_multiple_of(steps(stone.every_ms));
+        takes.then_some((uid, b.by, b.buff.cast.skill, stone.percent))
+    };
+    all(world).filter_map(loses).collect()
 }

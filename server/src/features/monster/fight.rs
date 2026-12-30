@@ -248,7 +248,7 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         return;
     };
     let here = world.monster(uid).map(|m| m.position);
-    let gap = |foe: u32| Some(distance(here?, combat::stands(world, foe)?.0));
+    let gap = |foe: u32| Some(distance(here?, combat::exposed(world, foe)?.0));
     let target = fight.target.uid;
     let (old, new) = (gap(target), gap(by));
     if by == target {
@@ -318,7 +318,7 @@ pub(super) fn sees(
     let near = sight::around(monster.position, sight);
     let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
-        let at = combat::stands(world, foe)?.0;
+        let at = combat::exposed(world, foe)?.0;
         on_one_floor(at, monster.position).then_some((span(here, in_world(at)), foe))
     });
     let hidden = |foe: u32| {
@@ -343,7 +343,7 @@ fn preys(world: &World, side: Job, foe: u32) -> bool {
 /// Whom a robber at `here` goes for that is after `foe`: another of an owner and its pets,
 /// if that is [`NEARER`] or `foe` cannot be struck [F OpenVSRO, e404152d5].
 pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
-    let gap = |uid: u32| Some(distance(here, combat::stands(world, uid)?.0));
+    let gap = |uid: u32| Some(distance(here, combat::exposed(world, uid)?.0));
     let owner = world.master(foe);
     let pets = world.companions_of(owner).map(|(pet, _)| pet);
     let pets = pets.filter(|pet| !world.is_mercenary(*pet));
@@ -388,7 +388,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let radii = monster.data.radius + combat::radius(world, fight.target.uid);
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
-    let target = combat::stands(world, fight.target.uid);
+    let target = combat::exposed(world, fight.target.uid);
     let target = target.filter(|(at, _)| distance(monster.position, *at) <= leash);
     let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
     let Some((target, walks)) = target else {
