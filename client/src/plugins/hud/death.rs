@@ -532,6 +532,8 @@ mod tests {
         app.world_mut().write_message(CharacterDied {
             death_cause: CharacterDied::FORTRESS_WAR,
         });
+        // The kind of the death comes with that, and the box is drawn anew.
+        app.world_mut().resource_mut::<PlayerDeath>().set_changed();
         let button = |app: &mut App, passed: u64| {
             let mut time = app.world_mut().resource_mut::<Time>();
             time.advance_by(Duration::from_secs(passed));

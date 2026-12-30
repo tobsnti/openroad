@@ -209,6 +209,8 @@ pub(crate) fn hud_app() -> App {
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<Font>()
+        // AudioPlugin
+        .init_asset::<AudioSource>()
         .init_asset::<TwoDtAsset>()
         .init_asset::<DofAsset>()
         .init_asset::<SroResource>()

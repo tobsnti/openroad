@@ -1212,6 +1212,7 @@ mod tests {
             bevy::app::TaskPoolPlugin::default(),
             bevy::asset::AssetPlugin::default(),
         ))
+        .init_asset::<Image>()
         .init_resource::<SelectedEntity>()
         .init_resource::<Tables>()
         .add_systems(Update, update_job_page);
@@ -1335,6 +1336,11 @@ mod tests {
             ("GDR_TWJP_JOB_GRADE", JOB_GRADE),
         ];
         plant_tree(&mut app, PAGE_FILE, &controls);
+        // The load of the two may have failed by now, and the window does not ask again.
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<Entity, With<TargetWindowRoot>>();
+        let root = roots.single(world).expect("the window is there");
+        world.entity_mut(root).remove::<PageMade>();
         let hunter = (NetworkId(7), RemoteEntity::Player, WornSuit(Job::Hunter));
         let hunter = app
             .world_mut()
