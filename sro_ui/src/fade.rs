@@ -12,6 +12,7 @@
 //! [`FadeOut`] fades any UI root out and despawns it; the windows fade in and
 //! out on the same walk (`crate::windows`).
 
+use bevy::color::Alpha as _;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 

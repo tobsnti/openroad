@@ -9,11 +9,12 @@ use bevy::prelude::*;
 use super::cast::{
     wind_up, OneShotCastEffect, SkillSwingStarted, EMISSION_LINGER_SECS, SRO_MIRROR,
 };
+use super::cut::swung;
 use super::flight::{Arrow, Goal, Place, Shot};
 use super::hold::{hold, HeldFor, HeldFrom, OffBone, OverHead};
 use super::sounds::sound_in;
 use crate::assets::efp::JMXVEFF;
-use crate::assets::textdata::skilleffect::{Cut, EffectPhase, SkillEmission, SkillEntry};
+use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::SkeletonBinding;
 use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::hit_sounds::Fighter;
@@ -329,13 +330,15 @@ impl CastEffects<'_, '_> {
             }
         }
 
+        let skill = swing.skill_id;
+        let skill = skill.and_then(|skill| tables.skill_data.get(&(skill as i32)));
+        let weapon = skill.and_then(|skill| skill.required_weapons());
+        let weapon = weapon.map(|(weapon, _)| weapon);
         // What the caster holds that a later row can send off.
         let mut held: Vec<(u8, Entity)> = Vec::new();
-        for row in &entry.emissions {
-            // The cut of a blow that names no angle does not show.
-            if row.act_type == "AT_DMG_POS" && !matches!(row.cut, Some(Cut::Rolled(_))) {
-                continue;
-            }
+        let rows = entry.emissions.iter();
+        for row in rows.filter_map(|row| swung(row, weapon, swing.anim_type)) {
+            let row = &*row;
             let Some(begin) = cast.begins_at(row.phase, row.start_event) else {
                 continue;
             };

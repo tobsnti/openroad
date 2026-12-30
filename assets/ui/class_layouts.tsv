@@ -31,6 +31,7 @@ CIFCOSSetup	ifcossetup.txt	Create	reimagined	2026-12-24
 CIFCOSStatus	ifcosstatus.txt	Create	reimagined	2026-12-24		
 CIFChangePlayerModel	ifchangeplayermodel.txt	Create	reimagined	2026-12-24		
 CIFChatBubbleWindow	ifchatbubblewindow.txt	Create	reimagined	2026-12-24		
+CIFChatModeViewer	ifchatviewer.txt	CreateChatMode	reimagined	2026-12-30	standing_popup	
 CIFChatModule	ifchatmodule.txt	Create	reimagined	2026-12-24		
 CIFChatOptionBoard	ifchatoptionboard.txt	Create	reimagined	2026-12-24		
 CIFChatViewer	ifchatviewer.txt	Create	reimagined	2026-12-24	standing	

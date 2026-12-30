@@ -5,7 +5,7 @@
 //! reconciliation) and repeat basic-attack swings until a Cancel or the target
 //! dies — the client never schedules swings itself. Its job is presentation:
 //! each 0xB070 [`ObjectActionUpdate`] names the acting entity (one-shot attack
-//! animation via [`AttackSwing`]) and the damaged targets (floating hitcount
+//! animation via [`SkillSwing`]) and the damaged targets (floating hitcount
 //! numbers via [`DamagePopup`] plus an optimistic HP decrement); 0x3057
 //! remains the authoritative HP source and later overwrites the same values.
 
@@ -39,7 +39,7 @@ use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
-    resolve_online_swing, CastInstanceInfo, CastInstances, LocalCastEnded, PendingSwing,
+    resolve_online_swing, CastInstanceInfo, CastInstances, LocalCastEnded, OnlineSwingSpec,
     RunningSwings, SkillCooldowns, SkillSwing, SkillSwingTimings, SwingTiming,
 };
 use crate::plugins::skills::EquippedWeapon;
@@ -57,43 +57,11 @@ pub struct AttackOrder(pub Entity);
 #[derive(Message)]
 pub struct PickupOrder(pub Entity);
 
-/// One attack swing performed by `owner` — consumed by the animation layer,
-/// which plays a one-shot attack clip AND releases the carried damage popups
-/// timed to the clip's combat-hit keytimes (so multi-hit swings show their
-/// numbers when each hit visually lands, not all at once).
-#[derive(Message)]
-pub struct AttackSwing {
-    pub owner: Entity,
-    /// Ref id of the skill the blow is. Until its echo the predicted one has none.
-    pub skill: Option<u32>,
-    pub popups: Vec<QueuedPopup>,
-    /// Whether to actually (re)start the attack clip.
-    ///
-    /// `false` on the server's echo of a swing the client already predicted at
-    /// the click: the clip is mid-flight and restarting it would snap it back
-    /// to frame 0 and re-fire every animation-keyed sound. The popups still
-    /// need timing, so the swing is delivered either way — the animation layer
-    /// reads the keytimes off the clip already playing instead of a fresh one.
-    pub replay_clip: bool,
-    /// Whether it waited behind a cast (`PendingSwings`). Who is on the way by then
-    /// does not strike any more, and only the numbers of the blow are left.
-    pub waited: bool,
-}
-
-/// A blow has the body `wrapper`: its clip began, or the one that the click began has
-/// got the name of its skill.
-#[derive(Message)]
-pub struct AttackSwingStarted {
-    pub owner: Entity,
-    pub wrapper: Entity,
-    pub skill: Option<u32>,
-}
-
 /// The local player's own attack just landed, carrying how many damage
 /// instances it delivered per target — one arrow each for a drawn bow, so a
 /// 2-arrow combo reports 2 and a 3-arrow combo 3.
 ///
-/// Raised from the server's 0xB070 rather than from [`AttackSwing`], because
+/// Raised from the server's 0xB070 rather than from [`SkillSwing`], because
 /// that one is a *presentation* message: it travels through
 /// `PendingSwings`, which delays it behind a busy body, releases at most one
 /// per caster per frame and drops the tail of a long burst. Fine for playing a
@@ -184,8 +152,8 @@ pub struct DamagePopup {
     /// fired at packet arrival dropped the body a few hundred ms before the
     /// number and the flinch it belongs to, because only the popup knew the
     /// swing clip's hit keytime. Now it inherits [`Self::delay`] on every
-    /// path — every popup-producing path is hit-keytime-timed today (basic
-    /// attacks via [`AttackSwing`], skills via [`SkillSwing::popups`] or a
+    /// path — every popup-producing path is hit-keytime-timed today
+    /// (via [`SkillSwing::popups`] or a
     /// `residual_delay` lookup); only the source-entity-not-found fallback in
     /// [`on_object_action_update`] still releases at `delay: 0.0`, because
     /// there is nothing to animate.
@@ -354,8 +322,6 @@ impl Plugin for CombatPlugin {
             .add_message::<action_slot::ActionRefused>()
             .add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
-            .add_message::<AttackSwing>()
-            .add_message::<AttackSwingStarted>()
             .add_message::<LocalAttackLanded>()
             .add_message::<DamagePopup>()
             .add_message::<EntityDied>()
@@ -429,10 +395,11 @@ fn send_attack_request(
     children: Query<&Children>,
     busy_wrappers: crate::plugins::player::BusyWrappers,
     weapon: Res<EquippedWeapon>,
+    tables: Res<Tables>,
     mut active: ResMut<ActiveAttack>,
     mut slot: ResMut<action_slot::ActionSlot>,
     mut predicted: ResMut<crate::plugins::skills::cast::PredictedCasts>,
-    mut swings: MessageWriter<AttackSwing>,
+    mut swings: MessageWriter<SkillSwing>,
 ) {
     for AttackOrder(target) in orders.read() {
         // The uid is resolved again at send time; this only rejects an order
@@ -463,9 +430,7 @@ fn send_attack_request(
         // server-timed, so the attack cadence still comes from the server and
         // cannot drift; this just removes the latency from the first blow.
         //
-        // No popups: the numbers ride the server's own 0xB070, exactly as
-        // before. `play_attack_swings` handles an empty list by playing the
-        // clip and releasing nothing.
+        // No popups: the numbers ride the server's own 0xB070.
         //
         // And never over a running one-shot. `resume_auto_attack` issues this
         // order the moment our cast's 0xB071 lands, which the captures put
@@ -479,20 +444,21 @@ fn send_attack_request(
             debug!("combat: not predicting the opening swing — a one-shot is still playing");
             continue;
         }
+        let blow = weapon.blow.and_then(|skill| {
+            let look = resolve_online_swing(skill, &tables.skill_data, &tables.skill_effects)?;
+            Some((skill, look))
+        });
+        let Some((skill, look)) = blow else {
+            continue;
+        };
         if crate::plugins::skills::cast::within_cast_range(
             player,
             Some(*target),
             weapon.engagement_reach(active.stop_range),
             &transforms,
         ) {
-            swings.write(AttackSwing {
-                owner: player,
-                skill: None,
-                popups: Vec::new(),
-                replay_clip: true,
-                waited: false,
-            });
-            predicted.record_auto_attack(time.elapsed_secs_f64());
+            swings.write(look.by(player, skill, Some(*target)));
+            predicted.record(skill, time.elapsed_secs_f64());
         }
     }
 }
@@ -772,7 +738,7 @@ fn queue_damage_popups(
 /// has a resolved timing (`SkillSwingTimings`) but arrived on a packet that
 /// carries no animation info of its own — the echo of a click-predicted cast,
 /// or a 0xB071's deferred damage. `hit_index` picks the matching combat-hit
-/// keytime the same way `play_attack_swings`/`play_skill_swings` do for a
+/// keytime the same way `play_skill_swings` does for a
 /// fresh swing; clamped to 0 once the hit moment has already passed (a slow
 /// packet, or a timing entry re-based to a claimed prediction's echo — see
 /// [`SkillSwingTimings::claim`]) rather than going negative.
@@ -788,12 +754,8 @@ fn residual_delay(timing: &SwingTiming, hit_index: usize, now: f64) -> f32 {
     (hit_at - now).max(0.0) as f32
 }
 
-/// Apply one 0xB070 action update. Basic attacks (kind Attack, no
-/// resolvable skill aniset) keep the original path: damage popups riding an
-/// [`AttackSwing`] so the animation layer times them to the clip's hit
-/// keytimes. Casts whose `skill_id` resolves a real skill aniset
-/// ([`resolve_online_swing`]) instead emit the offline pipeline's
-/// [`SkillSwing`] — charge + shot animation, cast effects and self-buffs all
+/// Apply one 0xB070 action update. A cast and an ordinary blow alike emit the offline
+/// pipeline's [`SkillSwing`] — charge + shot animation, cast effects and self-buffs all
 /// light up from that one message — carrying inline damage (when present) as
 /// [`SkillSwing::popups`], released once the clip resolves its own hit
 /// keytimes (or, on the echo of a swing already predicted at the keypress,
@@ -819,18 +781,7 @@ fn on_object_action_update(
     // limit, so the outgoing messages (plus the swing-timing lookup the echo
     // arm needs, and the updates held for a target that has not spawned yet)
     // travel as one tuple param.
-    (
-        mut swings,
-        mut skill_swings,
-        mut popups,
-        mut timings,
-        mut pending_swings,
-        mut running,
-        mut landed,
-        mut held,
-    ): (
-        MessageWriter<AttackSwing>,
-        MessageWriter<SkillSwing>,
+    (mut popups, mut timings, mut pending_swings, mut running, mut landed, mut held): (
         MessageWriter<DamagePopup>,
         ResMut<SkillSwingTimings>,
         ResMut<crate::plugins::skills::cast::PendingSwings>,
@@ -915,7 +866,14 @@ fn on_object_action_update(
                 }
             }
         }
-        let spec = resolve_online_swing(*skill_id, &skill_data, &skill_effects);
+        // Of an attack that the data has no look for a blow is seen all the same.
+        let spec = resolve_online_swing(*skill_id, &skill_data, &skill_effects).or_else(|| {
+            let blow = OnlineSwingSpec {
+                blow: true,
+                ..default()
+            };
+            matches!(kind, ActionKind::Attack { .. }).then_some(blow)
+        });
         let damage = match kind {
             ActionKind::Attack { damage } => damage.as_ref(),
             // kind-None cast starts (and self-buffs): skill presentation
@@ -947,148 +905,92 @@ fn on_object_action_update(
                 )
             })
             .unwrap_or_default();
-        let owner = net.get(*source);
-        match (spec, owner) {
-            (Some(spec), Some(owner)) => {
-                // If we already played this cast at the keypress, this packet
-                // is its echo: presenting it again would restart the clip
-                // mid-swing and spawn a second projectile, impact effect and
-                // set of sounds. The popups below are NOT suppressed — the
-                // prediction deliberately shows no numbers, so these are the
-                // only ones there are.
-                let echo = local_uid == Some(*source)
-                    && predicted.claim_echo(*skill_id, time.elapsed_secs_f64());
-                // A CONTINUATION of the clip already playing on this body.
-                //
-                // Every segment of a chain shares one skilldata `Basic_Group`,
-                // so `spec.codename` is identical across the whole combo and
-                // they all resolve the SAME animation — there is exactly one
-                // clip for the chain (1873/1873 chains corpus-wide). Its
-                // duration equals the sum of its segments' authored durations
-                // and its combat-hit keytimes sit on the segment boundaries,
-                // so a continuation is DAMAGE, not animation: it lands on the
-                // next hit event of the running clip. Presenting each segment
-                // as its own swing restarted a 2433 ms clip four times and
-                // showed only its first ~600 ms, four times over.
-                //
-                // The count is the segment's HIT count, not its popup count:
-                // `queued` holds one popup per (entity × instance), so an AoE
-                // segment landing on three monsters would otherwise burn three
-                // of the clip's hit events and exhaust the record after one
-                // segment — after which every later segment fell through to a
-                // fresh swing and replayed the whole clip.
-                let hits = damage.map_or(1, |d| d.instance_count.max(1) as usize);
-                let continuation = running.claim_continuation(owner, &spec.codename, hits, now);
-                if let Some((timing, hit_at)) = continuation {
-                    for q in queued {
-                        let mut popup = q.popup;
-                        popup.delay = residual_delay(&timing, hit_at + q.hit_index, now);
-                        popups.write(popup);
-                    }
-                } else if !echo {
-                    let winds_up = matches!(kind, ActionKind::None);
-                    // Real damage rides the swing itself: play_skill_swings
-                    // releases each popup once it knows the clip's own hit
-                    // keytimes, instead of at packet arrival.
-                    let swing = SkillSwing {
-                        owner,
-                        skill_id: Some(*skill_id),
-                        codename: spec.codename,
-                        anim_group: spec.anim_group,
-                        ready_anim_type: spec.ready_anim_type,
-                        wait_anim_type: spec.wait_anim_type,
-                        anim_type: spec.anim_type,
-                        // A kind-None 0xB070 is the cast START: its damage
-                        // arrives later, in the 0xB071 that closes the cast
-                        // (community protocol notes: 0xB070 "casting and
-                        // initial hits", 0xB071 the cast end and later hits;
-                        // and `ActionKind::None` above). So the server has
-                        // not performed the wind-up yet and the presentation
-                        // must, or every monster's and other player's cast —
-                        // and our own unpredicted ones — skipped straight to
-                        // the shot. An Attack-kind packet carries its hits
-                        // inline and IS the execution; a chain's clip also
-                        // bakes the wind-up in (its length is the sum of its
-                        // segments' preparing+casting+action), so those keep
-                        // no charge.
-                        charge_secs: if winds_up { spec.charge_secs } else { 0.0 },
-                        preparing_secs: if winds_up { spec.preparing_secs } else { 0.0 },
-                        flying_speed: spec.flying_speed,
-                        damage: None,
-                        // The victim the server named, so this cast's
-                        // projectile/impact effects have somewhere to fly.
-                        target: net.get(*target),
-                        popups: queued,
-                        instance: Some(*instance),
-                    };
-                    // Queued rather than presented outright, so it cannot cut
-                    // a cast still playing on this body (the server restarts
-                    // its auto-attack loop while a chain clip is still
-                    // running). `advance_pending_swings` releases it as soon
-                    // as that is over; a standalone cast on an idle body
-                    // goes out on the next frame.
-                    if let Some(swing) =
-                        pending_swings.offer(PendingSwing::Skill(Box::new(swing)), now)
-                    {
-                        if let PendingSwing::Skill(swing) = swing {
-                            skill_swings.write(*swing);
-                        }
-                    }
-                } else {
-                    // The clip is already playing from the keypress
-                    // prediction. Time the popups against that prediction's
-                    // own resolved timing (claimed here, now that the server
-                    // has named this instance).
-                    timings.claim(*skill_id, *instance);
-                    let timing = timings.get(*instance);
-                    for q in queued {
-                        let mut popup = q.popup;
-                        popup.delay = timing
-                            .map(|t| residual_delay(t, q.hit_index, now))
-                            .unwrap_or(0.0);
-                        popups.write(popup);
-                    }
-                }
+        let (Some(spec), Some(owner)) = (spec, net.get(*source)) else {
+            // Nothing to show or nobody to show it on: the numbers go out at once.
+            for q in queued {
+                popups.write(q.popup);
             }
-            (None, Some(owner)) if matches!(kind, ActionKind::Attack { .. }) => {
-                // The animation layer replays these popups with hit-timed
-                // delays — the pre-skill auto-attack path, byte-identical.
-                //
-                // If we already played the opening swing at the click, drop the
-                // *clip* but keep the popups: the prediction showed no numbers,
-                // so releasing them here is what makes them appear at all. They
-                // still land on the swing already in flight, because
-                // `play_attack_swings` timed it from the same clip.
-                // If we already swung at the click, this packet is that swing's
-                // echo: deliver it so its numbers still get timed to the clip's
-                // hit keytimes, but do not restart the clip itself.
-                let echo = local_uid == Some(*source)
-                    && predicted.claim_auto_attack_echo(time.elapsed_secs_f64());
-                let attack = AttackSwing {
-                    owner,
-                    skill: Some(*skill_id),
-                    popups: queued,
-                    replay_clip: !echo,
-                    waited: false,
-                };
-                // Through the same per-caster gate as skill segments. The
-                // server restarts its auto-attack loop the instant a chain
-                // ends — measured 1.99 / 2.68 / 3.74 s after segment 1 of a
-                // 3/4/5-segment chain — and `play_attack_swings` has no
-                // busy guard of its own, so an arriving swing used to
-                // `stop_all()` a skill segment still playing. Queueing keeps
-                // its damage popups with it rather than splitting them off.
-                if let Some(swing) = pending_swings.offer(PendingSwing::Attack(attack), now) {
-                    if let PendingSwing::Attack(attack) = swing {
-                        swings.write(attack);
-                    }
-                }
+            continue;
+        };
+        // If we already played this cast at the keypress, this packet
+        // is its echo: presenting it again would restart the clip
+        // mid-swing and spawn a second projectile, impact effect and
+        // set of sounds. The popups below are NOT suppressed — the
+        // prediction deliberately shows no numbers, so these are the
+        // only ones there are.
+        let echo =
+            local_uid == Some(*source) && predicted.claim_echo(*skill_id, time.elapsed_secs_f64());
+        // A CONTINUATION of the clip already playing on this body.
+        //
+        // Every segment of a chain shares one skilldata `Basic_Group`,
+        // so `spec.codename` is identical across the whole combo and
+        // they all resolve the SAME animation — there is exactly one
+        // clip for the chain (1873/1873 chains corpus-wide). Its
+        // duration equals the sum of its segments' authored durations
+        // and its combat-hit keytimes sit on the segment boundaries,
+        // so a continuation is DAMAGE, not animation: it lands on the
+        // next hit event of the running clip. Presenting each segment
+        // as its own swing restarted a 2433 ms clip four times and
+        // showed only its first ~600 ms, four times over.
+        //
+        // The count is the segment's HIT count, not its popup count:
+        // `queued` holds one popup per (entity × instance), so an AoE
+        // segment landing on three monsters would otherwise burn three
+        // of the clip's hit events and exhaust the record after one
+        // segment — after which every later segment fell through to a
+        // fresh swing and replayed the whole clip.
+        let hits = damage.map_or(1, |d| d.instance_count.max(1) as usize);
+        let continuation = running.claim_continuation(owner, *skill_id, &spec.codename, hits, now);
+        if let Some((timing, hit_at)) = continuation {
+            for q in queued {
+                let mut popup = q.popup;
+                popup.delay = residual_delay(&timing, hit_at + q.hit_index, now);
+                popups.write(popup);
             }
-            // No source entity to animate — show the numbers immediately.
-            _ => {
-                for q in queued {
-                    popups.write(q.popup);
-                }
+        } else if !echo {
+            let mut swing = spec.by(owner, *skill_id, net.get(*target));
+            // A kind-None 0xB070 is the cast START: its damage
+            // arrives later, in the 0xB071 that closes the cast
+            // (community protocol notes: 0xB070 "casting and
+            // initial hits", 0xB071 the cast end and later hits;
+            // and `ActionKind::None` above). So the server has
+            // not performed the wind-up yet and the presentation
+            // must, or every monster's and other player's cast —
+            // and our own unpredicted ones — skipped straight to
+            // the shot. An Attack-kind packet carries its hits
+            // inline and IS the execution; a chain's clip also
+            // bakes the wind-up in (its length is the sum of its
+            // segments' preparing+casting+action), so those keep
+            // no charge.
+            if !matches!(kind, ActionKind::None) {
+                swing.charge_secs = 0.0;
+                swing.preparing_secs = 0.0;
+            }
+            // Real damage rides the swing itself: play_skill_swings
+            // releases each popup once it knows the clip's own hit
+            // keytimes, instead of at packet arrival.
+            swing.popups = queued;
+            swing.instance = Some(*instance);
+            // Queued rather than presented outright, so it cannot cut
+            // a cast still playing on this body (the server restarts
+            // its auto-attack loop while a chain clip is still
+            // running). `advance_pending_swings` releases it as soon
+            // as that is over; a standalone cast on an idle body
+            // goes out on the next frame.
+            pending_swings.offer(swing, now);
+        } else {
+            // The clip is already playing from the keypress
+            // prediction. Time the popups against that prediction's
+            // own resolved timing (claimed here, now that the server
+            // has named this instance).
+            timings.claim(*skill_id, *instance);
+            let timing = timings.get(*instance);
+            for q in queued {
+                let mut popup = q.popup;
+                popup.delay = timing
+                    .map(|t| residual_delay(t, q.hit_index, now))
+                    .unwrap_or(0.0);
+                popups.write(popup);
             }
         }
     }
@@ -1679,6 +1581,7 @@ mod tests {
             EquippedWeapon {
                 class: Some(6),
                 reach: Some(180.0),
+                ..default()
             },
             None,
             0.0,
@@ -1712,6 +1615,7 @@ mod tests {
             EquippedWeapon {
                 class: Some(6),
                 reach: Some(180.0),
+                ..default()
             },
             Some(200.0),
             0.0,
@@ -1731,6 +1635,7 @@ mod tests {
             EquippedWeapon {
                 class: Some(6),
                 reach: Some(180.0),
+                ..default()
             },
             None,
             TARGET_X - 100.0,
@@ -1896,8 +1801,6 @@ mod tests {
             .add_message::<Appears>()
             .add_message::<ObjectActionUpdate>()
             .add_message::<SkillEnd>()
-            .add_message::<AttackSwing>()
-            .add_message::<SkillSwing>()
             .add_message::<LocalAttackLanded>()
             .add_message::<LocalCastEnded>()
             .add_message::<DamagePopup>()
