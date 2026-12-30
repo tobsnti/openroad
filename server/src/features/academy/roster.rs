@@ -209,10 +209,8 @@ pub(super) fn missed(world: &mut World, character: u32) -> Option<AcademyUpdate>
 /// The sessions of the members that are in the game. The client of one that teleports takes
 /// no frame, and is sent the whole academy when it is back.
 pub(super) fn present(world: &World, number: u32) -> Vec<SessionId> {
-    let of = &world.state::<Academies>().of;
-    let members = world
-        .players()
-        .filter(|(_, p)| of.get(&p.character.id) == Some(&number));
+    let members = academy(world, number).members.iter();
+    let members = members.filter_map(|member| in_the_game(world, member.character));
     members.map(|(_, player)| player.session).collect()
 }
 
@@ -229,8 +227,8 @@ pub(super) fn player(world: &World, uid: u32) -> &Player {
 
 /// The unique id of the character and its player, if it is in the game.
 pub(super) fn in_the_game(world: &World, character: u32) -> Option<(u32, &Player)> {
-    let mut players = world.players();
-    players.find(|(_, player)| player.character.id == character)
+    let uid = world.uid_of(character)?;
+    Some((uid, player(world, uid)))
 }
 
 /// The whole academy as the wire has it.

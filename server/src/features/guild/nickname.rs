@@ -8,7 +8,7 @@ use packets::agent::guild_leadership::{
 use packets::Packet;
 
 use super::codes::*;
-use super::roster::{guild, guild_mut, guild_of, present, uid_of};
+use super::roster::{guild, guild_mut, guild_of, present};
 use crate::names;
 use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
@@ -65,7 +65,7 @@ fn name_member(
         nickname: nickname.clone(),
     };
     let mut sessions = present(world, number);
-    if let Some(member) = uid_of(world, member_id) {
+    if let Some(member) = world.uid_of(member_id) {
         sessions.extend(world.observers(member));
     }
     sessions.sort_unstable();

@@ -140,11 +140,8 @@ fn character(world: &World, session: SessionId) -> Result<u32, Reason> {
 pub(super) fn deliver(world: &mut World, character: u32, letter: Letter) {
     let told = news(&letter);
     world.state_mut::<Letters>().add(character, letter);
-    let session = world
-        .players()
-        .find(|(_, player)| player.character.id == character)
-        .map(|(_, player)| player.session);
-    if let Some(session) = session {
+    let uid = world.uid_of(character);
+    if let Some(session) = uid.and_then(|uid| world.session_of(uid)) {
         world.send(session, told);
     }
 }
