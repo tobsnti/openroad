@@ -32,10 +32,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
-    HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP,
-    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
-    STATE_KIND_LIFE,
+    HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage,
+    SkillEnd, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_BAD_STATUS,
+    BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -772,7 +771,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     }
     let aim = |t| target::aim(world, uid, t, attack.skill);
     let there = |t| world.monster(t).is_some() || aim(t).is_some();
-    let there = |t| there(t) && knockdown::taken(world, t, attack.skill).is_some();
+    let there = |t| there(t) && knockdown::taken(world, uid, t, attack.skill).is_some();
     let there = attack.target.is_none_or(there);
     let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
         return;
@@ -997,7 +996,7 @@ fn strike(
     if !jumped {
         parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
-    let lying = knockdown::taken(world, target, Some(skill.cast.skill)).unwrap_or(0);
+    let lying = knockdown::taken(world, uid, target, Some(skill.cast.skill)).unwrap_or(0);
     let ailing = ailment::taken(world, target, skill.cast.skill);
     for (_, guard) in &mut parts {
         guard.taken *= (lying * ailing) as f32 / 10_000.0;
@@ -1030,10 +1029,7 @@ fn strike(
             ailment::bring(world, uid, target, skill, struck);
         }
     }
-    let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
-    if let Some(fall) = parts[0].1.falls.filter(|_| hits.iter().any(down)) {
-        knockdown::fell(world, target, fall);
-    }
+    knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }
 

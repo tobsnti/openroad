@@ -19,7 +19,7 @@ use packets::Packet;
 use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
-use super::{ailment, death, penalty, stance, target, wall};
+use super::{ailment, death, knockdown, penalty, stance, target, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::companion::Task;
@@ -374,6 +374,7 @@ fn hits_on(
         hitter.critical = boosts.on(Value::Critical, hitter.critical as f32) as i32;
     }
     let mut parts = [(hitter, target::guard(world, target, &skill))];
+    parts[0].1.falls = knockdown::fall(world, by, target, skill.cast.skill);
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
@@ -402,6 +403,7 @@ fn hits_on(
     if !walled.as_ref().is_some_and(guards) {
         ailment::bring(world, by, target, own, struck);
     }
+    knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }
 

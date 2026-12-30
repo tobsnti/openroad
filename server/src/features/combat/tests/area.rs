@@ -9,7 +9,7 @@ use super::super::target;
 use super::kill::{levels, novice};
 use super::skill::cast;
 use crate::features::testing::fight::{
-    self, against, armed, attack, lair, learn_one, over, sweeping, MANGNYANG,
+    self, against, armed, attack, lair, lair_with, learn_one, over, MANGNYANG,
 };
 use crate::features::testing::{character, frames, opcodes, send, shard, steps, REGION};
 use crate::refdata::RefData;
@@ -290,7 +290,7 @@ fn a_skill_without_its_target_and_a_trap_are_not_cast() {
 fn swept(efr: &str, casting: &str, places: [(f32, f32); 3]) -> (World, Vec<(SessionId, u32)>, u32) {
     let names = ["Hero", "Ada", "Bob"].into_iter().zip(places);
     let cast = names.map(|(name, (x, z))| armed(character(name, x, z)));
-    let refdata = sweeping(MANGNYANG, casting, efr);
+    let refdata = lair_with(MANGNYANG, casting, efr);
     let (mut world, cast) = shard(refdata, |_| {}, cast.collect());
     let mob = world.monsters().next().unwrap().0;
     world.monster_mut(mob).unwrap().hp = 10_000;
