@@ -23,7 +23,6 @@ use packets::agent::prelude::{
 };
 use packets::identity::Service;
 
-use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::features::devil_spirit::DEVIL_SPIRIT;
 use crate::features::reverse_return::REVERSE_RETURN;
 use crate::features::storage_room::MORE_ROOM;
@@ -380,7 +379,7 @@ mod tests {
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     use super::*;
-    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::CosStatus;
