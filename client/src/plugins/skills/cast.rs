@@ -76,8 +76,8 @@ pub struct SkillSwing {
     /// Wind-up before the shot fires, in seconds (skilldata preparing +
     /// casting time) — the charge phase plays the ready clip then the wait
     /// clip (each held for its own authored sub-duration) + READY
-    /// emissions throughout, then the shot lands. Zero where the wind-up is
-    /// in the shot clip itself (see `wind_up`).
+    /// emissions throughout, then the shot lands. Without a wait clip the
+    /// casting time is in the shot clip itself (see `wind_up`).
     pub charge_secs: f32,
     /// The `preparing_secs` (skilldata col 11) portion of `charge_secs` —
     /// the ready pose's own duration; the remainder (`charge_secs -
@@ -279,13 +279,10 @@ pub(super) const EFFECT_MID_HEIGHT: f32 = 9.0;
 
 /// How long what a cast sends off flies until it is at a victim `distance` away, which is when
 /// the cast hits. 0 if it sends nothing off.
-pub fn projectile_flight_secs(
-    entry: &SkillEntry,
-    flying_speed: Option<f32>,
-    distance: f32,
-) -> f32 {
+pub fn projectile_flight_secs(entry: &SkillEntry, flying_speed: Option<f32>, distance: f32) -> f32 {
     let mut rows = entry.emissions.iter();
-    let sent = rows.find(|row| row.phase == EffectPhase::Shot && row.act_type.starts_with("AT_MOV"));
+    let sent =
+        rows.find(|row| row.phase == EffectPhase::Shot && row.act_type.starts_with("AT_MOV"));
     let own = sent.map(|row| (row.speed[0] + row.speed[1]) / 2.0);
     // `Action_FlyingSpeed` is 0 or 400 throughout: whether a skill sends something off, not how
     // fast.
@@ -819,15 +816,16 @@ pub fn resolve_online_swing(
 }
 
 /// How long a cast winds up before its shot, in seconds: in all, and the part of it the
-/// READY clip has. Where the shot is the only clip the wind-up is in it, its hit lying on
-/// the casting time, so it starts at once.
+/// READY clip has. Only a WAIT clip holds the shot back for the casting time. Without one
+/// that time is in the shot, whose hit lies on it [F OpenVSRO, e404152d5].
 pub(super) fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
-    let has = |slot: &str| slot_to_anim_type(slot).is_some();
-    if aniset.is_some_and(|a| has(&a.ani_shot) && !has(&a.ani_ready) && !has(&a.ani_wait)) {
-        return (0.0, 0.0);
-    }
     let secs = |ms: u32| ms as f32 / 1000.0;
     let preparing = row.preparing_time_ms();
+    let has = |slot: &str| slot_to_anim_type(slot).is_some();
+    if let Some(clips) = aniset.filter(|clips| has(&clips.ani_shot) && !has(&clips.ani_wait)) {
+        let ready = if has(&clips.ani_ready) { preparing } else { 0 };
+        return (secs(ready), secs(ready));
+    }
     (secs(preparing + row.casting_time_ms()), secs(preparing))
 }
 
@@ -1774,7 +1772,12 @@ mod tests {
     fn a_projectile_flies_at_the_speed_of_its_row() {
         let flies = |act_type| {
             let mut row = [""; 28];
-            let cells = [(1, "SKILL_A"), (2, "SHOT"), (13, act_type), (18, "blade.efp")];
+            let cells = [
+                (1, "SKILL_A"),
+                (2, "SHOT"),
+                (13, act_type),
+                (18, "blade.efp"),
+            ];
             for (at, cell) in cells {
                 row[at] = cell;
             }
@@ -2228,7 +2231,8 @@ mod tests {
         assert_eq!((swing.charge_secs, swing.preparing_secs), (0.9, 0.2));
     }
 
-    /// A shot with no clip before it starts at once, for the wind-up is in the shot.
+    /// A shot starts at once, or when the clip before it is over. Only one that has to wait
+    /// is held back for the casting time.
     #[test]
     fn only_a_clip_before_the_shot_holds_it_back() {
         let wind_up = |clips| {
@@ -2236,7 +2240,7 @@ mod tests {
             (swing.charge_secs, swing.preparing_secs)
         };
         assert_eq!(wind_up(["none", "none", "ANI_ATTACK2"]), (0.0, 0.0));
-        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.9, 0.2));
+        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.2, 0.2));
         assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
     }
 
