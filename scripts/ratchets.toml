@@ -191,14 +191,14 @@ pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;
 # with an animation set pages by itself (KONZEPT/06 6.6.1), and a sheet the
 # original animates in code is a control of our or_*.txt (`Sheet`). Left: the
 # low-vitals warnings of the two mini-infos and quick_party, the berserk
-# gauge's burn, the slot glows and the inventory's icon effect.
+# gauge's burn and the inventory's icon effect.
 [[ratsche]]
 name = "blatt_konstanten"
 gruppe = "welt"
 glob = "client/src/**/*.rs"
 regex = '\bframe_count:\s*[0-9A-Z]'
 bis_testmodul = true
-grenze = 8
+grenze = 6
 ziel = 0
 herkunft = "7 in 5 files on 09b5dff78 (fork/stamm/zug17); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "    frame_count: 8," }

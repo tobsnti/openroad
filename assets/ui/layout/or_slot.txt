@@ -1,0 +1,35 @@
+Interface Text
+// Our sheets of what lies on a slot. The original's code draws them over a
+// slot, so no file of the player's names them; here each is a control with
+// its art and its animation set (sro_ui::flipbook::Sheet). A block holds only
+// the keys that are read, and the code decides whether a sheet runs once.
+// The sizes are the DDS headers of the player's files.
+Section = Slot,"0,0,0,0","0"
+{
+// Equipment with little durability left; it blinks over the slot.
+// Herkunft: [F OpenVSRO, e404152d5] the original shows its 16 pictures in
+// 17 steps of 80 ms; ours are 16 steps of 85 ms, the same 1360 ms.
+ORW_SLOT_WORN_OUT:CIFStatic
+{
+DDJ=STRING,"icon\\icon_item_warning.ddj"
+FrameCount=INTEGER,"16"
+WidthCount=INTEGER,"8"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"85"
+ImageWidth=INTEGER,"128"
+ImageHeight=INTEGER,"64"
+}
+// The light around a slot whose item was repaired, once, centred on the
+// 32x32 slot. Herkunft: [F OpenVSRO, e404152d5].
+ORW_SLOT_REPAIRED:CIFStatic
+{
+DDJ=STRING,"icon\\icon_mall_repair.ddj"
+Rect=RECT,"-20,-20,72,72"
+FrameCount=INTEGER,"20"
+WidthCount=INTEGER,"8"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"256"
+ImageHeight=INTEGER,"128"
+}
+}
