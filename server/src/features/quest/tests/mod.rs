@@ -34,6 +34,7 @@ use crate::features::testing::{
 use crate::outfit::SUIT_SLOT;
 use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
+use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
@@ -66,12 +67,21 @@ fn hero(level: u8) -> (World, SessionId, u32) {
 }
 
 fn hero_among(refdata: RefData, level: u8) -> (World, SessionId, u32) {
+    hero_with(refdata, level, |_| {})
+}
+
+/// The same, in a server that also has what `extra` registers.
+fn hero_with(
+    refdata: RefData,
+    level: u8,
+    extra: fn(&mut Registrar),
+) -> (World, SessionId, u32) {
     let hero = Character {
         level,
         max_level: level,
         ..character("Hero", 350.0, 1419.0)
     };
-    let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (world, cast) = shard(refdata, extra, vec![hero]);
     let (session, uid) = cast[0];
     (world, session, uid)
 }
