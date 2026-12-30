@@ -5,8 +5,9 @@ use std::f32::consts::PI;
 
 use bevy::prelude::*;
 
-use super::cast::AimedBoneEffect;
+use super::cast::{AimedBoneEffect, CancelSwing};
 use super::flight::Ends;
+use super::status::{Frozen, Stunned};
 use crate::assets::textdata::skilleffect::{Hold, SkillEmission};
 use crate::plugins::effects::components::OneShotEffect;
 use crate::plugins::hud::head::Head;
@@ -76,9 +77,22 @@ impl HeldFor {
         }
     }
 
-    /// Its character lets go of it now.
-    pub fn end(&mut self) {
-        self.time.finish();
+}
+
+/// Who is stopped in the middle of a skill lets go of all that it held.
+pub(super) fn drop_held(
+    stopped: Query<Entity, Or<(Added<Stunned>, Added<Frozen>)>>,
+    mut refused: MessageReader<CancelSwing>,
+    children: Query<&Children>,
+    mut held: Query<&mut HeldFor>,
+) {
+    let refused = refused.read().map(|&CancelSwing(caster)| caster);
+    for caster in stopped.iter().chain(refused) {
+        for object in children.iter_descendants(caster) {
+            if let Ok(mut held) = held.get_mut(object) {
+                held.time.finish();
+            }
+        }
     }
 }
 

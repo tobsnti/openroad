@@ -1,6 +1,8 @@
 //! What a skill lets go of: it stands where it was put, or it flies [F OpenVSRO, e404152d5].
 
+use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::iter;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -12,7 +14,7 @@ use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilleffect::{Away, Cut, SkillEmission};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
 use crate::plugins::camera::shake::shake_in;
-use crate::plugins::combat::TimedEffect;
+use crate::plugins::combat::{Blow, TimedEffect};
 use crate::plugins::effects::components::{EffectFade, EffectInstance, EndingEffect};
 use crate::plugins::effects::spawn::{effect_oneshot_secs, DelayedEffect};
 
@@ -60,6 +62,12 @@ pub struct Shot {
     pub caster: Entity,
     pub from: Place,
     pub goal: Goal,
+    /// Where it flies on to from there, one after the other.
+    pub then: VecDeque<Place>,
+    /// Set if it is one of many or for many: it goes at those whom this strikes.
+    pub among: Option<Blow>,
+    /// Which it is of those that leave together.
+    pub nth: usize,
     pub row: SkillEmission,
     /// What the row puts on it as it leaves.
     pub arrow: Option<Arrow>,
@@ -74,6 +82,7 @@ pub struct Flight {
     shakes_view: bool,
     from: Vec3,
     to: Vec3,
+    then: VecDeque<Place>,
     speed: f32,
     flown: f32,
     /// How far it is off the straight line in the middle of its way.
@@ -131,6 +140,7 @@ impl Shot {
                 shakes_view: self.shakes_view,
                 from,
                 to,
+                then: self.then.clone(),
                 speed: between(self.row.speed),
                 flown: 0.0,
                 bow,
@@ -218,6 +228,14 @@ pub(super) fn fly(
             let looks = looks.unwrap_or(place.rotation);
             spawn_impact_effect(&mut commands, &asset_server, burst, looks, flight.to, 0.0);
         }
+        // Who has gone is left out.
+        let mut then = iter::from_fn(|| flight.then.pop_front());
+        if let Some(next) = then.find_map(|next| next.now(&places)) {
+            (flight.from, flight.to) = (flight.to, next);
+            flight.flown = 0.0;
+            continue;
+        }
+        let row = &flight.row;
         let mut arrived = commands.entity(object);
         arrived.remove::<Flight>();
         match row.fade[1] {
@@ -240,7 +258,7 @@ impl Ends<'_, '_> {
     /// What glows on `object`, with the seconds that it takes to play out.
     fn glows(&self, object: Entity) -> Vec<(Entity, f32)> {
         let on_it = self.children.iter_descendants(object);
-        let glows = std::iter::once(object).chain(on_it).filter_map(|glow| {
+        let glows = iter::once(object).chain(on_it).filter_map(|glow| {
             let effect = self.effects.get(&self.glowing.get(glow).ok()?.handle);
             Some((glow, effect.map_or(0.0, effect_oneshot_secs)))
         });

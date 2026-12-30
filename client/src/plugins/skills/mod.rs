@@ -24,7 +24,7 @@ pub mod cast;
 mod catch;
 mod falcon;
 mod firework;
-mod flight;
+pub mod flight;
 pub mod ground;
 pub mod hold;
 mod item_use;
@@ -242,9 +242,11 @@ impl Plugin for SkillsPlugin {
                     // What a hand lets go of in the frame in which it gets it is gone from it.
                     (
                         show::spawn_cast_effects,
+                        show::share_out,
                         flight::fly,
                         hold::take,
                         flight::launch,
+                        hold::drop_held,
                         hold::let_go,
                         flight::dress_arrows,
                     )

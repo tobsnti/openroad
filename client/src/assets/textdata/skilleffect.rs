@@ -118,8 +118,11 @@ pub struct SkillEmission {
     pub start_event: u32,
     /// `AT_ONE_FOLLOW`, `AT_LOOP`, `AT_MOV_1TAR`, ...
     pub act_type: String,
-    /// How many times a firework goes off (`CreateCnt`, col 11).
+    /// How many times a firework goes off, how many stand in one place or leave together
+    /// (`CreateCnt`, col 11).
     pub times: u32,
+    /// It flies on from one of those whom the skill strikes to the next (`AT_MOV_SPLASH`).
+    pub goes_on: bool,
     /// Path inside Particles.pk2, forward slashes, e.g. `system/system_hwan_keep.efp`.
     pub efp_path: String,
     /// Attach bone (`Bip01 Spine`); `None` = character root.
@@ -623,8 +626,11 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         };
         let start_bone = start_bone.trim_start_matches(['*', '@', '#']);
         let obj_name2 = field(&row, 23);
+        let act_type = field(&row, 13);
+        // Such a one flies straight, and is neither heard nor felt where it lands.
+        let goes_on = act_type == "AT_MOV_SPLASH";
         // The other types fly straight, also the one row with a `MOV_MOV_UPR`.
-        let arc = (mov_type == "MOV_UPR").then(|| {
+        let arc = (mov_type == "MOV_UPR" && !goes_on).then(|| {
             let [height, from, to] = parse_vec3(field(&row, 15)).to_array();
             Arc {
                 height: height / 1000.0,
@@ -637,8 +643,9 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         skill.emissions.push(SkillEmission {
             phase,
             start_event,
-            act_type: field(&row, 13).to_string(),
+            act_type: act_type.to_string(),
             times: field(&row, 11).parse().unwrap_or(0),
+            goes_on,
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
             hold,
@@ -655,8 +662,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             cut: parse_cut(script),
             mov_delay_ms,
             speed: [mov_num(2), mov_num(3)],
-            arrival_sound: sound_path(field(&row, 27)),
-            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV"),
+            arrival_sound: sound_path(field(&row, 27)).filter(|_| !goes_on),
+            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV").filter(|_| !goes_on),
             mover: script == "SCT_MOVER",
             arrow: script == "SCT_ARROW",
             id: id(7),

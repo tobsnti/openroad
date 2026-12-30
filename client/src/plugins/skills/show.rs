@@ -1,6 +1,8 @@
 //! What a skill shows and sounds like from its cast on: what the caster holds, what stands
 //! somewhere, and what flies [F OpenVSRO, e404152d5].
 
+use std::collections::VecDeque;
+
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
@@ -15,7 +17,7 @@ use crate::assets::textdata::skilleffect::{Cut, EffectPhase, SkillEmission, Skil
 use crate::commands::SkeletonBinding;
 use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::hit_sounds::Fighter;
-use crate::plugins::combat::TimedEffect;
+use crate::plugins::combat::{Blow, DamagePopup, TimedEffect};
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::effects::components::{EffectFade, OneShotEffect};
 use crate::plugins::effects::spawn::DelayedEffect;
@@ -302,12 +304,17 @@ pub(super) fn spawn_cast_effects(
             };
             let way = cast.way(row);
             let flies = way.is_some_and(|(_, goal)| !matches!(goal, Goal::Stays));
-            let copies = if row.act_type == "AT_TARGET" {
-                row.times
-            } else {
-                1
+            let copies = match row.act_type.as_str() {
+                "AT_TARGET" | "AT_MOV_1TAR" => row.times,
+                _ => 1,
             };
-            for _ in 0..copies {
+            let for_many = row.goes_on || flies && copies > 1;
+            let skill = swing.skill_id.filter(|_| for_many);
+            let among = skill.map(|skill| Blow {
+                attacker: swing.owner,
+                skill,
+            });
+            for nth in 0..copies as usize {
                 let sent = held.iter().position(|&(id, _)| id == row.sends);
                 let mut object = match sent.filter(|_| way.is_some()) {
                     Some(sent) => commands.entity(held.remove(sent).1),
@@ -323,6 +330,9 @@ pub(super) fn spawn_cast_effects(
                         caster: swing.wrapper,
                         from,
                         goal,
+                        then: VecDeque::new(),
+                        among,
+                        nth,
                         row: row.clone(),
                         arrow: row.arrow.then(|| arrow(0.0)),
                         shakes_view,
@@ -337,6 +347,34 @@ pub(super) fn spawn_cast_effects(
                     held.push((row.id, object.id()));
                 }
             }
+        }
+    }
+}
+
+/// A skill can strike many, whom the server names after the cast has begun. Of what leaves
+/// together each flies at another of them. What goes through them all begins with its target.
+pub(super) fn share_out(
+    mut popups: MessageReader<DamagePopup>,
+    mut shots: Query<&mut Shot>,
+    bodies: Bodies,
+) {
+    let mut struck: Vec<(Blow, Entity)> = Vec::new();
+    for popup in popups.read() {
+        let hit = popup.blow.map(|blow| (blow, popup.anchor));
+        struck.extend(hit.filter(|hit| !struck.contains(hit)));
+    }
+    for mut shot in &mut shots {
+        let Goal::To(first) = shot.goal else {
+            continue;
+        };
+        let all = struck.iter().filter(|(blow, _)| Some(*blow) == shot.among);
+        let all = all.map(|&(_, victim)| bodies.aim(victim, &shot.row));
+        let all: Vec<Place> = all.collect();
+        if shot.row.goes_on {
+            let others = all.into_iter().filter(|place| place.of != first.of);
+            shot.then.extend(others);
+        } else if !all.is_empty() {
+            shot.goal = Goal::To(all[shot.nth % all.len()]);
         }
     }
 }
