@@ -184,6 +184,7 @@ impl Plugin for EffectsPlugin {
                 (
                     spawn::sync_animation_effects,
                     spawn::start_delayed_effects,
+                    emission::end_effects,
                     emission::instantiate_effects,
                     systems::rebuild_program_caches,
                     systems::cull_effect_simulation,
@@ -191,6 +192,7 @@ impl Plugin for EffectsPlugin {
                     emission::tick_effect_nodes,
                     systems::run_programs,
                     emission::emit_particles,
+                    systems::fade_effects,
                     systems::sample_graphs,
                 )
                     .chain()
