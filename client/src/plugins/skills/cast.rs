@@ -34,6 +34,7 @@ use crate::plugins::foes::Foes;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::net::news::{News, NewsTeller};
+use crate::plugins::player::motion_lock::HeldMoveOrder;
 use crate::plugins::player::shapes::Turning;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
@@ -900,6 +901,7 @@ pub fn resume_auto_attack(
     mut resume: ResMut<AutoAttackResume>,
     mut cast_ends: MessageReader<LocalCastEnded>,
     vitals: Query<&EntityVitals>,
+    click: Option<Res<HeldMoveOrder>>,
     mut attacks: MessageWriter<AttackOrder>,
 ) {
     let cast_ended = cast_ends.read().count() > 0;
@@ -921,6 +923,10 @@ pub fn resume_auto_attack(
     }
     let target = pending.target;
     resume.0 = None;
+    // The end of a cast comes before that of its clip. A click on the ground still waits.
+    if click.is_some_and(|click| click.is_holding()) {
+        return;
+    }
     // only chase a target that is still alive
     if vitals.get(target).is_ok_and(|v| v.hp > 0) {
         info!("skills: resuming auto-attack after cast");
@@ -1713,10 +1719,14 @@ pub fn apply_pending_hits(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::player::motion_lock::MoveOrders;
+    use crate::plugins::player::{ClipPriority, OneShotAttack, PlayerMoveOrder};
     use crate::plugins::siege_sides::tests::at_peace;
 
     /// A skilldata row from its columns, read the way the table reads it.
@@ -2276,6 +2286,35 @@ mod tests {
         assert_eq!(wind_up(["none", "none", "ANI_ATTACK2"]), (0.0, 0.0));
         assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.2, 0.2));
         assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
+    }
+
+    #[test]
+    fn who_clicked_the_ground_during_a_cast_strikes_no_more_after_it() {
+        for clicked in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<HeldMoveOrder>()
+                .add_message::<LocalCastEnded>()
+                .add_message::<AttackOrder>()
+                .add_message::<PlayerMoveOrder>()
+                .add_systems(Update, resume_auto_attack);
+            let world = app.world_mut();
+            world.spawn((Player, children![OneShotAttack(ClipPriority::Cast)]));
+            let target = world.spawn(EntityVitals { hp: 1, max_hp: 1 }).id();
+            world.insert_resource(AutoAttackResume(Some(PendingResume {
+                target,
+                at: None,
+                expires_at: 1.0,
+            })));
+            if clicked {
+                let click = |mut orders: MoveOrders| orders.go_to(Vec3::X);
+                world.run_system_once(click).expect("a click");
+            }
+            world.write_message(LocalCastEnded);
+            app.update();
+            let attacks = app.world().resource::<Messages<AttackOrder>>();
+            assert_eq!(attacks.is_empty(), clicked);
+        }
     }
 
     /// An app that casts from these rows, their ids from 1 on.

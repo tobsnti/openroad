@@ -14,9 +14,8 @@ use std::f32::consts::{PI, TAU};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::{
-    ahead, is_mid_cast, CastingWrappers, Player, PlayerCommands, PlayerMoveOrder, Posture, AHEAD,
-};
+use super::motion_lock::{Body, Busy};
+use super::{ahead, Player, PlayerCommands, PlayerMoveOrder, Posture, AHEAD};
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cos::RiderState;
@@ -38,11 +37,13 @@ const PAUSE: f32 = 0.15;
 /// The last order.
 #[derive(Default)]
 pub struct Steered {
-    /// The arrows it was for, `None` once a skill broke it off.
+    /// The arrows it was for, `None` once a skill or a blow broke it off.
     arrows: Option<Vec2>,
     yaw: f32,
     goal: Vec3,
     at: f32,
+    /// What the body was at when an arrow first met it.
+    since: Option<Busy>,
 }
 
 /// What tells where the character goes, or the mount under it.
@@ -95,22 +96,25 @@ fn arrows(keys: &FixedKeys) -> Vec2 {
 
 pub fn steer(
     (keys, options, rig, time): (FixedKeys, Res<GameOptions>, Res<CameraRig>, Res<Time>),
-    players: Query<(Entity, &Transform, Has<Posture>), With<Player>>,
-    (children, casting): (Query<&Children>, CastingWrappers),
+    players: Query<(&Transform, Has<Posture>), With<Player>>,
+    body: Body,
     bound: Bound,
     mut orders: MessageWriter<PlayerMoveOrder>,
     mut last: Local<Steered>,
 ) {
-    let Ok((player, place, sits)) = players.single() else {
+    let Ok((place, sits)) = players.single() else {
         return;
     };
-    // Nobody walks out of a skill, or sitting. An arrow held longer counts as pressed again.
-    if sits || is_mid_cast(player, &children, &casting) {
+    let arrows = arrows(&keys);
+    let held = arrows != Vec2::ZERO;
+    let busy = body.busy();
+    last.since = busy.filter(|_| held).and(last.since.or(busy));
+    // Nobody walks out of a skill or a blow, or sitting. An arrow held longer counts as
+    // pressed again.
+    if sits || busy.is_some_and(|busy| busy.holds(last.since)) {
         last.arrows = None;
         return;
     }
-    let arrows = arrows(&keys);
-    let held = arrows != Vec2::ZERO;
     let changed = last.arrows != Some(arrows);
     // A view fixed behind the character turns with it. If the way turned with the view as
     // well, an arrow to the side would spin the character.
@@ -140,6 +144,7 @@ pub fn steer(
         yaw,
         goal,
         at: now,
+        since: last.since,
     };
 }
 
@@ -152,7 +157,7 @@ mod tests {
 
     use super::*;
     use crate::plugins::net::entities::NetworkId;
-    use crate::plugins::player::apply_local_move_order;
+    use crate::plugins::player::{apply_local_move_order, ClipPriority, OneShotAttack};
     use crate::plugins::settings::options::SightMode;
 
     const UP: KeyCode = KeyCode::ArrowUp;
@@ -229,6 +234,21 @@ mod tests {
         world.entity_mut(player).insert(Posture::Sits);
         assert_eq!(bound_for(&mut app, 0.0, &[UP]), None);
         app.world_mut().entity_mut(player).remove::<Posture>();
+        assert!(bound_for(&mut app, 0.0, &[UP]).is_some(), "still held");
+    }
+
+    #[test]
+    fn an_arrow_waits_for_the_blow_but_not_for_the_next() {
+        let mut app = app();
+        let world = app.world_mut();
+        let mut players = world.query_filtered::<Entity, With<Player>>();
+        let player = players.single(world).expect("the player");
+        let blow = || OneShotAttack(ClipPriority::Action);
+        let body = world.spawn((blow(), ChildOf(player))).id();
+        for _ in 0..2 {
+            assert_eq!(bound_for(&mut app, 0.0, &[UP]), None);
+        }
+        app.world_mut().entity_mut(body).insert(blow());
         assert!(bound_for(&mut app, 0.0, &[UP]).is_some(), "still held");
     }
 
