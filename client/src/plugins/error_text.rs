@@ -784,6 +784,13 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not allowed to install more structures.",
     },
     ErrorRow {
+        code: 0x18EB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
+        fallback:
+            "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
         code: 0x18EF,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ITEMUSE_ERR_NUMLIMIT",
@@ -1013,6 +1020,12 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_INVALID_TARGET",
         fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x2806,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
     },
     ErrorRow {
         code: 0x2807,
