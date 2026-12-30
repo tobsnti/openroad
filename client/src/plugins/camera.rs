@@ -18,6 +18,7 @@ use bevy::transform::TransformSystems;
 
 pub mod arrival;
 pub mod obstacle;
+mod reach;
 pub mod shake;
 use obstacle::Obstacles;
 
@@ -27,8 +28,10 @@ pub struct DebugCamera;
 use crate::plugins::config::graphics::BloomSettings;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cos::RiderOf;
 use crate::plugins::cursor::{pointer_over_list, GameCursorCamera};
 use crate::plugins::environment::reflections::sky_reflection_env_light;
+use crate::plugins::hud::head::Head;
 use crate::plugins::hud::scroll_bar::notches;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::map::view_range::ViewRange;
@@ -42,50 +45,31 @@ use crate::scenes::{in_playable_world, SceneState};
 #[require(shake::Shaking)]
 pub struct PlayerCamera;
 
-/// Closest / farthest the follow camera may sit from the character (world units).
-const CAMERA_MIN_DISTANCE: f32 = 40.0;
-const CAMERA_MAX_DISTANCE: f32 = 400.0;
 /// Distance the follow camera starts at [F OpenVSRO, e404152d5: CCharacterDependentData].
 const CAMERA_START_DISTANCE: f32 = 40.0;
-/// World units the camera moves per mouse-wheel notch.
-const CAMERA_ZOOM_SPEED: f32 = 20.0;
 /// Radians of rotation per pixel of mouse movement while orbiting (right button held).
 const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
-/// Height above the character's feet the camera aims at (bodies are ~18 units tall).
-const CAMERA_TARGET_HEIGHT: f32 = 20.0;
 /// Pitch (angle above the horizontal plane, radians) the camera starts at [F OpenVSRO,
 /// e404152d5: CCharacterDependentData].
 const CAMERA_START_PITCH: f32 = 0.19;
-/// Pitch limits: just above horizontal up to nearly top-down (stays below PI/2 so
-/// the up vector never degenerates in `look_at`).
-const CAMERA_MIN_PITCH: f32 = 0.1;
-const CAMERA_MAX_PITCH: f32 = 1.45;
-/// How quickly the camera catches up to the character, as a lerp fraction/second.
-/// The height it aims at takes a third of a second into a saddle and out of it,
-/// which is our choice (ADR 0009): what the original does there is unknown.
+/// How quickly the camera gets to where the rig wants it, and to the height over the ground
+/// that it looks at, as a lerp fraction/second. That is ours (ADR 0009): in the original it is
+/// there at once [F OpenVSRO, e404152d5: CGInterface]. With the character it goes along
+/// without delay.
 const CAMERA_FOLLOW_SPEED: f32 = 8.0;
-/// Fixed pitch of [`SightMode::Quarter`], radians above the horizontal plane.
-///
-/// **Ours, and the only number in the sight modes that is** (#379): the string
-/// table says the quarter view's "height is fixed to this perspective" but no
-/// file gives the angle. 0.9 rad ≈ 52° sits between the start pitch and the
-/// top-down clamp (1.45), which is the shallow-isometric look the mode's
-/// own description promises ("provided for those inconvenienced by 3D motion").
-const QUARTER_VIEW_PITCH: f32 = 0.9;
 
 /// Orbit state of the third-person follow camera: zoom via the scroll wheel,
 /// yaw via right-mouse drag.
 #[derive(Resource, Reflect)]
 #[reflect(Resource)]
 pub struct CameraRig {
-    /// Current distance from the character, clamped to
-    /// `[CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE]`.
+    /// Distance from the character as the wheel left it, see [`CameraRig::reach`].
     pub distance: f32,
     /// Yaw around the character (radians), controlled by dragging left/right
     /// with the right mouse button held. `0` sits the camera on the +Z side.
     pub yaw: f32,
-    /// Pitch above the horizontal plane (radians), dragged up/down; clamped to
-    /// `[CAMERA_MIN_PITCH, CAMERA_MAX_PITCH]`.
+    /// Pitch above the horizontal plane (radians), dragged up/down; below it the camera
+    /// looks up.
     pub pitch: f32,
 }
 
@@ -1287,10 +1271,9 @@ pub struct SightAxes {
     /// [`SightMode::ThirdPerson`], where yaw is pinned behind the character.
     pub yaw_is_free: bool,
     /// The drag's vertical component moves the camera. False in
-    /// [`SightMode::Quarter`], whose "height is fixed to this perspective".
+    /// [`SightMode::Quarter`], whose "height is fixed to this perspective": to the
+    /// pitch it had [F OpenVSRO, e404152d5: CGInterface].
     pub pitch_is_free: bool,
-    /// The pitch the mode holds the camera at, if it holds one.
-    pub locked_pitch: Option<f32>,
 }
 
 /// Resolve a [`SightMode`] into the axes it leaves the player.
@@ -1303,17 +1286,14 @@ pub fn sight_axes(mode: SightMode) -> SightAxes {
         SightMode::Free => SightAxes {
             yaw_is_free: true,
             pitch_is_free: true,
-            locked_pitch: None,
         },
         SightMode::ThirdPerson => SightAxes {
             yaw_is_free: false,
             pitch_is_free: true,
-            locked_pitch: None,
         },
         SightMode::Quarter => SightAxes {
             yaw_is_free: true,
             pitch_is_free: false,
-            locked_pitch: Some(QUARTER_VIEW_PITCH),
         },
     }
 }
@@ -1328,10 +1308,9 @@ fn yaw_behind(player: &Transform) -> f32 {
     player.rotation.to_euler(EulerRot::YXZ).0
 }
 
-/// Third-person camera that follows the character: scroll wheel zooms between
-/// [`CAMERA_MIN_DISTANCE`] and [`CAMERA_MAX_DISTANCE`], and dragging with the
-/// right mouse button held orbits it freely around the character (yaw + pitch).
-/// The camera sits at the rig's yaw/pitch and smoothly catches up each frame.
+/// Third-person camera that follows the character: the scroll wheel zooms, and
+/// dragging with the right mouse button held orbits it freely around the character
+/// (yaw + pitch). The camera sits at the rig's yaw/pitch and smoothly gets there.
 ///
 /// Which of the two devices it may use comes from [`mouse_camera_roles`]; a
 /// device the camera does not own still has its events drained here, so a
@@ -1346,7 +1325,8 @@ fn follow_player_camera(
     config: Res<ClientConfig>,
     options: Res<GameOptions>,
     mut rig: ResMut<CameraRig>,
-    player_query: Query<&Transform, (With<Player>, Without<PlayerCamera>)>,
+    player_query: Query<(&Transform, Option<&RiderOf>), (With<Player>, Without<PlayerCamera>)>,
+    rides: Query<(&Transform, Head), Without<PlayerCamera>>,
     mut camera_query: Query<&mut Transform, With<PlayerCamera>>,
     (hover_map, nodes, parents): (Res<HoverMap>, Query<&Node>, Query<&ChildOf>),
     system_messages: Query<
@@ -1354,7 +1334,8 @@ fn follow_player_camera(
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
     >,
     obstacles: Obstacles,
-    mut aimed_at: Local<Option<f32>>,
+    // how high over the ground it looked in the last frame, and where it was from there
+    mut last: Local<Option<(f32, Vec3)>>,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1370,8 +1351,7 @@ fn follow_player_camera(
             continue;
         }
         // Scrolling up (positive) pulls the camera in.
-        rig.distance = (rig.distance - notches(event, *pixels_per_line) * CAMERA_ZOOM_SPEED)
-            .clamp(CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE);
+        rig.pull(notches(event, *pixels_per_line));
     }
 
     // Orbit only while the right button is held (left click is move-to); when
@@ -1387,17 +1367,13 @@ fn follow_player_camera(
         if axes.pitch_is_free {
             // Drag down (delta.y positive) tilts the camera overhead toward top-down.
             rig.pitch = (rig.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY)
-                .clamp(CAMERA_MIN_PITCH, CAMERA_MAX_PITCH);
+                .clamp(reach::LOWEST, reach::HIGHEST);
         }
     } else {
         motion.clear();
     }
 
-    if let Some(pitch) = axes.locked_pitch {
-        rig.pitch = pitch;
-    }
-
-    let Ok(player) = player_query.single() else {
+    let Ok((player, rider)) = player_query.single() else {
         return;
     };
 
@@ -1410,24 +1386,24 @@ fn follow_player_camera(
         return;
     };
 
+    let ride = rider.and_then(|rider| rides.get(rider.0).ok());
+    // Not the saddle, which goes up and down with the gait.
+    let ground = ride.as_ref().map_or(player, |(ride, _)| *ride).translation;
+    let ride = ride.map(|(ride, head)| ride.scale.y * head.top());
+
     let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    // The height follows like the camera itself: a saddle lifts the character by
-    // about his own height within one frame.
-    let height = player.translation.y + CAMERA_TARGET_HEIGHT;
-    let last = aimed_at.unwrap_or(height);
-    let height = last.lerp(height, t);
-    *aimed_at = Some(height);
-    let target = player.translation.with_y(height);
     // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.
     let offset = Quat::from_rotation_y(rig.yaw) * Vec3::new(0.0, rig.pitch.sin(), rig.pitch.cos());
-    let desired = target + offset * rig.distance;
-
-    // It rises and sinks with what it looks at: if it came after, the picture
-    // would nod.
-    let lifted = camera.translation + Vec3::Y * (height - last);
-    let seat = lifted.lerp(desired, t);
+    let wanted = offset * rig.reach();
+    let seat = last.map_or(wanted, |(_, seat)| seat.lerp(wanted, t));
+    // A saddle lifts what one looks at from one frame to the next.
+    let height = reach::aim(player.scale.y, ride, seat.length());
+    let height = last.map_or(height, |(last, _)| last.lerp(height, t));
+    let target = ground + Vec3::Y * height;
     // Closer at once when something comes between, out again at the follow speed.
-    camera.translation = target + obstacles.free(target, seat - target);
+    let seat = obstacles.free(target, seat);
+    *last = Some((height, seat));
+    camera.translation = target + seat;
     camera.look_at(target, Vec3::Y);
 }
 
@@ -1539,7 +1515,6 @@ mod test {
         // "Operates on multidirectional angle control and mouse movement"
         let free = sight_axes(SightMode::Free);
         assert!(free.yaw_is_free && free.pitch_is_free);
-        assert_eq!(free.locked_pitch, None);
 
         // "Camera angle is fixed behind the character"
         let third = sight_axes(SightMode::ThirdPerson);
@@ -1553,7 +1528,6 @@ mod test {
         let quarter = sight_axes(SightMode::Quarter);
         assert!(quarter.yaw_is_free, "only the height is named as fixed");
         assert!(!quarter.pitch_is_free);
-        assert_eq!(quarter.locked_pitch, Some(QUARTER_VIEW_PITCH));
     }
 
     /// No mode's description mentions distance, so taking the wheel away would
@@ -1567,16 +1541,6 @@ mod test {
                 "{mode:?} would leave the player no orbit control at all"
             );
         }
-    }
-
-    /// The quarter view's angle is the one number here that is ours, so it has
-    /// to stay inside the rig's own clamp or the mode fights the drag limits.
-    #[test]
-    fn the_quarter_view_pitch_is_reachable_by_the_rig() {
-        assert!(
-            (CAMERA_MIN_PITCH..=CAMERA_MAX_PITCH).contains(&QUARTER_VIEW_PITCH),
-            "the fixed quarter pitch {QUARTER_VIEW_PITCH} is outside the rig clamp"
-        );
     }
 
     /// "Behind" has to be derived, not guessed: the rig's horizontal offset is
@@ -1605,7 +1569,7 @@ mod test {
         let options = GameOptions::default();
         assert_eq!(options.camera.sight, SightMode::Free);
         let axes = sight_axes(options.camera.sight);
-        assert!(axes.yaw_is_free && axes.pitch_is_free && axes.locked_pitch.is_none());
+        assert!(axes.yaw_is_free && axes.pitch_is_free);
     }
 
     /// #605: SROptionSet id 3101 was parsed, persisted and read by nobody.
@@ -1685,8 +1649,8 @@ mod test {
     #[test]
     fn the_view_glides_into_the_saddle_and_out_of_it() {
         use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
+        use crate::plugins::hud::head::MAN;
 
-        const SADDLE: f32 = 18.0;
         let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
         let mut app = App::new();
         app.insert_resource(super::render_scale_tests::test_config())
@@ -1704,13 +1668,20 @@ mod test {
             .add_systems(Update, follow_player_camera);
         let world = app.world_mut();
         let player = world.spawn((Player, Transform::default())).id();
+        // Its model has not loaded.
+        let ride = world.spawn(Transform::from_scale(Vec3::splat(2.0))).id();
         let camera = world.spawn((PlayerCamera, Transform::default())).id();
         // Where the middle of the picture meets the line he stands on, and how
         // far down it looks.
-        let mut aim = |feet: f32| {
+        let mut aim = |rides: bool| {
             let world = app.world_mut();
             world.resource_mut::<Time>().advance_by(frame);
-            world.get_mut::<Transform>(player).unwrap().translation.y = feet;
+            let mut player = world.entity_mut(player);
+            if rides {
+                player.insert(RiderOf(ride));
+            } else {
+                player.remove::<RiderOf>();
+            }
             app.update();
             let view = app.world().get::<Transform>(camera).unwrap();
             let ahead = view.forward();
@@ -1719,20 +1690,19 @@ mod test {
             (height, slope)
         };
 
-        let (mut last, mut level) = (0.0, 0.0);
-        for _ in 0..60 {
-            (last, level) = aim(0.0);
-        }
-        assert!((last - CAMERA_TARGET_HEIGHT).abs() < 0.1, "{last}");
-        for feet in [SADDLE, 0.0] {
+        let on_foot = reach::aim(1.0, None, CAMERA_START_DISTANCE);
+        let riding = reach::aim(1.0, Some(2.0 * MAN), CAMERA_START_DISTANCE);
+        let lift = riding - on_foot;
+        let (mut last, level) = aim(false);
+        assert!((last - on_foot).abs() < 0.1, "{last}");
+        for (rides, there) in [(true, riding), (false, on_foot)] {
             for _ in 0..20 {
-                let (now, slope) = aim(feet);
-                assert!((now - last).abs() < 0.2 * SADDLE, "from {last} to {now}");
+                let (now, slope) = aim(rides);
+                assert!((now - last).abs() < 0.2 * lift, "from {last} to {now}");
                 assert!((slope - level).abs() < 0.001, "{slope} for {level}");
                 last = now;
             }
-            let there = feet + CAMERA_TARGET_HEIGHT;
-            assert!((last - there).abs() < 0.1 * SADDLE, "{last} for {there}");
+            assert!((last - there).abs() < 0.1 * lift, "{last} for {there}");
         }
     }
 }
