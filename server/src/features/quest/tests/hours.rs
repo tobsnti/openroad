@@ -3,21 +3,24 @@
 use packets::agent::character_data::ActiveQuest;
 use packets::agent::ingame::ServerTime;
 use packets::agent::quest::{
-    QuestAbandonRequest, QuestJournalUpdate, QUEST_UPDATE_ABANDON, QUEST_UPDATE_ADD,
+    QuestAbandonRequest, QuestJournalUpdate, QuestNotice, QUEST_UPDATE_ABANDON, QUEST_UPDATE_ADD,
 };
+use packets::agent::recall::{RecallAnswer, RecallAnswerAck};
 
 use super::{
-    ask, choose, frames, hero_among, hunt, last_word, limit, nothing, notice, offer, take, talk,
-    time_left, told, with_givers,
+    ask, change, choose, frames, hero_among, hunt, last_word, limit, nothing, notice, offer, take,
+    take_from, talk, time_left, told, with_givers, MERCHANT,
 };
 use crate::clock::GAME_MINUTE_STEPS;
 use crate::features::quest::journal::Journals;
+use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{
-    self, character, loading, on_store, own_record, shard, steps, wire,
+    self, character, loading, on_store, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::given_times;
+use crate::placed::Dropped;
+use crate::quests::tests::{given_molars_that_spoil, given_times};
 use crate::refdata::RefData;
-use crate::store::Character;
+use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
 /// The hero has `minutes` for the hunt.
@@ -116,4 +119,62 @@ fn a_quest_can_be_for_few_and_only_by_day() {
     steps(&mut world, 8 * HOUR);
     frames(&mut world, rin);
     assert_eq!(asked(&mut world, rin), [offer()]);
+}
+
+/// The molars of the tigers are good for a quarter of an hour from the first one on. The hero
+/// must walk with them, and has a claw when they are over. The merchant has the quest again.
+#[test]
+fn what_a_quest_asks_for_can_spoil() {
+    const TIGERS: u32 = 48;
+    const MOLAR: u32 = 3955;
+    const CLAW: u32 = 3956;
+    let refdata = with_givers(given_molars_that_spoil());
+    let (mut world, s, uid) = hero_among(refdata, 13);
+    take_from(&mut world, s, MERCHANT);
+    assert_eq!(told(&mut world, s, 60), []);
+    assert!(!world.must_walk(uid));
+
+    let left = |minutes: u32| {
+        let packed = minutes << 20;
+        let blocks = ActiveQuest {
+            time_remain: Some(ServerTime { packed }),
+            ..Default::default()
+        };
+        change(TIGERS, 0x04, blocks)
+    };
+    let molar = Dropped::Item(Item::one(0, MOLAR));
+    let molar = fall(&mut world, molar, 350.0, 1419.0);
+    send(&mut world, s, pickup(molar));
+    assert!(told(&mut world, s, 1).contains(&left(15)));
+    let no = RecallAnswer {
+        call_id: 1,
+        caller_id: 1,
+        accept: 0,
+    };
+    let stays = RecallAnswerAck {
+        result: 2,
+        error_code: Some(0x18C1),
+    };
+    assert_eq!(ask(&mut world, s, no.into()), [wire(stays)]);
+
+    assert_eq!(told(&mut world, s, 5 * 60), [left(10)]);
+    let gone = QuestJournalUpdate {
+        kind: QUEST_UPDATE_ABANDON,
+        quest_id: TIGERS,
+        quest: None,
+    };
+    let over = QuestNotice {
+        text: "SN_TALK_QNO_CH_SPECIAL_1_07".to_owned(),
+    };
+    assert_eq!(told(&mut world, s, 10 * 60), [wire(gone), wire(over)]);
+    let bag = &world.player(uid).unwrap().character.bag;
+    assert_eq!(
+        bag.iter().map(|item| item.ref_id).collect::<Vec<_>>(),
+        [CLAW]
+    );
+    assert!(!world.must_walk(uid));
+    take_from(&mut world, s, MERCHANT);
+    let character = world.player(uid).unwrap().character.id;
+    let journal = world.state::<Journals>().0.get(character).unwrap();
+    assert!(journal.taken.contains_key(&TIGERS));
 }

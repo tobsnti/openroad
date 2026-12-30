@@ -482,6 +482,21 @@ pub(crate) fn given_times(times: &str) -> Result<RefData, String> {
     with_nine_texts("1,1,2,3,4,0,5,6,0,0", lists)
 }
 
+/// The three where a molar of the tigers is there for a quarter of an hour, and then a claw.
+pub(crate) fn given_molars_that_spoil() -> RefData {
+    let mut data = given();
+    let claw = item("3956", "ITEM_QNO_CH_SPECIAL_1_02");
+    data.add_items(&claw).unwrap();
+    let mut tables = tables();
+    tables[5] += &talk(TIGERS, 7..=7);
+    let lists = Lists {
+        quests: THREE,
+        times: &format!("{TIGERS}\t15\t7\tITEM_QNO_CH_SPECIAL_1_02\t-\t-\t-\n"),
+        ..Lists::default()
+    };
+    with_quests(data, lists, tables).unwrap()
+}
+
 /// The three with these `lists`, where the hunt for weasels has three more texts and the list of
 /// quests has `texts` for it.
 fn with_nine_texts(texts: &str, lists: Lists) -> Result<RefData, String> {

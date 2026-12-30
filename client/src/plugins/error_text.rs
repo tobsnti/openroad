@@ -380,6 +380,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot teleport in the case of having already summoned a transport. (Can use a ferry)",
     },
     ErrorRow {
+        code: 0x185F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
+    },
+    ErrorRow {
         code: 0x1860,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_TRADER_CAN_BUY_SPECIALTY",
@@ -897,6 +903,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_MURDERER_CAN_USE_PORTAL_STRUCTURE",
         fallback: "Cannot teleport through the dimensional gate with murderer status.",
+    },
+    ErrorRow {
+        code: 0x1C17,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL__REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
     },
     ErrorRow {
         code: 0x1C18,

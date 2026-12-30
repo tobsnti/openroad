@@ -6,6 +6,7 @@
 //! took a quest is the world's, and nothing keeps it: all places are free when the part of the day
 //! begins in which it is given, and when the server starts [F OpenVSRO, e404152d5].
 
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use super::journal::{self, Journals};
@@ -21,6 +22,7 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Given>();
     r.timer(Stage::Timers, tick);
+    r.must_walk(must_walk);
 }
 
 const MINUTE: u64 = 60 * STEPS_PER_SECOND;
@@ -103,30 +105,47 @@ fn pass_minute(world: &mut World) -> Vec<(u32, u32, u32)> {
     told
 }
 
+/// The quests that the character `uid` took and whose piece spoils, with that piece.
+fn spoiling(world: &World, uid: u32) -> impl Iterator<Item = (&Quest, u32)> {
+    let character = world.player(uid).map(|player| player.character.id);
+    let journals = &world.state::<Journals>().0;
+    let journal = character.and_then(|character| journals.get(character));
+    let taken = journal.into_iter().flat_map(|journal| journal.taken.keys());
+    let taken = taken.filter_map(|id| quest(world, *id));
+    let spoils = |quest: &&Quest| {
+        let limit = quest.limit.as_ref();
+        limit.is_some_and(|limit| limit.spoils.is_some())
+    };
+    taken.filter(spoils).flat_map(|quest| {
+        let goals = journal::goals(quest);
+        goals.filter_map(move |(_, goal)| Some((quest, goal.item()?)))
+    })
+}
+
 /// The character `uid` has a piece of the item `ref_id`. If that spoils, the time for its quest
 /// starts.
 pub(super) fn found(world: &mut World, uid: u32, ref_id: u32) {
-    let Some(character) = world.player(uid).map(|player| player.character.id) else {
+    let starts = spoiling(world, uid).find(|(_, piece)| *piece == ref_id);
+    let starts = starts.and_then(|(quest, _)| Some((quest.id, quest.limit.as_ref()?.minutes)));
+    let character = world.player(uid).map(|player| player.character.id);
+    let (Some((id, minutes)), Some(character)) = (starts, character) else {
         return;
     };
-    let journal = world.state::<Journals>().0.get(character);
-    let runs = journal.into_iter().flat_map(|journal| {
-        let runs = journal.taken.keys();
-        runs.filter(|id| !journal.left.contains_key(id))
-    });
-    let starts = runs.filter_map(|id| quest(world, *id)).find_map(|quest| {
-        let limit = quest.limit.as_ref()?;
-        let mut goals = journal::goals(quest);
-        let asks = goals.any(|(_, goal)| goal.item() == Some(ref_id));
-        (asks && limit.spoils.is_some()).then_some((quest.id, limit.minutes))
-    });
-    if let Some((id, minutes)) = starts {
-        let journals = &mut world.state_mut::<Journals>().0;
-        if let Some(journal) = journals.get_mut(character) {
-            journal.left.insert(id, minutes);
-        }
+    let journals = &mut world.state_mut::<Journals>().0;
+    let journal = journals.get_mut(character);
+    if let Some(Entry::Vacant(left)) = journal.map(|journal| journal.left.entry(id)) {
+        left.insert(minutes);
         journal::time_left(world, uid, id, Some(minutes));
     }
+}
+
+/// Whether the character `uid` has a piece that spoils: that comes by no gate building, scroll or
+/// call to who asks for it [F OpenVSRO, e404152d5].
+fn must_walk(world: &World, uid: u32) -> bool {
+    world.player(uid).is_some_and(|player| {
+        let bag = &player.character.bag;
+        spoiling(world, uid).any(|(_, piece)| journal::pieces(bag, piece) > 0)
+    })
 }
 
 /// The character `uid` has no time left for the quest `id`, which goes like one that it gives up,

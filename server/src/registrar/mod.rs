@@ -123,6 +123,7 @@ pub struct Registrar {
     foes: Vec<(u8, Foes)>,
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
+    must_walk: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     hang_up: Option<fn(&mut World, u32)>,
@@ -905,6 +906,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who is a murderer");
     }
 
+    /// Who must walk: `must_walk` says whether no gate building, return scroll or call takes the
+    /// character `uid` away now. One module says so.
+    pub fn must_walk(&mut self, must_walk: fn(&World, uid: u32) -> bool) {
+        let other = self.must_walk.replace(must_walk);
+        assert!(other.is_none(), "two modules say who must walk");
+    }
+
     /// `barred` says why the character `by` may not attack the character `target` now, a foe
     /// or not, if it may not: the code its attack is refused with.
     pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
@@ -1680,6 +1688,12 @@ impl World {
     /// Whether the character `uid` has penalty points ([`Registrar::guilt`]).
     pub(crate) fn is_murderer(&self, uid: u32) -> bool {
         self.guilt(uid).mark == Mark::Murderer
+    }
+
+    /// Whether the character `uid` must walk ([`Registrar::must_walk`]).
+    pub(crate) fn must_walk(&self, uid: u32) -> bool {
+        let must_walk = self.registrar().must_walk;
+        must_walk.is_some_and(|must_walk| must_walk(self, uid))
     }
 
     /// Why the character `by` may not attack the character `target` now, if a module minds
