@@ -417,9 +417,9 @@ pub struct Heal {
 /// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cure {
-    /// The points of its strength that a state loses, in the order of the `Param1..5` of a
+    /// The points of its strength that a state loses, in the order of the `Param1..6` of a
     /// pill: a skill has the same against each (`'curt'`).
-    pub points: [u32; 5],
+    pub points: [u32; 6],
     /// The bits of the states with a level that it ends (`'curl'`), by this chance in
     /// percent, which is divided by how many levels they are above its own.
     pub ends: u32,
@@ -1394,7 +1394,7 @@ impl RefData {
         };
         let cures = match (row.param("curt"), row.param("curl")) {
             (Some(&[63, points, ..]), Some(&[ends, percent, level, ..])) => Some(Cure {
-                points: [whole(points)?; 5],
+                points: [whole(points)?; 6],
                 ends: whole(ends)?,
                 percent: whole(percent)?,
                 level: whole(level)?,

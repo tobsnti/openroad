@@ -32,7 +32,7 @@ use crate::refdata::Cure;
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
-use crate::values::{heal, maxima, stats};
+use crate::values::{self, heal, maxima, stats};
 use crate::waits;
 use crate::world::{Phase, World};
 
@@ -194,6 +194,11 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: Waiting) {
     if kind != VIGOR || !waits_by_its_row(world, ref_id) {
         waits::begin(world, uid, kind, reuse_ms(at_once, european));
     }
+    if ailment::zombie(world, uid) {
+        values::consume(world, uid, hp, SOURCE_POTION);
+        heal(world, uid, (0, mp), SOURCE_POTION);
+        return;
+    }
     let [on_hp, on_mp] = world.state_mut::<Potions>().0.entry(uid).or_default();
     let hp = on_hp.add(hp, at_once, lacking.0);
     let mp = on_mp.add(mp, at_once, lacking.1);
@@ -226,11 +231,11 @@ fn purify(world: &mut World, uid: u32, ref_id: u32) {
     ailment::cure(world, uid, &cure);
 }
 
-/// `Param1..5` of the item `ref_id`.
-fn params(world: &World, ref_id: u32) -> [u32; 5] {
+/// `Param1..6` of the item `ref_id`.
+fn params(world: &World, ref_id: u32) -> [u32; 6] {
     let row = world.refdata().item(ref_id);
     let param = |n| row.and_then(|row| u32::try_from(row.param(n)?).ok());
-    [1, 2, 3, 4, 5].map(|n| param(n).unwrap_or(0))
+    [1, 2, 3, 4, 5, 6].map(|n| param(n).unwrap_or(0))
 }
 
 /// The potions at work on `uid` stop.
@@ -278,6 +283,9 @@ fn tend(world: &mut World) {
             if in_town && world.is_murderer(uid) {
                 let (max_hp, _) = maxima(c, &boosts);
                 guard_strikes(world, uid, max_hp);
+                continue;
+            }
+            if ailment::zombie(world, uid) {
                 continue;
             }
             let thousandths = match motion(world, uid) {

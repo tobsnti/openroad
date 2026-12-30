@@ -219,13 +219,14 @@ const ABSORBS: &str = "dara";
 
 /// The states that a blue value of a worn item is against, by the tag of its row
 /// [F OpenVSRO, e404152d5]. Those of states that nothing brings here are not among them.
-const RESISTS: [(&str, Ailment); 6] = [
+const RESISTS: [(&str, Ailment); 7] = [
     ("bu", Ailment::Burn),
     ("es", Ailment::ElectricShock),
     ("fz", Ailment::Freezing),
     ("fz", Ailment::Frostbite),
     ("ps", Ailment::Poison),
     ("rsti", Ailment::Stun),
+    ("zb", Ailment::Zombie),
 ];
 
 /// Physical and magical hits: their bit in the first argument of `'br'` and

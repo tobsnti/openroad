@@ -272,9 +272,25 @@ pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u1
     if raise(&mut c.mp, mp, max_mp) {
         flag |= BARS_FLAG_MP;
     }
-    if flag == 0 {
-        return;
+    if flag != 0 {
+        tell_bars(world, uid, source, flag);
     }
+}
+
+/// Takes `hp` off `uid`, but never the last, and tells whoever sees it what is left, as
+/// 0x3057 from `source`.
+pub(crate) fn consume(world: &mut World, uid: u32, hp: u32, source: u16) {
+    let c = &mut world.player_mut(uid).expect("a player").character;
+    let taken = hp.min(c.hp.saturating_sub(1));
+    if taken > 0 {
+        c.hp -= taken;
+        tell_bars(world, uid, source, BARS_FLAG_HP);
+    }
+}
+
+/// Tells whoever sees `uid` of its HP and MP, by `flag`, as 0x3057 from `source`.
+fn tell_bars(world: &mut World, uid: u32, source: u16, flag: u8) {
+    let c = &world.player(uid).expect("a player").character;
     let bars = EntityBarsUpdate {
         unique_id: uid,
         source,
