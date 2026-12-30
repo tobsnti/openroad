@@ -2,7 +2,7 @@
 //! the suit of the other side of the jobs, is of a guild that the player's is at war with, or
 //! did something to others itself. In the war for a fortress it is the other side. With Alt held
 //! it is everybody else, too, and the player is such a one then. Nobody attacks who is of its
-//! party. That a foe is in a town, the server says.
+//! party. That a foe is in a town, the server says. The colour of a name goes by the same.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -42,23 +42,42 @@ const PET_OF_COMRADE: Row = Row(
     "Cannot attack your party member's transport/pet.",
 );
 
+/// How the name of a game master begins [F OpenVSRO, e404152d5].
+const GAME_MASTER: &str = "[GM]";
+
 /// The job whose suit a character wears. Who wears none has no such component. That of a
 /// pet is what its owner wears (0x30CA).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WornSuit(pub Job);
 
-/// What a character is to the player.
+/// What the colour of a player's name tells the player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Standing {
-    /// The player itself, or one in the same cape, of the same side of the jobs or on its side
-    /// in the war for a fortress.
-    Friend,
-    /// Nothing is between the two.
-    Stranger,
-    /// A foe by its cape, its job, its guild or its side in the war for a fortress.
+pub enum Shade {
+    /// Its name begins with [`GAME_MASTER`].
+    GameMaster,
+    /// It is of the party of the player, as is the player itself.
+    Comrade,
+    /// It attacks the fortress that the player's guild attacks, but is of no union with it.
+    Rival,
+    /// The player strikes it without Alt, or it is a murderer.
     Foe,
-    /// Anybody may attack it for what it did.
-    Outlaw(Mark),
+    /// It struck somebody that did nothing.
+    Assaulter,
+    Plain,
+}
+
+/// What is between the player and another one [F OpenVSRO, e404152d5].
+struct Ties {
+    /// They wear the suits of a thief and of a trader or a hunter. That goes before all else.
+    by_suit: bool,
+    /// Its side in the war for a fortress.
+    side: Option<Side>,
+    /// Whether the capes, the suits or the guilds make them foes. In the same cape or on the
+    /// same side of the jobs they are friends.
+    at_odds: Option<bool>,
+    /// What it did to somebody that did nothing. Among such friends that does not count, nor
+    /// in the player's guild while it is at war.
+    deed: Option<Mark>,
 }
 
 type Worn = (Option<&'static WornCape>, Option<&'static WornSuit>);
@@ -113,13 +132,12 @@ impl Foes<'_, '_> {
         if pet.is_some_and(|pet| !struck.contains(&pet.kind)) {
             return false;
         }
-        match (kind, self.standing(who)) {
-            (Some(RemoteEntity::Monster), _) => true,
-            (_, Standing::Foe | Standing::Outlaw(_)) => true,
-            (Some(RemoteEntity::Player), Standing::Stranger) => self.forced(),
-            (_, Standing::Stranger) => pet.is_some() && self.forced(),
-            (_, Standing::Friend) => false,
+        if matches!(kind, Some(RemoteEntity::Monster)) {
+            return true;
         }
+        let is_character = pet.is_some() || matches!(kind, Some(RemoteEntity::Player));
+        let is_foe = self.is_foe(who);
+        is_foe.unwrap_or_else(|| is_character && self.forced())
     }
 
     /// Whether Alt is held, by which the player attacks who did nothing
@@ -154,39 +172,58 @@ impl Foes<'_, '_> {
         !self.own.contains(who) && name.is_ok_and(|name| self.party.has(&name.0))
     }
 
-    /// What `who` is to the player.
-    pub fn standing(&self, who: Entity) -> Standing {
+    /// Whether `who` is a foe of the player's, or `None` where nothing is between the two.
+    fn is_foe(&self, who: Entity) -> Option<bool> {
         let who = self.answers_for(who);
-        let own = self.own.single().ok();
-        if own == Some(who) {
-            return Standing::Friend;
+        if self.own.contains(who) {
+            return Some(false);
         }
-        let worn = own.and_then(|own| self.worn.get(own).ok());
-        let (Some(worn), Ok(other)) = (worn, self.worn.get(who)) else {
-            return Standing::Stranger;
-        };
-        let mark = || {
-            let mark = self.marks.get(who);
-            mark.map_or(Standing::Stranger, |mark| Standing::Outlaw(mark.0))
-        };
-        let at_war = || {
-            let guild = self.guilds.get(who);
-            guild.is_ok_and(|guild| self.roster.is_enemy(&guild.name))
-        };
-        let (capes, suits) = (worn.0.zip(other.0), worn.1.zip(other.1));
-        // two capes or two suits decide before the war of the guilds and what it did, and in
-        // the war for a fortress its side before the capes
-        match (capes, suits, self.sides.of(who)) {
-            (_, Some((own, other)), _) if by_suit(own, other) => Standing::Foe,
-            (_, _, Some(side)) => match (mark(), side) {
-                (Standing::Stranger, Side::Friend) => Standing::Friend,
-                (Standing::Stranger, _) => Standing::Foe,
-                (outlaw, _) => outlaw,
-            },
-            (Some((own, other)), ..) if by_cape(own, other) => Standing::Foe,
-            (None, None, _) if at_war() => Standing::Foe,
-            (None, None, _) => mark(),
-            _ => Standing::Friend,
+        let ties = self.ties(who);
+        if ties.by_suit || ties.deed.is_some() {
+            return Some(true);
+        }
+        let by_side = ties.side.map(|side| side != Side::Friend);
+        by_side.or(ties.at_odds)
+    }
+
+    /// What the colour of the name of the player `who` tells: its side in the war for a
+    /// fortress, or else a foe, then what it did, and then the party [F OpenVSRO, e404152d5].
+    pub fn shade(&self, who: Entity) -> Shade {
+        let name = self.names.get(who).map_or("", |name| name.0.as_str());
+        let is_comrade = self.party.has(name);
+        let ties = self.ties(who);
+        let is_foe = ties.by_suit || (ties.at_odds == Some(true) && !is_comrade);
+        match (ties.side, ties.deed) {
+            _ if name.starts_with(GAME_MASTER) => Shade::GameMaster,
+            (Some(Side::Enemy), _) if !is_comrade => Shade::Foe,
+            (Some(Side::Rival), _) if !is_comrade => Shade::Rival,
+            (None, _) if is_foe => Shade::Foe,
+            (None, Some(Mark::Murderer)) => Shade::Foe,
+            (None, Some(_)) => Shade::Assaulter,
+            _ if is_comrade => Shade::Comrade,
+            _ => Shade::Plain,
+        }
+    }
+
+    fn ties(&self, who: Entity) -> Ties {
+        let own = self.own.single().ok().filter(|own| *own != who);
+        let own = own.and_then(|own| self.worn.get(own).ok());
+        let (own_cape, own_suit) = own.unwrap_or_default();
+        let (cape, suit) = self.worn.get(who).unwrap_or_default();
+        let capes = own_cape.zip(cape).map(|(own, other)| by_cape(own, other));
+        let suits = own_suit.zip(suit).map(|(own, other)| by_suit(own, other));
+        let worn = capes.or(suits);
+
+        let guild = self.guilds.get(who);
+        let guild = guild.map_or("", |guild| guild.name.as_str());
+        let own_at_war = !self.roster.wars.is_empty() && self.roster.is_own(guild);
+        let counts = worn != Some(false) && !own_at_war;
+        let mark = self.marks.get(who).ok();
+        Ties {
+            by_suit: suits == Some(true),
+            side: self.sides.of(who),
+            at_odds: worn.or(self.roster.is_enemy(guild).then_some(true)),
+            deed: mark.filter(|_| counts).map(|mark| mark.0),
         }
     }
 }
@@ -227,6 +264,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use crate::plugins::net::guild::war::War;
     use crate::plugins::net::guild::GuildNumber;
@@ -246,6 +284,11 @@ mod tests {
         world
             .run_system_once(move |foes: Foes| foes.contains(who))
             .unwrap()
+    }
+
+    fn shade(app: &mut App, who: Entity) -> Shade {
+        let ask = move |foes: Foes| foes.shade(who);
+        app.world_mut().run_system_once(ask).unwrap()
     }
 
     /// The player is a trader. A thief and its wolf are its foes, and the wolf is when the
@@ -317,7 +360,7 @@ mod tests {
     }
 
     /// The guild of the player storms the fortress of guild 3. Neither a cape nor Alt turns the
-    /// sides, but who is a murderer is an outlaw on its own side, too.
+    /// sides, but who is a murderer is an outlaw on its own side, too. Its name does not tell.
     #[test]
     fn in_the_war_for_a_fortress_the_side_says_who_is_a_foe() {
         let mut app = app();
@@ -325,14 +368,16 @@ mod tests {
         go_to_war(world, &[3]);
         let red = WornCape(Cape::Red);
         world.spawn((Player, NetworkId(1), GuildNumber(OWN), red.clone()));
-        let mut other = |uid, guild, cape| {
+        let mut other = |uid, guild| {
             let who = (RemoteEntity::Player, NetworkId(uid), GuildNumber(guild));
-            world.spawn((who, cape)).id()
+            world.spawn(who).id()
         };
-        let ally = other(2, ALLY, WornCape(Cape::Yellow));
-        let defender = other(3, 3, red.clone());
-        let attacker = other(4, 4, red.clone());
-        let murderer = other(5, ALLY, red);
+        let players = [(2, ALLY), (3, 3), (4, 4), (5, ALLY)].map(|(uid, guild)| other(uid, guild));
+        let [ally, defender, attacker, murderer] = players;
+        let yellow = WornCape(Cape::Yellow);
+        for (who, cape) in [(ally, yellow), (defender, red.clone()), (attacker, red)] {
+            world.entity_mut(who).insert(cape);
+        }
         world.entity_mut(murderer).insert(Marked(Mark::Murderer));
         let owner_uid = Some(3);
         let kind = CosKind::GrowthPet;
@@ -345,6 +390,73 @@ mod tests {
             }
             let foes = all.map(|who| is_foe(&mut app, who));
             assert_eq!(foes, [false, true, true, true, true]);
+        }
+        let shades = players.map(|who| shade(&mut app, who));
+        let expected = [Shade::Plain, Shade::Foe, Shade::Rival, Shade::Plain];
+        assert_eq!(shades, expected);
+    }
+
+    /// The player is a trader and of a guild that is at war with the wolves, and Ben, Eli and
+    /// Flo are of its party [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_name_tells_a_foe_before_a_deed_and_a_deed_before_the_party() {
+        let mut app = app();
+        let wolves = War {
+            enemy: "Wolves".into(),
+            ..default()
+        };
+        let mut roster = app.world_mut().resource_mut::<GuildRoster>();
+        roster.data = Some(record());
+        roster.wars.insert(1, wolves);
+        let party = ["Ann", "Ben", "Eli", "Flo"].map(|name| core(1, name, 25_000));
+        let world = app.world_mut();
+        world.resource_mut::<PartyRoster>().members = party.into();
+
+        let named = |name: &str| DisplayName(name.into());
+        let of = |guild: &str| GuildTag {
+            name: guild.into(),
+            granted_nick: String::new(),
+        };
+        let [assaulter, murderer] = [Mark::Assaulter, Mark::Murderer].map(Marked);
+        let [thief, hunter] = [Job::Thief, Job::Hunter].map(WornSuit);
+        let own = (Player, named("Ann"), WornSuit(Job::Trader));
+        let expected = [
+            (world.spawn(own).id(), Shade::Comrade),
+            (world.spawn((named("Ben"), thief)).id(), Shade::Foe),
+            (
+                world.spawn((named("Cid"), hunter, assaulter)).id(),
+                Shade::Plain,
+            ),
+            (
+                world.spawn((named("Dan"), of("Wolves"), assaulter)).id(),
+                Shade::Foe,
+            ),
+            (
+                world.spawn((named("Eli"), of("Wolves"), assaulter)).id(),
+                Shade::Assaulter,
+            ),
+            (
+                world.spawn((named("Flo"), of("Wolves"))).id(),
+                Shade::Comrade,
+            ),
+            (
+                world.spawn((named("Gil"), of("Roadmen"), murderer)).id(),
+                Shade::Plain,
+            ),
+            (world.spawn((named("Hal"), murderer)).id(), Shade::Foe),
+            (
+                world.spawn((named("[GM]Ida"), thief)).id(),
+                Shade::GameMaster,
+            ),
+        ];
+        for (who, told) in expected {
+            let name = app
+                .world()
+                .get::<DisplayName>(who)
+                .expect("a name")
+                .0
+                .clone();
+            assert_eq!(shade(&mut app, who), told, "{name}");
         }
     }
 
