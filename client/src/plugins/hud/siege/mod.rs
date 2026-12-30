@@ -17,6 +17,7 @@ use bevy::ui_widgets::Activate;
 use packets::agent::siege_request::SiegeRequest;
 
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::net::siege::on_war_update;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
@@ -50,7 +51,8 @@ impl Plugin for SiegeHudPlugin {
     fn build(&self, app: &mut App) {
         let told = (
             news::tell_war_news,
-            news::tell_answers,
+            // A structure that is built up is told by the name that it had before.
+            news::tell_answers.before(on_war_update),
             barricade::show_button,
             countdown::tell_countdowns,
             countdown::spawn_icons,

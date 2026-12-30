@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use packets::agent::guild_crest::CrestUpdate;
-use packets::agent::siege::{FortressStatus, SiegeUpdate};
+use packets::agent::siege::{FortressStatus, SiegeUpdate, StructureStatus};
 use packets::agent::siege_request::{
     OwnApplication, PlanTime, SiegeDone, SiegeResponse, SiegeReturnResponse,
 };
@@ -175,8 +175,8 @@ pub struct FortressWar {
     /// By fortress: when attackers may come in again, and when its heart can be struck.
     closed_until: BTreeMap<u32, Duration>,
     sealed_until: BTreeMap<u32, Duration>,
-    /// By fortress and place: the row of `characterdata` that stands there, by the last list.
-    structures: BTreeMap<(u32, u32), u32>,
+    /// By fortress and place, as the last list of the fortress has it.
+    structures: BTreeMap<(u32, u32), StructureStatus>,
     /// The guilds that defend the fortress the player is in, by the last list of them.
     defenders: Vec<u32>,
     /// How many the player has killed in this war, and how often it died.
@@ -201,13 +201,18 @@ impl FortressWar {
     }
 
     /// What stands at the place of the fortress, as the last list of its structures says.
-    pub fn structure_at(&self, fortress_id: u32, place: u32) -> Option<u32> {
-        self.structures.get(&(fortress_id, place)).copied()
+    pub fn structure_at(&self, fortress_id: u32, place: u32) -> Option<&StructureStatus> {
+        self.structures.get(&(fortress_id, place))
     }
 
     #[cfg(test)]
     pub fn with_structure(mut self, fortress_id: u32, place: u32, ref_id: u32) -> Self {
-        self.structures.insert((fortress_id, place), ref_id);
+        let one = StructureStatus {
+            place,
+            ref_id,
+            ..default()
+        };
+        self.structures.insert((fortress_id, place), one);
         self
     }
 
@@ -226,7 +231,7 @@ fn seconds_left(until: Option<&Duration>, now: Duration) -> u32 {
 
 /// What the war announces and the list of the fortresses says of it. The war ends for the guild
 /// with it, whatever it held [F OpenVSRO, e404152d5].
-fn on_war_update(
+pub fn on_war_update(
     mut reader: MessageReader<SiegeUpdate>,
     mut war: ResMut<FortressWar>,
     time: Res<Time>,
@@ -280,7 +285,7 @@ fn on_war_update(
                     .retain(|(fortress, _), _| fortress != fortress_id);
                 let places = structures
                     .iter()
-                    .map(|one| ((*fortress_id, one.place), one.ref_id));
+                    .map(|one| ((*fortress_id, one.place), one.clone()));
                 war.structures.extend(places);
             }
             _ => {}
@@ -432,8 +437,6 @@ impl Plugin for SiegePlugin {
 
 #[cfg(test)]
 mod tests {
-    use packets::agent::siege::StructureStatus;
-
     use super::*;
     use crate::plugins::error_text::refusals_told;
 
@@ -645,9 +648,10 @@ mod tests {
         hear(&mut app, list(6, vec![at(3, 200)]));
         hear(&mut app, list(1, vec![at(3, 102)]));
         let war = app.world().resource::<FortressWar>();
-        assert_eq!(war.structure_at(1, 3), Some(102));
-        assert_eq!(war.structure_at(1, 4), None, "it is not listed any more");
-        assert_eq!(war.structure_at(6, 3), Some(200));
+        let model = |fortress_id, place| Some(war.structure_at(fortress_id, place)?.ref_id);
+        assert_eq!(model(1, 3), Some(102));
+        assert_eq!(model(1, 4), None, "it is not listed any more");
+        assert_eq!(model(6, 3), Some(200));
     }
 
     fn at(month: u8, day: u8, hour: u8) -> PlanTime {
