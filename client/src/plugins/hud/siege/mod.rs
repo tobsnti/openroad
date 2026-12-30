@@ -2,13 +2,14 @@
 //! seal that falls, of a structure that is destroyed, of an application and of a rank ([`news`]),
 //! the two counters of the war in the window of the player ([`countdown`]) and its rank there
 //! ([`rank`]), the window in which the master of a guild applies for it ([`apply`]), the button
-//! that takes a barricade down ([`barricade`]), and the window of the taxes of a fortress
-//! ([`taxes`]).
+//! that takes a barricade down ([`barricade`]), the window of the taxes of a fortress ([`taxes`])
+//! and the one of its structures ([`plan`]).
 
 mod apply;
 mod barricade;
 mod countdown;
 mod news;
+mod plan;
 mod rank;
 mod taxes;
 
@@ -17,6 +18,7 @@ use bevy::ui_widgets::Activate;
 use packets::agent::siege_request::SiegeRequest;
 
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::net::siege::on_war_update;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
@@ -36,11 +38,19 @@ struct Ask {
     lines: Vec<String>,
 }
 
+impl Ask {
+    fn question(&self) -> Question {
+        Question::Fortress {
+            request: self.request.clone(),
+            lines: self.lines.clone(),
+        }
+    }
+}
+
 /// A press asks first: the request goes out when the box is answered with yes.
 fn on_press(press: On<Activate>, asks: Query<&Ask>, mut pending: ResMut<PendingPetition>) {
-    if let Ok(Ask { request, lines }) = asks.get(press.entity) {
-        let (request, lines) = (request.clone(), lines.clone());
-        pending.0 = Some(Question::Fortress { request, lines });
+    if let Ok(ask) = asks.get(press.entity) {
+        pending.0 = Some(ask.question());
     }
 }
 
@@ -50,7 +60,8 @@ impl Plugin for SiegeHudPlugin {
     fn build(&self, app: &mut App) {
         let told = (
             news::tell_war_news,
-            news::tell_answers,
+            // A structure that is built up is told by the name that it had before.
+            news::tell_answers.before(on_war_update),
             barricade::show_button,
             countdown::tell_countdowns,
             countdown::spawn_icons,
@@ -59,18 +70,27 @@ impl Plugin for SiegeHudPlugin {
         );
         let applying = (apply::show_window, apply::show_contents).chain();
         let taxes = (taxes::show_window, taxes::show_contents).chain();
+        let plan = (
+            (plan::show_window, plan::show_contents).chain(),
+            plan::on_tower_chosen,
+            plan::ask_times,
+        );
         app.add_systems(
             OnEnter(SceneState::GameWorld),
             (
                 countdown::request_layout,
                 apply::request_layouts,
                 taxes::request_layout,
+                plan::request_layout,
             ),
         )
-        .add_systems(OnExit(SceneState::GameWorld), (apply::close, taxes::close))
+        .add_systems(
+            OnExit(SceneState::GameWorld),
+            (apply::close, taxes::close, plan::close),
+        )
         .add_systems(
             Update,
-            (told, applying, taxes).run_if(in_state(SceneState::GameWorld)),
+            (told, applying, taxes, plan).run_if(in_state(SceneState::GameWorld)),
         );
     }
 }

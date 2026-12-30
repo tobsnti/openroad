@@ -87,6 +87,7 @@ use packets::agent::spawn_reader::GuildTag;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::features::devil_spirit::{Awaken, AWAKEN_ASK};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{GUILD_JOIN_REFUSED, GUILD_QUESTION_EXPIRED};
 use crate::plugins::hud::academy::questions as academy;
@@ -286,6 +287,8 @@ pub enum Question {
         scroll: GuildScroll,
         ask: (&'static str, &'static str),
     },
+    /// The player's own wish to awaken a devil's spirit, before 0x704C goes out.
+    Awaken(Awaken),
     /// The player's own wish about its job, before it goes out, and what the box says of it.
     Job {
         action: JobAction,
@@ -656,6 +659,7 @@ pub fn sync_petition_dialog(
         Question::GuildName { name, .. } => name_question(name, ui_strings),
         Question::Guild(action) => question(action, &roster, ui_strings),
         Question::GuildScroll { ask, .. } => rows(&[*ask], ui_strings),
+        Question::Awaken(_) => rows(&[AWAKEN_ASK], ui_strings),
         Question::Job { lines, .. } => lines.clone(),
         Question::Fortress { lines, .. } => lines.clone(),
         Question::Academy(action) => academy::question(action, ui_strings),
@@ -790,6 +794,7 @@ fn on_petition_answer(
     mut picked: ResMut<PickedLetter>,
     (mut guild, mut scrolls): (MessageWriter<GuildAction>, MessageWriter<GuildScroll>),
     (mut jobs, mut blocks): (MessageWriter<JobAction>, MessageWriter<BlockOrder>),
+    mut spirits: MessageWriter<Awaken>,
     mut academy: MessageWriter<AcademyAction>,
 ) {
     let Ok(answer) = answers.get(activate.entity) else {
@@ -846,6 +851,11 @@ fn on_petition_answer(
         Question::GuildScroll { scroll, .. } => {
             if yes {
                 scrolls.write(scroll);
+            }
+        }
+        Question::Awaken(spirit) => {
+            if yes {
+                spirits.write(spirit);
             }
         }
         Question::Job { action, .. } => {
@@ -1318,6 +1328,7 @@ mod test {
         .add_message::<Unavailable>()
         .add_message::<GuildAction>()
         .add_message::<GuildScroll>()
+        .add_message::<Awaken>()
         .add_message::<JobAction>()
         .add_message::<BlockOrder>()
         .add_message::<AcademyAction>()

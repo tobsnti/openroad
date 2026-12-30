@@ -152,11 +152,11 @@ pub fn on_inventory_deltas(
     }
 }
 
-/// A second goes by for the pets that are rented. The bag counts as changed by it only as a
-/// minute ends: no hint tells the time any finer.
-pub fn run_rents(mut inventories: Query<&mut Inventory, With<Player>>) {
+/// A second goes by for what runs out ([`Inventory::run_times`]). The bag counts as changed by it
+/// only as a minute ends: no hint tells the time any finer.
+pub fn run_times(mut inventories: Query<&mut Inventory, With<Player>>) {
     for mut inventory in &mut inventories {
-        if inventory.bypass_change_detection().run_rents(1) {
+        if inventory.bypass_change_detection().run_times(1) {
             inventory.set_changed();
         }
     }
@@ -845,7 +845,7 @@ mod test {
         }
         app.add_message::<LocalAttackLanded>()
             .add_message::<AmmoLeft>()
-            .insert_resource(EquippedWeapon { class, reach: None })
+            .insert_resource(EquippedWeapon { class, ..default() })
             .add_systems(Update, predict_ammo_consumption);
         app.world_mut().spawn((
             Player,
@@ -867,7 +867,7 @@ mod test {
 
     /// One arrow per shot — every shot, not once per engagement.
     ///
-    /// The regression this pins: the count was first taken off `AttackSwing`,
+    /// The regression this pins: the count was first taken off the swing,
     /// which travels through the `PendingSwings` presentation queue and so is
     /// delayed, coalesced and dropped. That spent a single arrow per monster
     /// attacked no matter how many shots were loosed at it.

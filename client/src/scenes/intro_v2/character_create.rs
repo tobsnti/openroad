@@ -928,7 +928,6 @@ pub fn on_character_create_response(
     mut next_state: ResMut<NextState<IntroV2State>>,
     tables: Res<Tables>,
     mut windows: Windows,
-    mut commands: Commands,
 ) {
     let ui_strings = &tables.ui_strings;
     for res in reader.read() {

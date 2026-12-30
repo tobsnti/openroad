@@ -488,6 +488,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1882,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_MUTATE_EQUIPED_ITEM",
+        fallback: "It is unusable on the equipped item.",
+    },
+    ErrorRow {
         code: 0x1885,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_TELEPOS",
@@ -821,12 +827,37 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to use that item at this area.",
     },
     ErrorRow {
+        code: 0x18F8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_NASRUN_EXTENSION_ITEM_USE_AFTER_AWAKE",
+        fallback: "You can wear devil's spirit, after awaken.",
+    },
+    ErrorRow {
+        code: 0x18F9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_NASRUN_NOT_AWAKE_WEAR_ERROR",
+        fallback: "If Devil's spirit's awaken period is passed or not awaken, you can not wear it.",
+    },
+    ErrorRow {
+        code: 0x18FA,
+        shown: Shown::Both,
+        key: SPIRIT_IS_AWAKE.0,
+        fallback: SPIRIT_IS_AWAKE.1,
+    },
+    ErrorRow {
         code: 0x18FE,
         shown: Shown::Line,
         key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
         fallback: "Limit is reached, unable to use it.",
     },
 ];
+
+/// A devil's spirit that is awake goes neither into a trade nor into a stall.
+const SPIRIT_IS_AWAKE: (&str, &str) = (
+    "UIIT_CTL_NASRUN_NOT_TRADE",
+    "You can't trade Devil's Spirit during awaken period. Try again when the awaken period is \
+     finished.",
+);
 
 /// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
 const NOT_TO_THE_ROC: &str =
@@ -1016,8 +1047,8 @@ const INTERACTION: &[ErrorRow] = &[
 ];
 
 /// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
-/// the application for the war, of the tax, of the gates and of what is taken down; the codes of
-/// the other requests come with them.
+/// the application for the war, of the tax, of the gates and of what is built and taken down; the
+/// codes of the other requests come with them.
 /// The original's server refuses a request that went to the wrong official with 0x283A, which
 /// the original's client has no text for [F OpenVSRO, e404152d5].
 const FORTRESS: &[ErrorRow] = &[
@@ -1170,6 +1201,120 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
         fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x2818,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_WRONGACTION_FORTWAR",
+        fallback: "The action is not allowed during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x281E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x281F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2820,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2821,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2822,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2824,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2825,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2831,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2832,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2830,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_REPAIR_FAIL",
+        fallback: "You don't have enough money for repair.",
+    },
+    ErrorRow {
+        code: 0x2833,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x2834,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL2",
+        fallback: "Your level is not high enough for the application.",
+    },
+    ErrorRow {
+        code: 0x2835,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL",
+        fallback: "You have paid insufficient upgrade charge.",
+    },
+    ErrorRow {
+        code: 0x2836,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL",
+        fallback: "You have paid insufficient upgrade charge.",
+    },
+    ErrorRow {
+        code: 0x2837,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL3",
+        fallback: "It is not allowed to upgrade the structures yet.",
+    },
+    ErrorRow {
+        code: 0x2839,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL4",
+        fallback: "Upgrade is allowed only when the structures are in normal conditions.",
     },
 ];
 
@@ -1644,6 +1789,12 @@ const STALL: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
+    },
+    ErrorRow {
+        code: 0x3C55,
+        shown: Shown::Both,
+        key: SPIRIT_IS_AWAKE.0,
+        fallback: SPIRIT_IS_AWAKE.1,
     },
     // The client's own refusal of a stall while the box of alchemy is open, which no server sends
     // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].

@@ -16,6 +16,7 @@ use super::operation::{operation, NOTHING_THERE, NO_ROOM, NO_SUCH_SLOT};
 use super::wearing::{may_wear, row, NOT_WORN_THERE};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
+use crate::spirit;
 use crate::store::{Character, Item, BAG_START};
 use crate::values;
 use crate::world::World;
@@ -24,6 +25,8 @@ use crate::world::World;
 const SLOTS: u8 = 5;
 /// The slot is none of the bag or of the avatar. The client shows no text.
 const OUTSIDE: u16 = 3;
+/// The devil's spirit was never awakened, or its time is over.
+const ASLEEP: u16 = 0x18F9;
 
 /// TypeID 3 and 4 of a costume.
 type Kind = (u32, u32);
@@ -92,6 +95,9 @@ fn may_put_on(c: &Character, refdata: &RefData, source: u8, target: u8) -> Resul
     let has_hold = dress.is_some_and(|dress| dress.child_item_count > 0);
     if worn(c, refdata, kind).is_some() || kind == ATTACHMENT && !has_hold {
         return Err(NOT_WORN_THERE);
+    }
+    if spirit::is_one(&costume, refdata) && spirit::time_left(&costume) == 0 {
+        return Err(ASLEEP);
     }
     Ok((costume, landing(&c.avatar, 0..SLOTS, target, OUTSIDE)?))
 }
