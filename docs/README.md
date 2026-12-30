@@ -33,6 +33,9 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   and the checks
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
+- [`options.md`](options.md) — the options window: its tabs, the edit session behind
+  its four buttons, where a row keeps its value, keys, window positions, the import of
+  the original's settings, and adding a row
 - [`ui-windows.md`](ui-windows.md) — how a window is built from the original's layout
   data: adding one with `add_window`, `WindowSpec` and `Bind`, opening it, where it
   stands, the building blocks and the tests behind them
