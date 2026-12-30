@@ -242,6 +242,8 @@ pub struct Passives {
     pub lasts: Option<&'static str>,
     /// How many percent less MP it costs.
     pub mp: Option<&'static str>,
+    /// How much more it deals for sure ([`AttackSkill::sure`]).
+    pub sure: Option<&'static str>,
 }
 
 /// What a passive skill adds to the values of who learned it, as long as they wear what it
@@ -269,8 +271,17 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
-    /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
+    /// Whether it has no `'att'`: all that its hits deal is sure then, and none of them is
+    /// critical or blocked [F OpenVSRO, e404152d5].
+    pub bare: bool,
+    /// Whether its hits deal nothing at all. What an aura deals comes later
+    /// ([`RefData::pulse`]).
     pub harmless: bool,
+    /// What each hit deals besides, whatever the defenses of whom it is on: this much, less
+    /// for who is of a higher level (`'pdmg'`), or this percent of their most HP (`'pdm2'`)
+    /// [F OpenVSRO, e404152d5].
+    pub sure: u32,
+    pub of_most_hp: u32,
     /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
     pub calls: bool,
     /// Whether it is a [`Buff`] for the monster that casts it, or for its [`Buff::squad`]. It
@@ -506,6 +517,8 @@ pub struct Buff {
     pub places: [u8; 4],
     pub wall: Option<Wall>,
     pub falcon: Option<Falcon>,
+    /// Every how many ms it strikes the enemies around who has it ([`RefData::pulse`]).
+    pub pulse_ms: Option<u32>,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
@@ -1258,6 +1271,18 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
+    /// What the aura `id` strikes the enemies around who has it with, if it does: again and
+    /// again while it runs ([`Buff::pulse_ms`]).
+    pub fn pulse(&self, id: u32) -> Option<AttackSkill> {
+        let (_, area) = pulse(self.skill(id)?)?;
+        let skill = self.attack_skill(id, None, &Boosts::default())?;
+        Some(AttackSkill {
+            harmless: false,
+            area: Some(area),
+            ..skill
+        })
+    }
+
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
     /// rarity, casts in a fight: its own skills that are attacks, that are for itself
     /// ([`AttackSkill::is_for_itself`]) or that help it, in the order of its row, but for
@@ -1322,6 +1347,7 @@ impl RefData {
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
+        let pulse = pulse(row);
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
@@ -1329,12 +1355,19 @@ impl RefData {
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
+            "pdmg" => pulse.is_some(),
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
         let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
         let kind = if lies { 3 } else { 1 + i64::from(aura) };
-        let area = area(row, kind);
+        let area = area(row, kind).map(|area| match aura {
+            true => Area {
+                most: usize::MAX,
+                ..area
+            },
+            false => area,
+        });
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster if lies => a.whom == 7,
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
@@ -1344,6 +1377,7 @@ impl RefData {
         let all_read = row.params().all(|(key, _)| read(key));
         let squad = matches!(row.param("efr"), Some(&[1, 7, _, _, _, 1]));
         let near = row.param("efr").is_none() || squad || area.is_some_and(near);
+        let near = near || pulse.is_some();
         if !imbue && !(all_read && near) {
             return None;
         }
@@ -1488,6 +1522,7 @@ impl RefData {
             places,
             wall,
             falcon,
+            pulse_ms: pulse.map(|(every_ms, _)| every_ms),
             curse: None,
             boosts: Boosts::of(row),
         })
@@ -2034,17 +2069,24 @@ fn passives(row: &SkillDataRow) -> Passives {
         reach: named(&["CBRA", "WIRU"]),
         lasts: named(&["DTDR"]),
         mp: named(&["WIMD", "BDMD", "HLMD"]),
+        sure: named(&["SAAA"]),
     }
 }
 
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     let leaps = row.param_arg("tele", 1).map(|far| far as f32);
+    let first = |key| u32::try_from(row.param_after(key).unwrap_or(0)).ok();
+    let (sure, of_most_hp) = (first("pdmg")?, first("pdm2")?);
+    let bare = row.param("att").is_none();
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        harmless: row.param("att").is_none(),
+        bare,
+        harmless: bare && (sure + of_most_hp == 0 || pulse(row).is_some()),
+        sure,
+        of_most_hp,
         calls: row.helpers().next().is_some(),
         helps: false,
         shape: match row.ai_type() {
@@ -2083,6 +2125,14 @@ fn taunt(row: &SkillDataRow) -> Taunt {
     }
 }
 
+/// Every how many ms an aura strikes and where, if it does: it has `'pdmg'` and an `'efr'` of
+/// kind 2.
+fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
+    let every_ms = u32::try_from(row.param_after("puls")?).ok()?;
+    let area = area(row, 2).filter(|_| row.carries("pdmg"))?;
+    Some((every_ms, area))
+}
+
 fn curse(row: &SkillDataRow) -> Option<Curse> {
     let turns = || {
         Some(Turns {
@@ -2109,7 +2159,7 @@ pub(crate) struct Snare {
 }
 
 /// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an
-/// aura, whose number the original does not read) or 3 (what it leaves on the ground),
+/// aura, whose number counts only if it strikes) or 3 (what it leaves on the ground),
 /// with its shape, its radius, how many it hits with the target, 0 for any number, and
 /// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
@@ -2128,11 +2178,7 @@ pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;
-    let most = if most == 0 || kind == 2 {
-        usize::MAX
-    } else {
-        most
-    };
+    let most = if most == 0 { usize::MAX } else { most };
     Some(Area {
         shape,
         radius: radius as f32,
