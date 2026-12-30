@@ -52,7 +52,7 @@ sheen mask rather than transparency — see the flag discussion in
 The wiki's ModData payload layouts do NOT match the real bytes; the client
 scans for entry tags instead of walking the palette (`sro_formats/src/bsr/mod.rs`).
 
-ModData entry tags are `type << 16`; the exe's creator dispatch (@0xc797f0)
+ModData entry tags are `type << 16`; the exe's creator dispatch
 switches on the high word:
 
 | Tag | Type | Notes |
@@ -99,7 +99,7 @@ Render-state byte 0 = `D3DRS_SRCBLEND`, byte 1 = `D3DRS_DESTBLEND`
 (D3DBLEND values). Corpus: (5,6) SRCALPHA/INVSRCALPHA ×333, (5,2)
 SRCALPHA/ONE additive ×86, rest exotic/rare. Bytes 8/9 = alpha-test
 ref + `D3DCMP` func (0x80, 7 = GREATEREQUAL in the corpus) — verified in
-the exe's `CRTModMtrl::Apply` (@0xc82214): one payload bool gates
+the exe's `CRTModMtrl::Apply`: one payload bool gates
 `ALPHATESTENABLE` with `ALPHAREF` ← byte 8, `ALPHAFUNC` ← byte 9, a second
 gates `ALPHABLENDENABLE` with `SRCBLEND`/`DESTBLEND` ← bytes 0/1 (bytes
 2..7 feed `SetTextureStageState` stage values); bytes 10/11 are constant
@@ -161,7 +161,7 @@ per-texel environment/sheen mask instead of transparency, so meshes render
 opaque. The payload dword at offset **+24** is a flags field (only values
 1 and 3 occur across Data.pk2: 815 vs 635 resources):
 
-- **bit 2 set** ⇒ `CRTModEnvMap::Apply` (@0xc836b0) enables alpha test
+- **bit 2 set** ⇒ `CRTModEnvMap::Apply` enables alpha test
   `GREATEREQUAL` ref **1**: texels with alpha exactly 0 are cutouts
   (e.g. degree-4/8 glaive blade shapes punched out of a shared atlas, or
   the large see-through areas of the degree-7/8 china shields — 28.5% /
@@ -193,10 +193,9 @@ an opaque base writes prepass depth for the discarded texels, blocking
 everything behind them into opaque black holes (the degree-7/8 shield
 bug, fixed 2026-07-30).
 
-**Render pipeline** (verified in `CRTModEnvMap::Apply` @0xc83690,
-sro_client.exe, 2026-07-14): `D3DRS_TEXTUREFACTOR` = per-material color at
-[material+0x1e4] if set, else the global scene ENVIRONMENT color
-(@0x1113190); then fixed-function stages
+**Render pipeline** (verified in `CRTModEnvMap::Apply`,
+sro_client.exe, 2026-07-14): `D3DRS_TEXTUREFACTOR` = per-material color if
+set, else the global scene ENVIRONMENT color; then fixed-function stages
 
 | Stage | Texture | COLOROP |
 |--|--|--|
@@ -209,7 +208,7 @@ multiply** — it darkens in shadow like any surface (not additive glow).
 
 > **Scope correction (round 2, F12).** This three-stage chain answers the **EnvMap sheen** question
 > and only that one. The **terrain lightmap** is a different pipeline with its own vertex-shader
-> permutation (`#define VS_UV_%s_LIGHTMAP` in `FUN_00bf67c0`'s `shader\vss0.c`/`vss2.c` builder),
+> permutation (`#define VS_UV_%s_LIGHTMAP` in the exe's vertex-shader builder),
 > so the lightmap combine op is **still `[U]`** — do not cite this table for it.
 
 **Detection caveat**: a loose byte scan for the tag false-positives on
