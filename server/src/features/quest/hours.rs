@@ -2,9 +2,9 @@
 //! only by day or only by night.
 //!
 //! Idea: how long a character has left is in its journal, and gets less only while that is in the
-//! world. It starts with the quest, or with the piece that it asks for where that spoils. How many took a quest is the world's, and nothing keeps it: all places are free when the
-//! part of the day begins in which it is given, and when the server starts
-//! [F OpenVSRO, e404152d5].
+//! world. It starts with the quest, or with the piece that it asks for where that spoils. How many
+//! took a quest is the world's, and nothing keeps it: all places are free when the part of the day
+//! begins in which it is given, and when the server starts [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
 
