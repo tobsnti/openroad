@@ -45,7 +45,7 @@ use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_AIDE,
     FORTRESS_MANAGER, FORTRESS_OFFICIAL, GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
 };
-use crate::plugins::hud::npc_dialog::taxes::{with_tax, PlayerPlace, TownTax, MANAGEMENT};
+use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -63,6 +63,7 @@ use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::textdata::Tables;
 
 /// Both of vanilla's frames, as authored. The `mframe_wnd_` shell
@@ -447,7 +448,9 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Application);
                             lines.push((ui(key, fallback), action, true));
                         }
-                        let fortress = place.fortress(&tables.fortress_places);
+                        // The manager of a fortress speaks for the one that it stands in, as its
+                        // own row names none [F OpenVSRO, e404152d5].
+                        let fortress = place.fortress();
                         let managed = fortress.filter(|_| offers.contains(&FORTRESS_MANAGER));
                         let kin = managed.filter(|id| holders.is_held_by_kin(*id, &roster));
                         if let Some(fortress_id) = kin {
