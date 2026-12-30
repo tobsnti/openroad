@@ -449,8 +449,9 @@ mod test {
     /// validation fails and the schedule panics, so one such read kills the
     /// shipped default config on the first frame. That is exactly how
     /// `RenderDebugSettings` crashed the client while it lived behind the gate
-    /// (see `RenderControlsPlugin`). `make ci` never starts the app, so this
-    /// guards it at the source level instead:
+    /// (see `RenderControlsPlugin`). `make ci` starts the app headless,
+    /// but without game data and without a login, so a system of a later
+    /// scene may not run there; this guards it at the source level instead:
     ///
     /// 1. every `#[derive(.. Resource ..)]` type defined under `plugins/dev/`
     ///    that is not on [`UNGATED_DEV_RESOURCES`] is dev-only;
