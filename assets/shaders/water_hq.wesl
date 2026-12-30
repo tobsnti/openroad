@@ -21,10 +21,11 @@
 //      phase this water renders in; calling the raymarcher here sidesteps both while keeping
 //      the see-through refraction. Rays that miss (offscreen geometry, grazing angles) fall
 //      back to the flat sky tint.
-//   4. Read the water column out of the same depth prepass and let `StandardMaterial`'s own
-//      transmission turn it into two cues: Beer-Lambert absorption toward the water texture's
-//      own colour, and a soft shore where the column runs out — instead of the flat 320-unit
-//      block plane cutting the terrain on a hard line.
+//   4. Read the water behind the pixel out of the same depth prepass and let
+//      `StandardMaterial`'s own transmission turn it into two cues: Beer-Lambert absorption
+//      along the view ray toward the water texture's own colour, and a soft shore where the
+//      water is shallow, by its depth straight down like the original's shore mask — instead
+//      of the flat 320-unit block plane cutting the terrain on a hard line.
 //      Requires `DepthPrepass` on the camera (see camera.rs);
 //      without a depth prepass this compiles down to the sky-tint-only fallback. Msaa does
 //      *not* need to be off: this material shader is compiled through the normal mesh
@@ -41,7 +42,9 @@ import bevy_pbr::render::mesh_view_bindings::{globals, view_transmission_texture
 @if(DEPTH_PREPASS)
 import bevy_pbr::render::mesh_view_bindings::depth_prepass_texture;
 @if(DEPTH_PREPASS)
-import bevy_pbr::render::view_transformations::{position_world_to_ndc, depth_ndc_to_view_z};
+import bevy_pbr::render::view_transformations::{
+    position_world_to_ndc, depth_ndc_to_view_z, position_ndc_to_world, frag_coord_to_ndc,
+};
 @if(DEPTH_PREPASS)
 import bevy_pbr::prepass::utils::prepass_depth;
 @if(DEPTH_PREPASS)
@@ -92,7 +95,7 @@ const SSR_DEPTH_THICKNESS: f32 = 4.0;
 // Idea: this material deliberately stays out of the depth prepass
 // (`water_hq_material.rs::enable_prepass`), so the prepass sample at a water pixel is the
 // *lakebed*, not the surface. The difference of the two linear view depths is therefore the
-// distance the view ray travels through water — the one quantity both depth cues below need.
+// distance the view ray travels through water, which is what absorption needs.
 // Same two lines bevy's own forward decal uses for its depth fade
 // (`bevy_pbr-0.20.0/src/decal/forward.wesl:36-38`).
 @if(DEPTH_PREPASS)
@@ -107,6 +110,19 @@ fn water_column(frag_coord: vec4<f32>) -> f32 {
     // Both are negative in front of the camera (view -Z is forward) and the bed is the
     // farther of the two, so surface minus bed is the positive path length.
     return max(depth_ndc_to_view_z(frag_coord.z) - depth_ndc_to_view_z(bed_ndc), 0.0);
+}
+
+// Depth of the water straight down, in world units: the surface's height minus that of the
+// lakebed point behind this pixel, rebuilt from the prepass the way bevy's deferred lighting
+// rebuilds positions (`deferred/functions.wesl:123`). The original's shore mask measures the
+// same; over a flat bed it stays put at every camera angle, where the column grows as the
+// camera tilts toward the horizon. `abs` because a camera under the surface sees what lies
+// above it.
+@if(DEPTH_PREPASS)
+fn water_depth(frag_coord: vec4<f32>, surface_y: f32) -> f32 {
+    let bed_ndc = prepass_depth(frag_coord, 0u);
+    let bed = position_ndc_to_world(frag_coord_to_ndc(vec4(frag_coord.xy, bed_ndc, 1.0)));
+    return abs(surface_y - bed.y);
 }
 
 // Reflected scene color for the ray `P_world + t*R_world`, or `fallback` (the sky tint) if
@@ -199,7 +215,7 @@ fn fragment(
             pbr_input.material.attenuation_color = vec4(pbr_input.material.base_color.rgb, 1.0);
             pbr_input.material.attenuation_distance *= pbr_input.material.thickness / column;
 
-            // (b) Soft shore. Where there is no water column there is no water to shade, so
+            // (b) Soft shore. Where `water_depth` runs out there is no water to shade, so
             // the surface hands the pixel over to what is behind it. Pushing transmission to
             // 1 drops the diffuse term (`pbr_functions.wesl:273`) and pushing the base colour
             // to white stops the transmitted light being tinted by water that is not there
@@ -208,7 +224,8 @@ fn fragment(
             // band instead of a fading one, because this water texture is dark in linear
             // space.
             if water_settings.shore_fade > 0.0 {
-                shore = saturate(column / water_settings.shore_fade);
+                let depth = water_depth(pbr_input.frag_coord, pbr_input.world_position.y);
+                shore = saturate(depth / water_settings.shore_fade);
                 pbr_input.material.base_color = vec4(
                     mix(vec3(1.0), pbr_input.material.base_color.rgb, shore),
                     pbr_input.material.base_color.a,

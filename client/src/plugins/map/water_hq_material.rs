@@ -51,12 +51,12 @@ pub struct WaterExtension {
     pub normal_map: Handle<Image>,
 }
 
-/// Water column, in world units, over which the shore fades — the shipped default.
+/// Water depth, in world units, over which the shore fades — the shipped default.
 ///
 /// The original's number: its water reaches full opacity at 30 units of depth, a per-vertex
-/// alpha of `clamp(trunc(depth / 2), 0, 15) / 15` [F OpenSRO, 5d43ef307: world.ts]. The
-/// original measures that depth straight down; this column runs along the view ray, which is
-/// longer at a slant: at a camera 20° above the water the fade ends at about 10 units of depth.
+/// alpha of `clamp(trunc(depth / 2), 0, 15) / 15` [F OpenSRO, 5d43ef307: world.ts]. Both
+/// measure the depth straight down, the original below each water vertex and the shader at
+/// the lakebed point behind the pixel; over a sloping bed seen at a low angle the two differ.
 pub const DEFAULT_SHORE_FADE: f32 = 30.0;
 
 /// Depth, in world units, at which the transmitted light has fallen to the water texture's
@@ -136,11 +136,11 @@ pub struct WaterHqSettings {
     /// (`:12-40`). There is no value to adopt, so this is a modern addition
     /// under ADR-0009, not an unsourced number.
     pub fresnel_power: f32,
-    /// Water column, in world units, over which the surface fades into whatever is behind it
-    /// (`graphics.water.shore_fade`; 0 switches the fade off). It is a *column* width, not a
-    /// screen width: the shore softens over the first `shore_fade` units of water the view ray
-    /// passes through, so a shallow slope fades over more ground than a steep one, which is
-    /// what makes a beach and a quay wall look different.
+    /// Water depth, in world units, over which the surface fades into whatever is behind it
+    /// (`graphics.water.shore_fade`; 0 switches the fade off). It is a depth, not a screen
+    /// width: the shore softens until the water is `shore_fade` units deep, so a shallow slope
+    /// fades over more ground than a steep one, which is what makes a beach and a quay wall
+    /// look different.
     ///
     /// Took the slot the explicit `_padding` float held, so the std140 size is unchanged —
     /// see `the_uniform_layout_still_fits_three_std140_rows`.

@@ -231,15 +231,14 @@ pub struct WaterSettings {
     /// (`map::water_options`). Live, high tier only. On by default: that is
     /// the look the client has always shipped.
     pub reflection: bool,
-    /// Water column, in world units, over which the high tier's surface fades
+    /// Water depth, in world units, over which the high tier's surface fades
     /// into whatever is behind it instead of meeting the terrain on a hard
     /// line; `0.0` switches the fade off.
     ///
-    /// A *column* width, not a screen width: the shore softens over the first
-    /// `shore_fade` units of water the view ray passes through, so a shallow
-    /// beach fades over more ground than a quay wall does. The default is the
-    /// material's (`DEFAULT_SHORE_FADE`) — the number belongs to the look, the
-    /// same split `reflection` uses.
+    /// A depth, not a screen width: the shore softens until the water is
+    /// `shore_fade` units deep, so a shallow beach fades over more ground than a
+    /// quay wall does. The default is the material's (`DEFAULT_SHORE_FADE`) —
+    /// the number belongs to the look, the same split `reflection` uses.
     ///
     /// Like `absorption` it needs the camera's depth prepass to measure a
     /// column at all, so it is visible where `depth_prepass` is on — `ultra`
