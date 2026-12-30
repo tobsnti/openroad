@@ -1,26 +1,24 @@
-//! Who hides, what ends that, and who sees through it: Hero and Foe have the sword of
-//! [`arena`] and stand near its Mangnyang.
+//! Who hides, what ends that, and who sees through it: Hero and Foe stand near the Mangnyang
+//! of [`arena`].
 
 use packets::agent::cape::CapeRequest;
-use packets::agent::ingame::{BODY_STATE_NONE, BODY_STATE_STEALTH};
+use packets::agent::ingame::{SelectEntityRequest, BODY_STATE_NONE, BODY_STATE_STEALTH};
 
-use crate::features::buff::api::{finds, sees, struck, unveil};
+use crate::features::buff::api::{sees, struck, unveil};
 use crate::features::buff::cast::running;
 use crate::features::combat::api::{barred, engage, stands};
-use crate::features::testing::fight::{arena, armed, cast, learn_one, MANGNYANG};
+use crate::features::testing::fight::{arena, cast, hide, learn_one, HIDING, MANGNYANG};
 use crate::features::testing::{character, frames, send, shard, steps};
 use crate::refdata::Veil;
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
-/// SKILL_EU_ROG_STEALTHA_HIDING_A_01, SKILL_EU_ROG_STEALTHA_DETECT_A_01 and
-/// SKILL_EU_WARRIOR_FRENZYA_DETECT_A_01, here with the sword.
-const HIDING: &str = "9374 588 1 2 140 526 20000 419430448 53 dura 60000 hide 1 3 50 \
-    getv STDU getv STSP skc 12 10 0 reqi 6 2";
+/// SKILL_EU_ROG_STEALTHA_DETECT_A_01 and SKILL_EU_WARRIOR_FRENZYA_DETECT_A_01, here without
+/// their weapons.
 const DETECT: &str = "9384 590 1 2 0 1166 10000 469762094 26 dura 60000 dtt 5 3 \
-    efr 2 1 100 0 0 10 reqi 6 2";
+    efr 2 1 100 0 0 10";
 const SEARCH: &str = "8469 539 1 2 500 1166 180000 0 53 nbuf bbuf dura 120000 dttp 5 3 \
-    efr 1 1 100 0 0 26 reqi 6 2";
+    efr 1 1 100 0 0 26";
 
 /// SKILL_EU_ROG_STEALTHP_TIME_A_01 and SKILL_EU_ROG_STEALTHP_MSPEED_A_01.
 const PASSIVES: [&str; 2] = [
@@ -44,18 +42,14 @@ fn two(hers: &[&str]) -> (World, [(SessionId, u32); 2]) {
     ];
     let cast = cast.map(|(name, x, skills)| Character {
         skills,
-        ..armed(character(name, x, 1419.0))
+        ..character(name, x, 1419.0)
     });
     let (world, all) = shard(refdata, |_| {}, cast.into());
     (world, all.try_into().expect("two characters"))
 }
 
-fn hide(world: &mut World, session: SessionId) {
-    send(world, session, cast(9374));
-    steps(world, 25);
-}
-
-/// Who may be attacked before may not once it hides, but by who sees it
+/// Who may be attacked before may not once it hides, but by who sees it. Who has it selected
+/// loses that, as if a menu had closed (0xB04B), and does not select it again
 /// [F OpenVSRO, e404152d5].
 #[test]
 fn nobody_aims_at_the_hidden_who_does_not_see_them() {
@@ -65,9 +59,15 @@ fn nobody_aims_at_the_hidden_who_does_not_see_them() {
     }
     steps(&mut world, 301);
     assert_eq!(barred(&world, foe, Some(hero)), None);
+    let select = SelectEntityRequest { unique_id: hero };
+    send(&mut world, b, select.clone());
+    assert_eq!(world.selecting(hero), [b]);
+    frames(&mut world, b);
     hide(&mut world, a);
+    assert!(frames(&mut world, b).contains(&(0xB04B, vec![1])));
     assert_eq!(barred(&world, foe, Some(hero)), Some(0x3006));
-    assert!(!finds(&world, foe, hero));
+    send(&mut world, b, select);
+    assert_eq!(world.selecting(hero), []);
     send(&mut world, b, cast(9384));
     steps(&mut world, 2);
     assert_eq!(barred(&world, foe, Some(hero)), None);

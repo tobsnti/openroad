@@ -5,8 +5,8 @@
 //! at them who does not see them [F OpenVSRO, e404152d5].
 
 use packets::agent::ingame::{
-    EntityStateUpdate, BODY_STATE_BERSERK, BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE,
-    BODY_STATE_NONE, BODY_STATE_STEALTH, STATE_KIND_BODY,
+    CloseTalkResponse, EntityStateUpdate, BODY_STATE_BERSERK, BODY_STATE_GM_INVISIBLE,
+    BODY_STATE_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH, STATE_KIND_BODY,
 };
 use packets::Packet;
 
@@ -69,6 +69,22 @@ pub(crate) fn sees(world: &World, seer: u32, seen: u32) -> bool {
 /// [`sees`] it, or is of its party [F OpenVSRO, e404152d5].
 pub(crate) fn finds(world: &World, seer: u32, seen: u32) -> bool {
     sees(world, seer, seen) || world.comrades(seer).contains(&seen)
+}
+
+/// Whether `uid` is hidden, from whomever.
+pub(crate) fn hides(world: &World, uid: u32) -> bool {
+    veil(world, uid).is_some()
+}
+
+/// `uid` hides now: who sees it is told, and who has it selected has it no longer, told as if
+/// that had closed a menu (0xB04B) [F OpenVSRO, e404152d5].
+pub(super) fn begins(world: &mut World, uid: u32) {
+    tell(world, uid);
+    for session in world.selecting(uid) {
+        world.deselect(session);
+        let closed = Packet::CloseTalkResponse(CloseTalkResponse::Success);
+        world.send(session, closed);
+    }
 }
 
 /// Who sees `uid` is told the state of its body.

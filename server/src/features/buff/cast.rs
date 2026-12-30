@@ -324,7 +324,7 @@ pub(crate) fn give(
         None => {
             changed(world, uid, &buff.boosts);
             if buff.hides.is_some() {
-                hidden::tell(world, uid);
+                hidden::begins(world, uid);
             }
         }
     }
