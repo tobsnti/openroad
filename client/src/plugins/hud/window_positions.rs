@@ -13,7 +13,8 @@
 //!
 //! * **stand** — put a new window where the original has it, and again when the
 //!   resolution changes or the minimap gets its place. The pages at the right
-//!   stand under the minimap, which the original's rule does not know.
+//!   stand under the minimap and above the underbar, which the original's rule
+//!   does not know.
 //! * **restore** — on spawn, apply the saved anchor if there is one. It rides
 //!   `Added<PersistedWindow>` rather than a load-time latch, so a window that
 //!   opens after the settings file loads still gets its position (#647: the
@@ -39,6 +40,7 @@ use bevy::window::PrimaryWindow;
 use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget};
 use crate::plugins::hud::minimap::MinimapRoot;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::underbar::ui::BAR_H;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::settings::window_positions::WndPosSlot;
 
@@ -50,7 +52,7 @@ pub struct PersistedWindow(pub WndPosSlot);
 /// [F OpenVSRO, e404152d5: `CGInterface::ArrangeWindows`, `CIFMainPopup::SetPanel`].
 #[derive(Component, Debug, Clone, Copy)]
 pub enum Stand {
-    /// At the right, under the minimap: the bag and the pages that share its frame.
+    /// At the right, between the minimap and the underbar: the bag and the pages of its frame.
     Right,
     /// At the left: the character page of that frame.
     Left,
@@ -83,8 +85,12 @@ impl Stand {
         let anchor = match self {
             // Ours, not the original's (ADR-0009): its rule clears the minimap from a screen
             // 798 units high (408 + 200 + 190); at HUD scale 1.5 a 1440 x 900 screen has 600.
-            // Under the minimap, or flush with the bottom where there is no room for both.
-            Stand::Right => (at_right, low.max(minimap_bottom.min(viewport.1 - size.1))),
+            // Under the minimap, or where there is no room for both just above the underbar,
+            // whose quick slots a dragged item has to reach.
+            Stand::Right => (
+                at_right,
+                low.max(minimap_bottom.min(viewport.1 - size.1 - BAR_H * s)),
+            ),
             Stand::Left => (at_left, low),
             Stand::LeftMiddle => (at_left, halfway),
             Stand::Middle => ((viewport.0 - size.0) / 2.0, halfway),
@@ -250,8 +256,8 @@ mod test {
     }
 
     /// At the shipped HUD scale of 1.5 the original's rule puts the bag over the minimap on a
-    /// screen 900 or 1080 high. It stands under the minimap instead, flush with the bottom where
-    /// that leaves no room, and where the rule put it when that already cleared the minimap.
+    /// screen 900 or 1080 high. It stands under the minimap instead, or just above the underbar
+    /// where that leaves no room, and where the rule put it when that already cleared the minimap.
     #[test]
     fn the_bag_stands_under_the_minimap() {
         let s = 1.5;
@@ -260,27 +266,33 @@ mod test {
         let minimap_bottom = (6.0 + 184.0) * s;
         for (screen, top) in [
             // under the minimap, which ends 285 down
-            ((1440.0, 900.0), 285.0),
             ((1920.0, 1080.0), 285.0),
             // the original's rule: 1440 - 612 - 300
             ((2560.0, 1440.0), 528.0),
-            // no room for both: flush with the bottom, 720 - 612
-            ((1280.0, 720.0), 108.0),
+            // no room for both: above the underbar, which is 78 high (900 - 612 - 78)
+            ((1440.0, 900.0), 210.0),
+            ((1280.0, 720.0), 30.0),
         ] {
             let anchor = Stand::Right.anchor(bag, screen, s, minimap_bottom);
             assert_eq!(anchor, (80.0 * s, top), "{screen:?}");
+            assert!(
+                anchor.1 + bag.1 <= screen.1 - BAR_H * s,
+                "{screen:?}: covers the underbar"
+            );
         }
     }
 
     /// The minimap has no place until its files have loaded (`build_minimap`), and a window
     /// is placed when it spawns: the bag moves under the minimap once that has its place.
+    /// The screen is 570 high so that for every HUD scale from 1 to 2.25 the original's rule
+    /// stands above the minimap's edge (310) and the underbar leaves room below it.
     #[test]
     fn the_bag_moves_under_a_minimap_that_is_placed_after_it() {
         let mut app = App::new();
         app.add_systems(Update, stand_windows);
         app.world_mut().spawn((
             Window {
-                resolution: (1000, 500).into(),
+                resolution: (1000, 570).into(),
                 ..default()
             },
             PrimaryWindow,
