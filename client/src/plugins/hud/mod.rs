@@ -422,7 +422,7 @@ mod test {
         // of the two windows has a state of its own and runs its one system.
         // `file_window` and `layout_window` build a window from a file of the player for the module
         // that owns it: a parameter for its systems and functions.
-        const HELPERS: [&str; 15] = [
+        const HELPERS: [&str; 14] = [
             "art",
             "game_window",
             "modal_dialog",
