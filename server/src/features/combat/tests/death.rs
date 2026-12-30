@@ -8,10 +8,12 @@ use packets::agent::ingame::{
 };
 
 use crate::features::combat::api::{engage, kill, play_scene, strike};
-use crate::features::testing::fight::lair;
+use crate::features::testing::fight::{lair, untouchable_for};
 use crate::features::testing::{
-    character, enter, frames, of, opcodes, record, send, shard, steps, teleport,
+    character, enter, frames, of, opcodes, record, send, shard, steps, teleport, REGION,
 };
+use crate::features::travel::api::start_teleport;
+use crate::gameworld::HALL;
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::tick::STEPS_PER_SECOND;
@@ -167,7 +169,7 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     let states = arrived.into_iter().filter(|f| f.0 == 0x30BF);
     assert_eq!(states.collect::<Vec<_>>(), risen);
 
-    teleport(&mut world, b, 979.0, 1419.0);
+    let bystander = teleport(&mut world, b, 979.0, 1419.0);
     let shown = record(&mut world, b, uid).state.unwrap();
     let states = (shown.life_state, shown.body_state);
     assert_eq!(states, (LIFE_STATE_ALIVE, BODY_STATE_UNTOUCHABLE));
@@ -176,10 +178,24 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
         let frames = frames(world, a).into_iter();
         frames.filter(|f| f.0 == 0x30BF).collect::<Vec<_>>()
     };
+    assert_eq!(states(&mut world), [(0x30BF, of(bystander, &[4, 2]))]);
     steps(&mut world, 185);
     assert!(states(&mut world).is_empty());
     world.step();
     assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
+}
+
+/// Nobody strikes whoever has just come, and in the hall in front of the shrines it is so for
+/// longer than elsewhere.
+#[test]
+fn who_has_just_come_is_untouchable() {
+    let (mut world, session, _, mut hero) = entered();
+    for (region, lasts) in [(REGION, 186), (HALL, 450)] {
+        let there = Position::at(region, 969.0, 0.0, 1419.0);
+        assert!(start_teleport(&mut world, hero, there));
+        assert_eq!(untouchable_for(&mut world, session), lasts, "{region}");
+        hero = world.uid(session).unwrap();
+    }
 }
 
 /// Nobody strikes who looks on at a scene. Its client is told of the scene (0x3CA2), and whoever
