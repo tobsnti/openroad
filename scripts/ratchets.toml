@@ -138,7 +138,7 @@ gruppe = "server"
 glob = "server/src/**/*.rs"
 regex = '\bstore(?:\(\))?\.(?:read|write|account|characters|storage)\('
 ohne = ["server/src/persist/*.rs", "server/src/features/*/tables.rs", "server/src/store.rs", "server/src/pg_store.rs"]
-grenze = 1
+grenze = 0
 ziel = 0
 herkunft = "C-BESCHLUSS E-07 Abnahme; PLAN M2.11"
 pflanze = { datei = "server/src/x.rs", zeile = "let characters = store.characters(account)?;" }
