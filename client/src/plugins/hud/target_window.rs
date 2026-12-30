@@ -1,23 +1,21 @@
-//! Target info panel — the HUD window shown top-center while an entity is
+//! Target window — the HUD window shown at the top while an entity is
 //! click-selected.
 //!
-//! Idea: one persistent panel built from the `window_all.ddj` frame crops named
-//! in `resinfo/iftargetwindow.txt`: `CIFTargetWindowCommonEnemy` (196x51) for
-//! regular targets, `CIFTargetWindowSpecialMob` (196x78, same art plus a
-//! translucent lower strip — reserved for buffs) for monsters with a rarity
-//! class, and `CIFTargetWindowPlayer` (196x36) for players. The inner layout of
-//! the enemy frames is exe-code in vanilla, so it was measured off the
-//! decoded frame art: the gold ring socket top-left holds a 20x20 `tw_gem_*`
-//! (level-gap gem for monsters, `tw_gem_npc`/`tw_gem_player` otherwise), the
-//! dark rounded plate holds the centered name plus the close (X) button
-//! (GDR_TW_CLOSE), and the thin groove below is the 168x4 HP line — live
-//! [`EntityVitals`] fill for monsters (characterdata max, 0x3057 updates) and
-//! the static gold `tw_hp_npc` for NPCs. The player plate carries no gauge at
-//! all — none in `iftw_player.txt`, no trough in its art, and remote player HP
-//! is not on the wire — so it shows none. Monsters use the taller frame, whose
-//! translucent lower strip shows a centered `tw_icon_*` + class label
-//! (Normal/Champion/Giant/... — the per-spawn rarity byte). Selection ends on
-//! despawn, the X button, or Esc (see `toggle_system_window`'s priority).
+//! The window service builds it from `iftargetwindowex.txt` (the row of
+//! `CIFTargetWindow` in `class_layouts.tsv`, layer `standing`): the plates
+//! `CIFTargetWindowCommonEnemy` (196x51) for regular targets,
+//! `CIFTargetWindowSpecialMob` (196x78, the same art plus a translucent lower
+//! strip) for monsters with a rarity class and `CIFTargetWindowPlayer` (196x36)
+//! for players, and the close button. One plate is shown at a time. Over them
+//! lie the gem, the HP gauge and the name of `iftw_commonenemy.txt`: the gem
+//! shows the level gap for monsters (`tw_gem_npc`/`tw_gem_player` otherwise),
+//! the gauge live [`EntityVitals`] for monsters (characterdata max, 0x3057
+//! updates) and the static gold `tw_hp_npc` for NPCs. The player plate carries
+//! no gauge at all — none in `iftw_player.txt`, no trough in its art, and remote
+//! player HP is not on the wire — so it shows none. The special plate's strip
+//! shows a centered `tw_icon_*` + class label (Normal/Champion/Giant/... — the
+//! per-spawn rarity byte). Selection ends on despawn, the X button, or Esc (see
+//! `toggle_system_window`'s priority), and the window closes with it.
 //!
 //! A player in the suit of a job has a page of its own, as in the original [F OpenVSRO,
 //! e404152d5]: the plate of `GDR_TW_JOB_PLAYERWND` in `iftargetwindow.txt` and the controls of
@@ -27,11 +25,14 @@
 //! its job and its level in it, which the answer to the selection (0xB045) tells.
 
 use bevy::ecs::system::SystemParam;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{Overflow, UiTargetCamera, UiTransform, Val2};
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui_widgets::Activate;
 use sro_layout::tree::LayoutNode;
+use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
+use sro_ui::command::{UiCtl, WindowId};
+use sro_ui::gauge::Gauge;
+use sro_ui::skin::ImageButtonStyle;
+use sro_ui::windows::{UiAppExt, WindowLook, WindowRoot, Windows};
 
 use packets::agent::job::Job;
 use packets::agent::prelude::SelectEntityResponse;
@@ -45,8 +46,6 @@ use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::buff_viewer::{BuffViewer, Grid};
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::game_window::scaled;
-use crate::plugins::hud::gauge::{gauge, gauge_fill_width, GaugeArt};
-use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{control, control_by_id, section_with, HudLayouts};
 use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -56,42 +55,28 @@ use crate::plugins::net::entities::{
 };
 use crate::plugins::player::structure::SiegeStructure;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
-use crate::plugins::ui_v2::style::ImageButtonStyle;
-use crate::plugins::ui_v2::widgets::label;
 
-// --- Layout (window space, uniformly scaled like the other vanilla HUDs) -----
+// --- Layout -------------------------------------------------------------------
 //
-// Inner rects measured on the decoded CommonEnemy art (the SpecialMob crop is
-// pixel-identical for the top 51 rows, so both share these offsets).
+// The window service builds the plates and the close button from
+// `iftargetwindowex.txt`, which holds the four plates of the `#else` branch of
+// `iftargetwindow.txt` and no `#ifdef`: the 2009 branch that `define.txt` picks
+// gives its plates rects that do not match their UVs (236x51 over a 236x36
+// cut), and whether the original loads this file is [U]. The row of
+// `CIFTargetWindow` in `class_layouts.tsv` names it.
 
-const FRAME_W: f32 = 196.0;
-/// window_all.ddj atlas crops (1024x512) from iftargetwindow.txt's UVs. All
-/// three resolve from the `#else` branch's UV pairs with sub-thousandth-pixel
-/// error; `iftargetwindowex.txt` carries the same four variants at the same 196
-/// widths with no `#ifdef` at all, which is why this is the branch we follow.
-const FRAME_COMMON: (f32, f32, f32, f32) = (543.0, 0.0, 196.0, 51.0);
-const FRAME_SPECIAL: (f32, f32, f32, f32) = (543.0, 52.0, 196.0, 78.0);
-/// `GDR_TW_PLAYERWND:CIFTargetWindowPlayer` (`iftargetwindow.txt:200-216`,
-/// `Rect="0,0,196,36"`). A short plate: `iftw_player.txt` declares only a
-/// kindred mark and a name text — **no gauge control of any kind** — and the
-/// decoded art has no gauge trough, so nothing is drawn at [`BAR_RECT`] for it.
-/// The declared crop's first atlas row is a transparent gutter (the art proper
-/// is 543,290,196x35); the data rect is kept because that is what the original
-/// samples.
-const FRAME_PLAYER: (f32, f32, f32, f32) = (543.0, 289.0, 196.0, 36.0);
-const WINDOW_ATLAS: &str = "media://interface/ifcommon/window_all.ddj";
-
-/// Screen offset of the top-centered panel.
-const PANEL_TOP: f32 = 6.0;
-/// The gold ring socket's hole — placed so the 20x20 gem art's visible disc
-/// (center (9.5, 9) in its canvas) lands on the hole's centroid (16.5, 13.5).
-const GEM_RECT: (f32, f32, f32, f32) = (7.0, 4.5, 20.0, 20.0);
-/// The dark rounded name plate's interior; the name row centers inside it.
-const NAME_ROW: (f32, f32, f32, f32) = (30.0, 5.0, 152.0, 20.0);
-/// The recessed groove's fill line — exactly the 168x4 `tw_hp.ddj` art.
-const BAR_RECT: (f32, f32, f32, f32) = (14.0, 37.0, 168.0, 4.0);
-/// The close (X) button, from iftargetwindow.txt's GDR_TW_CLOSE rect.
-const CLOSE_RECT: (f32, f32, f32, f32) = (176.0, 9.0, 16.0, 16.0);
+const PLATE_COMMON: &str = "GDR_TW_COMMONENEMY";
+const PLATE_SPECIAL: &str = "GDR_TW_SPECIALMOBWND";
+const PLATE_PLAYER: &str = "GDR_TW_PLAYERWND";
+const CLOSE: &str = "GDR_TW_CLOSE";
+const CLOSE_DDJ: &str = "media://interface/ifcommon/com_windowclose.ddj";
+/// The page of an enemy: its gem, its gauge and its name, found by their `ID`
+/// as the original does [F OpenVSRO, e404152d5].
+const ENEMY_FILE: &str = "iftw_commonenemy.txt";
+const ENEMY_CONTROL: &str = "GDR_TWCE_TEXT_ID";
+const NAME_ID: i32 = 0;
+const GAUGE_ID: i32 = 1;
+const GEM_ID: i32 = 10;
 /// Centered `[icon] Class` row on the special frame's translucent lower strip
 /// (the strip spans rows ~52..72 of the art).
 const RARITY_ROW: (f32, f32, f32, f32) = (0.0, 54.0, 196.0, 16.0);
@@ -116,15 +101,28 @@ const KINDRED_DDJ: [&str; 2] = [
     "media://interface/ifcommon/com_kindred_china.ddj",
     "media://interface/ifcommon/com_kindred_europe.ddj",
 ];
-const CLOSE_DDJ: &str = "media://interface/ifcommon/com_windowclose.ddj";
-const CLOSE_FOCUS_DDJ: &str = "media://interface/ifcommon/com_windowclose_focus.ddj";
-const CLOSE_PRESS_DDJ: &str = "media://interface/ifcommon/com_windowclose_press.ddj";
 
 // --- Components / assets ------------------------------------------------------
 
-// (Clone + Default: bsn! templates construct components by value.)
+/// The target window, open while something is selected.
+pub struct TargetWindow;
+
+impl WindowSpec for TargetWindow {
+    const ID: WindowId = WindowId("target");
+    const LAYOUT: LayoutRef = LayoutRef::Class("CIFTargetWindow");
+    type Zustand = SelectedEntity;
+
+    fn bind(_: &SelectedEntity, _: &mut Bind) {}
+}
+
 #[derive(Component, Clone, Default)]
 pub struct TargetWindowRoot;
+/// One of the plates, by its key; the one of the target is shown.
+#[derive(Component)]
+pub struct TwPlate(&'static str);
+/// The window has its page of an enemy.
+#[derive(Component)]
+pub struct EnemyPageMade;
 #[derive(Component, Clone, Default)]
 pub struct TwNameText;
 #[derive(Component, Clone, Default)]
@@ -286,168 +284,185 @@ fn rarity_label(strings: &ClientUiStrings, kind: u8, party: bool) -> String {
 /// A COS takes the player plate for the same reason it takes the player's
 /// interaction path: it is a character to whoever is pointing at it, and the
 /// NPC plate reads as "this thing has a dialog".
-fn frame_for(kind: &RemoteEntity, has_rarity: bool, is_cos: bool) -> (f32, f32, f32, f32) {
+fn plate_for(kind: &RemoteEntity, has_rarity: bool, is_cos: bool) -> &'static str {
     if interacts_as_character(kind, is_cos) {
-        return FRAME_PLAYER;
+        return PLATE_PLAYER;
     }
     match kind {
-        _ if has_rarity => FRAME_SPECIAL,
-        _ => FRAME_COMMON,
+        _ if has_rarity => PLATE_SPECIAL,
+        _ => PLATE_COMMON,
     }
 }
 
 // --- Spawn / cleanup ----------------------------------------------------------
 
-pub fn spawn_target_window(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    fonts: Res<FontAssets>,
-    cam_query: Query<Entity, With<Camera2d>>,
-) {
-    let Some(camera) = cam_query.iter().next() else {
-        warn!("no 2d camera found for the target window");
-        return;
-    };
-    let assets = TargetWindowAssets::load(&asset_server);
-
-    let window: Handle<Image> = asset_server.load(WINDOW_ATLAS);
-    let (fx, fy, fw, fh) = FRAME_COMMON;
-    let frame_crop = Rect::new(fx, fy, fx + fw, fy + fh);
-    let hp_image = assets.hp.clone();
-    let gem_image = assets.gems[2].clone();
-    let icon_image = assets.icons[0].clone();
-    let name_font = fonts.nine.clone();
-    let close_n: Handle<Image> = asset_server.load(CLOSE_DDJ);
-    let close_f: Handle<Image> = asset_server.load(CLOSE_FOCUS_DDJ);
-    let close_p: Handle<Image> = asset_server.load(CLOSE_PRESS_DDJ);
-    let close_normal = close_n.clone();
-
-    let s = hud_scale();
-    let (gem_l, gem_t, gem_w, gem_h) = scaled(GEM_RECT, s);
-    let (row_l, row_t, row_w, row_h) = scaled(NAME_ROW, s);
-    let (bar_l, bar_t, bar_w, bar_h) = scaled(BAR_RECT, s);
-    let (close_l, close_t, close_w, close_h) = scaled(CLOSE_RECT, s);
-    let (rar_l, rar_t, rar_w, rar_h) = scaled(RARITY_ROW, s);
-    let scene = bsn! {
-        TargetWindowRoot
-        Name("Target Window")
-        ImageNode { image: {window}, image_mode: NodeImageMode::Stretch, rect: {Some(frame_crop)} }
-        // top-centered HUD window (the -50% x transform centers it on the
-        // 50% left anchor)
-        Node {
-            position_type: PositionType::Absolute,
-            top: px(PANEL_TOP * s),
-            left: percent(50),
-            width: px(FRAME_W * s),
-            height: px(FRAME_COMMON.3 * s),
-        }
-        UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Px(0.0)))
-        layer::STANDING
-        Visibility::Hidden
-        Children [
-            // the gem in the gold ring socket (level gap / npc / player)
-            TwGemIcon
-            ImageNode { image: {gem_image}, image_mode: NodeImageMode::Stretch }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(gem_l),
-                top: px(gem_t),
-                width: px(gem_w),
-                height: px(gem_h),
-            }
-            Pickable::IGNORE
-        --
-            // centered name on the plate
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(row_l),
-                top: px(row_t),
-                width: px(row_w),
-                height: px(row_h),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-            }
-            Pickable::IGNORE
-            Children [
-                @label("", name_font.clone(), text_px(NAME_FONT_SIZE, s))
-                TwNameText
-                TextColor(Color::WHITE)
-        ]
-        --
-            // close (X) button top-right (GDR_TW_CLOSE); NOT Pickable::IGNORE
-            TwCloseButton
-            Button
-            Hovered
-            ImageNode { image: {close_normal}, image_mode: NodeImageMode::Stretch }
-            ImageButtonStyle { normal: {close_n}, hover: {close_f}, press: {close_p} }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(close_l),
-                top: px(close_t),
-                width: px(close_w),
-                height: px(close_h),
-            }
-        --
-            // centered "[icon] Class" row on the special frame's lower strip
-            TwRarityRow
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(rar_l),
-                top: px(rar_t),
-                width: px(rar_w),
-                height: px(rar_h),
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                column_gap: px(3.0 * s),
-            }
-            Visibility::Hidden
-            Pickable::IGNORE
-            Children [
-                TwRarityIcon
-                ImageNode { image: {icon_image}, image_mode: NodeImageMode::Stretch }
-                Node { width: px(ICON_SIZE * s), height: px(ICON_SIZE * s) }
-                Pickable::IGNORE
-            --
-                @label("", name_font, text_px(NAME_FONT_SIZE, s))
-                TwRarityText
-                TextColor(Color::WHITE)
-        ]
-        --
-            TwBuffRow
-            BuffViewer { grid: {EFFECTS}, scale: {s} }
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(0.0),
-                top: percent(100),
-                margin: {UiRect::top(px(EFFECTS_GAP * s))},
-            }
-            Pickable::IGNORE
-        --
-            // HP line: track sized to the groove -> `@gauge()` crop -> art at
-            // its native size, so `tw_hp.ddj`'s 1-texel rounded corners stay
-            // on the bar's ends instead of riding the fill front (#630).
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(bar_l),
-                top: px(bar_t),
-                width: px(bar_w),
-                height: px(bar_h),
-                overflow: {Overflow::clip()},
-            }
-            Pickable::IGNORE
-            Children [
-                TwBarFill
-                @gauge(hp_image, bar_w, bar_h)
-        ]
-    ]
-    };
-    commands.spawn_scene(scene).insert(UiTargetCamera(camera));
-    commands.insert_resource(assets);
+/// The art the window switches between. The window itself opens with a
+/// selection ([`open_target_window`]).
+pub fn spawn_target_window(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(TargetWindowAssets::load(&asset_server));
 }
 
-/// Attach the close behavior to a freshly spawned X button (`spawn_scene`
-/// defers entity creation, so the observer is wired one frame later).
+/// Open while something is selected; its close button and Escape close it and
+/// end the selection ([`wire_close_button`]).
+pub fn open_target_window(
+    selected: Res<SelectedEntity>,
+    targets: Query<(), With<RemoteEntity>>,
+    mut windows: Windows,
+) {
+    // on a change only: a window whose file did not load is not asked for again in every frame
+    if !selected.is_changed() {
+        return;
+    }
+    let wanted = selected.0.is_some_and(|entity| targets.contains(entity));
+    let open = windows.is_open(TargetWindow::ID);
+    if wanted && !open {
+        windows.open(TargetWindow::ID);
+    } else if !wanted && open {
+        windows.close(TargetWindow::ID);
+    }
+}
+
+/// The window was built: its plates and its close button are marked, and the
+/// class of a monster and the effects on the target are added. The page of an
+/// enemy comes from a file of its own ([`build_enemy_page`]).
+pub fn wire_target_window(
+    add: On<Add<WindowRoot>>,
+    roots: Query<&WindowRoot>,
+    controls: Query<(Entity, &UiCtl)>,
+    mut nodes: Query<&mut Node>,
+    look: Res<WindowLook>,
+    fonts: Res<FontAssets>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let root = add.entity;
+    if !matches!(roots.get(root), Ok(WindowRoot(id)) if *id == TargetWindow::ID) {
+        return;
+    }
+    commands
+        .entity(root)
+        .insert((TargetWindowRoot, Name::new("Target Window")));
+    // The register puts the window at x 442 of the 1024-wide design space,
+    // near its middle; on a wider screen it stays in the middle, as before
+    // ([`update_target_window`] keeps it there as its plate changes).
+    if let Ok(mut node) = nodes.get_mut(root) {
+        node.left = percent(50.0);
+    }
+    let plates = [PLATE_COMMON, PLATE_SPECIAL, PLATE_PLAYER, PLATE];
+    for (entity, ctl) in &controls {
+        if ctl.0.window != TargetWindow::ID {
+            continue;
+        }
+        let key = ctl.0.key.0.as_str();
+        if key == CLOSE {
+            // The data names no art: the original's close button draws its own
+            // cross [F OpenVSRO, e404152d5: CIFMainFrame::OnCreate]. It is first
+            // in the file, so under the plates unless lifted.
+            let image = asset_server.load(CLOSE_DDJ);
+            let style = ImageButtonStyle::from_base(&asset_server, CLOSE_DDJ, image.clone());
+            let art = ImageNode {
+                image,
+                image_mode: NodeImageMode::Stretch,
+                ..default()
+            };
+            let mut close = commands.entity(entity);
+            close.insert((TwCloseButton, ZIndex(1), art));
+            if let Some(style) = style {
+                close.insert(style);
+            }
+        } else if let Some(plate) = plates.into_iter().find(|plate| *plate == key) {
+            commands
+                .entity(entity)
+                .insert((TwPlate(plate), Visibility::Hidden));
+        }
+    }
+
+    let s = look.scale;
+    // centered "[icon] Class" row on the special plate's lower strip
+    let (left, top, width, height) = scaled(RARITY_ROW, s);
+    let row = Node {
+        position_type: PositionType::Absolute,
+        left: px(left),
+        top: px(top),
+        width: px(width),
+        height: px(height),
+        flex_direction: FlexDirection::Row,
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        column_gap: px(3.0 * s),
+        ..default()
+    };
+    let row = (TwRarityRow, row, Visibility::Hidden, Pickable::IGNORE);
+    let row = commands.spawn((row, ChildOf(root))).id();
+    let icon = ImageNode {
+        image_mode: NodeImageMode::Stretch,
+        ..default()
+    };
+    let size = Node {
+        width: px(ICON_SIZE * s),
+        height: px(ICON_SIZE * s),
+        ..default()
+    };
+    commands.spawn((TwRarityIcon, icon, size, Pickable::IGNORE, ChildOf(row)));
+    let font = TextFont {
+        font: fonts.nine.clone().into(),
+        font_size: FontSize::Px(text_px(NAME_FONT_SIZE, s)),
+        ..default()
+    };
+    let text = (TwRarityText, Text::default(), font, TextColor(Color::WHITE));
+    commands.spawn((text, Pickable::IGNORE, ChildOf(row)));
+
+    let effects = Node {
+        position_type: PositionType::Absolute,
+        left: px(0.0),
+        top: percent(100.0),
+        margin: UiRect::top(px(EFFECTS_GAP * s)),
+        ..default()
+    };
+    let viewer = BuffViewer::new(EFFECTS, s);
+    commands.spawn((TwBuffRow, viewer, effects, Pickable::IGNORE, ChildOf(root)));
+}
+
+/// The gem, the gauge and the name of `iftw_commonenemy.txt`, over the plates.
+/// A file that does not load leaves the window without them.
+fn build_enemy_page(
+    mut windows: FileWindows,
+    layouts: Res<HudLayouts>,
+    files: Res<Assets<InterfaceTextAsset>>,
+    roots: Query<Entity, (With<TargetWindowRoot>, Without<EnemyPageMade>)>,
+) {
+    let Ok(root) = roots.single() else {
+        return;
+    };
+    let Some(page) = layouts.get(ENEMY_FILE, &files) else {
+        if layouts.failed(ENEMY_FILE, &windows.asset_server) {
+            warn!("target window: {ENEMY_FILE} did not load; the window has no name and no gauge");
+            windows.commands.entity(root).insert(EnemyPageMade);
+        }
+        return;
+    };
+    windows.commands.entity(root).insert(EnemyPageMade);
+    let section = section_with(page, ENEMY_CONTROL);
+    let [gem, gauge, name] = [GEM_ID, GAUGE_ID, NAME_ID]
+        .map(|id| section.and_then(|section| control_by_id(section, id)));
+    let (Some(gem), Some(gauge), Some(name)) = (gem, gauge, name) else {
+        warn!("target window: {ENEMY_FILE} lacks the gem, the gauge or the name");
+        return;
+    };
+    let (gem, _) = windows.spawn(&LayoutNode::from_element(gem), root);
+    let art = ImageNode {
+        image_mode: NodeImageMode::Stretch,
+        ..default()
+    };
+    windows.commands.entity(gem).insert((TwGemIcon, art));
+    let (gauge, _) = windows.spawn(&LayoutNode::from_element(gauge), root);
+    windows.commands.entity(gauge).insert(TwBarFill);
+    if let (_, Some(name)) = windows.spawn(&LayoutNode::from_element(name), root) {
+        windows.commands.entity(name).insert(TwNameText);
+    }
+}
+
+/// Attach the close behavior to a freshly built X button.
 pub fn wire_close_button(fresh: Query<Entity, Added<TwCloseButton>>, mut commands: Commands) {
     for entity in fresh.iter() {
         commands
@@ -458,18 +473,23 @@ pub fn wire_close_button(fresh: Query<Entity, Added<TwCloseButton>>, mut command
     }
 }
 
-pub fn cleanup_target_window(mut commands: Commands, roots: Query<Entity, With<TargetWindowRoot>>) {
-    for entity in roots.iter() {
-        commands.entity(entity).despawn();
-    }
+pub fn cleanup_target_window(mut windows: Windows, mut commands: Commands) {
+    windows.close(TargetWindow::ID);
     commands.remove_resource::<TargetWindowAssets>();
 }
 
 // --- Update -------------------------------------------------------------------
 
-/// Drive the panel from the selection: shown while a target exists, content
-/// (frame variant, name, gem, badge, bar fill) refreshed in place. All writes
-/// compare first, so a still target costs a handful of equality checks.
+fn shown_as(shown: bool) -> Visibility {
+    match shown {
+        true => Visibility::Inherited,
+        false => Visibility::Hidden,
+    }
+}
+
+/// Drive the window from the selection: the plate of the target, its name, gem,
+/// class and gauge, refreshed in place. All writes compare first, so a still
+/// target costs a handful of equality checks.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_target_window(
     selected: Res<SelectedEntity>,
@@ -485,100 +505,61 @@ pub fn update_target_window(
         Has<CosEntity>,
         Option<&WornSuit>,
     )>,
-    mut root: Query<
-        (&mut Node, &mut ImageNode, &mut Visibility),
-        (With<TargetWindowRoot>, Without<TwBarFill>),
-    >,
+    mut root: Query<&mut Node, (With<TargetWindowRoot>, Without<TwPlate>)>,
+    mut plates: Query<(&TwPlate, &Node, &mut Visibility), Without<TargetWindowRoot>>,
     mut texts: Query<&mut Text, (With<TwNameText>, Without<TwRarityText>)>,
-    // The fill is the crop node now (#630): it carries the width and the
-    // visibility, while the art it crops lives on its `GaugeArt` child.
     mut fills: Query<
-        (&mut Node, &Children, &mut Visibility),
-        (
-            With<TwBarFill>,
-            Without<TargetWindowRoot>,
-            Without<TwRarityRow>,
-        ),
+        (Entity, &mut Gauge, &mut Visibility),
+        (With<TwBarFill>, Without<TwPlate>, Without<TwRarityRow>),
     >,
-    mut bar_art: Query<
-        &mut ImageNode,
-        (
-            With<GaugeArt>,
-            Without<TargetWindowRoot>,
-            Without<TwGemIcon>,
-            Without<TwRarityIcon>,
-        ),
-    >,
-    mut gems: Query<
-        &mut ImageNode,
-        (
-            With<TwGemIcon>,
-            Without<TargetWindowRoot>,
-            Without<TwBarFill>,
-            Without<TwRarityIcon>,
-        ),
-    >,
+    kids: Query<&Children>,
+    mut bar_art: Query<&mut ImageNode, (Without<TwGemIcon>, Without<TwRarityIcon>)>,
+    mut gems: Query<&mut ImageNode, (With<TwGemIcon>, Without<TwRarityIcon>)>,
     mut rarity_rows: Query<
         &mut Visibility,
-        (
-            With<TwRarityRow>,
-            Without<TargetWindowRoot>,
-            Without<TwBarFill>,
-        ),
+        (With<TwRarityRow>, Without<TwPlate>, Without<TwBarFill>),
     >,
-    mut rarity_icons: Query<
-        &mut ImageNode,
-        (
-            With<TwRarityIcon>,
-            Without<TargetWindowRoot>,
-            Without<TwBarFill>,
-            Without<TwGemIcon>,
-        ),
-    >,
+    mut rarity_icons: Query<&mut ImageNode, (With<TwRarityIcon>, Without<TwGemIcon>)>,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
     jobs: Query<&TwJobPage>,
 ) {
     let char_data = Some(&tables.character_data);
     let ui_strings = &tables.ui_strings;
-    let Ok((mut root_node, mut frame, mut visibility)) = root.single_mut() else {
-        return;
-    };
     let Some(assets) = assets else {
         return;
-    };
-
-    let hide = |visibility: &mut Visibility| {
-        if *visibility != Visibility::Hidden {
-            *visibility = Visibility::Hidden;
-        }
     };
 
     let Some((name, kind, rarity, vitals, char_ref, is_cos, suit)) =
         selected.0.and_then(|entity| targets.get(entity).ok())
     else {
-        hide(&mut visibility);
         return;
     };
 
-    // --- Frame variant: monsters with a class get the taller strip frame,
-    // players their own short plate; inner offsets are shared, so only the crop
-    // and the height change ---
+    // --- Plate: monsters with a class get the taller strip plate, players
+    // their own short one; the window takes the size of the plate shown ---
     let rarity = rarity.filter(|_| matches!(kind, RemoteEntity::Monster));
-    let (fx, fy, fw, fh) = frame_for(kind, rarity.is_some(), is_cos);
-    let crop = Rect::new(fx, fy, fx + fw, fy + fh);
-    if frame.rect != Some(crop) {
-        frame.rect = Some(crop);
-    }
-    // A player in a suit has a page whose plate is taller, and covers this one: the window grows
-    // to it, and its own frame is not seen.
+    let wanted = plate_for(kind, rarity.is_some(), is_cos);
+    // A player in a suit has a page whose plate is taller and covers the others.
     let page = jobs.single().ok().filter(|_| suit_of(kind, suit).is_some());
-    let tint = page.map_or(Color::WHITE, |_| Color::NONE);
-    if frame.color != tint {
-        frame.color = tint;
+    let mut size = None;
+    for (plate, node, mut visibility) in &mut plates {
+        let shown = page.is_none() && plate.0 == wanted;
+        if shown {
+            size = Some((node.width, node.height));
+        }
+        visibility.set_if_neq(shown_as(shown));
     }
-    let height = Val::Px(page.map_or(fh, |page| page.height) * hud_scale());
-    if root_node.height != height {
-        root_node.height = height;
+    if let Some(page) = page {
+        size = size.map(|(width, _)| (width, px(page.height * hud_scale())));
+    }
+    // the middle of the window stays in the middle of the screen
+    if let (Ok(mut node), Some((Val::Px(w), height))) = (root.single_mut(), size) {
+        let (width, left) = (px(w), px(-w / 2.0));
+        if node.width != width || node.height != height || node.margin.left != left {
+            node.width = width;
+            node.height = height;
+            node.margin.left = left;
+        }
     }
 
     // --- Name ---
@@ -623,54 +604,40 @@ pub fn update_target_window(
                         text.0 = label;
                     }
                 }
-                if *row_visibility != Visibility::Inherited {
-                    *row_visibility = Visibility::Inherited;
-                }
+                row_visibility.set_if_neq(Visibility::Inherited);
             }
-            None => hide(&mut row_visibility),
+            None => {
+                row_visibility.set_if_neq(Visibility::Hidden);
+            }
         }
     }
 
     // --- HP line ---
-    if let Ok((mut fill_node, fill_children, mut fill_visibility)) = fills.single_mut() {
+    if let Ok((track, mut gauge, mut fill_visibility)) = fills.single_mut() {
         // The player plate has no gauge at all — no gauge control in
         // `iftw_player.txt`, no trough in the art — and remote player HP is not
-        // on the wire either, so it is hidden rather than drawn full.
-        //
-        // A COS follows, and that is forced rather than chosen: its HP *is* on
-        // the wire, but `the_player_plate_is_too_short_for_the_hp_groove` pins
-        // the geometry — the groove ends at y=41 and the player plate is 36
-        // tall, so a gauge on that plate would hang off the bottom of the
-        // frame. Taking the player plate means taking its silence about HP.
-        if interacts_as_character(kind, is_cos) {
-            hide(&mut fill_visibility);
-        } else {
+        // on the wire either, so it is hidden rather than drawn full. A COS
+        // follows: its HP is on the wire, but the groove (y 37..41 in
+        // `iftw_commonenemy.txt`) would hang off the 36 px player plate.
+        let shown = !interacts_as_character(kind, is_cos);
+        fill_visibility.set_if_neq(shown_as(shown));
+        if shown {
             let art = if matches!(kind, RemoteEntity::Npc) {
                 &assets.hp_npc
             } else {
                 &assets.hp
             };
-            for child in fill_children.iter() {
-                if let Ok(mut fill_image) = bar_art.get_mut(child) {
-                    if fill_image.image != *art {
-                        fill_image.image = art.clone();
-                    }
+            // the gauge's track holds its crop, the crop its art
+            let crop = kids.get(track).ok().and_then(|kids| kids.first().copied());
+            let image = crop.and_then(|crop| kids.get(crop).ok()?.first().copied());
+            if let Some(mut image) = image.and_then(|image| bar_art.get_mut(image).ok()) {
+                if image.image != *art {
+                    image.image = art.clone();
                 }
             }
             // Monsters have live vitals; NPCs are static and show a full bar.
-            let fill = vitals.map_or(1.0, EntityVitals::fill);
-            let width = gauge_fill_width(fill, BAR_RECT.2 * hud_scale());
-            if fill_node.width != width {
-                fill_node.width = width;
-            }
-            if *fill_visibility != Visibility::Inherited {
-                *fill_visibility = Visibility::Inherited;
-            }
+            gauge.set_if_neq(Gauge(vitals.map_or(1.0, EntityVitals::fill)));
         }
-    }
-
-    if *visibility != Visibility::Inherited {
-        *visibility = Visibility::Inherited;
     }
 }
 
@@ -720,8 +687,8 @@ fn suit_of(kind: &RemoteEntity, suit: Option<&WornSuit>) -> Option<Job> {
         .map(|suit| suit.0)
 }
 
-fn request_job_page_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetServer>) {
-    for file in [PLATE_FILE, PAGE_FILE] {
+fn request_page_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetServer>) {
+    for file in [ENEMY_FILE, PLATE_FILE, PAGE_FILE] {
         layouts.request(&asset_server, file);
     }
 }
@@ -951,59 +918,37 @@ mod tests {
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use crate::plugins::textdata::ClientCharacterData;
 
-    /// The frame crops are transcriptions of `iftargetwindow.txt`'s UVs against
-    /// the 1024x512 `window_all.ddj` atlas. The Player crop was byte-verified
-    /// but never used before #309, so pin all three.
-    #[test]
-    fn frame_crops_match_the_atlas_uvs() {
-        assert_eq!(FRAME_COMMON, (543.0, 0.0, 196.0, 51.0)); // :152 CommonEnemy
-        assert_eq!(FRAME_SPECIAL, (543.0, 52.0, 196.0, 78.0)); // :171 SpecialMob
-        assert_eq!(FRAME_PLAYER, (543.0, 289.0, 196.0, 36.0)); // :209 Player
-                                                               // All of them share the atlas column and the frame width.
-        for frame in [FRAME_COMMON, FRAME_SPECIAL, FRAME_PLAYER] {
-            assert_eq!(frame.0, 543.0);
-            assert_eq!(frame.2, FRAME_W);
-        }
-    }
-
     /// The strip with the class is what the taller plate has more, so a click on it does not
     /// reach the world.
     #[test]
     fn the_class_of_a_monster_stands_on_its_plate() {
+        // the plates of `iftargetwindowex.txt`: the common one 51 high, the special one 78
         let (_, top, _, height) = RARITY_ROW;
-        assert!(FRAME_COMMON.3 <= top && top + height <= FRAME_SPECIAL.3);
+        assert!(51.0 <= top && top + height <= 78.0);
     }
 
     /// Every player and every NPC used to render with the monster frame, because
     /// the selection only looked at whether a rarity component was present.
     #[test]
     fn players_get_the_player_plate_and_monsters_keep_theirs() {
-        assert_eq!(frame_for(&RemoteEntity::Player, false, false), FRAME_PLAYER);
+        assert_eq!(plate_for(&RemoteEntity::Player, false, false), PLATE_PLAYER);
         // Rarity is attached to every spawn from a characterdata fallback, so a
-        // player carrying one must still not get the monster strip frame.
-        assert_eq!(frame_for(&RemoteEntity::Player, true, false), FRAME_PLAYER);
+        // player carrying one must still not get the monster strip plate.
+        assert_eq!(plate_for(&RemoteEntity::Player, true, false), PLATE_PLAYER);
         assert_eq!(
-            frame_for(&RemoteEntity::Monster, true, false),
-            FRAME_SPECIAL
+            plate_for(&RemoteEntity::Monster, true, false),
+            PLATE_SPECIAL
         );
         assert_eq!(
-            frame_for(&RemoteEntity::Monster, false, false),
-            FRAME_COMMON
+            plate_for(&RemoteEntity::Monster, false, false),
+            PLATE_COMMON
         );
-        // NPCs stay on the enemy frame pending §9-U1/U3...
-        assert_eq!(frame_for(&RemoteEntity::Npc, false, false), FRAME_COMMON);
+        // NPCs stay on the enemy plate pending §9-U1/U3...
+        assert_eq!(plate_for(&RemoteEntity::Npc, false, false), PLATE_COMMON);
         // ...but a COS spawns as an NPC and is a character to the player, so
         // it takes the player plate.
-        assert_eq!(frame_for(&RemoteEntity::Npc, false, true), FRAME_PLAYER);
-        assert_eq!(frame_for(&RemoteEntity::Npc, true, true), FRAME_PLAYER);
-    }
-
-    /// The data reason the bar is hidden for players: the HP groove ends at y=41,
-    /// past the bottom of the 36px-tall player plate.
-    #[test]
-    fn the_player_plate_is_too_short_for_the_hp_groove() {
-        assert!(BAR_RECT.1 + BAR_RECT.3 > FRAME_PLAYER.3);
-        assert!(BAR_RECT.1 + BAR_RECT.3 <= FRAME_COMMON.3);
+        assert_eq!(plate_for(&RemoteEntity::Npc, false, true), PLATE_PLAYER);
+        assert_eq!(plate_for(&RemoteEntity::Npc, true, true), PLATE_PLAYER);
     }
 
     /// `UIIT_STT_MOB_STRONG` (class 7) reads "Elite" in the shipped data, the
@@ -1179,8 +1124,8 @@ mod tests {
         assert_eq!(level(&app), None);
     }
 
-    /// The real HUD builds the page from the two files of the player, and a player in a suit that is
-    /// selected has the level that the answer to its selection tells.
+    /// The real HUD opens the window for a selected player and builds the page from the two files of
+    /// the player, and a player in a suit has the level that the answer to its selection tells.
     #[test]
     fn the_page_is_built_from_the_files_and_says_the_level_of_the_answer() {
         let mut app = hud_app();
@@ -1193,20 +1138,24 @@ mod tests {
             ("GDR_TWJP_JOB_GRADE", JOB_GRADE),
         ];
         plant_tree(&mut app, PAGE_FILE, &controls);
-        // The load of the two may have failed by now, and the window does not ask again.
-        let world = app.world_mut();
-        let mut roots = world.query_filtered::<Entity, With<TargetWindowRoot>>();
-        let root = roots.single(world).expect("the window is there");
-        world.entity_mut(root).remove::<PageMade>();
         let hunter = (NetworkId(7), RemoteEntity::Player, WornSuit(Job::Hunter));
         let hunter = app
             .world_mut()
             .spawn((hunter, DisplayName("Owl".into())))
             .id();
         app.world_mut().resource_mut::<SelectedEntity>().0 = Some(hunter);
+        app.update();
+        app.update();
+        let plates = [PLATE_COMMON, PLATE_SPECIAL, PLATE_PLAYER, PLATE, CLOSE].map(|key| (key, 1));
+        plant_tree(&mut app, "iftargetwindowex.txt", &plates);
+        plant_tree(&mut app, "ginterface.txt", &[]);
+        // the window asks once a selection changes, and its load may have failed by now
+        app.world_mut()
+            .resource_mut::<SelectedEntity>()
+            .set_changed();
         let answer = SelectEntityResponse::player(7, 3, Some(6));
         app.world_mut().write_message(answer);
-        for _ in 0..3 {
+        for _ in 0..5 {
             app.update();
         }
         let world = app.world_mut();
@@ -1239,20 +1188,24 @@ impl Plugin for TargetWindowPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.add_systems(
-            OnEnter(SceneState::GameWorld),
-            (spawn_target_window, request_job_page_layouts),
-        )
-        .add_systems(OnExit(SceneState::GameWorld), cleanup_target_window)
-        .add_systems(
-            Update,
-            (
-                wire_close_button,
-                update_target_window,
-                bind_target_effects,
-                (remember_job_level, build_job_page, update_job_page).chain(),
+        app.add_window::<TargetWindow>()
+            .add_observer(wire_target_window)
+            .add_systems(
+                OnEnter(SceneState::GameWorld),
+                (spawn_target_window, request_page_layouts),
             )
-                .run_if(super::hud_scenes),
-        );
+            .add_systems(OnExit(SceneState::GameWorld), cleanup_target_window)
+            .add_systems(
+                Update,
+                (
+                    open_target_window,
+                    build_enemy_page,
+                    wire_close_button,
+                    update_target_window,
+                    bind_target_effects,
+                    (remember_job_level, build_job_page, update_job_page).chain(),
+                )
+                    .run_if(super::hud_scenes),
+            );
     }
 }

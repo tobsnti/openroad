@@ -67,10 +67,11 @@ use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
 use crate::plugins::net::party::PartyAction;
 use crate::plugins::textdata::Tables;
 
-/// Target-window geometry the anchor is expressed against
-/// (`iftargetwindow.txt`: the player plate is `196x36` at `PANEL_TOP`).
+/// Target-window geometry the anchor is expressed against: the player plate of
+/// `iftargetwindowex.txt` is `196x36`, and the window stands at y 10, the place
+/// of `GDR_TARGETWINDOW` in `ginterface.txt`.
 const TARGET_FRAME_W: f32 = 196.0;
-const TARGET_PANEL_TOP: f32 = 6.0;
+const TARGET_PANEL_TOP: f32 = 10.0;
 /// The authored offsets of the menu root inside the target window's band:
 /// `638 - 543 = 95` horizontally, `321 - 289 = 32` vertically.
 const MENU_DX: f32 = 95.0;
