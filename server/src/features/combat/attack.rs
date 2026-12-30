@@ -447,9 +447,11 @@ fn attack(world: &mut World, uid: u32) {
         land(world, uid, attack, instance);
     }
     // A weapon that breaks ends the attack in the middle of the swing (2 of 2)
-    // [V capture, peer vSRO].
-    let skill = resolve(world, uid, attack.skill).filter(|_| attack.started);
-    if skill.is_some_and(|skill| casting::weapon_broke(world, uid, &skill.cast)) {
+    // [V capture, peer vSRO]. This runs in every step of a swing, and to look the skill up
+    // costs more than all the rest of the step.
+    let broken = attack.started && casting::holds_broken_weapon(world, uid);
+    let skill = broken.then(|| resolve(world, uid, attack.skill)).flatten();
+    if skill.is_some_and(|skill| skill.cast.weapons.is_some()) {
         refuse(world, uid, casting::BROKEN_WEAPON);
         return;
     }
