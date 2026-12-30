@@ -4,7 +4,8 @@
 //! 0.3 s. A living monster that the skill is for springs it, unless it fights someone else than
 //! who laid it. What comes of that is the tool's ([`super::tools`]), and only if something does
 //! the monster is gone, which is no death. The snare goes in any case, and also when its time is
-//! up or its owner too far away. Nobody has two of them [F OpenVSRO, e404152d5].
+//! up or its owner dead, too far away or on its way to another place. Nobody has two of them
+//! [F OpenVSRO, e404152d5].
 
 use packets::agent::pet::MonsterCaught;
 use packets::Packet;
@@ -22,6 +23,7 @@ use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, look);
+    r.on_leave(leaves);
 }
 
 /// How many steps pass before a snare looks around it again, 0.3 s.
@@ -91,7 +93,7 @@ fn look(world: &mut World) {
         let owner = world.player(object.caster);
         let held = owner.is_some_and(|owner| {
             let far = air_distance(object.position, owner.character.position);
-            now < object.ends && far <= snare.leash
+            !owner.dead && now < object.ends && far <= snare.leash
         });
         if !held {
             world.remove_skill_object(uid);
@@ -106,6 +108,17 @@ fn look(world: &mut World) {
         if let Some(monster) = prey.map(|(monster, _)| monster) {
             spring(world, uid, &object, monster);
         }
+    }
+}
+
+/// The character `uid` leaves its place, where its snares do not stay without it.
+fn leaves(world: &mut World, uid: u32) {
+    let refdata = world.refdata();
+    let own = world
+        .skill_objects()
+        .filter(|(_, object)| object.caster == uid && refdata.snare(object.skill).is_some());
+    for snare in own.map(|(snare, _)| snare).collect::<Vec<_>>() {
+        world.remove_skill_object(snare);
     }
 }
 

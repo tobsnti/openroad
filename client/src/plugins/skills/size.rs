@@ -36,13 +36,13 @@ impl Sizes<'_, '_> {
     pub(super) fn on(&self, part: Entity, size: EffectSize) -> (f32, f32) {
         let chain = || iter::once(part).chain(self.parents.iter_ancestors(part));
         let (mut inherited, mut body) = (1.0, 1.0);
-        for (on, grown) in self.bodies.iter_many(chain()) {
+        for (on, grown) in self.bodies.iter_many(chain()).flatten() {
             let scale = on.scale.y.abs();
             inherited *= scale;
             // The height that a player chose does not count.
             body *= grown.map_or(scale, |grown| grown.times);
         }
-        let mut character = self.characters.iter_many(chain());
+        let mut character = self.characters.iter_many(chain()).flatten();
         let id = character.next().map(|character| character.0 as i32);
         let row = id.and_then(|id| self.tables.character_data.get(&id));
         let look = self.tables.skill_effects.character(row);

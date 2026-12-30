@@ -24,7 +24,7 @@ use crate::plugins::hud::community::model::CommunityState;
 use crate::plugins::hud::cooldown::{clock, Countdown};
 use crate::plugins::hud::cos_command::companion_art;
 use crate::plugins::hud::game_window::abs_node;
-use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width, Glide};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, Wearer};
 use crate::plugins::hud::layer;
@@ -250,6 +250,7 @@ fn spawn_bar_content(
         .with_children(|clip| {
             clip.spawn((
                 UbSpFill,
+                Glide::at(1.0),
                 gauge_crop_node(gauge_fill_width(1.0, sp_w * s), sp_h * s),
                 Pickable::IGNORE,
             ))
@@ -896,11 +897,11 @@ pub fn refresh_underbar(
     asset_server: Res<AssetServer>,
     cells: Query<(&UbSlotCell, &Children)>,
     special_cells: Query<&Children, With<UbSpecialSlotCell>>,
-    (exp_text_q, sp_text_q, page_digit_q, sp_fill_q, up_button_q, down_button_q): (
+    (exp_text_q, sp_text_q, page_digit_q, mut sp_fills, up_button_q, down_button_q): (
         Query<Entity, With<UbExpText>>,
         Query<Entity, With<UbSpText>>,
         Query<Entity, With<UbPageDigit>>,
-        Query<Entity, With<UbSpFill>>,
+        Query<&mut Glide, With<UbSpFill>>,
         Query<Entity, With<UbPageUpButton>>,
         Query<Entity, With<UbPageDownButton>>,
     ),
@@ -914,7 +915,6 @@ pub fn refresh_underbar(
         (Without<UbSlotIcon>, Without<UbArrowIndicator>),
     >,
     mut texts: Query<&mut Text>,
-    mut nodes: Query<&mut Node, Without<UbArrowIndicator>>,
     mut buttons: Query<
         (&mut ImageButtonStyle, &mut ImageNode),
         (
@@ -1018,14 +1018,8 @@ pub fn refresh_underbar(
         set_text(entity, progress.skill_points.to_string());
     }
 
-    let mut set_fill = |entity: Entity, fill: f32| {
-        if let Ok(mut node) = nodes.get_mut(entity) {
-            // The crop node, never the art node (#630).
-            node.width = gauge_fill_width(fill, SP_BAR_RECT.2 * hud_scale());
-        }
-    };
-    for entity in sp_fill_q.iter() {
-        set_fill(entity, sp_fill);
+    for mut fill in &mut sp_fills {
+        fill.set_if_neq(fill.to(sp_fill));
     }
 
     // page arrows: disabled art at the bounds

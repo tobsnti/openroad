@@ -410,6 +410,15 @@ fn a_per_address_count_of_0_ends_the_server() {
     assert!(wrong.contains(named), "{wrong}");
 }
 
+/// So does a listener that may hold no connection.
+#[test]
+fn a_capacity_of_0_ends_the_server() {
+    let env = [("BENCH_CAPACITY", "0")];
+    let wrong = ended_with("bad-capacity", &bench_fixture(), &env);
+    let named = "BENCH_CAPACITY is not 1 to 65535: 0";
+    assert!(wrong.contains(named), "{wrong}");
+}
+
 /// So does a line about the steps every 0 seconds.
 #[test]
 fn step_times_every_0_seconds_end_the_server() {

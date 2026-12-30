@@ -36,10 +36,18 @@ impl Plugin for LoadingScenePlugin {
             // ungated on purpose: the same boxes carry the world-entry
             // overlay, the creation cut and the char-select join overlay,
             // which live in other scenes. Query-only, so it is safe there and
-            // in the headless harnesses. `attach_backdrop_material` rides along
-            // for the same reason: the backdrop is spawned on all four surfaces
-            // and only this plugin owns its material store.
-            .add_systems(Update, (fit_design_surfaces, attach_backdrop_material));
+            // in the headless harnesses. `attach_backdrop_material` and
+            // `backdrop_follows_fade` ride along for the same reason: the
+            // backdrop is spawned on all four surfaces and only this plugin
+            // owns its material store.
+            .add_systems(
+                Update,
+                (
+                    fit_design_surfaces,
+                    attach_backdrop_material,
+                    backdrop_follows_fade,
+                ),
+            );
     }
 }
 
@@ -188,12 +196,13 @@ pub const BACKDROP_BRIGHTNESS: f32 = 0.18;
 /// The blur-and-dim material of the backdrop
 /// (`assets/shaders/loading_backdrop.wesl` states the idea and the method).
 ///
-/// `settings` is one `Vec4` rather than two `f32` uniforms because a uniform
-/// buffer binding is 16-byte aligned anyway — two scalars would occupy the
-/// same 16 bytes and need two bindings.
+/// `settings` is one `Vec4` rather than three `f32` uniforms because a uniform
+/// buffer binding is 16-byte aligned anyway — three scalars would occupy the
+/// same 16 bytes and need three bindings.
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct LoadingBackdropMaterial {
-    /// `x` = blur radius in UV, `y` = linear brightness, `zw` unused.
+    /// `x` = blur radius in UV, `y` = linear brightness, `z` = opacity
+    /// ([`backdrop_follows_fade`]), `w` unused.
     #[uniform(0)]
     pub settings: Vec4,
     #[texture(1)]
@@ -235,10 +244,31 @@ pub fn attach_backdrop_material(
 ) {
     for (entity, backdrop) in pending.iter() {
         let material = materials.add(LoadingBackdropMaterial {
-            settings: Vec4::new(BACKDROP_BLUR, BACKDROP_BRIGHTNESS, 0.0, 0.0),
+            settings: Vec4::new(BACKDROP_BLUR, BACKDROP_BRIGHTNESS, 1.0, 0.0),
             art: backdrop.0.clone(),
         });
         commands.entity(entity).insert(MaterialNode(material));
+    }
+}
+
+/// The backdrop fades with the rest of its surface.
+///
+/// Idea: a fade (`sro_ui::fade`) lays its factor over the colours of every
+/// node, and a material has none, so the blurred art would stay opaque to the
+/// end and the fade would end in a cut. The backdrop therefore lies on a black
+/// ground of its own, which a fade takes down like any colour, and its
+/// material shows at the ground's alpha.
+fn backdrop_follows_fade(
+    mut materials: ResMut<Assets<LoadingBackdropMaterial>>,
+    backdrops: Query<
+        (&MaterialNode<LoadingBackdropMaterial>, &BackgroundColor),
+        Changed<BackgroundColor>,
+    >,
+) {
+    for (node, ground) in &backdrops {
+        if let Some(mut material) = materials.get_mut(&node.0) {
+            material.settings.z = ground.0.alpha();
+        }
     }
 }
 
@@ -368,6 +398,8 @@ pub fn spawn_loading_surface(
         DesignFit::COVER,
         design_fit_node(),
         LoadingBackdrop(background.clone()),
+        // black until the material is there, and the ground a fade takes down
+        BackgroundColor(Color::BLACK),
         Name::from("Loading Backdrop"),
         Pickable::IGNORE,
     ));
@@ -934,7 +966,7 @@ mod test {
         app.world_mut()
             .run_system_cached(attach_backdrop_material)
             .expect("attach_backdrop_material failed");
-        let material = app
+        let handle = app
             .world()
             .get::<MaterialNode<LoadingBackdropMaterial>>(backdrop)
             .expect("backdrop has no material")
@@ -942,9 +974,10 @@ mod test {
             .clone();
         let materials = app.world().resource::<Assets<LoadingBackdropMaterial>>();
         assert_eq!(materials.len(), 1);
-        let material = materials.get(&material).expect("material asset");
+        let material = materials.get(&handle).expect("material asset");
         assert_eq!(material.settings.x, BACKDROP_BLUR);
         assert_eq!(material.settings.y, BACKDROP_BRIGHTNESS);
+        assert_eq!(material.settings.z, 1.0);
         assert_eq!(material.art, art_of_painting);
 
         // a second run must not add a second material for the same node
@@ -956,6 +989,21 @@ mod test {
                 .resource::<Assets<LoadingBackdropMaterial>>()
                 .len(),
             1
+        );
+
+        // a fade takes the black ground down, and the material follows it
+        app.world_mut()
+            .get_mut::<BackgroundColor>(backdrop)
+            .expect("the backdrop lies on a ground")
+            .0
+            .set_alpha(0.25);
+        app.world_mut()
+            .run_system_cached(backdrop_follows_fade)
+            .expect("backdrop_follows_fade failed");
+        let materials = app.world().resource::<Assets<LoadingBackdropMaterial>>();
+        assert_eq!(
+            materials.get(&handle).expect("material asset").settings.z,
+            0.25
         );
     }
 

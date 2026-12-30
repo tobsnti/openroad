@@ -122,7 +122,9 @@ fn set_clocks(
         let left = skills.0.get(&ref_id)? - time.elapsed_secs_f64();
         let left = Duration::try_from_secs_f64(left).ok()?;
         let row = tables.skill_data.get(&(ref_id as i32));
-        let whole = row.map_or(left, |row| Duration::from_millis(row.reuse_delay_ms().into()));
+        let whole = row.map_or(left, |row| {
+            Duration::from_millis(row.reuse_delay_ms().into())
+        });
         (!left.is_zero()).then_some((left, whole))
     };
     let item = |ref_id: u32| {
@@ -155,10 +157,7 @@ fn set_clocks(
 
 /// Draws the clocks that have moved.
 fn draw_clocks(
-    mut clocks: Query<
-        (&Clock, &mut ImageNode, &mut Visibility, Option<&Children>),
-        Changed<Clock>,
-    >,
+    mut clocks: Query<(&Clock, &mut ImageNode, &mut Visibility, Option<&Children>), Changed<Clock>>,
     mut countdowns: Query<&mut Countdown>,
 ) {
     for (clock, mut face, mut visibility, children) in &mut clocks {
@@ -197,7 +196,9 @@ fn write_countdowns(
     // Held, so that none is read again from the archive when it is its turn.
     if digits.is_empty() {
         let path = |digit| media_path(&format!("effect/icon/cool_time_{digit}.ddj"));
-        *digits = (0..10).map(|digit| asset_server.load(path(digit))).collect();
+        *digits = (0..10)
+            .map(|digit| asset_server.load(path(digit)))
+            .collect();
     }
     for (entity, countdown, mut shade) in &mut countdowns {
         let (number, color, art) = shown(countdown.0);
@@ -233,13 +234,12 @@ impl Plugin for CooldownPlugin {
 
 #[cfg(test)]
 mod test {
-    use packets::agent::character_data::ItemTypeData;
+    use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
     use super::*;
     use crate::assets::textdata::itemdata::{ItemData, Waiting};
     use crate::assets::textdata::test_row;
     use crate::plugins::hud::window_smoke::hud_app;
-    use crate::plugins::net::inventory::InventoryItem;
     use crate::plugins::textdata::ClientItemData;
 
     /// A scroll that waits for another minute and a half says so on its quickslot, and in the bag
@@ -281,13 +281,19 @@ mod test {
             .map(|(_, cell, _)| cell.parent())
             .collect();
         assert_eq!(cells.len(), 2);
-        let on_bar = |cell: &Entity| world.get::<UbSlotCell>(*cell).is_some_and(|cell| cell.0 == 0);
+        let on_bar = |cell: &Entity| {
+            world
+                .get::<UbSlotCell>(*cell)
+                .is_some_and(|cell| cell.0 == 0)
+        };
         assert!(cells.iter().any(on_bar));
         let in_bag = |cell: &Entity| world.get::<InventoryGridCell>(*cell).is_some();
         assert!(cells.iter().any(in_bag));
 
         let mut countdowns = world.query::<(&Countdown, &Children)>();
-        let mut running = countdowns.iter(world).filter(|(countdown, _)| countdown.0 > 0);
+        let mut running = countdowns
+            .iter(world)
+            .filter(|(countdown, _)| countdown.0 > 0);
         let (_, digits) = running.next().expect("the number on the quickslot");
         assert!(running.next().is_none());
         let [digit] = digits[..] else {

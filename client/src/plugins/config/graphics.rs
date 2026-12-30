@@ -231,15 +231,14 @@ pub struct WaterSettings {
     /// (`map::water_options`). Live, high tier only. On by default: that is
     /// the look the client has always shipped.
     pub reflection: bool,
-    /// Water column, in world units, over which the high tier's surface fades
+    /// Water depth, in world units, over which the high tier's surface fades
     /// into whatever is behind it instead of meeting the terrain on a hard
     /// line; `0.0` switches the fade off.
     ///
-    /// A *column* width, not a screen width: the shore softens over the first
-    /// `shore_fade` units of water the view ray passes through, so a shallow
-    /// beach fades over more ground than a quay wall does. The default is the
-    /// material's (`DEFAULT_SHORE_FADE`) — the number belongs to the look, the
-    /// same split `reflection` uses.
+    /// A depth, not a screen width: the shore softens until the water is
+    /// `shore_fade` units deep, so a shallow beach fades over more ground than a
+    /// quay wall does. The default is the material's (`DEFAULT_SHORE_FADE`) —
+    /// the number belongs to the look, the same split `reflection` uses.
     ///
     /// Like `absorption` it needs the camera's depth prepass to measure a
     /// column at all, so it is visible where `depth_prepass` is on — `ultra`
@@ -1271,7 +1270,7 @@ pub struct FoliageSettings {
     pub density: f32,
     /// Grass casts sun shadows. Costs one extra alpha-masked draw of every
     /// grass mesh per shadow cascade — keep `graphics.shadows` scoped (the
-    /// designed 2 cascades × ~120 units) or grass pays it across the whole
+    /// designed 2 cascades × ~240 units) or grass pays it across the whole
     /// map. Off = grass still *receives* shadows, just doesn't cast them.
     pub cast_shadows: bool,
     pub pack: PackFoliageSettings,
@@ -1374,11 +1373,14 @@ pub struct ShadowSettings {
     /// few short cascades keep the cost bounded.
     pub cascades: usize,
     /// How far past the character the Sun's shadows reach, in world units,
-    /// **PBR mode only** (~120 covers the immediate combat area); the cascades
-    /// follow the zoom (`map::sun_shadow`). Beware: each cascade's map spans
-    /// the view out to its far bound, so a 2048 map has ~0.25-unit texels at
-    /// the start zoom (1 unit = 10 cm) but ~115-unit ones at 100 000, where
-    /// every shadow blurs into a faint blob.
+    /// **PBR mode only**; the cascades follow the zoom (`map::sun_shadow`).
+    /// Bevy cuts the last cascade off on a hard straight line with no fade,
+    /// so this is also where that line crosses the ground: at the start view
+    /// 240 puts it a quarter of the way down the picture, well above the
+    /// character. Beware: each cascade's map spans the view out to its far
+    /// bound, so a 2048 map has ~0.3-unit texels at the start zoom (1 unit =
+    /// 10 cm) but ~115-unit ones at 100 000, where every shadow blurs into a
+    /// faint blob.
     pub distance: f32,
     /// Shadow map resolution per cascade (power of two; clamped to ≥512 and
     /// rounded up). 2048 is Bevy's default; 4096 halves the texel size for
@@ -1394,7 +1396,7 @@ impl Default for ShadowSettings {
             enabled: true,
             circle: true,
             cascades: 2,
-            distance: 120.0,
+            distance: 240.0,
             map_size: 2048,
             filtering: ShadowFiltering::default(),
         }

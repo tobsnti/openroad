@@ -65,7 +65,7 @@ entity (remote players, NPCs, monsters, item drops) as a batch:
 | `0x3017` | GroupEntitySpawnBegin | `kind:u8, count:u16` | `kind` = `GROUP_SPAWN` (1) or `GROUP_DESPAWN` (2). Trailing bytes after `count` are ignored on decode (some servers append unknown fields). |
 | `0x3019` | GroupEntitySpawnData | `count` × record | Spawn → one full entity record per entity (layout below). Despawn → `count` × bare `u32` unique id. |
 | `0x3018` | GroupEntitySpawnEnd | *(empty)* | Resets the client's pending-batch state. |
-| `0x3015` | SingleEntitySpawn | one **spawn** record and its tail | A single entity entering view outside a batch (monster respawn, a player walking into range). The tail is a byte behind a character, and behind an item the drop source and, for a source of 5 or 6, the dropper's uid. `parse_single_spawn` reads it; the client still decodes it with `parse_group_spawn(raw, spawning=true, count=1)`. |
+| `0x3015` | SingleEntitySpawn | one **spawn** record and its tail | A single entity entering view outside a batch (monster respawn, a player walking into range). The tail behind an item is the drop source and, for a source of 5 or 6, the dropper's uid. Behind everything else it is a byte: 1 when it was put into the world there, 4 when it was in the world and moved into view [F OpenVSRO, e404152d5], as behind the monsters a vSRO server spawned alone (878 of 878 that stood, 446 of 446 that walked [V capture, peer vSRO]). The client plays `SYSTEM_PET_APPEAR` and `SND_COS_SUMMON` on an attack or pickup pet that comes with 1. `parse_single_spawn` reads both. |
 | `0x3016` | SingleEntityDespawn | `unique_id:u32` | A single entity leaving view. |
 
 The client resolves `count`/`kind` from the preceding `GroupEntitySpawnBegin`

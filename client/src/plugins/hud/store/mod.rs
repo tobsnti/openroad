@@ -47,7 +47,7 @@ impl Plugin for StorePlugin {
                     ui::sync_store_window,
                     ui::track_store_hover,
                     ui::sell_drop_on_store,
-                    for_good::draw_question,
+                    for_good::ask_first,
                     ui::update_store_ghost,
                     ui::finish_store_carry,
                     ui::sync_quantity_modal,
@@ -79,7 +79,7 @@ impl Plugin for StorePlugin {
                 (
                     closing::forget_with_store,
                     closing::close_after_sale,
-                    closing::draw_question,
+                    closing::ask_before_leaving,
                     sell_all::enable_button,
                     sell_all::draw_question,
                 )

@@ -19,6 +19,16 @@ use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{EntityAilments, NetworkEntities};
 use crate::plugins::player::{ClipPriority, OneShotAttack};
 
+/// The tempo that somebody goes at besides, for those whose legs keep up with their pace.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct Stride(pub f32);
+
+impl Default for Stride {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
 /// 0x3200.
 pub fn on_action_speed(
     mut updates: MessageReader<EntityHwanSpeedUpdate>,
@@ -55,6 +65,7 @@ pub fn pace_bodies(
         (
             Option<&EntityAilments>,
             Option<&MovementSpeed>,
+            Option<&Stride>,
             &Children,
             Has<Dying>,
         ),
@@ -62,8 +73,9 @@ pub fn pace_bodies(
     >,
     mut bodies: Query<(&mut AnimationPlayer, Option<&OneShotAttack>), With<SpawnedFromResource>>,
 ) {
-    for (ailments, speed, children, dying) in &owners {
-        let moves = body_tempo(ailments.copied().unwrap_or_default().0);
+    for (ailments, speed, stride, children, dying) in &owners {
+        let Stride(stride) = stride.copied().unwrap_or_default();
+        let moves = stride * body_tempo(ailments.copied().unwrap_or_default().0);
         let lasts = speed.map_or(1.0, MovementSpeed::action_lasts);
         for child in children.iter() {
             let Ok((mut body, running)) = bodies.get_mut(child) else {
@@ -129,6 +141,8 @@ mod tests {
         assert_eq!(tempos(&mut world, slow | frostbitten, 200.0), [0.5; 4]);
         assert_eq!(tempos(&mut world, slow | frozen, 125.0), [0.0; 4]);
         assert_eq!(tempos(&mut world, 0, 100.0), [1.0; 4]);
+        world.entity_mut(root).insert(Stride(1.5));
+        assert_eq!(tempos(&mut world, slow, 100.0), [1.125, 1.0, 1.0, 1.125]);
         world.entity_mut(root).insert(Dying::lingering());
         assert_eq!(tempos(&mut world, frozen, 200.0), [1.0; 4]);
     }

@@ -110,10 +110,10 @@ impl Cos {
         species.unwrap_or_default().to_string()
     }
 
-    /// The settings word (`0x30C8`'s `unk_f`), which both pet kinds carry and
+    /// The settings word of its 0x30C8, which both pet kinds carry and
     /// which the setup page and the AI-mode toggle both read.
     pub fn settings(&self) -> u32 {
-        self.body.unk_f.unwrap_or(0)
+        self.body.settings.unwrap_or(0)
     }
 }
 
@@ -747,14 +747,14 @@ mod test {
             kind: CosKind::GrabPet,
             body: CosBody {
                 hp: 0,
-                unk_b: 0,
+                mp: 0,
                 growth: None,
-                unk_f: None,
+                settings: None,
                 name: None,
                 inventory_size: 8,
                 items,
-                unk_g: None,
-                unk_h: None,
+                owner: None,
+                summon_slot: None,
             },
             hgp: None,
             exp: 0,
@@ -942,14 +942,14 @@ mod test {
             kind: CosKind::GrowthPet,
             body: CosBody {
                 hp: 0,
-                unk_b: 0,
+                mp: 0,
                 growth: None,
-                unk_f: None,
+                settings: None,
                 name: None,
                 inventory_size: 0,
                 items: Vec::new(),
-                unk_g: None,
-                unk_h: None,
+                owner: None,
+                summon_slot: None,
             },
             hgp,
             exp: 0,

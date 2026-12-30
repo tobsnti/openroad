@@ -1,6 +1,6 @@
 // Idea: the low graphics tier's water — a `StandardMaterial` extension (see
-// `water_material.rs`) whose only addition is a time-scrolled base-color UV. Everything else
-// is stock PBR, which is the point: the HQ tier (`water_hq.wesl`) buys refraction, ripple
+// `water_material.rs`) whose only addition is a tiled, time-scrolled base-color UV. Everything
+// else is stock PBR, which is the point: the HQ tier (`water_hq.wesl`) buys refraction, ripple
 // normals and screen-space reflections at a per-pixel cost this tier exists to avoid.
 //
 // The scroll reads `globals.time` rather than a CPU-updated uniform so the material stays
@@ -18,15 +18,20 @@ struct WaterLowSettings {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> water_settings: WaterLowSettings;
 
+// Four repeats per 320-unit block, the original's tiling; same value and source as in
+// `water_hq.wesl`.
+const UV_REPEATS_PER_BLOCK: f32 = 4.0;
+
 @fragment
 fn fragment(
     in: VertexOutput,
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
-    // Scroll before the standard material reads the UVs, so the base color texture (and any
-    // other UV-driven channel the material carries) animates as one surface.
+    // Tile and scroll before the standard material reads the UVs, so the base color texture
+    // (and any other UV-driven channel the material carries) animates as one surface. Scale
+    // first, as in `water_hq.wesl`.
     var scrolled = in;
-    scrolled.uv = in.uv + water_settings.scroll_speed * globals.time;
+    scrolled.uv = in.uv * UV_REPEATS_PER_BLOCK + water_settings.scroll_speed * globals.time;
 
     var pbr_input = pbr_input_from_standard_material(scrolled, is_front);
     // Honours the base material's AlphaMode; the water is authored as Blend, so this keeps

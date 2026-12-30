@@ -17,7 +17,9 @@ use crate::features::testing::fight::{lair, learn, over, MANGNYANG};
 use crate::features::testing::transport::{
     add_cow, add_transport, call_transport, transport_is_out, SUITS,
 };
-use crate::features::testing::{character, frames, of, row, send, shard, steps, wire, REGION};
+use crate::features::testing::{
+    character, frames, of, record, row, send, shard, steps, teleport, wire, REGION,
+};
 use crate::outfit::SUIT_SLOT;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -240,6 +242,19 @@ fn a_stunned_transport_neither_fights_nor_follows() {
         };
         let stood = (0..300).take_while(stands).count();
         assert!((149..165).contains(&stood), "{fights} {stood}");
+    }
+}
+
+/// Who comes later is shown in what motion one stands, and at what pace it acts.
+#[test]
+fn who_comes_later_is_shown_the_state_of_a_transport() {
+    for (state, motion, pace) in [(STUN, 9, 100.0), (FROST, 10, 100.0), (FROSTBITE, 0, 200.0)] {
+        let mut scene = scene(state, false);
+        scene.is_hit();
+        let ada = scene.ada.0;
+        teleport(&mut scene.world, ada, 969.0, 1449.0);
+        let shown = record(&mut scene.world, ada, scene.cow).state.unwrap();
+        assert_eq!((shown.motion_state, shown.hwan_speed), (motion, pace));
     }
 }
 
