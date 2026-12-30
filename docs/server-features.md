@@ -718,7 +718,9 @@ A kill counts for the character whose last hit it was (`hunt.rs`). Whether it wa
 monster, a champion or a giant matters only where the list tells them apart. Without the tables of
 [shard-export.md](shard-export.md) no champion comes up, and such a quest is not given. What a quest
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
-more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+more. `server/data/quest_drops.tsv` says how often, where the number of the original is known. For
+the others it is our own choice (`CHANCE`). A monster drops one thing for a quest at most, unless
+that list says otherwise. The NPC takes every piece of it before it pays.
 
 The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
 that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
@@ -783,7 +785,8 @@ each other, both in berserk and both with a level (`features/berserk/united.rs`)
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
-the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
+the piece. Some work on a monster that the character has selected, and not at a place. The player
+reads why it cannot be used: at another place, on another monster, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
 A tool can be a snare (`snare.rs`): its skill names the monsters that it is for (`qest`). It lies
