@@ -125,14 +125,14 @@ mod tests {
     }
 
     /// Our layout file builds without the player's data: the screen is the
-    /// original's and takes its controls as they are, the backdrop first so
-    /// it lies under the title; the buttons are only placed.
+    /// original's and takes its controls as they are, the backdrop last so it
+    /// lies under the title; the buttons are only placed.
     #[test]
     fn our_screen_takes_the_originals_title_and_places_the_buttons() {
         let screen = our_section_in(OURS, "Screen");
         assert_eq!(screen.rect, [0, 0, 1600, 1200]);
         assert!(screen.structs.iter().all(|e| e.entries.is_empty()));
-        assert_eq!(names(&screen), ["GDR_STA_BACKIMAGE", "GDR_STA_TITLE"]);
+        assert_eq!(names(&screen), ["GDR_STA_TITLE", "GDR_STA_BACKIMAGE"]);
         let buttons = our_section_in(OURS, "Buttons");
         assert!(buttons.structs.iter().all(is_placement));
         assert_eq!(names(&buttons), [OK, BACK]);
