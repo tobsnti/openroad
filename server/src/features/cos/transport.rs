@@ -211,14 +211,14 @@ fn come_up(world: &mut World, uid: u32) {
     let carried = bag.iter().filter_map(|item| held_item(item, world));
     let body = CosBody {
         hp,
-        unk_b: 0,
+        mp: 0,
         growth: None,
-        unk_f: None,
+        settings: None,
         name: None,
         inventory_size: size(world, owner.max_level, &transport),
         items: carried.collect(),
-        unk_g: Some(uid),
-        unk_h: None,
+        owner: Some(uid),
+        summon_slot: None,
     };
     report_unknown(world, session, bag.iter().map(|item| item.ref_id));
     let data = PetData::with_body(unique_id, ref_id, &body, world.refdata().items());

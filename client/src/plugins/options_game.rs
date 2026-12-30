@@ -23,17 +23,18 @@
 //! so this layout is what its data describes either way. If the generation
 //! question later resolves toward the 2DT tree, this pane's row set is scoped
 //! wrong by construction and the `Setting` ids with no home here (2001-2004,
-//! 2009, 2016-2018, 2025-2028) gain one.
+//! 2009, 2016, 2017, 2025-2028) gain one.
 //!
 //! Each row carries its `SROptionSet` id (`docs/formats/sroptionset.md:106-133`)
 //! and its textuisystem key, and writes straight into
 //! `GameOptions.gameplay.toggles`, which is already id-keyed and already
 //! persisted. The ids with a runtime consumer today are the four quick-state
 //! bars 2021-2024 (`hud/quick_state.rs`), the five name indicators
-//! (`hud/nameplates.rs:88-92`), the two Community switches 2002/2003
-//! (`hud/petition.rs::auto_refusal`) and the autohide of the system messages
-//! 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`; the rows that
-//! step a value of `config.yaml` are `Backing::Extra`, below. The beginner's
+//! (`hud/nameplates.rs:88-92`), the hiding of the grab pets 2018 (`unseen.rs`),
+//! the two Community switches 2002/2003 (`hud/petition.rs::auto_refusal`) and
+//! the autohide of the system messages 2008 (`hud/system_message/ui.rs`) —
+//! those are `Backing::Live`; the rows that step a value of `config.yaml` are
+//! `Backing::Extra`, below. The beginner's
 //! mark has no id: it belongs to the own character
 //! ([`crate::plugins::options_beginner_mark`]).
 //!
@@ -353,7 +354,7 @@ const NAME_VIEW_ROWS: [ToggleRow; 6] = [
 /// `Game Settings`. The seven labels the vanilla block offers (textuisystem
 /// :866-872); five of them have tooltips (`UIIT_STT_GAMESET_TTDESC_01..05`) and
 /// two do not, which is why the tooltip count is not the row count.
-const GAME_SET_ROWS: [ToggleRow; 8] = [
+const GAME_SET_ROWS: [ToggleRow; 9] = [
     ToggleRow {
         id: Some(2021),
         key: "UIIT_STT_QUICKSTATE_OWNER",
@@ -376,6 +377,14 @@ const GAME_SET_ROWS: [ToggleRow; 8] = [
         id: Some(2024),
         key: "UIIT_STT_QUICKSTATE_MONSTER",
         english: "Monster Condition",
+        backing: Backing::Live,
+    },
+    // Not of the label block either: the original's code puts it right before the
+    // warnings [F OpenVSRO, e404152d5: CIFOption_Game::OnCreate].
+    ToggleRow {
+        id: Some(2018),
+        key: "UIIT_STT_BLIND_SILK_COS",
+        english: "Hide Ability Pets",
         backing: Backing::Live,
     },
     // Two rows of the original, one value here: the overlays of both read
@@ -1234,10 +1243,11 @@ mod test {
     }
 
     /// Every row that claims a backing must be one an actual system reads, and
-    /// every row an actual system reads must claim it. The four readers of the
+    /// every row an actual system reads must claim it. The five readers of the
     /// rows drawn here are `hud/quick_state.rs` (2021..=2024),
     /// `hud/nameplates.rs:88-92` (2010..=2014), `hud/system_message/ui.rs`
-    /// (2008) and `hud/petition.rs::auto_refusal` (2002/2003). Moving a row in
+    /// (2008), `unseen.rs` (2018) and `hud/petition.rs::auto_refusal`
+    /// (2002/2003). Moving a row in
     /// or out of this list has to be a deliberate edit here, in both
     /// directions.
     #[test]
@@ -1261,6 +1271,7 @@ mod test {
                 Some(2022),
                 Some(2023),
                 Some(2024),
+                Some(2018),
                 Some(2008),
                 Some(2002),
                 Some(2003),
@@ -1310,17 +1321,17 @@ mod test {
                 seen.push(id);
             }
         }
-        assert_eq!(seen.len(), 14);
+        assert_eq!(seen.len(), 15);
     }
 
     /// Vanilla's classic pane is two sections of six and seven rows — the row
     /// count is the label block's, not the tooltip block's (five tooltips
-    /// against seven labels, per `docs/re/ui/options-gameplay.md`). The eighth
-    /// row is the autohide of the system messages.
+    /// against seven labels, per `docs/re/ui/options-gameplay.md`). The other two
+    /// are the hiding of the grab pets and the autohide of the system messages.
     #[test]
     fn section_row_counts_match_the_label_blocks() {
         assert_eq!(NAME_VIEW_ROWS.len(), 6);
-        assert_eq!(GAME_SET_ROWS.len(), 8);
+        assert_eq!(GAME_SET_ROWS.len(), 9);
         // The Community pair is ours to place, not a vanilla block of this
         // pane — kept separate so the two counts above stay checkable.
         assert_eq!(COMMUNITY_ROWS.len(), 2);
@@ -1371,8 +1382,8 @@ mod test {
         assert!(GAME_SET_ROWS.len() as f32 * ROW_H > GAME_SET_VIEWPORT.3);
     }
 
-    /// **The reachability proof.** Ten rows in a 101 px viewport means rows
-    /// 5..10 — both Community switches among them — are drawn and then clipped
+    /// **The reachability proof.** Eleven rows in a 101 px viewport means rows
+    /// 5..11 — both Community switches among them — are drawn and then clipped
     /// away, so finding an id in the row table proves nothing. This test is
     /// about *geometry after scrolling* instead.
     #[test]

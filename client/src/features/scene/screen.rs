@@ -51,10 +51,7 @@ struct Fading {
 
 fn show(
     mut cues: MessageReader<Cue>,
-    (screens, cameras): (
-        Query<Entity, With<Screen>>,
-        Query<Entity, With<Camera2d>>,
-    ),
+    (screens, cameras): (Query<Entity, With<Screen>>, Query<Entity, With<Camera2d>>),
     (bars, captions): (Query<Entity, With<Bar>>, Query<(Entity, &Caption)>),
     (tables, fonts): (Res<Tables>, Res<FontAssets>),
     (options, asset_server): (Res<GameOptions>, Res<AssetServer>),
