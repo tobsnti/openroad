@@ -92,7 +92,7 @@ fn follow_blades(
         if clip.0 < ClipPriority::Action {
             continue;
         }
-        if row(skill).is_some_and(|aniset| aniset.hides_weapon) {
+        if row(skill).is_some_and(|aniset| aniset.hides_weapon.is_some()) {
             continue;
         }
         let strongest = fighter.strongest(skill, &tables, |aniset| aniset.afterimage.is_some());

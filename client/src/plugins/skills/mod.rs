@@ -206,6 +206,7 @@ impl Plugin for SkillsPlugin {
                 (
                     ground::show_skill_objects,
                     item_use::show_used_items,
+                    item_use::show_worn_items,
                     // The despawn of the monster comes in the same frame.
                     catch::show_catches.before_ignore_deferred(on_single_spawn),
                     firework::go_off,

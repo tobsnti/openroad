@@ -14,10 +14,10 @@ use super::textdata::Tables;
 pub enum Side {
     /// Both defend the fortress, or both attack it and are one guild or of one union.
     Friend,
-    /// It defends what the player's guild attacks.
-    Defender,
-    /// It attacks, whichever the player's guild does.
-    Attacker,
+    /// Both attack it, but are of no union.
+    Rival,
+    /// One defends it, and the other attacks it.
+    Enemy,
 }
 
 #[derive(SystemParam)]
@@ -40,11 +40,11 @@ impl SiegeSides<'_, '_> {
         Some(
             match [own, guild].map(|guild| self.war.is_defended_by(guild)) {
                 [true, true] => Side::Friend,
-                [false, true] => Side::Defender,
                 [false, false] if own == guild || union.any(|ally| ally.guild_id == guild) => {
                     Side::Friend
                 }
-                _ => Side::Attacker,
+                [false, false] => Side::Rival,
+                _ => Side::Enemy,
             },
         )
     }
@@ -118,13 +118,13 @@ pub mod tests {
     fn a_guild_is_friend_or_foe_by_who_defends_the_fortress() {
         let mut world = World::new();
         let sides = |world: &mut World| [OWN, ALLY, 3, 4].map(|guild| side(world, guild));
-        let [friend, defender, attacker] = [Side::Friend, Side::Defender, Side::Attacker].map(Some);
+        let [friend, rival, enemy] = [Side::Friend, Side::Rival, Side::Enemy].map(Some);
         go_to_war(&mut world, &[3]);
-        assert_eq!(sides(&mut world), [friend, friend, defender, attacker]);
+        assert_eq!(sides(&mut world), [friend, friend, enemy, rival]);
         go_to_war(&mut world, &[OWN, 3]);
-        assert_eq!(sides(&mut world), [friend, attacker, friend, attacker]);
+        assert_eq!(sides(&mut world), [friend, enemy, friend, enemy]);
         go_to_war(&mut world, &[OWN, ALLY]);
-        assert_eq!(sides(&mut world), [friend, friend, attacker, attacker]);
+        assert_eq!(sides(&mut world), [friend, friend, enemy, enemy]);
     }
 
     #[test]

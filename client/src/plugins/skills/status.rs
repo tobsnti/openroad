@@ -217,7 +217,7 @@ pub(crate) fn spawn_buff_auras(
 }
 
 /// One phase of a buff, and what it spawned. Only loops last.
-pub(super) fn spawn_buff_phase(
+pub(crate) fn spawn_buff_phase(
     entry: &SkillEntry,
     phase: EffectPhase,
     wrapper: Entity,

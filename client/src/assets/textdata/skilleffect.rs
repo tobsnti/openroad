@@ -60,12 +60,21 @@ pub struct SkillAniSet {
     pub on_ground: Option<String>,
     /// What the blade leaves in the air while the skill runs.
     pub afterimage: Option<Afterimage>,
-    /// Whether the weapon is out of sight while the skill runs (aniset col 5).
-    pub hides_weapon: bool,
+    /// Whether the weapon goes out of sight until the skill is over (aniset col 5).
+    pub hides_weapon: Option<HidesWeapon>,
     /// Whether a monster turns into its next shape with the skill (aniset col 10).
     pub turn: Option<Turn>,
     /// Whether the skill counts as an attack (aniset col 25).
     pub attacks: bool,
+}
+
+/// From when on a skill has the weapon out of sight [F OpenVSRO, e404152d5: CIDecoSkill,
+/// CIDecoStopObj::LoadEffect].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HidesWeapon {
+    AtOnce,
+    /// Once the weapon itself flies at the target.
+    AsItFlies,
 }
 
 /// When a monster turns into its next shape [F OpenVSRO, e404152d5].
@@ -223,7 +232,12 @@ pub struct SkillEmission {
 impl SkillEmission {
     /// Its object is a model, not an effect.
     pub fn is_model(&self) -> bool {
-        self.efp_path.ends_with(".bsr")
+        self.efp_path.ends_with(".bsr") || self.is_weapon()
+    }
+
+    /// Its object is the weapon of who casts it, which leaves the hand.
+    pub fn is_weapon(&self) -> bool {
+        self.efp_path.ends_with("WEAPON")
     }
 
     /// The seconds in which it comes into sight, and goes out of it.
@@ -664,7 +678,11 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             arrow_force: efp_field(21),
             on_ground: efp_field(23),
             afterimage: parse_afterimage(&row),
-            hides_weapon: !matches!(field(&row, 5), "" | "0"),
+            hides_weapon: match field(&row, 5) {
+                "1" => Some(HidesWeapon::AtOnce),
+                "2" => Some(HidesWeapon::AsItFlies),
+                _ => None,
+            },
             turn: match field(&row, 10) {
                 "after" => Some(Turn::First),
                 "before" => Some(Turn::Last),
