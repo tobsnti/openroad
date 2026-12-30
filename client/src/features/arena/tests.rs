@@ -3,7 +3,7 @@
 
 use bevy::state::app::StatesPlugin;
 use packets::agent::barena::{ArenaNotice, ArenaRegistration, ArenaUpdate};
-use packets::agent::guild::{GUILD_CLASS_MEMBER, GuildData, GuildMember};
+use packets::agent::guild::{GuildData, GuildMember, GUILD_CLASS_MEMBER};
 
 use super::*;
 use crate::assets::twodt::testing::{record, window as twodt_file};

@@ -11,8 +11,8 @@ use packets::agent::barena::ArenaRequest;
 use packets::agent::guild::GuildMember;
 use sro_layout::tree::LayoutNode;
 
-use super::{Registering, cancel};
-use crate::plugins::hud::consignment::ui::{LIT_PLATE, add_lit_plates, button};
+use super::{cancel, Registering};
+use crate::plugins::hud::consignment::ui::{add_lit_plates, button, LIT_PLATE};
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::layout::rect_of;
 use crate::plugins::hud::system_message::model::format_template;

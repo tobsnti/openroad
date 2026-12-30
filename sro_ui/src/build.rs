@@ -12,7 +12,7 @@
 use bevy::prelude::*;
 use sro_layout::tree::{LayoutNode, LayoutWindow};
 
-use crate::layout::{LayoutEntities, spawn_node};
+use crate::layout::{spawn_node, LayoutEntities};
 use crate::node::abs_node;
 use crate::strings::UiStrings;
 
@@ -89,7 +89,7 @@ pub(crate) mod test {
     use bevy::ui::{ComputedNode, UiGlobalTransform};
     use sro_layout::preprocess::Defines;
     use sro_layout::resinfo::DEFINE_FILE;
-    use sro_layout::tree::{CtlKey, IRect, read_resinfo};
+    use sro_layout::tree::{read_resinfo, CtlKey, IRect};
     use sro_textdata::decode_textdata;
 
     use bevy::asset::RenderAssetUsages;
@@ -98,7 +98,7 @@ pub(crate) mod test {
 
     use super::*;
     use crate::layout::{
-        FRAME_PIECES, HudLayoutPlugin, LayoutArt, LayoutFrame, media_path, uv_pixel_rect,
+        media_path, uv_pixel_rect, HudLayoutPlugin, LayoutArt, LayoutFrame, FRAME_PIECES,
     };
 
     /// Image sizes by Media path (`interface/x/box.ddj`), as the loader would
@@ -646,7 +646,11 @@ pub(crate) mod test {
                         && mu.y == ru.y
                         && ld.y == md.y
                         && md.y == rd.y;
-                    if lined_up { "8, slice" } else { "8" }
+                    if lined_up {
+                        "8, slice"
+                    } else {
+                        "8"
+                    }
                 }
                 NO_MIDS => "6, no mids",
                 CORNERS => "4 corners",

@@ -71,15 +71,15 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight};
 use bevy::ui_widgets::TextInput;
-use sro_layout::kind::{Kind, kind_of};
+use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
 use crate::gauge::{fill_gauges, insert_gauge};
-use crate::lattice::{CELL_PIECES, LayoutLattice, resolve_layout_lattices};
+use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
-use crate::properties::{Properties, font_index_px};
+use crate::properties::{font_index_px, Properties};
 use crate::skin::{drawable, update_button_labels, update_image_button_visuals};
 use crate::strings::UiStrings;
 use crate::widget::insert_widget;
