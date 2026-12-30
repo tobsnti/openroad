@@ -271,6 +271,8 @@ fn who_may_not_register_is_told_why() {
         ArenaKind::Job,
     ];
     world.player_mut(a).unwrap().dead = true;
+    assert_eq!(may_come(&world, a, job), Err(ArenaNotice::Busy));
+    world.player_mut(a).unwrap().dead = false;
     own(&mut world, a).max_level = 19;
     let answer = ask(&mut world, ada, alone(party));
     assert_eq!(answer, ArenaNotice::LevelTooLow);
@@ -281,8 +283,6 @@ fn who_may_not_register_is_told_why() {
     }
     assert_eq!(ask(&mut world, ada, alone(party)), ArenaNotice::NoLeader);
     assert_eq!(ask(&mut world, ada, alone(guild)), ArenaNotice::NoMaster);
-    assert_eq!(ask(&mut world, ada, alone(job)), ArenaNotice::Busy);
-    world.player_mut(a).unwrap().dead = false;
     assert_eq!(ask(&mut world, ada, alone(job)), ArenaNotice::WrongSuit);
     let flags = ArenaRequest::Register {
         kind: random,
@@ -358,10 +358,12 @@ fn the_manager_says_what_one_can_register_for() {
 #[test]
 fn the_teams_fight_for_so_long_and_no_longer() {
     let (mut world, [first, second]) = two_against_two();
-    let [(ada, _), (_, friend)] = first[..] else {
+    let [(ada, a), (_, friend)] = first[..] else {
         panic!("two in a team");
     };
     let foe = second[0].1;
+    let beside = own(&mut world, a).position;
+    own(&mut world, foe).position = beside;
     let mob = monster(&world).unwrap();
     let strikes = |world: &mut World, target| {
         let refusal = refused(world, ada, attack(target));
@@ -483,6 +485,7 @@ fn who_falls_comes_back_at_its_gate() {
     seconds(&mut world, 9);
     assert!(world.player(b).unwrap().dead);
     seconds(&mut world, 2);
+    let b = arrive(&mut world, bela);
     assert_eq!(place(&world, b), gate);
     assert!(!world.player(b).unwrap().dead);
     assert_eq!(refused(&mut world, ada, attack(b)), Some(0x3020));

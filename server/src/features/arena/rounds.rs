@@ -212,8 +212,9 @@ fn second(world: &mut World, kind: ArenaKind, age: u64) {
         start(world, kind);
     } else if age == ends {
         world.state_mut::<Rounds>().on.remove(&kind);
-        game::end(world, kind);
+        // Who is on the way out of the arena is told nothing.
         tell_everybody(world, ArenaUpdate::Ends { kind });
+        game::end(world, kind);
     } else if age + SHUTS == starts {
         tell_everybody(world, ArenaUpdate::Shuts { kind, unused });
         tell_everybody(world, ArenaUpdate::InFiveMinutes { kind, unused });
