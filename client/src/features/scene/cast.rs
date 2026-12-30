@@ -7,16 +7,17 @@
 
 use std::collections::HashMap;
 
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
 use sro_formats::scene_script::{Motion, Step, PLAYER};
 
 use super::{file_path, here, Cue, OfScene, Over, Playing, Tell};
 use crate::commands::MaterialSet;
-use crate::plugins::cos::CosEntity;
+use crate::plugins::cos::{ActiveCosList, CosEntity};
 use crate::plugins::dynamic_resource_loader::{load_creature, MirroredResource};
 use crate::plugins::hud::inventory::paperdoll::{equipment_refs, spawn_double, Looks};
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::{RemoteEntity, RemoteMovement, REMOTE_TURN_SPEED};
+use crate::plugins::net::entities::{NetworkId, RemoteEntity, RemoteMovement, REMOTE_TURN_SPEED};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::act::{Acts, Still};
 use crate::plugins::player::Player;
@@ -26,12 +27,17 @@ use crate::scenes::game_scene::facing;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 
 pub(super) fn plugin(app: &mut App) {
-    let systems = (enter, hide, perform, turn).chain().in_set(Performs);
+    let systems = (enter, perform, turn).chain().in_set(Performs);
     app.init_resource::<Figures>()
         .add_observer(put_back)
         .add_systems(
             Update,
             systems.after(Tell).run_if(resource_exists::<Playing>),
+        )
+        .add_systems(
+            PostUpdate,
+            hide.before(VisibilitySystems::VisibilityPropagate)
+                .run_if(resource_exists::<Playing>),
         );
 }
 
@@ -211,32 +217,32 @@ fn turn(time: Res<Time>, mut figures: Query<(&mut Transform, &Turns)>) {
     }
 }
 
-/// Again and again, since others come into view meanwhile.
+/// Again and again, since others come into view meanwhile, and after all of `Update`, where the
+/// players are shown and hidden for the sake of the game masters.
 #[allow(clippy::type_complexity)]
 fn hide(
     figures: Res<Figures>,
+    own_pets: Res<ActiveCosList>,
     mut others: Query<
         (
             Entity,
             Has<Player>,
             Option<&RemoteEntity>,
             Has<CosEntity>,
+            Option<&NetworkId>,
             &mut Visibility,
         ),
-        (
-            Or<(With<Player>, With<RemoteEntity>)>,
-            Without<OfScene>,
-            Without<Unseen>,
-        ),
+        (Or<(With<Player>, With<RemoteEntity>)>, Without<OfScene>),
     >,
     mut commands: Commands,
 ) {
     let doubled = figures.named.contains_key(PLAYER);
-    for (other, own, kind, pet, mut visibility) in &mut others {
+    for (other, player, kind, pet, id, mut visibility) in &mut others {
+        let own = player || id.is_some_and(|id| own_pets.get(id.0).is_some());
         let another = pet || kind == Some(&RemoteEntity::Player);
         if (own && doubled) || (another && figures.alone) {
-            *visibility = Visibility::Hidden;
-            commands.entity(other).insert(Unseen);
+            visibility.set_if_neq(Visibility::Hidden);
+            commands.entity(other).try_insert(Unseen);
         }
     }
 }
@@ -259,38 +265,59 @@ mod tests {
     use packets::agent::pet::CosKind;
 
     use super::*;
+    use crate::plugins::cos::CosStatus;
 
     #[test]
     fn whom_one_does_not_see_in_a_scene_is_there_again_after_it() {
+        let kind = CosKind::GrabPet;
+        let own_pet = CosStatus {
+            unique_id: 7,
+            ref_id: 0,
+            kind,
+            name: None,
+            hp: 1,
+            hp_max: 1,
+            local_only: false,
+        };
         let mut app = App::new();
         app.init_resource::<Figures>()
+            .insert_resource(ActiveCosList(vec![own_pet]))
             .add_observer(put_back)
-            .add_systems(Update, hide);
+            // Others say in every frame that all of them are to be seen.
+            .add_systems(Update, |mut all: Query<&mut Visibility>| {
+                for mut visibility in &mut all {
+                    *visibility = Visibility::Inherited;
+                }
+            })
+            .add_systems(PostUpdate, hide);
+        let world = app.world_mut();
+        let seen = Visibility::Inherited;
         let pet = CosEntity {
-            kind: CosKind::GrabPet,
+            kind,
             owner_uid: None,
         };
-        let seen = Visibility::Inherited;
-        let world = app.world_mut();
-        let own = world.spawn((Player, seen)).id();
-        let other = world.spawn((RemoteEntity::Player, seen)).id();
-        let pet = world.spawn((RemoteEntity::Npc, pet, seen)).id();
-        let npc = world.spawn((RemoteEntity::Npc, seen)).id();
+        let who = [
+            world.spawn((Player, seen)).id(),
+            world.spawn((RemoteEntity::Npc, NetworkId(7), pet, seen)).id(),
+            world.spawn((RemoteEntity::Player, seen)).id(),
+            world.spawn((RemoteEntity::Npc, NetworkId(8), pet, seen)).id(),
+            world.spawn((RemoteEntity::Npc, seen)).id(),
+        ];
         let away = |app: &App| {
             let hidden = Some(&Visibility::Hidden);
-            [own, other, pet, npc].map(|who| app.world().get::<Visibility>(who) == hidden)
+            who.map(|who| app.world().get::<Visibility>(who) == hidden)
         };
         let mut figures = app.world_mut().resource_mut::<Figures>();
         figures.named.insert(PLAYER.to_owned(), Entity::PLACEHOLDER);
         app.update();
-        assert_eq!(away(&app), [true, false, false, false]);
+        assert_eq!(away(&app), [true, true, false, false, false]);
 
         app.world_mut().resource_mut::<Figures>().alone = true;
         app.update();
-        assert_eq!(away(&app), [true, true, true, false]);
+        app.update();
+        assert_eq!(away(&app), [true, true, true, true, false]);
 
         app.world_mut().trigger(Over { stays: false });
-        app.update();
-        assert_eq!(away(&app), [false; 4]);
+        assert_eq!(away(&app), [false; 5]);
     }
 }
