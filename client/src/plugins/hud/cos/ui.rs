@@ -30,7 +30,6 @@ use crate::assets::FontAssets;
 use crate::plugins::cos::spawn::pet_display_name;
 use crate::plugins::hud::cos::info;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
-use crate::plugins::hud::cos::setup;
 use crate::plugins::hud::cos::state::ShownCos;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::modal_dialog::plate_node;
@@ -272,13 +271,8 @@ pub fn spawn_cos_window(
                         info::build_info_page(info_page, &asset_server, &fonts, &ui_strings, s);
                     });
                 }
-                // `inventory::draw_bag_page` draws it
-                CosPage::Inventory => {}
-                CosPage::Setup => {
-                    container.with_children(|setup_page| {
-                        setup::build_setup_page(setup_page, &asset_server, &fonts, &ui_strings, s);
-                    });
-                }
+                // `inventory::draw_bag_page` and `setup::draw_setup_page` draw them
+                CosPage::Inventory | CosPage::Setup => {}
             }
         }
     });

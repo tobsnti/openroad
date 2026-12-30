@@ -6,6 +6,7 @@
 use bevy::prelude::*;
 
 use crate::plugins::dynamic_resource_loader::{load_creature, MirroredResource};
+use crate::plugins::foes::WornSuit;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityVitals, NeedsGroundSnap, NetworkId, RemoteEntity,
@@ -51,8 +52,10 @@ pub struct CosSpawnParams {
     /// characterdata name.
     pub pet_name: Option<String>,
     /// The summoner's character name, which the spawn record carries for every
-    /// non-horse COS. Drawn under the pet's own name on its nameplate.
+    /// non-horse COS. Drawn over the pet's own name on its nameplate.
     pub owner_name: Option<String>,
+    /// The suit its owner wears. Who wears one keeps the name he gave the pet to himself.
+    pub suit: Option<WornSuit>,
     pub owner_uid: Option<u32>,
     pub transform: Transform,
     pub movement: RemoteMovement,
@@ -74,7 +77,10 @@ pub fn spawn_cos_entity(
     // falling back to its species. The kinds that cannot be named carry no name
     // field on the wire at all (`FUN_009a1900` gates it on `kind in {2,3}`), so
     // they keep the localized model name.
-    let display = match (params.kind.is_pet(), ui_strings) {
+    // The pet of a suit comes without its name, and is called by its species
+    // [F OpenVSRO, e404152d5].
+    let has_name = params.kind.is_pet() && params.suit.is_none();
+    let display = match (has_name, ui_strings) {
         (true, Some(ui_strings)) => pet_display_name(params.pet_name.as_deref(), ui_strings),
         _ => params
             .pet_name
@@ -117,11 +123,11 @@ pub fn spawn_cos_entity(
     if needs_winding_reversal(&transform.to_matrix()) {
         cmd.insert(MirroredResource);
     }
-    // The summoner's name, drawn as the plate's sub-line. `[S]` that vanilla
-    // draws it — the evidence is that the spawn record carries it for every
-    // non-horse COS and nothing else consumes it.
     if let Some(owner) = params.owner_name.filter(|n| !n.trim().is_empty()) {
         cmd.insert(CosOwner(owner));
+    }
+    if let Some(suit) = params.suit {
+        cmd.insert(suit);
     }
     // Live HP bar denominator until the 0x30C8 PetData arrives (pick pets have
     // no HP at all — their characterdata max is still a sane placeholder).

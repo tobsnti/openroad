@@ -15,6 +15,8 @@
 //! without a server.
 
 pub mod appear;
+mod fight;
+mod gait;
 pub mod grab;
 pub mod pet;
 pub mod riding;
@@ -27,12 +29,14 @@ use packets::agent::prelude::{PetData, PetPlayerMounted, PetStateUpdate, PetUpda
 
 use crate::plugins::combat::{Dying, EntityDied, Slain};
 use crate::plugins::error_text::Refusal;
+use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::death::player_is_dead;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
     DisplayName, EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::player::Player;
+use crate::plugins::skills::tempo::Stride;
 use crate::plugins::textdata::Tables;
 use crate::scenes::{in_playable_world, SceneState};
 use packets::agent::pet::{CosKind, PetUpdatePayload};
@@ -41,6 +45,7 @@ use spawn::spawn_cos_entity;
 
 /// Marker for a spawned COS entity, alongside its `RemoteEntity::Npc` marker.
 #[derive(Component, Debug, Clone, Copy)]
+#[require(Stride)]
 pub struct CosEntity {
     pub kind: CosKind,
     /// The summoner's unique id (`None` for ride-only horses, whose spawn
@@ -64,7 +69,7 @@ pub fn interacts_as_character(kind: &RemoteEntity, is_cos: bool) -> bool {
     is_cos || matches!(kind, RemoteEntity::Player)
 }
 
-/// The summoner's character name, drawn under the COS's own name on its
+/// The summoner's character name, drawn over the COS's own name on its
 /// nameplate. A component rather than a field on [`CosEntity`], matching how
 /// `GuildTag` and `StallOwner`, the other lines of a nameplate, are carried.
 #[derive(Component, Debug, Clone)]
@@ -160,13 +165,18 @@ impl Plugin for CosPlugin {
                         apply_cos_rename,
                         appear::show,
                         grab::send_for_loot.run_if(not(player_is_dead)),
+                        (
+                            fight::join_the_fight,
+                            fight::keep_quarry,
+                            fight::give_up_quarry,
+                        )
+                            .chain(),
                     )
                         .run_if(resource_exists::<Tables>),
                     give_summoned_hp,
                     on_pet_mounted,
                     resolve_pending_mounts,
                     pet::handle_pet_commands,
-                    pet::send_pet_attack_with_player,
                     pet::on_pet_action_response,
                     grab::on_refused_loot,
                     grab::on_unlocked_loot,
@@ -182,7 +192,10 @@ impl Plugin for CosPlugin {
                 )
                     .run_if(in_playable_world),
             )
-            .add_systems(Update, stall::sit_with_owner.run_if(in_playable_world))
+            .add_systems(
+                Update,
+                (stall::sit_with_owner, gait::go_by_pace).run_if(in_playable_world),
+            )
             // Ground alignment tilts the mount, then the riders are slaved onto
             // the settled transform — same frame, in that order, and both after
             // everything that moves entities.
@@ -462,6 +475,7 @@ pub(super) fn respawn_grown_cos(
         &RemoteMovement,
         &MovementSpeed,
         Option<&CosOwner>,
+        Option<&WornSuit>,
     )>,
     riders: Query<(Entity, &RiderOf)>,
     mut commands: Commands,
@@ -476,7 +490,8 @@ pub(super) fn respawn_grown_cos(
         let Some(old_entity) = index.get(update.unique_id) else {
             continue;
         };
-        let Ok((cos, label, transform, movement, speed, owner)) = existing.get(old_entity) else {
+        let Ok((cos, label, transform, movement, speed, owner, suit)) = existing.get(old_entity)
+        else {
             continue;
         };
         let params = spawn::CosSpawnParams {
@@ -485,6 +500,7 @@ pub(super) fn respawn_grown_cos(
             kind: cos.kind,
             pet_name: None,
             owner_name: owner.map(|o| o.0.clone()),
+            suit: suit.copied(),
             owner_uid: cos.owner_uid,
             transform: *transform,
             movement: movement.clone(),

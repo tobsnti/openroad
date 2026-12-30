@@ -54,6 +54,8 @@ pub struct NameplateColorSettings {
     pub monster: String,
     /// Unique/world-boss monsters.
     pub unique_monster: String,
+    /// Pets, mounts and transports. Their owner's line over it has the colour of the owner.
+    pub pet: String,
     /// A plain ground drop's hover label.
     pub item: String,
     /// A ground drop whose spawn record's rarity byte is non-zero, i.e. one
@@ -81,6 +83,8 @@ impl Default for NameplateColorSettings {
             npc: "FFB2D9FF".into(),
             monster: "FFFFFFFF".into(),
             unique_monster: "FFFF8C1A".into(),
+            // [F OpenVSRO, e404152d5]
+            pet: "FFFFFF55".into(),
             item: "FFFFFFFF".into(),
             // the inventory tooltip's MAGIC_COLOR / NAME_COLOR, so an item
             // reads the same colour on the ground and in the bag
@@ -106,6 +110,7 @@ pub struct NameplateColors {
     pub npc: Color,
     pub monster: Color,
     pub unique_monster: Color,
+    pub pet: Color,
     pub item: Color,
     pub item_magic: Color,
     pub item_rare: Color,
@@ -149,6 +154,7 @@ impl NameplateColorSettings {
                 &self.unique_monster,
                 &defaults.unique_monster,
             ),
+            pet: parse("pet", &self.pet, &defaults.pet),
             item: parse("item", &self.item, &defaults.item),
             item_magic: parse("item_magic", &self.item_magic, &defaults.item_magic),
             item_rare: parse("item_rare", &self.item_rare, &defaults.item_rare),
