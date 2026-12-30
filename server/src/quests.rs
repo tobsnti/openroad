@@ -82,7 +82,7 @@ pub struct Quest {
     /// character is sent to.
     pub payer: u32,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
-    pub texts: [Speech; 10],
+    pub texts: [Speech; 13],
     pub goals: Vec<Goal>,
     pub gold: u64,
     pub exp: u32,
@@ -136,7 +136,8 @@ pub enum Text {
     Denied,
     /// That it is not done yet.
     Running,
-    /// That the bag is too full for what the NPC gives.
+    /// That the bag is too full for what the NPC gives: for its reward, and for what it hands
+    /// over with the quest unless [`Text::NoRoomParcel`] says that.
     NoRoom,
     /// That it is paid.
     Reward,
@@ -147,6 +148,14 @@ pub enum Text {
     /// That nobody can do it alone. Where this is said a hunt is only given to who is in a
     /// party that shares its EXP and its items, and what is no hunt is only paid then.
     Alone,
+    /// The same as [`Text::Running`] where nothing but kills or pieces are left. It is said
+    /// instead of it, where there is such a text.
+    RunningHunt,
+    /// The same where nothing but ways to NPCs are left.
+    RunningWay,
+    /// That the bag is too full for what the NPC hands over with the quest, where it has other
+    /// words for that than for the reward.
+    NoRoomParcel,
 }
 
 /// A line of a quest.

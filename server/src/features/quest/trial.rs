@@ -68,7 +68,7 @@ pub(super) fn place(world: &World, trial: &Trial) -> Option<u16> {
 /// [F OpenVSRO, e404152d5].
 pub(super) fn enter(world: &mut World, uid: u32, id: u32) {
     let trial = match matter_with(world, uid, id) {
-        Some((quest, Matter::Running)) => quest.trial().map(|(_, trial)| trial.clone()),
+        Some((quest, Matter::Running(_))) => quest.trial().map(|(_, trial)| trial.clone()),
         _ => None,
     };
     talk::dismiss(world, uid);
