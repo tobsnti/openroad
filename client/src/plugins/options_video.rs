@@ -73,8 +73,10 @@ const ROW_H: f32 = 22.0;
 /// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
 /// (`ifverticalscroll.txt`).
 const BAR: f32 = 16.0;
-/// The name column of a row. The value column keeps its 132 px, so the bar takes
-/// its width from this column, which was 196.
+/// The name column of a row: 180 px holds the widest label, "Grass Sight Range
+/// (openroad)" at 167 px in Arimo 12 px, which the original's 146
+/// (`ifvideooptionslot.txt:56`) would cut. The value column keeps 132 px:
+/// 336 list - 16 bar - 8 padding - 180.
 const NAME_W: f32 = 180.0;
 
 /// Every text in the pane takes its size from the tree: all eight blocks of the
@@ -960,9 +962,9 @@ const PRESET_STEPS: [Option<QualityPreset>; 7] = [
 /// Openroad additions are drawn in their own colour so a screenshot never
 /// suggests the original had this control.
 pub(crate) const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
-/// Marks a row whose change applies instantly but does **not** survive a
-/// restart — see [`ExtraRow::value_text`].
-const SESSION_ONLY: &str = "(session only)";
+/// The tooltip's last sentence on a row whose change applies at once but is
+/// gone at the next start — see [`ExtraRow::help`].
+const NOT_KEPT: &str = "Applies at once, but is not kept for the next start.";
 
 impl ExtraRow {
     fn label(self) -> &'static str {
@@ -975,24 +977,44 @@ impl ExtraRow {
         }
     }
 
-    /// What the row shows, with the [`SESSION_ONLY`] suffix where the write
-    /// does not survive a restart.
+    /// The row's tooltip. The original has no text for these rows, so it is ours.
     ///
-    /// The suffix is not decoration. A row that writes `ClientConfig` is
-    /// lost on the next launch: `config.yaml` is an **author-owned,
-    /// read-only input** (`settings/persistence.rs:1-6`), the player's own
-    /// store is `user_settings.yaml`, and `ClientConfig` never reaches it.
-    /// Saying so in the value is the same honesty idiom this pane already
-    /// uses for its restart notes; mirroring these fields into
-    /// [`GameOptions`] is the real fix and is a bigger change than these rows
-    /// deserve. The preset row is exempt because it writes `GameOptions` and
-    /// already names its own timing.
-    fn value_text(self, config: &ClientConfig, options: &GameOptions) -> String {
-        let text = self.raw_value_text(config, options);
+    /// The last sentence is the honest half of a row that writes `ClientConfig`:
+    /// that is gone on the next launch, because `config.yaml` is an
+    /// **author-owned, read-only input** (`settings/persistence.rs:1-6`) and the
+    /// player's own store, `user_settings.yaml`, never receives `ClientConfig`.
+    /// Mirroring these fields into [`GameOptions`] is the real fix and is a
+    /// bigger change than these rows deserve. The note is not in the value,
+    /// which has 132 px on one line. The preset row writes `GameOptions` and
+    /// names its own timing.
+    fn help(self) -> String {
+        let what = match self {
+            ExtraRow::Preset => {
+                "Quality tier, applied at the next start. config: config.yaml decides. \
+                 yours: your saved tier is running. next: your saved tier waits for a restart."
+            }
+            ExtraRow::RenderScale => {
+                "Size of the 3D view against the window. Below 100% buys frames, \
+                 above 100% supersamples at a cost that grows with the square of the scale."
+            }
+            ExtraRow::FoliageMode => {
+                "Grass the original never draws. Off is the original, Authored takes the \
+                 tufts placed in your own data, Bundled scatters the pack that ships with \
+                 openroad."
+            }
+            ExtraRow::FoliageDensity => {
+                "How many tufts of the authored grass are drawn; 1.0x is the authored \
+                 count. The bundled pack keeps its own count."
+            }
+            ExtraRow::FoliageSightRange => {
+                "How far from the camera grass is drawn, in world units. Unlimited draws \
+                 all of it and costs frames."
+            }
+        };
         if self.session_only() {
-            format!("{text} {SESSION_ONLY}")
+            format!("{what} {NOT_KEPT}")
         } else {
-            text
+            what.to_string()
         }
     }
 
@@ -1002,7 +1024,10 @@ impl ExtraRow {
         !matches!(self, ExtraRow::Preset)
     }
 
-    fn raw_value_text(self, config: &ClientConfig, options: &GameOptions) -> String {
+    /// What the row shows, on one line: the widest text it can take,
+    /// "medium, next medium", is 124 px in Arimo 12 px, and the value column
+    /// has 132 ([`NAME_W`]).
+    fn value_text(self, config: &ClientConfig, options: &GameOptions) -> String {
         let foliage = &config.graphics.foliage;
         match self {
             ExtraRow::FoliageMode => match foliage.mode {
@@ -1043,9 +1068,9 @@ impl ExtraRow {
                     tier => tier.name().to_string(),
                 };
                 match options.video.preset_override {
-                    None => format!("{running}; config.yaml"),
+                    None => format!("{running}; config"),
                     Some(saved) if saved == resolved.requested => format!("{running}; yours"),
-                    Some(saved) => format!("{} (next start; now {running})", saved.name()),
+                    Some(saved) => format!("{}, next {}", resolved.tier.name(), saved.name()),
                 }
             }
         }
@@ -1127,6 +1152,7 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
             row.cycle(&mut config, &mut options);
         },
     );
+    attach_tooltip(&mut entity, row.help());
     entity.with_children(|r| {
         r.spawn((
             Text::new(row.label()),
@@ -1145,6 +1171,8 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
         r.spawn((
             row,
             Text::new(String::new()),
+            // a second line would lie over the row below
+            TextLayout::no_wrap(),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
@@ -2247,7 +2275,7 @@ mod tests {
         let mut options = GameOptions::default();
         assert_eq!(
             ExtraRow::Preset.value_text(&config, &options),
-            "auto (high); config.yaml"
+            "auto (high); config"
         );
 
         options.video.preset_override = Some(QualityPreset::Auto);
@@ -2260,7 +2288,7 @@ mod tests {
         options.video.preset_override = Some(QualityPreset::Low);
         assert_eq!(
             ExtraRow::Preset.value_text(&config, &options),
-            "low (next start; now auto (high))",
+            "high, next low",
             "a pending choice must name both halves, or the row looks broken"
         );
     }
@@ -2334,12 +2362,12 @@ mod tests {
         // and the row names which side of native it is on
         config.graphics.render_scale = RenderScale(2.0);
         assert_eq!(
-            ExtraRow::RenderScale.raw_value_text(&config, &options),
+            ExtraRow::RenderScale.value_text(&config, &options),
             "200% (supersampled)"
         );
         config.graphics.render_scale = RenderScale(0.5);
         assert_eq!(
-            ExtraRow::RenderScale.raw_value_text(&config, &options),
+            ExtraRow::RenderScale.value_text(&config, &options),
             "50% (upscaled)"
         );
     }
@@ -2364,29 +2392,58 @@ mod tests {
         let config = test_config();
         assert_eq!(config.graphics.foliage.mode, FoliageMode::Off);
         assert_eq!(
-            ExtraRow::FoliageMode.raw_value_text(&config, &GameOptions::default()),
+            ExtraRow::FoliageMode.value_text(&config, &GameOptions::default()),
             "Off (vanilla)",
             "the off state has to name itself as the original behaviour"
         );
     }
 
-    /// Every row that writes `ClientConfig` says so, because no
-    /// player-facing store persists it — `config.yaml` is an author-owned
-    /// read-only input. A change that applies instantly and is gone next
-    /// launch must say so in the row. The preset row writes `GameOptions`
-    /// and names its own timing, so it must *not* carry the suffix.
+    /// Every row that writes `ClientConfig` says in its tooltip that the change
+    /// is gone at the next start, because no player-facing store persists it —
+    /// `config.yaml` is an author-owned read-only input. The preset row writes
+    /// `GameOptions`, which is kept, and names its own timing, so it must *not*
+    /// say it.
     #[test]
-    fn every_config_writing_extra_row_declares_that_its_change_is_session_only() {
-        let config = test_config();
-        let options = GameOptions::default();
+    fn a_tooltip_says_the_change_is_not_kept_exactly_when_the_row_writes_the_config() {
+        let snapshot = |config: &ClientConfig| {
+            let foliage = &config.graphics.foliage;
+            (
+                config.graphics.render_scale.0,
+                foliage.mode,
+                foliage.density,
+                foliage.view_distance,
+            )
+        };
         for row in EXTRA_ROWS {
-            let text = row.value_text(&config, &options);
+            let (mut config, mut options) = (test_config(), GameOptions::default());
+            let (config_before, choice_before) = (snapshot(&config), options.video.preset_override);
+            row.cycle(&mut config, &mut options);
+            let wrote_config = snapshot(&config) != config_before;
+            let wrote_choice = options.video.preset_override != choice_before;
             assert_eq!(
-                text.contains(SESSION_ONLY),
-                row.session_only(),
-                "{row:?} misreports whether its change survives a restart: {text:?}"
+                wrote_choice, !wrote_config,
+                "{row:?} writes both or neither"
+            );
+            assert_eq!(
+                row.help().ends_with(NOT_KEPT),
+                wrote_config,
+                "{row:?} misreports whether its change survives a restart"
             );
         }
+    }
+
+    /// A second line would lie over the row below: the row is 22 px high.
+    #[test]
+    fn the_value_of_an_extra_row_stays_on_one_line() {
+        let mut app = laid_out();
+        let world = app.world_mut();
+        let mut values = world.query::<(&ExtraRow, &TextLayout)>();
+        let mut seen = 0;
+        for (row, layout) in values.iter(world) {
+            assert_eq!(layout.linebreak, bevy::text::LineBreak::NoWrap, "{row:?}");
+            seen += 1;
+        }
+        assert_eq!(seen, EXTRA_ROWS.len());
     }
 
     /// A hand-edited `config.yaml` value that is not on the stepper's scale
