@@ -627,7 +627,10 @@ fn mount_scroll_lines(
     };
     let mut lines = vec![
         (format!("{summon}: {kind}"), HEADING_COLOR),
-        (format!("{hp} {}", animal.max_hp().unwrap_or_default()), TEXT_COLOR),
+        (
+            format!("{hp} {}", animal.max_hp().unwrap_or_default()),
+            TEXT_COLOR,
+        ),
         (format!("{speed} {pace}"), TEXT_COLOR),
     ];
     if animal.cos_kind() == Some(CosKind::Transport) {
@@ -1179,16 +1182,18 @@ mod test {
     /// The characterdata of animals that a scroll calls, each as (ref id, code name, TypeID4,
     /// MaxHP, Speed2, InventorySize).
     fn animal_rows(animals: &[(i32, &str, &str, &str, &str, &str)]) -> ClientCharacterData {
-        let rows = animals.iter().map(|&(ref_id, code, tid4, hp, speed, slots)| {
-            let mut fields = vec![String::from("0"); 105];
-            for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, tid4)] {
-                fields[column] = value.into();
-            }
-            for (column, value) in [(2, code), (47, speed), (59, hp), (61, slots)] {
-                fields[column] = value.into();
-            }
-            (ref_id, crate::assets::textdata::test_row(fields))
-        });
+        let rows = animals
+            .iter()
+            .map(|&(ref_id, code, tid4, hp, speed, slots)| {
+                let mut fields = vec![String::from("0"); 105];
+                for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, tid4)] {
+                    fields[column] = value.into();
+                }
+                for (column, value) in [(2, code), (47, speed), (59, hp), (61, slots)] {
+                    fields[column] = value.into();
+                }
+                (ref_id, crate::assets::textdata::test_row(fields))
+            });
         ClientCharacterData::from_table(CharacterData(rows.collect()))
     }
 
@@ -1274,9 +1279,9 @@ mod test {
         let (mut app, root) = tooltip_app(None);
         let scroll = animal_scroll("COS_C_HORSE1", "xxx");
         let mut tables = app.world_mut().resource_mut::<Tables>();
-        tables.item_data = ClientItemData::from_data(
-            crate::assets::textdata::itemdata::ItemData([(107, scroll)].into()),
-        );
+        tables.item_data = ClientItemData::from_data(crate::assets::textdata::itemdata::ItemData(
+            [(107, scroll)].into(),
+        ));
         tables.character_data = animal_rows(&[(2137, "COS_C_HORSE1", "1", "983", "90", "0")]);
         *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
             ref_id: 107,
