@@ -17,8 +17,6 @@ mod openings;
 mod tests;
 mod worlds;
 
-use std::ops::RangeInclusive;
-
 use packets::agent::job::Job;
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
@@ -29,6 +27,7 @@ use packets::Packet;
 use self::openings::{times, Openings, Seen};
 use super::{career, character};
 use crate::clock::unix_now;
+use crate::gameworld::SHRINES;
 use crate::persist::Kept;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
@@ -156,10 +155,8 @@ fn show_sign(world: &mut World, uid: u32) {
     }
 }
 
-/// The regions of the shrines and of the hall in front of them [V PK2, gameworldconfigdata.txt].
-const SHRINES: RangeInclusive<u16> = 0x800A..=HALL;
-/// The hall is in the world that all share.
-const HALL: u16 = 0x8010;
+/// The region of the hall. It is in the world that all share.
+const HALL: u16 = *SHRINES.end();
 
 fn region(world: &World, uid: u32) -> u16 {
     character(world, uid).position.region

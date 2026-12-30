@@ -19,9 +19,8 @@ use crate::{LoadError, Row, Table};
 
 /// A row of `refqusetreward.txt`. Where column 18 is 1, the original server gives only
 /// what the character has chosen. Its client looks at the items only where column 6 is
-/// 1, and then at their country where column 7 is [F OpenVSRO, e404152d5:
-/// BasicQuest.cpp, CQuestRewardData.cpp, CNIFQuestReward_ItemWnd.cpp]. Column 5, how
-/// many items it lets the player choose, disagrees with column 18 in two rows
+/// 1, and then at their country where column 7 is [F OpenVSRO, e404152d5]. Column 5,
+/// how many items it lets the player choose, disagrees with column 18 in two rows
 /// (`QNO_EU_EASTEU_5`, `QNO_TQ_BAEKRYOUNG_17`).
 ///
 /// Columns 10 and 11 **[V]** are gold and experience, named against the client's
