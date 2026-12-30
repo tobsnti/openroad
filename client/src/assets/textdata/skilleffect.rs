@@ -59,6 +59,8 @@ pub struct SkillAniSet {
     pub hides_weapon: bool,
     /// Whether a monster turns into its next shape with the skill (aniset col 10).
     pub turn: Option<Turn>,
+    /// Whether the skill counts as an attack (aniset col 25).
+    pub attacks: bool,
 }
 
 /// When a monster turns into its next shape [F OpenVSRO, e404152d5].
@@ -459,6 +461,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                     "before" => Some(Turn::Last),
                     _ => None,
                 },
+                attacks: !matches!(field(&row, 25), "" | "0"),
             },
             emissions: Vec::new(),
             sounds: Vec::new(),
@@ -626,9 +629,11 @@ mod tests {
                 (20, "skill\\china\\mirage_bow_critical.efp"),
                 (21, "none"),
                 (23, "skill\\china\\water_harmony_keep_a.efp"),
+                (25, "1"),
             ],
             27,
         );
+        let cure = row(&[(0, "1"), (2, "SKILL_TEST_B"), (25, "0")], 27);
         let shot = row(
             &[
                 (0, "test skill"),
@@ -662,13 +667,16 @@ mod tests {
         let orphan = row(&[(1, "SKILL_UNKNOWN"), (18, "x.efp")], 28);
         let disabled = row(&[(0, "0"), (2, "SKILL_DISABLED")], 27);
         let content = format!(
-            "#section\tskillaniset2\n//\tSkillName\tSkillID\n{aniset}\n{disabled}\n\
+            "#section\tskillaniset2\n//\tSkillName\tSkillID\n{aniset}\n{cure}\n{disabled}\n\
              #section\tskilleffectset\n{shot}\n{loop_row}\n{orphan}\n"
         );
 
         let table = parse_skilleffect(&content).unwrap();
-        assert_eq!(table.skills.len(), 1);
-        let entry = &table.skills[table.by_codename["SKILL_TEST_A"]];
+        assert_eq!(table.skills.len(), 2);
+        let entry = |code: &str| &table.skills[table.by_codename[code]];
+        assert!(!entry("SKILL_TEST_B").aniset.attacks);
+        let entry = entry("SKILL_TEST_A");
+        assert!(entry.aniset.attacks);
         assert_eq!(entry.aniset.ani_group, "SWORD");
         assert_eq!(entry.aniset.ani_shot, "ANI_SKILL_1");
         assert_eq!(

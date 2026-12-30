@@ -13,7 +13,7 @@ use bevy::prelude::*;
 
 use packets::agent::job::Job;
 use packets::agent::pet::{
-    AttackPetSettings, CosKind, PetActionRequest, PetActionResponse, PetRenameResponse,
+    AttackPetSettings, PetActionRequest, PetActionResponse, PetRenameResponse,
     PetSettingsChangeRequest, PetSettingsChangeResponse, PetStateUpdate, PetTerminateResponse,
     PetUnsummonResponse, StuckDistanceWarning, TransportSellResponse, PET_ACTION_ATTACK,
     PET_ACTION_ITEM_PICKUP, PET_SETTINGS_TYPE_GOLD, STUCK_REASON_QUEST_MONSTER,
@@ -89,39 +89,6 @@ pub fn handle_pet_commands(
                 item_unique_id: *item_unique_id,
             }),
         };
-    }
-}
-
-/// Our choice, not the original's: when the player attacks something and an
-/// attack pet is out **in offensive mode**, the pet is sent at the same target.
-///
-/// The original drives this from a COS command mode in its target UI — the
-/// same builders emit 0x7074 or 0x70C5 depending on which subject is selected
-/// (`docs/re/net/outbound/pet-cos.md` §0x70C5). We have no such mode, and
-/// inventing a modal targeting UI would be a larger deviation than this one;
-/// "offensive pet joins your fight" is what the mode's own name promises. A
-/// defensive pet is deliberately left alone, which is the switch's whole
-/// purpose.
-pub fn send_pet_attack_with_player(
-    mut orders: MessageReader<crate::plugins::combat::AttackOrder>,
-    ids: Query<&crate::plugins::net::entities::NetworkId>,
-    state: Res<CosState>,
-    mut commands_out: MessageWriter<PetCommand>,
-) {
-    for order in orders.read() {
-        let Ok(target) = ids.get(order.0) else {
-            continue;
-        };
-        let Some(pet) = state.first_of_kind(CosKind::GrowthPet) else {
-            continue;
-        };
-        if !AttackPetSettings(pet.settings()).is_offensive() {
-            continue;
-        }
-        commands_out.write(PetCommand::Attack {
-            unique_id: pet.unique_id,
-            target_unique_id: target.0,
-        });
     }
 }
 
@@ -246,7 +213,7 @@ pub const VERIFIED_ACTIONS: [u8; 2] = [PET_ACTION_ATTACK, PET_ACTION_ITEM_PICKUP
 pub(crate) mod test {
     use super::*;
     use packets::agent::character_data::InventoryItem;
-    use packets::agent::pet::CosBody;
+    use packets::agent::pet::{CosBody, CosKind};
 
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cos::state::Cos;
@@ -272,45 +239,6 @@ pub(crate) mod test {
             exp: 0,
             level: None,
         }
-    }
-
-    /// The whole point of the offensive/defensive switch: a defensive pet does
-    /// not join the player's fight, an offensive one does.
-    #[test]
-    fn only_an_offensive_attack_pet_joins_the_players_target() {
-        let case = |kind, settings| {
-            let mut app = App::new();
-            app.add_message::<crate::plugins::combat::AttackOrder>()
-                .add_message::<PetCommand>()
-                .init_resource::<CosState>()
-                .add_systems(Update, send_pet_attack_with_player);
-            app.world_mut().resource_mut::<CosState>().cos = vec![pet(kind, settings)];
-            let target = app
-                .world_mut()
-                .spawn(crate::plugins::net::entities::NetworkId(909))
-                .id();
-            app.world_mut()
-                .write_message(crate::plugins::combat::AttackOrder(target));
-            app.update();
-            app.world_mut()
-                .resource_mut::<Messages<PetCommand>>()
-                .drain()
-                .collect::<Vec<_>>()
-        };
-
-        // Offensive attack pet -> one Attack command at the player's target.
-        let sent = case(CosKind::GrowthPet, AttackPetSettings::OFFENSIVE);
-        assert!(matches!(
-            sent.as_slice(),
-            [PetCommand::Attack {
-                unique_id: 11,
-                target_unique_id: 909
-            }]
-        ));
-
-        // Defensive attack pet, and a pick pet, both stay out of it.
-        assert!(case(CosKind::GrowthPet, 0).is_empty());
-        assert!(case(CosKind::GrabPet, AttackPetSettings::OFFENSIVE).is_empty());
     }
 
     /// A refused attack is told as a skill's refusal, and any other command, a pet
