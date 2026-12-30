@@ -2044,20 +2044,37 @@ mod tests {
     }
 
     /// The wait is for the unknown only: a target already in the index pops in
-    /// the frame its hit arrives, not one later.
+    /// the frame its hit arrives, not one later, be it the hit of a charge.
     #[test]
     fn a_hit_on_a_monster_already_in_view_pops_in_its_own_frame() {
         let mut app = damage_app(true);
         app.world_mut().write_message(Appears(MONSTER));
         app.update();
 
-        app.world_mut().write_message(swing_on(MONSTER, 42));
-        app.update();
-        assert_eq!(
-            popups_raised(&mut app).len(),
-            1,
-            "a hit on a known monster waited for a later frame"
-        );
+        let swing = swing_on(MONSTER, 42);
+        let mut charge = swing.clone();
+        if let ObjectActionUpdate::Success { kind, .. } = &mut charge {
+            let to = packets::agent::ingame::HitPosition {
+                region: 25000,
+                x: 0,
+                y: 0,
+                z: 0,
+            };
+            *kind = ActionKind::Leap {
+                to,
+                runs: true,
+                damage: kind.damage().cloned(),
+            };
+        }
+        for hit in [swing, charge] {
+            app.world_mut().write_message(hit);
+            app.update();
+            assert_eq!(
+                popups_raised(&mut app).len(),
+                1,
+                "a hit on a known monster waited for a later frame"
+            );
+        }
     }
 
     /// `residual_delay` should hand back the wait still remaining until the
