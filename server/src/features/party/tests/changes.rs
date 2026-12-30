@@ -75,6 +75,19 @@ fn a_change_is_told_to_the_others() {
     }
 }
 
+/// Kiro has 478 HP at most instead of 239 with twice the strength, and the others hear it
+/// with its next wound [F OpenVSRO, e404152d5].
+#[test]
+fn a_maximum_is_told_with_the_next_change() {
+    let (mut world, [(hero, _), (_, kiro), ..]) = settled();
+    world.player_mut(kiro).unwrap().character.strength *= 2;
+    world.step();
+    assert_eq!(news(&mut world, hero), []);
+    world.player_mut(kiro).unwrap().character.hp -= 1;
+    world.step();
+    assert_eq!(news(&mut world, hero), [changed(2, 0x04, &[0x64])]);
+}
+
 /// Less than a tenth of HP, a step inside the block and a mastery at level 0
 /// are told to nobody. Who comes in next finds Kiro in the roster
 /// where the others were last told it is, as with the vSRO server
