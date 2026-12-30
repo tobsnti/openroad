@@ -42,34 +42,34 @@ use crate::{companion, monster, placed, skill_object};
 /// both ways. Run when they enter the game and when they cross into another
 /// square.
 pub(crate) fn update(world: &mut World, moved: &[u32]) {
-    if moved.is_empty() {
-        return;
+    for uid in moved {
+        world.player_moved(*uid);
     }
-    let players = in_game(world);
     // Whoever sees a character gets the same bytes, put together once: where hundreds
     // stand on one square, each who arrives is shown to all of them.
     let mut spawns = BTreeMap::new();
     for &uid in moved {
-        let Some(me) = world.player(uid) else {
+        let (Some(session), Some(here)) = (world.session_of(uid), world.seen_in(uid)) else {
             continue;
         };
-        let (session, here) = (me.session, square(me.character.position));
+        let near = seen_from(here).flat_map(|square| world.players_in(square));
+        let mut near: Vec<(u32, SessionId)> = near.filter(|(other, _)| *other != uid).collect();
+        near.sort_unstable();
         let known = world.known(session);
-        for (&theirs, &(other, there)) in &players {
-            let near = in_sight(here, there);
-            if other == uid || near == known.binary_search(&other).is_ok() {
-                continue;
-            }
-            if near {
-                for (seer, seen) in [(session, other), (theirs, uid)] {
-                    let spawns = spawns.entry(seen);
-                    for (uid, spawn) in spawns.or_insert_with(|| spawns_of(world, seen)) {
-                        world.show(seer, *uid, spawn.clone());
-                    }
+        let far = |other: &&u32| near.binary_search_by_key(*other, |(uid, _)| *uid).is_err();
+        let gone = known.iter().filter(far);
+        let gone = gone.filter_map(|other| Some((*other, world.session_of(*other)?)));
+        for (other, theirs) in gone.collect::<Vec<_>>() {
+            hide(world, session, other);
+            hide(world, theirs, uid);
+        }
+        near.retain(|(other, _)| known.binary_search(other).is_err());
+        for (other, theirs) in near {
+            for (seer, seen) in [(session, other), (theirs, uid)] {
+                let spawns = spawns.entry(seen);
+                for (uid, spawn) in spawns.or_insert_with(|| spawns_of(world, seen)) {
+                    world.show(seer, *uid, spawn.clone());
                 }
-            } else {
-                hide(world, session, other);
-                hide(world, theirs, uid);
             }
         }
         if update_placed(world, session, here) {
@@ -144,10 +144,6 @@ pub(crate) fn mount_came(world: &mut World, uid: u32) {
 /// ([`alone`]), and those that no longer see it are told it is gone (0x3016), as
 /// the vSRO server does for a monster that walks into or out of sight.
 pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
-    if crossed.is_empty() {
-        return;
-    }
-    let players = in_game(world);
     for (uid, from) in crossed {
         let monster = world.monster(uid).map(|m| m.position);
         let at = monster.or_else(|| world.companion(uid).map(|c| c.position));
@@ -156,13 +152,14 @@ pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
         };
         world.move_placed(uid, from, to);
         for session in world.observers(uid) {
-            let at = players.get(&session);
-            if at.is_some_and(|(_, at)| !in_sight(*at, to)) {
+            let seer = world.uid(session).ok();
+            let there = seer.and_then(|seer| world.seen_in(seer));
+            if there.is_some_and(|there| !in_sight(there, to)) {
                 world.hide(session, uid);
             }
         }
         let raw = alone(world, uid, SingleTail::MOVED_IN);
-        show_alone(world, &players, uid, to, raw);
+        show_alone(world, uid, to, raw);
     }
 }
 
@@ -200,8 +197,7 @@ pub(crate) fn companion_came(world: &mut World, uid: u32) {
 
 pub(crate) fn came_up(world: &mut World, uid: u32, at: Position) {
     let raw = alone(world, uid, SingleTail::CAME_UP);
-    let players = in_game(world);
-    show_alone(world, &players, uid, square(at), raw);
+    show_alone(world, uid, square(at), raw);
 }
 
 /// Item `uid` fell to the ground: the clients in the game that see where it
@@ -222,29 +218,16 @@ pub(crate) fn item_dropped(world: &mut World, uid: u32) {
     let raw = write_single_spawn(&entity, &tail, &world.refdata().spawn_tables())
         .expect("a dropped item has its itemdata row")
         .into();
-    let players = in_game(world);
-    show_alone(world, &players, uid, square(item.position), raw);
-}
-
-/// The sessions in the game, the character of each and the square that is in.
-fn in_game(world: &World) -> BTreeMap<SessionId, (u32, Square)> {
-    let place = |(uid, p): (u32, &Player)| (p.session, (uid, square(p.character.position)));
-    world.players().map(place).collect()
+    show_alone(world, uid, square(item.position), raw);
 }
 
 /// Shows entity `uid`, which is in square `at`, alone (`raw`, a single spawn) to
-/// those of `players` ([`in_game`]) that see that square.
-fn show_alone(
-    world: &mut World,
-    players: &BTreeMap<SessionId, (u32, Square)>,
-    uid: u32,
-    at: Square,
-    raw: Bytes,
-) {
-    let see = players.iter().filter(|(_, (_, from))| in_sight(*from, at));
-    for (session, _) in see {
+/// the clients in the game that see that square.
+fn show_alone(world: &mut World, uid: u32, at: Square, raw: Bytes) {
+    let see = seen_from(at).flat_map(|square| world.players_in(square));
+    for (_, session) in see.collect::<Vec<_>>() {
         let spawn = SingleEntitySpawn { raw: raw.clone() };
-        world.show(*session, uid, Packet::SingleEntitySpawn(spawn));
+        world.show(session, uid, Packet::SingleEntitySpawn(spawn));
     }
 }
 

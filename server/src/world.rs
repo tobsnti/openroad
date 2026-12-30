@@ -1080,6 +1080,26 @@ impl World {
         self.players.in_game()
     }
 
+    /// The characters in the game that are in `square`, with their sessions.
+    pub(crate) fn players_in(&self, square: Square) -> impl Iterator<Item = (u32, SessionId)> + '_ {
+        self.players.in_square(square)
+    }
+
+    /// The square that others see the character `uid` in, if it is in the game.
+    pub(crate) fn seen_in(&self, uid: u32) -> Option<Square> {
+        self.players.seen_in(uid)
+    }
+
+    /// The characters in the game, each after its square and in the order of these.
+    pub(crate) fn players_by_square(&self) -> impl Iterator<Item = (Square, u32)> + '_ {
+        self.players.by_square()
+    }
+
+    /// The character `uid` is somewhere else, for those who look around. For sight.
+    pub(crate) fn player_moved(&mut self, uid: u32) {
+        self.players.moved(uid);
+    }
+
     pub fn player(&self, uid: u32) -> Option<&Player> {
         self.players.get(&uid)
     }
