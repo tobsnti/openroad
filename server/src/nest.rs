@@ -83,9 +83,7 @@ impl Tactics {
             aggressive: matches!(row.aggression, 0 | 3),
         }
     }
-}
 
-impl Tactics {
     /// Those of a monster `ref_id` without a nest, by `rows`: an ordinary one, of `rarity` 0,
     /// has those that name others for its champions, if there are any. With a radius of 0 it
     /// goes where it likes [F OpenVSRO, e404152d5].
@@ -399,14 +397,16 @@ mod tests {
     fn a_monster_without_a_nest_has_a_row_of_its_own() {
         let rows = tactics("1", "100", "0", "3") + &tactics("3", "150", "0", "0");
         let rows = Table::<RefTactics>::parse(&rows).unwrap();
-        let of = |sight| Tactics {
+        let of = |id, sight| Tactics {
+            id,
+            calls: Calls::ByLot,
             home_radius: f32::INFINITY,
             chase: 300.0,
             sight,
             aggressive: true,
         };
-        assert_eq!(Tactics::alone(&rows, 1933, 0), of(100.0));
-        assert_eq!(Tactics::alone(&rows, 1933, 4), of(150.0));
+        assert_eq!(Tactics::alone(&rows, 1933, 0), of(1, 100.0));
+        assert_eq!(Tactics::alone(&rows, 1933, 4), of(3, 150.0));
         assert_eq!(Tactics::alone(&rows, 1934, 0), Tactics::default());
     }
 

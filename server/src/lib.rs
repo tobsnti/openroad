@@ -59,7 +59,7 @@ pub mod world;
 
 /// What the program needs of the features for its database, its admin commands
 /// and fixtures.
-pub use features::arena::open as open_arena;
+pub use features::arena::api::{hurry as hurry_arena, open as open_arena};
 pub use features::berserk::api::set_level as set_berserk_level;
 pub use features::chat::api::{announce, have_say};
 pub use features::combat::api::{kill, play_scene};

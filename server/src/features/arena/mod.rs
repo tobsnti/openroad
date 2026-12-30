@@ -7,6 +7,7 @@
 //! ([`reward`]). A match is known by its layer, and who is in it by the id in the store: a
 //! teleport gives a character a new unique id.
 
+pub(crate) mod api;
 mod entry;
 mod game;
 mod reward;
@@ -14,8 +15,6 @@ mod rounds;
 mod teams;
 #[cfg(test)]
 mod tests;
-
-pub use rounds::open;
 
 use packets::agent::barena::{ArenaNotice, ArenaUpdate};
 use packets::Packet;
@@ -31,9 +30,7 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// The unique id of the character with the `id` in the store, if it is in the game.
 fn uid_of(world: &World, id: u32) -> Option<u32> {
-    let mut players = world.players();
-    let (uid, _) = players.find(|(_, player)| player.character.id == id)?;
-    Some(uid)
+    Some(world.player_of(id)?.0)
 }
 
 fn tell(world: &mut World, uid: u32, update: ArenaUpdate) {

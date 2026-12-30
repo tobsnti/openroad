@@ -3,12 +3,16 @@
 use std::collections::BTreeMap;
 
 use packets::agent::barena::{ArenaGame, ArenaKind, ArenaNotice, ArenaUpdate};
+use packets::agent::job::Job;
 use packets::Packet;
 
 use super::{entry, game, notify, teams, uid_of};
 use crate::clock::unix_now;
+use crate::outfit::worn_suit;
 use crate::registrar::Registrar;
 use crate::tick::{self, Stage, STEPS_PER_SECOND};
+use crate::timetable::{time_of_day, DAY};
+use crate::tsv::{columns, lines};
 use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
@@ -16,19 +20,50 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tick);
 }
 
-#[derive(Default)]
+const PLAN: &str = include_str!("../../../data/arena_rounds.tsv");
+
 pub(super) struct Rounds {
     /// Of each kind there is one at a time.
     on: BTreeMap<ArenaKind, Round>,
-    /// The minute of the wall clock when the schedule was looked at last.
-    minute: Option<u64>,
+    /// When which kind comes round every day, in seconds after midnight.
+    pub(super) plan: Vec<(ArenaKind, u64)>,
+    /// The moment at which the plan was looked at last, in seconds since 1970.
+    seen: Option<u64>,
+}
+
+impl Default for Rounds {
+    fn default() -> Rounds {
+        let row = |[kind, start]: [&str; 2]| {
+            let kind = match kind {
+                "random" => ArenaKind::Random,
+                "party" => ArenaKind::Party,
+                "guild" => ArenaKind::Guild,
+                "job" => ArenaKind::Job,
+                other => panic!("there are no rounds of `{other}`"),
+            };
+            (kind, time_of_day(start))
+        };
+        Rounds {
+            on: BTreeMap::new(),
+            plan: lines(PLAN).map(columns).map(row).collect(),
+            seen: None,
+        }
+    }
 }
 
 struct Round {
-    /// The step from which on players may register.
-    opened: u64,
-    /// Who registered, by the ids in the store, the first in front, and for which game.
-    entries: Vec<(u32, ArenaGame)>,
+    /// The step at which the teams come in.
+    starts: u64,
+    /// The first who registered in front.
+    entries: Vec<Entry>,
+}
+
+pub(super) struct Entry {
+    /// Who registered itself, its party or its guild, by the id in the store.
+    pub(super) by: u32,
+    pub(super) game: ArenaGame,
+    /// Who shall come of the guild, by the ids in the store.
+    pub(super) named: Vec<u32>,
 }
 
 /// Nobody may register any more so many seconds before the teams come in.
@@ -37,8 +72,8 @@ const LAST_CALL: u64 = 60;
 /// So often everybody is told that players may still register.
 const REMINDS: u64 = 600;
 
-/// How many seconds after players may register the teams come in, and when the round is over, as
-/// in the captures of the four kinds [V capture, peer vSRO].
+/// How many seconds after players may register the teams come in, and when the round is over
+/// [V Shard, _Schedule], as in the captures of all four kinds [V capture, peer vSRO].
 const fn times(kind: ArenaKind) -> (u64, u64) {
     match kind {
         ArenaKind::Random => (600, 900),
@@ -47,13 +82,11 @@ const fn times(kind: ArenaKind) -> (u64, u64) {
     }
 }
 
-/// The kinds that begin at the `minute` of the wall clock, which counts from midnight. The
-/// original's schedule is in no data of the user; the hours are ours [U].
-fn due(minute: u64) -> Option<ArenaKind> {
-    match (minute / 60 % 24, minute % 60) {
-        (_, 0 | 30) => Some(ArenaKind::Random),
-        _ => None,
-    }
+/// The kinds that `plan` has begin after the moment `seen` and by the moment `now`.
+fn due(plan: &[(ArenaKind, u64)], seen: u64, now: u64) -> Vec<ArenaKind> {
+    let began = |start: u64| now - (now % DAY + DAY - start) % DAY;
+    let due = plan.iter().filter(|(_, start)| began(*start) > seen);
+    due.map(|(kind, _)| *kind).collect()
 }
 
 /// The games of a round, as far as the user's data has an arena for them.
@@ -70,62 +103,82 @@ fn bits(world: &World) -> u16 {
 /// round at a time, and there is none without an arena in the user's data.
 pub fn open(world: &mut World, kind: ArenaKind) -> bool {
     let games = bits(world);
-    let opened = world.steps();
+    let starts = world.steps() + times(kind).0 * STEPS_PER_SECOND;
     let on = &mut world.state_mut::<Rounds>().on;
     if games == 0 || on.contains_key(&kind) {
         return false;
     }
     let entries = vec![];
-    on.insert(kind, Round { opened, entries });
+    on.insert(kind, Round { starts, entries });
     tell_everybody(world, ArenaUpdate::Opens { kind, games });
+    true
+}
+
+/// The teams of the round of `kind` come in a minute from now, whatever the plan says. Whether
+/// there is a round that would have taken longer.
+pub fn hurry(world: &mut World, kind: ArenaKind) -> bool {
+    let next = world.steps() + 1;
+    let soon = next + LAST_CALL * STEPS_PER_SECOND;
+    let round = world.state_mut::<Rounds>().on.get_mut(&kind);
+    let Some(round) = round.filter(|round| round.starts > soon) else {
+        return false;
+    };
+    let was_open = round.starts > next + SHUTS * STEPS_PER_SECOND;
+    round.starts = soon;
+    if was_open {
+        tell_everybody(world, ArenaUpdate::Shuts { kind, unused: 0 });
+    }
     true
 }
 
 /// Whether players may register for `game` in a round of `kind` now.
 pub(super) fn is_open(world: &World, kind: ArenaKind, game: ArenaGame) -> bool {
+    let shuts = world.steps() + SHUTS * STEPS_PER_SECOND;
     let round = world.state::<Rounds>().on.get(&kind);
-    let shuts = (times(kind).0 - SHUTS) * STEPS_PER_SECOND;
-    round.is_some_and(|round| world.steps() < round.opened + shuts)
-        && games(world).any(|its| its == game)
+    round.is_some_and(|round| shuts < round.starts) && games(world).any(|its| its == game)
 }
 
 pub(super) fn is_registered(world: &World, id: u32) -> bool {
     let mut rounds = world.state::<Rounds>().on.values();
-    rounds.any(|round| round.entries.iter().any(|(by, _)| *by == id))
+    rounds.any(|round| round.entries.iter().any(|entry| entry.by == id))
 }
 
-pub(super) fn enter(world: &mut World, id: u32, kind: ArenaKind, game: ArenaGame) {
+pub(super) fn enter(world: &mut World, kind: ArenaKind, entry: Entry) {
     let round = world.state_mut::<Rounds>().on.get_mut(&kind);
-    round.expect("it is open").entries.push((id, game));
+    round.expect("it is open").entries.push(entry);
 }
 
 /// The character with the `id` in the store is registered no more; for what it was.
 pub(super) fn withdraw(world: &mut World, id: u32) -> Option<ArenaKind> {
     let mut rounds = world.state_mut::<Rounds>().on.iter_mut();
     rounds.find_map(|(kind, round)| {
-        let at = round.entries.iter().position(|(by, _)| *by == id)?;
+        let at = round.entries.iter().position(|entry| entry.by == id)?;
         round.entries.remove(at);
         Some(*kind)
     })
 }
 
 fn tick(world: &mut World) {
-    let now = world.steps();
-    if tick::fires(now, STEPS_PER_SECOND) && bits(world) != 0 {
-        let minute = Some(unix_now() / 60);
-        let last = std::mem::replace(&mut world.state_mut::<Rounds>().minute, minute);
-        let turned = minute.filter(|_| last.is_some() && last != minute);
-        if let Some(kind) = turned.and_then(due) {
+    let steps = world.steps();
+    if tick::fires(steps, STEPS_PER_SECOND) && bits(world) != 0 {
+        let now = unix_now();
+        let rounds = world.state_mut::<Rounds>();
+        let seen = rounds.seen.replace(now).unwrap_or(now);
+        for kind in due(&rounds.plan, seen, now) {
             open(world, kind);
         }
     }
     let on = world.state::<Rounds>().on.iter();
-    let on: Vec<(ArenaKind, u64)> = on
-        .map(|(kind, round)| (*kind, now - round.opened))
-        .collect();
-    for (kind, since) in on {
-        if tick::fires(since, STEPS_PER_SECOND) {
-            second(world, kind, since / STEPS_PER_SECOND);
+    let ages = on.map(|(kind, round)| {
+        (
+            *kind,
+            steps + times(*kind).0 * STEPS_PER_SECOND - round.starts,
+        )
+    });
+    let ages: Vec<(ArenaKind, u64)> = ages.collect();
+    for (kind, age) in ages {
+        if tick::fires(age, STEPS_PER_SECOND) {
+            second(world, kind, age / STEPS_PER_SECOND);
         }
     }
 }
@@ -151,30 +204,38 @@ fn second(world: &mut World, kind: ArenaKind, age: u64) {
     }
 }
 
-/// The teams come in. Who registered and may not come any more is told why, and who is not in
-/// the game is left out.
+/// The teams come in. Who may not come any more is told why, and who is not in the game is left
+/// out.
 fn start(world: &mut World, kind: ArenaKind) {
     let round = world.state_mut::<Rounds>().on.get_mut(&kind);
     let entries = std::mem::take(&mut round.expect("it starts").entries);
     let (starts, ends) = times(kind);
     let length = ends - starts;
     for its in games(world).collect::<Vec<_>>() {
-        let here = entries.iter().filter(|(_, game)| *game == its);
-        let here: Vec<u32> = here.filter_map(|(id, _)| uid_of(world, *id)).collect();
-        if here.is_empty() {
+        let entries = entries.iter().filter(|entry| entry.game == its);
+        let crews: Vec<Vec<u32>> = entries
+            .map(|entry| entry::crew(world, kind, entry))
+            .collect();
+        if crews.iter().all(Vec::is_empty) {
             continue;
         }
-        let mut players = vec![];
-        for uid in here {
-            match entry::may_come(world, uid, kind) {
-                Ok(()) => {
-                    let c = &world.player(uid).expect("it may come").character;
-                    players.push((c.id, c.level));
-                }
-                Err(notice) => notify(world, uid, notice),
+        let crews = crews.into_iter().map(|crew| {
+            let come = crew.into_iter().filter_map(|uid| comes(world, uid, kind));
+            come.collect::<Vec<_>>()
+        });
+        let crews: Vec<Vec<(u32, u8)>> = crews.collect();
+        let (matches, left) = match kind {
+            ArenaKind::Random => teams::draw(crews.concat(), world.chance()),
+            ArenaKind::Party | ArenaKind::Guild => teams::pair(crews, world.chance()),
+            ArenaKind::Job => {
+                let robs = |(id, _): &(u32, u8)| {
+                    let c = &world.player_of(*id).expect("it may come").1.character;
+                    worn_suit(world.refdata(), c) == Some(Job::Thief)
+                };
+                let (thieves, others) = crews.concat().into_iter().partition(robs);
+                teams::split([others, thieves], world.chance())
             }
-        }
-        let (matches, left) = teams::draw(players, world.chance());
+        };
         for id in left {
             let uid = uid_of(world, id).expect("it was just there");
             notify(world, uid, ArenaNotice::TooFew);
@@ -186,7 +247,37 @@ fn start(world: &mut World, kind: ArenaKind) {
     }
 }
 
+/// The character `uid`, by its id in the store with the highest level it ever had, if it may
+/// come into an arena now. If not it is told why.
+fn comes(world: &mut World, uid: u32, kind: ArenaKind) -> Option<(u32, u8)> {
+    if let Err(notice) = entry::may_come(world, uid, kind) {
+        notify(world, uid, notice);
+        return None;
+    }
+    let c = &world.player(uid)?.character;
+    Some((c.id, c.max_level))
+}
+
 fn tell_everybody(world: &mut World, update: ArenaUpdate) {
     let everyone: Vec<SessionId> = world.players().map(|(_, p)| p.session).collect();
     world.broadcast(&everyone, Packet::ArenaUpdate(update));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A round begins once, however often somebody looks, and more than one may begin at once.
+    #[test]
+    fn the_plan_comes_round_every_day() {
+        let plan = Rounds::default().plan;
+        let at = |day: u64, time| day * DAY + time_of_day(time);
+        let between = |seen, now| due(&plan, seen, now);
+        assert_eq!(between(at(9, "15:59"), at(9, "16:00") - 1), []);
+        let both = [ArenaKind::Guild, ArenaKind::Job];
+        assert_eq!(between(at(9, "15:59"), at(9, "16:00")), both);
+        assert_eq!(between(at(9, "16:00"), at(9, "16:01")), []);
+        let night = between(at(9, "17:31"), at(10, "09:30"));
+        assert_eq!(night, [ArenaKind::Random]);
+    }
 }

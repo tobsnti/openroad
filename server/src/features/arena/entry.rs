@@ -3,57 +3,113 @@
 use packets::agent::barena::{ArenaKind, ArenaNotice, ArenaRegistration, ArenaRequest};
 use packets::agent::pet::CosKind;
 
-use super::{notify, rounds};
+use super::rounds::{self, Entry};
+use super::{notify, uid_of};
 use crate::features::capes::api::is_caped;
 use crate::features::guild::api::is_at_war;
+use crate::features::party::api::leads;
 use crate::outfit::in_suit;
+use crate::registrar::Group;
 use crate::world::{Phase, Reason, SessionId, World};
 
 /// The highest level that a character ever had has to be this.
 const LEVEL: u8 = 20;
+/// The fewest members of a party, and the fewest that come of a guild.
+const PARTY: usize = 5;
+const GUILD: usize = 10;
 
-/// 0x74D3: the character registers, or takes that back.
+/// 0x74D3: the character registers itself, its party or its guild, or takes that back.
 pub(super) fn request(
     world: &mut World,
     session: SessionId,
     request: ArenaRequest,
 ) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let c = &world
+    let id = world
         .player(uid)
         .expect("who asks is in the game")
-        .character;
-    let (id, level) = (c.id, c.max_level);
-    let ArenaRequest::Register { kind, game, .. } = request else {
-        let notice = match rounds::withdraw(world, id) {
+        .character
+        .id;
+    let notice = match request {
+        ArenaRequest::Register {
+            kind,
+            game,
+            members,
+        } => {
+            let entry = Entry {
+                by: id,
+                game,
+                named: members,
+            };
+            match may_register(world, uid, kind, &entry) {
+                Ok(()) => {
+                    rounds::enter(world, kind, entry);
+                    ArenaNotice::Registration {
+                        change: ArenaRegistration::Registered { kind },
+                    }
+                }
+                Err(notice) => notice,
+            }
+        }
+        ArenaRequest::Cancel => match rounds::withdraw(world, id) {
             Some(kind) => ArenaNotice::Registration {
                 change: ArenaRegistration::Canceled { kind },
             },
             None => ArenaNotice::Refused,
-        };
-        notify(world, uid, notice);
-        return Ok(());
-    };
-    let refused = if rounds::is_registered(world, id) {
-        Err(ArenaNotice::AlreadyRegistered)
-    } else if level < LEVEL {
-        Err(ArenaNotice::LevelTooLow)
-    } else if !rounds::is_open(world, kind, game) {
-        Err(ArenaNotice::Shut)
-    } else {
-        may_come(world, uid, kind)
-    };
-    let notice = match refused {
-        Ok(()) => {
-            rounds::enter(world, id, kind, game);
-            ArenaNotice::Registration {
-                change: ArenaRegistration::Registered { kind },
-            }
-        }
-        Err(notice) => notice,
+        },
     };
     notify(world, uid, notice);
     Ok(())
+}
+
+/// Whether the character `uid` may register for a round of `kind`, or why not. The order is
+/// the original's [F OpenVSRO, e404152d5].
+fn may_register(
+    world: &World,
+    uid: u32,
+    kind: ArenaKind,
+    entry: &Entry,
+) -> Result<(), ArenaNotice> {
+    let c = &world.player(uid).ok_or(ArenaNotice::Busy)?.character;
+    let is_master = || world.member_class(Group::Guild, entry.by) == 2;
+    let refusal = if rounds::is_registered(world, entry.by) {
+        ArenaNotice::AlreadyRegistered
+    } else if c.max_level < LEVEL {
+        ArenaNotice::LevelTooLow
+    } else if !rounds::is_open(world, kind, entry.game) {
+        ArenaNotice::Shut
+    } else if kind == ArenaKind::Party && !leads(world, uid) {
+        ArenaNotice::NoLeader
+    } else if kind == ArenaKind::Guild && !is_master() {
+        ArenaNotice::NoMaster
+    } else if let Err(notice) = may_come(world, uid, kind) {
+        notice
+    } else if kind == ArenaKind::Party && world.comrades(uid).len() < PARTY {
+        ArenaNotice::PartyTooSmall
+    } else if kind == ArenaKind::Guild && entry.named.len() < GUILD {
+        ArenaNotice::GuildTooSmall
+    } else {
+        return Ok(());
+    };
+    Err(refusal)
+}
+
+/// The unique ids of those that `entry` brings into a round of `kind` and that are in the game:
+/// the party in which who registered it is now, or who it named, as far as they are of its guild.
+pub(super) fn crew(world: &World, kind: ArenaKind, entry: &Entry) -> Vec<u32> {
+    let Some(uid) = uid_of(world, entry.by) else {
+        return vec![];
+    };
+    match kind {
+        ArenaKind::Random | ArenaKind::Job => vec![uid],
+        ArenaKind::Party => world.comrades(uid),
+        ArenaKind::Guild => {
+            let guild = world.guild_of(uid);
+            let named = entry.named.iter().filter_map(|id| uid_of(world, *id));
+            let its = named.filter(|uid| guild.is_some() && world.guild_of(*uid) == guild);
+            its.collect()
+        }
+    }
 }
 
 /// Whether the character `uid` may come into an arena for a round of `kind`, or why not: it is

@@ -466,13 +466,24 @@ fn answer(command: &str, running: &Running) -> Value {
             }
         }
         Some("arena") => {
-            let kind = match command.split_whitespace().collect::<Vec<_>>()[..] {
-                [_, "random"] => ArenaKind::Random,
-                _ => return json!({"ok": false, "error": "usage: arena random"}),
+            let usage =
+                || json!({"ok": false, "error": "usage: arena <random|party|guild|job> [now]"});
+            let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+            let kind = match args.first() {
+                Some(&"random") => ArenaKind::Random,
+                Some(&"party") => ArenaKind::Party,
+                Some(&"guild") => ArenaKind::Guild,
+                Some(&"job") => ArenaKind::Job,
+                _ => return usage(),
             };
-            match running.act(move |world| server::open_arena(world, kind)) {
+            let turned = match args[1..] {
+                [] => running.act(move |world| server::open_arena(world, kind)),
+                ["now"] => running.act(move |world| server::hurry_arena(world, kind)),
+                _ => return usage(),
+            };
+            match turned {
                 Some(true) => json!({"ok": true}),
-                _ => json!({"ok": false, "error": "it is open already, or there is no arena"}),
+                _ => json!({"ok": false, "error": "it is so already, or there is no arena"}),
             }
         }
         Some(what @ ("applications" | "taxes")) => {
