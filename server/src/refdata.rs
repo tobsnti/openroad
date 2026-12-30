@@ -322,9 +322,8 @@ pub struct AttackSkill {
     pub weight: u32,
     /// Whether it is cast at a target. One that is not hits around its caster.
     pub targeted: bool,
-    /// How far it brings its caster at once, if it is cast at a place on the ground
-    /// (`'tele'`, second) [F OpenVSRO, e404152d5].
-    pub leaps: Option<f32>,
+    /// How it brings its caster to another place, if it does.
+    pub leaps: Option<Leap>,
     /// Where it hits others than its target.
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
@@ -336,6 +335,24 @@ impl AttackSkill {
     pub fn is_for_itself(&self) -> bool {
         self.calls || self.turns.is_some()
     }
+}
+
+/// How a skill brings its caster to another place at once, `far` units off at the most
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leap {
+    pub far: f32,
+    pub kind: LeapKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeapKind {
+    /// Along the ground to a place on it, as everyone sees (`'tele'`).
+    Run,
+    /// To a place on the ground, where it is seen at once (`'tel2'`).
+    Teleport,
+    /// Along the ground up to its target, which it hits (`'tel3'`).
+    Charge,
 }
 
 /// How much more an attack threatens a monster than its hits deal, by its `'tant'` or
@@ -2098,7 +2115,7 @@ fn passives(row: &SkillDataRow) -> Passives {
 
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    let leaps = row.param_arg("tele", 1).map(|far| far as f32);
+    let leaps = leap(row);
     let first = |key| u32::try_from(row.param_after(key).unwrap_or(0)).ok();
     let (sure, of_most_hp) = (first("pdmg")?, first("pdm2")?);
     let bare = row.param("att").is_none();
@@ -2131,10 +2148,22 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
-        targeted: row.target_required() && leaps.is_none(),
+        targeted: row.target_required() && leaps.is_none_or(|leap| leap.kind == LeapKind::Charge),
         leaps,
         area: area(row, 1),
         curse: curse(row),
+    })
+}
+
+fn leap(row: &SkillDataRow) -> Option<Leap> {
+    let kinds = [
+        ("tele", LeapKind::Run),
+        ("tel2", LeapKind::Teleport),
+        ("tel3", LeapKind::Charge),
+    ];
+    kinds.into_iter().find_map(|(key, kind)| {
+        let far = row.param_arg(key, 1)? as f32;
+        Some(Leap { far, kind })
     })
 }
 

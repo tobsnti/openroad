@@ -928,6 +928,12 @@ A character sees what it could walk straight up to. An attack on anything else i
 (0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
 a wall, as in the original.
 
+A skill may bring who casts it to another place (`AttackSkill::leaps`): to one on the ground that
+the client asks for, or up to the target it charges at. `end` in
+`server/src/features/combat/leap.rs` says where that is: no further than the skill reaches, and
+before the first wall or shut gate on the way. A charge hits before it brings anyone there. So it
+is told in one frame, and what follows from the hit comes after the new place.
+
 A dungeon may have floors above each other. Nobody goes for, hits or picks up what is on
 another one than its own (`on_one_floor` in `server/src/walk.rs`). Everybody is still shown it.
 A monster lets go of a target that got there, unless its straight way leads after it, as on a

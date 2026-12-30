@@ -16,7 +16,7 @@ mod afterimage;
 mod hit_effects;
 mod hit_shakes;
 pub(crate) mod hit_sounds;
-mod leap;
+pub(crate) mod leap;
 mod orbs;
 
 use packets::agent::prelude::{
@@ -349,7 +349,7 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
-                    (leap::run_leaps, leap::trail_leaps)
+                    (leap::run_leaps, leap::leave_trails)
                         .chain()
                         .after(on_object_action_update),
                     tell_refused_actions,
@@ -824,10 +824,7 @@ fn on_object_action_update(
             }
             continue;
         };
-        if let ActionKind::Attack {
-            damage: Some(damage),
-        } = kind
-        {
+        if let Some(damage) = kind.damage() {
             if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                 continue;
             }
@@ -866,6 +863,15 @@ fn on_object_action_update(
                 }
             }
         }
+        // A ghost walk shows what it does by itself ([`leap::run_leaps`]).
+        if let ActionKind::Leap {
+            runs: true,
+            damage: None,
+            ..
+        } = kind
+        {
+            continue;
+        }
         // Of an attack that the data has no look for a blow is seen all the same.
         let spec = resolve_online_swing(*skill_id, &skill_data, &skill_effects).or_else(|| {
             let blow = OnlineSwingSpec {
@@ -874,13 +880,9 @@ fn on_object_action_update(
             };
             matches!(kind, ActionKind::Attack { .. }).then_some(blow)
         });
-        let damage = match kind {
-            ActionKind::Attack { damage } => damage.as_ref(),
-            // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071. A leap has none
-            // ([`leap::run_leaps`]).
-            ActionKind::None | ActionKind::Teleport { .. } => None,
-        };
+        // kind-None cast starts (and self-buffs): skill presentation
+        // only, the damage follows in 0xB071.
+        let damage = kind.damage();
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,
         // off the packet itself, rather than off the swing presentation — every
@@ -1335,10 +1337,7 @@ fn on_skill_end(
                 target,
                 kind,
             } => {
-                if let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                {
+                if let Some(damage) = kind.damage() {
                     if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                         continue;
                     }
@@ -1349,10 +1348,7 @@ fn on_skill_end(
                 if local_uid.is_some() && info.as_ref().map(|i| i.source) == local_uid {
                     local_ends.write(LocalCastEnded);
                 }
-                let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                else {
+                let Some(damage) = kind.damage() else {
                     continue;
                 };
                 let queued = queue_damage_popups(
