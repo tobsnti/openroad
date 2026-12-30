@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 
 use glam::Vec2;
 use packets::agent::party::PartySetup;
+use sro_textdata::nest::RefHive;
 
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, MANGNYANG};
@@ -145,6 +146,36 @@ fn a_hive_of_one_has_its_monster_in_any_of_its_nests() {
         assert!(DELAY.contains(&(back - 150)), "{back}");
     }
     assert!(places.len() > 1, "{places:?}");
+}
+
+/// Two players stay at the nest of one monster. That is a crowd for it: the next one comes
+/// after 70 of its 100 s.
+#[test]
+fn a_crowd_at_a_nest_brings_the_next_monster_sooner() {
+    let refdata = field(1, |nest| {
+        nest.delay = (100, 100);
+        nest.crowd = Some(RefHive {
+            id: 2,
+            by_players: 1,
+            count: 0,
+            monsters_per_player: 1.0,
+            speed_step: 30,
+            speed_most: 80,
+            world: 1,
+            hatches: 1,
+        });
+    });
+    let cast = ["Hero", "Rin"].map(|name| character(name, 100.0, 100.0));
+    let (mut world, _) = shard(refdata, |_| {}, cast.into());
+    let (uid, _) = world.monsters().next().unwrap();
+    die(&mut world, uid);
+    let [(0, 1), (gone, 0), (back, 1)] = counts(&mut world, 2500)[..] else {
+        panic!("one comes back");
+    };
+    assert!(
+        (70 * 30 + 1..=71 * 30).contains(&(back - gone)),
+        "{gone} {back}"
+    );
 }
 
 /// A nest that has nothing but champions, which attack of themselves. Each

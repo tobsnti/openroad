@@ -40,6 +40,8 @@ pub struct Nest {
     pub delay: (u32, u32),
     /// The hive whose nests together have at most so many monsters.
     pub hive: Option<(u32, u32)>,
+    /// Its hive, if players at the nests of that shorten their delays.
+    pub crowd: Option<RefHive>,
     /// Whether its monsters come up once, `count` of them, and none for a dead one.
     pub once: bool,
     /// Whether it has no monsters until something wakes it.
@@ -160,6 +162,7 @@ impl Nest {
             spread: 0.0,
             delay: (8, 12),
             hive: None,
+            crowd: None,
             once: false,
             asleep: false,
             tactics: Tactics::default(),
@@ -263,6 +266,7 @@ impl Tables {
     /// Tells `nest` what `row` and `tactics` say of it. A limited hive lets neither a
     /// nest sleep nor its monsters come up only once [F OpenVSRO, e404152d5].
     fn tell(&self, nest: &mut Nest, row: &RefNest, tactics: &RefTactics) {
+        let crowd = self.hives.get(row.hive).filter(|hive| hive.by_players == 1);
         let hive = self.hives.get(row.hive).filter(|hive| hive.count > 0);
         let champions = self.tactics.get(tactics.champion);
         nest.position.heading = row.heading;
@@ -270,6 +274,7 @@ impl Tables {
         nest.spread = row.spawn_radius as f32;
         nest.delay = (row.delay_min, row.delay_max);
         nest.hive = hive.map(|hive| (hive.id, hive.count));
+        nest.crowd = crowd.copied();
         nest.once = hive.is_none() && row.respawn == 0;
         nest.asleep = hive.is_none() && row.kind != 0;
         nest.tactics = Tactics::of(tactics, row);
@@ -313,7 +318,7 @@ mod tests {
 
     /// Two rows of `npcpos.txt` and the nest of the first: 15 monsters within
     /// 500 units, the next one after 8 to 12 s, at most 130 with those of its
-    /// hive. They stray 400 units, see 100, follow for 300 and attack of
+    /// hive, which is for crowds. They stray 400 units, see 100, follow for 300 and attack of
     /// themselves. Of 101 of them 10 are champions or giants, which see 150 and
     /// stray half as far again. The second row's nest names a tactics that is
     /// missing.
@@ -325,7 +330,7 @@ mod tests {
         let plain = data.nests.clone();
         let nests = "36\t2\t1\t25000\t979\t0\t1419\t-16385\t400\t500\t10\t8\t12\t15\t0\t1\t0\n\
                      37\t2\t9\t25000\t100\t0\t100\t0\t400\t500\t10\t8\t12\t15\t0\t1\t0\n";
-        let hives = "2\t0\t130\t0\t0\t0\t0\t1\t1\tname\n";
+        let hives = "2\t1\t130\t20\t30\t80\t0\t1\t1\tname\n";
         let tactics = tactics("1", "100", "0", "3") + &tactics("3", "150", "1", "0");
         data.add_nests([nests, hives, &tactics, ""]).unwrap();
         let own = Tactics {
@@ -351,6 +356,16 @@ mod tests {
             spread: 500.0,
             delay: (8, 12),
             hive: Some((2, 130)),
+            crowd: Some(RefHive {
+                id: 2,
+                by_players: 1,
+                count: 130,
+                monsters_per_player: 20.0,
+                speed_step: 30,
+                speed_most: 80,
+                world: 1,
+                hatches: 1,
+            }),
             tactics: own,
             champions: Some((10, theirs)),
             ..plain[0]
@@ -399,8 +414,8 @@ mod tests {
     }
 
     /// The user's 12,110 nests of monsters have one each at most, or 53,895
-    /// together with the tables of `docs/shard-export.md`, and 9,752 of them
-    /// have champions and giants then.
+    /// together with the tables of `docs/shard-export.md`. Of the nests 9,752 have
+    /// champions and giants then, and 15,853 of the monsters come sooner for a crowd.
     #[test]
     #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
     fn the_users_nests() {
@@ -410,13 +425,15 @@ mod tests {
         let nests = data.nests.iter();
         let nests = nests.filter(|nest| data.monster(nest.ref_id).is_some());
         let most: u32 = nests.clone().map(|nest| nest.count).sum();
+        let crowded = nests.clone().filter(|nest| nest.crowd.is_some());
+        let crowded: u32 = crowded.map(|nest| nest.count).sum();
         let special = nests.filter(|nest| nest.champions.is_some_and(|(share, _)| share > 0));
         let exported = dir.join(NEST_FILES[0]).exists();
         let expected = if exported {
-            (53_895, 9_752)
+            (53_895, 9_752, 15_853)
         } else {
-            (12_110, 0)
+            (12_110, 0, 0)
         };
-        assert_eq!((most, special.count()), expected);
+        assert_eq!((most, special.count(), crowded), expected);
     }
 }
