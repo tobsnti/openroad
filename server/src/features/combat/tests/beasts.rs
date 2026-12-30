@@ -1,6 +1,7 @@
 //! A transport in a fight, by itself and under its rider: the states a hit brings, the pill
 //! against them, and a hit that throws it.
 
+use packets::agent::entity_spawn::{parse_group_spawn, SpawnedEntity};
 use packets::agent::ingame::{EntitySpeedUpdate, MovementRequest};
 use packets::agent::pet::{PetActionRequest, PetMountRequest};
 use packets::agent::prelude::{ItemUseEffect, ItemUseRequest, BARS_FLAG_BAD_STATUS};
@@ -18,7 +19,7 @@ use crate::features::testing::transport::{
     add_cow, add_transport, call_transport, transport_is_out, SUITS,
 };
 use crate::features::testing::{
-    character, frames, of, record, row, send, shard, steps, teleport, wire, REGION,
+    character, frames, of, row, send, shard, steps, teleport, wire, REGION,
 };
 use crate::outfit::SUIT_SLOT;
 use crate::store::{Character, Item};
@@ -245,6 +246,21 @@ fn a_stunned_transport_neither_fights_nor_follows() {
     }
 }
 
+/// The record of `uid` in the group (0x3017, 0x3019) of all that stands around, which the
+/// client of `session` was sent as its character arrived.
+fn grouped(world: &mut World, session: SessionId, uid: u32) -> SpawnedEntity {
+    let seen = frames(world, session);
+    let mut pairs = seen.windows(2);
+    let group = pairs.find(|pair| pair[0].0 == 0x3017 && pair[0].1[0] == 1);
+    let [begin, records] = [0, 1].map(|at| &group.expect("something stands around")[at].1);
+    let count = u16::from_le_bytes([begin[1], begin[2]]);
+    let tables = world.refdata().spawn_tables();
+    let shown = parse_group_spawn(records, true, count, &tables).spawns;
+    let mut shown = shown.into_iter();
+    let own = shown.find(|shown| shown.unique_id == uid);
+    own.expect("it is in the group")
+}
+
 /// Who comes later is shown in what motion one stands, and at what pace it acts.
 #[test]
 fn who_comes_later_is_shown_the_state_of_a_transport() {
@@ -253,7 +269,7 @@ fn who_comes_later_is_shown_the_state_of_a_transport() {
         scene.is_hit();
         let ada = scene.ada.0;
         teleport(&mut scene.world, ada, 969.0, 1449.0);
-        let shown = record(&mut scene.world, ada, scene.cow).state.unwrap();
+        let shown = grouped(&mut scene.world, ada, scene.cow).state.unwrap();
         assert_eq!((shown.motion_state, shown.hwan_speed), (motion, pace));
     }
 }

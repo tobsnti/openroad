@@ -9,11 +9,12 @@ use bevy::prelude::*;
 use super::cast::{
     wind_up, OneShotCastEffect, SkillSwingStarted, EMISSION_LINGER_SECS, SRO_MIRROR,
 };
+use super::cut::swung;
 use super::flight::{Arrow, Goal, Place, Shot};
 use super::hold::{hold, HeldFor, HeldFrom, OffBone, OverHead};
 use super::sounds::sound_in;
 use crate::assets::efp::JMXVEFF;
-use crate::assets::textdata::skilleffect::{Cut, EffectPhase, SkillEmission, SkillEntry};
+use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::SkeletonBinding;
 use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::hit_sounds::Fighter;
@@ -87,7 +88,7 @@ struct Cast<'a> {
 
 impl Cast<'_> {
     /// When what a row of `phase` shows or sounds like begins, in seconds after the cast.
-    /// `None` for the phases of a buff, which `spawn_buff_auras` shows.
+    /// `None` for the phases of a buff, which `spawn_buff_phase` shows.
     fn begins_at(&self, phase: EffectPhase, start_event: u32) -> Option<f32> {
         let swing = self.swing;
         match phase {
@@ -250,53 +251,94 @@ impl Cast<'_> {
     }
 }
 
-/// Starts all that a skill shows and sounds like, each row of it at its time.
 pub(super) fn spawn_cast_effects(
     mut started: MessageReader<SkillSwingStarted>,
-    tables: Res<Tables>,
-    bodies: Bodies,
-    others: Query<&RemoteEntity>,
-    asset_server: Res<AssetServer>,
-    mut commands: Commands,
+    mut effects: CastEffects,
 ) {
     for swing in started.read() {
+        effects.start(swing);
+    }
+}
+
+/// All that a skill shows and sounds like.
+#[derive(SystemParam)]
+pub(super) struct CastEffects<'w, 's> {
+    tables: Res<'w, Tables>,
+    bodies: Bodies<'w, 's>,
+    others: Query<'w, 's, &'static RemoteEntity>,
+    asset_server: Res<'w, AssetServer>,
+    commands: Commands<'w, 's>,
+}
+
+impl CastEffects<'_, '_> {
+    /// Shows that of `codename` from `owner` to `target`, though nobody casts it: `owner` goes
+    /// on with what it does.
+    pub(super) fn show(&mut self, codename: &str, owner: Entity, target: Entity) {
+        let swing = SkillSwingStarted {
+            owner,
+            wrapper: self.bodies.model(owner),
+            skill_id: None,
+            codename: codename.to_string(),
+            charge_secs: 0.0,
+            hit_times: Vec::new(),
+            duration_secs: 0.0,
+            waits: false,
+            target: Some(target),
+            flying_speed: None,
+            instance: None,
+            flight_secs: 0.0,
+        };
+        self.start(&swing);
+    }
+
+    /// Starts all of it, each row at its time.
+    fn start(&mut self, swing: &SkillSwingStarted) {
+        let Self {
+            tables,
+            bodies,
+            others,
+            asset_server,
+            commands,
+        } = self;
         let Some(entry) = tables.skill_effects.get(&swing.codename) else {
             warn_once!(
                 "skills: no skilleffect row for codename {} — this cast plays no effects",
                 swing.codename
             );
-            continue;
+            return;
         };
         let target = swing.target.filter(|&target| bodies.heads.contains(target));
         let cast = Cast {
             swing,
             entry,
-            tables: &tables,
-            bodies: &bodies,
+            tables,
+            bodies,
             target: target.unwrap_or(swing.owner),
         };
 
         for sound in &entry.sounds {
             if let Some(begin) = cast.begins_at(sound.phase, sound.start_event) {
                 let delay = begin + sound.delay_ms as f32 / 1000.0;
-                sound_in(delay, swing.wrapper, &sound.path, &mut commands);
+                sound_in(delay, swing.wrapper, &sound.path, commands);
             }
         }
         // The skills of other players do not shake the view.
         let shakes_view = others.get(swing.owner) != Ok(&RemoteEntity::Player);
         for shake in entry.shakes.iter().filter(|_| shakes_view) {
             if let Some(delay) = cast.begins_at(shake.phase, shake.start_event) {
-                shake_in(delay, swing.wrapper, shake.shake, &mut commands);
+                shake_in(delay, swing.wrapper, shake.shake, commands);
             }
         }
 
+        let skill = swing.skill_id;
+        let skill = skill.and_then(|skill| tables.skill_data.get(&(skill as i32)));
+        let weapon = skill.and_then(|skill| skill.required_weapons());
+        let weapon = weapon.map(|(weapon, _)| weapon);
         // What the caster holds that a later row can send off.
         let mut held: Vec<(u8, Entity)> = Vec::new();
-        for row in &entry.emissions {
-            // The cut of a blow that names no angle does not show.
-            if row.act_type == "AT_DMG_POS" && !matches!(row.cut, Some(Cut::Rolled(_))) {
-                continue;
-            }
+        let rows = entry.emissions.iter();
+        for row in rows.filter_map(|row| swung(row, weapon, swing.anim_type)) {
+            let row = &*row;
             let Some(begin) = cast.begins_at(row.phase, row.start_event) else {
                 continue;
             };
@@ -322,7 +364,7 @@ pub(super) fn spawn_cast_effects(
                 let sent = held.iter().position(|&(id, _)| id == row.sends);
                 let mut object = match sent.filter(|_| way.is_some()) {
                     Some(sent) => commands.entity(held.remove(sent).1),
-                    None => cast.object(row, begin, flies, &asset_server, &mut commands),
+                    None => cast.object(row, begin, flies, asset_server, commands),
                 };
                 match cast.held_for(row, begin) {
                     Some(held) => object.insert(held),

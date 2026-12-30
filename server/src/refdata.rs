@@ -12,7 +12,9 @@ use std::path::Path;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
-use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
+use sro_textdata::characterdata::{
+    hp_factor, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
+};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
@@ -93,8 +95,6 @@ pub struct SiegePlace {
     pub name: String,
     /// What stands there at first, a model of characterdata.
     pub structure: u32,
-    /// What a player builds it up to, if one can.
-    pub next: Option<u32>,
 }
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
@@ -588,6 +588,9 @@ pub struct Link {
     pub most: u32,
 }
 
+/// The country of the European player models ([`RefData::country`]).
+pub(crate) const EUROPE: u8 = 1;
+
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
@@ -637,6 +640,8 @@ pub struct RefData {
     battle_ranks: BattleRankTable,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// What each structure there is built up to, by its model.
+    siege_steps: BTreeMap<u32, [Option<u32>; 4]>,
     /// Which fortress a region is of, if it is of one.
     fortress_regions: HashMap<u16, u32>,
     skills: SkillData,
@@ -683,6 +688,7 @@ impl Default for RefData {
             fortresses: Table::default(),
             battle_ranks: BattleRankTable::default(),
             siege_places: Vec::new(),
+            siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -982,7 +988,7 @@ impl RefData {
         name.is_some_and(|name| name.contains("_QT_"))
     }
 
-    /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
+    /// The country of characterdata row `ref_id`: 0 China or [`EUROPE`].
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
     }
@@ -1042,7 +1048,7 @@ impl RefData {
         for region in Table::<Region>::parse(table)?.rows() {
             let id = region.id;
             self.regions.push(id);
-            if EUROPE.contains(&region.land.as_str()) {
+            if EUROPEAN_LANDS.contains(&region.land.as_str()) {
                 self.european.insert(id);
             }
             if region.battlefield {
@@ -1227,7 +1233,7 @@ impl RefData {
         self.passive_boosts
             .extend(passive.filter_map(passive_boosts));
         self.skills.0.extend(rows);
-        self.basic_skills = basic_skills(&self.skills);
+        self.basic_skills = self.skills.basic_attacks();
         Ok(())
     }
 
@@ -1560,8 +1566,8 @@ impl RefData {
     }
 
     /// The basic attack of weapons of type `kind`, from the index
-    /// [`basic_skills`] builds when the table loads: one lookup per swing
-    /// instead of a search through all skills (M9).
+    /// [`SkillData::basic_attacks`] builds when the table loads: one lookup
+    /// per swing instead of a search through all skills (M9).
     fn basic_skill(&self, kind: u8) -> Option<(i32, &SkillDataRow)> {
         let id = *self.basic_skills.get(&kind)?;
         Some((id, self.skills.get(&id)?))
@@ -1831,15 +1837,38 @@ impl RefData {
                 fortress_id: id_of(fortress)?,
                 name: zone.name.clone(),
                 structure: *structures.get(zone.object.as_str())?,
-                next: upgrades.rows().iter().find_map(|row| {
-                    let next = structures.get(row.next.as_str()).copied();
-                    next.filter(|_| row.object == zone.object)
-                }),
             })
         };
         let places = zones.rows().iter().filter_map(place).collect();
+        let steps = upgrades.rows().iter().filter_map(|row| {
+            let model = structures.get(row.object.as_str())?;
+            let next = row.next.each_ref();
+            Some((
+                *model,
+                next.map(|name| structures.get(name.as_str()).copied()),
+            ))
+        });
+        self.siege_steps = steps.collect();
         self.siege_places = places;
         Ok(())
+    }
+
+    /// What the structure `ref_id` of a fortress is built up to by one of its four choices, if it
+    /// has that one.
+    pub(crate) fn built_up(&self, ref_id: u32, choice: u8) -> Option<u32> {
+        *self.siege_steps.get(&ref_id)?.get(usize::from(choice))?
+    }
+
+    /// The structure that `ref_id` was built up from, if it was.
+    pub(crate) fn built_down(&self, ref_id: u32) -> Option<u32> {
+        let mut steps = self.siege_steps.iter();
+        let (model, _) = steps.find(|(_, next)| next.contains(&Some(ref_id)))?;
+        Some(*model)
+    }
+
+    /// What the structure `ref_id` of a fortress costs its guild.
+    pub(crate) fn structure_costs(&self, ref_id: u32) -> Option<StructureCosts> {
+        self.row(ref_id)?.structure_costs()
     }
 
     /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
@@ -1910,7 +1939,7 @@ impl RefData {
 }
 
 /// The lands of `refregion.txt` that are Europe or lie behind it [F OpenVSRO, e404152d5].
-const EUROPE: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
+const EUROPEAN_LANDS: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
 
 /// What the server takes of `row`, a monster's, a mount's or a companion's; `None` for a row
 /// without HP.
@@ -1948,33 +1977,6 @@ fn ordinary(row: &CharacterDataRow) -> MonsterRef {
             _ => None,
         },
     }
-}
-
-/// The basic attack of each weapon type (TypeID4; bare hands are type 1,
-/// which only the punch names): the player skill (`SKILL_`) of level 1 that
-/// is cast, stays out of the skill book (tab 255), needs no mastery level,
-/// and names the type among its cast weapons. The original names its basic
-/// attacks by their codes [V original server]; this rule needs no list of
-/// names. In the user's data it finds one row for each of 15 types, 13 rows
-/// in all, as sword and spear serve two types each. Should two rows name one
-/// type, the lower id wins; 255 is "any second weapon", no type.
-fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
-    let mut index = HashMap::new();
-    for (&id, row) in skills.iter() {
-        let basic = row.code_name().starts_with("SKILL_")
-            && row.basic_level() == 1
-            && row.activity() == 2
-            && row.ui_grid().is_none()
-            && row.mastery_req().is_none_or(|(_, level)| level == 0);
-        let Some((first, second)) = row.required_weapons().filter(|_| basic) else {
-            continue;
-        };
-        for kind in [first, second].into_iter().filter(|&kind| kind != 255) {
-            let entry = index.entry(kind).or_insert(id);
-            *entry = (*entry).min(id);
-        }
-    }
-    index
 }
 
 /// The gear that `row` names (`'reqi'`): its TypeID3 and TypeID4.

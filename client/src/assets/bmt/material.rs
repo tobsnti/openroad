@@ -33,6 +33,12 @@ pub struct JMXVBMT {
     /// map have no entry. Kept so the rim/sheen variants can be built on
     /// demand from the loaded set instead of up front for every material.
     pub diffuse_textures: HashMap<String, Handle<Image>>,
+    /// The labeled sub-asset [`BmtLoader`] builds for each material, keyed by
+    /// [`material_label`]. Held here, as `bevy_gltf`'s `Gltf` holds its
+    /// materials, so that they live as long as the set: Bevy frees a labeled
+    /// asset that nobody holds in the frame its load ends, and a mesh asking
+    /// for it after that reloads the whole file and gets it frames later.
+    pub labeled_materials: HashMap<String, Handle<StandardMaterial>>,
 }
 
 impl JMXVBMT {
@@ -42,6 +48,7 @@ impl JMXVBMT {
         Self {
             materials: read_materials(body, path),
             diffuse_textures: HashMap::new(),
+            labeled_materials: HashMap::new(),
         }
     }
 
@@ -246,6 +253,7 @@ impl AssetLoader for BmtLoader {
         let mut material = JMXVBMT::from(&buf[12..], path);
 
         let mut diffuse_textures = HashMap::new();
+        let mut labeled_materials = HashMap::new();
         for mat in &material.materials {
             // info!("material: {}", &mat.name);
             let image: Handle<Image> = if mat.diffuse_map_is_absolute {
@@ -272,13 +280,14 @@ impl AssetLoader for BmtLoader {
                 // info!("absolute path: {}", &path);
                 load_context.load(path)
             };
-            // let image = load_context.load_direct(path).await?;
-            // let image: Handle<Image> = load_context.load(path);
             let standard_material = mat.to_masked_material(image.clone(), self.cutouts.enabled());
-            load_context.add_labeled_asset(material_label(&mat.name), standard_material);
-            diffuse_textures.insert(material_label(&mat.name), image);
+            let label = material_label(&mat.name);
+            let handle = load_context.add_labeled_asset(label.clone(), standard_material);
+            labeled_materials.insert(label.clone(), handle);
+            diffuse_textures.insert(label, image);
         }
         material.diffuse_textures = diffuse_textures;
+        material.labeled_materials = labeled_materials;
 
         Ok(material)
     }
@@ -584,6 +593,7 @@ mod tests {
                 ..default()
             }],
             diffuse_textures: HashMap::from([(material_label(name), Handle::default())]),
+            labeled_materials: HashMap::new(),
         }
     }
 
@@ -604,6 +614,67 @@ mod tests {
         let mut set = set_with("gyo");
         set.diffuse_textures.clear();
         assert!(set.material_with_texture("gyo").is_none());
+    }
+
+    /// A building that spawns after its set has loaded must find its material
+    /// in place: one that comes frames later stays without the light of the
+    /// day and the snow, which `environment::daylight` gives a part only in
+    /// the frame it appears.
+    #[test]
+    fn a_set_keeps_its_materials_alive() {
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::AssetSourceBuilder;
+        use bevy::asset::AssetPath;
+        use bevy::prelude::{App, AssetApp, Assets};
+
+        // one material record, as `sro_formats::bmt` reads it
+        let string = |s: &str| [&(s.len() as u32).to_le_bytes()[..], s.as_bytes()].concat();
+        let mut bmt = b"JMXVBMT 0102".to_vec();
+        bmt.extend_from_slice(&1u32.to_le_bytes());
+        bmt.extend_from_slice(&string("Wall"));
+        bmt.extend_from_slice(&[0; 4 * 16 + 4 + 4]); // colours, power, flag
+        bmt.extend_from_slice(&string("wall.ddj"));
+        bmt.extend_from_slice(&[0; 4 + 3]);
+        let dir = Dir::default();
+        dir.insert_asset(std::path::Path::new("mtrl/x.bmt"), bmt);
+
+        let mut app = App::new();
+        app.register_asset_source(
+            "data",
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: dir.clone() })),
+        )
+        .add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<JMXVBMT>()
+        .init_asset_loader::<BmtLoader>();
+        let set = app
+            .world()
+            .resource::<AssetServer>()
+            .load::<JMXVBMT>("data://mtrl/x.bmt");
+        for _ in 0..400 {
+            app.update();
+            if app.world().resource::<Assets<JMXVBMT>>().contains(&set) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.world().resource::<Assets<JMXVBMT>>().contains(&set));
+        // Bevy drops what nobody holds in the frames after the load
+        app.update();
+        app.update();
+
+        // what the spawn path asks for (`commands::material_asset_path`)
+        let path = AssetPath::from("data://mtrl/x.bmt").with_label(material_label("Wall"));
+        let wall = app
+            .world()
+            .resource::<AssetServer>()
+            .load::<StandardMaterial>(path);
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        assert!(materials.contains(&wall), "the set had to be loaded again");
     }
 
     /// A cut-out texture's alpha is its silhouette, so it may dither; an opaque

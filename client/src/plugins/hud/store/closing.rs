@@ -4,23 +4,23 @@
 //! and so is asked before the store closes `[F OpenVSRO, e404152d5: CGInterface]`.
 
 use bevy::prelude::*;
-use bevy::ui_widgets::Activate;
 
 use packets::agent::ingame::NoticeUpdate;
 
-use super::for_good::ask;
 use super::model::StoreState;
 use crate::net::out::NetOut;
-use crate::plugins::hud::message_box::MessageBoxes;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
+use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
 use crate::plugins::net::entities::NetworkId;
-use crate::scenes::SceneState;
 
 /// 0x300C: the sale of the bargain goods is over [F OpenVSRO, e404152d5].
 const SALE_OVER: u16 = 0x0C0A;
 
-/// Wide enough for the question on two lines, as the original widens the box.
-const WIDTH: i32 = 440;
+const QUESTION: &[UiText] = &[(
+    "UIIT_MSG_SPECIALTY_TRADESHOP_WINDOW",
+    "You cannot purchase bargain priced special goods for 10 minutes if you choose to close the \
+     shop window.",
+)];
 
 /// The bargain goods in the open store.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,61 +67,47 @@ pub fn close_after_sale(
     }
 }
 
-#[derive(Component)]
-pub struct LeavingBox;
-
-pub fn draw_question(
-    sale: Res<BargainSale>,
-    drawn: Query<Entity, With<LeavingBox>>,
-    mut boxes: MessageBoxes,
-) {
-    if !sale.is_leaving {
-        for old in &drawn {
-            boxes.commands.entity(old).despawn();
-        }
-        return;
-    }
-    if !drawn.is_empty() {
-        return;
-    }
-    let gone_with = DespawnOnExit(SceneState::GameWorld);
-    let root = (LeavingBox, gone_with, Name::from("Leaving Sale"));
-    let words = (
-        "UIIT_MSG_SPECIALTY_TRADESHOP_WINDOW",
-        "You cannot purchase bargain priced special goods for 10 minutes if you choose to close \
-         the shop window.",
-    );
-    let Some([yes, no]) = ask(&mut boxes, root, WIDTH, &[words]) else {
-        return;
-    };
-    boxes.commands.entity(yes).observe(on_yes);
-    boxes.commands.entity(no).observe(on_no);
-}
-
-fn on_yes(
-    _: On<Activate>,
+/// Ask the player who wants to leave after buying some, and take the question back when the store
+/// closes anyway. A yes ends the talk, a no keeps the store open.
+pub fn ask_before_leaving(
+    mut sale: ResMut<BargainSale>,
+    mut question: ResMut<YesNo>,
+    mut answers: MessageReader<Answered>,
     out: NetOut,
     ids: Query<&NetworkId>,
     mut dialog: ResMut<NpcDialogState>,
 ) {
-    end_talk(&out, &ids, &mut dialog);
-}
-
-fn on_no(_: On<Activate>, mut sale: ResMut<BargainSale>) {
-    sale.is_leaving = false;
+    if sale.is_changed() {
+        if sale.is_leaving {
+            question.ask(Asker::LeavingSale, QUESTION);
+        } else {
+            question.withdraw(Asker::LeavingSale);
+        }
+    }
+    for answer in answers.read() {
+        if answer.asker != Asker::LeavingSale {
+            continue;
+        }
+        if answer.yes {
+            end_talk(&out, &ids, &mut dialog);
+        } else {
+            sale.is_leaving = false;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy::ui_widgets::Activate;
     use bytes::Bytes;
 
-    use super::super::for_good::{NO, SECTION, SHOWN, WORDS, YES};
     use super::super::model::close_store_with_dialog;
     use super::super::ui::testing::store_of;
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
+    use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
     use crate::plugins::hud::npc_dialog::model::{DialogPage, TRADE};
+    use crate::plugins::hud::yes_no::testing::{file_comes, the_box, NO, WORDS, YES};
 
     const TRADER: u32 = 3;
 
@@ -156,22 +142,25 @@ mod tests {
                         close_store_with_dialog,
                         forget_with_store,
                         close_after_sale,
-                        draw_question,
+                        ask_before_leaving,
                     )
                         .chain(),
                 );
+            the_box(&mut app);
             let (code, tail) = (SALE_OVER, Bytes::new());
             app.world_mut()
                 .write_message(NoticeUpdate::Raw { code, tail });
             app.update();
             if bought {
-                file_comes(&mut app, SECTION, SHOWN);
+                file_comes(&mut app);
                 let words = text_on(app.world_mut(), WORDS).expect("the question");
                 assert!(words.starts_with("You cannot purchase bargain priced special goods"));
             }
             if let Some(answer) = answer {
                 let entity = control(app.world_mut(), answer).expect("the box is drawn");
                 app.world_mut().trigger(Activate { entity });
+                // the answer is read in the next frame, and the store closes in the one after it
+                app.update();
             }
             app.update();
 

@@ -57,6 +57,8 @@ use bevy::text::EditableText;
 use bevy::ui::ComputedStackIndex;
 use bevy::ui_widgets::Activate;
 
+use crate::windows::WindowClosing;
+
 /// Marks a window root that Escape may close, and names the control it uses.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct HudWindow {
@@ -211,10 +213,11 @@ fn clear_enter_consumed(mut consumed: ResMut<EnterConsumed>) {
     }
 }
 
-/// Escape closes the focused window, if one is open.
+/// Escape closes the focused window, if one is open; one that fades out is
+/// closed already.
 pub fn close_focused_window_on_esc(
     keys: FocusKeys,
-    windows: Query<(&HudWindow, &ComputedStackIndex, &Node, &Visibility)>,
+    windows: Query<(&HudWindow, &ComputedStackIndex, &Node, &Visibility), Without<WindowClosing>>,
     mut consumed: ResMut<EscConsumed>,
     mut commands: Commands,
 ) {
@@ -243,7 +246,7 @@ pub fn close_focused_window_on_esc(
 /// dialog the player just dismissed.
 pub fn confirm_focused_dialog_on_enter(
     keys: FocusKeys,
-    dialogs: Query<(&HudDialog, &ComputedStackIndex, &Node, &Visibility)>,
+    dialogs: Query<(&HudDialog, &ComputedStackIndex, &Node, &Visibility), Without<WindowClosing>>,
     mut consumed: ResMut<EnterConsumed>,
     mut commands: Commands,
 ) {

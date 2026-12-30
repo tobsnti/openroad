@@ -4,6 +4,22 @@ Interface Text
 // gives only its rect (a placement, §6.1.6). The section line is where the
 // window stands, counted from the middle of the screen (WindowPlace::ScreenCenter).
 // As in the original's files, the first block lies on top.
+
+// The image code check (class CIFConfirmbox). Section MainBox of the player's
+// ifconfirmbox.txt has the field, the button, the picture and the texts; its
+// frame stands in section Create, and the block below brings it in, under the
+// others. Herkunft: the host GDR_CMB_CONFIRMBOX (pstitle.txt Validate) has
+// Rect 0,0,1,1, so the data does not say where the box stands; centred on the
+// screen is our convention, as before this window.
+Section = MainBox,"0,0,400,180","0"
+{
+// Herkunft: ifconfirmbox.txt Create has it at 0,0,400,180 already.
+GDR_STA_FRAME:CIFStatic
+{
+Rect=RECT,"0,0,400,180"
+}
+}
+
 // Herkunft: [V capture-orig A-02-login.png, 800x600 client, measured 28-12-2026]:
 // the login window stands centred, its top 7 px below the middle of the screen.
 Section = Login,"0,102,288,191","0"

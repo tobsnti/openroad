@@ -30,7 +30,7 @@ pub struct Account {
     pub weapon: String,
 }
 
-fn place(character: &Value) -> Option<Place> {
+pub fn place(character: &Value) -> Option<Place> {
     let at = character.get("steht")?;
     let number = |key: &str| at.get(key).and_then(Value::as_f64);
     Some(Place {

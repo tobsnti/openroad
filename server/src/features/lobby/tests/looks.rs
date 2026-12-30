@@ -7,10 +7,9 @@ use crate::world::Phase;
 
 /// `ITEM_MALL_CHAR_SKIN_CHANGE_SCROLL` in the itemdata.
 const SCROLL: u32 = 3829;
-/// Models of the sex of [`MODEL`], of the other one, of another country and of no player.
+/// Models of the sex of [`MODEL`], of the other one and of no player.
 const OTHER: u32 = 1908;
 const OTHER_SEX: u32 = 1920;
-const EUROPEAN: u32 = 14717;
 const MONSTER: u32 = 1933;
 
 /// Hero, who has the scroll and is as `dress` makes it, and Kiro beside it.
@@ -20,13 +19,9 @@ fn two(dress: fn(&mut Character)) -> (World, [(SessionId, u32); 2]) {
     let id = SCROLL.to_string();
     let scroll = row(161, &[&[(1, &*id)], &type_ids[..]].concat());
     refdata.add_items(&scroll).unwrap();
-    for (id, country, sex) in [
-        (OTHER, "0", "0"),
-        (OTHER_SEX, "0", "1"),
-        (EUROPEAN, "1", "0"),
-    ] {
+    for (id, sex) in [(OTHER, "0"), (OTHER_SEX, "1")] {
         let id = id.to_string();
-        let kind = [(1, &*id), (9, "1"), (10, "1"), (14, country), (58, sex)];
+        let kind = [(1, &*id), (9, "1"), (10, "1"), (58, sex)];
         let speeds = [(46, "16"), (47, "50")];
         let columns = [&kind[..], &speeds].concat();
         refdata.add_characters(&row(105, &columns)).unwrap();
