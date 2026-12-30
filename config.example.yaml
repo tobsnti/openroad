@@ -438,7 +438,7 @@ graphics:
   # water:
     # quality: high
     # reflection: true
-    # shore_fade: 24.0
+    # shore_fade: 30.0
     # absorption: 1.0
     # How fast the surface flows, as a multiple of the speed the original's own
     # shader was written for (its header names the UV/sec scroll it uploads).

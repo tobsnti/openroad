@@ -3,7 +3,8 @@
 // whatever is really behind the water (refracted by `ior`/`thickness` on the base material)
 // and normal PBR lighting/shadowing still applies unmodified. We only bolt on the parts that
 // turn flat transmissive glass into *moving water*:
-//   1. Scroll the base diffuse UVs over time (animated surface).
+//   1. Tile the base diffuse UVs at the original's period and scroll them over time
+//      (animated surface).
 //   2. Sample a real (procedurally generated, not SRO game data — see
 //      `tools/src/bin/gen_water_normal`) tangent-space ripple normal map at two independently
 //      scrolling octaves, blend their slopes, and rebuild a world-space normal from that.
@@ -67,6 +68,11 @@ var<uniform> water_settings: WaterHqSettings;
 var normal_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var normal_map_sampler: sampler;
+
+// The mesh UV spans one 320-unit block (`water_patch_mesh`); the original repeats its water
+// texture four times per block, every 80 units [F OpenSRO, 5d43ef307: world.ts]. The ripple
+// normals ride on the same UV and shrink with it. Same value as in `water.wesl`.
+const UV_REPEATS_PER_BLOCK: f32 = 4.0;
 
 // March parameters mirror `ScreenSpaceReflections::default()` (10 linear + 5 bisection steps,
 // secant refinement). The assumed surface thickness is in world units, so unlike bevy's
@@ -138,7 +144,9 @@ fn fragment(
     // `in` is declared as the mutable copy, same as Bevy's own pbr.wesl does it.
     var in = vertex_output;
     let t = globals.time;
-    in.uv = in.uv + water_settings.scroll_speed_a * t;
+    // Scale before scrolling: the original's shader adds its scroll to the vertex UV
+    // (`WaterHqSettings::scroll_speed_a`), taken here to be the tiled one [U].
+    in.uv = in.uv * UV_REPEATS_PER_BLOCK + water_settings.scroll_speed_a * t;
 
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = alpha_discard(
