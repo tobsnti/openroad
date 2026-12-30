@@ -708,11 +708,11 @@ To give another quest that asks for one of these:
 5. Fill the column of whatever the texts have wrong. The head of each file says how.
 6. Play the quest from its offer to its reward.
 
-Only what a character did for a quest is stored: its kills, and to whom it went. How far a quest is
-follows from that and from the items in the bag (`Journal::counts` in `journal.rs`), so there is no
-second place that could disagree. `news.rs` has what the client is told when that changes, and
-`matter` in `talk.rs` says what an NPC has to do with a quest of a character: the topic of its talk
-and what it says follow from it.
+Only what a character did for a quest is stored: its kills, to whom it went, and the minutes that it
+has left. How far a quest is follows from that and from the items in the bag (`Journal::counts` in
+`journal.rs`), so there is no second place that could disagree. `news.rs` has what the client is
+told when that changes, and `matter` in `talk.rs` says what an NPC has to do with a quest of a
+character: the topic of its talk and what it says follow from it.
 
 A kill counts for the character whose last hit it was (`hunt.rs`). Whether it was an ordinary
 monster, a champion or a giant matters only where the list tells them apart. Without the tables of
@@ -820,7 +820,24 @@ quest. Some NPCs offer a quest with other words to a character who has done it b
 
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
-then it has no item of its own.
+then it has no item of its own. Where the user's files are wrong about what comes before,
+`quest_takers.tsv` has it (`after`), also how often one has to be done or that one has to be closed.
+
+The player can answer some offers with more than yes and no. `server/data/quest_answers.tsv` has
+what the character says, what the NPC says to that, and which quest it closes to the character. If
+that is the one offered, the answer is a no. With any other it is a yes, and of two ways that a
+chain can go the character has chosen one. A quest that is closed counts as given up.
+
+For some quests a character has only so many minutes (`hours.rs`, `server/data/quest_times.tsv`).
+They pass while it is in the world, and its client is told every ten how many are left (0x30D5).
+Then the quest goes like one that the character gave up, and the player reads why. With one quest
+the time starts with the piece that it asks for, which is worth nothing when it is over. Who has
+such a piece must walk: no gate building, return scroll or call takes the character away, only a
+ferryman does. The quest module says so (`r.must_walk`), and others ask `world.must_walk(uid)`.
+
+The same list has the quests that are given only by day or only by night, by the clock of the world,
+and only to so many characters each time. Who gives one up leaves its place to another. The places
+are not stored: they are all free when the server starts.
 
 ## What a character rides
 
