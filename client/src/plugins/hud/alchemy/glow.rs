@@ -43,33 +43,46 @@ enum Light {
     Working,
     Fused,
     Failed,
+    /// The fuse failed and took the equipment with it.
+    Broken,
 }
 
 impl Light {
-    const ALL: [Self; 3] = [Self::Working, Self::Fused, Self::Failed];
+    const ALL: [Self; 4] = [Self::Working, Self::Fused, Self::Failed, Self::Broken];
 
     /// The light of a fuse that ran. One that was refused or cancelled has none.
     fn of(answer: &AlchemyReinforceResponse) -> Option<Self> {
         match (answer.outcome, answer.error_code) {
             (Some((AlchemyOutcome::Success, _)), _) => Some(Self::Fused),
+            (Some((AlchemyOutcome::Breakdown, _)), _) => Some(Self::Broken),
             (Some(_), _) | (None, Some(ALCHEMY_ERROR_STONE_FAILED)) => Some(Self::Failed),
             _ => None,
         }
     }
 
+    /// The archive has one sheet of a failure, `alcm_effect_fail_1`, so a broken
+    /// equipment shows it too; only the sound tells the two apart.
     fn sheet(self) -> &'static str {
         match self {
             Self::Working => "media://interface/alchemy/alcm_effect_prepare.ddj",
             Self::Fused => "media://interface/alchemy/alcm_effect_success.ddj",
-            Self::Failed => "media://interface/alchemy/alcm_effect_fail_1.ddj",
+            Self::Failed | Self::Broken => "media://interface/alchemy/alcm_effect_fail_1.ddj",
         }
     }
 
+    /// The sheet of a failure is a shadow over the slot, the others are light added to it.
+    fn covers(self) -> bool {
+        matches!(self, Self::Failed | Self::Broken)
+    }
+
+    /// The rows of `effectsound.txt`: a failure that only costs the elixir is
+    /// `SND_ELIXIR_FAILURE`, one that destroys the equipment `SND_ELIXIR_DESTROY`.
     fn sound(self) -> SoundAddress {
         let handle = match self {
             Self::Working => "SND_ELIXIR_USE",
             Self::Fused => "SND_ELIXIR_SUCCESS",
             Self::Failed => "SND_ELIXIR_FAILURE",
+            Self::Broken => "SND_ELIXIR_DESTROY",
         };
         SoundAddress::new("UI", handle)
     }
@@ -211,7 +224,7 @@ pub fn draw_glow(
         if let Some(mut material) = materials.get_mut(&material.0) {
             let picture = SHEET.rect_at((time.elapsed() - since).as_secs_f32());
             material.picture = picture.min.extend(picture.max.x).extend(picture.max.y);
-            material.cover = f32::from(u8::from(light == Light::Failed));
+            material.cover = f32::from(u8::from(light.covers()));
             material.sheet = sheets[light as usize].clone();
         }
     }
@@ -265,10 +278,37 @@ mod test {
         let (fused, failed) = (lit(Light::Fused, 300), lit(Light::Failed, 300));
         assert_eq!(answered(ran(AlchemyOutcome::Success)), fused);
         assert_eq!(answered(ran(AlchemyOutcome::Failure)), failed);
-        assert_eq!(answered(ran(AlchemyOutcome::Breakdown)), failed);
+        assert_eq!(
+            answered(ran(AlchemyOutcome::Breakdown)),
+            lit(Light::Broken, 300)
+        );
         let refused = |code| answered(AlchemyReinforceResponse::refused(code));
         assert_eq!(refused(ALCHEMY_ERROR_STONE_FAILED), failed);
         assert_eq!(refused(0x5421), None);
         assert_eq!(answered(AlchemyReinforceResponse::cancelled()), None);
+    }
+
+    /// Each light sounds with its own row, a broken equipment with the second failure
+    /// row: the four rows as the player's table has them
+    /// (`server_dep/silkroad/textdata/effectsound.txt:72-75`).
+    #[test]
+    fn a_broken_equipment_sounds_with_its_own_row() {
+        use crate::assets::textdata::effectsound::EffectSoundTable;
+
+        let table = EffectSoundTable::parse(concat!(
+            "\tUI\tSND_ELIXIR_USE\t-\t-\t-\t-\t0\tui\\\tElixir_Use.wav\t50\tuse\t\r\n",
+            "\tUI\tSND_ELIXIR_SUCCESS\t-\t-\t-\t-\t0\tui\\\tElixir_Suc.wav\t100\tsuccess\t\r\n",
+            "\tUI\tSND_ELIXIR_FAILURE\t-\t-\t-\t-\t0\tui\\\tElixir_Fail.wav\t100\tfailure#1\t\r\n",
+            "\tUI\tSND_ELIXIR_DESTROY\t-\t-\t-\t-\t0\tui\\\tElixir_Des.wav\t100\tfailure#2\t\r\n",
+        ))
+        .unwrap();
+        let file = |light: Light| match table.sounds(&light.sound()) {
+            [row] => row.path.as_str(),
+            rows => panic!("{light:?}: {} rows", rows.len()),
+        };
+        assert_eq!(file(Light::Failed), "prim/snd/ui/elixir_fail.wav");
+        assert_eq!(file(Light::Broken), "prim/snd/ui/elixir_des.wav");
+        assert_eq!(Light::Broken.sheet(), Light::Failed.sheet());
+        assert!(Light::Broken.covers());
     }
 }
