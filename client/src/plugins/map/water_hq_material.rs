@@ -71,9 +71,9 @@ pub const ABSORPTION_FULL_DEPTH: f32 = 64.0;
 /// Share of a deep-water pixel that is the lit surface rather than what lies behind it, the
 /// same in both tiers so switching `graphics.water.quality` keeps the water's colour: the low
 /// tier blends its surface at this alpha, the high tier transmits the rest
-/// (`specular_transmission`). 0.75 is the low tier's long-standing alpha; the original draws
-/// its normal water at 180/255 ≈ 0.71 [F OpenSRO, 5d43ef307: world.ts].
-pub const WATER_SURFACE_SHARE: f32 = 0.75;
+/// (`specular_transmission`). The original's number: it draws its normal water at 180/255
+/// times the depth mask behind [`DEFAULT_SHORE_FADE`] [F OpenSRO, 5d43ef307: world.ts].
+pub const WATER_SURFACE_SHARE: f32 = 180.0 / 255.0;
 
 /// `graphics.water.absorption` (0..=1) as bevy's `StandardMaterial::attenuation_distance`.
 ///
