@@ -53,6 +53,7 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
+use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
@@ -1184,6 +1185,7 @@ pub struct Tables {
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
     pub battle_ranks: BattleRankTable,
+    pub berserk_titles: Table<BerserkTitle>,
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
@@ -1288,6 +1290,14 @@ impl Tables {
         let npc = self.character_data.get(&ref_id);
         let npc = npc.and_then(|row| row.fortress());
         self.fortress(npc.or_else(|| self.teleport.owner_fortress(ref_id))?)
+    }
+
+    /// The title that a character of the `model` has with this level of the berserk.
+    pub fn berserk_title(&self, level: u8, model: u32) -> Option<&str> {
+        let model = self.character_data.get(&(model as i32))?;
+        let title = self.berserk_titles.get(level.into())?;
+        self.ui_strings
+            .get(title.texts.get(model.country()? as usize)?)
     }
 
     /// The items of a quest for a character of `country`, which gets them all or chooses one
@@ -1509,6 +1519,9 @@ impl Tables {
                 "siegefortressbattlerank.txt",
             )?)?)
         });
+        let berserk_titles = table("hwanleveldata", || {
+            Ok(Table::parse(&textdata("hwanleveldata.txt")?)?)
+        });
         let fortress_flags = table("force_addobject", || {
             Ok(Table::parse(&textdata("force_addobject.txt")?)?)
         });
@@ -1564,6 +1577,7 @@ impl Tables {
             character_data: ClientCharacterData(character_data),
             character_index,
             battle_ranks: battle_ranks.unwrap_or_default(),
+            berserk_titles: berserk_titles.unwrap_or_default(),
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),

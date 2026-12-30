@@ -276,7 +276,7 @@ impl Plugin for SkillsPlugin {
                         status::sync_ailment_effects,
                         (tempo::on_action_speed, tempo::pace_bodies).chain(),
                         (body::tint_bodies, body::grow_bodies),
-                        berserk::show_berserk,
+                        (berserk::show_berserk, berserk::send_lights).chain(),
                         keep::show_kept,
                     ),
                 )

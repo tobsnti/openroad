@@ -1,5 +1,6 @@
 pub mod academy;
 pub mod agent;
+pub mod berserk;
 pub mod character_info;
 pub mod entities;
 pub mod friend;

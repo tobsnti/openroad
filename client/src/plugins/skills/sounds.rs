@@ -2,7 +2,8 @@
 //! begins, and one when what it sends flying arrives. All of them are heard at who uses
 //! the skill [F OpenVSRO, e404152d5].
 //!
-//! Not heard yet: the end of a buff (`DEACT`) and the way to a far target (`WAIT`).
+//! Not heard yet: the end of a buff (`DEACT`) but for that of a berserk, and the way to a far
+//! target (`WAIT`).
 
 use bevy::prelude::*;
 
