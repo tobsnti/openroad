@@ -448,11 +448,11 @@ fn an_account_is_in_the_world_once() {
     assert_eq!(world.phase(first), Some(Phase::Lobby(ADA)));
     refused(&mut world, tickets[2]);
 
-    // The client stops reading and is cut off. Its character is still here.
+    // The client stops reading and is cut off. Its session is still here.
     for _ in 0..=outbox::CAPACITY {
         world.send(first, Packet::LogoutSuccess(Default::default()));
     }
-    assert_eq!(world.phase(first), None);
+    assert!(world.take_events().contains(&Event::Overflowed(first)));
     refused(&mut world, tickets[3]);
 
     world.disconnect(first);
