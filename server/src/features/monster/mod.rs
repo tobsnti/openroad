@@ -6,6 +6,7 @@
 //! and kills, and that is `features/combat`, which the core may not name (ADR
 //! 0016).
 
+mod crowd;
 mod fight;
 mod life;
 mod raid;

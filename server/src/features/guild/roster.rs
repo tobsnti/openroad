@@ -12,7 +12,7 @@ use packets::Packet;
 use super::codes::MEMBER_FULL;
 use super::crest::{self, Crest};
 use super::election::Election;
-use super::history::Spending;
+use super::history::{self, Spending};
 use super::level::Level;
 use super::storage::Holder;
 use super::war::{self, War};
@@ -40,8 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0013_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
-    r.guilds(|world, uid| Some(guild_of(world, uid)?.0), shown, set_post);
-    r.guild_name(name_of);
+    r.guilds(number_of, shown, set_post, history::spend);
 }
 
 /// The guilds by their number.
@@ -123,6 +122,11 @@ pub(super) fn class(world: &World, character: u32) -> u8 {
     }
 }
 
+/// For [`Registrar::guilds`]. `character` is its id in the store.
+fn number_of(world: &World, character: u32) -> Option<u32> {
+    world.state::<Guilds>().of.get(&character).copied()
+}
+
 /// For [`Registrar::guilds`].
 fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     let guild = world.state::<Guilds>().open.get(number)?;
@@ -130,6 +134,7 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     Some(KnownGuild {
         name: &guild.name,
         level: guild.level,
+        points: guild.points,
         master: &master.name,
         crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),
@@ -148,12 +153,6 @@ fn set_post(world: &mut World, number: u32, character: u32, post: u8) {
     let change = GuildMemberChange::post(post);
     let member_id = character;
     tell(world, number, GuildUpdate::Member { member_id, change });
-}
-
-/// For [`Registrar::guild_name`]. `character` is its id in the store.
-fn name_of(world: &World, character: u32) -> &str {
-    let number = world.state::<Guilds>().of.get(&character);
-    number.map_or("", |number| &guild(world, *number).name)
 }
 
 /// The number of the guild with this name, in small letters or capital ones. That the

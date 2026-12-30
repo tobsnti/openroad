@@ -279,14 +279,14 @@ fn come_up(world: &mut World, uid: u32, item: Item) {
     let carried = pet.bag.iter().filter_map(|item| held_item(item, world));
     let body = CosBody {
         hp,
-        unk_b: 0,
+        mp: 0,
         growth,
-        unk_f: Some(pet.settings),
+        settings: Some(pet.settings),
         name: Some(pet.name),
         inventory_size,
         items: carried.collect(),
-        unk_g: Some(uid),
-        unk_h: Some(item.slot),
+        owner: Some(uid),
+        summon_slot: Some(item.slot),
     };
     let Some(session) = world.session_of(uid) else {
         return;

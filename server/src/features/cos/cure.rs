@@ -2,10 +2,8 @@
 //! takes its states off it, and grass of life wakes a dead pet, which its own item can call
 //! again then. All of this is the original's [F OpenVSRO, e404152d5].
 
-use std::collections::HashMap;
-
 use packets::agent::pet::CosKind;
-use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
+use sro_textdata::itemdata::Waiting;
 
 use super::hunger::WEAK;
 use super::pets::{stored_mut, tell_state, Pets};
@@ -13,22 +11,17 @@ use super::rent::{in_bag, summoner};
 use super::{beside, first_of};
 use crate::features::combat::api as combat;
 use crate::registrar::Registrar;
-use crate::tick::STEPS_PER_SECOND;
+use crate::waits;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    r.state::<Potions>();
     r.item_on((3, 3, 1, 4), may_heal, heal);
     r.item_on((3, 3, 1, 6), may_wake, wake);
     r.item_on((3, 3, 2, 7), may_cure, cure);
-    r.on_leave(|world, uid| {
-        world.state_mut::<Potions>().0.remove(&uid);
-    });
 }
 
-/// The step from which on a character may give its COS the next potion.
-#[derive(Default)]
-struct Potions(HashMap<u32, u64>);
+/// The potions for a COS.
+const POTION: Waiting = Waiting::Kind((3, 3, 1, 4));
 
 // Why an item does nothing for a COS (0xB04C).
 const GIVES_NO_HP: u16 = 2;
@@ -38,14 +31,10 @@ const NOT_IN_BAG: u16 = 0x1806;
 
 /// Whether the character `uid` can give the COS `target` the potion `ref_id` now.
 fn may_heal(world: &World, uid: u32, ref_id: u32, target: u32) -> Result<(), u16> {
-    let ready = world.state::<Potions>().0.get(&uid);
+    waits::may_use(world, uid, POTION)?;
     let on_foot = beside(world, uid, target);
     let ridden = world.mount(uid).is_some_and(|mount| mount.uid == target);
     first_of([
-        (
-            ready.is_some_and(|ready| *ready > world.steps()),
-            ITEM_USE_ERROR_REUSE_DELAY,
-        ),
         (combat::potion_hp(world, uid, ref_id) == 0, GIVES_NO_HP),
         (on_foot.is_none() && !ridden, NOT_ITS_OWN),
         (
@@ -55,11 +44,10 @@ fn may_heal(world: &World, uid: u32, ref_id: u32, target: u32) -> Result<(), u16
     ])
 }
 
-/// The potion `ref_id` works at once, and as well as it would on the owner `uid`.
+/// The potion `ref_id` works at once, and as well as it would on the owner `uid`, who can give
+/// the next after 1.1 s.
 fn heal(world: &mut World, uid: u32, ref_id: u32, target: u32) {
-    const REUSE: u64 = 11 * STEPS_PER_SECOND / 10;
-    let next = world.steps() + REUSE;
-    world.state_mut::<Potions>().0.insert(uid, next);
+    waits::begin(world, uid, POTION, 1_100);
     let healed = combat::potion_hp(world, uid, ref_id);
     if let Some(pet) = world.companion_mut(target) {
         pet.hp = pet.data.max_hp.min(pet.hp + healed);

@@ -27,7 +27,8 @@
 
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
-// x = blur radius in UV (= fraction of the box height), y = linear brightness
+// x = blur radius in UV (= fraction of the box height), y = linear brightness,
+// z = opacity (a fade's, `backdrop_follows_fade`)
 @group(1) @binding(0) var<uniform> settings: vec4<f32>;
 @group(1) @binding(1) var art: texture_2d<f32>;
 @group(1) @binding(2) var art_sampler: sampler;
@@ -68,5 +69,5 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         let uv = clamp(in.uv + vec2(cos(a), sin(a)) * r, vec2(0.0), vec2(1.0));
         acc += textureSampleLevel(art, art_sampler, uv, lod).rgb;
     }
-    return vec4(acc / f32(TAPS + 1) * brightness, 1.0);
+    return vec4(acc / f32(TAPS + 1) * brightness, settings.z);
 }

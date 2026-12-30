@@ -1056,14 +1056,11 @@ pub struct ServerEventUpdate {
 /// It snows everywhere as long as this event runs.
 pub const SNOW_EVENT: u32 = 1;
 
-/// 0x3077 — CharacterFinished: the join-time cooldown replay. Two
-/// count-prefixed lists — item cooldowns then skill cooldowns, keyed by ref-id
-/// (openroad RE wave A3 / skrillax `item_cooldowns` + `skill_cooldowns`).
-/// Captured body was `00 00` — both lists empty (a fresh char with nothing on
-/// cooldown) — so only the two-empty-list shell is capture-VERIFIED. The
-/// per-entry [`Cooldown`] record is UNVERIFIED (no on-cooldown capture).
-/// Relevant to EP-07 (item use / cooldowns). Confidence: MEDIUM (name from
-/// openroad RE only; join-timing and the two-list shape are confirmed).
+/// 0x3077 — CharacterFinished: how long the items and the skills that a
+/// character used before it came into the world still wait, in two
+/// count-prefixed lists. The original keeps the waits of five minutes and more
+/// for this [F OpenVSRO, e404152d5]. The captured body was `00 00`, both lists
+/// empty; the name is ours.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct CharacterFinished {
     pub item_cooldown_count: u8,
@@ -1076,8 +1073,8 @@ pub struct CharacterFinished {
     pub skill_cooldowns: Vec<Cooldown>,
 }
 
-/// One cooldown entry — UNVERIFIED `{ ref_id, cooldown }` (per the A3 RE
-/// prediction); no non-empty capture exists to confirm it.
+/// An item or a skill that still waits, and the milliseconds that are left
+/// [F OpenVSRO, e404152d5]. No capture has one.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct Cooldown {
     pub ref_id: u32,

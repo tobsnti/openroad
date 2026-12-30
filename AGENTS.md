@@ -27,7 +27,10 @@
 - Tools and CLIs live in `tools/`.
 - Every received network packet is dumped to `packet_dump/<opcode>.log` (one timestamped
   hex line per packet, gitignored). Use these dumps to analyze packet payloads offline
-  instead of requiring a live server session.
+  instead of requiring a live server session. At 256 MiB the folder is closed as
+  `packet_dump.<UTC time>/` and a new one begins; older frames are there. With a closed
+  folder that has no `exported` file in it, the client stops dumping
+  (`client/src/plugins/net/packet_dump.rs`, `docs/RUNNING.md`).
 - The client sends a packet with `NetOut::send` (`client/src/net/out.rs`), from a system or an
   observer. The packet's row in `packets!` names the server it goes to.
 - **Every system under `client/src/plugins/net/**` must run without the HUD.** The headless

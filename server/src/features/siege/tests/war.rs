@@ -8,8 +8,9 @@ use packets::agent::ingame::{
 use packets::agent::siege::LastName;
 
 use super::applications::joins;
-use super::structures::{built, structure, GATE, HEART, INSIDE, OUTSIDE, TOWER};
+use super::structures::{built, structure, GATE, HEART, INSIDE, LIGHTNING_TOWERS, OUTSIDE, TOWER};
 use super::*;
+use crate::features::siege::structures::{build_up, place_of};
 use crate::features::siege::war::{begin, end};
 use crate::features::testing::fight::{attack, over, refused};
 use crate::features::testing::{steps, REGION};
@@ -79,17 +80,20 @@ fn everybody_hears_of_a_war_and_who_is_in_a_fortress_of_its_structures() {
     assert!(!begin(&mut world, 0));
     assert!(begin(&mut world, 2));
     assert!(!begin(&mut world, 2), "there is one");
+    for who in [hero, kiro] {
+        assert_eq!(heard(&mut world, who), [SiegeUpdate::WarBegins]);
+    }
+    steps(&mut world, 60 * STEPS_PER_SECOND);
     let told = heard(&mut world, hero);
-    assert_eq!(told[0], SiegeUpdate::WarBegins);
-    let SiegeUpdate::Structures { structures, .. } = &told[1] else {
-        panic!("{told:?}");
+    let of_structures = |update: &SiegeUpdate| match update {
+        SiegeUpdate::Structures { structures, .. } => Some(structures.clone()),
+        _ => None,
     };
+    let structures = told.iter().find_map(of_structures).unwrap();
     let places: Vec<_> = structures.iter().map(|s| (s.place, s.hp)).collect();
     let whole = [(84, 936_000), (85, 464_000), (88, 936_000), (127, 0)];
     assert_eq!(places, whole);
-    assert_eq!(heard(&mut world, kiro), [SiegeUpdate::WarBegins]);
-    steps(&mut world, 60 * STEPS_PER_SECOND);
-    let hears = heard(&mut world, hero).len();
+    let hears = told.len();
     assert_eq!(hears, 4, "twice of its structures, and who defends it");
     let ends_soon = SiegeUpdate::WarEndsInOneMinute;
     assert_eq!(heard(&mut world, kiro), [ends_soon]);
@@ -168,11 +172,14 @@ fn a_structure_is_struck_from_its_edge_and_for_a_share_of_the_attack() {
 }
 
 /// Its last tower falls: the heart can be struck three minutes later. Kiro takes its last HP,
-/// but Zoe's guild has done more to it.
+/// but Zoe's guild has done more to it. The tower is one step back then.
 #[test]
 fn a_fortress_falls_to_the_guild_that_did_the_most_to_its_heart() {
     let (mut world, [hero, kiro, zoe, _]) = war();
-    let [heart, tower] = [HEART, TOWER].map(|id| structure(&world, id));
+    let place = place_of(&world, 85).unwrap().clone();
+    build_up(&mut world, &place, LIGHTNING_TOWERS[0]);
+    heard(&mut world, hero.0);
+    let [heart, tower] = [HEART, LIGHTNING_TOWERS[0]].map(|id| structure(&world, id));
     fells(&mut world, kiro.0, tower);
     let falls = SiegeUpdate::StructureChanged {
         fortress_id: 1,

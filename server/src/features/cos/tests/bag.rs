@@ -120,7 +120,7 @@ fn a_pet_keeps_its_bag_and_what_it_is_set_to() {
     };
     let body = data.body(CosKind::GrabPet, world.refdata().items());
     let body = body.expect("the client can read it");
-    assert_eq!((body.unk_f, body.inventory_size), (Some(0x83), SIZE));
+    assert_eq!((body.settings, body.inventory_size), (Some(0x83), SIZE));
     let carried: Vec<_> = body
         .items
         .iter()

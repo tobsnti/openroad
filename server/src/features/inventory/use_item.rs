@@ -18,6 +18,7 @@ use crate::layer::Layer;
 use crate::outfit::worn_suit;
 use crate::registrar::{ItemUse, Phases, Registrar};
 use crate::store::{Item, BAG_START};
+use crate::waits;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -130,6 +131,7 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
             let effect = Packet::ItemUseEffect(ItemUseEffect { unique_id, ref_id });
             let observers = world.observers(unique_id);
             world.broadcast(&observers, effect);
+            waits::begin_item(world, uid, ref_id);
             if remaining == 0 {
                 let gone = InventoryOperationResponse {
                     result: 1,
@@ -199,7 +201,8 @@ fn leads_back(world: &World, uid: u32, named: Option<u32>) -> Result<Destination
 /// Takes one from the stack in the slot of `uid`'s bag that is asked for if its module lets it be
 /// used now, or if it is a return scroll that the character may read: the item's
 /// ref, what is left, the slot emptied at 0, and what it does; or the code of the
-/// refusal. An item that stays loses none.
+/// refusal. Whether it still waits is asked before all that its kind asks
+/// [F OpenVSRO, e404152d5]. An item that stays loses none.
 fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u16, Use), u16> {
     let slot = request.slot();
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
@@ -214,6 +217,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
     if player.dead && row.and_then(|row| row.type_ids()) != Some(RAISES) {
         return Err(DEAD);
     }
+    waits::may_use_item(world, uid, ref_id)?;
     let den = row.and_then(|row| row.den_gate());
     let reverse = row.and_then(|row| row.type_ids()) == Some(REVERSE);
     let scroll = row

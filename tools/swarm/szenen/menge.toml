@@ -1,0 +1,17 @@
+# A crowd: everybody stands where `swarm welt --per-square <bots>` put it, all in one square of the server's sight, so that
+# each sees every other; now and then one takes a few steps about its place (40 units, so the crowd stays in its square)
+# or plays an emote. For pictures of many players at once. The centre only counts for a bot without a place.
+name = "menge"
+region = 25000
+x = 969
+y = 0
+z = 1419
+own_place = true
+radius = 40
+beat_ms = 2500
+emotes = [1, 2, 3, 4]
+
+[weights]
+stand = 8
+walk = 1
+emote = 1

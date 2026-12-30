@@ -181,6 +181,7 @@ impl OptionsTab {
                     window_mode_override: window_mode,
                     ..VideoOptions::default()
                 };
+                crate::plugins::options_video::reset_extras(options);
             }
             OptionsTab::Audio => options.audio = AudioOptions::default(),
             OptionsTab::Game => {
@@ -711,6 +712,9 @@ mod test {
         edited
             .extras
             .insert(Extra::CautionPercent.key().to_string(), 30.0);
+        edited
+            .extras
+            .insert(Extra::RenderScale.key().to_string(), 1.5);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -726,9 +730,20 @@ mod test {
                 tab == OptionsTab::Game,
                 "{tab:?}"
             );
-            // the Warning rows are on the Game tab, and keep their choice in
-            // `extras`, outside the group Default replaces
-            assert_eq!(opts.extras == d.extras, tab == OptionsTab::Game, "{tab:?}");
+            // the Warning rows are on the Game tab and the Render Scale row is
+            // on the Video tab; both keep their choice in `extras`, outside the
+            // group Default replaces
+            let kept = |extra: Extra| opts.extras.contains_key(extra.key());
+            assert_eq!(
+                kept(Extra::CautionPercent),
+                tab != OptionsTab::Game,
+                "{tab:?}"
+            );
+            assert_eq!(
+                kept(Extra::RenderScale),
+                tab != OptionsTab::Video,
+                "{tab:?}"
+            );
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");
             assert_eq!(
                 opts.camera == d.camera,

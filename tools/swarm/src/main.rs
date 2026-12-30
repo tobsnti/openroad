@@ -8,6 +8,7 @@
 //! swarm run --welt <fixture.json> [--bots N] [--verhalten platz | --scene FILE]
 //!           [--host 127.0.0.1] [--port 4011] [--first K] [--prefix schwarm]
 //!           [--hold SECONDS] [--pause-ms 50] [--admin SOCKET]
+//! swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json
 //! ```
 //! It logs in the accounts of the world file the server got (`accounts.rs`), one
 //! every `--pause-ms` (20 a second: the handshake has a time limit), lets them
@@ -22,6 +23,7 @@ mod fight;
 mod link;
 mod probe;
 mod scene;
+mod welt;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,9 +36,11 @@ use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 2] = [
+const SCENES: [(&str, &str); 4] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
+    ("verteilt", include_str!("../szenen/verteilt.toml")),
+    ("menge", include_str!("../szenen/menge.toml")),
 ];
 
 #[derive(Default)]
@@ -276,8 +280,16 @@ fn main() {
                 std::process::exit(2);
             }
         },
+        Some("welt") => match welt::options(&args[1..]).and_then(|o| welt::build(&o)) {
+            Ok(world) => println!("{world:#}"),
+            Err(why) => {
+                eprintln!("swarm: {why}");
+                std::process::exit(2);
+            }
+        },
         _ => {
             eprintln!("usage: swarm run --welt <fixture.json> [--bots N] [--verhalten platz | --scene FILE] [--host H] [--port P] [--first K] [--prefix P] [--hold S] [--pause-ms MS]");
+            eprintln!("       swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json");
             std::process::exit(2);
         }
     }

@@ -412,17 +412,21 @@ impl Inventory {
         }
     }
 
-    /// `seconds` go by for every pet that is rented.
-    pub fn run_rents(&mut self, seconds: u32) {
+    /// `seconds` go by for every pet that is rented. Says whether a minute ended for one.
+    pub fn run_rents(&mut self, seconds: u32) -> bool {
+        let mut minute_ended = false;
         for item in self.slots.iter_mut().flatten() {
             if let ItemTypeData::CosPet {
                 rent_seconds: Some(left),
                 ..
             } = &mut item.data
             {
-                *left = left.saturating_sub(seconds);
+                let after = left.saturating_sub(seconds);
+                minute_ended |= after / 60 != *left / 60;
+                *left = after;
             }
         }
+        minute_ended
     }
 
     /// For how many seconds the pet that is out is rented yet.
@@ -622,6 +626,11 @@ mod test {
         assert_eq!(inventory.rent_left(), Some(2));
         inventory.run_rents(5);
         assert_eq!(inventory.rent_left(), Some(0));
+        inventory.set_rent(2, 61);
+        assert_eq!(
+            [1, 1].map(|second| inventory.run_rents(second)),
+            [false, true]
+        );
     }
 
     fn item(slot: u8, ref_id: u32, stack: Option<u16>) -> InventoryItem {
