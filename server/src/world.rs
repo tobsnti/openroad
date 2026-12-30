@@ -33,7 +33,7 @@ use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
 use crate::sight::{self, Region, Square};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store};
-use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::tick::{Part, Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
 
@@ -854,6 +854,12 @@ impl World {
     /// Advance the world by one step of [`crate::tick::STEP`]: in each
     /// [`Stage`] first what is called here, then the modules' timers.
     pub fn step(&mut self) {
+        self.step_in_parts(|_| ());
+    }
+
+    /// [`World::step`], which tells `done` after each part of the step which one it was:
+    /// for whoever measures them.
+    pub fn step_in_parts(&mut self, mut done: impl FnMut(Part)) {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         let mut entered = Vec::new();
@@ -869,7 +875,9 @@ impl World {
             let zone = walk.and_then(|walk| self.refdata.ground.entered(walk, from, to));
             entered.extend(zone.map(|zone| (*uid, zone.to_owned())));
         }
+        done(Part::Own("characters walk"));
         sight::update(self, &crossed);
+        done(Part::Own("sight of the characters"));
         let mut crossed = Vec::new();
         self.walking.retain(|uid| {
             let Some(monster) = self.monsters.get_mut(uid) else {
@@ -884,18 +892,21 @@ impl World {
             }
             monster.walk.is_some()
         });
+        done(Part::Own("monsters walk"));
         sight::walkers_crossed(self, crossed);
+        done(Part::Own("sight of the monsters"));
         for uid in stopped {
             self.tell_stop(uid);
         }
         for (uid, zone) in entered {
             self.walked_into(uid, &zone);
         }
-        self.run_timers(Stage::Movement);
-        self.run_timers(Stage::Combat);
-        self.run_timers(Stage::World);
-        self.run_timers(Stage::Timers);
-        self.run_timers(Stage::Ai);
+        done(Part::Own("walks end"));
+        self.run_timers(Stage::Movement, &mut done);
+        self.run_timers(Stage::Combat, &mut done);
+        self.run_timers(Stage::World, &mut done);
+        self.run_timers(Stage::Timers, &mut done);
+        self.run_timers(Stage::Ai, &mut done);
         let late = |s: &Session| s.phase == Phase::Title && self.step - s.since >= LOGIN_STEPS;
         let late: Vec<SessionId> = self
             .sessions
@@ -906,10 +917,14 @@ impl World {
         for session in late {
             self.enter(session, Phase::Closed);
         }
-        self.run_timers(Stage::Deadlines);
+        done(Part::Own("late logins"));
+        self.run_timers(Stage::Deadlines, &mut done);
         self.saving.snapshot(self.step, &self.players);
+        done(Part::Own("snapshot"));
         self.settle();
+        done(Part::Own("settle"));
         self.end_sessions();
+        done(Part::Own("sessions end"));
     }
 
     /// The sessions without a client end whose character is not in the game any more: its
