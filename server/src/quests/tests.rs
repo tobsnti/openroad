@@ -497,6 +497,7 @@ fn the_three() -> [Quest; 3] {
             skill_exp: 0,
             skill_points: 0,
             items: vec![],
+            choice: vec![],
         },
         Quest {
             id: 48,
@@ -517,6 +518,7 @@ fn the_three() -> [Quest; 3] {
             skill_exp: 5000,
             skill_points: 0,
             items: vec![],
+            choice: vec![],
         },
         Quest {
             id: 154,
@@ -537,6 +539,7 @@ fn the_three() -> [Quest; 3] {
             skill_exp: 1500,
             skill_points: 0,
             items: vec![],
+            choice: vec![],
         },
     ]
 }
