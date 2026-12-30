@@ -273,6 +273,9 @@ pub struct AttackSkill {
     pub harmless: bool,
     /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
     pub calls: bool,
+    /// Whether it is a [`Buff`] for the monster that casts it, or for its [`Buff::squad`]. It
+    /// casts it as near to its target as an attack [F OpenVSRO, e404152d5].
+    pub helps: bool,
     /// Which shape a monster has to have to cast it: 0 the first, else one it turns into.
     pub shape: u8,
     /// The shape that it gives the monster that casts it: its `'msch'` of 5 and 6
@@ -448,6 +451,9 @@ pub struct Buff {
     pub reach: f32,
     /// Where those stand that it is on besides its target, or instead of one.
     pub area: Option<Area>,
+    /// Whether it is on all monsters that fight whom its caster, one of them, fights, however
+    /// far away they are (an `'efr'` of shape 7) [F OpenVSRO, e404152d5].
+    pub squad: bool,
     /// Whether it goes on to the party as far as its area reaches while it runs on its
     /// caster, and ends for who leaves it (`'efta'` and an `'efr'` of kind 2).
     pub aura: bool,
@@ -510,6 +516,16 @@ impl Buff {
     /// Whether it runs on whom it is on, or works once.
     pub fn runs(&self) -> bool {
         self.dura_ms.is_some() || self.upkeep.is_some() || self.stays
+    }
+
+    /// The word of its 0xB070 (37 of 37 casts of imbues) [V capture, peer vSRO], and that of a
+    /// heal's, which is an attack's [F OpenVSRO, e404152d5].
+    pub fn word(&self) -> u16 {
+        if self.runs() {
+            0x3000
+        } else {
+            0x3002
+        }
     }
 }
 
@@ -1238,10 +1254,10 @@ impl RefData {
     }
 
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
-    /// rarity, attacks with: its own skills that are attacks, in the order of its
-    /// row, but for those it casts when it appears or dies and those for other
-    /// classes. `'mscc'` has a bit for each class that may use the skill
-    /// [F OpenVSRO, e404152d5].
+    /// rarity, casts in a fight: its own skills that are attacks, that are for itself
+    /// ([`AttackSkill::is_for_itself`]) or that help it, in the order of its row, but for
+    /// those it casts when it appears or dies and those for other classes. `'mscc'` has a
+    /// bit for each class that may use the skill [F OpenVSRO, e404152d5].
     pub fn monster_attacks(&self, ref_id: u32, class: u8) -> Vec<AttackSkill> {
         let own = self.row(ref_id).into_iter();
         let own = own.flat_map(|row| row.default_skills());
@@ -1256,8 +1272,16 @@ impl RefData {
             })
         };
         let own = own.filter(chosen);
-        own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()))
-            .filter(|skill| !skill.harmless || skill.is_for_itself())
+        let own = own.filter_map(|id| self.attack_skill(id, None, &Boosts::default()));
+        let helps = |id| {
+            let buff = self.buff(id);
+            buff.is_some_and(|buff| buff.squad || !buff.targeted)
+        };
+        let own = own.map(|skill| AttackSkill {
+            helps: skill.harmless && helps(skill.cast.skill),
+            ..skill
+        });
+        own.filter(|skill| !skill.harmless || skill.is_for_itself() || skill.helps)
             .collect()
     }
 
@@ -1285,7 +1309,8 @@ impl RefData {
     /// or links (560 rows of a character: 131 ask for a target, 44 go to the party around
     /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
-    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5].
+    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
+    /// monsters, 38 are for a [`Buff::squad`].
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -1293,6 +1318,7 @@ impl RefData {
         let heals = row.param("heal").is_some();
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
+            "mscc" => true,
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
@@ -1310,7 +1336,8 @@ impl RefData {
             _ => false,
         };
         let all_read = row.params().all(|(key, _)| read(key));
-        let near = row.param("efr").is_none() || area.is_some_and(near);
+        let squad = matches!(row.param("efr"), Some(&[1, 7, _, _, _, 1]));
+        let near = row.param("efr").is_none() || squad || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
@@ -1430,6 +1457,7 @@ impl RefData {
             party_only: row.targets_party_only(),
             reach: row.action_range().unwrap_or(0.0),
             area: area.filter(|_| !imbue),
+            squad,
             aura,
             lies,
             most_defense: most("defp", 2),
@@ -2001,6 +2029,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         hits: row.hit_count(),
         harmless: row.param("att").is_none(),
         calls: row.helpers().next().is_some(),
+        helps: false,
         shape: match row.ai_type() {
             b'X' => 1,
             b'Y' => 2,

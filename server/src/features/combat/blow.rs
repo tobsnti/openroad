@@ -44,6 +44,7 @@ pub(crate) fn register(r: &mut Registrar) {
 pub(crate) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Blows>().dice.remove(&uid);
     ailment::forget(world, uid);
+    buff::forget(world, uid);
 }
 
 #[derive(Default)]
@@ -87,7 +88,7 @@ fn attacks(world: &World, uid: u32) -> Vec<AttackSkill> {
 /// What monster or companion `uid` strikes with next, `gap` from its target's body.
 pub(crate) fn choose(world: &mut World, uid: u32, gap: f32) -> Option<AttackSkill> {
     let mut attacks = attacks(world, uid);
-    attacks.retain(|attack| !attack.is_for_itself());
+    attacks.retain(|attack| !attack.is_for_itself() && !attack.helps);
     draw(world, attacks, gap)
 }
 
@@ -132,6 +133,26 @@ pub(crate) fn cast(world: &mut World, by: u32, id: u32, target: u32) {
     let skill = refdata.attack_skill(id, None, &Boosts::default());
     if let Some(skill) = skill.filter(|skill| !skill.harmless) {
         strike(world, by, target, skill);
+    }
+}
+
+/// Each of the monsters `on` has what the skill `id` of monster `by`, one of them, does for
+/// them: a buff, HP or a cure.
+pub(crate) fn help(world: &mut World, by: u32, id: u32, on: &[u32]) {
+    let Some(buff) = world.refdata().buff(id) else {
+        return;
+    };
+    for uid in on {
+        buff::give(world, by, &buff, (*uid, 100), None);
+        if let (Some(heal), Some(monster)) = (buff.heal, world.monster_mut(*uid)) {
+            let max = monster.data.max_hp;
+            let share = u64::from(max) * u64::from(heal.of_max[0]) / 100;
+            monster.hp = max.min(monster.hp + heal.fixed[0] + share as u32);
+            attack::tell_hp(world, *uid, buff::SOURCE_HEAL);
+        }
+        if let Some(cure) = &buff.cures {
+            ailment::cure(world, *uid, cure);
+        }
     }
 }
 
@@ -330,6 +351,9 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     hitter.hit = boosts.on(Value::Hit, hitter.hit).max(0.0);
     hitter.bonus = boosts.on(bonus, 0.0);
     hitter.deals = boosts.on(Value::Dealt, 1.0);
+    if skill.critical {
+        hitter.critical = boosts.on(Value::Critical, hitter.critical as f32) as i32;
+    }
     let mut parts = [(hitter, target::guard(world, target, &skill))];
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
