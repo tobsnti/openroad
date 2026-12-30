@@ -62,6 +62,9 @@ pub struct Link {
     /// Logical packets sent and received since the handshake.
     pub sent: u64,
     pub received: u64,
+    /// Bytes on the wire since the handshake, frames and headers included.
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
 }
 
 impl Link {
@@ -80,6 +83,8 @@ impl Link {
             buf: Vec::new(),
             sent: 0,
             received: 0,
+            bytes_sent: 0,
+            bytes_received: 0,
         };
         let mut handshake = Handshake::new(private);
         loop {
@@ -104,8 +109,8 @@ impl Link {
                         security.state = SilkroadSecurity::Established;
                     }
                     link.send_raw(COMPLETE, Bytes::new())?;
-                    link.sent = 0;
-                    link.received = 0;
+                    (link.sent, link.received) = (0, 0);
+                    (link.bytes_sent, link.bytes_received) = (0, 0);
                     return Ok(link);
                 }
             };
@@ -146,6 +151,7 @@ impl Link {
             .serialize(Arc::clone(&self.security))
             .map_err(|e| LinkError::Frame(e.to_string()))?;
         self.stream.write_all(&wire)?;
+        self.bytes_sent += wire.len() as u64;
         Ok(())
     }
 
@@ -182,7 +188,10 @@ impl Link {
             let mut chunk = [0u8; 8192];
             match self.stream.read(&mut chunk) {
                 Ok(0) => return Err(LinkError::Closed),
-                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    self.bytes_received += n as u64;
+                    self.buf.extend_from_slice(&chunk[..n]);
+                }
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                     return Ok(None)
                 }
