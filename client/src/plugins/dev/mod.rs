@@ -445,13 +445,12 @@ mod test {
     /// Shipping code must not need a resource that only the `dev_tools` half
     /// of [`DevPlugin`] registers.
     ///
-    /// Bevy does not skip a system whose `Res`/`ResMut` is missing: parameter
-    /// validation fails and the schedule panics, so one such read kills the
-    /// shipped default config on the first frame. That is exactly how
-    /// `RenderDebugSettings` crashed the client while it lived behind the gate
-    /// (see `RenderControlsPlugin`). `make ci` starts the app headless,
-    /// but without game data and without a login, so a system of a later
-    /// scene may not run there; this guards it at the source level instead:
+    /// Bevy does not skip a system whose `Res`/`ResMut` is missing: it
+    /// fails parameter validation and panics, which ends the netcheck
+    /// and fails a test. The game itself logs the failure once and goes
+    /// on without that system. `make ci` starts the app headless, but
+    /// without game data and without a login, so a system of a later scene
+    /// may not run there; this guards it at the source level instead:
     ///
     /// 1. every `#[derive(.. Resource ..)]` type defined under `plugins/dev/`
     ///    that is not on [`UNGATED_DEV_RESOURCES`] is dev-only;
