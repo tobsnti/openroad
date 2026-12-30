@@ -244,9 +244,9 @@ pub(crate) fn given_muster() -> RefData {
 }
 
 /// The three where the soldier hands over a box that Tina takes and answers with a confirmation,
-/// and wants 20 weasels besides, as the special traders of the user's data do. He says another
-/// text where only the kills, only the errand or both are left, one where the bag is too full for
-/// the box, and one where it is for the reward, 5 potions.
+/// and wants 20 weasels besides, as the special traders of the user's data do. He pays 5 potions
+/// and nothing else. He says another text where only the kills, only the errand or both are left,
+/// and one where the bag is too full for the box, which is not the one for the reward.
 pub(crate) fn given_trade() -> RefData {
     let mut tables = tables();
     let (first, second) = (format!("SN_CON_{WEASELS}"), format!("SN_CON_{WEASELS}_2"));
@@ -255,6 +255,7 @@ pub(crate) fn given_trade() -> RefData {
     tables[4] += &text(&second, "Hunt 20 Weasel (%d)");
     tables[5] += &talk(WEASELS, 7..=13);
     tables[3] += &gift("ITEM_ETC_HP_POTION_01", 5);
+    let tables = tables.map(|table| table.replace("1000\t2752\t0", "0\t0\t0"));
     let texts = "1,1,2,3,6,8,12,13,0,0,4,5,7";
     let list = THREE.replacen(
         "\t-\t-\t-\n",

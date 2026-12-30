@@ -10,6 +10,7 @@ mod party;
 mod shrine;
 mod slain;
 mod tools;
+mod trade;
 mod trial;
 mod visits;
 

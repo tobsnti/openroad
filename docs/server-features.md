@@ -662,7 +662,8 @@ To give another quest that asks for one of these:
    what they name is not in the world. It also fails if the quest follows one that is not in the
    list. The server does not start with such a quest, either.
 4. Read what the NPCs say in the user's files. The server goes by the number of these texts, so the
-   usual number of them in another order needs an entry.
+   usual number of them in another order needs an entry. A list has the usual ten texts, or thirteen
+   (see below).
 5. Fill the column of whatever the texts have wrong. The head of each file says how.
 6. Play the quest from its offer to its reward.
 
@@ -701,6 +702,20 @@ the player has selected (`target_npcs` in `journal::record`).
 An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
 can come back.
+
+A quest can send to an NPC and ask for kills besides. Four special traders give such a quest
+(`QNO_TRADE_*`): the trader hands over a box with it, a second NPC takes the box and gives a receipt,
+and the character kills 20 monsters. Then it goes back to the trader, who pays in transport animals
+and in nothing else. Only who wears the suit of a trader gets one, from the level that
+`quest_takers.tsv` names. A special trader sells his goods to who has done his quest
+(`features/npc/special.rs`). `NPC_AM_SPECIAL` has no such quest in the user's data, so he sells to
+everybody.
+
+An NPC says what is left of such a quest: one text while the visit and the kills are, another while
+only the kills are, and another while only the visit is (`Text::RunningHunt`, `Text::RunningWay`).
+Where the bag is too full for what the NPC hands over with the quest, he says `Text::NoRoomParcel`,
+and not the words for the reward (`Text::NoRoom`). These three texts come after the usual ten in the
+list of `quests.tsv`. A list of ten has none of them, and the NPC says the same as always.
 
 For a trial (`trial.rs`) the NPC sends the character into a copy of a world, where a strong monster
 comes up and others help it. The world has the code name of the quest with `INS_` before it. The
