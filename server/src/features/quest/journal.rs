@@ -288,6 +288,7 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     let deeds = goals(quest).map(|(number, goal)| (number, deed(goal)));
     journal.taken.insert(id, deeds.collect());
     let limit = quest.limit.as_ref();
+    let limit = limit.filter(|limit| limit.spoils.is_none());
     journal.left.extend(limit.map(|limit| (id, limit.minutes)));
     let update = QuestJournalUpdate {
         kind: QUEST_UPDATE_ADD,

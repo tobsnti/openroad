@@ -22,7 +22,7 @@ use crate::world::{SessionId, World};
 
 /// The hero has `minutes` for the hunt.
 fn within(minutes: u32) -> RefData {
-    with_givers(given_times(&format!("{minutes}\t7\t-\t-\t-")).unwrap())
+    with_givers(given_times(&format!("{minutes}\t7\t-\t-\t-\t-")).unwrap())
 }
 
 /// What the client is told of the hunt when the hero has it, with the time that is left.
@@ -92,7 +92,7 @@ fn asked(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
 /// world starts at eight, and at eight in the evening the soldier has no mark any more.
 #[test]
 fn a_quest_can_be_for_few_and_only_by_day() {
-    let refdata = with_givers(given_times("-\t-\tday\t1\t8").unwrap());
+    let refdata = with_givers(given_times("-\t-\t-\tday\t1\t8").unwrap());
     let heroes = [("Hero", 350.0), ("Rin", 352.0)].map(|(name, x)| Character {
         level: 5,
         max_level: 5,

@@ -188,7 +188,6 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
     let Some(player) = world.player(uid) else {
         return false;
     };
-    let session = player.session;
     if player.character.free_slots().next().is_none() {
         tell(world, uid, tool.no_room.or(Some(FULL.to_owned())));
         return false;
@@ -205,12 +204,23 @@ fn done(world: &mut World, uid: u32, item: u32) -> bool {
             return false;
         }
     };
-    let Ok(held) = stow(world, uid, Item::one(0, found), GIVEN) else {
+    let has = find(world, uid, found);
+    if has {
+        tell(world, uid, told);
+    }
+    has
+}
+
+/// The character `uid` has a piece more of `item`, if its bag has room for that.
+pub(super) fn find(world: &mut World, uid: u32, item: u32) -> bool {
+    let Some(session) = world.session_of(uid) else {
         return false;
     };
-    tell_given(world, session, &held);
-    tell(world, uid, told);
-    true
+    let held = stow(world, uid, Item::one(0, item), GIVEN);
+    if let Ok(held) = &held {
+        tell_given(world, session, held);
+    }
+    held.is_ok()
 }
 
 /// The character `uid` has `more` of the item `ref_id` in its bag, or fewer. Of a tool that it

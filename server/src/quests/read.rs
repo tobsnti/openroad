@@ -86,7 +86,7 @@ pub(crate) fn read(
         tables.answers.entry(quest).or_default().push(answer);
     }
     for line in tsv::lines(lists.times) {
-        let [quest, times @ ..] = tsv::columns::<6>(line);
+        let [quest, times @ ..] = tsv::columns::<7>(line);
         tables.times.insert(quest, times);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
@@ -179,7 +179,7 @@ struct Tables<'a> {
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
     drops: BTreeMap<&'a str, [&'a str; 2]>,
     answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
-    times: BTreeMap<&'a str, [&'a str; 5]>,
+    times: BTreeMap<&'a str, [&'a str; 6]>,
 }
 
 impl Tables<'_> {
@@ -597,13 +597,14 @@ impl Tables<'_> {
     /// How long a character has for the quest `code`, and to how many it is given, as the list has
     /// it.
     fn times(&self, code: &str) -> Result<(Option<Limit>, Option<Places>), String> {
-        let Some([minutes, over, part, places, full]) = self.times.get(code) else {
+        let Some([minutes, over, spoils, part, places, full]) = self.times.get(code) else {
             return Ok((None, None));
         };
         let limit = |minutes| {
             Ok::<_, String>(Limit {
                 minutes: whole(minutes)?,
                 over: self.key(code, over)?,
+                spoils: listed(spoils).map(|item| self.item(item)).transpose()?,
             })
         };
         let places = |part| {

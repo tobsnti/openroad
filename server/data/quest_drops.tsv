@@ -30,6 +30,7 @@ QNO_KT_ACCESSORY_2	MOB_TK_DEVILEYE=20+MOB_TK_DEVILEYE_CLON=20	-
 QNO_KT_ACCESSORY_3	MOB_TK_BONESOLDIER=20+MOB_TK_BONESOLDIER_CLON=20	-
 QNO_KT_SMITH_2	MOB_TK_DEVILEYE=20+MOB_TK_DEVILEYE_CLON=20	-
 QNO_KT_SMITH_3	MOB_TK_BONESOLDIER=20+MOB_TK_BONESOLDIER_CLON=20	-
+QNO_WC_PRIEST3_1	MOB_DH_NACHAL=20+MOB_DH_NACHAL_CLON=20	-
 #
 # These numbers are from an older version of that server, which asked for other counts of the same
 # things. The counts of today fit them: with both, thirteen of these quests take 500 monsters or 520.

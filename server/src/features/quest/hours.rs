@@ -2,7 +2,7 @@
 //! only by day or only by night.
 //!
 //! Idea: how long a character has left is in its journal, and gets less only while that is in the
-//! world. How many took a quest is the world's, and nothing keeps it: all places are free when the
+//! world. It starts with the quest, or with the piece that it asks for where that spoils. How many took a quest is the world's, and nothing keeps it: all places are free when the
 //! part of the day begins in which it is given, and when the server starts
 //! [F OpenVSRO, e404152d5].
 
@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use super::journal::{self, Journals};
 use super::marks::look_again;
-use super::tools::tell;
+use super::tools::{find, tell};
 use super::{abandon, quest};
 use crate::clock;
 use crate::quests::{Hours, Quest};
@@ -103,11 +103,41 @@ fn pass_minute(world: &mut World) -> Vec<(u32, u32, u32)> {
     told
 }
 
+/// The character `uid` has a piece of the item `ref_id`. If that spoils, the time for its quest
+/// starts.
+pub(super) fn found(world: &mut World, uid: u32, ref_id: u32) {
+    let Some(character) = world.player(uid).map(|player| player.character.id) else {
+        return;
+    };
+    let journal = world.state::<Journals>().0.get(character);
+    let runs = journal.into_iter().flat_map(|journal| {
+        let runs = journal.taken.keys();
+        runs.filter(|id| !journal.left.contains_key(id))
+    });
+    let starts = runs.filter_map(|id| quest(world, *id)).find_map(|quest| {
+        let limit = quest.limit.as_ref()?;
+        let mut goals = journal::goals(quest);
+        let asks = goals.any(|(_, goal)| goal.item() == Some(ref_id));
+        (asks && limit.spoils.is_some()).then_some((quest.id, limit.minutes))
+    });
+    if let Some((id, minutes)) = starts {
+        let journals = &mut world.state_mut::<Journals>().0;
+        if let Some(journal) = journals.get_mut(character) {
+            journal.left.insert(id, minutes);
+        }
+        journal::time_left(world, uid, id, Some(minutes));
+    }
+}
+
 /// The character `uid` has no time left for the quest `id`, which goes like one that it gives up,
 /// but its place in it stays taken.
 fn run_out(world: &mut World, uid: u32, id: u32) {
-    let limit = quest(world, id).and_then(|quest| quest.limit.as_ref());
-    let over = limit.map(|limit| limit.over.clone());
+    let limit = quest(world, id).and_then(|quest| quest.limit.clone());
     abandon::give_up(world, uid, id);
-    tell(world, uid, over);
+    if let Some(limit) = limit {
+        if let Some(item) = limit.spoils {
+            find(world, uid, item);
+        }
+        tell(world, uid, Some(limit.over));
+    }
 }

@@ -3,14 +3,17 @@
 #
 # minutes: how long the character has from when it takes the quest. `-` for as long as it likes.
 # over: the number of the text that it reads when they are over. The quest goes with them.
+# spoils: what the piece that the quest asks for turns into then. The time starts with that piece,
+#   where there is one here, and not with the quest.
 # hours: when it is given by the clock of the world, `day` from 4 to 20 or `night` from 20 to 4. `-`
 #   for a quest that is always given, and to everybody.
 # places: how many characters can take it in one such part of a day. Who gives it up leaves its place
 #   to another.
 # full: the numbers of the texts in which the NPC says that they are taken, as in quests.tsv.
 #
-# quest	minutes	over	hours	places	full
-QNO_WC_GENARAL_SW_1	-	-	day	5	5
-QNO_KT_SOLDIER_WE2_1	-	-	night	20	9
-QNO_WC_SMITH_1	120	7	-	-	-
-QNO_KT_ACCESSORY_1	120	9	-	-	-
+# quest	minutes	over	spoils	hours	places	full
+QNO_WC_GENARAL_SW_1	-	-	-	day	5	5
+QNO_KT_SOLDIER_WE2_1	-	-	-	night	20	9
+QNO_WC_SMITH_1	120	7	-	-	-	-
+QNO_KT_ACCESSORY_1	120	9	-	-	-	-
+QNO_WC_PRIEST3_1	15	8	ITEM_QNO_WC_PRIEST3_1_02	-	-	-

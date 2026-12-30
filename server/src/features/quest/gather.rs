@@ -5,7 +5,7 @@
 use packets::agent::inventory::InventoryOperationResult;
 
 use super::journal::{changed, open};
-use super::{quest, turns};
+use super::{hours, quest, turns};
 use crate::features::inventory::api::{answer, TAKEN};
 use crate::quests::{Goal, Quest, Task};
 use crate::registrar::Registrar;
@@ -79,6 +79,9 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
 /// The character `uid` has `more` of the item `ref_id` in its bag, or fewer. Its
 /// client is told how far its quests are now.
 fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
+    if more > 0 {
+        hours::found(world, uid, ref_id);
+    }
     changed(world, uid, |goal, now| match goal.item() == Some(ref_id) {
         true => now.saturating_add_signed(-more),
         false => now,

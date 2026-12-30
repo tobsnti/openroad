@@ -133,6 +133,9 @@ pub struct Limit {
     pub minutes: u32,
     /// What the player reads when they are over, and the quest with them.
     pub over: String,
+    /// What the piece that the quest asks for turns into then. The time starts with that piece,
+    /// where there is one, and not with the quest.
+    pub spoils: Option<u32>,
 }
 
 /// To how many characters a quest is given, and when.

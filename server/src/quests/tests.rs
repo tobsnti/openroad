@@ -1024,19 +1024,20 @@ fn the_list_says_what_is_given_for_a_time_and_to_a_few() {
     let limit = Limit {
         minutes: 120,
         over: text(7),
+        spoils: None,
     };
-    assert_eq!(read("120\t7\t-\t-\t-"), Ok((Some(limit), None)));
+    assert_eq!(read("120\t7\t-\t-\t-\t-"), Ok((Some(limit), None)));
     let places = Places {
         hours: Hours::Night,
         most: 20,
         full: vec![text(8)],
     };
-    assert_eq!(read("-\t-\tnight\t20\t8"), Ok((None, Some(places))));
+    assert_eq!(read("-\t-\t-\tnight\t20\t8"), Ok((None, Some(places))));
     for wrong in [
-        "long\t7\t-\t-\t-",
-        "120\t10\t-\t-\t-",
-        "-\t-\tnoon\t20\t8",
-        "-\t-\tday\t20\t10",
+        "long\t7\t-\t-\t-\t-",
+        "120\t10\t-\t-\t-\t-",
+        "-\t-\t-\tnoon\t20\t8",
+        "-\t-\t-\tday\t20\t10",
     ] {
         assert!(read(wrong).is_err(), "{wrong}");
     }
