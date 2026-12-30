@@ -788,7 +788,7 @@ struct MovementAnims {
     /// compared the built set against the stance the character now wants.
     /// [`rebuild_stance_on_weapon_change`] does that comparison.
     group: Option<String>,
-    /// The set of a costume that the run clip is from.
+    /// The set of a costume, whose clips go before those of the group.
     costume: Option<CostumeClips>,
 }
 
@@ -1265,7 +1265,14 @@ fn drive_character_animation(
             continue;
         }
 
-        let Some(stand_idx) = resource.find_animation(group, ANIM_TYPE_STAND) else {
+        // The clips of a costume go before those of the weapon: with wings one flies who would
+        // run, and a devil stands and walks as one, too.
+        let costume = costumes.get(entity).ok();
+        let set = costume.map(|clips| clips.0.as_str());
+        let group_for = |typ: u32| resource.group_for(set, group, typ);
+
+        let stand_group = group_for(ANIM_TYPE_STAND);
+        let Some(stand_idx) = resource.find_animation(stand_group, ANIM_TYPE_STAND) else {
             continue;
         };
         let Some(stand_clip) =
@@ -1276,12 +1283,8 @@ fn drive_character_animation(
         // Fall back to the stand clip for weapon stances that have no run animation.
         // (Only stand/run are mapped today; movement uses the server's run speed
         // via `MovementSpeed` — selecting the walk *animation* is a follow-up.)
-        // The clips of a costume go before those of the weapon, and `avatar_wing`, the only set
-        // that costumes name, has this one.
-        let costume = costumes.get(entity).ok();
-        let run_group = costume.map(|clips| clips.0.as_str()).or(group);
         let run_clip = resource
-            .find_animation(run_group, ANIM_TYPE_RUN)
+            .find_animation(group_for(ANIM_TYPE_RUN), ANIM_TYPE_RUN)
             .and_then(|idx| {
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             })
@@ -1289,7 +1292,7 @@ fn drive_character_animation(
         // Optional, unlike stand/run: a group without a WALK clip keeps
         // running, which is what every entity did before #275.
         let walk_clip = resource
-            .find_animation(group, ANIM_TYPE_WALK)
+            .find_animation(group_for(ANIM_TYPE_WALK), ANIM_TYPE_WALK)
             .and_then(|idx| {
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             });
@@ -1303,13 +1306,13 @@ fn drive_character_animation(
         // silently break the animation-gated effects (death smoke on
         // "default"/4). Collect replacement entries for every node we add
         // and swap the library alongside the graph.
-        let group_name = group.unwrap_or("default");
         let mut library_entries: Vec<crate::commands::AnimationLibraryEntry> = Vec::new();
         let library_entry = |anim_type: u32, node: AnimationNodeIndex, events: Vec<AnimEvent>| {
+            let group = group_for(anim_type).unwrap_or("default");
             crate::commands::AnimationLibraryEntry {
-                group: group_name.to_string(),
+                group: group.to_string(),
                 anim_type,
-                label: format!("{group_name}/{anim_type}"),
+                label: format!("{group}/{anim_type}"),
                 node,
                 events,
             }
@@ -1317,28 +1320,28 @@ fn drive_character_animation(
         // Locomotion entries were given an empty event list before #276, which
         // is precisely where the 741 type-2 (footstep-shaped) events live —
         // WALK and RUN. They reach the library now; nothing consumes them yet.
-        let movement_events = |group: Option<&str>, typ: u32| {
+        let movement_events = |typ: u32| {
             resource
-                .find_animation_entry(group, typ)
+                .find_animation_entry(group_for(typ), typ)
                 .map(animation_events)
                 .unwrap_or_default()
         };
         library_entries.push(library_entry(
             ANIM_TYPE_STAND,
             stand,
-            movement_events(group, ANIM_TYPE_STAND),
+            movement_events(ANIM_TYPE_STAND),
         ));
-        let run_events = movement_events(run_group, ANIM_TYPE_RUN);
-        library_entries.push(crate::commands::AnimationLibraryEntry {
-            group: run_group.unwrap_or("default").to_string(),
-            ..library_entry(ANIM_TYPE_RUN, run, run_events)
-        });
+        library_entries.push(library_entry(
+            ANIM_TYPE_RUN,
+            run,
+            movement_events(ANIM_TYPE_RUN),
+        ));
         let walk = walk_clip.map(|clip| {
             let node = graph.add_clip(clip, 1.0, graph.root);
             library_entries.push(library_entry(
                 ANIM_TYPE_WALK,
                 node,
-                movement_events(group, ANIM_TYPE_WALK),
+                movement_events(ANIM_TYPE_WALK),
             ));
             node
         });
@@ -1612,17 +1615,24 @@ fn rebuild_stance_on_weapon_change(
         &PreferredAnimationGroup,
         Has<crate::plugins::cos::RiderOf>,
     )>,
-    wrappers: Query<(&MovementAnims, Option<&CostumeClips>, Has<DeadWrapper>)>,
+    wrappers: Query<(
+        &MovementAnims,
+        Option<&CostumeClips>,
+        Has<DeadWrapper>,
+        Has<OneShotAttack>,
+    )>,
     mut commands: Commands,
 ) {
     for (children, wanted, mounted) in owners.iter() {
         for child in children.iter() {
-            let Ok((anims, costume, dead)) = wrappers.get(child) else {
+            let Ok((anims, costume, dead, one_shot)) = wrappers.get(child) else {
                 continue;
             };
             let built = (anims.group.as_deref(), anims.costume.as_ref());
             let wanted_now = (Some(wanted.0.as_str()), costume);
-            if !stance_is_stale(built, wanted_now, mounted, dead) {
+            // The skill that makes one a devil is cast to its end before the new clips come.
+            let casts = one_shot && built.0 == wanted_now.0;
+            if casts || !stance_is_stale(built, wanted_now, mounted, dead) {
                 continue;
             }
             debug!(

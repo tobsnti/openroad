@@ -38,6 +38,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::FontAssets;
 use crate::core::keys::{FixedKey, FixedKeys};
+use crate::features::devil_spirit::skills::spawn_strip;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::collection;
@@ -243,6 +244,10 @@ const EQUIP_SLOTS: [(u8, f32, f32, &str); 13] = [
     (11, 5.0, 258.0, "l_ring"),
     (12, 141.0, 258.0, "r_ring"),
 ];
+
+/// The slot of the job suit, which shows among the costumes too
+/// `[F OpenVSRO, e404152d5: CIFEquipment::SetAvatarMode]`.
+const JOB_SUIT_SLOT: u8 = 8;
 
 /// The tabs of the bag's pages: x, width, art and the key of the word. The
 /// original makes them in code, and no bag has more pages
@@ -855,6 +860,8 @@ fn spawn_equipment_panel(
                 .observe(avatar::on_avatar_press);
         }
 
+        spawn_strip(panel, asset_server, s);
+
         // equip/avatar view toggle (vanilla shows the *other* view's art)
         let avatar_style = ImageButtonStyle {
             normal: asset_server.load(format!("{EQ_SLOT_DIR}avata_button.ddj")),
@@ -1197,7 +1204,7 @@ pub fn apply_inventory_visibility(
 pub fn apply_avatar_view(
     state: Res<InventoryState>,
     asset_server: Res<AssetServer>,
-    mut equip_cells: Query<&mut Visibility, (With<EquipSlotCell>, Without<AvatarSlotCell>)>,
+    mut equip_cells: Query<(&EquipSlotCell, &mut Visibility), Without<AvatarSlotCell>>,
     mut avatar_cells: Query<&mut Visibility, (With<AvatarSlotCell>, Without<EquipSlotCell>)>,
     mut toggle: Query<(&mut ImageButtonStyle, &mut ImageNode), With<AvatarToggleButton>>,
 ) {
@@ -1205,8 +1212,8 @@ pub fn apply_avatar_view(
         return;
     }
     let avatar = state.avatar_view;
-    for mut visibility in equip_cells.iter_mut() {
-        *visibility = if avatar {
+    for (cell, mut visibility) in equip_cells.iter_mut() {
+        *visibility = if avatar && cell.slot != JOB_SUIT_SLOT {
             Visibility::Hidden
         } else {
             Visibility::Inherited

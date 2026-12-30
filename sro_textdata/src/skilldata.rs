@@ -393,6 +393,12 @@ impl SkillDataRow {
         })
     }
 
+    /// The place of the skill on the strip of a devil's spirit; `None` is the next one
+    /// `[F OpenVSRO, e404152d5: CIFEquipment::SetAvatarSlotItem]`.
+    pub fn ui_row(&self) -> Option<u8> {
+        u8::try_from(self.ui_row).ok().filter(|row| *row != 255)
+    }
+
     /// Key of the skill's learn/study description (`SN_*_STUDY`, col 65) in
     /// the textdata name tables; `None` for the `xxx` placeholder.
     pub fn study_key(&self) -> Option<&str> {

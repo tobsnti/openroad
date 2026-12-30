@@ -309,6 +309,18 @@ impl SroResource {
             .or_else(|| self.find_animation_in_group("default", typ))
     }
 
+    /// The set of a costume where it has a clip of this type, else the `group` of the weapon
+    /// [F OpenVSRO, e404152d5: CCObjCharacter::PlayDefaultAnimation].
+    pub fn group_for<'a>(
+        &self,
+        costume: Option<&'a str>,
+        group: Option<&'a str>,
+        typ: u32,
+    ) -> Option<&'a str> {
+        let has = |set: &&str| self.find_animation_in_group(set, typ).is_some();
+        costume.filter(has).or(group)
+    }
+
     fn find_animation_in_group(
         &self,
         group_name: &str,
@@ -362,6 +374,18 @@ mod test {
         assert_eq!(model.material_set(2), Some(&CHAMPION));
         assert_eq!(model.material_set(1), Some(&OWN));
         assert_eq!(SroResource::default().material_set(0), None);
+    }
+
+    #[test]
+    fn a_costume_goes_before_the_weapon_where_it_has_a_clip() {
+        let body = resource(&[
+            ("sword", &[(ANIM_TYPE_STAND, 0), (ANIM_TYPE_RUN, 1)]),
+            ("avatar_wing", &[(ANIM_TYPE_RUN, 2)]),
+        ]);
+        let (wings, sword) = (Some("avatar_wing"), Some("sword"));
+        assert_eq!(body.group_for(wings, sword, ANIM_TYPE_RUN), wings);
+        assert_eq!(body.group_for(wings, sword, ANIM_TYPE_STAND), sword);
+        assert_eq!(body.group_for(None, sword, ANIM_TYPE_RUN), sword);
     }
 
     /// Shape of a character's "default" group: locomotion plus the reaction
