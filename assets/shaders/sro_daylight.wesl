@@ -31,10 +31,13 @@ var light_picture: texture_2d<f32>;
 var light_picture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102)
 var<storage, read> daylight: Daylight;
+// The ground's tile array; the snow tile is its layer `snow_layer` (`TerrainTileArrays`).
 @group(constants::MATERIAL_BIND_GROUP) @binding(103)
-var snow_tile: texture_2d<f32>;
+var snow_array: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(104)
 var snow_tile_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105)
+var<uniform> snow_layer: u32;
 
 // Snow lies as on the ground (`terrain_splat.wesl`): its tile repeats once per 80 units (splat
 // code 16), and it thins out with the slope until none is left at 60 degrees (`SLOPE_START`).
@@ -63,7 +66,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if daylight.snow.x > 0.0 {
         let up = normalize(in.world_normal).y;
         let cover = daylight.snow.x * saturate((up - SLOPE_START) / (1.0 - SLOPE_START));
-        let white = textureSampleGrad(snow_tile, snow_tile_sampler, ground, dground_dx, dground_dy);
+        let white = textureSampleGrad(
+            snow_array, snow_tile_sampler, ground, snow_layer, dground_dx, dground_dy
+        );
         let base = pbr_input.material.base_color;
         pbr_input.material.base_color = vec4<f32>(mix(base.rgb, white.rgb, cover), base.a);
     }
