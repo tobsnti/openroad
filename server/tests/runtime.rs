@@ -31,7 +31,7 @@ use server::world::{Phase, SessionId, World};
 use sro_net::sequence::Sequence;
 
 mod common;
-use common::{level_10, Wire};
+use common::{level_10, threads, Wire};
 
 /// A running server with `admin` (password `secret`) and Hero, and its store.
 fn server(
@@ -61,6 +61,8 @@ fn config(capacity: u16, handshake: Duration, gateway_idle: Duration) -> Config 
         },
         handshake,
         gateway_idle,
+        // A test's clients all come from one address.
+        per_address: usize::from(capacity),
         ..loopback
     }
 }
@@ -89,7 +91,18 @@ fn identify(client: &mut Wire) {
     assert_eq!(client.recv().0, 0x2001);
 }
 
-/// `admin` logs in at the gateway: where it says the agent is.
+/// `admin` logs in at the gateway, which answers with 0xA102.
+fn ask_to_login(gateway: &mut Wire) {
+    let login = LoginRequest {
+        content_id: 22,
+        username: "admin".to_owned(),
+        password: "secret".to_owned(),
+        shard_id: 64,
+    };
+    gateway.send(0x6102, &bytes(Packet::LoginRequest(login)), true);
+}
+
+/// Where the gateway says the agent is, when `admin` has logged in.
 fn gateway_login(server: &Running) -> LoginInfo {
     let mut gateway = Wire::connect(server.gateway);
     identify(&mut gateway);
@@ -100,13 +113,7 @@ fn gateway_login(server: &Running) -> LoginInfo {
     };
     gateway.send(0x6100, &bytes(Packet::PatchRequest(patch)), true);
     assert_eq!(gateway.recv(), (0xA100, Bytes::from_static(&[0x01])));
-    let login = LoginRequest {
-        content_id: 22,
-        username: "admin".to_owned(),
-        password: "secret".to_owned(),
-        shard_id: 64,
-    };
-    gateway.send(0x6102, &bytes(Packet::LoginRequest(login)), true);
+    ask_to_login(&mut gateway);
     let (opcode, body) = gateway.recv();
     let Ok(Packet::LoginResponse(LoginResponse {
         login_info: Some(agent),
@@ -163,6 +170,24 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "the character enters the game"
+        );
+    }
+
+    // From the next step on the shard list counts it.
+    let mut title = Wire::connect(server.gateway);
+    let mut online = || {
+        title.send(0x6101, &[], false);
+        let (opcode, body) = title.recv();
+        let Ok(Packet::ShardListResponse(list)) = Packet::deserialize(opcode, body) else {
+            panic!("the shard list");
+        };
+        list.shards[0].online_count
+    };
+    let started = Instant::now();
+    while online() != 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the shard list counts the character"
         );
     }
 
@@ -256,8 +281,8 @@ fn a_client_whose_bytes_trickle_in_stays() {
     assert_eq!(slow.recv().0, 0xB007);
 }
 
-/// Each connection binds threads, so a listener holds no more than the
-/// shard's capacity; the next is closed at once.
+/// A listener holds no more connections than the shard's capacity; the next is
+/// closed at once.
 #[test]
 fn a_listener_holds_at_most_the_shards_capacity() {
     let (server, _) = server(2, HANDSHAKE, GATEWAY_IDLE);
@@ -317,8 +342,8 @@ fn send_chat(server: &Running, lines: Range<u32>, len: usize) {
 }
 
 /// A client that takes nothing of what the world sends it is cut off once it is
-/// as far behind as the outbox lets it be, although the thread that writes to
-/// it is stuck in the full socket.
+/// as far behind as the outbox lets it be, although its connection is waiting
+/// for the full socket.
 #[test]
 fn a_client_that_does_not_read_is_cut_off() {
     let (server, _) = server(1, HANDSHAKE, GATEWAY_IDLE);
@@ -343,8 +368,9 @@ fn a_client_whose_socket_is_full_is_cut_off_after_the_idle_time() {
     });
 }
 
-/// The gateway answers on the thread that reads: a client that asks and asks
-/// and never reads leaves it stuck in writing, for the idle time.
+/// The gateway takes no request before the answer to the last one is out: a
+/// client that asks and asks and never reads leaves it waiting, for the idle
+/// time.
 #[test]
 fn a_gateway_client_that_does_not_read_is_cut_off() {
     let (server, _) = server(1, HANDSHAKE, Duration::from_millis(500));
@@ -356,6 +382,51 @@ fn a_gateway_client_that_does_not_read_is_cut_off() {
     let identify = || deaf.client.send(0x2001, b"\x09\x00SR_Client\x00", false);
     while socket.write_all(&identify()).is_ok() {}
     until_a_place_is_free(server.gateway, || {});
+}
+
+/// Nobody waits for clients that do not read, although there is one more of them
+/// than the network has threads.
+#[test]
+fn clients_that_do_not_read_hold_nobody_up() {
+    let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
+    let connect = |_| {
+        let mut client = Wire::connect(server.agent);
+        identify(&mut client);
+        client
+    };
+    let cores = thread::available_parallelism().unwrap().get();
+    let deaf: Vec<Wire> = (0..=cores).map(connect).collect();
+    let mut reads = connect(0);
+    let everybody = 1..=deaf.len() as u32 + 1;
+    server.act(move |world| {
+        for session in everybody {
+            chat(0..1000, 5000).for_each(|line| world.send(SessionId(session), line));
+        }
+    });
+    for line in chat(0..1000, 5000) {
+        assert_eq!(reads.recv(), line.into_serialize());
+    }
+}
+
+/// The title screens go on while logins wait, here for a store that stands
+/// still, although there are more of them than are answered at once.
+#[test]
+fn logins_that_wait_hold_no_other_gateway_client_up() {
+    let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
+    let (go_on, wait) = mpsc::channel::<()>();
+    server.act(|world| {
+        world.ask(Box::new(move |_| {
+            let _ = wait.recv();
+            Ok(None)
+        }))
+    });
+    let mut logins: Vec<Wire> = (0..20).map(|_| Wire::connect(server.gateway)).collect();
+    logins.iter_mut().for_each(ask_to_login);
+    identify(&mut Wire::connect(server.gateway));
+    drop(go_on);
+    for login in &mut logins {
+        assert_eq!(login.recv().0, 0xA102);
+    }
 }
 
 /// A client that reads slowly is not one that does not read: over twice the
@@ -384,7 +455,8 @@ fn a_closed_session_gets_its_last_frames() {
     let (server, _) = server(10, HANDSHAKE, GATEWAY_IDLE);
     let mut behind = Wire::connect(server.agent);
     identify(&mut behind);
-    // Four turns: the thread that writes takes two and is stuck in the first.
+    // Four turns: the first fills the socket, the second waits for the
+    // connection, and the others are still in the session's queue.
     for turn in 0..4 {
         send_chat(&server, turn * 250..(turn + 1) * 250, 5000);
     }
@@ -417,11 +489,11 @@ fn a_frame_too_long_for_the_wire_ends_its_connection_alone() {
     identify(&mut other);
 }
 
-/// A panic on a connection's thread, here out of its notice, ends that
-/// connection like any other end: its place is free again, and its session is
-/// gone from the world with its account.
+/// A panic in a connection, here out of its notice, ends that connection like
+/// any other end: its place is free again, and its session is gone from the
+/// world with its account.
 #[test]
-fn a_panic_on_a_connections_thread_frees_its_place_and_its_session() {
+fn a_panic_in_a_connection_frees_its_place_and_its_session() {
     let (server, _) = noticed(1, HANDSHAKE, GATEWAY_IDLE, |notice| {
         let is_end = matches!(notice, Notice::Ended { .. });
         assert!(!is_end, "the panic of this test");
@@ -558,6 +630,28 @@ fn end_of(test: &str) -> ExitStatus {
     child.kill().unwrap();
     child.wait().unwrap();
     panic!("{test} goes on");
+}
+
+/// Clients cost the server no threads.
+#[test]
+fn a_hundred_clients_run_on_the_threads_of_none() {
+    assert!(end_of("the_server_with_a_hundred_clients").success());
+}
+
+#[test]
+#[ignore = "a child process of a_hundred_clients_run_on_the_threads_of_none"]
+fn the_server_with_a_hundred_clients() {
+    if std::env::var_os(CHILD).is_some() {
+        let (server, _) = server(100, HANDSHAKE, GATEWAY_IDLE);
+        let before = threads();
+        let connect = |_| {
+            let mut client = Wire::connect(server.agent);
+            identify(&mut client);
+            client
+        };
+        let _clients: Vec<Wire> = (0..100).map(connect).collect();
+        assert_eq!(threads(), before);
+    }
 }
 
 /// A store like any other until the server runs, and then one that writes like this. What the
