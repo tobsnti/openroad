@@ -1,0 +1,46 @@
+Interface Text
+// Our sheets of the light on the equipment in the alchemy window. The
+// original's code runs them over the page's GDR_AB_*_PROCESS_DECO, so no
+// file of the player's names them; here each is a control with its art and
+// its animation set (sro_ui::flipbook::Sheet). A block holds only the keys
+// that are read: the light lies on that control of the original, so it has
+// no Rect of its own, and the code decides whether a sheet runs once.
+// Herkunft: [F OpenVSRO, e404152d5] the three sheets, sixteen pictures of
+// 50 ms in four rows of four; the size is the DDS header of the player's
+// files, 256x256 each.
+Section = Light,"0,0,0,0","0"
+{
+// While a fuse is out, again and again.
+ORW_ALCHEMY_WORKING:CIFStatic
+{
+DDJ=STRING,"interface\\alchemy\\alcm_effect_prepare.ddj"
+FrameCount=INTEGER,"16"
+WidthCount=INTEGER,"4"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"256"
+ImageHeight=INTEGER,"256"
+}
+// A fuse that took, once.
+ORW_ALCHEMY_FUSED:CIFStatic
+{
+DDJ=STRING,"interface\\alchemy\\alcm_effect_success.ddj"
+FrameCount=INTEGER,"16"
+WidthCount=INTEGER,"4"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"256"
+ImageHeight=INTEGER,"256"
+}
+// A fuse that failed, once.
+ORW_ALCHEMY_FAILED:CIFStatic
+{
+DDJ=STRING,"interface\\alchemy\\alcm_effect_fail_1.ddj"
+FrameCount=INTEGER,"16"
+WidthCount=INTEGER,"4"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"256"
+ImageHeight=INTEGER,"256"
+}
+}
