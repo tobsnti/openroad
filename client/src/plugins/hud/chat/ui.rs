@@ -34,10 +34,9 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::chat::ChatColors;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::hud::layer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scroll_bar::wheel_way;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::plugins::ui_v2::widgets::label;
 
@@ -107,25 +106,20 @@ const TAB_ART: (f32, f32) = (51.0, 18.0);
 const LAMP_OFFSET: (f32, f32) = (5.0, 6.0);
 const LAMP_SIZE: (f32, f32) = (4.0, 8.0);
 
-/// The dropdown body (`Section = CreateChatMode`, ifchatviewer.txt:435-532):
-/// `GDR_CHAT_MODE_BG_UP` `0,0,136,4` + two 136x20 mid statics +
-/// `GDR_CHAT_MODE_BG_DOWN` `0,24,136,4`, all three the same `chat_window.ddj`
-/// slices the window body uses, and a `0,6,136,20` row box. So: 136 wide,
-/// 4 px caps, one 20 px row per entry.
-const MODE_W: f32 = 136.0;
-const MODE_ROW_H: f32 = 20.0;
-const MODE_CAP_H: f32 = 4.0;
+/// The controls of `Section = CreateChatMode` (ifchatviewer.txt:436-533), the
+/// window the mode button opens: a row box `0,6,136,20`, two caps `0,0,136,4`
+/// and `0,24,136,4`, and two middles that both say `0,0,136,20`.
+const MODE_LIST: &str = "GDR_LIST_CHAT_MODE";
+const MODE_UP: &str = "GDR_CHAT_MODE_BG_UP";
+const MODE_MID: &str = "GDR_CHAT_MODE_BG_MID";
+const MODE_MID_2: &str = "GDR_CHAT_MODE_BG_MID_2";
+const MODE_DOWN: &str = "GDR_CHAT_MODE_BG_DOWN";
 /// Gap between the dropdown's lower cap and the button that opens it.
 /// **openroad choice**: the section's rects are body-local and the data does
 /// not say where the body is anchored (§9) — we hang it directly above its
 /// button, which is where a dropdown that opens upward has to go in a window
 /// sitting on the screen bottom.
 const MODE_POPUP_GAP: f32 = 2.0;
-
-/// chat_window.ddj is 384x12: three 4px slices (up/mid/down), used 381 wide.
-const CHAT_BG: &str = "media://interface/chattingwnd/chat_window.ddj";
-const CHAT_BG_SLICE_W: f32 = 381.0;
-const CHAT_BG_SLICE_H: f32 = 4.0;
 
 const TAB_BG: &str = "media://interface/chattingwnd/chat_tab.ddj";
 
@@ -170,6 +164,18 @@ impl WindowSpec for ChatWindow {
     fn bind(z: &ChatState, b: &mut Bind) {
         b.visible(WHISPER_LIST, z.whisper_panel_open && !z.collapsed);
     }
+}
+
+/// The chat-mode dropdown (`CIFChatModeViewer`), a window of its own above the
+/// chat window's mode button, open while [`open_chat_mode`] says so.
+pub struct ChatModeWindow;
+
+impl WindowSpec for ChatModeWindow {
+    const ID: WindowId = WindowId("chat_mode");
+    const LAYOUT: LayoutRef = LayoutRef::Class("CIFChatModeViewer");
+    type Zustand = ChatState;
+
+    fn bind(_: &ChatState, _: &mut Bind) {}
 }
 
 // --- Markers ----------------------------------------------------------------
@@ -229,9 +235,6 @@ pub struct ChatPenaltyLabel;
 /// `GDR_CHAT_MODE_BTN`: opens/closes the chat-mode dropdown.
 #[derive(Component, Default, Clone)]
 pub struct ChatModeButton;
-/// The dropdown body (`Section = CreateChatMode`), hidden unless open.
-#[derive(Component, Default, Clone)]
-pub struct ChatModePopup;
 /// One selectable entry of the dropdown.
 #[derive(Component, Default, Clone)]
 pub struct ChatModeRow {
@@ -262,6 +265,7 @@ pub fn spawn_chat_window(
 
 pub fn cleanup_chat_window(mut windows: Windows) {
     windows.close(ChatWindow::ID);
+    windows.close(ChatModeWindow::ID);
 }
 
 /// Where a control of the large window stays when the window is smaller:
@@ -284,12 +288,18 @@ fn follows(top: f32, bottom: f32, list: (f32, f32)) -> Follows {
     }
 }
 
-/// Top and bottom edge of a node the window service placed.
-fn edges(node: &Node) -> Option<(f32, f32)> {
-    match (node.top, node.height) {
-        (Val::Px(top), Val::Px(height)) => Some((top, top + height)),
+/// The pixels of a length the window service or [`wire_chat`] set.
+fn px_of(val: Val) -> Option<f32> {
+    match val {
+        Val::Px(px) => Some(px),
         _ => None,
     }
+}
+
+/// Top and bottom edge of a node the window service placed.
+fn edges(node: &Node) -> Option<(f32, f32)> {
+    let (top, height) = (px_of(node.top)?, px_of(node.height)?);
+    Some((top, top + height))
 }
 
 /// The window was built: its bottom goes onto the underbar, its controls
@@ -368,7 +378,6 @@ pub fn wire_chat(
                 node.top = Val::Auto;
             }
         }
-        let left = node.left;
         if top >= folded {
             commands.entity(entity).insert(Folds);
         }
@@ -392,17 +401,6 @@ pub fn wire_chat(
                     .entity(entity)
                     .insert(ChatModeButton)
                     .observe(toggle_mode);
-                let above = large - top + MODE_POPUP_GAP * s;
-                let ui_strings = &tables.ui_strings;
-                spawn_mode_popup(
-                    &mut commands,
-                    root,
-                    (left, above),
-                    &asset_server,
-                    &fonts,
-                    ui_strings,
-                    s,
-                );
             }
             INPUT => {
                 if let Some(&line) = text {
@@ -459,6 +457,182 @@ fn toggle_zoom(_: On<Activate>, mut state: ResMut<ChatState>) {
 
 fn toggle_mode(_: On<Activate>, mut state: ResMut<ChatState>) {
     state.mode_open = !state.mode_open;
+}
+
+/// The dropdown is open while the state says so and the chat window is not
+/// folded.
+pub fn open_chat_mode(state: Res<ChatState>, mut windows: Windows) {
+    if !state.is_changed() {
+        return;
+    }
+    if state.mode_open && !state.collapsed {
+        windows.open(ChatModeWindow::ID);
+    } else {
+        windows.close(ChatModeWindow::ID);
+    }
+}
+
+/// The dropdown's row box holds one row in the data; `rows` rows push the
+/// lower cap down by the rows past the first. Returns the box's height, the
+/// cap's top and the window's height.
+fn stack_rows(rows: usize, list: (f32, f32), down: (f32, f32)) -> (f32, f32, f32) {
+    let row = list.1 - list.0;
+    let more = row * rows.saturating_sub(1) as f32;
+    (row * rows as f32, down.0 + more, down.1 + more)
+}
+
+/// The dropdown was built: one row per channel in its row box, the middle
+/// and the lower cap stretched and moved for them ([`stack_rows`]), and the
+/// whole hung [`MODE_POPUP_GAP`] above the chat window's mode button.
+#[allow(clippy::too_many_arguments)]
+pub fn wire_chat_mode(
+    add: On<Add<WindowRoot>>,
+    roots: Query<&WindowRoot>,
+    controls: Query<(Entity, &UiCtl)>,
+    chat: Query<Entity, With<ChatRoot>>,
+    buttons: Query<Entity, With<ChatModeButton>>,
+    mut nodes: Query<&mut Node>,
+    look: Res<WindowLook>,
+    fonts: Res<FontAssets>,
+    tables: Res<Tables>,
+    mut commands: Commands,
+) {
+    let root = add.entity;
+    if !matches!(roots.get(root), Ok(WindowRoot(id)) if *id == ChatModeWindow::ID) {
+        return;
+    }
+    let s = look.scale;
+    let find = |key: &str| {
+        controls
+            .iter()
+            .find(|(_, ctl)| ctl.0.window == ChatModeWindow::ID && ctl.0.key.0 == key)
+            .map(|(entity, _)| entity)
+    };
+    let (Some(list), Some(up), Some(mid), Some(mid_2), Some(down)) = (
+        find(MODE_LIST),
+        find(MODE_UP),
+        find(MODE_MID),
+        find(MODE_MID_2),
+        find(MODE_DOWN),
+    ) else {
+        warn!("chat: the mode window lacks a control of CreateChatMode");
+        return;
+    };
+    let edges_of = |entity: Entity| nodes.get(entity).ok().and_then(edges);
+    let (Some(row), Some((_, up_bottom)), Some(down_edges)) =
+        (edges_of(list), edges_of(up), edges_of(down))
+    else {
+        return;
+    };
+    let width = nodes.get(up).map_or(Val::Auto, |node| node.width);
+    let (rows_h, down_top, height) = stack_rows(TABS.len(), row, down_edges);
+    // the button's corner, from the chat window's left and bottom edge
+    let corner = chat
+        .single()
+        .ok()
+        .zip(buttons.single().ok())
+        .and_then(|(chat, button)| {
+            let (chat, button) = (nodes.get(chat).ok()?, nodes.get(button).ok()?);
+            let left = px_of(chat.left)? + px_of(button.left)?;
+            let above = px_of(chat.bottom)? + px_of(button.bottom)? + px_of(button.height)?;
+            Some((left, above))
+        });
+
+    if let Ok(mut node) = nodes.get_mut(list) {
+        node.height = px(rows_h);
+    }
+    // Both middles say `0,0,136,20`, and the data does not say how the
+    // original lays them: one stretches over the rows, the other stays
+    // hidden [U].
+    if let Ok(mut node) = nodes.get_mut(mid) {
+        node.top = px(up_bottom);
+        node.height = px(down_top - up_bottom);
+    }
+    if let Ok(mut node) = nodes.get_mut(mid_2) {
+        node.display = Display::None;
+    }
+    if let Ok(mut node) = nodes.get_mut(down) {
+        node.top = px(down_top);
+    }
+    if let Ok(mut node) = nodes.get_mut(root) {
+        node.width = width;
+        node.height = px(height);
+        if let Some((left, above)) = corner {
+            node.left = px(left);
+            node.top = Val::Auto;
+            node.bottom = px(above + MODE_POPUP_GAP * s);
+        }
+    }
+
+    let rows = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100.0),
+                height: percent(100.0),
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+            Pickable::IGNORE,
+            ChildOf(list),
+        ))
+        .id();
+    for tab in TABS {
+        let text = tables
+            .ui_strings
+            .get_or(mode_label_key(tab), tab.label())
+            .to_string();
+        mode_row(&mut commands, rows, &fonts, tab, text, (row.1 - row.0, s));
+    }
+}
+
+/// One dropdown entry: a clickable row as high as the row box, with the
+/// mode's name (the table's captions carry the channel sigils, same as the
+/// tab strip).
+fn mode_row(
+    commands: &mut Commands,
+    rows: Entity,
+    fonts: &FontAssets,
+    tab: ChatTab,
+    text: String,
+    (height, s): (f32, f32),
+) {
+    let row = commands
+        .spawn((
+            ChatModeRow { tab },
+            Button,
+            Hovered::default(),
+            Node {
+                width: percent(100.0),
+                height: px(height),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            ChildOf(rows),
+        ))
+        .observe(pick_mode)
+        .id();
+    commands.spawn((
+        ChatModeRowLabel { tab },
+        Text(text),
+        TextFont {
+            font: fonts.nine.clone().into(),
+            font_size: FontSize::Px(text_px(TAB_FONT_SIZE, s)),
+            ..default()
+        },
+        TextColor(INACTIVE_LABEL),
+        Pickable::IGNORE,
+        ChildOf(row),
+    ));
+}
+
+fn pick_mode(activate: On<Activate>, rows: Query<&ChatModeRow>, mut state: ResMut<ChatState>) {
+    let Ok(row) = rows.get(activate.entity) else {
+        return;
+    };
+    state.mode = row.tab;
+    state.mode_open = false;
 }
 
 /// Fills `GDR_LIST_CHATTING`; the rows come from [`refresh_chat_list`].
@@ -618,72 +792,6 @@ fn spawn_whisper_list(
     ));
 }
 
-/// The chat-mode dropdown, until it is a window of its own: it hangs
-/// [`MODE_POPUP_GAP`] above its button, `above` from the window's bottom.
-#[allow(clippy::too_many_arguments)]
-fn spawn_mode_popup(
-    commands: &mut Commands,
-    root: Entity,
-    (left, above): (Val, f32),
-    asset_server: &AssetServer,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-    s: f32,
-) {
-    // the same three chat_window.ddj slices as the window's frame, 136 wide
-    let slice = |n: f32| ImageNode {
-        image: asset_server.load(CHAT_BG),
-        image_mode: NodeImageMode::Stretch,
-        rect: Some(Rect::new(
-            0.0,
-            n * CHAT_BG_SLICE_H,
-            CHAT_BG_SLICE_W,
-            (n + 1.0) * CHAT_BG_SLICE_H,
-        )),
-        ..default()
-    };
-    let cap = || Node {
-        width: percent(100.0),
-        height: px(MODE_CAP_H * s),
-        ..default()
-    };
-    let popup = commands
-        .spawn((
-            ChatModePopup,
-            Folds,
-            layer::STANDING_POPUP,
-            Node {
-                position_type: PositionType::Absolute,
-                left,
-                bottom: px(above),
-                width: px(MODE_W * s),
-                flex_direction: FlexDirection::Column,
-                display: Display::None,
-                ..default()
-            },
-            ChildOf(root),
-        ))
-        .id();
-    commands.spawn((slice(0.0), cap(), Pickable::IGNORE, ChildOf(popup)));
-    let rows = commands
-        .spawn((
-            slice(1.0),
-            Node {
-                width: percent(100.0),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            ChildOf(popup),
-        ))
-        .id();
-    for tab in TABS {
-        commands
-            .spawn_scene(mode_row(fonts, ui_strings, tab))
-            .insert(ChildOf(rows));
-    }
-    commands.spawn((slice(2.0), cap(), Pickable::IGNORE, ChildOf(popup)));
-}
-
 /// One fixed-width tab cell: `chat_tab` background (with its baked lamp
 /// recess, where the window's lamp lies) and the name centered beside it.
 fn tab_cell(asset_server: &AssetServer, fonts: &FontAssets, tab: ChatTab) -> impl Scene {
@@ -745,36 +853,6 @@ fn mode_label_key(tab: ChatTab) -> &'static str {
         ChatTab::Guild => "UIIT_CTL_CHATMENU_GUILD",
         ChatTab::Alliance => "UIIT_CTL_CHATMENU_ALLY",
         ChatTab::Academy => "UIIT_CTL_CHATMENU_TRAININGCAMP",
-    }
-}
-
-/// One dropdown entry: a 136x20 clickable row carrying the mode's label.
-fn mode_row(fonts: &FontAssets, ui_strings: &ClientUiStrings, tab: ChatTab) -> impl Scene {
-    let font = fonts.nine.clone();
-    // the table's captions carry the channel sigils, same as the tab strip
-    let text = ui_strings
-        .get_or(mode_label_key(tab), tab.label())
-        .to_string();
-
-    bsn! {
-        ChatModeRow { tab: {tab} }
-        Button
-        Hovered
-        Node {
-            width: px(MODE_W * hud_scale()),
-            height: px(MODE_ROW_H * hud_scale()),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-        }
-        on(|activate: On<Activate>, rows: Query<&ChatModeRow>, mut state: ResMut<ChatState>| {
-            let Ok(row) = rows.get(activate.entity) else { return };
-            state.mode = row.tab;
-            state.mode_open = false;
-        })
-        Children [
-            ChatModeRowLabel { tab: {tab} }
-            @label(&text, font, TAB_FONT_SIZE * hud_scale())
-    ]
     }
 }
 
@@ -1083,26 +1161,17 @@ pub fn update_chat_scroll_thumb(
     }
 }
 
-/// Tint tab cells/lamps/labels by the active tab.
-/// Show/hide the chat-mode dropdown and mark the selected entry. The rows are
-/// tinted like the tab strip (the selected one in its channel colour, the rest
-/// in the shared inactive grey) — the data gives the dropdown no per-entry
-/// colours, so it borrows the tab's, which are the same five channels.
-pub fn update_chat_mode_popup(
+/// Mark the selected entry of the dropdown. The rows are tinted like the tab
+/// strip (the selected one in its channel colour, the rest in the shared
+/// inactive grey) — the data gives the dropdown no per-entry colours, so it
+/// borrows the tab's, which are the same five channels.
+pub fn tint_chat_mode_rows(
     state: Res<ChatState>,
-    mut popups: Query<&mut Node, With<ChatModePopup>>,
     mut labels: Query<(&ChatModeRowLabel, &mut TextColor)>,
-    fresh: Query<(), Added<ChatModePopup>>,
+    fresh: Query<(), Added<ChatModeRowLabel>>,
 ) {
     if !state.is_changed() && fresh.is_empty() {
         return;
-    }
-    for mut node in popups.iter_mut() {
-        node.display = if state.mode_open {
-            Display::Flex
-        } else {
-            Display::None
-        };
     }
     for (row, mut color) in labels.iter_mut() {
         color.0 = if row.tab == state.mode {
@@ -1113,6 +1182,7 @@ pub fn update_chat_mode_popup(
     }
 }
 
+/// Tint tab cells/lamps/labels by the active tab.
 pub fn update_chat_tab_visuals(
     state: Res<ChatState>,
     mut cells: Query<(&ChatTabCell, &mut ImageNode), (Without<ChatTabLamp>, Without<ChatTabLabel>)>,
@@ -1279,17 +1349,13 @@ pub fn update_chat_penalty(
 mod tests {
     use super::*;
 
-    /// The dropdown body is the `CreateChatMode` section's geometry: 136
-    /// wide, 4px caps, one 20px row per entry.
+    /// `CreateChatMode` holds one row (`0,6,136,20`) above its lower cap
+    /// (`0,24,136,4`); five rows push the cap down by four.
     #[test]
-    fn chat_mode_dropdown_matches_its_resinfo_section() {
-        // GDR_CHAT_MODE_BG_UP 0,0,136,4 / _BG_DOWN 0,24,136,4 / rows 136x20
-        assert_eq!(MODE_W, 136.0);
-        assert_eq!(MODE_CAP_H, 4.0);
-        assert_eq!(MODE_ROW_H, 20.0);
-        // the section's own stack: up cap, one row, down cap = the 0,24 offset
-        // the lower cap is authored at
-        assert_eq!(MODE_CAP_H + MODE_ROW_H, 24.0);
+    fn five_modes_push_the_lower_cap_down() {
+        let (list, down) = ((6.0, 26.0), (24.0, 28.0));
+        assert_eq!(stack_rows(1, list, down), (20.0, 24.0, 28.0));
+        assert_eq!(stack_rows(5, list, down), (100.0, 104.0, 108.0));
     }
 
     /// The dropdown file carries no strings (`Text=""` everywhere); its five
