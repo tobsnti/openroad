@@ -206,6 +206,18 @@ impl FixedKeys<'_, '_> {
     }
 }
 
+/// Lets go of every key and mouse button, and no text field keeps the focus. Whoever only has the
+/// player look on runs it in every frame, after `InputSystems`.
+pub fn let_go(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    mut focus: ResMut<InputFocus>,
+) {
+    keys.reset_all();
+    buttons.reset_all();
+    focus.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
