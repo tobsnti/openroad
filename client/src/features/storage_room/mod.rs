@@ -155,6 +155,7 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::ActiveCosList;
+    use crate::plugins::error_text::Refusal;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
     use crate::plugins::hud::skill_window::model::SkillTreeRace;
     use crate::plugins::hud::store::ui::testing::stack;
@@ -187,6 +188,7 @@ mod tests {
         .init_resource::<SystemMessageLog>()
         .init_resource::<Time>()
         .init_resource::<WorldOrigin>()
+        .add_message::<Refusal>()
         .add_message::<UseItemRequest>()
         .add_systems(Update, (dispatch_item_use, open_by_use, sync_box).chain());
         let (connection, _peer) = SilkroadConnection::loopback();
