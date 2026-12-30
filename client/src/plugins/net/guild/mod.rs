@@ -552,7 +552,8 @@ impl Plugin for GuildPlugin {
                         election::on_election_acks,
                         update::on_guild_update,
                         update::on_mercenary_abilities,
-                        crest::on_crest_updates,
+                        // The headless harness (`netcheck`) keeps no pictures.
+                        crest::on_crest_updates.run_if(resource_exists::<Assets<Image>>),
                     )
                         .chain(),
                     war::count_down,
