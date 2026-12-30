@@ -1,9 +1,9 @@
 //! Who pays the tax of a fortress, and who has it.
 
 use packets::agent::ingame::CharacterPointsUpdate;
+use packets::agent::ingame::{TeleportRequest, TeleportResponse};
 use packets::agent::prelude::{InventoryOperationRequest, StoreBuyRequest, StoreSellRequest};
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeResponse};
-use packets::agent::teleport::{TeleportRequest, TeleportResponse};
 
 use super::applications::{allies, answered, asks, crowd_in, joins, refused};
 use super::*;
@@ -11,7 +11,6 @@ use crate::features::siege::calendar::take_taxes;
 
 /// The ferry of Jangan, which sells and buys herbs here. Its town is the fortress's.
 const FERRY: u32 = 2011;
-const HERB: u32 = 5;
 /// The teleport point on the other side of the water.
 const ACROSS: u32 = 4;
 
