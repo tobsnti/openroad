@@ -548,13 +548,21 @@ fn parse_away(value: &str) -> Option<Away> {
     })
 }
 
-/// Up to a full turn it rolls from x to y, the degrees after that tip it from y to z.
+impl Cut {
+    /// Up to a full turn it rolls from x to y, the degrees after that tip it from y to z.
+    pub fn at(degrees: f32) -> Self {
+        Self::Rolled(match degrees {
+            ..360.0 => Quat::from_rotation_z(degrees.to_radians()),
+            _ => Quat::from_rotation_x((degrees - 360.0).to_radians()),
+        })
+    }
+}
+
 fn parse_cut(script: &str) -> Option<Cut> {
     let degrees: f32 = script.strip_prefix("SCT_RUT,")?.trim().parse().ok()?;
     Some(match degrees {
         ..0.0 => Cut::ByWeapon,
-        0.0..360.0 => Cut::Rolled(Quat::from_rotation_z(degrees.to_radians())),
-        _ => Cut::Rolled(Quat::from_rotation_x((degrees - 360.0).to_radians())),
+        _ => Cut::at(degrees),
     })
 }
 

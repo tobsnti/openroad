@@ -25,6 +25,7 @@ pub mod body;
 pub mod book;
 pub mod cast;
 mod catch;
+mod cut;
 mod falcon;
 mod firework;
 pub mod flight;
