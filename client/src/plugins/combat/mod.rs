@@ -1265,7 +1265,7 @@ fn on_character_died(
 
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
 /// actively path-following (walking rotation wins while moving). Ends when
-/// the victim despawns or dies.
+/// the victim despawns or one of the two dies.
 #[allow(clippy::too_many_arguments)]
 fn face_attack_targets(
     time: Res<Time>,
@@ -1282,7 +1282,7 @@ fn face_attack_targets(
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         };
-        if dead.contains(*target) {
+        if dead.contains(*target) || dead.contains(entity) {
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         }
