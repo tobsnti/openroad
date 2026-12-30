@@ -15,7 +15,7 @@
 //!
 //! **Stated deviations (ADR 0009).** The fields begin with the notice that stands, where the
 //! original begins with empty ones. Characters are counted, where the original counts the
-//! bytes of its code page. The window cannot be dragged.
+//! bytes of its code page.
 //!
 //! The right to write is asked here as well as on the server: `GuildPermissions::NOTICE` is
 //! known for each member, and refusing here saves a round trip that comes back as
