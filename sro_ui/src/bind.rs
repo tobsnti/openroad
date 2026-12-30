@@ -43,6 +43,10 @@ pub enum WindowPlace {
     /// window stands from there. For the pre-game screens, which the original
     /// places by program on whatever screen it has.
     ScreenCenter,
+    /// The whole screen: the section is the original's screen (a loading
+    /// screen, `0,0,1600,1200`), scaled from our screen's middle until all of
+    /// it fits, with bars on the longer axis.
+    Contain,
 }
 
 /// Where a window's layout comes from.

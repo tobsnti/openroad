@@ -20,6 +20,7 @@ pub mod new_master;
 pub mod nickname;
 pub mod notice_write;
 pub mod page;
+pub mod posts;
 pub mod relations;
 pub mod rights;
 pub mod ui;

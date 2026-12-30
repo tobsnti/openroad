@@ -5,9 +5,10 @@
 //! keys; what it lacks is where the original's program put those it leaves at
 //! `0,0` (61 of the 90 register blocks do). A block of our file that has
 //! nothing but `Rect` is such a placement: its NAME must stand in the
-//! original's file, and the control comes from there at our rect. Every other
-//! block of our file is a full block of its own. So we copy nothing and write
-//! down only what is ours.
+//! original's file, and the control comes from there at our rect. A block with
+//! nothing in it takes the control as the original has it, rect and all, for
+//! the controls it does place. Every other block of our file is a full block
+//! of its own. So we copy nothing and write down only what is ours.
 
 use crate::resinfo::{Element, Section, Value};
 use crate::tree::{IRect, LayoutDoc, LayoutNode, LayoutWindow};
@@ -29,35 +30,46 @@ fn rect_of(element: &Element) -> Option<IRect> {
     }
 }
 
-/// Whether `element` of our file is a placement: a block with only its rect.
+/// Whether `element` of our file is a placement: a block with only its rect,
+/// or with nothing.
 pub fn is_placement(element: &Element) -> bool {
-    element.entries.len() == 1 && rect_of(element).is_some()
+    match element.entries.len() {
+        0 => true,
+        1 => rect_of(element).is_some(),
+        _ => false,
+    }
 }
 
 /// The window `section` of `original`, at the place of `ours` (a section of
 /// our file): each placement moves the original's control of that name to its
 /// rect, taking it from another section when this one lacks it; each full
 /// block is added as it is. What comes from another section lies behind the
-/// section's own controls, in the order of our file: in the original it is
-/// part of the screen the section's window opens over (the frame of a panel),
-/// and the renderer draws a later control on top. The placements whose name
-/// the original's file does not have come back in the second value.
+/// section's own controls: in the original it is part of the screen the
+/// section's window opens over (the frame of a panel). Our file is read like
+/// the original's, the first block on top. A section the original does not
+/// have is a window of ours, made only of what our file names. The placements
+/// whose name the original's file does not have come back in the second
+/// value.
 pub fn place_window(
     original: &LayoutDoc,
     section: &str,
     ours: &Section,
-) -> Option<(LayoutWindow, Vec<String>)> {
-    let window = original.windows.iter().find(|w| w.section == section)?;
-    let mut root = window.root.clone();
+) -> (LayoutWindow, Vec<String>) {
+    let mut root = (original.windows.iter())
+        .find(|w| w.section == section)
+        .map(|w| w.root.clone())
+        .unwrap_or_default();
     let mut behind = Vec::new();
     let mut missing = Vec::new();
-    for element in &ours.structs {
-        let Some(rect) = rect_of(element).filter(|_| is_placement(element)) else {
+    // the tree lists back to front, the file the topmost block first
+    for element in ours.structs.iter().rev() {
+        if !is_placement(element) {
             root.push(LayoutNode::from_element(element));
             continue;
-        };
+        }
+        let rect = rect_of(element);
         if let Some(node) = root.iter_mut().find(|n| n.name == element.name) {
-            node.rect = rect;
+            node.rect = rect.unwrap_or(node.rect);
             continue;
         }
         let elsewhere = original
@@ -66,7 +78,7 @@ pub fn place_window(
             .find_map(|w| w.root.iter().find(|n| n.name == element.name));
         match elsewhere {
             Some(node) => behind.push(LayoutNode {
-                rect,
+                rect: rect.unwrap_or(node.rect),
                 ..node.clone()
             }),
             None => missing.push(element.name.clone()),
@@ -75,11 +87,11 @@ pub fn place_window(
     behind.append(&mut root);
     let [x, y, w, h] = ours.rect;
     let placed = LayoutWindow {
-        section: window.section.clone(),
+        section: section.to_string(),
         rect: IRect { x, y, w, h },
         root: behind,
     };
-    Some((placed, missing))
+    (placed, missing)
 }
 
 #[cfg(test)]
@@ -110,7 +122,7 @@ mod test {
             &Defines::default(),
         )
         .unwrap();
-        let (window, missing) = place_window(&original, "Form", &ours.0[0]).unwrap();
+        let (window, missing) = place_window(&original, "Form", &ours.0[0]);
         assert_eq!(
             window.rect,
             IRect {
@@ -145,6 +157,81 @@ mod test {
         let names: Vec<&str> = window.root.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["GDR_OK", "GDR_EDIT", "ORW_FORM_NOTE"]);
         assert_eq!(missing, ["GDR_GONE"]);
-        assert!(place_window(&original, "Nowhere", &ours.0[0]).is_none());
+    }
+
+    /// A section of ours that the original lacks holds only what it places.
+    #[test]
+    fn our_own_section_holds_only_its_placements() {
+        let original =
+            read_resinfo("original.txt", ORIGINAL.as_bytes(), &Defines::default()).unwrap();
+        let ours = read_resinfo_text(
+            "Interface Text\nSection = Bar,\"0,0,300,42\",\"0\"\n{\n\
+             GDR_OK:CIFButton\n{\nRect=RECT,\"104,0,92,41\"\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        let (window, missing) = place_window(&original, "Bar", &ours.0[0]);
+        assert_eq!(window.section, "Bar");
+        let names: Vec<&str> = window.root.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["GDR_OK"]);
+        assert_eq!(window.root[0].rect.x, 104);
+        assert!(missing.is_empty());
+    }
+
+    /// Our file stacks like the original's: its first block lies on top, so
+    /// the frame it brings in goes last.
+    #[test]
+    fn the_first_block_of_our_file_lies_on_top() {
+        let original = read_resinfo(
+            "original.txt",
+            "Interface Text\nSection = Parts,\"0,0,0,0\",\"0\"\n{\n\
+             GDR_FRAME:CIFStatic\n{\nRect=RECT,\"0,0,288,140\"\n}\n\
+             GDR_OK:CIFButton\n{\nRect=RECT,\"0,0,91,41\"\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        let ours = read_resinfo_text(
+            "Interface Text\nSection = Bar,\"0,0,288,191\",\"0\"\n{\n\
+             GDR_OK:CIFButton\n{\nRect=RECT,\"43,150,91,41\"\n}\n\
+             ORW_NOTE:CIFStatic\n{\nRect=RECT,\"10,170,100,15\"\nText=STRING,\"ORUI_NOTE\"\n}\n\
+             ORW_LINE:CIFStatic\n{\nRect=RECT,\"10,185,100,15\"\nText=STRING,\"ORUI_LINE\"\n}\n\
+             GDR_FRAME:CIFStatic\n{\nRect=RECT,\"0,0,288,140\"\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        let (window, _) = place_window(&original, "Bar", &ours.0[0]);
+        let names: Vec<&str> = window.root.iter().map(|n| n.name.as_str()).collect();
+        // back to front: the frame under the button, the first full block on top
+        assert_eq!(names, ["GDR_FRAME", "GDR_OK", "ORW_LINE", "ORW_NOTE"]);
+    }
+
+    /// An empty block takes the original's control with its own rect.
+    #[test]
+    fn an_empty_block_keeps_the_originals_rect() {
+        let original =
+            read_resinfo("original.txt", ORIGINAL.as_bytes(), &Defines::default()).unwrap();
+        let ours = read_resinfo_text(
+            "Interface Text\nSection = Bar,\"0,0,1600,1200\",\"0\"\n{\n\
+             GDR_EDIT:CIFEdit\n{\n}\n}\n"
+                .as_bytes(),
+            &Defines::default(),
+        )
+        .unwrap();
+        assert!(ours.0[0].structs.iter().all(is_placement));
+        let (window, missing) = place_window(&original, "Bar", &ours.0[0]);
+        let rects: Vec<IRect> = window.root.iter().map(|n| n.rect).collect();
+        assert_eq!(
+            rects,
+            [IRect {
+                x: 110,
+                y: 32,
+                w: 135,
+                h: 20
+            }]
+        );
+        assert!(missing.is_empty());
     }
 }

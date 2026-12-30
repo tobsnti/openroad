@@ -969,8 +969,9 @@ pub enum CharacterPointsUpdate {
     /// `amount` is the hwan/berserk gauge fill (0–5).
     #[sro_packet(value = 4)]
     Berserk { amount: u8, source: u32 },
-    /// Kind 16 carries one `u32` `[V original handler]`; what it counts is
-    /// [U].
+    /// Kind 16 carries one `u32` `[V original handler]`: the points that a quest of the war for
+    /// the shrines earned the character, which the client shows as a message
+    /// [F OpenVSRO, e404152d5].
     #[sro_packet(value = 16)]
     Kind16 { value: u32 },
     /// Every other kind (5 and 17 among them): the original reads nothing

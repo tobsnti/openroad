@@ -2,14 +2,13 @@
 //! the hunters are one side, the thieves the other. Two shrines open twice a day, each for the
 //! side that earned more points for it since the last time, or for all if both earned as many.
 //! A third one opens for all. Whoever is in one of the guilds and was at level 105 sees at
-//! its masters how both sides stand, and by a sign in the shrines and the hall in front of them.
+//! its masters how both sides stand, and by a sign in the shrines and the hall in front of them,
+//! or wherever it has a quest that brings points.
 //!
 //! Idea: when a shrine opens follows from the time of day ([`openings`]). Kept are the points,
 //! and what they decided for the last opening. Its worlds are copies that are up while it is open,
 //! with gates in the hall that lead into them ([`worlds`]). The boss of Haroeris opens the temple
 //! of Seth when it dies. The hall asks a suit of whoever comes from the desert ([`hall`]).
-//!
-//! **Not there yet:** the quests that bring points.
 
 mod hall;
 mod openings;
@@ -17,6 +16,7 @@ mod openings;
 mod tests;
 mod worlds;
 
+use packets::agent::ingame::CharacterPointsUpdate;
 use packets::agent::job::Job;
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
@@ -27,7 +27,8 @@ use packets::Packet;
 use self::openings::{times, Openings, Seen};
 use super::{career, character};
 use crate::clock::unix_now;
-use crate::gameworld::SHRINES;
+use crate::gameworld::{Shrine, SHRINES};
+use crate::outfit::job_of;
 use crate::persist::Kept;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
@@ -48,21 +49,8 @@ pub(super) fn register(r: &mut Registrar) {
     r.handle(ask, Phases::GAME);
     r.handle(refresh, Phases::GAME);
     r.on_enter(show_sign);
-}
-
-/// A shrine, or rather two that open together, by the number that a client knows it by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shrine {
-    /// Of Anubis and Isis.
-    Anubis = 0,
-    /// Of Haroeris and Seth.
-    Haroeris = 1,
-    /// Of Selkis and Neith. Nobody fights for it.
-    Selkis = 2,
-}
-
-impl Shrine {
-    const ALL: [Shrine; 3] = [Shrine::Anubis, Shrine::Haroeris, Shrine::Selkis];
+    r.on_shrine_quest(show_sign);
+    r.on_shrine_points(credit);
 }
 
 /// By the numbers of the shrines ([`Shrine`]).
@@ -82,6 +70,30 @@ pub(super) struct Standing {
 fn standing(world: &World, shrine: Shrine) -> Standing {
     let standings = &world.state::<Standings>().0;
     standings.get(shrine as u32).cloned().unwrap_or_default()
+}
+
+/// A quest of the war earned the character `uid` `points` for `shrine`. They go to the side of the
+/// suit that it wears, as the traders and the hunters are one side and the thieves the other: who
+/// wears none earns for nobody. Nobody fights for the shrine of Selkis. The character is told what
+/// it earned, and its client shows it as a message; the others are not told, as their clients ask
+/// for the points by themselves (0x74E0) [F OpenVSRO, e404152d5].
+fn credit(world: &mut World, uid: u32, shrine: Shrine, points: u32) {
+    if shrine == Shrine::Selkis {
+        return;
+    }
+    let mut now = standing(world, shrine);
+    match job_of(world, uid) {
+        Some(Job::Trader | Job::Hunter) => {
+            now.points.traders_and_hunters = now.points.traders_and_hunters.saturating_add(points);
+        }
+        Some(Job::Thief) => now.points.thieves = now.points.thieves.saturating_add(points),
+        None => return,
+    }
+    openings::set(world, shrine, now);
+    if let Some(session) = world.session_of(uid) {
+        let earned = CharacterPointsUpdate::Kind16 { value: points };
+        world.send(session, Packet::CharacterPointsUpdate(earned));
+    }
 }
 
 /// The highest level that a character has to have been at for the war to concern it.
@@ -142,13 +154,14 @@ fn refresh(world: &mut World, session: SessionId, _: ShrinePointsRequest) -> Res
     Ok(())
 }
 
-/// The character `uid` came into the game or to another place of it: its client hears whether
-/// the sign that opens the window is there (0x34E1).
+/// The character `uid` came into the game or to another place of it, or its quests changed: its
+/// client hears whether the sign that opens the window is there (0x34E1). It is in the shrines and
+/// the hall, and with a quest that brings points it is everywhere [F OpenVSRO, e404152d5].
 fn show_sign(world: &mut World, uid: u32) {
     if character(world, uid).max_level < LEAST_LEVEL {
         return;
     }
-    let shown = SHRINES.contains(&region(world, uid));
+    let shown = SHRINES.contains(&region(world, uid)) || world.has_shrine_quest(uid);
     if let Some(session) = world.session_of(uid) {
         let sign = ShrineSignUpdate { shown };
         world.send(session, Packet::ShrineSignUpdate(sign));

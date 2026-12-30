@@ -32,9 +32,9 @@
 //! bars 2021-2024 (`hud/quick_state.rs`), the five name indicators
 //! (`hud/nameplates.rs:88-92`), the two Community switches 2002/2003
 //! (`hud/petition.rs::auto_refusal`) and the autohide of the system messages
-//! 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`; every other
-//! row renders but is inert and dimmed rather than silently doing nothing. The
-//! beginner's mark has no id: it belongs to the own character
+//! 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`; the rows that
+//! step a value of `config.yaml` are `Backing::Extra`, below. The beginner's
+//! mark has no id: it belongs to the own character
 //! ([`crate::plugins::options_beginner_mark`]).
 //!
 //! 2021/2022/2023/2024 are **one** family, not four features. Their keys are
@@ -54,6 +54,11 @@
 //! then 10 to 50 %), and `settings::extras` keeps the choice. A deviation
 //! (ADR 0009): the player picks the level instead of the game, and HP and MP
 //! cannot be switched apart until their readers look at the two ids.
+//!
+//! The warning tone (`UIIT_STT_CAUTION_SOUND`) has a label and a tooltip but no
+//! id. Its row is of the same kind and switches `hud.low_vitals_caution_sound`,
+//! which `audio_events::play_caution_sound` reads at every drop; the tone
+//! sounds only while the level above is on.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -288,8 +293,6 @@ enum Backing {
     /// Steps a value of `config.yaml` for the player ([`Extra`]): the row says
     /// what is in effect, and the box is on while that is above 0.
     Extra(Extra),
-    /// Stored and persisted, but nothing consumes it yet.
-    Inert,
     /// No option but the beginner's mark of the own character, see [`MarkRow`].
     Mark,
 }
@@ -390,12 +393,12 @@ const GAME_SET_ROWS: [ToggleRow; 8] = [
         backing: Backing::Extra(Extra::CautionPercent),
     },
     // The warning *tone* has a label and a tooltip but no id in the documented
-    // 2001..=2028 range.
+    // 2001..=2028 range, so it switches a value of `config.yaml` too.
     ToggleRow {
         id: None,
         key: "UIIT_STT_CAUTION_SOUND",
         english: "Warning Sound",
-        backing: Backing::Inert,
+        backing: Backing::Extra(Extra::CautionSound),
     },
     // Not of the label block: the original's code adds it to the pane
     // [F OpenVSRO, e404152d5].
@@ -883,9 +886,7 @@ fn spawn_toggle_row(
     } else {
         entity.insert(Pickable::IGNORE);
     }
-    // `UIIT_STT_GAMESET_TTDESC_*` (see `ROW_TOOLTIPS`). Inert rows get it too:
-    // hovering is not clicking, and the help text is what a row without a
-    // consumer can still say truthfully.
+    // `UIIT_STT_GAMESET_TTDESC_*` (see `ROW_TOOLTIPS`).
     if let Some(help) = row_tooltip(ui_strings, row.key) {
         attach_tooltip(&mut entity, help);
     }
@@ -1102,12 +1103,13 @@ fn spawn_extra_cells(
     ));
 }
 
-/// The original's word for off, else the number with its unit.
+/// The original's word for off, else the number with its unit; a switch says
+/// its word for on as well.
 fn extra_text(ui_strings: &ClientUiStrings, extra: Extra, value: f32) -> String {
-    if value > 0.0 {
+    if value > 0.0 && !extra.is_switch() {
         format!("{value:.0}{}", extra.unit())
     } else {
-        state_text(ui_strings, false)
+        state_text(ui_strings, value > 0.0)
     }
 }
 
@@ -1571,10 +1573,11 @@ mod test {
         );
     }
 
-    /// The two warnings are the rows that step a config value, and they step the
-    /// same one: the overlays of HP and of MP read a single level.
+    /// The rows that step a config value: the two warnings step the same one,
+    /// the single level the overlays of HP and of MP read, and the tone beside
+    /// them has no id and switches what the beep reads.
     #[test]
-    fn the_two_warnings_step_the_one_level_the_overlays_read() {
+    fn the_warnings_and_their_tone_step_what_their_readers_read() {
         let stepped: Vec<(Option<u16>, Extra)> = GAME_SET_ROWS
             .iter()
             .filter_map(|row| match row.backing {
@@ -1587,11 +1590,13 @@ mod test {
             vec![
                 (Some(2019), Extra::CautionPercent),
                 (Some(2020), Extra::CautionPercent),
+                (None, Extra::CautionSound),
             ]
         );
     }
 
-    /// The state column says the original's word for off, else the number.
+    /// The state column says the original's word for off, else the number; a
+    /// switch says its word for on, not "1".
     #[test]
     fn an_extra_row_says_off_or_the_number() {
         let strings = ClientUiStrings::default();
@@ -1601,5 +1606,8 @@ mod test {
             state_text(&strings, false)
         );
         assert_eq!(extra_text(&strings, extra, 30.0), "30%");
+        let tone = Extra::CautionSound;
+        assert_eq!(extra_text(&strings, tone, 1.0), state_text(&strings, true));
+        assert_eq!(extra_text(&strings, tone, 0.0), state_text(&strings, false));
     }
 }

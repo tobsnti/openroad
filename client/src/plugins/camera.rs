@@ -18,6 +18,7 @@ use bevy::transform::TransformSystems;
 
 pub mod arrival;
 pub mod obstacle;
+mod reach;
 pub mod shake;
 use obstacle::Obstacles;
 
@@ -27,8 +28,10 @@ pub struct DebugCamera;
 use crate::plugins::config::graphics::BloomSettings;
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cos::RiderOf;
 use crate::plugins::cursor::{pointer_over_list, GameCursorCamera};
 use crate::plugins::environment::reflections::sky_reflection_env_light;
+use crate::plugins::hud::head::Head;
 use crate::plugins::hud::scroll_bar::notches;
 use crate::plugins::map::terrain::REGION_SIZE;
 use crate::plugins::map::view_range::ViewRange;
@@ -42,50 +45,31 @@ use crate::scenes::{in_playable_world, SceneState};
 #[require(shake::Shaking)]
 pub struct PlayerCamera;
 
-/// Closest / farthest the follow camera may sit from the character (world units).
-const CAMERA_MIN_DISTANCE: f32 = 40.0;
-const CAMERA_MAX_DISTANCE: f32 = 400.0;
 /// Distance the follow camera starts at [F OpenVSRO, e404152d5: CCharacterDependentData].
 const CAMERA_START_DISTANCE: f32 = 40.0;
-/// World units the camera moves per mouse-wheel notch.
-const CAMERA_ZOOM_SPEED: f32 = 20.0;
 /// Radians of rotation per pixel of mouse movement while orbiting (right button held).
 const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
-/// Height above the character's feet the camera aims at (bodies are ~18 units tall).
-const CAMERA_TARGET_HEIGHT: f32 = 20.0;
 /// Pitch (angle above the horizontal plane, radians) the camera starts at [F OpenVSRO,
 /// e404152d5: CCharacterDependentData].
 const CAMERA_START_PITCH: f32 = 0.19;
-/// Pitch limits: just above horizontal up to nearly top-down (stays below PI/2 so
-/// the up vector never degenerates in `look_at`).
-const CAMERA_MIN_PITCH: f32 = 0.1;
-const CAMERA_MAX_PITCH: f32 = 1.45;
-/// How quickly the camera catches up to the character, as a lerp fraction/second.
-/// The height it aims at takes a third of a second into a saddle and out of it,
-/// which is our choice (ADR 0009): what the original does there is unknown.
+/// How quickly the camera gets to where the rig wants it, and to the height over the ground
+/// that it looks at, as a lerp fraction/second. That is ours (ADR 0009): in the original it is
+/// there at once [F OpenVSRO, e404152d5: CGInterface]. With the character it goes along
+/// without delay.
 const CAMERA_FOLLOW_SPEED: f32 = 8.0;
-/// Fixed pitch of [`SightMode::Quarter`], radians above the horizontal plane.
-///
-/// **Ours, and the only number in the sight modes that is** (#379): the string
-/// table says the quarter view's "height is fixed to this perspective" but no
-/// file gives the angle. 0.9 rad ≈ 52° sits between the start pitch and the
-/// top-down clamp (1.45), which is the shallow-isometric look the mode's
-/// own description promises ("provided for those inconvenienced by 3D motion").
-const QUARTER_VIEW_PITCH: f32 = 0.9;
 
 /// Orbit state of the third-person follow camera: zoom via the scroll wheel,
 /// yaw via right-mouse drag.
 #[derive(Resource, Reflect)]
 #[reflect(Resource)]
 pub struct CameraRig {
-    /// Current distance from the character, clamped to
-    /// `[CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE]`.
+    /// Distance from the character as the wheel left it, see [`CameraRig::reach`].
     pub distance: f32,
     /// Yaw around the character (radians), controlled by dragging left/right
     /// with the right mouse button held. `0` sits the camera on the +Z side.
     pub yaw: f32,
-    /// Pitch above the horizontal plane (radians), dragged up/down; clamped to
-    /// `[CAMERA_MIN_PITCH, CAMERA_MAX_PITCH]`.
+    /// Pitch above the horizontal plane (radians), dragged up/down; below it the camera
+    /// looks up.
     pub pitch: f32,
 }
 
@@ -291,9 +275,10 @@ impl Plugin for CameraPlugin {
             // Before anything renders: every window camera must agree on the
             // sample count (see `apply_window_camera_msaa`).
             //
-            // Ordered: the MSAA pass keys on `RenderTarget::Window`, and
-            // `apply_render_scale` is what stops a main-view camera being one.
-            // Reversed, a scaled camera would silently miss `graphics.msaa`.
+            // Ordered: a new camera is still on the window here.
+            // `apply_render_scale` retargets it at once but tags it
+            // `RenderScaled` by command, so unordered the MSAA pass could see
+            // it in between and skip it.
             .add_systems(
                 Update,
                 (apply_window_camera_msaa, apply_render_scale).chain(),
@@ -1076,10 +1061,11 @@ fn main_view_render_settings(
     )
 }
 
-/// Keep every window-targeting camera on the configured sample count
-/// (`graphics.msaa`), and apply the other per-camera render switches that
-/// follow from config at spawn: `depth_prepass`, `sky_reflections`, `fxaa`,
-/// `sharpening`.
+/// Keep every camera that draws to the window on the configured sample count
+/// (`graphics.msaa`), FXAA switch (`graphics.fxaa`) and sharpening
+/// (`graphics.sharpening`), at spawn and again on every config edit, and give
+/// a new camera the switches it only takes at spawn: `depth_prepass` and
+/// `sky_reflections`.
 ///
 /// This is a system rather than an insert at each spawn site on purpose. Bevy
 /// keys the shared main texture on `(target, usage, format, msaa)`, so the
@@ -1089,10 +1075,24 @@ fn main_view_render_settings(
 /// the `format` axis of the same key (see [`attach_bloom`] and
 /// [`setup_ui_camera`]), and it happened because agreement was a thing to
 /// remember at a spawn site. Driving it off `Added<Camera>` means a camera
-/// added later cannot forget.
+/// added later cannot forget, and driving it off the config's change tick
+/// means an edit cannot leave one behind.
 ///
 /// The offscreen portrait / paper-doll rigs render to their own images, which
-/// are keyed separately, so they are deliberately left alone.
+/// are keyed separately, so they are deliberately left alone. A view
+/// [`apply_render_scale`] has taken off the window is not one of them: it goes
+/// back to the window at scale 1.0 and has to agree there.
+///
+/// **What follows an edit.** Bevy switches all three on a running camera
+/// (`bevy-0.20.1/examples/3d/anti_aliasing.rs:66-141`, `:239-247`), and the
+/// pipelines of this crate re-specialize on the view key every frame
+/// (`map::terrain::render`, `effects::instanced`). `fxaa` goes through
+/// `Fxaa::enabled` instead of removing the component, because only the spawn
+/// sites know which camera carries the pass at all (the terrain benchmark
+/// camera carries none), and bevy skips a disabled pass and its pipeline
+/// (`bevy_anti_alias-0.20.1/src/fxaa/node.rs:22`, `mod.rs:200`). The depth
+/// prepass, occlusion culling and the sky probe stay spawn-only; re-adding the
+/// probe would need the image only the spawn sites build.
 ///
 /// **The sharpening pass.** The original client has no post-processing at all,
 /// so this is a deliberate deviation (ADR 0009): FXAA and a render scale below
@@ -1122,43 +1122,54 @@ fn apply_window_camera_msaa(
     mut commands: Commands,
     config: Res<ClientConfig>,
     // RenderTarget is its own component in 0.19, not a field on Camera.
-    cameras: Query<(Entity, &RenderTarget, Has<Camera3d>), Added<Camera>>,
+    mut cameras: Query<(
+        Entity,
+        Ref<Camera>,
+        &RenderTarget,
+        Has<RenderScaled>,
+        Has<Camera3d>,
+        Option<&mut Fxaa>,
+    )>,
 ) {
+    let edited = config.is_changed();
     let msaa = config.graphics.msaa.to_msaa();
-    for (entity, target, is_3d) in &cameras {
-        if matches!(target, RenderTarget::Window(_)) {
-            commands.entity(entity).insert(msaa);
-            if is_3d && config.graphics.depth_prepass {
+    for (entity, camera, target, scaled, is_3d, fxaa) in &mut cameras {
+        let spawned = camera.is_added();
+        let on_window = scaled || matches!(target, RenderTarget::Window(_));
+        if !on_window || !(spawned || edited) {
+            continue;
+        }
+        commands.entity(entity).insert(msaa);
+        if spawned && is_3d && config.graphics.depth_prepass {
+            commands
+                .entity(entity)
+                .insert(bevy::core_pipeline::prepass::DepthPrepass);
+            // `graphics.occlusion_culling` reads the prepass's depth
+            if config.graphics.occlusion_culling {
                 commands
                     .entity(entity)
-                    .insert(bevy::core_pipeline::prepass::DepthPrepass);
-                // `graphics.occlusion_culling` reads the prepass's depth
-                if config.graphics.occlusion_culling {
-                    commands
-                        .entity(entity)
-                        .insert(bevy::render::occlusion_culling::OcclusionCulling);
-                }
+                    .insert(bevy::render::occlusion_culling::OcclusionCulling);
             }
-            // `graphics.sky_reflections`: the spawn sites always attach the sky
-            // environment map; without it no lit pixel samples it at all.
-            if is_3d && !config.graphics.sky_reflections {
-                commands.entity(entity).remove::<(
-                    bevy::light::GeneratedEnvironmentMapLight,
-                    bevy::light::EnvironmentMapLight,
-                )>();
-            }
-            // `graphics.fxaa`: the spawn sites always attach the pass.
-            if is_3d && !config.graphics.fxaa.0 {
-                commands.entity(entity).remove::<Fxaa>();
-            }
-            // The sharpening pass (see the note above). Inserted rather than
-            // removed, unlike `fxaa`, because it carries a strength and the
-            // spawn sites have no config to carry it from.
-            if is_3d {
-                commands
-                    .entity(entity)
-                    .insert(config.graphics.sharpening.to_cas());
-            }
+        }
+        // `graphics.sky_reflections`: the spawn sites always attach the sky
+        // environment map; without it no lit pixel samples it at all.
+        if spawned && is_3d && !config.graphics.sky_reflections {
+            commands.entity(entity).remove::<(
+                bevy::light::GeneratedEnvironmentMapLight,
+                bevy::light::EnvironmentMapLight,
+            )>();
+        }
+        // `graphics.fxaa`: the spawn sites attach the pass, this switches it.
+        if let Some(mut fxaa) = fxaa {
+            fxaa.enabled = config.graphics.fxaa.0;
+        }
+        // The sharpening pass (see the note above). Inserted rather than
+        // switched, unlike `fxaa`, because it carries a strength and the
+        // spawn sites have no config to carry it from.
+        if is_3d {
+            commands
+                .entity(entity)
+                .insert(config.graphics.sharpening.to_cas());
         }
     }
 }
@@ -1260,10 +1271,9 @@ pub struct SightAxes {
     /// [`SightMode::ThirdPerson`], where yaw is pinned behind the character.
     pub yaw_is_free: bool,
     /// The drag's vertical component moves the camera. False in
-    /// [`SightMode::Quarter`], whose "height is fixed to this perspective".
+    /// [`SightMode::Quarter`], whose "height is fixed to this perspective": to the
+    /// pitch it had [F OpenVSRO, e404152d5: CGInterface].
     pub pitch_is_free: bool,
-    /// The pitch the mode holds the camera at, if it holds one.
-    pub locked_pitch: Option<f32>,
 }
 
 /// Resolve a [`SightMode`] into the axes it leaves the player.
@@ -1276,17 +1286,14 @@ pub fn sight_axes(mode: SightMode) -> SightAxes {
         SightMode::Free => SightAxes {
             yaw_is_free: true,
             pitch_is_free: true,
-            locked_pitch: None,
         },
         SightMode::ThirdPerson => SightAxes {
             yaw_is_free: false,
             pitch_is_free: true,
-            locked_pitch: None,
         },
         SightMode::Quarter => SightAxes {
             yaw_is_free: true,
             pitch_is_free: false,
-            locked_pitch: Some(QUARTER_VIEW_PITCH),
         },
     }
 }
@@ -1301,10 +1308,9 @@ fn yaw_behind(player: &Transform) -> f32 {
     player.rotation.to_euler(EulerRot::YXZ).0
 }
 
-/// Third-person camera that follows the character: scroll wheel zooms between
-/// [`CAMERA_MIN_DISTANCE`] and [`CAMERA_MAX_DISTANCE`], and dragging with the
-/// right mouse button held orbits it freely around the character (yaw + pitch).
-/// The camera sits at the rig's yaw/pitch and smoothly catches up each frame.
+/// Third-person camera that follows the character: the scroll wheel zooms, and
+/// dragging with the right mouse button held orbits it freely around the character
+/// (yaw + pitch). The camera sits at the rig's yaw/pitch and smoothly gets there.
 ///
 /// Which of the two devices it may use comes from [`mouse_camera_roles`]; a
 /// device the camera does not own still has its events drained here, so a
@@ -1319,7 +1325,8 @@ fn follow_player_camera(
     config: Res<ClientConfig>,
     options: Res<GameOptions>,
     mut rig: ResMut<CameraRig>,
-    player_query: Query<&Transform, (With<Player>, Without<PlayerCamera>)>,
+    player_query: Query<(&Transform, Option<&RiderOf>), (With<Player>, Without<PlayerCamera>)>,
+    rides: Query<(&Transform, Head), Without<PlayerCamera>>,
     mut camera_query: Query<&mut Transform, With<PlayerCamera>>,
     (hover_map, nodes, parents): (Res<HoverMap>, Query<&Node>, Query<&ChildOf>),
     system_messages: Query<
@@ -1327,7 +1334,8 @@ fn follow_player_camera(
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
     >,
     obstacles: Obstacles,
-    mut aimed_at: Local<Option<f32>>,
+    // how high over the ground it looked in the last frame, and where it was from there
+    mut last: Local<Option<(f32, Vec3)>>,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1343,8 +1351,7 @@ fn follow_player_camera(
             continue;
         }
         // Scrolling up (positive) pulls the camera in.
-        rig.distance = (rig.distance - notches(event, *pixels_per_line) * CAMERA_ZOOM_SPEED)
-            .clamp(CAMERA_MIN_DISTANCE, CAMERA_MAX_DISTANCE);
+        rig.pull(notches(event, *pixels_per_line));
     }
 
     // Orbit only while the right button is held (left click is move-to); when
@@ -1360,17 +1367,13 @@ fn follow_player_camera(
         if axes.pitch_is_free {
             // Drag down (delta.y positive) tilts the camera overhead toward top-down.
             rig.pitch = (rig.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY)
-                .clamp(CAMERA_MIN_PITCH, CAMERA_MAX_PITCH);
+                .clamp(reach::LOWEST, reach::HIGHEST);
         }
     } else {
         motion.clear();
     }
 
-    if let Some(pitch) = axes.locked_pitch {
-        rig.pitch = pitch;
-    }
-
-    let Ok(player) = player_query.single() else {
+    let Ok((player, rider)) = player_query.single() else {
         return;
     };
 
@@ -1383,24 +1386,24 @@ fn follow_player_camera(
         return;
     };
 
+    let ride = rider.and_then(|rider| rides.get(rider.0).ok());
+    // Not the saddle, which goes up and down with the gait.
+    let ground = ride.as_ref().map_or(player, |(ride, _)| *ride).translation;
+    let ride = ride.map(|(ride, head)| ride.scale.y * head.top());
+
     let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    // The height follows like the camera itself: a saddle lifts the character by
-    // about his own height within one frame.
-    let height = player.translation.y + CAMERA_TARGET_HEIGHT;
-    let last = aimed_at.unwrap_or(height);
-    let height = last.lerp(height, t);
-    *aimed_at = Some(height);
-    let target = player.translation.with_y(height);
     // Offset direction on the orbit sphere: yaw around Y, pitch above the plane.
     let offset = Quat::from_rotation_y(rig.yaw) * Vec3::new(0.0, rig.pitch.sin(), rig.pitch.cos());
-    let desired = target + offset * rig.distance;
-
-    // It rises and sinks with what it looks at: if it came after, the picture
-    // would nod.
-    let lifted = camera.translation + Vec3::Y * (height - last);
-    let seat = lifted.lerp(desired, t);
+    let wanted = offset * rig.reach();
+    let seat = last.map_or(wanted, |(_, seat)| seat.lerp(wanted, t));
+    // A saddle lifts what one looks at from one frame to the next.
+    let height = reach::aim(player.scale.y, ride, seat.length());
+    let height = last.map_or(height, |(last, _)| last.lerp(height, t));
+    let target = ground + Vec3::Y * height;
     // Closer at once when something comes between, out again at the follow speed.
-    camera.translation = target + obstacles.free(target, seat - target);
+    let seat = obstacles.free(target, seat);
+    *last = Some((height, seat));
+    camera.translation = target + seat;
     camera.look_at(target, Vec3::Y);
 }
 
@@ -1512,7 +1515,6 @@ mod test {
         // "Operates on multidirectional angle control and mouse movement"
         let free = sight_axes(SightMode::Free);
         assert!(free.yaw_is_free && free.pitch_is_free);
-        assert_eq!(free.locked_pitch, None);
 
         // "Camera angle is fixed behind the character"
         let third = sight_axes(SightMode::ThirdPerson);
@@ -1526,7 +1528,6 @@ mod test {
         let quarter = sight_axes(SightMode::Quarter);
         assert!(quarter.yaw_is_free, "only the height is named as fixed");
         assert!(!quarter.pitch_is_free);
-        assert_eq!(quarter.locked_pitch, Some(QUARTER_VIEW_PITCH));
     }
 
     /// No mode's description mentions distance, so taking the wheel away would
@@ -1540,16 +1541,6 @@ mod test {
                 "{mode:?} would leave the player no orbit control at all"
             );
         }
-    }
-
-    /// The quarter view's angle is the one number here that is ours, so it has
-    /// to stay inside the rig's own clamp or the mode fights the drag limits.
-    #[test]
-    fn the_quarter_view_pitch_is_reachable_by_the_rig() {
-        assert!(
-            (CAMERA_MIN_PITCH..=CAMERA_MAX_PITCH).contains(&QUARTER_VIEW_PITCH),
-            "the fixed quarter pitch {QUARTER_VIEW_PITCH} is outside the rig clamp"
-        );
     }
 
     /// "Behind" has to be derived, not guessed: the rig's horizontal offset is
@@ -1578,7 +1569,7 @@ mod test {
         let options = GameOptions::default();
         assert_eq!(options.camera.sight, SightMode::Free);
         let axes = sight_axes(options.camera.sight);
-        assert!(axes.yaw_is_free && axes.pitch_is_free && axes.locked_pitch.is_none());
+        assert!(axes.yaw_is_free && axes.pitch_is_free);
     }
 
     /// #605: SROptionSet id 3101 was parsed, persisted and read by nobody.
@@ -1658,8 +1649,8 @@ mod test {
     #[test]
     fn the_view_glides_into_the_saddle_and_out_of_it() {
         use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
+        use crate::plugins::hud::head::MAN;
 
-        const SADDLE: f32 = 18.0;
         let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
         let mut app = App::new();
         app.insert_resource(super::render_scale_tests::test_config())
@@ -1677,13 +1668,20 @@ mod test {
             .add_systems(Update, follow_player_camera);
         let world = app.world_mut();
         let player = world.spawn((Player, Transform::default())).id();
+        // Its model has not loaded.
+        let ride = world.spawn(Transform::from_scale(Vec3::splat(2.0))).id();
         let camera = world.spawn((PlayerCamera, Transform::default())).id();
         // Where the middle of the picture meets the line he stands on, and how
         // far down it looks.
-        let mut aim = |feet: f32| {
+        let mut aim = |rides: bool| {
             let world = app.world_mut();
             world.resource_mut::<Time>().advance_by(frame);
-            world.get_mut::<Transform>(player).unwrap().translation.y = feet;
+            let mut player = world.entity_mut(player);
+            if rides {
+                player.insert(RiderOf(ride));
+            } else {
+                player.remove::<RiderOf>();
+            }
             app.update();
             let view = app.world().get::<Transform>(camera).unwrap();
             let ahead = view.forward();
@@ -1692,20 +1690,19 @@ mod test {
             (height, slope)
         };
 
-        let (mut last, mut level) = (0.0, 0.0);
-        for _ in 0..60 {
-            (last, level) = aim(0.0);
-        }
-        assert!((last - CAMERA_TARGET_HEIGHT).abs() < 0.1, "{last}");
-        for feet in [SADDLE, 0.0] {
+        let on_foot = reach::aim(1.0, None, CAMERA_START_DISTANCE);
+        let riding = reach::aim(1.0, Some(2.0 * MAN), CAMERA_START_DISTANCE);
+        let lift = riding - on_foot;
+        let (mut last, level) = aim(false);
+        assert!((last - on_foot).abs() < 0.1, "{last}");
+        for (rides, there) in [(true, riding), (false, on_foot)] {
             for _ in 0..20 {
-                let (now, slope) = aim(feet);
-                assert!((now - last).abs() < 0.2 * SADDLE, "from {last} to {now}");
+                let (now, slope) = aim(rides);
+                assert!((now - last).abs() < 0.2 * lift, "from {last} to {now}");
                 assert!((slope - level).abs() < 0.001, "{slope} for {level}");
                 last = now;
             }
-            let there = feet + CAMERA_TARGET_HEIGHT;
-            assert!((last - there).abs() < 0.1 * SADDLE, "{last} for {there}");
+            assert!((last - there).abs() < 0.1 * lift, "{last} for {there}");
         }
     }
 }
@@ -1720,7 +1717,7 @@ mod render_scale_tests {
     use bevy::picking::pointer::{Location, PointerMap};
     use bevy::window::{PrimaryWindow, WindowRef};
 
-    use crate::plugins::config::graphics::RenderScale;
+    use crate::plugins::config::graphics::{FxaaSetting, MsaaSamples, RenderScale, Sharpening};
 
     /// The shipped example, as everywhere else in the tree: `ClientConfig` has
     /// no `Default`, and the example is the only config whose values are
@@ -2097,5 +2094,61 @@ mod render_scale_tests {
             world.get::<ContrastAdaptiveSharpening>(portrait).is_none(),
             "an offscreen rig is not a main view"
         );
+    }
+
+    /// `msaa`, `fxaa` and `sharpening` follow an edit on cameras that already
+    /// exist: the main view, and a view `apply_render_scale` took off the
+    /// window, which has to agree again once it goes back. FXAA is switched,
+    /// not removed, so it can come back on. An offscreen rig stays untouched.
+    #[test]
+    fn an_edit_reaches_the_cameras_that_already_exist() {
+        let mut app = App::new();
+        app.insert_resource(test_config())
+            .add_systems(Update, apply_window_camera_msaa);
+        let offscreen = RenderTarget::Image(ImageRenderTarget {
+            handle: Handle::default(),
+            scale_factor: 1.0,
+        });
+        let main = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                RenderTarget::Window(bevy::window::WindowRef::Primary),
+                Fxaa::default(),
+            ))
+            .id();
+        let scaled = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                offscreen.clone(),
+                RenderScaled,
+                Fxaa::default(),
+            ))
+            .id();
+        let portrait = app.world_mut().spawn((Camera3d::default(), offscreen)).id();
+        app.update();
+
+        {
+            let mut config = app.world_mut().resource_mut::<ClientConfig>();
+            // 2: no preset uses it, so `preset: auto` cannot have set it already.
+            config.graphics.msaa = MsaaSamples(2);
+            config.graphics.fxaa = FxaaSetting(false);
+            config.graphics.sharpening = Sharpening(0.0);
+        }
+        app.update();
+
+        let world = app.world();
+        for camera in [main, scaled] {
+            assert_eq!(world.get::<Msaa>(camera), Some(&Msaa::Sample2));
+            assert!(!world.get::<Fxaa>(camera).unwrap().enabled);
+            let cas = world.get::<ContrastAdaptiveSharpening>(camera).unwrap();
+            assert!(!cas.enabled);
+        }
+        assert!(world.get::<ContrastAdaptiveSharpening>(portrait).is_none());
+
+        app.world_mut().resource_mut::<ClientConfig>().graphics.fxaa = FxaaSetting(true);
+        app.update();
+        assert!(app.world().get::<Fxaa>(main).unwrap().enabled);
     }
 }

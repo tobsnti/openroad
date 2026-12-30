@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 
 use packets::agent::job::Job;
 
+use crate::gameworld::Shrine;
 use crate::store::Position;
 
 pub(crate) use read::read;
@@ -36,9 +37,9 @@ pub const QUEST_FILES: [&str; 8] = [
 /// not say all of it; the trials of some; who can take those that are not for everybody
 /// from ten levels below; the tools of some; and what others have the character catch. Each
 /// asks for kills, for what monsters drop or a tool gives, for a way to other NPCs, for a
-/// trial or for a monster alive, pays in gold, experience, skill points and items, none of
-/// them to choose from, and follows only quests that are given, too: the user's files say so
-/// of every one.
+/// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
+/// and items, none of them to choose from, and follows only quests that are given, too: the
+/// user's files say so of every one.
 pub const LISTS: [&str; 6] = [
     include_str!("../data/quests.tsv"),
     include_str!("../data/quest_visits.tsv"),
@@ -53,8 +54,8 @@ pub const LISTS: [&str; 6] = [
 pub const HEARTS: &str = "QSP_ALL_POTION_1";
 
 /// A quest that asks for kills, for what monsters drop or a tool gives, for a way to other
-/// NPCs, for a trial or for a monster alive, and gives gold, experience, skill points and
-/// items.
+/// NPCs, for a trial or for a monster alive, and gives gold, experience, skill points, points
+/// for a shrine and items.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quest {
     pub id: u32,
@@ -87,6 +88,9 @@ pub struct Quest {
     pub exp: u32,
     pub skill_exp: u32,
     pub skill_points: u32,
+    /// The points it gives for a shrine, if it is a quest of the war of the jobs for them. It
+    /// keeps the character in its job until it is over [F OpenVSRO, e404152d5].
+    pub shrine_points: Option<(Shrine, u32)>,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
     /// What the character gets one of, which it chooses.
