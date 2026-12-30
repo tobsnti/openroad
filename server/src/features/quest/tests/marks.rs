@@ -47,6 +47,7 @@ impl Client {
             talk_flag: 2,
         };
         send(&mut self.world, self.session, request);
+        steps(&mut self.world, 1);
         for _ in 0..answers {
             let answer = TALK_FIRST_ENTRY;
             send(&mut self.world, self.session, TalkMenuAnswer { answer });

@@ -1,13 +1,15 @@
 //! The hero catches a weasel for the soldier, who hands it three traps for that.
 
+use packets::agent::ingame::CharacterDied;
 use packets::agent::quest::{QuestAbandonRequest, QuestCatchResult, CATCH_ESCAPED, CATCH_HELD};
 
 use super::tools::{bag, fill, refused, uses};
 use super::*;
-use crate::features::combat::api::kill as fall;
 use crate::features::testing::client::select;
+use crate::features::testing::fight::died;
 use crate::features::testing::teleport;
 use crate::quests::tests::{given_catch, TRAP};
+use crate::sight;
 
 const TRAPS: u32 = 3950;
 const POTION: u32 = 4;
@@ -27,7 +29,7 @@ fn trapper(trap: &str) -> (World, SessionId, u32) {
 fn throws(world: &mut World, session: SessionId, uid: u32, prey: u32) -> Vec<(u16, Vec<u8>)> {
     let beside = world.player(uid).unwrap().character.position;
     let prey = world.place_monster(prey, beside).unwrap();
-    steps(world, 1);
+    sight::monster_returned(world, prey);
     select(world, session, prey);
     uses(world, session)
 }
@@ -138,7 +140,7 @@ fn a_captive_can_be_lost() {
 
     throws(&mut world, s, uid, WEASEL);
     frames(&mut world, s);
-    assert!(fall(&mut world, uid));
+    died(&mut world, uid, 0, CharacterDied::MONSTER);
     assert_eq!(of_quests(frames(&mut world, s)), failed("15"));
     assert_eq!(told_later(&mut world, s), []);
 }
