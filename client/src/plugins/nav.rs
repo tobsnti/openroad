@@ -6,6 +6,7 @@ pub mod dungeon;
 pub mod index;
 pub mod location;
 mod raycast;
+pub mod ring;
 
 pub use index::NavObjectGrid;
 pub use location::{NavLocation, NavStep};

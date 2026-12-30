@@ -780,12 +780,6 @@ selection:
     rim_power: 3.0              # fresnel falloff (higher = thinner edge)
     glow_strength: 0.4          # the whole model glows in its own colours
     rim_boost: true             # selection rim also on sheen weapons/armor
-  # Ground marker circle under the selected target (tint over the white ring).
-  decal:
-    monster: "FFFF7A66"         # light red
-    npc: "FFB2D9FF"             # light blue
-    player: "FFB2D9FF"
-    size: 12.0                  # world-space marker size
 
 # Mouse scheme for the follow camera.
 input:
