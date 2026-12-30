@@ -191,7 +191,7 @@ mod tests {
         let first = (8, 5, [ids(10, 6), ids(30, 9)]);
         let second = (8, 2, [ids(0, 5), ids(20, 7)]);
         assert_eq!(shown(&matches), [first, second]);
-        assert_eq!(left, []);
+        assert!(left.is_empty());
         let guilds = vec![of(0, 10, 60), of(20, 10, 60), of(40, 10, 40)];
         let (matches, left) = pair(guilds, &mut Rng::with_seed(1));
         assert_eq!(shown(&matches), [(16, 3, [ids(0, 10), ids(20, 10)])]);
