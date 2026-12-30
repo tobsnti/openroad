@@ -10,15 +10,29 @@
 use bevy::prelude::*;
 use bevy::ui::{GlobalZIndex, UiTargetCamera};
 use sro_layout::register::{read_class_layouts, CLASS_LAYOUTS};
-use sro_ui::windows::{WindowRegister, WindowRoot};
+use sro_ui::windows::{WindowFades, WindowRegister, WindowRoot};
 
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::layer;
 
 pub struct WindowGluePlugin;
 
 impl Plugin for WindowGluePlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(put_on_the_interface);
+        app.init_resource::<WindowFades>()
+            .add_observer(put_on_the_interface)
+            .add_systems(
+                PreUpdate,
+                fade_as_configured.run_if(resource_exists_and_changed::<ClientConfig>),
+            );
+    }
+}
+
+/// Windows fade as `hud.window_fades` says (the options may step it).
+fn fade_as_configured(config: Res<ClientConfig>, mut fades: ResMut<WindowFades>) {
+    let on = WindowFades(config.hud.window_fades);
+    if *fades != on {
+        *fades = on;
     }
 }
 

@@ -623,6 +623,9 @@ hud:
   # hold negative to restore the old never-expires behaviour.
   quickslot_arm_hold_seconds: 2.5
   quickslot_arm_fade_seconds: 0.5 # 0 = vanish instantly at the end of the hold
+  # Windows fade in (150 ms) when they open and out (100 ms) when they close.
+  # The original opens and closes them at once; false gives that back.
+  window_fades: true
   # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
   # original ships the whole 8-frame animation in data but NO trigger threshold,
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
