@@ -69,6 +69,21 @@ const CAMP_DESTROYED: Row = Row(
     "UIIT_MSG_FORT_CAMP_STATUS_DESTROY",
     "[%s] of Guild [%s] is destroyed.",
 );
+const BUILT: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_FORT_BATTLEAIDE_CONSTRUCTION_COMPLETE",
+    "[%s] Construction is complete.",
+);
+const BUILT_UP: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_COMPLETE",
+    "[%s] Upgrade is complete.",
+);
+const REPAIRED: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_FORT_BATTLEAIDE_REPAIR_COMPLETE",
+    "[%s] Repair is complete.",
+);
 
 /// The texts of an application that was made or taken back, to attack and to defend. The
 /// original tells the first for both sides when one is made, and as a notice alone
@@ -135,17 +150,18 @@ fn rank_news(tables: &Tables, own: Option<&str>, gained: &SiegeRank) -> Option<N
 }
 
 /// What the player did is told to it alone: the barricade that it took down, the rate of a tax
-/// that it set and the gold that it took.
+/// that it set, the gold that it took, and the structure that it had built up or repaired.
 pub(super) fn tell_answers(
     mut answers: MessageReader<SiegeResponse>,
-    (tables, tax): (Res<Tables>, Res<FortressTax>),
+    (tables, tax, war): (Res<Tables>, Res<FortressTax>, Res<FortressWar>),
     mut news: NewsTeller,
 ) {
     for answer in answers.read() {
         let SiegeResponse::Done(done) = answer else {
             continue;
         };
-        if let Some(told) = answer_news(&tables, &tax, done) {
+        let told = answer_news(&tables, &tax, done);
+        if let Some(told) = told.or_else(|| works_news(&tables, &war, done)) {
             news.tell(told);
         }
     }
@@ -171,8 +187,30 @@ fn answer_news(tables: &Tables, tax: &FortressTax, done: &SiegeDone) -> Option<N
     }
 }
 
+/// A structure is told by the name that it had until then, and a camp that is built by its new
+/// one [F OpenVSRO, e404152d5].
+fn works_news(tables: &Tables, war: &FortressWar, done: &SiegeDone) -> Option<News> {
+    let (fortress_id, place, text) = match *done {
+        SiegeDone::Upgraded {
+            fortress_id, place, ..
+        } => (fortress_id, place, BUILT_UP),
+        SiegeDone::Repaired {
+            fortress_id, place, ..
+        } => (fortress_id, place, REPAIRED),
+        _ => return None,
+    };
+    let stood = war.structure_at(fortress_id, place)?.ref_id;
+    let (row, name) = structure(tables, stood as i32)?;
+    if row.max_hp().is_some() {
+        return Some(News(text, vec![name.to_owned()]));
+    }
+    let first = tables.fortress_places.steps(row.code_name()).first()?;
+    let (_, name) = structure(tables, tables.character_index.id(first)?)?;
+    Some(News(BUILT, vec![name.to_owned()]))
+}
+
 /// The row of a structure, and its name.
-fn structure(tables: &Tables, ref_id: i32) -> Option<(&CharacterDataRow, &str)> {
+pub(super) fn structure(tables: &Tables, ref_id: i32) -> Option<(&CharacterDataRow, &str)> {
     let row = tables.character_data.get(&ref_id)?;
     let name = row.name_key().and_then(|key| tables.text_names.name(key));
     Some((row, name.unwrap_or(row.code_name().as_str())))
@@ -204,8 +242,8 @@ fn news_of(update: &SiegeUpdate, war: &FortressWar, tables: &Tables) -> Option<N
             guild,
             ..
         } => {
-            let ref_id = war.structure_at(*fortress_id, *place)?;
-            structure_news(tables, ref_id, *state, guild)
+            let stands = war.structure_at(*fortress_id, *place)?;
+            structure_news(tables, stands.ref_id, *state, guild)
         }
         _ => None,
     }
@@ -245,21 +283,27 @@ mod tests {
 
     const GATE: u32 = 70;
     const POST: u32 = 71;
+    const CAMP: u32 = 72;
+    const BUILT_CAMP: u32 = 73;
 
-    /// A gate and a command post, by the four type ids in the columns 9 to 12 of `characterdata`.
+    /// A gate, a command post and a camp before and after it is built, by the four type ids in
+    /// the columns 9 to 12 of `characterdata` and the HP in column 59.
     fn tables() -> Tables {
-        let row = |id: u32, code: &str, kind: &str| -> CharacterDataRow {
+        let row = |id: u32, code: &str, kind: &str, hp: &str| -> CharacterDataRow {
             let mut fields = vec![String::from("0"); 105];
             fields[1] = id.to_string();
             fields[2] = code.to_owned();
             for (column, tid) in ["1", "2", "5", kind].into_iter().enumerate() {
                 fields[9 + column] = tid.to_owned();
             }
+            fields[59] = hp.to_owned();
             test_row(fields)
         };
         let rows = [
-            (GATE as i32, row(GATE, "GATE_ONE", "3")),
-            (POST as i32, row(POST, "POST_ONE", "5")),
+            (GATE as i32, row(GATE, "GATE_ONE", "3", "1000")),
+            (POST as i32, row(POST, "POST_ONE", "5", "1000")),
+            (CAMP as i32, row(CAMP, "CAMP_ONE", "4", "0")),
+            (BUILT_CAMP as i32, row(BUILT_CAMP, "CAMP_TWO", "4", "1000")),
         ];
         Tables {
             character_data: ClientCharacterData::from_table(CharacterData(rows.into())),
@@ -348,6 +392,37 @@ mod tests {
         };
         assert_eq!(told(42), Some(removed));
         assert_eq!(told(43), None);
+    }
+
+    /// What is built up or repaired is told by the name that it had until then, and a camp that
+    /// is built by its new one.
+    #[test]
+    fn the_works_of_the_aide_are_told_by_the_name_of_the_structure() {
+        let index = [("CAMP_TWO".to_owned(), BUILT_CAMP as i32)];
+        let tables = Tables {
+            fortress_places: FortressPlaces::default().with_steps("CAMP_ONE", &["CAMP_TWO"]),
+            character_index: ClientCharacterIndex::from_pairs(index),
+            ..tables()
+        };
+        let war = FortressWar::default()
+            .with_structure(1, 3, GATE)
+            .with_structure(1, 4, CAMP);
+        let told = |done| works_news(&tables, &war, &done);
+        let news = |text, name: &str| Some(News(text, vec![name.to_owned()]));
+        let built_up = |place| SiegeDone::Upgraded {
+            fortress_id: 1,
+            place,
+            choice: 0,
+        };
+        assert_eq!(told(built_up(3)), news(BUILT_UP, "GATE_ONE"));
+        assert_eq!(told(built_up(4)), news(BUILT, "CAMP_TWO"));
+        assert_eq!(told(built_up(5)), None, "no list has named the place");
+        let repaired = SiegeDone::Repaired {
+            fortress_id: 1,
+            place: 3,
+            hp: 1000,
+        };
+        assert_eq!(told(repaired), news(REPAIRED, "GATE_ONE"));
     }
 
     /// The new rate is told with the name of its fortress, and the gold that came out alone.

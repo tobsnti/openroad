@@ -1047,8 +1047,8 @@ const INTERACTION: &[ErrorRow] = &[
 ];
 
 /// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
-/// the application for the war, of the tax, of the gates and of what is taken down; the codes of
-/// the other requests come with them.
+/// the application for the war, of the tax, of the gates and of what is built and taken down; the
+/// codes of the other requests come with them.
 /// The original's server refuses a request that went to the wrong official with 0x283A, which
 /// the original's client has no text for [F OpenVSRO, e404152d5].
 const FORTRESS: &[ErrorRow] = &[
@@ -1201,6 +1201,120 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
         fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x2818,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_WRONGACTION_FORTWAR",
+        fallback: "The action is not allowed during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x281E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x281F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2820,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2821,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2822,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2824,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2825,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2831,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2832,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2830,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_REPAIR_FAIL",
+        fallback: "You don't have enough money for repair.",
+    },
+    ErrorRow {
+        code: 0x2833,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x2834,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL2",
+        fallback: "Your level is not high enough for the application.",
+    },
+    ErrorRow {
+        code: 0x2835,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL",
+        fallback: "You have paid insufficient upgrade charge.",
+    },
+    ErrorRow {
+        code: 0x2836,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL",
+        fallback: "You have paid insufficient upgrade charge.",
+    },
+    ErrorRow {
+        code: 0x2837,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL3",
+        fallback: "It is not allowed to upgrade the structures yet.",
+    },
+    ErrorRow {
+        code: 0x2839,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL4",
+        fallback: "Upgrade is allowed only when the structures are in normal conditions.",
     },
 ];
 

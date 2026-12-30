@@ -842,6 +842,12 @@ impl ClientCharacterIndex {
 pub struct ClientWorldMap(Option<WorldMapTable>);
 
 impl ClientWorldMap {
+    /// Seed the resource directly, bypassing the asset pipeline (tests only).
+    #[cfg(test)]
+    pub(crate) fn from_table(table: WorldMapTable) -> Self {
+        Self(Some(table))
+    }
+
     pub fn table(&self) -> Option<&WorldMapTable> {
         self.0.as_ref()
     }

@@ -291,13 +291,19 @@ pub(super) fn is_holders(world: &World, uid: u32, fortress: u32) -> bool {
     holder.is_some() && world.guild_of(uid) == holder
 }
 
-/// Whoever comes into a fortress in the war is told who defends it.
+/// Whoever comes into a fortress is told how its structures are, and in the war who defends it
+/// [F OpenVSRO, e404152d5].
 fn come_in(world: &mut World, uid: u32) {
-    let Some(player) = world.player(uid).filter(|_| is_on(world)) else {
+    let Some(player) = world.player(uid) else {
         return;
     };
     let (session, region) = (player.session, player.character.position.region);
-    if let Some(fortress) = world.refdata().fortress_at(region) {
+    let Some(fortress) = world.refdata().fortress_at(region) else {
+        return;
+    };
+    let list = structures::list(world, fortress);
+    world.send(session, Packet::SiegeUpdate(list));
+    if is_on(world) {
         let list = defenders_of(world, fortress);
         world.send(session, Packet::SiegeUpdate(list));
     }
