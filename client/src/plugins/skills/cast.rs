@@ -1270,6 +1270,8 @@ pub fn dispatch_casts(
                         request.skill_id
                     );
                 } else if !slot.occupied()
+                    // Where a leap goes the server alone says.
+                    && row.is_none_or(|row| row.param("tele").is_none())
                     && within_cast_range(
                         caster,
                         wire_target,

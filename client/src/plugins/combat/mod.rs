@@ -349,7 +349,7 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
-                    (leap::run_leaps, leap::trail_leaps)
+                    (leap::run_leaps, leap::leave_trails)
                         .chain()
                         .after(on_object_action_update),
                     tell_refused_actions,
@@ -866,6 +866,10 @@ fn on_object_action_update(
                 }
             }
         }
+        // A leap shows what it does by itself ([`leap::run_leaps`]).
+        if matches!(kind, ActionKind::Teleport { .. }) {
+            continue;
+        }
         // Of an attack that the data has no look for a blow is seen all the same.
         let spec = resolve_online_swing(*skill_id, &skill_data, &skill_effects).or_else(|| {
             let blow = OnlineSwingSpec {
@@ -877,8 +881,7 @@ fn on_object_action_update(
         let damage = match kind {
             ActionKind::Attack { damage } => damage.as_ref(),
             // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071. A leap has none
-            // ([`leap::run_leaps`]).
+            // only, the damage follows in 0xB071.
             ActionKind::None | ActionKind::Teleport { .. } => None,
         };
         // Our own attack: say how many instances it delivered, so the ammo
