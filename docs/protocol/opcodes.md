@@ -653,6 +653,18 @@ e404152d5]. The team of a character is a byte of its records in `0x3013` and `0x
 | `0x74D3` | ArenaRequest | C→S | experimental | `01`, `u8 kind`, `u8 game`: the player registers itself, its party or its guild. For a guild the ids of the members that fight follow, a `u32` each, up to 16 and without a count. `02`: it takes that back |
 | `0x34D2` | ArenaUpdate | S→C | wired | To everybody, with a `u8 kind` first: `02` players may register and `0F` they still may (`u16` set of games), `03` they may no more, `0D` five minutes are left and `0E` one (`u16`, always 0), `04` the teams gather (`u8 game`), `05` the round is over. To who fights: `08` the fight begins (`u32` milliseconds), `09` it is over (`u8 kind`, `u8` 1 won, 2 lost, 3 drawn, `u8` coins, `u32` skill experience). `FF` and a second byte: `00` registered or not any more (`u8` 1 or 2, `u8 kind`), `01` to `0F` refusals, `40` points for a kill (`u32`), `41` the score (`u32` of each team, `u8` count, and for each of the best `u8` team, name, `u32` points), `80` to `89` news of the flags, `F0` the clock (`u32` length, `u32` elapsed, `u8 kind`, `u8 game`), `F1` the player gets up at its gate in ten seconds, `F2` its bag has no place for the coins |
 
+## Capture the Flag
+
+Matches in which two teams fight for one flag (`packets/src/agent/flagwar.rs`). There is no capture
+of one: all of it is as the original client reads and the original server writes it
+[F OpenVSRO, e404152d5]. Whether an NPC takes the registration, the byte behind its options in
+`0xB045` says: `1` the player may register, `2` it may take that back, `0` neither.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x74B2` | FlagWarRequest | C→S | experimental | No body. The player registers itself, or takes that back if it is registered. |
+| `0x34B1` | FlagWarUpdate | S→C | experimental | To everybody: `02` players may register, `03` they may no more, `0D` five minutes are left and `0E` one, `04` the teams come in, `08` they fight (`u16 world`), `09` the fight is over, `05` the match is. To those in the match: `0A` a player takes or places a flag (`u32 unique_id`). To one player: `FF`, a code and what belongs to it, see `FlagWarNotice`. |
+
 ## Quests
 
 Only the two rows of the marks are **capture-verified**. The talk (`0x30D4`), the notice
