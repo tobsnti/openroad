@@ -27,6 +27,7 @@ pub mod appearance_change;
 pub mod arena;
 pub mod art;
 pub mod autopotion;
+pub mod berserk_gauge;
 pub mod cast_gauge;
 pub mod change_bar;
 pub mod character_info;
@@ -153,6 +154,7 @@ impl Plugin for HudPlugin {
                 appearance_change::AppearanceChangePlugin,
                 arena::ArenaPlugin,
                 autopotion::AutoPotionPlugin,
+                berserk_gauge::BerserkGaugePlugin,
                 change_bar::ChangeBarPlugin,
                 character_info::CharacterInfoPlugin,
                 chat::ChatPlugin,
