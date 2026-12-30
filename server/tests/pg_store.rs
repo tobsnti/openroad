@@ -21,6 +21,7 @@ use server::store::{
     login, seed_account, AccountId, Character, Item, MemoryStore, Position, Storage, Store,
     BAG_START,
 };
+use server::tick::STEPS_PER_SECOND;
 use server::world::{SessionId, World};
 
 mod common;
@@ -523,6 +524,14 @@ const SCHEMA: &str = "OPENROAD_TEST_SCHEMA";
 /// times. The next server, here the one that looks, comes at once: `check` gets
 /// its store and how many change sets that has had since it was filled.
 fn kill_at_work(scratch: &mut Scratch, store: PgStore, child: &str, check: impl Fn(&PgStore, u64)) {
+    // What a server writes by the clock when it starts, such as a shrine that is open now, is
+    // written before the count.
+    let store = Arc::new(store);
+    let (mut world, _) = world_with(store.clone(), &[]);
+    for _ in 0..STEPS_PER_SECOND {
+        world.step();
+    }
+    drop(world);
     let filled = change_sets(&store);
     drop(store);
     let mut before = filled;
