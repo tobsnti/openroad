@@ -109,7 +109,7 @@ struct Attack {
     /// The monster, or the character a buff is for ([`Buff::targeted`]); `None`
     /// for any other buff and for an attack around the caster.
     target: Option<u32>,
-    /// Where on the ground it is cast at, which a leap alone asks for ([`leap`]).
+    /// Where on the ground it is cast at, which only leaps ask for ([`leap`]).
     place: Option<HitPosition>,
     /// The skill it casts, `None` for the weapon's basic attack.
     skill: Option<u32>,
@@ -609,7 +609,7 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
             let skill = resolve(world, uid, attack.skill);
             let refusal = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast));
             refusal.or_else(|| match skill.and_then(|skill| skill.leaps) {
-                Some(_) => leap::refusal(world, uid, attack.place),
+                Some(leap) => leap::refusal(world, uid, leap, attack.target, attack.place),
                 None => target::barred(world, uid, attack.target),
             })
         }
@@ -690,9 +690,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         falcon::shows(world, uid, target);
     }
     let mut tolls = Vec::new();
-    let leap = leap::end(world, uid, &skill, attack.place);
-    let kind = if let Some(to) = leap {
-        ActionKind::Teleport { to: leap::told(to) }
+    let end = leap::end(world, uid, &skill, attack.target, attack.place);
+    let leap = skill.leaps.zip(end);
+    let mut kind = if leap.is_some() && skill.harmless {
+        ActionKind::None
     } else if skill.cast.casting_ms == 0 {
         let kind;
         (kind, tolls) = struck(world, uid, attack, &skill);
@@ -704,6 +705,9 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         ));
         ActionKind::None
     };
+    if let Some((leap, to)) = leap {
+        kind = leap::kind(leap, to, &kind);
+    }
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
         skill_id: skill.cast.skill,
@@ -712,9 +716,11 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         target: attack.target.map_or(0, |target| world.mover(target)),
         kind,
     };
-    let both = seeing_both(world, uid, attack.target);
-    world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    if let Some(to) = leap {
+    // Who does not see the target has to know where a leap ends too.
+    let other = attack.target.filter(|_| leap.is_none());
+    let told = seeing_both(world, uid, other);
+    world.broadcast(&told, Packet::ObjectActionUpdate(update));
+    if let Some((_, to)) = leap {
         sight::put(world, uid, to);
     }
     if skill.cast.casting_ms == 0 {
