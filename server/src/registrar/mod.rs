@@ -18,7 +18,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::any::{type_name, Any, TypeId};
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::panic::Location;
 
@@ -130,6 +130,7 @@ pub struct Registrar {
     foes: Vec<(u8, Foes)>,
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
+    must_walk: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     hang_up: Option<fn(&mut World, u32)>,
@@ -137,7 +138,7 @@ pub struct Registrar {
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
     passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
-    /// By the type of the request, each a [`RequestBar`] of it.
+    /// By the type of the request, the [`RequestBar`]s of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
     festivals: Vec<Festival>,
@@ -940,6 +941,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who is a murderer");
     }
 
+    /// Who must walk: `must_walk` says whether no gate building, return scroll or call takes the
+    /// character `uid` away now. One module says so.
+    pub fn must_walk(&mut self, must_walk: fn(&World, uid: u32) -> bool) {
+        let other = self.must_walk.replace(must_walk);
+        assert!(other.is_none(), "two modules say who must walk");
+    }
+
     /// `barred` says why the character `by` may not attack the character `target` now, a foe
     /// or not, if it may not: the code its attack is refused with.
     pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
@@ -987,16 +995,16 @@ impl Registrar {
 
     /// `barred` says whether the character `uid` is kept from the request `P`, one sub-kind of a
     /// shared opcode or a whole one: it gives what its client is sent then, with the answer where
-    /// that waits for one. It is asked in the game, right before the handler. One module says so
-    /// of a request.
+    /// that waits for one. It is asked in the game, right before the handler. Of several modules
+    /// the first that bars a request answers it.
     pub fn bars_request<P: Body>(
         &mut self,
         barred: fn(&World, uid: u32, request: &P) -> Option<Vec<Packet>>,
     ) {
-        let other = self
-            .request_bars
-            .insert(TypeId::of::<P>(), Box::new(barred));
-        assert!(other.is_none(), "two modules bar {}", type_name::<P>());
+        let bars = self.request_bars.entry(TypeId::of::<P>());
+        let bars = bars.or_insert_with(|| Box::new(Vec::<RequestBar<P>>::new()));
+        let bars: Option<&mut Vec<RequestBar<P>>> = bars.downcast_mut();
+        bars.expect("kept by its request").push(barred);
     }
 
     /// `silenced` says whether nobody is to read what the character `uid` writes: it gives what
@@ -1756,6 +1764,12 @@ impl World {
         self.guilt(uid).mark == Mark::Murderer
     }
 
+    /// Whether the character `uid` must walk ([`Registrar::must_walk`]).
+    pub(crate) fn must_walk(&self, uid: u32) -> bool {
+        let must_walk = self.registrar().must_walk;
+        must_walk.is_some_and(|must_walk| must_walk(self, uid))
+    }
+
     /// Why the character `by` may not attack the character `target` now, if a module minds
     /// ([`Registrar::bars_attack`]).
     pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
@@ -1809,9 +1823,9 @@ impl World {
     /// ([`Registrar::bars_request`]).
     fn request_barred<P: Body>(&self, uid: u32, request: &P) -> Option<Vec<Packet>> {
         let registrar = self.registrar();
-        let barred = registrar.request_bars.get(&TypeId::of::<P>())?;
-        let barred: &RequestBar<P> = barred.downcast_ref().expect("kept by its request");
-        barred(self, uid, request)
+        let bars = registrar.request_bars.get(&TypeId::of::<P>())?;
+        let bars: &Vec<RequestBar<P>> = bars.downcast_ref().expect("kept by its request");
+        bars.iter().find_map(|barred| barred(self, uid, request))
     }
 
     /// What the client of the character `uid` is told if nobody is to read what it writes

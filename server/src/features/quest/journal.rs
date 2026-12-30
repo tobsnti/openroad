@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_DONE, OBJECTIVE_OPEN, QUEST_HAS_NPCS,
-    QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE,
+    QUEST_HAS_OBJECTIVES, QUEST_HAS_STATE, QUEST_HAS_TIME,
 };
 use packets::agent::quest::{
     QuestJournalUpdate, QuestNotice, QUEST_UPDATE_ABANDON, QUEST_UPDATE_ADD, QUEST_UPDATE_END,
@@ -21,7 +21,7 @@ use super::news::{self, news};
 use super::{catch, quest, text};
 use crate::clock;
 use crate::persist::Kept;
-use crate::quests::{Goal, Quest, Text};
+use crate::quests::{Answer, Goal, Quest, Text};
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::World;
@@ -31,6 +31,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0001_quests.sql"),
         include_str!("migrations/0002_times.sql"),
         include_str!("migrations/0003_lost.sql"),
+        include_str!("migrations/0004_minutes.sql"),
     ];
     r.persist::<Journals>("quest", steps);
     r.record(|record| record.completed_quests.as_mut(), finished);
@@ -51,8 +52,11 @@ pub(super) struct Journal {
     pub taken: BTreeMap<u32, Deeds>,
     /// How often it finished a quest.
     pub finished: BTreeMap<u32, u32>,
-    /// The quests it gave up and cannot take again.
+    /// The quests that are closed to it: it gave them up and cannot take them again, or one of
+    /// its [`Answer`]s closed them.
     pub lost: BTreeSet<u32>,
+    /// How many minutes it has left for those of the quests it took that have a [`Quest::limit`].
+    pub left: BTreeMap<u32, u32>,
 }
 
 impl Journal {
@@ -74,7 +78,17 @@ impl Journal {
     /// character took it.
     pub fn record(&self, world: &World, uid: u32, quest: &Quest) -> Option<ActiveQuest> {
         let counts = self.counts(world, uid, quest)?;
-        Some(record(quest, self.times(quest.id), &counts))
+        Some(self.timed(record(quest, self.times(quest.id), &counts)))
+    }
+
+    /// The `record` of a quest, with the time that the character has left for it, if it has a
+    /// limit.
+    fn timed(&self, mut record: ActiveQuest) -> ActiveQuest {
+        if let Some(minutes) = self.left.get(&record.ref_id) {
+            record.quest_type |= QUEST_HAS_TIME;
+            record.time_remain = Some(news::time(*minutes));
+        }
+        record
     }
 }
 
@@ -202,7 +216,7 @@ fn taken(world: &World, character: &Character) -> Vec<ActiveQuest> {
     let taken = quests.filter_map(|quest| {
         let deeds = journal.taken.get(&quest.id)?;
         let counts = count(quest, deeds, &character.bag, |_| false);
-        Some(record(quest, journal.times(quest.id), &counts))
+        Some(journal.timed(record(quest, journal.times(quest.id), &counts)))
     });
     taken.collect()
 }
@@ -273,6 +287,9 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     let deed = |goal: &Goal| goal.supply().map_or(0, |_| today);
     let deeds = goals(quest).map(|(number, goal)| (number, deed(goal)));
     journal.taken.insert(id, deeds.collect());
+    let limit = quest.limit.as_ref();
+    let limit = limit.filter(|limit| limit.spoils.is_none());
+    journal.left.extend(limit.map(|limit| (id, limit.minutes)));
     let update = QuestJournalUpdate {
         kind: QUEST_UPDATE_ADD,
         quest_id: id,
@@ -285,6 +302,21 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
         world.send(session, QuestNotice { text }.into());
     }
     came_or_went(world, uid, id);
+}
+
+/// The quest `id` is closed to the character `uid` from now on, and none of the others that its
+/// `answers` to the same offer close: it can say something else than before.
+pub(super) fn close(world: &mut World, uid: u32, id: u32, answers: &[Answer]) {
+    let Some(character) = world.player(uid).map(|player| player.character.id) else {
+        return;
+    };
+    let journal = world.state::<Journals>().0.get(character);
+    let mut journal = journal.cloned().unwrap_or_default();
+    let of_others = |id: &u32| answers.iter().any(|answer| answer.closes == *id);
+    journal.lost.retain(|id| !of_others(id));
+    journal.lost.insert(id);
+    world.state_mut::<Journals>().0.insert(character, journal);
+    look_again(world, uid);
 }
 
 /// The quest `id` came into the journal of the character `uid` or left it, and its client knows.
@@ -378,6 +410,7 @@ pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
     let once = quest(world, id).is_some_and(|quest| quest.once);
     if let Some(journal) = world.state_mut::<Journals>().0.get_mut(character) {
         journal.taken.remove(&id);
+        journal.left.remove(&id);
         if once && kind == QUEST_UPDATE_ABANDON {
             journal.lost.insert(id);
         }

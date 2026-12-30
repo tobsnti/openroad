@@ -42,6 +42,7 @@ pub mod quests;
 pub mod refdata;
 mod registrar;
 pub mod runtime;
+mod sets;
 mod shown;
 mod sight;
 mod skill_object;

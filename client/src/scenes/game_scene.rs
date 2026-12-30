@@ -38,6 +38,7 @@ use packets::agent::character_data::{parse_character_info, EntityMovement, ItemC
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
+use crate::features::item_sets::SetPieces;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
@@ -390,6 +391,8 @@ fn attach_character_equipment(
     parent: Entity,
     items: impl Iterator<Item = (u32, u8)>,
 ) {
+    // Here from the first look at the character on, whether it wears any or not.
+    commands.entity(parent).insert(SetPieces::default());
     for (id, opt_level) in items {
         let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);

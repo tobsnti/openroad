@@ -54,7 +54,7 @@ fn rows<'a>(tables: &'a Tables, item: &ItemDataRow) -> Option<&'a SkillEntry> {
 
 /// The bodies that something is seen on.
 #[derive(SystemParam)]
-pub(super) struct Bodies<'w, 's> {
+pub(crate) struct Bodies<'w, 's> {
     characters: Query<'w, 's, &'static Children>,
     skeletons: Query<'w, 's, &'static SkeletonBinding>,
     asset_server: Res<'w, AssetServer>,
@@ -62,7 +62,7 @@ pub(super) struct Bodies<'w, 's> {
 }
 
 impl Bodies<'_, '_> {
-    fn show(&mut self, rows: &SkillEntry, who: Entity) {
+    pub(crate) fn show(&mut self, rows: &SkillEntry, who: Entity) {
         let parts = self.characters.get(who).into_iter().flatten();
         let mut bodies = parts.filter(|part| self.skeletons.contains(**part));
         if let Some(&body) = bodies.next() {

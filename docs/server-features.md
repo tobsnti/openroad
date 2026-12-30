@@ -713,17 +713,19 @@ To give another quest that asks for one of these:
 5. Fill the column of whatever the texts have wrong. The head of each file says how.
 6. Play the quest from its offer to its reward.
 
-Only what a character did for a quest is stored: its kills, and to whom it went. How far a quest is
-follows from that and from the items in the bag (`Journal::counts` in `journal.rs`), so there is no
-second place that could disagree. `news.rs` has what the client is told when that changes, and
-`matter` in `talk.rs` says what an NPC has to do with a quest of a character: the topic of its talk
-and what it says follow from it.
+Only what a character did for a quest is stored: its kills, to whom it went, and the minutes that it
+has left. How far a quest is follows from that and from the items in the bag (`Journal::counts` in
+`journal.rs`), so there is no second place that could disagree. `news.rs` has what the client is
+told when that changes, and `matter` in `talk.rs` says what an NPC has to do with a quest of a
+character: the topic of its talk and what it says follow from it.
 
 A kill counts for the character whose last hit it was (`hunt.rs`). Whether it was an ordinary
 monster, a champion or a giant matters only where the list tells them apart. Without the tables of
 [shard-export.md](shard-export.md) no champion comes up, and such a quest is not given. What a quest
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
-more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+more. `server/data/quest_drops.tsv` says how often, where the number of the original is known. For
+the others it is our own choice (`CHANCE`). A monster drops one thing for a quest at most, unless
+that list says otherwise. The NPC takes every piece of it before it pays.
 
 The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
 that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
@@ -770,6 +772,9 @@ dead, or when the character still lives when the time is up. Whoever dies there 
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
 
+For some trials the NPC hands over snares. Who steps into one there is not caught: it stands still
+for a while (`stands` in `quest_trials.tsv`), and the snare is gone.
+
 If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character has to kill it in
 Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
 without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
@@ -785,7 +790,8 @@ each other, both in berserk and both with a level (`features/berserk/united.rs`)
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
-the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
+the piece. Some work on a monster that the character has selected, and not at a place. The player
+reads why it cannot be used: at another place, on another monster, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
 A tool can be a snare (`snare.rs`): its skill names the monsters that it is for (`qest`). It lies
@@ -819,7 +825,24 @@ quest. Some NPCs offer a quest with other words to a character who has done it b
 
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
-then it has no item of its own.
+then it has no item of its own. Where the user's files are wrong about what comes before,
+`quest_takers.tsv` has it (`after`), also how often one has to be done or that one has to be closed.
+
+The player can answer some offers with more than yes and no. `server/data/quest_answers.tsv` has
+what the character says, what the NPC says to that, and which quest it closes to the character. If
+that is the one offered, the answer is a no. With any other it is a yes, and of two ways that a
+chain can go the character has chosen one. A quest that is closed counts as given up.
+
+For some quests a character has only so many minutes (`hours.rs`, `server/data/quest_times.tsv`).
+They pass while it is in the world, and its client is told every ten how many are left (0x30D5).
+Then the quest goes like one that the character gave up, and the player reads why. With one quest
+the time starts with the piece that it asks for, which is worth nothing when it is over. Who has
+such a piece must walk: no gate building, return scroll or call takes the character away, only a
+ferryman does. The quest module says so (`r.must_walk`), and others ask `world.must_walk(uid)`.
+
+The same list has the quests that are given only by day or only by night, by the clock of the world,
+and only to so many characters each time. Who gives one up leaves its place to another. The places
+are not stored: they are all free when the server starts.
 
 ## What a character rides
 
@@ -1084,6 +1107,17 @@ a character wears gives. So nothing has to be taken back in the second when it e
 - `server/src/features/spirit` awakens a spirit, makes its time longer with another item, and
   tells who wears one that is over (0x3078).
 - One that sleeps cannot be put on, and one that is awake is neither traded nor sold at a stall.
+
+### The sets of items
+
+Who wears several pieces of a set gets more out of them. Nothing of that is kept:
+`server/src/sets.rs` counts the worn pieces of each set whenever the values of a character are
+asked for.
+
+- `RefData::set` has what a set gives from how many pieces on (`sro_textdata::setitem`). Those of
+  degree 11 raise the plus with which their own pieces count, and from four on those of armor
+  are against nine states too. The sets of weapons, of shields and of the Roc give nothing.
+- `makeitem 25445 1` to `makeitem 25450 1` make such a set of armor.
 
 ## A worn slot that is a module's
 

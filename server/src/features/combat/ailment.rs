@@ -504,7 +504,7 @@ pub(super) fn lives(world: &World, uid: u32) -> bool {
 
 /// `uid` stops. A monster does nothing until the step `until`, and a character breaks off
 /// what it does and lets its wall go.
-pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
+pub(crate) fn hold(world: &mut World, uid: u32, until: u64) {
     if let Some(monster) = world.monster_mut(uid) {
         monster.still_until = monster.still_until.max(until);
         world.halt_monster(uid);

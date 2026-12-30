@@ -20,7 +20,7 @@ use packets::Packet;
 use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
-use super::{ailment, death, knockdown, penalty, stance, target, wall};
+use super::{ailment, curse, death, knockdown, penalty, stance, target, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::companion::Task;
@@ -185,7 +185,7 @@ pub(super) fn drain(world: &mut World, by: u32, tolls: &[(u32, Toll)]) {
 
 /// Monster or companion `by` strikes `target` with `skill`, and who sees both is
 /// told (0xB070). The hits come along, or in a 0xB071 a casting time later (18
-/// of 18) [V capture, peer vSRO].
+/// of 18) [V capture, peer vSRO]. A curse comes with them ([`curse::lay`]).
 pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill) {
     let blow = Blow {
         by,
@@ -194,10 +194,9 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill,
         instance: world.next_action(),
     };
-    let (kind, tolls) = if skill.cast.casting_ms == 0 {
-        let (damage, tolls) = hits(world, by, Some(target), &skill);
-        let damage = Some(damage);
-        (ActionKind::Attack { damage }, tolls)
+    let at_once = skill.cast.casting_ms == 0;
+    let (kind, tolls) = if at_once {
+        struck(world, by, target, &skill)
     } else {
         let at = world.steps() + steps(skill.cast.casting_ms);
         let landing = &mut world.state_mut::<Blows>().landing;
@@ -214,7 +213,26 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     };
     let both = seeing_both(world, target, Some(by));
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    landed(world, by, &skill, tolls);
+    if at_once {
+        landed(world, by, &skill, tolls);
+        curse::lay(world, by, Some(target), &skill);
+    }
+}
+
+/// The [`hits`] of `by` with `skill` on `target` as its frame tells them, and what they do; a
+/// curse has none of its own.
+fn struck(
+    world: &mut World,
+    by: u32,
+    target: u32,
+    skill: &AttackSkill,
+) -> (ActionKind, Vec<(u32, Toll)>) {
+    if skill.curse.is_some() {
+        return (ActionKind::None, Vec::new());
+    }
+    let (damage, tolls) = hits(world, by, Some(target), skill);
+    let damage = Some(damage);
+    (ActionKind::Attack { damage }, tolls)
 }
 
 /// Each step: the hits that are due land, unless who strikes has died or froze,
@@ -234,17 +252,16 @@ fn step(world: &mut World) {
         if !strikes || !there || !death::attackable(world, blow.target) {
             continue;
         }
-        let (damage, tolls) = hits(world, blow.by, Some(blow.target), &blow.skill);
+        let (kind, tolls) = struck(world, blow.by, blow.target, &blow.skill);
         let end = SkillEnd::Success {
             instance: blow.instance,
             target: blow.takes,
-            kind: ActionKind::Attack {
-                damage: Some(damage),
-            },
+            kind,
         };
         let both = seeing_both(world, blow.target, Some(blow.by));
         world.broadcast(&both, Packet::SkillEnd(end));
         landed(world, blow.by, &blow.skill, tolls);
+        curse::lay(world, blow.by, Some(blow.target), &blow.skill);
     }
 }
 
@@ -550,8 +567,9 @@ fn suffer(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
 }
 
 /// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on
-/// another. It does not get up for them and is in no fight [F OpenVSRO, e404152d5].
-fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by: u32) {
+/// another, or what its curse takes. It does not get up for them and is in no fight
+/// [F OpenVSRO, e404152d5].
+pub(super) fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by: u32) {
     take(world, uid, skill, parts);
     lost(world, uid, by);
 }

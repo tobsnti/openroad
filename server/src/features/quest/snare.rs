@@ -3,14 +3,16 @@
 //! Idea: a snare is what a skill leaves on the ground ([`SkillObject`]). It looks around it every
 //! 0.3 s. A living monster that the skill is for springs it, unless it fights someone else than
 //! who laid it. What comes of that is the tool's ([`super::tools`]), and only if something does
-//! the monster is gone, which is no death. The snare goes in any case, and also when its time is
-//! up or its owner dead, too far away or on its way to another place. Nobody has two of them
+//! the monster is gone, which is no death. In a snare for a trial ([`super::trial`]) it stands
+//! still for a while instead. The snare goes in any case, and also when its time is up or its
+//! owner dead, too far away or on its way to another place. Nobody has two of them
 //! [F OpenVSRO, e404152d5].
 
 use packets::agent::pet::MonsterCaught;
 use packets::Packet;
 
-use super::tools;
+use super::{tools, trial};
+use crate::features::combat::api::hold;
 use crate::monster::Monster;
 use crate::refdata::Snare;
 use crate::registrar::Registrar;
@@ -122,8 +124,12 @@ fn leaves(world: &mut World, uid: u32) {
     }
 }
 
-/// The `monster` stepped into the snare `uid`.
+/// The `monster` stepped into the snare `uid`. In one for a trial it only stands still for a while.
 fn spring(world: &mut World, uid: u32, object: &SkillObject, monster: u32) {
+    if let Some(stands) = trial::stands(world, object.caster, object.skill) {
+        world.remove_skill_object(uid);
+        return hold(world, monster, world.steps() + steps(stands));
+    }
     let caught = tools::sprung(world, object.caster, object.skill);
     if caught {
         // The client shows what the skill of the snare does, so this comes before that is gone.

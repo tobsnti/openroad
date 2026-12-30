@@ -31,7 +31,7 @@ mod firework;
 pub mod flight;
 pub mod ground;
 pub mod hold;
-mod item_use;
+pub(crate) mod item_use;
 mod keep;
 mod show;
 mod size;

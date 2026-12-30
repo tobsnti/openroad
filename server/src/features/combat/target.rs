@@ -15,6 +15,7 @@ use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
 use crate::store::Position;
+use crate::values;
 use crate::walk::distance;
 use crate::world::{Player, World};
 
@@ -119,6 +120,16 @@ fn standing(world: &World, uid: u32) -> Option<(Position, bool)> {
     at(world, uid).filter(|_| !is_structure && death::attackable(world, uid))
 }
 
+/// Where `uid` is and whether it walks, if the monster `by` strikes it ([`stands`]): no character
+/// that is a stone [F OpenVSRO, e404152d5].
+pub(crate) fn exposed(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
+    stands(world, by, uid).filter(|_| !is_statue(world, uid))
+}
+
+fn is_statue(world: &World, uid: u32) -> bool {
+    world.player(uid).is_some() && buff::petrified(world, uid)
+}
+
 /// Where `target` is, and what the bodies of both add to a reach, if it lives, the character
 /// `uid` may attack it and `skill` reaches it, standing or lying ([`knockdown::taken`]). Of a
 /// structure it is the place nearest to `uid`, and no body counts ([`super::batter`]).
@@ -183,7 +194,7 @@ fn prey(world: &World, uid: u32) -> Vec<u32> {
         let pets = world.companions_of(owner).map(|(pet, _)| pet);
         std::iter::once(owner).chain(pets.filter(|pet| !world.is_mercenary(*pet)))
     });
-    with_pets.collect()
+    with_pets.filter(|uid| !is_statue(world, *uid)).collect()
 }
 
 /// The row of the monster, the companion or the mount `uid`.
@@ -233,6 +244,15 @@ pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
     let monster = world.monster(uid);
     guard.frail = monster.is_some_and(|monster| world.is_guest(monster.ref_id));
     guard
+}
+
+/// The most HP of `uid`, or of the mount under it.
+pub(super) fn most_hp(world: &World, uid: u32) -> u32 {
+    let uid = world.mover(uid);
+    match world.player(uid) {
+        Some(player) => values::maxima(&player.character, &world.boosts(uid)).0,
+        None => creature(world, uid).map_or(0, |creature| creature.max_hp),
+    }
 }
 
 /// The HP that hits on `uid` are taken off.
