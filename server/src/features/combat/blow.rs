@@ -1,6 +1,7 @@
 //! The blow of a monster or a companion: [`super::attack`] the other way round, with
-//! the same frames, counters and rules of damage. When one strikes, at whom and with
-//! what is its own business (`features/monster/fight.rs`, `features/cos/battle.rs`).
+//! the same frames, counters, areas ([`attack::reached`]) and rules of damage. When one
+//! strikes, at whom and with what is its own business (`features/monster/fight.rs`,
+//! `features/cos/battle.rs`).
 //! What hits do to a character is here too, those of a foe as well ([`hurt`]).
 //!
 //! In the saddle the mount takes the blow for its rider: the frames name the
@@ -10,8 +11,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use packets::agent::ingame::{
-    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, SkillEnd, SkillEvent,
-    SkillPartDamage, BARS_SOURCE_DAMAGE, BARS_SOURCE_GUARD,
+    ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, PerEntityDamage, SkillEnd,
+    SkillEvent, SkillPartDamage, BARS_SOURCE_DAMAGE, BARS_SOURCE_GUARD,
 };
 use packets::Packet;
 
@@ -167,13 +168,13 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill,
         instance: world.next_action(),
     };
-    let (kind, toll) = if skill.cast.casting_ms == 0 {
+    let (kind, tolls) = if skill.cast.casting_ms == 0 {
         hits(world, &blow)
     } else {
         let at = world.steps() + steps(skill.cast.casting_ms);
         let landing = &mut world.state_mut::<Blows>().landing;
         landing.entry(at).or_default().push(blow);
-        (ActionKind::None, Toll::default())
+        (ActionKind::None, Vec::new())
     };
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
@@ -185,9 +186,7 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     };
     let both = seeing_both(world, target, Some(by));
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    if skill.cast.casting_ms == 0 {
-        landed(world, &blow, toll);
-    }
+    landed(world, &blow, tolls);
 }
 
 /// Each step: the hits that are due land, unless who strikes has died or froze,
@@ -207,7 +206,7 @@ fn step(world: &mut World) {
         if !strikes || !there || !death::attackable(world, blow.target) {
             continue;
         }
-        let (kind, toll) = hits(world, &blow);
+        let (kind, tolls) = hits(world, &blow);
         let end = SkillEnd::Success {
             instance: blow.instance,
             target: blow.takes,
@@ -215,7 +214,7 @@ fn step(world: &mut World) {
         };
         let both = seeing_both(world, blow.target, Some(blow.by));
         world.broadcast(&both, Packet::SkillEnd(end));
-        landed(world, &blow, toll);
+        landed(world, &blow, tolls);
     }
 }
 
@@ -331,15 +330,35 @@ fn others(world: &World, uid: u32) -> Vec<u32> {
     others
 }
 
-/// The hits of `blow`, taken off the HP of who takes them, and their [`Toll`].
-fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
+/// The hits of `blow` on each that it reaches ([`attack::reached`]), and what they do to it
+/// ([`hits_on`]).
+fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Vec<(u32, Toll)>) {
     let &Blow {
-        by,
-        target,
-        takes,
-        skill,
-        ..
+        by, target, skill, ..
     } = blow;
+    let (mut entities, mut tolls) = (Vec::new(), Vec::new());
+    for (target, share, _) in attack::reached(world, by, Some(target), &skill, None) {
+        let (told, toll) = hits_on(world, by, target, share, skill);
+        entities.extend(told);
+        tolls.push((target, toll));
+    }
+    let instance_count = skill.hits;
+    let damage = Some(DamageContent {
+        instance_count,
+        entities,
+    });
+    (ActionKind::Attack { damage }, tolls)
+}
+
+/// The hits of `by` with `skill` on `target`, which takes `share` percent of their damage,
+/// as they are told, taken off the HP of who takes them, and their [`Toll`].
+fn hits_on(
+    world: &mut World,
+    by: u32,
+    target: u32,
+    share: u32,
+    skill: AttackSkill,
+) -> (impl Iterator<Item = PerEntityDamage>, Toll) {
     let (_, data) = striker(world, by).expect("who strikes is there");
     let mut hitter = damage::monster_hitter(&data, &skill);
     let boosts = world.boosts(by);
@@ -365,7 +384,7 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
         &parts[0],
         None,
         &skill,
-        |amount| shares.kept(amount),
+        |amount| shares.kept((amount * share / 100).max(1)),
         &mut hp,
         &mut dice,
         world.chance(),
@@ -383,21 +402,18 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     if !walled.as_ref().is_some_and(guards) {
         ailment::bring(world, by, target, own, struck);
     }
-    let damage = Some(DamageContent {
-        instance_count: skill.hits,
-        entities: wall::told(takes, hits, walled).collect(),
-    });
-    (ActionKind::Attack { damage }, toll)
+    (wall::told(world.mover(target), hits, walled), toll)
 }
 
-/// After the hits of `blow`: what they dealt a monster counts for who struck it
-/// ([`attack::lost`]), and anybody else is [`hurt`].
-fn landed(world: &mut World, blow: &Blow, toll: Toll) {
-    let uid = blow.target;
-    if world.monster(uid).is_none() {
-        hurt(world, uid, blow.skill.cast.skill, toll, blow.by);
-    } else if toll.dealt > 0 {
-        attack::lost(world, blow.by, uid, &toll, BARS_SOURCE_DAMAGE);
+/// After the hits of `blow`, with what they did to each: what they dealt a monster counts
+/// for who struck it ([`attack::lost`]), and anybody else is [`hurt`].
+fn landed(world: &mut World, blow: &Blow, tolls: Vec<(u32, Toll)>) {
+    for (uid, toll) in tolls {
+        if world.monster(uid).is_none() {
+            hurt(world, uid, blow.skill.cast.skill, toll, blow.by);
+        } else if toll.dealt > 0 {
+            attack::lost(world, blow.by, uid, &toll, BARS_SOURCE_DAMAGE);
+        }
     }
 }
 

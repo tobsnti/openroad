@@ -77,6 +77,11 @@ pub(crate) fn arena(npcpos: &str) -> RefData {
 /// [`arena`] with a Mangnyang that fights back: with the HR and CHR of its row
 /// and its attacks, whose hits land `casting` ms after the blow.
 pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
+    sweeping(npcpos, casting, "")
+}
+
+/// [`lair`], where the attacks of the Mangnyang have the area `efr`.
+pub(crate) fn sweeping(npcpos: &str, casting: &str, efr: &str) -> RefData {
     let mut refdata = arena(npcpos);
     let hits = [(77, "27"), (78, "2"), (83, "160"), (84, "161")];
     let own = [&hits[..], &[(81, "3"), (82, "3000")]].concat();
@@ -88,6 +93,7 @@ pub(crate) fn lair(npcpos: &str, casting: &str) -> RefData {
         let params = [
             "6386804", "5", percent, "17", "19", "100", "28003", "2", hits,
         ];
+        let params = params.into_iter().chain(efr.split_whitespace());
         let params: Vec<_> = (69..).zip(params).collect();
         let bite = row(119, &[&kind[..], &times[..], &params[..]].concat());
         refdata.add_skills(&bite).unwrap();

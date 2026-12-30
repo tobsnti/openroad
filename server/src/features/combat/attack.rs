@@ -839,14 +839,21 @@ pub(super) fn seeing_both(world: &World, uid: u32, other: Option<u32>) -> Vec<Se
 /// in percent, and whether the hit only jumped there: the target, then who stands
 /// in the skill's area ([`around`]), of whom the first takes less even without a
 /// target, then who stands in that of `imbue`, which lightning's alone has. A
-/// chain goes on only from one who is hit alone [F OpenVSRO, e404152d5].
-fn reached(
+/// chain goes on only from one who is hit alone. The circle around a monster misses
+/// its target too, once that is out of it [F OpenVSRO, e404152d5].
+pub(super) fn reached(
     world: &World,
     uid: u32,
     target: Option<u32>,
     skill: &AttackSkill,
     imbue: Option<Imbue>,
 ) -> Vec<(u32, u32, bool)> {
+    let circle = skill
+        .area
+        .filter(|area| area.shape == Shape::CircleAroundCaster && world.monster(uid).is_some());
+    let target = target.filter(|target| {
+        circle.is_none_or(|area| around(world, uid, None, &area, skill).contains(target))
+    });
     let mut reached: Vec<_> = target.into_iter().map(|uid| (uid, 100, false)).collect();
     let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?, 1));
     for (area, jumped) in [(skill.area, false), (jump, true)] {
@@ -879,17 +886,17 @@ fn around(
     skill: &AttackSkill,
 ) -> Vec<u32> {
     let used = Some(skill.cast.skill);
-    let player = world.player(uid).expect("an attacker is a player");
-    let from = player.character.position;
+    let (from, _) = target::at(world, uid).expect("an attacker is there");
+    let own = blow::radius(world, uid);
     let centre = target.map_or(Some(from), |t| Some(target::aim(world, uid, t, used)?.0));
     let Some(centre) = centre else {
         return Vec::new();
     };
     let way = [from, centre].map(in_world);
-    let around = target::known(world, player.session, used).filter(|&(other, at, radius)| {
+    let around = target::known(world, uid, used).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)
-            && covers(area, skill.reach, way, in_world(at), radius)
+            && covers(area, skill.reach, way, in_world(at), [own, radius])
             // Asked last: it goes through the party of `uid`.
             && target::taken_in(world, uid, other)
     });
@@ -901,13 +908,19 @@ fn around(
     around.into_iter().map(|(other, ..)| other).collect()
 }
 
-/// Whether `area` takes in a body at `at` that measures `radius`, for a skill
-/// that reaches `reach` far and is cast from the first point at the second. A
+/// Whether `area` takes in a body at `at` that measures `radius`, for a skill of one that
+/// measures `own`, reaches `reach` far and is cast from the first point at the second. A
 /// circle counts the height and the bodies, a chain the height alone. A line is
 /// measured on the ground and by nothing but the distance to it, so it takes in
 /// who stands behind the caster too [F OpenVSRO, e404152d5].
-fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f32) -> bool {
-    let bodies = CHARACTER_RADIUS + radius;
+fn covers(
+    area: &Area,
+    reach: f32,
+    [from, to]: [Point; 2],
+    at: Point,
+    [own, radius]: [f32; 2],
+) -> bool {
+    let bodies = own + radius;
     let (length, reach) = match area.shape {
         Shape::Circle => return apart(to, at) <= area.radius + bodies,
         Shape::CircleAroundCaster => return apart(from, at) <= area.radius + bodies,

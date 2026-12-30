@@ -2,14 +2,16 @@
 
 use std::time::{Duration, Instant};
 
-use packets::agent::ingame::{ActionKind, ObjectActionUpdate};
+use packets::agent::ingame::{ActionKind, ObjectActionUpdate, SkillEnd};
 use packets::Packet;
 
 use super::super::target;
 use super::kill::{levels, novice};
 use super::skill::cast;
-use crate::features::testing::fight::{self, against, lair, learn_one, over, MANGNYANG};
-use crate::features::testing::{frames, opcodes, send, steps, REGION};
+use crate::features::testing::fight::{
+    self, against, armed, attack, lair, learn_one, over, sweeping, MANGNYANG,
+};
+use crate::features::testing::{character, frames, opcodes, send, shard, steps, REGION};
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
 use crate::world::{Event, Reason, SessionId, World};
@@ -31,14 +33,14 @@ const AROUND: &str = "1933\t25000\t979.0\t0.0\t1439.0\r\n\
 /// any machine.
 #[test]
 fn a_strike_at_many_does_not_look_at_the_whole_world() {
-    let (mut world, s, _, near) = against(lair(MANGNYANG, "0"), novice());
+    let (mut world, _, uid, near) = against(lair(MANGNYANG, "0"), novice());
     for n in 0..100_000_u32 {
         let at = Position::at(REGION + 10 + (n % 30) as u16, 960.0, 0.0, 960.0);
         world.place_monster(1933, at).unwrap();
     }
     let look = |_| {
         let started = Instant::now();
-        let known: Vec<u32> = target::known(&world, s, None)
+        let known: Vec<u32> = target::known(&world, uid, None)
             .map(|(uid, ..)| uid)
             .collect();
         assert_eq!(known, [near]);
@@ -281,4 +283,71 @@ fn a_skill_without_its_target_and_a_trap_are_not_cast() {
         assert!(matches!(events[..], [Event::Rejected { reason: r, .. }] if r == reason));
         assert!(frames(&mut world, s).is_empty(), "{params}");
     }
+}
+
+/// The Mangnyang at (979, 1419), whose attacks have the area `efr` and hit `casting` ms after
+/// they begin, struck by the first of three characters at `places`.
+fn swept(efr: &str, casting: &str, places: [(f32, f32); 3]) -> (World, Vec<(SessionId, u32)>, u32) {
+    let names = ["Hero", "Ada", "Bob"].into_iter().zip(places);
+    let cast = names.map(|(name, (x, z))| armed(character(name, x, z)));
+    let refdata = sweeping(MANGNYANG, casting, efr);
+    let (mut world, cast) = shard(refdata, |_| {}, cast.collect());
+    let mob = world.monsters().next().unwrap().0;
+    world.monster_mut(mob).unwrap().hp = 10_000;
+    send(&mut world, cast[0].0, attack(mob));
+    (world, cast, mob)
+}
+
+/// The next blow of `mob` as `session` is told of it: whom it hits, with what it takes, or
+/// nobody yet if it has only begun.
+fn blow(world: &mut World, session: SessionId, mob: u32) -> Vec<(u32, u32)> {
+    let mut frames = (0..200).flat_map(|_| over(world, session, 1));
+    let blow = frames.find_map(|(_, packet)| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, kind, .. }) => {
+            (source == mob).then_some(kind)
+        }
+        Packet::SkillEnd(SkillEnd::Success { target, kind, .. }) => (target != mob).then_some(kind),
+        _ => None,
+    });
+    let ActionKind::Attack {
+        damage: Some(damage),
+    } = blow.expect("it strikes back")
+    else {
+        return Vec::new();
+    };
+    let dealt = damage.entities.iter().map(|entity| {
+        let values = entity.hits.iter().filter_map(|hit| hit.value());
+        (entity.target, values.map(|value| value.amount).sum())
+    });
+    dealt.collect()
+}
+
+/// The body of the Mangnyang measures 6, so its circle of 10 ends 20 units from its target,
+/// and who stands in it takes half of what that does.
+#[test]
+fn the_circle_of_a_monster_hits_those_around_its_target() {
+    let places = [(969.0, 1419.0), (969.0, 1438.0), (969.0, 1440.0)];
+    let (mut world, cast, mob) = swept("6645362 1 2 10 8 50 24", "0", places);
+    let blow = blow(&mut world, cast[0].0, mob);
+    let [(hero, whole), (ada, half)] = blow[..] else {
+        panic!("{blow:?}");
+    };
+    assert_eq!([hero, ada], [cast[0].1, cast[1].1]);
+    assert!(half.abs_diff(whole / 2) <= 2, "{half} of {whole}");
+    let hp = |uid| world.player(uid).unwrap().character.hp;
+    assert_eq!([hp(ada), hp(cast[2].1)], [239 - half, 239]);
+}
+
+/// Who is out of the circle around a monster when its hits land is not hit, its target
+/// neither.
+#[test]
+fn who_leaves_the_circle_around_a_monster_is_not_hit() {
+    let places = [(969.0, 1419.0), (989.0, 1419.0), (979.0, 1440.0)];
+    let (mut world, cast, mob) = swept("6645362 1 1 10 8 0 24", "1000", places);
+    assert_eq!(blow(&mut world, cast[0].0, mob), []);
+    let hero = world.player_mut(cast[0].1).unwrap();
+    hero.character.position.x -= 20.0;
+    let hit = blow(&mut world, cast[0].0, mob);
+    let hit: Vec<_> = hit.into_iter().map(|(uid, _)| uid).collect();
+    assert_eq!(hit, [cast[1].1]);
 }
