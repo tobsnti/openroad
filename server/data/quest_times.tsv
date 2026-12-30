@@ -1,0 +1,13 @@
+# The quests of quests.tsv that a character has only some time for, and those that are given only to
+# a few and only by day or only by night.
+#
+# minutes: how long the character has from when it takes the quest. `-` for as long as it likes.
+# over: the number of the text that it reads when they are over. The quest goes with them.
+# hours: when it is given by the clock of the world, `day` from 4 to 20 or `night` from 20 to 4. `-`
+#   for a quest that is always given, and to everybody.
+# places: how many characters can take it in one such part of a day. Who gives it up leaves its place
+#   to another.
+# full: the numbers of the texts in which the NPC says that they are taken, as in quests.tsv.
+#
+# quest	minutes	over	hours	places	full
+QNO_WC_GENARAL_SW_1	-	-	day	5	5

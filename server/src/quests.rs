@@ -40,8 +40,9 @@ pub const QUEST_FILES: [&str; 8] = [
 /// asks for kills, for what monsters drop or a tool gives, for a way to other NPCs, for a
 /// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
 /// and items, none of them to choose from, and follows only quests that are given, too: the
-/// user's files say so of every one. The last lists say how often monsters drop something, and
-/// what a character can answer to an offer besides yes and no.
+/// user's files say so of every one. The last lists say how often monsters drop something, what a
+/// character can answer to an offer besides yes and no, and what is given only for a time or only
+/// to a few.
 pub const LISTS: Lists = Lists {
     quests: include_str!("../data/quests.tsv"),
     visits: include_str!("../data/quest_visits.tsv"),
@@ -51,6 +52,7 @@ pub const LISTS: Lists = Lists {
     catches: include_str!("../data/quest_catches.tsv"),
     drops: include_str!("../data/quest_drops.tsv"),
     answers: include_str!("../data/quest_answers.tsv"),
+    times: include_str!("../data/quest_times.tsv"),
 };
 
 /// The [`LISTS`], or others like them.
@@ -64,6 +66,7 @@ pub struct Lists<'a> {
     pub catches: &'a str,
     pub drops: &'a str,
     pub answers: &'a str,
+    pub times: &'a str,
 }
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -96,6 +99,8 @@ pub struct Quest {
     /// The quests that have to be closed to a character before it: it gave them up, or one of its
     /// [`Answer`]s closed them.
     pub instead: BTreeSet<u32>,
+    pub limit: Option<Limit>,
+    pub places: Option<Places>,
     /// The NPC that gives it.
     pub npc: u32,
     /// The NPC that takes it back and pays for it: the same, or the one that the
@@ -120,6 +125,42 @@ pub struct Quest {
     pub items: Vec<Stack>,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
+}
+
+/// How long a character has for a quest from when it takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limit {
+    pub minutes: u32,
+    /// What the player reads when they are over, and the quest with them.
+    pub over: String,
+}
+
+/// To how many characters a quest is given, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Places {
+    /// The part of the day in which it is given. All places are free when that begins.
+    pub hours: Hours,
+    pub most: u32,
+    /// What the NPC says when none is free.
+    pub full: Speech,
+}
+
+/// A part of the day, by the clock of the world [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hours {
+    /// From four in the morning to eight in the evening.
+    Day,
+    Night,
+}
+
+impl Hours {
+    /// The part of the day that the `hour` is in.
+    pub fn of(hour: u8) -> Self {
+        match hour {
+            4..20 => Self::Day,
+            _ => Self::Night,
+        }
+    }
 }
 
 /// What a character has to wear to take a quest. Which of the guilds of the jobs it is in does not

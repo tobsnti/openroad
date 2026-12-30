@@ -12,8 +12,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Answer, Bad, Drops, Foe, Goal, Lists, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool,
-    Trap, Trial, Visit, HEARTS,
+    Answer, Bad, Drops, Foe, Goal, Hours, Limit, Lists, Places, Quest, Speech, Stack, Suit, Supply,
+    Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -51,6 +51,7 @@ pub(crate) fn read(
         catches: BTreeMap::new(),
         drops: BTreeMap::new(),
         answers: BTreeMap::new(),
+        times: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -83,6 +84,10 @@ pub(crate) fn read(
     for line in tsv::lines(lists.answers) {
         let [quest, answer @ ..] = tsv::columns::<4>(line);
         tables.answers.entry(quest).or_default().push(answer);
+    }
+    for line in tsv::lines(lists.times) {
+        let [quest, times @ ..] = tsv::columns::<6>(line);
+        tables.times.insert(quest, times);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
@@ -174,6 +179,7 @@ struct Tables<'a> {
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
     drops: BTreeMap<&'a str, [&'a str; 2]>,
     answers: BTreeMap<&'a str, Vec<[&'a str; 3]>>,
+    times: BTreeMap<&'a str, [&'a str; 5]>,
 }
 
 impl Tables<'_> {
@@ -225,6 +231,7 @@ impl Tables<'_> {
         let visits = visits.into_iter();
         tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
         let taker = self.taker(row, &before)?;
+        let (limit, places) = self.times(code)?;
         let quest = Quest {
             id,
             code: code.to_owned(),
@@ -242,6 +249,8 @@ impl Tables<'_> {
             drops: self.drops(code)?,
             after: taker.after,
             instead: taker.instead,
+            limit,
+            places,
             gold: reward.gold,
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
@@ -583,6 +592,29 @@ impl Tables<'_> {
             })
         });
         answers.collect()
+    }
+
+    /// How long a character has for the quest `code`, and to how many it is given, as the list has
+    /// it.
+    fn times(&self, code: &str) -> Result<(Option<Limit>, Option<Places>), String> {
+        let Some([minutes, over, part, places, full]) = self.times.get(code) else {
+            return Ok((None, None));
+        };
+        let limit = |minutes| {
+            Ok::<_, String>(Limit {
+                minutes: whole(minutes)?,
+                over: self.key(code, over)?,
+            })
+        };
+        let places = |part| {
+            Ok::<_, String>(Places {
+                hours: hours(part)?,
+                most: whole(places)?,
+                full: self.speech(code, full)?,
+            })
+        };
+        let limit = listed(minutes).map(limit).transpose()?;
+        Ok((limit, listed(part).map(places).transpose()?))
     }
 
     /// The items in a `column` of a list, with a `/` between them and a
@@ -1064,6 +1096,15 @@ fn suit(column: &str) -> Result<Suit, String> {
     match column.strip_prefix('!') {
         Some(name) => job(name).map(Suit::NotOf),
         None => job(column).map(Suit::Of),
+    }
+}
+
+/// The part of the day that a list calls `name`.
+fn hours(name: &str) -> Result<Hours, String> {
+    match name {
+        "day" => Ok(Hours::Day),
+        "night" => Ok(Hours::Night),
+        _ => Err(format!("there is no part of the day {name}")),
     }
 }
 

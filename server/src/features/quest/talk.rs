@@ -6,7 +6,7 @@
 //! function and nothing has to be kept between them.
 
 use super::journal::{self, Journals};
-use super::{quest, reward, text, trial, turns, visit};
+use super::{hours, quest, reward, text, trial, turns, visit};
 use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
@@ -24,6 +24,8 @@ pub(super) enum Matter {
     Offer { again: bool },
     /// It has something for who is in a party, and the character is in none.
     Alone,
+    /// It gave the quest to as many as can have it, and will give it again.
+    Full,
     /// It gave the quest, which is not done, and what is left of it.
     Running(Left),
     /// It hands over once more what it does for the goal of this number: the character has
@@ -54,7 +56,8 @@ pub(super) enum Left {
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
 /// anything. It gives a quest to who has the level for it, is of its country and wears its
 /// suit, and can do it again or for the first time, once those that come before are done. A
-/// trial needs its world, too. Without what it is to be brought it has nothing to say.
+/// trial needs its world, too, and some quests are only given in a part of the day. Without what
+/// it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
@@ -71,9 +74,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let worn = worn_suit(world.refdata(), character);
         let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
         let place = |(_, trial)| trial::place(world, trial).is_some();
-        let can =
-            left && next && !lost(&quest.id) && fits && dressed && quest.trial().is_none_or(place);
+        let can = left && next && !lost(&quest.id) && fits && dressed;
+        let can = can && quest.trial().is_none_or(place) && hours::is_given(world, quest);
         let offer = match alone && quest.is_hunt() {
+            _ if hours::is_full(world, quest) => Matter::Full,
             true => Matter::Alone,
             false => Matter::Offer {
                 again: times(quest.id) > 0,
@@ -218,6 +222,7 @@ fn speech(quest: &Quest, matter: Matter, room: bool) -> &Speech {
         Matter::Offer { again: false } => quest.text(Text::Offer),
         Matter::Offer { again: true } => quest.text(Text::Again),
         Matter::Alone => quest.text(Text::Alone),
+        Matter::Full => quest.places.as_ref().map_or(NOTHING, |places| &places.full),
         Matter::Running(left) => running(quest, left),
         Matter::Refill(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.again),
         Matter::Tomorrow(goal) => visit::supply(quest, goal).map_or(NOTHING, |way| &way.tomorrow),
@@ -273,6 +278,7 @@ fn take(world: &mut World, uid: u32, id: u32, thanks: Option<String>) {
     let taken = visit::hand_over(world, uid, &parcel);
     if taken {
         journal::take(world, uid, id);
+        hours::take_place(world, id);
     }
     let words = match taken {
         true => thanks,
