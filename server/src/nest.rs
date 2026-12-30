@@ -66,12 +66,16 @@ pub struct Tactics {
     pub sight: f32,
     /// Whether it attacks of itself who comes in sight.
     pub aggressive: bool,
+    /// Whether it goes after its target however far that gets, unless its second one is in
+    /// its reach.
+    pub relentless: bool,
 }
 
 impl Tactics {
     /// What `row` says of the monsters of `nest`. Kind 1 of `btHomingType`
     /// strays half as far again; kinds 0 and 3 of `btAggressType` attack who
-    /// comes in sight [F OpenVSRO, e404152d5].
+    /// comes in sight, and Tiger Girl, Uruchi and Isyutaru are relentless
+    /// [F OpenVSRO, e404152d5].
     fn of(row: &RefTactics, nest: &RefNest) -> Tactics {
         let homing = if row.homing == 1 { 1.5 } else { 1.0 };
         Tactics {
@@ -81,6 +85,7 @@ impl Tactics {
             chase: row.pursuit_range as f32,
             sight: row.sight as f32,
             aggressive: matches!(row.aggression, 0 | 3),
+            relentless: matches!(row.id, 33 | 63 | 113),
         }
     }
 }
@@ -147,6 +152,7 @@ impl Default for Tactics {
             chase: 500.0,
             sight: 0.0,
             aggressive: false,
+            relentless: false,
         }
     }
 }

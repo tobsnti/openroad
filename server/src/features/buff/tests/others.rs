@@ -449,6 +449,9 @@ fn a_link_draws_the_monster() {
         send(&mut world, a, cast(link, uids[1]));
         steps(&mut world, 1);
         let monster = monster(&world);
+        // Until it has chosen its first blow, it goes for the last who hit it.
+        world.hurt(uids[0], monster, 0);
+        steps(&mut world, 9);
         send(&mut world, b, fight::attack(monster));
         assert_eq!(hit(&mut world, uids), struck, "{link}");
     }

@@ -115,11 +115,16 @@ pub(crate) fn draw(
     })
 }
 
-/// For how many steps a monster or companion does nothing after it struck with `skill`:
-/// while the blow lasts at its `pace`, and up to as long again.
+/// For how many steps a monster or companion does nothing after it struck with `skill`: for
+/// the delay of that and a lot of up to a fifth of it more (0.5 s at least, 2 s at most), but
+/// never less than the blow lasts at its `pace` [F OpenVSRO, e404152d5]. In the captures a
+/// Mangnyang that stands strikes every 3.6 s in the mean of 13 times, with a delay of 3 s
+/// [V capture, peer vSRO].
 pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: Pace) -> u64 {
-    let lasts = (steps(skill.cast.lasts_ms()) as f32 * pace.lasts) as u64;
-    lasts + world.chance().u64(0..=lasts)
+    let delay = skill.cast.reuse_ms;
+    let more = steps((delay / 5).clamp(500, 2000));
+    let rests = steps(delay) + world.chance().u64(0..=more);
+    rests.max((steps(skill.cast.lasts_ms()) as f32 * pace.lasts) as u64)
 }
 
 /// Monster `by` casts the skill `id` on the character `target`: a buff, which they have at
