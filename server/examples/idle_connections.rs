@@ -1,10 +1,8 @@
-//! What idle connections cost the server, measured rather than assumed (the
-//! studio lead's condition with the decision for std threads). Starts the
-//! server in this process, opens N agent connections that complete the
+//! What idle connections cost the server, measured rather than assumed. Starts
+//! the server in this process, opens N agent connections that complete the
 //! handshake and then wait, and prints the process's resident memory and thread
 //! count before and after, and how long accepting them took. Each connection
-//! needs two file descriptors (client end, server end); thread counts come from
-//! macOS `ps -M`:
+//! needs two file descriptors (client end, server end):
 //!
 //! `ulimit -n 8192; cargo run --release -p server --example idle_connections -- 1000`
 
@@ -22,7 +20,7 @@ use server::world::World;
 
 #[path = "../tests/common/mod.rs"]
 mod common;
-use common::Wire;
+use common::{threads, Wire};
 
 fn main() {
     let n: u16 = std::env::args()
@@ -77,18 +75,8 @@ fn main() {
 /// Resident memory in KiB and thread count of this process.
 fn sample() -> (u64, usize) {
     let pid = std::process::id().to_string();
-    let ps = |args: &[&str]| {
-        let out = Command::new("ps")
-            .args(args)
-            .arg(&pid)
-            .output()
-            .expect("ps runs");
-        String::from_utf8(out.stdout).expect("ps writes text")
-    };
-    let rss = ps(&["-o", "rss=", "-p"])
-        .trim()
-        .parse()
-        .expect("ps gives the resident size");
-    let threads = ps(&["-M", "-p"]).lines().count() - 1;
-    (rss, threads)
+    let rss = Command::new("ps").args(["-o", "rss=", "-p", &pid]).output();
+    let rss = String::from_utf8(rss.expect("ps runs").stdout).expect("ps writes text");
+    let rss = rss.trim().parse().expect("ps gives the resident size");
+    (rss, threads())
 }

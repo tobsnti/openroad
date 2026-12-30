@@ -252,7 +252,7 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         return;
     };
     let here = world.monster(uid).map(|m| m.position);
-    let gap = |foe: u32| Some(distance(here?, combat::stands(world, foe)?.0));
+    let gap = |foe: u32| Some(distance(here?, combat::stands(world, uid, foe)?.0));
     let target = fight.target.uid;
     let (old, new) = (gap(target), gap(by));
     if by == target {
@@ -327,7 +327,7 @@ pub(super) fn sees(
     let near = sight::around(monster.position, sight);
     let near = near.flat_map(|square| characters_in(characters, square));
     let gaps = near.filter_map(|foe| {
-        let at = combat::stands(world, foe)?.0;
+        let at = combat::stands(world, uid, foe)?.0;
         on_one_floor(at, monster.position).then_some((span(here, in_world(at)), foe))
     });
     let hidden = |foe: u32| {
@@ -349,10 +349,10 @@ fn preys(world: &World, side: Job, foe: u32) -> bool {
     owner.is_some_and(|owner| is_robbed_by(world.refdata(), &owner.character, side))
 }
 
-/// Whom a robber at `here` goes for that is after `foe`: another of an owner and its pets,
+/// Whom the robber `by` at `here` goes for that is after `foe`: another of an owner and its pets,
 /// if that is [`NEARER`] or `foe` cannot be struck [F OpenVSRO, e404152d5].
-pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
-    let gap = |uid: u32| Some(distance(here, combat::stands(world, uid)?.0));
+pub(super) fn nearer(world: &World, by: u32, here: Position, foe: u32) -> u32 {
+    let gap = |uid: u32| Some(distance(here, combat::stands(world, by, uid)?.0));
     let owner = world.master(foe);
     let pets = world.companions_of(owner).map(|(pet, _)| pet);
     let pets = pets.filter(|pet| !world.is_mercenary(*pet));
@@ -390,7 +390,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         return;
     };
     if monster.data.side.is_some() {
-        fight.target.uid = nearer(world, monster.position, fight.target.uid);
+        fight.target.uid = nearer(world, uid, monster.position, fight.target.uid);
     }
     let (moving, pace, position) = (monster.walk.is_some(), monster.pace, monster.position);
     let relentless = monster.tactics.relentless;
@@ -402,7 +402,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     } else {
         leash(here, home, monster.tactics)
     };
-    let target = combat::stands(world, fight.target.uid);
+    let target = combat::stands(world, uid, fight.target.uid);
     let target = target.filter(|_| world.in_match(uid) != Some(false));
     let target = target.filter(|(at, _)| distance(position, *at) <= leash);
     let target = target.filter(|(at, _)| gets_to(world, position, *at));
@@ -428,7 +428,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     };
     let reach = skill.reach + radii;
     let second = fight.second.filter(|second| {
-        let at = combat::stands(world, second.uid);
+        let at = combat::stands(world, uid, second.uid);
         relentless && gap > reach && at.is_some_and(|(at, _)| distance(position, at) <= reach)
     });
     if let Some(second) = second {

@@ -13,7 +13,7 @@ use super::foes::{crowd, hp, BLUE, OF_17, RED};
 use super::kill::{levels, novice};
 use super::skill;
 use crate::features::testing::fight::{
-    against, attack, lair, learn, monster_row, over, MANGNYANG, MONSTERS,
+    against, attack, lair, lair_with, learn, monster_row, over, MANGNYANG, MONSTERS,
 };
 use crate::features::testing::{frames, send, steps, wire, REGION};
 use crate::store::{Character, Position};
@@ -212,7 +212,7 @@ fn who_is_pushed_back_stands_and_does_nothing() {
     assert_eq!((to.x, to.z), (pushed.x as i32, pushed.z as i32));
     let slid = (pushed.x - before.x).hypot(pushed.z - before.z);
     assert!((slid - 50.0).abs() < 0.01, "{slid}");
-    assert_eq!(taken(&world, blue, Some(33)), Some(100));
+    assert_eq!(taken(&world, red, blue, Some(33)), Some(100));
 
     frames(&mut world, b);
     send(&mut world, b, attack(red));
@@ -236,4 +236,46 @@ fn who_is_pushed_back_stands_and_does_nothing() {
     send(&mut world, b, away);
     steps(&mut world, 10);
     assert!(place(&world) != pushed);
+}
+
+/// Steps until character `uid` loses HP: where it was before that and is then.
+fn struck(world: &mut World, uid: u32) -> [Position; 2] {
+    let now = |world: &World| {
+        let character = &world.player(uid).unwrap().character;
+        (character.position, character.hp)
+    };
+    for _ in 0..400 {
+        let (before, hp) = now(world);
+        world.step();
+        let (after, left) = now(world);
+        if left < hp {
+            return [before, after];
+        }
+    }
+    panic!("nobody struck it")
+}
+
+/// The Mangnyang at x 979 knocks Hero down or pushes him back. He slides away from it, and it
+/// strikes him where he lies [F OpenVSRO, e404152d5].
+#[test]
+fn a_monster_throws_whom_it_strikes() {
+    let ko = ("27503 60 100", HIT_ARM_DOWN, 20.0);
+    let kb = ("27490 100 50", HIT_ARM_BACK, 50.0);
+    for (throws, arm, far) in [ko, kb] {
+        let refdata = lair_with(MANGNYANG, "0", throws);
+        let (mut world, s, uid, mob) = against(refdata, novice());
+        world.monster_mut(mob).unwrap().hp = 10_000;
+        send(&mut world, s, attack(mob));
+        let mut slid = struck(&mut world, uid);
+        while thrown(&world, uid).is_none() {
+            slid = struck(&mut world, uid);
+        }
+        let [before, after] = slid;
+        assert_eq!((after.x, after.z), (before.x - far, before.z));
+        assert_eq!(thrown(&world, uid), Some(arm));
+
+        let [lay, lies_now] = struck(&mut world, uid);
+        assert_eq!(lies(&world, uid), arm == HIT_ARM_DOWN);
+        assert_eq!(lay == after && lies_now == after, arm == HIT_ARM_DOWN);
+    }
 }

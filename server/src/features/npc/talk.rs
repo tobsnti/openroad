@@ -121,6 +121,7 @@ fn talk(world: &mut World, session: SessionId, request: TalkRequest) -> TalkResp
     let Ok(uid) = world.uid(session) else {
         return talk_refusal();
     };
+    world.talk(uid);
     let option = request.talk_flag;
     let ref_id = match near(world, uid, request.unique_id) {
         Ok(npc) => npc.ref_id,

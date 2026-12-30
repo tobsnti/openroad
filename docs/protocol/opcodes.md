@@ -232,6 +232,7 @@ those of the original's source (see the struct docs in `agent/ingame.rs`).
 | `0x34BA` | ServerEventUpdate | S→C | wired | `{u32 event, u8 state}`: an event of the whole server runs (1) or is over (0); event 1 makes it snow everywhere [F OpenVSRO, e404152d5]. In no capture |
 | `0x34F2` | ServerMission | S→C | wired | the missions that all players work on together: how far they are, what all get for one, and which rewards run (`agent/server_mission.rs`) [F OpenVSRO, e404152d5]. In no capture |
 | `0x3077` | CharacterFinished | S→C | wired | how long items and skills still wait when a character comes into the world, two lists of a ref id and the milliseconds left; captured empty, the entries [F OpenVSRO, e404152d5]. Our server names the waits that lasted five minutes or more from their beginning, and sends it only if there is one (`server/src/waits.rs`) |
+| `0x3078` | DevilSpiritUpdate | S→C | wired | the time of a devil's spirit, by its kind byte: 2 `{u8 slot, i32 seconds}` it is awake for so long from now on, 3 `{u8 slot}` it is over while the spirit is worn (`agent/spirit.rs`) [F OpenVSRO, e404152d5]. In no capture |
 
 ## Invites & petitions
 

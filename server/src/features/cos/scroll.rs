@@ -3,7 +3,7 @@
 use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::{first_of, transport};
+use super::{first_of, hides, transport};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{motion, mount, Motion};
 use crate::features::travel::api::scroll_holds;
@@ -20,6 +20,7 @@ const LEVEL_TOO_LOW: u16 = 0x186C;
 const LOGS_OUT: u16 = 0x186B;
 const TELEPORTS: u16 = 0x1869;
 const NOT_NOW: u16 = 5;
+const HIDES: u16 = 0x187A;
 const THIEF_OFF_THE_BATTLEFIELD: u16 = 0x1895;
 const IN_A_DUNGEON: u16 = 0x1879;
 const HAS_ONE: u16 = 0x185C;
@@ -49,6 +50,7 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
         (world.logs_out(uid), LOGS_OUT),
         (scroll_holds(world, uid), TELEPORTS),
         (sits || model.is_none(), NOT_NOW),
+        (hides(world, uid), HIDES),
         (
             is_transport && is_thief && off_the_battlefield,
             THIEF_OFF_THE_BATTLEFIELD,

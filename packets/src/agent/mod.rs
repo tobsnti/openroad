@@ -43,6 +43,7 @@ pub mod siege;
 pub mod siege_request;
 pub mod spawn_reader;
 pub mod spawn_writer;
+pub mod spirit;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
@@ -99,6 +100,7 @@ pub mod prelude {
     pub use crate::agent::shrine::*;
     pub use crate::agent::siege::*;
     pub use crate::agent::siege_request::*;
+    pub use crate::agent::spirit::*;
     pub use crate::agent::stall::*;
     pub use crate::agent::stall_network::*;
     pub use crate::agent::storage::*;

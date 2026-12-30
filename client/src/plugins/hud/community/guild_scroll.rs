@@ -155,6 +155,7 @@ mod tests {
     use crate::plugins::cos::ActiveCosList;
     use crate::plugins::error_text::Refusal;
     use crate::plugins::hud::community::crest::draw_crest_box;
+    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::item_waits::ItemWaits;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
     use crate::plugins::hud::store::ui::testing::stack;
@@ -191,6 +192,7 @@ mod tests {
         })
         .insert_resource(example_config())
         .init_resource::<ActiveCosList>()
+        .init_resource::<CosBarSubject>()
         .init_resource::<CrestBox>()
         .init_resource::<GuildRoster>()
         .init_resource::<ItemUseGate>()

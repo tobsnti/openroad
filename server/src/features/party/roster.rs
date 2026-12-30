@@ -324,7 +324,7 @@ impl Party {
                 continue;
             };
             let guild = world.guild_name(member.character);
-            for part in member.catch_up(player, &world.boosts(uid), guild) {
+            for part in member.catch_up(player, || world.boosts(uid), guild) {
                 let others = present.iter().filter(|(jid, _)| *jid != member.jid);
                 let change = PartyUpdate {
                     member_id: Some(member.jid),

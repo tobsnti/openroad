@@ -25,7 +25,7 @@ use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode};
 
 use self::compose::{compose, Wanted};
 use self::fade::Fading;
-pub use self::fade::{WindowClosing, WindowFades};
+pub use self::fade::{popup_closes, popup_opens, WindowClosing, WindowFades};
 use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, UiCommandPlugin, UiCtl, UiRef, WindowId};
@@ -614,11 +614,12 @@ mod tests {
         assert!(!is_open(&mut app, WindowId("party")));
     }
 
-    /// A built window goes when it is closed.
+    /// A built window goes when it is closed, at once where windows do not fade.
     #[test]
     fn closing_despawns_the_root() {
         let mut app = App::new();
         app.init_resource::<WindowStack>()
+            .insert_resource(WindowFades(false))
             .add_systems(Update, close_windows);
         let root = app.world_mut().spawn(WindowRoot(Trade::ID)).id();
         let mut stack = app.world_mut().resource_mut::<WindowStack>();

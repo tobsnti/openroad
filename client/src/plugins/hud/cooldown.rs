@@ -26,6 +26,7 @@ use bevy::prelude::*;
 
 use sro_textdata::media_path;
 
+use crate::features::devil_spirit::skills::SpiritSkill;
 use crate::plugins::hud::game_window::art_piece;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::InventoryGridCell;
@@ -108,6 +109,7 @@ fn set_clocks(
     slots: Query<(&UbSlotCell, &Children)>,
     special_slots: Query<&Children, With<UbSpecialSlotCell>>,
     skill_cells: Query<(&SkillCell, &Children)>,
+    spirit_skills: Query<(&SpiritSkill, &Children)>,
     bag_cells: Query<(&InventoryGridCell, &Children)>,
     mut clocks: Query<&mut Clock>,
 ) {
@@ -146,6 +148,9 @@ fn set_clocks(
     // A cell that is not learned shows the gray art and has nothing to wait for.
     for (cell, children) in &skill_cells {
         set(children, cell.learned_id.and_then(|id| skill(id as u32)));
+    }
+    for (place, children) in &spirit_skills {
+        set(children, place.skill.and_then(skill));
     }
     let inventory = inventories.single().ok();
     for (cell, children) in &bag_cells {

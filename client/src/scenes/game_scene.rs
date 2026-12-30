@@ -65,6 +65,7 @@ use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
 use crate::plugins::murder;
 use crate::plugins::nav::NavLocation;
+use crate::plugins::net::berserk::{BerserkLevel, United};
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
     BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
@@ -72,6 +73,7 @@ use crate::plugins::net::entities::{
     UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
+use crate::plugins::net::guild::GuildNumber;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
@@ -1314,6 +1316,8 @@ fn apply_pending_character_data(
             CharacterInfo::from(&parsed),
             Inventory::from_character(&parsed),
             NameFlags(parsed.stats.map_or(0, |stats| stats.name_flags)),
+            BerserkLevel(parsed.stats.map_or(0, |stats| stats.berserk_level)),
+            United(false),
             speed,
         ));
         let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
@@ -1786,10 +1790,13 @@ fn spawn_remote_entity(
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
                 let crests = Crests::of_record(*guild_after_name, guild_tail);
-                parent_cmd.insert((guild, crests));
+                parent_cmd.insert((guild, GuildNumber(*guild_after_name), crests));
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
-            parent_cmd.insert(NameFlags(bytes.name_flags));
+            parent_cmd.insert((
+                NameFlags(bytes.name_flags),
+                BerserkLevel(bytes.berserk_level),
+            ));
             // it was changing its cape when it came into view
             if bytes.outfit_seconds > 0 {
                 parent_cmd.insert(OutfitChange::new(bytes.outfit_seconds, None));

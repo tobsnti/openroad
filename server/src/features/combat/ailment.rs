@@ -111,13 +111,15 @@ enum Effect {
     Dulls,
     /// Hits on it deal more, by its value in percent.
     Bares,
+    /// It is a [`zombie`].
+    Spoils,
 }
 
 /// The captured fires, of strength 30 and 54 on a monster whose row keeps 40
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
 /// value, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 12] = [
+static KINDS: [Kind; 13] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -155,6 +157,13 @@ static KINDS: [Kind; 12] = [
         resist: |monster| monster.poison,
         runs: Runs::Strength { ms: 1000, pill: 4 },
         effect: Effect::Takes(|damage, _, hp| damage.min(hp - 1)),
+    },
+    Kind {
+        key: "zb",
+        ailment: Ailment::Zombie,
+        resist: |monster| monster.zombie,
+        runs: Runs::Strength { ms: 750, pill: 5 },
+        effect: Effect::Spoils,
     },
     Kind {
         key: "sl",
@@ -366,7 +375,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         running.sort_by_key(|r| r.kind.ailment.bit());
         brought = true;
         match kind.effect {
-            Effect::Takes(_) | Effect::Dulls | Effect::Bares => {}
+            Effect::Takes(_) | Effect::Dulls | Effect::Bares | Effect::Spoils => {}
             Effect::Freezes => {
                 let until = state.ends + THAW;
                 hold(world, uid, until);
@@ -480,7 +489,7 @@ pub(super) fn cure(world: &mut World, uid: u32, cure: &Cure) {
 }
 
 /// Whether `uid` is in the world and lives.
-fn lives(world: &World, uid: u32) -> bool {
+pub(super) fn lives(world: &World, uid: u32) -> bool {
     if let Some(player) = world.player(uid) {
         return !player.dead;
     }
@@ -569,6 +578,12 @@ fn running(world: &World, uid: u32) -> impl Iterator<Item = &Running> {
 /// [F OpenVSRO, e404152d5].
 pub(super) fn helpless(world: &World, uid: u32) -> bool {
     running(world, uid).any(|r| matches!(r.kind.effect, Effect::Freezes | Effect::Stuns))
+}
+
+/// Whether `uid` is a zombie: a potion takes the HP off it that it would give, and it regains
+/// neither HP nor MP by itself [F OpenVSRO, e404152d5].
+pub(super) fn zombie(world: &World, uid: u32) -> bool {
+    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Spoils))
 }
 
 fn stunned(world: &World, uid: u32) -> bool {
@@ -686,7 +701,8 @@ fn step(world: &mut World) {
                 | Effect::Freezes
                 | Effect::Stuns
                 | Effect::Dulls
-                | Effect::Bares => {}
+                | Effect::Bares
+                | Effect::Spoils => {}
             }
         }
         if !ended.is_empty() {

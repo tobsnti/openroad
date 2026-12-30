@@ -21,13 +21,14 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{ground, music, scroll, wall};
+use super::{ground, hidden, music, scroll, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
 use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::sight::shown_name;
+use crate::spirit;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::walk::air_distance;
@@ -134,18 +135,21 @@ pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
     running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
-/// The buff `id` as `uid` casts it, if they learned it.
+/// The buff `id` as `uid` casts it, if they learned it or their devil's spirit lends it.
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
-    let learned = &world.player(uid)?.character.skills;
-    world.refdata().learned_buff(learned, id)
+    let (c, refdata) = (&world.player(uid)?.character, world.refdata());
+    let learned = refdata.learned_buff(&c.skills, id);
+    learned.or_else(|| refdata.learned_buff(spirit::skills(c, refdata), id))
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
-/// ([`casting::refusal`]), a dance without a song ([`music::refusal`]), a wall behind
-/// another ([`wall::refusal`]), and then for the buffs that run ([`place`]), as the
-/// original checks [V original server]. One for a target is [`barred`] later.
+/// ([`casting::refusal`]), one that hides ([`hidden::refusal`]), a dance without a song
+/// ([`music::refusal`]), a wall behind another ([`wall::refusal`]), and then for the buffs
+/// that run ([`place`]), as the original checks [V original server]. One for a target is
+/// [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
+    let refusal = refusal.or_else(|| hidden::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| music::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| wall::refusal(world, uid, buff));
     let held = || place(world, uid, buff).err();
@@ -178,6 +182,7 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     music::begins(world, uid, buff);
+    world.deed(uid);
     casting::cool(world, uid, &buff.cast);
     announce(world, uid, buff, target)
 }
@@ -277,11 +282,13 @@ pub(crate) fn give(
     let instance = if runs { world.next_action() } else { 0 };
     let link = buff.link.map(|_| world.next_action());
     let of = aura.or(link).map(|instance| (by, instance));
+    let longer = buff.longer_ms.map(u32::to_le_bytes);
+    let fields = holder(buff, of).into_iter();
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
-        skill_fields: holder(buff, of).into_iter().collect(),
+        skill_fields: fields.chain(longer.into_iter().flatten()).collect(),
     };
     let chain = buff.area.is_some_and(|area| area.shape == Shape::Chain);
     let idle = buff.revives.is_some() && !world.player(uid).is_some_and(|p| p.dead);
@@ -316,7 +323,12 @@ pub(crate) fn give(
             }
             end(world, uid, |b| b.instance == old);
         }
-        None => changed(world, uid, &buff.boosts),
+        None => {
+            changed(world, uid, &buff.boosts);
+            if buff.hides.is_some() {
+                hidden::begins(world, uid);
+            }
+        }
     }
     if let (Some(heal), Some(gives)) = (heal, gives) {
         restore(world, by, &heal, uid, gives);
@@ -442,7 +454,8 @@ fn step(world: &mut World) {
     }
     let past = |b: &Active, ms| (now - b.since) * 1000 > u64::from(ms) * STEPS_PER_SECOND;
     let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
-    let own = |b: &Active| b.to.is_some() || !b.buff.targeted;
+    let on_other = |b: &Active| b.buff.targeted || b.buff.reveals.is_some();
+    let own = |b: &Active| b.to.is_some() || !on_other(b);
     let lost = |uid, b: &Active| own(b) && casting::lost_gear(world, uid, &b.buff.cast);
     let ends = |uid, b: &Active| over(b) || lost(uid, b) || b.left == Some(0);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
@@ -605,6 +618,9 @@ pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
     world.broadcast(&observers, Packet::BuffRemove(removed));
     let boosts = ended.iter().map(|b| b.buff.boosts).sum();
     changed(world, uid, &boosts);
+    if ended.iter().any(|b| b.buff.hides.is_some()) {
+        hidden::tell(world, uid);
+    }
 }
 
 /// Tells the speeds and the values of `uid` once a buff that adds `boosts` came

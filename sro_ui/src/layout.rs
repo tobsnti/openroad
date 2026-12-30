@@ -47,6 +47,8 @@
 //! - **Atlas cut-outs.** `UV_LT`/`UV_RB` other than the full `0,0`-`1,1`
 //!   select a sub-rect of the art; it is converted to pixels once the image's
 //!   size is known.
+//! - **Sprite sheets.** A control with an animation set (`FrameCount`, …)
+//!   pages its cut through the tiles of its art ([`crate::flipbook`]).
 //! - **Text.** `Text` is a `textuisystem` key, drawn in the control's
 //!   `FontColor` with its `HAlign`/`VAlign`, inside the margins its
 //!   `ClientRect` gives (left, top, right, bottom)
@@ -75,6 +77,7 @@ use sro_layout::kind::{kind_of, Kind};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
+use crate::flipbook::{turn_pages, LayoutFlipbook};
 use crate::gauge::{fill_gauges, insert_gauge};
 use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
 use crate::loader::InterfaceTextAsset;
@@ -85,8 +88,9 @@ use crate::strings::UiStrings;
 use crate::widget::insert_widget;
 
 /// Registers the layout cache, the systems that finish art-size-dependent
-/// controls (atlas cut-outs, frames, slot grids) once their images have loaded, and
-/// the one system that shows each button's state image, in every scene.
+/// controls (atlas cut-outs, frames, slot grids) once their images have loaded,
+/// the paging of sprite sheets, and the one system that shows each button's
+/// state image, in every scene.
 pub struct HudLayoutPlugin;
 
 impl Plugin for HudLayoutPlugin {
@@ -95,6 +99,8 @@ impl Plugin for HudLayoutPlugin {
             Update,
             (
                 resolve_layout_art,
+                // over the cut `resolve_layout_art` writes once the art has loaded
+                turn_pages.after(resolve_layout_art),
                 resolve_layout_frames,
                 resolve_layout_lattices,
                 fill_gauges,
@@ -449,6 +455,9 @@ pub fn spawn_node(
                     art_sized,
                     scale: s,
                 });
+            }
+            if let Some(pages) = LayoutFlipbook::of(node) {
+                entity.insert(pages);
             }
         }
         Art::Frame { prefix } if is_bar => {

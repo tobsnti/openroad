@@ -23,19 +23,19 @@ use packets::agent::prelude::{
 };
 use packets::identity::Service;
 
-use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::devil_spirit::DEVIL_SPIRIT;
 use crate::features::reverse_return::REVERSE_RETURN;
 use crate::features::storage_room::MORE_ROOM;
 use crate::net::out::NetOut;
 use crate::plugins::config::ClientConfig;
-use crate::plugins::cos::ActiveCosList;
+use crate::plugins::cos::{ActiveCosList, CosStatus};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::action::ActionOrder;
 use crate::plugins::hud::appearance_change::OTHER_LOOKS;
 use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
-use crate::plugins::hud::cos_command::CompanionOrder;
+use crate::plugins::hud::cos_command::{bar_subject, CompanionOrder, CosBarSubject};
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
@@ -162,16 +162,14 @@ pub(crate) fn unpack_type_id(word: u16) -> (u32, u32, u32, u32) {
     )
 }
 
-/// The COS that a potion, a pill or `food` for one is for: the pet that grows, or else the
-/// horse, which does not get hungry. A grab pet never loses HP. The original says why there
-/// is none [F OpenVSRO, e404152d5].
-fn cos_to_use_on(out: &ActiveCosList, food: bool) -> Result<u32, &'static str> {
-    let of = |kind| out.0.iter().find(|cos| cos.kind == kind);
-    let horse = || of(CosKind::Vehicle).filter(|_| !food);
-    match of(CosKind::GrowthPet).or_else(horse) {
-        Some(cos) => Ok(cos.unique_id),
-        None if out.0.is_empty() => Err("UIIT_MSG_COSPETERR_CANT_USEITEM"),
-        None => Err("UIIT_MSG_COSPETERR_CANT_USE_WRONGOBJECT"),
+/// The COS that a potion, food or a pill for one is for: the `active` one, on which the command
+/// bar acts. A grab pet and mercenaries get none, and the server says who gets no food. The
+/// original says why there is none [F OpenVSRO, e404152d5].
+fn cos_to_use_on(active: Option<CosStatus>) -> Result<u32, &'static str> {
+    let cos = active.ok_or("UIIT_MSG_COSPETERR_CANT_USEITEM")?;
+    match cos.kind {
+        CosKind::GrabPet | CosKind::Fellow => Err("UIIT_MSG_COSPETERR_CANT_USE_WRONGOBJECT"),
+        _ => Ok(cos.unique_id),
     }
 }
 
@@ -224,7 +222,7 @@ pub fn dispatch_item_use(
     waits: Res<ItemWaits>,
     time: Res<Time>,
     tables: Res<Tables>,
-    summoned: Res<ActiveCosList>,
+    (chosen, summoned): (Res<CosBarSubject>, Res<ActiveCosList>),
     casts: Query<&Cast>,
     places: FreePlaces,
     mut refusals: MessageWriter<Refusal>,
@@ -257,7 +255,7 @@ pub fn dispatch_item_use(
         if is_used_here(row.code_name())
             || matches!(
                 type_ids,
-                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM
+                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM | DEVIL_SPIRIT
             )
         {
             continue;
@@ -299,18 +297,19 @@ pub fn dispatch_item_use(
         let type_id = pack_type_id(t1, t2, t3, t4);
         let slot = item.slot;
         let req = match (type_ids, request.target_slot) {
-            ((3, 3, 1, 4 | 5 | 7 | 9) | (3, 3, 2, 7), _) => match cos_to_use_on(&summoned, t4 == 9)
-            {
-                Ok(target) => ItemUseRequest::WithTarget {
-                    slot,
-                    type_id,
-                    target,
-                },
-                Err(key) => {
-                    uses.log.tell(tables.ui_strings.get_or(key, key));
-                    continue;
+            ((3, 3, 1, 4 | 5 | 7 | 9) | (3, 3, 2, 7), _) => {
+                match cos_to_use_on(bar_subject(&chosen, &summoned)) {
+                    Ok(target) => ItemUseRequest::WithTarget {
+                        slot,
+                        type_id,
+                        target,
+                    },
+                    Err(key) => {
+                        uses.log.tell(tables.ui_strings.get_or(key, key));
+                        continue;
+                    }
                 }
-            },
+            }
             ((3, 3, 3, 8), _) => match places.for_item(&tables, row) {
                 Some((fortress, place)) => ItemUseRequest::WithPlace {
                     slot,
@@ -379,10 +378,9 @@ mod tests {
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     use super::*;
-    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
-    use crate::plugins::cos::CosStatus;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cast_gauge::tests::gathering;
     use crate::plugins::hud::item_waits::wait_after_use;
@@ -443,6 +441,7 @@ mod tests {
             .init_resource::<ItemUseGate>()
             .init_resource::<ItemWaits>()
             .init_resource::<ActiveCosList>()
+            .init_resource::<CosBarSubject>()
             .init_resource::<SystemMessageLog>()
             .init_resource::<WorldOrigin>()
             .add_message::<UseItemRequest>()
@@ -507,11 +506,12 @@ mod tests {
         assert_eq!(used(&mut app), [13, 14]);
     }
 
-    /// With a horse only, a potion is for the horse and food for nobody.
+    /// What is for a pet goes to the one of the command bar, if it is of a kind that takes it.
     #[test]
-    fn a_horse_gets_no_food() {
-        let cos = |unique_id, kind| CosStatus {
-            unique_id,
+    fn a_potion_for_a_pet_goes_to_the_one_of_the_bar() {
+        use CosKind::{Fellow, GrabPet, GrowthPet, Transport, Vehicle};
+        let cos = |kind| CosStatus {
+            unique_id: 7,
             ref_id: 0,
             kind,
             name: None,
@@ -519,14 +519,14 @@ mod tests {
             hp_max: 1,
             local_only: false,
         };
-        let mut out = ActiveCosList(vec![cos(1, CosKind::Vehicle)]);
-        assert_eq!(cos_to_use_on(&out, false), Ok(1));
-        assert!(cos_to_use_on(&out, true).is_err());
-        out.0.push(cos(2, CosKind::GrowthPet));
-        assert_eq!(
-            [false, true].map(|food| cos_to_use_on(&out, food)),
-            [Ok(2); 2]
-        );
+        for kind in [Vehicle, Transport, GrowthPet] {
+            assert_eq!(cos_to_use_on(Some(cos(kind))), Ok(7), "{kind:?}");
+        }
+        let not_for_it = Err("UIIT_MSG_COSPETERR_CANT_USE_WRONGOBJECT");
+        for kind in [GrabPet, Fellow] {
+            assert_eq!(cos_to_use_on(Some(cos(kind))), not_for_it, "{kind:?}");
+        }
+        assert_eq!(cos_to_use_on(None), Err("UIIT_MSG_COSPETERR_CANT_USEITEM"));
     }
 
     /// The sound of a potion goes by the ack's own `type_id`, so the unpack has

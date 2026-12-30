@@ -14,6 +14,7 @@ use crate::ammo;
 use crate::boosts::Value;
 use crate::durability::is_broken;
 use crate::refdata::Cast;
+use crate::spirit;
 use crate::values::{self, weapon, WEAPON_SLOT};
 use crate::waits;
 use crate::world::World;
@@ -80,8 +81,8 @@ pub(crate) fn unloaded(world: &World, uid: u32, skill: &Cast) -> bool {
 }
 
 /// Whether `skill` names gear of which `uid` wears no whole piece, which ends its
-/// buff; the weapon it is cast with counts for the cast alone [F OpenVSRO,
-/// e404152d5].
+/// buff; the weapon it is cast with counts for the cast alone. A devil's spirit is
+/// such gear while it is awake [F OpenVSRO, e404152d5].
 pub(crate) fn lost_gear(world: &World, uid: u32, skill: &Cast) -> bool {
     skill.gear.iter().any(Option::is_some) && unfit(world, uid, skill).is_some()
 }
@@ -95,7 +96,7 @@ fn unfit(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
     let refdata = world.refdata();
     if skill.gear.iter().any(Option::is_some) {
         let mut error = WRONG_WEAPON;
-        for item in &c.equipment {
+        for item in c.equipment.iter().chain(spirit::worn(c)) {
             let gear = refdata.gear(item.ref_id);
             if gear.is_some() && skill.gear.contains(&gear) {
                 if !is_broken(item, refdata) {
@@ -118,10 +119,14 @@ fn unfit(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
 /// Whether `uid` holds a broken weapon and `skill` asks for one, whichever it
 /// names [F OpenVSRO, e404152d5].
 pub(crate) fn weapon_broke(world: &World, uid: u32, skill: &Cast) -> bool {
+    skill.weapons.is_some() && holds_broken_weapon(world, uid)
+}
+
+pub(crate) fn holds_broken_weapon(world: &World, uid: u32) -> bool {
     let equipment = world.player(uid).map(|player| &player.character.equipment);
     let mut worn = equipment.into_iter().flatten();
     let weapon = worn.find(|item| item.slot == WEAPON_SLOT);
-    skill.weapons.is_some() && weapon.is_some_and(|item| is_broken(item, world.refdata()))
+    weapon.is_some_and(|item| is_broken(item, world.refdata()))
 }
 
 /// The MP `uid` pays for `skill`: its Consume_MP, less for a light armour set

@@ -1,6 +1,6 @@
 //! Whom a buff is on: one character, or several at once.
 
-use crate::refdata::{Buff, Shape};
+use crate::refdata::{Area, Buff, Shape};
 use crate::values::maxima;
 use crate::walk::air_distance;
 use crate::world::World;
@@ -16,6 +16,9 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
     let Some(area) = buff.area else {
         return vec![(target, 100)];
     };
+    if buff.reveals.is_some() {
+        return searched(world, uid, area);
+    }
     let is_for_all = area.whom & 2 != 0;
     let all = match is_for_all {
         true => world.players().map(|(uid, _)| uid).collect(),
@@ -54,6 +57,29 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         whom.push((other, share));
     }
     whom
+}
+
+/// Whom the character `uid` searches for the hidden: who lives in `area` around it but itself
+/// and its party, foe or not and hidden or not, and by the bit 16 the monsters too
+/// [F OpenVSRO, e404152d5].
+fn searched(world: &World, uid: u32, area: Area) -> Vec<(u32, u32)> {
+    let here = world.player(uid).expect("it cast it").character.position;
+    let party = world.comrades(uid);
+    let players = world.players().filter(|(of, p)| {
+        let lives = p.character.hp > 0;
+        lives && !party.contains(of)
+    });
+    let players = players.map(|(of, p)| (of, p.character.position));
+    let too = area.whom & 16 != 0;
+    let monsters = world.monsters().filter(|(_, m)| too && m.hp > 0);
+    let monsters = monsters.map(|(of, m)| (of, m.position));
+    let far = players
+        .chain(monsters)
+        .map(|(of, at)| (air_distance(here, at), of));
+    let mut near: Vec<(f32, u32)> = far.filter(|(far, _)| *far <= area.radius).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.truncate(area.most);
+    near.into_iter().map(|(_, of)| (of, 100)).collect()
 }
 
 /// What part of its HP the character `uid` has left.

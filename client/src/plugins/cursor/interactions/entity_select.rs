@@ -17,8 +17,6 @@
 use std::collections::HashMap;
 
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::NoFrustumCulling;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 
@@ -30,17 +28,19 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
-use crate::plugins::combat::{AttackOrder, Dying, Fallen, PickupOrder};
-use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
+use crate::plugins::combat::{Dying, Fallen, PickupOrder};
+use crate::plugins::config::selection::HighlightColors;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
-use crate::plugins::foes::Foes;
+use crate::plugins::foes::Strikes;
 use crate::plugins::hud::chat::model::ChatState;
-use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
-use crate::plugins::net::entities::{NetworkId, RemoteEntity};
+use crate::plugins::map::view_range::cull_distant_characters;
+use crate::plugins::nav::ring::Ring;
+use crate::plugins::net::entities::{BodyState, NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
-use crate::plugins::unseen::{hide_grab_pets, Unseen};
+use crate::plugins::stealth::{hides, Look, Stealth};
+use crate::plugins::unseen::{hide_unwanted, Unseen, UnseenPlugin};
 use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
@@ -86,8 +86,8 @@ pub struct EntitySelectionPlugin;
 
 impl Plugin for EntitySelectionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<crate::plugins::config::selection::HighlightColors>()
-            .init_resource::<crate::plugins::config::selection::SelectionDecalColors>()
+        app.add_plugins(UnseenPlugin)
+            .init_resource::<crate::plugins::config::selection::HighlightColors>()
             .add_systems(
                 PreUpdate,
                 apply_selection_colors.run_if(crate::plugins::settings::live::config_changed),
@@ -99,15 +99,11 @@ impl Plugin for EntitySelectionPlugin {
             // before any selection happens
             // also active in the offline Skills scene (selecting the training
             // dummy; send_select_request no-ops without a connection)
-            .add_systems(OnEnter(SceneState::GameWorld), spawn_selection_decal)
-            .add_systems(OnExit(SceneState::GameWorld), cleanup_selection_decal)
-            .add_systems(OnEnter(SceneState::Skills), spawn_selection_decal)
-            .add_systems(OnExit(SceneState::Skills), cleanup_selection_decal)
             .add_systems(
                 Update,
                 (
                     enable_entity_picking_camera,
-                    hide_grab_pets,
+                    hide_unwanted.after(cull_distant_characters),
                     tag_hoverable_entities,
                     maintain_hit_proxies,
                     untarget_entities,
@@ -120,7 +116,6 @@ impl Plugin for EntitySelectionPlugin {
                         .run_if(not(crate::plugins::hud::stall::model::is_at_a_stall)),
                     clear_dangling_selection,
                     apply_highlights,
-                    update_selection_decal,
                     send_select_request,
                 )
                     .chain()
@@ -427,12 +422,11 @@ fn update_selection(
     buttons: Res<ButtonInput<MouseButton>>,
     chat: Res<ChatState>,
     hovered: Res<HoveredEntity>,
-    mut selected: ResMut<SelectedEntity>,
+    (mut selected, mut ring): (ResMut<SelectedEntity>, ResMut<Ring>),
     kinds: Query<&RemoteEntity>,
     cos: Query<(), With<CosEntity>>,
     stalls: Query<(), With<StallOwner>>,
-    foes: Foes,
-    mut attacks: MessageWriter<AttackOrder>,
+    mut strikes: Strikes,
     mut pickups: MessageWriter<PickupOrder>,
     mut talks: MessageWriter<super::npcs::TalkOrder>,
     mute: super::npcs::MuteNpcs,
@@ -464,24 +458,32 @@ fn update_selection(
                 talks.write(super::npcs::TalkOrder(target));
             }
         }
+        *ring = Ring::Under(target);
         let selects = selected.0 != Some(target);
         // Each click on a mute one is told to the server.
         if selects || is_mute {
             selected.0 = Some(target);
         }
-        if (!selects || foes.at_once(target)) && foes.contains(target) {
-            attacks.write(AttackOrder(target));
+        if !selects || strikes.foes.at_once(target) {
+            strikes.strike(target);
         }
     }
 }
 
-/// Drop a selection whose entity has despawned (e.g. a killed monster).
+/// Drop a selection whose entity has despawned (e.g. a killed monster) or is out of the player's
+/// sight. Who begins to hide is nobody's selection any longer, not even that of its party: the
+/// server took it from all [F OpenVSRO, e404152d5].
 fn clear_dangling_selection(
     mut selected: ResMut<SelectedEntity>,
     entities: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
+    changed: Query<&BodyState, Changed<BodyState>>,
+    stealth: Stealth,
 ) {
     if let Some(entity) = selected.0 {
-        if entities.get(entity).is_err() {
+        if entities.get(entity).is_err()
+            || changed.get(entity).is_ok_and(|body| hides(*body))
+            || stealth.look(entity) == Look::Nothing
+        {
             selected.0 = None;
         }
     }
@@ -649,98 +651,6 @@ fn apply_highlights(
     }
 }
 
-// --- Selection ground decal ---------------------------------------------------
-
-/// The colored ring draped on the ground under the click-selected target
-/// (reuses the nav-mesh decal draping the click-to-move circle uses).
-#[derive(Component)]
-struct SelectionDecal;
-
-fn spawn_selection_decal(
-    colors: Res<SelectionDecalColors>,
-    asset_server: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut commands: Commands,
-) {
-    commands.spawn((
-        Name::from("Selection Decal"),
-        SelectionDecal,
-        NavMeshDecal { size: colors.size },
-        Mesh3d(meshes.add(decal_mesh())),
-        // Own exclusive material instance (tinted per target kind) — never
-        // shared with the click-to-move decal.
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(asset_server.load("media://effect/select_01.ddj")),
-            unlit: true,
-            alpha_mode: AlphaMode::Add,
-            ..default()
-        })),
-        Transform::default(),
-        Visibility::Hidden,
-        NoFrustumCulling,
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
-}
-
-fn cleanup_selection_decal(decals: Query<Entity, With<SelectionDecal>>, mut commands: Commands) {
-    for entity in decals.iter() {
-        commands.entity(entity).despawn();
-    }
-}
-
-/// Keep the decal under the selected target, tinted by its kind (monster red,
-/// NPC/player blue — configurable); hidden while nothing is selected.
-fn update_selection_decal(
-    selected: Res<SelectedEntity>,
-    colors: Res<SelectionDecalColors>,
-    targets: Query<(&Transform, &RemoteEntity), Without<SelectionDecal>>,
-    mut decals: Query<
-        (
-            &mut Transform,
-            &mut Visibility,
-            &MeshMaterial3d<StandardMaterial>,
-        ),
-        With<SelectionDecal>,
-    >,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let Ok((mut transform, mut visibility, material)) = decals.single_mut() else {
-        return;
-    };
-    let target = selected.0.and_then(|entity| targets.get(entity).ok());
-    let Some((target_transform, kind)) = target else {
-        if *visibility != Visibility::Hidden {
-            *visibility = Visibility::Hidden;
-        }
-        return;
-    };
-
-    let tint = match kind {
-        RemoteEntity::Monster => colors.monster,
-        RemoteEntity::Npc => colors.npc,
-        _ => colors.player,
-    };
-    if let Some(mut material) = materials.get_mut(&material.0) {
-        if material.base_color != tint {
-            material.base_color = tint;
-        }
-    }
-
-    // Writing the transform triggers a full re-drape, so only follow real moves
-    // (visibility flips also force one placement so a fresh selection drapes).
-    let target_pos = target_transform.translation;
-    if *visibility == Visibility::Hidden
-        || transform.translation.distance_squared(target_pos) > FOLLOW_EPSILON.powi(2)
-    {
-        transform.translation = target_pos;
-    }
-    if *visibility != Visibility::Visible {
-        *visibility = Visibility::Visible;
-    }
-}
-
 // --- Select-entity packet (0x7045) --------------------------------------------
 
 /// Tell the server about a new selection so it answers with 0xB045 (target
@@ -757,7 +667,7 @@ fn send_select_request(selected: Res<SelectedEntity>, ids: Query<&NetworkId>, ou
     out.send(SelectEntityRequest { unique_id: id.0 });
 }
 
-/// Re-resolves the hover/selection rim + decal palettes from `config.yaml`
+/// Re-resolves the hover/selection rim palette from `config.yaml`
 /// ([`crate::plugins::settings::live`]).
 ///
 /// `rim_relative` is read from `graphics.rim.mode`, not from the selection
@@ -766,12 +676,10 @@ fn send_select_request(selected: Res<SelectedEntity>, ids: Query<&NetworkId>, ou
 pub fn apply_selection_colors(
     config: Res<ClientConfig>,
     mut colors: ResMut<crate::plugins::config::selection::HighlightColors>,
-    mut decal_colors: ResMut<crate::plugins::config::selection::SelectionDecalColors>,
 ) {
     *colors = config.selection.highlight.resolved();
     colors.rim_relative =
         config.graphics.rim.mode == crate::plugins::config::graphics::RimMode::Relative;
-    *decal_colors = config.selection.decal.resolved();
 }
 
 #[cfg(test)]
@@ -779,13 +687,17 @@ mod tests {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::capes::WornCape;
+    use crate::plugins::combat::AttackOrder;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
+    use crate::plugins::gm::GmState;
     use crate::plugins::net::character_info::CharacterInfo;
     use crate::plugins::net::entities::{NetworkEntities, NpcTalkOptions};
-    use crate::plugins::net::guild::GuildRoster;
+    use crate::plugins::net::party::PartyRoster;
     use crate::plugins::player::Player;
+    use crate::plugins::siege_sides::tests::at_peace;
     use packets::agent::cape::Cape;
     use packets::agent::character_data::PlayerExtras;
+    use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH};
 
     #[test]
     fn a_selected_body_glows_in_the_colours_of_its_texture() {
@@ -880,9 +792,38 @@ mod tests {
         assert!([body, hat].map(|mesh| is_target(&mut app, mesh)) == [true; 2]);
     }
 
+    /// Who begins to hide is nobody's selection any longer, though who sees him may select him
+    /// again. Whom one does not see is never selected.
+    #[test]
+    fn who_hides_is_not_selected_any_longer() {
+        let mut app = App::new();
+        at_peace(&mut app);
+        app.init_resource::<GmState>()
+            .init_resource::<PartyRoster>()
+            .add_systems(Update, clear_dangling_selection);
+        let who = (RemoteEntity::Player, GlobalTransform::default());
+        let who = app.world_mut().spawn(who).id();
+        let is_selected = |state: Option<u8>| {
+            app.world_mut().insert_resource(SelectedEntity(Some(who)));
+            if let Some(state) = state {
+                app.world_mut().entity_mut(who).insert(BodyState(state));
+            }
+            app.update();
+            app.world().resource::<SelectedEntity>().0.is_some()
+        };
+        let states = [
+            Some(BODY_STATE_NONE),
+            Some(BODY_STATE_STEALTH),
+            None,
+            Some(BODY_STATE_GM_INVISIBLE),
+        ];
+        assert_eq!(states.map(is_selected), [true, false, true, false]);
+    }
+
     /// The left button is down, on what the test puts under the cursor.
     fn clicking() -> App {
         let mut app = App::new();
+        at_peace(&mut app);
         app.add_message::<AttackOrder>()
             .add_message::<PickupOrder>()
             .add_message::<TalkOrder>()
@@ -892,7 +833,7 @@ mod tests {
             .init_resource::<HoveredEntity>()
             .init_resource::<SelectedEntity>()
             .init_resource::<NetworkEntities>()
-            .init_resource::<GuildRoster>()
+            .init_resource::<Ring>()
             .add_systems(Update, (update_selection, send_select_request).chain());
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()

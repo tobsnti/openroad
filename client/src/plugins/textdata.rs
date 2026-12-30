@@ -37,6 +37,7 @@ use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::siegefortressreward::FortressRewardTable;
 use crate::assets::textdata::siegeplaces::FortressPlaces;
+use crate::assets::textdata::skillchange::Changes;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -53,7 +54,10 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
+use sro_textdata::hwanleveldata::BerserkTitle;
+use sro_textdata::itemeffect::ItemEffects;
+use sro_textdata::optlevel::OptLevelTable;
+use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
@@ -841,6 +845,12 @@ impl ClientCharacterIndex {
 pub struct ClientWorldMap(Option<WorldMapTable>);
 
 impl ClientWorldMap {
+    /// Seed the resource directly, bypassing the asset pipeline (tests only).
+    #[cfg(test)]
+    pub(crate) fn from_table(table: WorldMapTable) -> Self {
+        Self(Some(table))
+    }
+
     pub fn table(&self) -> Option<&WorldMapTable> {
         self.0.as_ref()
     }
@@ -1181,12 +1191,16 @@ impl ClientZoneNames {
 pub struct Tables {
     pub action_commands: ClientActionCommands,
     pub added_models: AddedModels,
+    pub changes: Changes,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
     pub battle_ranks: BattleRankTable,
+    pub berserk_titles: Table<BerserkTitle>,
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    /// What the smiths and the trainers of the fortresses make.
+    pub forge_wares: Table<ForgeWare>,
     pub fortress_flags: Table<FortressFlag>,
     pub fortress_places: FortressPlaces,
     pub fortress_rewards: FortressRewardTable,
@@ -1194,6 +1208,7 @@ pub struct Tables {
     pub game_guide: ClientGameGuide,
     pub hints: ClientHints,
     pub item_data: ClientItemData,
+    pub item_effects: ItemEffects,
     pub item_index: ClientItemIndex,
     pub item_kinds: ClientItemKinds,
     pub level_data: ClientLevelData,
@@ -1208,6 +1223,7 @@ pub struct Tables {
     pub mastery_data: ClientMasteryData,
     pub npc_chat: ClientNpcChat,
     pub npc_pos: ClientNpcPos,
+    pub opt_levels: OptLevelTable,
     pub optional_teleports: ClientOptionalTeleports,
     pub quest_rewards: ClientQuestRewards,
     pub quest_table: ClientQuestTable,
@@ -1290,6 +1306,14 @@ impl Tables {
         self.fortress(npc.or_else(|| self.teleport.owner_fortress(ref_id))?)
     }
 
+    /// The title that a character of the `model` has with this level of the berserk.
+    pub fn berserk_title(&self, level: u8, model: u32) -> Option<&str> {
+        let model = self.character_data.get(&(model as i32))?;
+        let title = self.berserk_titles.get(level.into())?;
+        self.ui_strings
+            .get(title.texts.get(model.country()? as usize)?)
+    }
+
     /// The items of a quest for a character of `country`, which gets them all or chooses one
     /// of them. A quest with items for both countries shows it those of its own [F OpenVSRO,
     /// e404152d5].
@@ -1329,6 +1353,9 @@ impl Tables {
         let added_models = table("charactervisualchange", || {
             Ok(AddedModels::parse(&textdata("charactervisualchange.txt")?)?)
         });
+        let changes = table("charactervisualchange", || {
+            Ok(Changes::parse(&textdata("charactervisualchange.txt")?)?)
+        });
         let character_data = table("characterdata", || {
             Ok(CharacterData(sharded(
                 &textdata,
@@ -1365,6 +1392,9 @@ impl Tables {
             Ok(ItemData(sharded(&textdata, "itemdata.txt", |content| {
                 Ok(ItemData::parse_shard(content)?.0)
             })?))
+        });
+        let item_effects = table("itemeffect", || {
+            Ok(ItemEffects::parse(&textdata("itemeffect.txt")?)?)
         });
         let item_kinds = table("fmncategorytreedata", || {
             Ok(ItemKinds::parse(&textdata("fmncategorytreedata.txt")?)?)
@@ -1403,6 +1433,10 @@ impl Tables {
         let npc_chat = table("npcchat", || Ok(NpcChat::parse(&textdata("npcchat.txt")?)?));
         let npc_pos = table("npcpos", || {
             Ok(NpcPositions::parse(&textdata("npcpos.txt")?)?)
+        });
+        let opt_levels = table("refabilitybyitemoptleveldata", || {
+            let [levels, options, skills] = OptLevelTable::FILES.map(textdata);
+            Ok(OptLevelTable::parse([&levels?, &options?, &skills?])?)
         });
         let optional_teleports = table("refoptionalteleport", || {
             Ok(OptionalTeleportTable::parse(&textdata(
@@ -1504,10 +1538,16 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let forge_wares = table("siegefortressitemforge", || {
+            Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
+        });
         let battle_ranks = table("siegefortressbattlerank", || {
             Ok(BattleRankTable::parse(&textdata(
                 "siegefortressbattlerank.txt",
             )?)?)
+        });
+        let berserk_titles = table("hwanleveldata", || {
+            Ok(Table::parse(&textdata("hwanleveldata.txt")?)?)
         });
         let fortress_flags = table("force_addobject", || {
             Ok(Table::parse(&textdata("force_addobject.txt")?)?)
@@ -1561,12 +1601,15 @@ impl Tables {
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
             added_models: added_models.unwrap_or_default(),
+            changes: changes.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
             battle_ranks: battle_ranks.unwrap_or_default(),
+            berserk_titles: berserk_titles.unwrap_or_default(),
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            forge_wares: forge_wares.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
             fortress_places: fortress_places.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),
@@ -1577,6 +1620,7 @@ impl Tables {
             },
             hints: ClientHints(hints.unwrap_or_default()),
             item_data: ClientItemData(item_data),
+            item_effects: item_effects.unwrap_or_default(),
             item_index,
             item_kinds: ClientItemKinds(item_kinds),
             level_data: ClientLevelData(level_data),
@@ -1587,6 +1631,7 @@ impl Tables {
             mastery_data: ClientMasteryData(mastery_data),
             npc_chat: ClientNpcChat(npc_chat),
             npc_pos: ClientNpcPos(npc_pos),
+            opt_levels: opt_levels.unwrap_or_default(),
             optional_teleports: ClientOptionalTeleports(optional_teleports),
             quest_rewards: ClientQuestRewards(quest_rewards),
             quest_table: ClientQuestTable(quest_table),

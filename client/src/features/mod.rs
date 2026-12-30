@@ -8,6 +8,7 @@
 //! of its Cargo feature.
 
 mod arena;
+pub mod devil_spirit;
 pub mod exchange;
 mod flag_war;
 mod honor_ranking;
@@ -22,6 +23,7 @@ plugin_group! {
     /// The plugin of every feature.
     pub struct FeaturePlugins {
         arena:::ArenaEntryPlugin,
+        devil_spirit:::DevilSpiritPlugin,
         exchange:::ExchangePlugin,
         flag_war:::FlagWarPlugin,
         honor_ranking:::HonorRankingPlugin,

@@ -2,6 +2,7 @@ pub mod closing;
 pub mod for_good;
 pub mod goods;
 pub mod model;
+pub mod quick;
 pub mod sell_all;
 pub mod stable;
 pub mod ui;
@@ -32,6 +33,7 @@ impl Plugin for StorePlugin {
             .init_resource::<goods::Trading>()
             .init_resource::<closing::BargainSale>()
             .init_resource::<sell_all::SaleOfAll>()
+            .add_message::<quick::QuickTrade>()
             .add_observer(sell_all::wire_button)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
@@ -47,6 +49,7 @@ impl Plugin for StorePlugin {
                     ui::sync_store_window,
                     ui::track_store_hover,
                     ui::sell_drop_on_store,
+                    quick::trade_at_once,
                     for_good::ask_first,
                     ui::update_store_ghost,
                     ui::finish_store_carry,

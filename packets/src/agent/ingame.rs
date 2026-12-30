@@ -2150,15 +2150,50 @@ pub struct DamageContent {
     pub entities: Vec<PerEntityDamage>,
 }
 
-/// What kind of action a 0xB070 update describes (wire byte 0 / 1 / 8).
+/// What kind of action a 0xB070 update describes. On the wire that is a byte of bits, and what
+/// each of them brings follows in this order: 1 damage, 8 and 2 a place [F OpenVSRO, e404152d5].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActionKind {
     /// Self-casts / buffs — no damage payload observed.
     None,
     /// A swing/cast that dealt damage; `None` damage = swing without payload.
     Attack { damage: Option<DamageContent> },
-    /// Who casts it is at another place at once [F OpenVSRO, e404152d5].
-    Teleport { to: HitPosition },
+    /// Who casts it comes to another place: it `runs` there (8), faster than anyone walks, or is
+    /// there at once (2). Before that it may have hit (1) [F OpenVSRO, e404152d5].
+    Leap {
+        to: HitPosition,
+        runs: bool,
+        damage: Option<DamageContent>,
+    },
+}
+
+impl ActionKind {
+    /// What it dealt, if it says so.
+    pub fn damage(&self) -> Option<&DamageContent> {
+        match self {
+            Self::Attack { damage } | Self::Leap { damage, .. } => damage.as_ref(),
+            Self::None => None,
+        }
+    }
+
+    fn parse(r: &mut Reader, len: usize) -> Option<Self> {
+        let bits = r.u8().ok()?;
+        let damage = if bits & 1 != 0 && r.pos < len {
+            Some(ObjectActionUpdate::parse_damage(r)?)
+        } else {
+            None
+        };
+        Some(match bits {
+            0 => Self::None,
+            1 => Self::Attack { damage },
+            2 | 3 | 8 | 9 => Self::Leap {
+                to: ObjectActionUpdate::parse_place(r)?,
+                runs: bits & 8 != 0,
+                damage,
+            },
+            _ => return None,
+        })
+    }
 }
 
 /// 0xB070 — server → client: one action instance executes (a basic-attack
@@ -2207,21 +2242,7 @@ impl ObjectActionUpdate {
         let source = r.u32().ok()?;
         let instance = r.u32().ok()?;
         let target = r.u32().ok()?;
-        let kind = match r.u8().ok()? {
-            0 => ActionKind::None,
-            1 => {
-                let damage = if r.pos == value.len() {
-                    None
-                } else {
-                    Some(Self::parse_damage(&mut r)?)
-                };
-                ActionKind::Attack { damage }
-            }
-            8 => ActionKind::Teleport {
-                to: Self::parse_place(&mut r)?,
-            },
-            _ => return None,
-        };
+        let kind = ActionKind::parse(&mut r, value.len())?;
         (r.pos == value.len()).then_some(ObjectActionUpdate::Success {
             unknown,
             skill_id,
@@ -2341,8 +2362,12 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
 fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
     match kind {
         ActionKind::None => buf.put_u8(0),
-        ActionKind::Teleport { to } => {
-            buf.put_u8(8);
+        ActionKind::Leap { to, runs, damage } => {
+            let place = if *runs { 8 } else { 2 };
+            buf.put_u8(place | u8::from(damage.is_some()));
+            if let Some(damage) = damage {
+                write_damage(buf, damage);
+            }
             to.serialize_to(buf);
         }
         ActionKind::Attack { damage } => {
@@ -2463,21 +2488,7 @@ impl TryFrom<Bytes> for SkillEnd {
             }
             let instance = r.u32().ok()?;
             let target = r.u32().ok()?;
-            let kind = match r.u8().ok()? {
-                0 => ActionKind::None,
-                1 => {
-                    let damage = if r.pos == value.len() {
-                        None
-                    } else {
-                        Some(ObjectActionUpdate::parse_damage(&mut r)?)
-                    };
-                    ActionKind::Attack { damage }
-                }
-                8 => ActionKind::Teleport {
-                    to: ObjectActionUpdate::parse_place(&mut r)?,
-                },
-                _ => return None,
-            };
+            let kind = ActionKind::parse(&mut r, value.len())?;
             Some(SkillEnd::Success {
                 instance,
                 target,
@@ -3358,6 +3369,8 @@ pub const BODY_STATE_NONE: u8 = 0;
 /// The minute the five points of the gauge buy (0x70A7) `[F OpenVSRO,
 /// e404152d5]`. No capture of a vSRO server has it.
 pub const BODY_STATE_BERSERK: u8 = 1;
+/// How long a berserk lasts. No packet says it `[F OpenVSRO, e404152d5]`.
+pub const BERSERK_SECONDS: u32 = 60;
 /// Post-resurrect invulnerability (skrillax: `Untouchable`). All three captured
 /// revives set it in the same millisecond as life→alive and clear it after
 /// 6.13–6.29 s; it occurs nowhere else in the capture
@@ -3367,46 +3380,6 @@ pub const BODY_STATE_GM_INVINCIBLE: u8 = 3;
 pub const BODY_STATE_GM_INVISIBLE: u8 = 4;
 pub const BODY_STATE_STEALTH: u8 = 6;
 pub const BODY_STATE_INVISIBLE: u8 = 7;
-
-/// How a hidden entity should be drawn for *somebody else's* character.
-///
-/// [`body_state_is_invisible`] answers "is this entity hidden", which is the
-/// right question for your **own** body — all three values mean you are hidden
-/// — but the wrong one for drawing another character, because GM invisibility
-/// and stealth are not the same secret. A GM is meant to see other GMs as
-/// translucent ghosts; nobody is meant to see a stealthed player at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HiddenRender {
-    /// Draw normally.
-    Visible,
-    /// Draw translucent — GM invisibility, seen by a GM.
-    Ghost,
-    /// Do not draw.
-    Hidden,
-}
-
-/// Resolve [`HiddenRender`] for another character's body state.
-///
-/// **Caveat, and the reason callers must scope this to players.** A census of
-/// `packet_dump/0x30bf.log` (2982 bodies, all 6 bytes) finds kind 4 on **217
-/// distinct unique ids**, 229 of those events carrying value 4 — and only 4 of
-/// those ids ever emit a life state, so most are not monsters in combat. If
-/// value 4 really meant GM-invisible for all of them, applying this to every
-/// entity would hide two hundred of them from a non-GM. What value 4 means for
-/// a **non-player** entity is therefore **UNKNOWN**, and this must be asked
-/// only about characters until a capture settles it.
-pub fn hidden_render(body_state: u8, viewer_is_gm: bool) -> HiddenRender {
-    match body_state {
-        // A GM's own invisibility: fellow GMs see the ghost, nobody else sees
-        // anything.
-        BODY_STATE_GM_INVISIBLE if viewer_is_gm => HiddenRender::Ghost,
-        BODY_STATE_GM_INVISIBLE => HiddenRender::Hidden,
-        // Stealth and player invisibility are gameplay, not moderation: being
-        // a GM does not entitle you to see through them here.
-        BODY_STATE_STEALTH | BODY_STATE_INVISIBLE => HiddenRender::Hidden,
-        _ => HiddenRender::Visible,
-    }
-}
 
 /// 0xB0BD — server → client: a buff landed on an entity. The original reads
 /// the target, the skill and the buff's instance id, then up to three more
@@ -3888,8 +3861,7 @@ impl HwanActionResponse {
 /// The handler [V original handler] reads a `u32` and a `u8`, then resolves
 /// the `u32` through the object registry
 /// before applying the byte — so the `u32` is a unique id and the `u8` is the
-/// level. What the level drives visually (the hwan aura tier) is not modelled
-/// on our side yet.
+/// level.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct HwanLevelUpdate {
     pub unique_id: u32,
@@ -3929,6 +3901,11 @@ impl EntityStateUpdate {
         self.kind == STATE_KIND_LIFE && self.value == LIFE_STATE_DEAD
     }
 
+    /// It is in berserk united with a member of its party ([`Self::unk_u8_00`]).
+    pub fn is_united(&self) -> bool {
+        self.unk_u8_00 == Some(1)
+    }
+
     /// The entity just revived (life state → alive) — the local player's
     /// respawn/get-up signal (#143). SPEC-derived: a live capture must confirm
     /// the server sends this to the reviving player itself (see
@@ -3946,8 +3923,7 @@ impl EntityStateUpdate {
     ///
     /// [`Self::body_invisibility`] collapses the value to a yes/no, which is
     /// all your own body needs. Drawing *another* character needs the value
-    /// itself, because GM invisibility and stealth are shown differently — see
-    /// [`hidden_render`].
+    /// itself, because GM invisibility and stealth are shown differently.
     pub fn body_state_value(&self) -> Option<u8> {
         (self.kind == STATE_KIND_BODY).then_some(self.value)
     }
@@ -5588,20 +5564,40 @@ mod test {
         );
         assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
 
-        let brought = ObjectActionUpdate::Success {
-            unknown: 0x3002,
-            skill_id: 8136,
-            source: 1,
-            instance: 7,
-            target: 0,
-            kind: ActionKind::Teleport { to: there },
+        let nothing = SkillPartDamage {
+            killing_blow: false,
+            effect: HitEffect::NoPayload {
+                arm: HIT_ARM_AVOIDED,
+            },
         };
-        let wire: Bytes = brought.clone().into();
-        let head = [
-            1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
-        ];
-        assert_eq!(wire[..], [&head[..], &place].concat());
-        assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        let hits = DamageContent {
+            instance_count: 1,
+            entities: vec![PerEntityDamage {
+                target: 5,
+                hits: vec![nothing],
+            }],
+        };
+        for (runs, damage, bits) in [
+            (true, None, &[8][..]),
+            (false, None, &[2]),
+            (true, Some(hits), &[9, 1, 1, 5, 0, 0, 0, 2]),
+        ] {
+            let to = there;
+            let brought = ObjectActionUpdate::Success {
+                unknown: 0x3002,
+                skill_id: 8136,
+                source: 1,
+                instance: 7,
+                target: 0,
+                kind: ActionKind::Leap { to, runs, damage },
+            };
+            let wire: Bytes = brought.clone().into();
+            let head = [
+                1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+            ];
+            assert_eq!(wire[..], [&head[..], bits, &place].concat());
+            assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        }
     }
 
     /// #547 — arms 4 and 5 are 23-byte records; the old `flag & 0x08` test
@@ -6158,34 +6154,6 @@ mod test {
             crate::judge::judge(0x30BF, &[1, 0, 0, 0, STATE_KIND_BODY, 1, 9]),
             crate::judge::Verdict::Exact
         );
-    }
-
-    /// GM invisibility and stealth are not the same secret, which is why the
-    /// render needs the value and not `body_state_is_invisible`'s yes/no: a GM
-    /// is meant to see another GM's ghost, and nobody is meant to see a
-    /// stealthed player.
-    #[test]
-    fn only_gm_invisibility_is_a_ghost_and_only_for_a_gm() {
-        use HiddenRender::*;
-        assert_eq!(hidden_render(BODY_STATE_GM_INVISIBLE, true), Ghost);
-        assert_eq!(hidden_render(BODY_STATE_GM_INVISIBLE, false), Hidden);
-
-        // being a GM buys no sight of stealth or player invisibility
-        for state in [BODY_STATE_STEALTH, BODY_STATE_INVISIBLE] {
-            assert_eq!(hidden_render(state, true), Hidden);
-            assert_eq!(hidden_render(state, false), Hidden);
-        }
-
-        // everything else draws normally, GM or not — including the two states
-        // that are about damage rather than sight
-        for state in [
-            BODY_STATE_NONE,
-            BODY_STATE_UNTOUCHABLE,
-            BODY_STATE_GM_INVINCIBLE,
-        ] {
-            assert_eq!(hidden_render(state, true), Visible);
-            assert_eq!(hidden_render(state, false), Visible);
-        }
     }
 
     /// The three "you are hidden" values stay grouped for your OWN body, where

@@ -6,6 +6,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::process::Command;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -237,6 +238,18 @@ fn fill(mut stream: &TcpStream, buf: &mut Vec<u8>) {
     let n = stream.read(&mut chunk).expect("the server answers");
     assert!(n > 0, "the server closed the connection");
     buf.extend_from_slice(&chunk[..n]);
+}
+
+/// How many threads this process has.
+pub fn threads() -> usize {
+    if let Ok(threads) = std::fs::read_dir("/proc/self/task") {
+        return threads.count();
+    }
+    // macOS lists them under a title.
+    let pid = std::process::id().to_string();
+    let listed = Command::new("ps").args(["-M", "-p", &pid]).output();
+    let listed = String::from_utf8(listed.expect("ps runs").stdout);
+    listed.expect("ps writes text").lines().count() - 1
 }
 
 /// An itemdata line with the item's id, code name, type ids and durability

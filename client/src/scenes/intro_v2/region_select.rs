@@ -29,7 +29,7 @@ use crate::plugins::ui_v2::widgets::{image_button, label};
 use crate::scenes::intro_v2::character_create::{
     figure_variants, CharCreateSelection, Gender, Race,
 };
-use crate::scenes::loading_screen::spawn_loading_chrome;
+use crate::scenes::loading_screen::spawn_loading_surface;
 
 use super::assets::IntroV2Assets;
 use super::chrome::InfoTextV2Update;
@@ -376,7 +376,7 @@ fn on_plate_clicked(
     next_state.set(IntroV2State::CharacterCreate);
 }
 
-/// The original board→creation cut: full-screen race art + the loading-bar
+/// The original board→creation cut: the race's art over its blurred backdrop, and the loading-bar
 /// chrome (gauge skipped — no real progress source).
 fn spawn_loading_cut(
     commands: &mut Commands,
@@ -397,17 +397,14 @@ fn spawn_loading_cut(
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
+                // the backdrop overflows on the axis that does not fit
+                overflow: Overflow::clip(),
                 ..default()
             },
-            ImageNode::new(asset_server.load(art)),
             layer::LOADING,
         ))
         .with_children(|cut| {
-            // the authored chrome, from the module that owns the rects: the
-            // hand-copied version here mixed design spaces (percentage frame,
-            // Val::Px caption), so the caption slid off the frame at any size
-            // but exactly design scale
-            spawn_loading_chrome(cut, asset_server, false);
+            spawn_loading_surface(cut, asset_server, asset_server.load(art), false);
         });
 }
 
@@ -440,9 +437,34 @@ pub fn despawn_loading_cut(cuts: Query<Entity, With<CreationLoadingCut>>, mut co
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+    use crate::scenes::loading_screen::DesignFit;
     use std::collections::HashMap;
+
+    /// The picture is 4:3 and the window seldom is, so something has to lie over what is left of
+    /// the stage beside it.
+    #[test]
+    fn the_cut_covers_the_window() {
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>();
+        let world = app.world_mut();
+        let camera = world.spawn_empty().id();
+        world
+            .run_system_once(move |mut commands: Commands, assets: Res<AssetServer>| {
+                spawn_loading_cut(&mut commands, &assets, Race::Chinese, camera);
+            })
+            .unwrap();
+
+        let mut fits = world.query::<&DesignFit>();
+        assert!(fits.iter(world).any(|fit| *fit == DesignFit::COVER));
+    }
 
     /// Every rect this screen takes from `resinfo/pscharacterselect.txt`
     /// section `Select` and its `China`/`Europe` sections, pinned so a later

@@ -57,6 +57,11 @@ pub const ROBBED_GOODS: u8 = 0x0D;
 /// [F OpenVSRO, e404152d5].
 pub const FORTRESS_OFFICIAL: u8 = 0x18;
 pub const FORTRESS_MANAGER: u8 = 0x17;
+/// The options of the war aide, the smith and the trainer of a fortress
+/// [F OpenVSRO, e404152d5].
+pub const FORTRESS_AIDE: u8 = 0x19;
+pub const FORTRESS_SMITH: u8 = 0x1A;
+pub const FORTRESS_TRAINER: u8 = 0x1B;
 /// The option of a smith who gives costumes magic options [F OpenVSRO, e404152d5].
 pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].

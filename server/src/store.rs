@@ -115,6 +115,9 @@ pub struct Item {
     /// The id of the character that bought it, if it is a good that goes from town to
     /// town: whose it is decides who may pick it up and sell it. 0 for nobody.
     pub bought_by: u32,
+    /// When the time of an item that is awakened is over, in seconds since 1970
+    /// ([`crate::spirit`]). 0 for one that never was.
+    pub awake_until: u64,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -143,6 +146,7 @@ impl Item {
             variance: 0,
             blue: BlueValues::NONE,
             bought_by: 0,
+            awake_until: 0,
         }
     }
 

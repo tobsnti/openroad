@@ -5,5 +5,6 @@ pub(crate) use super::cast::{
     take, taker, threats, SOURCE_HEAL,
 };
 pub(crate) use super::curse::{curse, refused, turns};
+pub(crate) use super::hidden::{finds, sees};
 pub(crate) use super::music::struck;
 pub(crate) use super::wall::{let_go, wall};

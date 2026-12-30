@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::ingame::{HIT_ARM_BACK, HIT_ARM_DOWN};
+use packets::agent::ingame::{HitEffect, SkillPartDamage, HIT_ARM_BACK, HIT_ARM_DOWN};
 
 use super::ailment::hold;
 use super::damage::Fall;
@@ -61,10 +61,13 @@ pub(super) fn lies(world: &World, uid: u32) -> bool {
     thrown(world, uid) == Some(HIT_ARM_DOWN)
 }
 
-/// What `uid` takes of a hit with `skill`, in percent, if that reaches it: who lies is
-/// reached only by one with `'da'`, which says how much, and one with `'reqc'` 1 reaches
-/// nobody else [F OpenVSRO, e404152d5].
-pub(super) fn taken(world: &World, uid: u32, skill: Option<u32>) -> Option<u32> {
+/// What `uid` takes of a hit of `by` with `skill`, in percent, if that reaches it: a
+/// character reaches who lies only with `'da'`, which says how much, and nobody else with
+/// `'reqc'` 1. No blow of a monster or a companion looks at that [F OpenVSRO, e404152d5].
+pub(super) fn taken(world: &World, by: u32, uid: u32, skill: Option<u32>) -> Option<u32> {
+    if world.player(by).is_none() {
+        return Some(100);
+    }
     let row = skill.and_then(|skill| world.refdata().skill(skill));
     let first = |key| row.and_then(|row| row.param_after(key));
     if lies(world, uid) {
@@ -79,11 +82,11 @@ pub(super) fn rise(world: &mut World, uid: u32) {
     world.state_mut::<Thrown>().0.remove(&uid);
 }
 
-/// How a hit of the character `by` with `skill` may throw `uid`: nobody in the saddle or
-/// sitting, no mount under its rider, and no model whose `Knockdown` does not have the bit for it. The first argument
-/// of `'ko'` is the level at which the chance is the second, in percent; those of `'kb'` are
-/// the chance and how far. The original slides through walls, where here one ends the way,
-/// and it pushes back who rides or sits as well.
+/// How a hit of `by` with `skill` may throw `uid`: nobody in the saddle or sitting, no mount
+/// under its rider, no model whose `Knockdown` does not have the bit for it, and down nobody
+/// who lies. The first argument of `'ko'` is the level at which the chance is the second, in
+/// percent; those of `'kb'` are the chance and how far. The original slides through walls,
+/// where here one ends the way, and it pushes back who rides or sits as well.
 pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall> {
     let refdata = world.refdata();
     let row = refdata.skill(skill)?;
@@ -102,7 +105,7 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
     let at = refdata.ground.place(walk, at);
     let body = refdata.row(model)?;
     let (arm, chance, far, lasts_ms) = match (down, back) {
-        (Some(&[level, percent]), _) => {
+        (Some(&[level, percent]), _) if !lies(world, uid) => {
             let its_level = i64::from(target::level(world, uid));
             let chance = 2 * level * percent / (its_level + level).max(1);
             let lies_ms = body.knockdown_recover_ms()? + row.action_duration_ms() + LONGER_MS;
@@ -113,8 +116,8 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
         }
         _ => return None,
     };
-    let (from, here) = (world.player(by)?.character.position, in_world(at));
-    let from = in_world(from);
+    let (from, _) = target::at(world, by)?;
+    let (from, here) = (in_world(from), in_world(at));
     let away = (here.z - from.z).atan2(here.x - from.x);
     let to = refdata.ground.beside(at, away, far);
     Some(Fall {
@@ -123,6 +126,14 @@ pub(super) fn fall(world: &World, by: u32, uid: u32, skill: u32) -> Option<Fall>
         to: to.unwrap_or_else(|before_wall| before_wall),
         lasts_ms,
     })
+}
+
+/// Throws `uid` as `fall` says, if one of the `hits` that it took does.
+pub(super) fn throw(world: &mut World, uid: u32, fall: Option<Fall>, hits: &[SkillPartDamage]) {
+    let throws = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
+    if let Some(fall) = fall.filter(|_| hits.iter().any(throws)) {
+        fell(world, uid, fall);
+    }
 }
 
 /// A hit threw `uid`. A character breaks off what it does. The original only takes the

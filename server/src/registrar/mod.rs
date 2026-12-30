@@ -20,6 +20,7 @@ mod tests;
 
 use std::any::{type_name, Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
+use std::panic::Location;
 
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
@@ -48,7 +49,7 @@ use crate::persist::{Migrations, Persist};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
-use crate::tick::Stage;
+use crate::tick::{Part, Stage};
 use crate::world::{reason_of, Reason, SessionId, World};
 
 /// A body a handler can take: it can be read strictly ([`decode_exact_as`]).
@@ -62,7 +63,8 @@ impl<P: Clone + TryFrom<Bytes> + Into<Bytes> + 'static> Body for P {}
 pub struct Registrar {
     /// By opcode, and by sub-kind where the modules share the opcode.
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
-    timers: Vec<(Stage, Timer)>,
+    /// Each with where it was registered, which names it to whoever measures them.
+    timers: Vec<(Stage, &'static Location<'static>, Timer)>,
     starts: Vec<fn(&mut World)>,
     opens: Vec<fn(&mut World, Layer)>,
     closes: Vec<fn(&mut World, Layer)>,
@@ -70,6 +72,8 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     stirs: Vec<Hook>,
+    deeds: Vec<Hook>,
+    talks: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
@@ -516,8 +520,9 @@ impl Registrar {
 
     /// Calls `timer` on every step, at `stage`. No order is promised between
     /// the timers of one stage.
+    #[track_caller]
     pub fn timer(&mut self, stage: Stage, timer: fn(&mut World)) {
-        self.timers.push((stage, timer));
+        self.timers.push((stage, Location::caller(), timer));
     }
 
     /// A dimension of a character's state that `server/data/msgfilter.tsv` has
@@ -670,6 +675,17 @@ impl Registrar {
     /// [F OpenVSRO, e404152d5].
     pub fn on_stir(&mut self, hook: fn(&mut World, uid: u32)) {
         self.stirs.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that strikes or casts, or sends its pet
+    /// to [F OpenVSRO, e404152d5].
+    pub fn on_deed(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.deeds.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose client asks to talk to an NPC.
+    pub fn on_talk(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.talks.push(hook);
     }
 
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
@@ -1437,6 +1453,22 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` strikes or casts, or sends its pet to
+    /// ([`Registrar::on_deed`]).
+    pub(crate) fn deed(&mut self, uid: u32) {
+        for hook in &self.registrar().deeds {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` asks to talk to an NPC
+    /// ([`Registrar::on_talk`]).
+    pub(crate) fn talk(&mut self, uid: u32) {
+        for hook in &self.registrar().talks {
+            hook(self, uid);
+        }
+    }
+
     /// Tells the modules that `monster` came up ([`Registrar::on_appear`]).
     pub(crate) fn appeared(&mut self, monster: u32) {
         for hook in &self.registrar().appears {
@@ -2101,10 +2133,11 @@ impl World {
         }
     }
 
-    pub(crate) fn run_timers(&mut self, stage: Stage) {
+    pub(crate) fn run_timers(&mut self, stage: Stage, mut done: impl FnMut(Part)) {
         let registrar = self.registrar();
-        for (_, timer) in registrar.timers.iter().filter(|(at, _)| *at == stage) {
+        for &(_, place, timer) in registrar.timers.iter().filter(|(at, ..)| *at == stage) {
             timer(self);
+            done(Part::Timer(stage, place));
         }
     }
 

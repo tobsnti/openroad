@@ -15,10 +15,10 @@ use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::job::{safe_trade, Job, SafeTradeUpdate, TradeStageUpdate};
 use packets::Packet;
 
-use super::{career, character, set_career};
+use super::{career, character, set_career, Careers};
 use crate::clock::today;
 use crate::placed::{options, TRADE};
-use crate::registrar::Registrar;
+use crate::registrar::{Cargo, Registrar};
 use crate::tick::Stage;
 use crate::world::World;
 
@@ -79,10 +79,17 @@ fn has_special_goods(world: &World, uid: u32) -> bool {
 
 /// Tells everybody whose goods have more or fewer stars than before.
 fn weigh(world: &mut World) {
-    let players = world.players();
-    let now: Vec<(u32, u8)> = players.map(|(uid, _)| (uid, stars(world, uid))).collect();
-    for (uid, stage) in now {
-        let before = world.state_mut::<Stars>().0.insert(uid, stage);
+    let (refdata, told) = (world.refdata(), &world.state::<Stars>().0);
+    let concerned = world.players().filter_map(|(uid, _)| {
+        let cargo = world.cargo(uid);
+        let stage = cargo.as_ref().map_or(0, Cargo::stage);
+        let with_special = cargo.is_some_and(|cargo| cargo.has_special_goods(refdata));
+        let before = told.get(&uid).copied();
+        let is_news = with_special || before != Some(stage);
+        is_news.then_some((uid, stage, before, with_special))
+    });
+    for (uid, stage, before, with_special) in concerned.collect::<Vec<_>>() {
+        world.state_mut::<Stars>().0.insert(uid, stage);
         let changed = before.unwrap_or(0) != stage;
         if changed {
             let news = TradeStageUpdate { stage };
@@ -91,7 +98,6 @@ fn weigh(world: &mut World) {
         // A trader that leaves dead comes back without its transport.
         let lost = before.is_none() && of_trader(world, uid).is_some_and(|safe| safe.on);
         // Special goods are no safe trade, and who picks some up ends the one it has.
-        let with_special = has_special_goods(world, uid);
         let spoiled = with_special && of_trader(world, uid).is_some_and(|safe| safe.on);
         if spoiled || (stage != 1 && (changed || lost)) {
             end(world, uid);
@@ -192,7 +198,7 @@ fn tell(world: &mut World, uid: u32, why: u8) {
 
 /// The safe trades of the character `uid`, if it is a trader.
 fn of_trader(world: &World, uid: u32) -> Option<SafeTrade> {
-    let career = career(world, character(world, uid).id);
+    let career = world.state::<Careers>().0.get(character(world, uid).id)?;
     (career.job == Some(Job::Trader)).then_some(career.safe_trade)
 }
 

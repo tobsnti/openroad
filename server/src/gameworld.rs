@@ -19,6 +19,7 @@ use crate::store::Position;
 /// The regions of the shrines of Egypt, which are in copies of worlds, and of the hall in front of
 /// them, which is in the world that all share [V PK2, gameworldconfigdata.txt].
 pub(crate) const SHRINES: RangeInclusive<u16> = 0x800A..=0x8010;
+pub(crate) const HALL: u16 = *SHRINES.end();
 
 /// A shrine of Egypt that opens for a time, or rather two that open together, by the number that
 /// a client knows it by.

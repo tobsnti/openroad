@@ -261,6 +261,12 @@ world (0x3012), at the login and after every teleport. The character is in the g
 then, and its client was sent what stands around it and gets what the function sends. A
 risen character lives again there (`server/src/features/combat/death.rs`).
 
+Whoever has just come is untouchable: nobody strikes it, and it can neither strike nor cast.
+That lasts 6.2 s, in the war for a fortress 11 s, and 15 s in the hall in front of the shrines.
+Whoever stands up after its death is untouchable for as long. Nothing but time ends it, and
+whoever sees the character is told of both ends (`spare_at_first` of
+`server/src/features/combat/death.rs`).
+
 A module that keeps something for a character registers a function with `on_leave`. It gets
 the character's unique id while `world.player(uid)` still has the character, and
 `world.session_of(uid)` says how it leaves:
@@ -545,7 +551,6 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
   selects it how many of each side are there, in the two numbers that its client reads first
   (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
-- Whoever comes into the hall is untouchable for 15 s, from the desert or back from a temple.
 - Whoever leaves the game in a temple comes back in the desert, by the gate of the side of its job.
   In the hall that is so for who has no suit on. The original looks at it only when the character
   comes back: if its temple is still open, it is in there again, and it is not in the hall if its
@@ -923,6 +928,12 @@ A character sees what it could walk straight up to. An attack on anything else i
 (0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
 a wall, as in the original.
 
+A skill may bring who casts it to another place (`AttackSkill::leaps`): to one on the ground that
+the client asks for, or up to the target it charges at. `end` in
+`server/src/features/combat/leap.rs` says where that is: no further than the skill reaches, and
+before the first wall or shut gate on the way. A charge hits before it brings anyone there. So it
+is told in one frame, and what follows from the hit comes after the new place.
+
 A dungeon may have floors above each other. Nobody goes for, hits or picks up what is on
 another one than its own (`on_one_floor` in `server/src/walk.rs`). Everybody is still shown it.
 A monster lets go of a target that got there, unless its straight way leads after it, as on a
@@ -1059,6 +1070,20 @@ waits::begin(world, uid, HP, 1_100); // milliseconds
   of a scroll does after a teleport, does not wait anew.
 - A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
   calls `waits::tell_penalty` when it begins and when the character comes into the world.
+
+### A devil's spirit
+
+A devil's spirit (TypeIDs 3, 1, 14) sleeps until a click awakens it. Then its time runs, worn or
+not. The only thing that is kept is when that time is over, `Item::awake_until`, and all else is
+asked of it: `server/src/spirit.rs` says for how long a spirit is awake yet, and what the one that
+a character wears gives. So nothing has to be taken back in the second when it ends.
+
+- `RefData::gifts` has the blue values and the skills that an item gives for its plus. The values
+  come in with `r.boosts`. A skill that is lent is cast as a learned one, and its buff ends with
+  the spirit, for its row names that as gear (`'reqi'`).
+- `server/src/features/spirit` awakens a spirit, makes its time longer with another item, and
+  tells who wears one that is over (0x3078).
+- One that sleeps cannot be put on, and one that is awake is neither traded nor sold at a stall.
 
 ## A worn slot that is a module's
 
@@ -1209,4 +1234,5 @@ A test needs no socket: it gives the world a frame with `World::receive`, lets t
 with `World::step` and looks at the answers with `World::take_frames`
 (`server/src/features/login/tests/`). `server/src/features/testing.rs` has a world with
 characters in the game, for a test of several players, and `testing/client.rs` has what the
-clients of several features send and get alike.
+clients of several features send and get alike. They are not untouchable, although their clients
+were told so. A test of that uses `untouchable_for` of `testing/fight.rs`.

@@ -23,7 +23,7 @@ use rand_core::{OsRng, RngCore};
 
 use crate::layer::Layer;
 use crate::monster::{self, Monster};
-use crate::outbox::{Frame, Outbox};
+use crate::outbox::{Clients, Frame};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
@@ -33,10 +33,9 @@ use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
 use crate::sight::{self, Region, Square};
 use crate::store::{AccountId, Character, Item, Position, Storage, Store};
-use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::tick::{Part, Stage, STEPS_PER_SECOND};
 use crate::transport::MAX_BODY;
 use crate::walk::{self, Point, Walk};
-use crate::wirelog::{Dir, WireLog};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(pub u32);
@@ -155,9 +154,6 @@ pub enum NotAdmitted {
 
 struct Session {
     phase: Phase,
-    /// What its client is sent next; none once that is gone or does not read any more.
-    outbox: Option<Outbox>,
-    log: WireLog,
     /// The step the session connected in.
     since: u64,
     /// Whether its client was sent the account's storage.
@@ -177,6 +173,8 @@ pub struct World {
     saving: Saving,
     refdata: RefData,
     sessions: BTreeMap<SessionId, Session>,
+    /// What the client of each session is sent next.
+    clients: Clients,
     /// The entities each session's client was shown and still knows, but for
     /// its own character.
     shown: Shown,
@@ -230,6 +228,7 @@ impl World {
             saving: Saving::new(store).expect("the store can be read"),
             refdata,
             sessions: BTreeMap::new(),
+            clients: Clients::default(),
             shown: Shown::default(),
             players: Players::default(),
             npcs: BTreeMap::new(),
@@ -621,13 +620,12 @@ impl World {
         let id = SessionId(self.last_session);
         let session = Session {
             phase: Phase::Title,
-            outbox: Some(Outbox::default()),
-            log: WireLog::open("agent"),
             since: self.step,
             storage_sent: false,
             selected: None,
         };
         self.sessions.insert(id, session);
+        self.clients.add(id);
         id
     }
 
@@ -635,9 +633,7 @@ impl World {
     /// yet if its character is in the game and a module keeps it there
     /// ([`Registrar::on_hang_up`]).
     pub fn hang_up(&mut self, session: SessionId) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            s.outbox = None;
-        }
+        self.clients.remove(session);
         if self.uid(session).is_ok_and(|uid| self.keep(uid)) {
             self.settle();
         } else {
@@ -650,6 +646,7 @@ impl World {
     /// only then the account is free again.
     pub fn disconnect(&mut self, session: SessionId) {
         self.sessions.remove(&session);
+        self.clients.remove(session);
         self.shown.forget(session);
         let gone: Vec<u32> = self
             .players
@@ -732,13 +729,10 @@ impl World {
 
     /// One client frame, as the transport cut it out of the stream.
     pub fn receive(&mut self, session: SessionId, opcode: u16, body: Bytes) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        if s.phase == Phase::Closed || s.outbox.is_none() {
+        let closed = matches!(self.phase(session), None | Some(Phase::Closed));
+        if closed || !self.clients.sent(session, opcode, &body) {
             return;
         }
-        s.log.record(Dir::C2s, opcode, &body);
         let Outcome { answer, rejected } = self.registrar().run(self, session, opcode, &body);
         if let Some(reason) = rejected {
             self.events.push(Event::Rejected {
@@ -771,15 +765,7 @@ impl World {
     }
 
     fn push(&mut self, session: SessionId, opcode: u16, body: Bytes) {
-        let Some(s) = self.sessions.get_mut(&session) else {
-            return;
-        };
-        let Some(outbox) = &mut s.outbox else {
-            return;
-        };
-        s.log.record(Dir::S2c, opcode, &body);
-        if outbox.push(Frame { opcode, body }).is_err() {
-            s.outbox = None;
+        if self.clients.push(session, Frame { opcode, body }).is_err() {
             self.events.push(Event::Overflowed(session));
         }
     }
@@ -887,6 +873,12 @@ impl World {
     /// Advance the world by one step of [`crate::tick::STEP`]: in each
     /// [`Stage`] first what is called here, then the modules' timers.
     pub fn step(&mut self) {
+        self.step_in_parts(|_| ());
+    }
+
+    /// [`World::step`], which tells `done` after each part of the step which one it was:
+    /// for whoever measures them.
+    pub fn step_in_parts(&mut self, mut done: impl FnMut(Part)) {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         let mut entered = Vec::new();
@@ -902,7 +894,9 @@ impl World {
             let zone = walk.and_then(|walk| self.refdata.ground.entered(walk, from, to));
             entered.extend(zone.map(|zone| (*uid, zone.to_owned())));
         }
+        done(Part::Own("characters walk"));
         sight::update(self, &crossed);
+        done(Part::Own("sight of the characters"));
         let mut crossed = Vec::new();
         self.walking.retain(|uid| {
             let Some(monster) = self.monsters.get_mut(uid) else {
@@ -917,18 +911,21 @@ impl World {
             }
             monster.walk.is_some()
         });
+        done(Part::Own("monsters walk"));
         sight::walkers_crossed(self, crossed);
+        done(Part::Own("sight of the monsters"));
         for uid in stopped {
             self.tell_stop(uid);
         }
         for (uid, zone) in entered {
             self.walked_into(uid, &zone);
         }
-        self.run_timers(Stage::Movement);
-        self.run_timers(Stage::Combat);
-        self.run_timers(Stage::World);
-        self.run_timers(Stage::Timers);
-        self.run_timers(Stage::Ai);
+        done(Part::Own("walks end"));
+        self.run_timers(Stage::Movement, &mut done);
+        self.run_timers(Stage::Combat, &mut done);
+        self.run_timers(Stage::World, &mut done);
+        self.run_timers(Stage::Timers, &mut done);
+        self.run_timers(Stage::Ai, &mut done);
         let late = |s: &Session| s.phase == Phase::Title && self.step - s.since >= LOGIN_STEPS;
         let late: Vec<SessionId> = self
             .sessions
@@ -939,30 +936,36 @@ impl World {
         for session in late {
             self.enter(session, Phase::Closed);
         }
-        self.run_timers(Stage::Deadlines);
+        done(Part::Own("late logins"));
+        self.run_timers(Stage::Deadlines, &mut done);
         self.saving.snapshot(self.step, &self.players);
+        done(Part::Own("snapshot"));
         self.settle();
+        done(Part::Own("settle"));
         self.end_sessions();
+        done(Part::Own("sessions end"));
     }
 
     /// The sessions without a client end whose character is not in the game any more: its
     /// time there was up, or it went to a place that no client loads for it.
     fn end_sessions(&mut self) {
         let in_game = |s: &Session| matches!(s.phase, Phase::Game { .. });
-        let over = |s: &Session| s.outbox.is_none() && !in_game(s);
-        let sessions = self.sessions.iter().filter(|(_, s)| over(s));
+        let over = |id: &SessionId, s: &Session| !in_game(s) && !self.clients.has(*id);
+        let sessions = self.sessions.iter().filter(|(id, s)| over(id, s));
         let sessions: Vec<SessionId> = sessions.map(|(id, _)| *id).collect();
         for session in sessions {
             self.disconnect(session);
         }
     }
 
+    /// The sessions with frames to send ([`World::take_frames`]).
+    pub fn waiting(&self) -> Vec<SessionId> {
+        self.clients.waiting()
+    }
+
     /// The frames `session` has to send, oldest first.
     pub fn take_frames(&mut self, session: SessionId) -> Vec<Frame> {
-        self.sessions
-            .get_mut(&session)
-            .and_then(|s| Some(s.outbox.as_mut()?.take()))
-            .unwrap_or_default()
+        self.clients.take(session)
     }
 
     pub fn take_events(&mut self) -> Vec<Event> {

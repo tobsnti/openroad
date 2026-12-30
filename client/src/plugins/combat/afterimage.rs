@@ -8,7 +8,10 @@
 //! body itself.
 //!
 //! **Ours** is that the band goes through all of these places. The original takes the
-//! latest 20, which shortens it at more than 83 frames a second.
+//! latest 20, which shortens it at more than 83 frames a second. **Ours** is as well that a
+//! blade keeps its length on the way from one place to the next. The original lays one curve
+//! through the grips and one through the tips. At 20 frames a second a blade turns so far in
+//! one of them that the curve of the tips cuts the corner, and the streak was a triangle.
 
 use std::collections::VecDeque;
 
@@ -89,7 +92,7 @@ fn follow_blades(
         if clip.0 < ClipPriority::Action {
             continue;
         }
-        if row(skill).is_some_and(|aniset| aniset.hides_weapon) {
+        if row(skill).is_some_and(|aniset| aniset.hides_weapon.is_some()) {
             continue;
         }
         let strongest = fighter.strongest(skill, &tables, |aniset| aniset.afterimage.is_some());
@@ -226,8 +229,11 @@ impl Band {
             let (at, part) = (rung / STEPS, (rung % STEPS) as f32 / STEPS as f32);
             let near = [at.saturating_sub(1), at, at + 1, at + 2];
             let near = near.map(|place| streak.places[place.min(last)].0);
-            for (end, v) in [(0, 1.0), (1, 0.0)] {
-                let point = curve(near.map(|ends| ends[end]), part);
+            let grip = curve(near.map(|[grip, _]| grip), part);
+            let blades = near.map(|[grip, tip]| tip - grip);
+            let length = blades[1].length().lerp(blades[2].length(), part);
+            let tip = grip + curve(blades, part).normalize_or_zero() * length;
+            for (point, v) in [(grip, 1.0), (tip, 0.0)] {
                 self.positions.push(point.to_array());
                 self.uvs.push([rung as f32 / rungs as f32, v]);
                 self.colours.push(colour);
@@ -443,10 +449,8 @@ mod tests {
         assert!(fight.seen().is_empty());
     }
 
-    #[test]
-    fn a_band_runs_through_every_place_from_now_to_the_oldest() {
-        let at = |x| ([Vec3::new(x, 1.0, 0.0), Vec3::new(x, 2.0, 0.0)], 0.0);
-        let mut streak = Streak {
+    fn streak_through<const N: usize>(places: [[Vec3; 2]; N]) -> Streak {
+        Streak {
             body: Entity::PLACEHOLDER,
             clip: Tick::new(0),
             bones: [Entity::PLACEHOLDER; 2],
@@ -455,8 +459,30 @@ mod tests {
                 colour: Color::WHITE,
                 texture: String::new(),
             },
-            places: VecDeque::from([at(30.0), at(10.0), at(0.0)]),
-        };
+            places: VecDeque::from(places.map(|ends| (ends, 0.0))),
+        }
+    }
+
+    #[test]
+    fn a_blade_that_turns_far_between_two_frames_leaves_an_arc() {
+        let grip = Vec3::Y;
+        let turned = [Vec3::X, Vec3::Z].map(|blade| [grip, grip + 2.0 * blade]);
+        let mut band = Band::default();
+        band.add(&streak_through(turned));
+        let ends: Vec<Vec3> = band.positions.iter().map(|&end| end.into()).collect();
+        assert_eq!(ends.len(), 2 * (STEPS + 1));
+        for rung in ends.chunks(2) {
+            assert_eq!(rung[0], grip);
+            assert!((rung[1].distance(grip) - 2.0).abs() < 1e-5, "{rung:?}");
+        }
+        let middle = ends[STEPS + 1] - grip;
+        assert!((middle.x - middle.z).abs() < 1e-5, "{middle}");
+    }
+
+    #[test]
+    fn a_band_runs_through_every_place_from_now_to_the_oldest() {
+        let at = |x| [Vec3::new(x, 1.0, 0.0), Vec3::new(x, 2.0, 0.0)];
+        let mut streak = streak_through([at(30.0), at(10.0), at(0.0)]);
         let mut band = Band::default();
         band.add(&streak);
         let corners = band.positions.len();

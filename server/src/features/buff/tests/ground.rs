@@ -50,6 +50,25 @@ fn a_circle_on_the_ground_is_on_who_stands_in_it() {
     assert!(frames(&mut world, stranger).contains(&gone));
 }
 
+/// It goes with its caster, whether he dies or leaves the world [F OpenVSRO, e404152d5].
+#[test]
+fn a_circle_on_the_ground_goes_with_its_caster() {
+    for leaves in [false, true] {
+        let (mut world, [(a, hero), (_, near), ..]) = four(true);
+        send(&mut world, a, fight::cast(155));
+        laid(&mut world);
+        assert_eq!(running(&world, near).len(), 1);
+        if leaves {
+            world.disconnect(a);
+        } else {
+            of(&mut world, hero).hp = 0;
+        }
+        steps(&mut world, 9);
+        assert_eq!(running(&world, near).len(), 0);
+        assert_eq!(world.skill_objects().count(), 0);
+    }
+}
+
 /// No matter who cast it, unlike a buff that is given to some [F OpenVSRO, e404152d5].
 #[test]
 fn a_circle_on_the_ground_is_on_an_enemy_too() {

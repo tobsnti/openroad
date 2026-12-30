@@ -22,6 +22,7 @@ use crate::assets::textdata::skilleffect::{
     slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission, SkillEntry,
 };
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
+use crate::plugins::combat::leap::is_leap;
 use crate::plugins::combat::{
     ActiveAttack, AttackOrder, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
 };
@@ -33,6 +34,8 @@ use crate::plugins::error_text::{
 use crate::plugins::foes::Foes;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
+use crate::plugins::net::news::{News, NewsTeller};
+use crate::plugins::player::motion_lock::HeldMoveOrder;
 use crate::plugins::player::shapes::Turning;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
@@ -899,6 +902,7 @@ pub fn resume_auto_attack(
     mut resume: ResMut<AutoAttackResume>,
     mut cast_ends: MessageReader<LocalCastEnded>,
     vitals: Query<&EntityVitals>,
+    click: Option<Res<HeldMoveOrder>>,
     mut attacks: MessageWriter<AttackOrder>,
 ) {
     let cast_ended = cast_ends.read().count() > 0;
@@ -920,6 +924,10 @@ pub fn resume_auto_attack(
     }
     let target = pending.target;
     resume.0 = None;
+    // The end of a cast comes before that of its clip. A click on the ground still waits.
+    if click.is_some_and(|click| click.is_holding()) {
+        return;
+    }
     // only chase a target that is still alive
     if vitals.get(target).is_ok_and(|v| v.hp > 0) {
         info!("skills: resuming auto-attack after cast");
@@ -1092,7 +1100,7 @@ pub fn dispatch_casts(
         ResMut<QueuedPress>,
     ),
     mut swings: MessageWriter<SkillSwing>,
-    mut refusals: MessageWriter<Refusal>,
+    (mut refusals, mut news): (MessageWriter<Refusal>, NewsTeller),
     mut commands: Commands,
 ) {
     let skill_data = &tables.skill_data;
@@ -1151,10 +1159,13 @@ pub fn dispatch_casts(
                         continue;
                     }
                     // The server would let the player strike who did nothing. The
-                    // original asks for Alt first, and says nothing
-                    // [F OpenVSRO, e404152d5].
+                    // original asks for Alt first, and says something only of the
+                    // party [F OpenVSRO, e404152d5].
                     if row.targets_enemy() && !foes.contains(target) {
                         info!("skills: {} — target is no foe", row.code_name());
+                        if let Some(row) = foes.refusal(target, true) {
+                            news.tell(News(row, Vec::new()));
+                        }
                         continue;
                     }
                 } else if row.target_required() && (row.targets_enemy() || row.targets_ally()) {
@@ -1260,6 +1271,8 @@ pub fn dispatch_casts(
                         request.skill_id
                     );
                 } else if !slot.occupied()
+                    // Where a leap goes the server alone says.
+                    && !row.is_some_and(is_leap)
                     && within_cast_range(
                         caster,
                         wire_target,
@@ -1709,11 +1722,15 @@ pub fn apply_pending_hits(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
-    use crate::plugins::net::guild::GuildRoster;
+    use crate::plugins::player::motion_lock::MoveOrders;
+    use crate::plugins::player::{ClipPriority, OneShotAttack, PlayerMoveOrder};
+    use crate::plugins::siege_sides::tests::at_peace;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
@@ -2054,7 +2071,7 @@ mod tests {
         pending.offer(skill(a, 6), 0.0);
         pending.offer(skill(b, 6), 0.0);
         // only `b` reports free; `a` stays held
-        let released = pending.drain_due(0.1, |owner| owner == b);
+        let released = pending.drain_due(0.1, |swing| swing.owner == b);
         assert_eq!(released.len(), 1);
     }
 
@@ -2274,10 +2291,40 @@ mod tests {
         assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
     }
 
+    #[test]
+    fn who_clicked_the_ground_during_a_cast_strikes_no_more_after_it() {
+        for clicked in [false, true] {
+            let mut app = App::new();
+            app.init_resource::<Time>()
+                .init_resource::<HeldMoveOrder>()
+                .add_message::<LocalCastEnded>()
+                .add_message::<AttackOrder>()
+                .add_message::<PlayerMoveOrder>()
+                .add_systems(Update, resume_auto_attack);
+            let world = app.world_mut();
+            world.spawn((Player, children![OneShotAttack(ClipPriority::Cast)]));
+            let target = world.spawn(EntityVitals { hp: 1, max_hp: 1 }).id();
+            world.insert_resource(AutoAttackResume(Some(PendingResume {
+                target,
+                at: None,
+                expires_at: 1.0,
+            })));
+            if clicked {
+                let click = |mut orders: MoveOrders| orders.go_to(Vec3::X);
+                world.run_system_once(click).expect("a click");
+            }
+            world.write_message(LocalCastEnded);
+            app.update();
+            let attacks = app.world().resource::<Messages<AttackOrder>>();
+            assert_eq!(attacks.is_empty(), clicked);
+        }
+    }
+
     /// An app that casts from these rows, their ids from 1 on.
     fn cast_app<const N: usize>(rows: [Vec<String>; N]) -> App {
         let rows = (1..).zip(rows).map(|(id, row)| (id, skill_row(row)));
         let mut app = App::new();
+        at_peace(&mut app);
         app.insert_resource(crate::plugins::textdata::Tables {
             skill_data: ClientSkillData::from_rows(rows),
             ..Default::default()
@@ -2294,7 +2341,6 @@ mod tests {
         .init_resource::<PredictedCasts>()
         .init_resource::<QueuedPress>()
         .init_resource::<NetworkEntities>()
-        .init_resource::<GuildRoster>()
         .init_resource::<ButtonInput<KeyCode>>()
         .add_message::<CastRequest>()
         .add_message::<SkillSwing>()
@@ -2364,6 +2410,38 @@ mod tests {
             [Refusal::SkillUse(SKILL_NO_TARGET); 2]
         );
         assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
+    }
+
+    /// A cast shows as soon as its key is pressed, but not a leap, as only the server says where
+    /// that goes.
+    #[test]
+    fn a_leap_shows_nothing_before_the_server_answers() {
+        let letters = |key: &str| key.bytes().fold(0, |n, b| n << 8 | u32::from(b));
+        for (key, shows) in [
+            ("att", true),
+            ("tele", false),
+            ("tel2", false),
+            ("tel3", false),
+        ] {
+            let mut columns = vec![String::from("0"); 119];
+            columns[5] = "LOOK".into();
+            columns[8] = "2".into(); // castable
+            columns[69] = letters(key).to_string();
+            let mut app = cast_app([columns]);
+            let mut look = [""; 27];
+            (look[0], look[2], look[9]) = ("1", "LOOK", "ANI_SKILL_1");
+            let sheet = format!("#section\tskillaniset2\n{}", look.join("\t"));
+            app.world_mut().resource_mut::<Tables>().skill_effects =
+                ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+            app.world_mut().write_message(CastRequest {
+                skill_id: 1,
+                target: None,
+            });
+            app.update();
+
+            let swings = app.world().resource::<Messages<SkillSwing>>();
+            assert_eq!(!swings.is_empty(), shows, "{key}");
+        }
     }
 
     /// An attack goes to a monster, but not to a player that did nothing.

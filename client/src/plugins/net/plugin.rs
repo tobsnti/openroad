@@ -84,6 +84,7 @@ impl Plugin for NetworkCorePlugin {
             .add_plugins(crate::plugins::net::party::PartyPlugin)
             .add_plugins(crate::plugins::net::guild::GuildPlugin)
             .add_plugins(crate::plugins::net::academy::AcademyPlugin)
+            .add_plugins(crate::plugins::net::berserk::BerserkPlugin)
             .add_plugins(crate::plugins::net::item_effects::ItemEffectsPlugin)
             .add_plugins(crate::plugins::net::job::JobPlugin)
             .add_plugins(crate::plugins::net::name_flags::NameFlagsPlugin)

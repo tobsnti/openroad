@@ -36,6 +36,7 @@ mod keep;
 mod show;
 mod size;
 pub mod sounds;
+mod spine;
 pub mod status;
 pub mod tempo;
 
@@ -206,6 +207,7 @@ impl Plugin for SkillsPlugin {
                 (
                     ground::show_skill_objects,
                     item_use::show_used_items,
+                    item_use::show_worn_items,
                     // The despawn of the monster comes in the same frame.
                     catch::show_catches.before_ignore_deferred(on_single_spawn),
                     firework::go_off,
@@ -276,7 +278,7 @@ impl Plugin for SkillsPlugin {
                         status::sync_ailment_effects,
                         (tempo::on_action_speed, tempo::pace_bodies).chain(),
                         (body::tint_bodies, body::grow_bodies),
-                        berserk::show_berserk,
+                        (berserk::show_berserk, berserk::send_lights).chain(),
                         keep::show_kept,
                     ),
                 )
@@ -291,6 +293,7 @@ impl Plugin for SkillsPlugin {
                     hold::hang_over_heads,
                     hold::keep_off_bones,
                     size::size_effects,
+                    spine::bend_at_targets,
                 )
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),

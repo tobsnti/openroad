@@ -20,6 +20,7 @@ use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::eventguide::HintRow;
 use sro_textdata::gameguide::GuideRow;
 use sro_textdata::gameworld::{EventZone, GameWorld, RefGameWorldNpc, Region, WorldSetting};
+use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
@@ -44,6 +45,7 @@ use sro_textdata::shops::{
     StoreTabGroupRow,
 };
 use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
+use sro_textdata::skillchange::SkillChangeRow;
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::skillgroup::SkillGroupRow;
@@ -120,6 +122,7 @@ fn every_textdata_file_reads() {
         check::<PackagePriceRow>,
         check::<TextRow>,
         check::<VisualChangeRow>,
+        check::<SkillChangeRow>,
         check::<NpcChatRow>,
         check::<OptionalTeleport>,
         check::<ActionCommand>,
@@ -145,6 +148,7 @@ fn every_textdata_file_reads() {
         check::<RegionCodeRow>,
         check::<EnvSoundRow>,
         check::<LevelGold>,
+        check::<BerserkTitle>,
         check::<TradeScaleStep>,
         check::<SkillGroupRow>,
         check::<FortressRewardRow>,

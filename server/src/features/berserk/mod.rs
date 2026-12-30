@@ -7,8 +7,8 @@
 //! ([`World::body_state`]). What follows from it is with whom it concerns: the
 //! damage in the combat, the speeds in the movement, the record others are
 //! shown in the sight. The minute ends early with a death and when the
-//! character leaves, a teleport too: in the original whoever comes into the
-//! world is untouchable at first, which is another state of the body [F OpenVSRO,
+//! character leaves, a teleport too: whoever comes into the world is
+//! untouchable at first, which is another state of the body [F OpenVSRO,
 //! e404152d5].
 //!
 //! Quests make it better: with a level ([`level`]) the character takes less damage in it, and
@@ -25,9 +25,9 @@ mod united;
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
-    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BODY_STATE_BERSERK,
-    BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
-    HWAN_ACTION_BERSERK, STATE_KIND_BODY,
+    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BERSERK_SECONDS, BODY_STATE_BERSERK,
+    BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BODY_STATE_NONE,
+    BODY_STATE_STEALTH, BODY_STATE_UNTOUCHABLE, HWAN_ACTION_BERSERK, STATE_KIND_BODY,
 };
 use packets::Packet;
 
@@ -64,13 +64,14 @@ struct Rage {
     united: bool,
 }
 
-const LASTS: u64 = 60 * STEPS_PER_SECOND;
+const LASTS: u64 = BERSERK_SECONDS as u64 * STEPS_PER_SECOND;
 
-/// Why the request is refused (0xB0A7 `02 <code>`) [F OpenVSRO, e404152d5]. The
-/// original also has 5, for a transformed character, which this server has not.
+/// Why the request is refused (0xB0A7 `02 <code>`), of which the last is for a transformed
+/// character too, which this server has not [F OpenVSRO, e404152d5].
 const TOO_FEW_POINTS: u16 = 1;
 const NOT_NOW: u16 = 3;
 const UNTOUCHABLE: u16 = 4;
+const HIDES: u16 = 5;
 
 /// 0x70A7. Only a refusal is answered; a start shows in what it changes. The
 /// checks come in the original's order [F OpenVSRO, e404152d5].
@@ -84,6 +85,7 @@ fn request(
     let refused = match (world.body_state(uid), request.action) {
         (BODY_STATE_UNTOUCHABLE, _) => UNTOUCHABLE,
         (_, 0) | (BODY_STATE_BERSERK, _) => NOT_NOW,
+        (BODY_STATE_STEALTH | BODY_STATE_INVISIBLE, _) => HIDES,
         (BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE, _) => NOT_NOW,
         _ if api::points(world, character) < points::FULL => TOO_FEW_POINTS,
         (_, HWAN_ACTION_BERSERK) => {

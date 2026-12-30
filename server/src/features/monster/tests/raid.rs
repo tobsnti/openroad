@@ -170,6 +170,6 @@ fn a_robber_goes_for_the_nearer_of_an_owner_and_its_transport() {
     ];
     for (x, foe, goes_for) in cases {
         at.x = x;
-        assert_eq!(nearer(&world, at, foe), goes_for);
+        assert_eq!(nearer(&world, 0, at, foe), goes_for);
     }
 }

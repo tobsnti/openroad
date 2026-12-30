@@ -43,6 +43,7 @@ mod quest;
 mod settings;
 pub(crate) mod siege;
 pub(crate) mod sky;
+mod spirit;
 mod stall;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -104,6 +105,7 @@ fn register(r: &mut Registrar) {
     siege::register(r);
     skill_object::register(r);
     sky::register(r);
+    spirit::register(r);
     stall::register(r);
     talk::register(r);
     travel::register(r);

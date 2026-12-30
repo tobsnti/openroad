@@ -9,7 +9,7 @@ use super::structures::{fortress, structure, BARRICADE, GATE, INSIDE, LIGHTNING_
 use super::war::war_in;
 use super::*;
 use crate::features::siege::hold;
-use crate::features::siege::structures::{build, build_up, destroy, place_of, Works};
+use crate::features::siege::structures::{build, build_up, destroy, list, place_of, Works};
 use crate::features::siege::war::{begin, end};
 
 const AIDE: u32 = 19500;
@@ -124,7 +124,8 @@ fn a_structure_is_built_up_step_by_step_and_stays_so() {
         place: TOWER_PLACE,
         choice: 0,
     };
-    assert_eq!(told.last(), Some(&done(built)));
+    let list = update(list(&world, 1));
+    assert_eq!(told[told.len() - 2..], [done(built), list]);
     assert_eq!(stands(&world, TOWER_PLACE), Some((second, 640_000, 0)));
     assert_eq!(character_of(&mut world, hero.1).gold, 0);
     let guild = world.guild_of(hero.1).unwrap();

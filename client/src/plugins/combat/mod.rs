@@ -16,7 +16,7 @@ mod afterimage;
 mod hit_effects;
 mod hit_shakes;
 pub(crate) mod hit_sounds;
-mod leap;
+pub(crate) mod leap;
 mod orbs;
 
 use packets::agent::prelude::{
@@ -349,7 +349,7 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
-                    (leap::run_leaps, leap::trail_leaps)
+                    (leap::run_leaps, leap::leave_trails)
                         .chain()
                         .after(on_object_action_update),
                     tell_refused_actions,
@@ -824,10 +824,7 @@ fn on_object_action_update(
             }
             continue;
         };
-        if let ActionKind::Attack {
-            damage: Some(damage),
-        } = kind
-        {
+        if let Some(damage) = kind.damage() {
             if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                 continue;
             }
@@ -866,6 +863,15 @@ fn on_object_action_update(
                 }
             }
         }
+        // A ghost walk shows what it does by itself ([`leap::run_leaps`]).
+        if let ActionKind::Leap {
+            runs: true,
+            damage: None,
+            ..
+        } = kind
+        {
+            continue;
+        }
         // Of an attack that the data has no look for a blow is seen all the same.
         let spec = resolve_online_swing(*skill_id, &skill_data, &skill_effects).or_else(|| {
             let blow = OnlineSwingSpec {
@@ -874,13 +880,9 @@ fn on_object_action_update(
             };
             matches!(kind, ActionKind::Attack { .. }).then_some(blow)
         });
-        let damage = match kind {
-            ActionKind::Attack { damage } => damage.as_ref(),
-            // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071. A leap has none
-            // ([`leap::run_leaps`]).
-            ActionKind::None | ActionKind::Teleport { .. } => None,
-        };
+        // kind-None cast starts (and self-buffs): skill presentation
+        // only, the damage follows in 0xB071.
+        let damage = kind.damage();
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,
         // off the packet itself, rather than off the swing presentation — every
@@ -1335,10 +1337,7 @@ fn on_skill_end(
                 target,
                 kind,
             } => {
-                if let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                {
+                if let Some(damage) = kind.damage() {
                     if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                         continue;
                     }
@@ -1349,10 +1348,7 @@ fn on_skill_end(
                 if local_uid.is_some() && info.as_ref().map(|i| i.source) == local_uid {
                     local_ends.write(LocalCastEnded);
                 }
-                let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                else {
+                let Some(damage) = kind.damage() else {
                     continue;
                 };
                 let queued = queue_damage_popups(
@@ -2048,20 +2044,37 @@ mod tests {
     }
 
     /// The wait is for the unknown only: a target already in the index pops in
-    /// the frame its hit arrives, not one later.
+    /// the frame its hit arrives, not one later, be it the hit of a charge.
     #[test]
     fn a_hit_on_a_monster_already_in_view_pops_in_its_own_frame() {
         let mut app = damage_app(true);
         app.world_mut().write_message(Appears(MONSTER));
         app.update();
 
-        app.world_mut().write_message(swing_on(MONSTER, 42));
-        app.update();
-        assert_eq!(
-            popups_raised(&mut app).len(),
-            1,
-            "a hit on a known monster waited for a later frame"
-        );
+        let swing = swing_on(MONSTER, 42);
+        let mut charge = swing.clone();
+        if let ObjectActionUpdate::Success { kind, .. } = &mut charge {
+            let to = packets::agent::ingame::HitPosition {
+                region: 25000,
+                x: 0,
+                y: 0,
+                z: 0,
+            };
+            *kind = ActionKind::Leap {
+                to,
+                runs: true,
+                damage: kind.damage().cloned(),
+            };
+        }
+        for hit in [swing, charge] {
+            app.world_mut().write_message(hit);
+            app.update();
+            assert_eq!(
+                popups_raised(&mut app).len(),
+                1,
+                "a hit on a known monster waited for a later frame"
+            );
+        }
     }
 
     /// `residual_delay` should hand back the wait still remaining until the

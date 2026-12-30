@@ -3,11 +3,15 @@
 
 use bevy::prelude::*;
 
+use crate::plugins::hud::inventory::avatar;
 use crate::plugins::hud::inventory::model::InventoryState;
-use crate::plugins::hud::inventory::ui::{EquipSlotCell, InventoryGridCell, Wearer};
+use crate::plugins::hud::inventory::ui::{
+    AvatarSlotCell, EquipSlotCell, InventoryGridCell, Wearer,
+};
 use crate::plugins::hud::slot::{repair_flash, SlotMark};
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
+use crate::plugins::textdata::Tables;
 
 /// The durability of the item in `slot` was `before` and is `now` (0x3052).
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,10 +28,12 @@ fn bag_slot(cell: &InventoryGridCell, page: u8) -> u8 {
 
 pub fn mark_slots(
     state: Res<InventoryState>,
+    tables: Res<Tables>,
     inventories: Query<&Inventory, With<Player>>,
     wearer: Wearer,
     bag: Query<(&InventoryGridCell, &Children)>,
     gear: Query<(&EquipSlotCell, &Children)>,
+    costumes: Query<(&AvatarSlotCell, &Children)>,
     mut marks: Query<&mut SlotMark>,
 ) {
     let Ok(inventory) = inventories.single() else {
@@ -35,11 +41,16 @@ pub fn mark_slots(
     };
     let bag = bag
         .iter()
-        .map(|(cell, children)| (bag_slot(cell, state.active_page), children));
-    let gear = gear.iter().map(|(cell, children)| (cell.slot, children));
-    for (slot, children) in bag.chain(gear) {
-        let mark = wearer.mark(inventory.get(slot), inventory);
-        mark.put(children, &mut marks);
+        .map(|(cell, children)| (inventory.get(bag_slot(cell, state.active_page)), children));
+    let gear = gear
+        .iter()
+        .map(|(cell, children)| (inventory.get(cell.slot), children));
+    let costumes = costumes.iter().map(|(cell, children)| {
+        let costume = avatar::worn(inventory, &tables.item_data, cell.kind);
+        (costume, children)
+    });
+    for (item, children) in bag.chain(gear).chain(costumes) {
+        wearer.mark(item, inventory).put(children, &mut marks);
     }
 }
 

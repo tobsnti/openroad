@@ -13,7 +13,7 @@ Cross-checked both ways:
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
 
-**72 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
+**71 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
 unexplored surface, not a defect list: an opcode the original dispatches may still be dead in
 practice.
 
@@ -25,11 +25,11 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-None of the 72 has captured frames in `packet_dump/`. Grouped by high byte:
+None of the 71 has captured frames in `packet_dump/`. Grouped by high byte:
 
 - **0x0Fxx** (2): `0x0FFC`, `0x0FFD`
 - **0x20xx** (1): `0x2000`
-- **0x30xx** (9): `0x3055`, `0x3076`, `0x3078`, `0x30A6`, `0x30C1`, `0x30C2`, `0x30C3`, `0x30CF`, `0x30EB`
+- **0x30xx** (8): `0x3055`, `0x3076`, `0x30A6`, `0x30C1`, `0x30C2`, `0x30C3`, `0x30CF`, `0x30EB`
 - **0x31xx** (9): `0x3120`, `0x3122`, `0x3159`, `0x315A`, `0x315B`, `0x315C`, `0x315D`, `0x315E`, `0x3161`
 - **0x32xx** (7): `0x3207`, `0x3209`, `0x320A`, `0x320B`, `0x325C`, `0x325D`, `0x325E`
 - **0x34xx** (2): `0x34A7`, `0x34BF`

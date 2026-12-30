@@ -49,6 +49,7 @@ use crate::util::region::REGION_SIZE;
 pub mod act;
 mod death_model;
 pub mod fade;
+pub mod hands;
 mod idle;
 mod ready;
 mod ride;
@@ -426,6 +427,7 @@ impl Plugin for PlayerPlugin {
                 body_shape::plugin,
                 death_model::plugin,
                 fade::plugin,
+                hands::plugin,
                 idle::plugin,
                 ready::plugin,
                 ride::plugin,
@@ -497,11 +499,13 @@ impl Plugin for PlayerPlugin {
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
             )
-            // A ground click made mid-cast is parked by the click emitter and
-            // written here once the body is free (see `motion_lock`).
+            // A ground click made mid-cast or mid-blow is parked by the click
+            // emitter and written here once the body is free (see `motion_lock`).
+            // An arrow pressed after it leads elsewhere.
             .add_systems(
                 Update,
                 motion_lock::release_held_move_order
+                    .before(steer::steer)
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
             );
@@ -786,7 +790,7 @@ struct MovementAnims {
     /// compared the built set against the stance the character now wants.
     /// [`rebuild_stance_on_weapon_change`] does that comparison.
     group: Option<String>,
-    /// The set of a costume that the run clip is from.
+    /// The set of a costume, whose clips go before those of the group.
     costume: Option<CostumeClips>,
 }
 
@@ -877,9 +881,10 @@ pub(crate) struct OneShotAttack(pub(crate) ClipPriority);
 ///
 /// **Stated deviation (ADR 0009):** a blow lets go as well, of one that `stood` and
 /// sets off, and so do a flinch and the bow for an item: the run blends out the rest.
-/// What the original shows then is not known. Here the body slid on upright until the
-/// blow was over, for 1.2 s. Who strikes while it is still on its way to its place
-/// keeps the blow.
+/// The original plays a blow to its end, and the player sets off only then, here as
+/// there ([`motion_lock`]). But the server sends others off sooner, and their bodies
+/// slid on upright until the blow was over, for 1.2 s. Who strikes while it is still on
+/// its way to its place keeps the blow.
 fn holds_the_body(running: ClipPriority, finished: bool, stood: bool, gait: Gait) -> bool {
     let moves = gait != Gait::Standing;
     let left = match running {
@@ -970,7 +975,7 @@ pub(crate) type CastingWrappers<'w, 's> = Query<
     'w,
     's,
     (
-        Option<&'static OneShotAttack>,
+        Option<Ref<'static, OneShotAttack>>,
         Has<ChargingCast>,
         Has<KnockedDown>,
     ),
@@ -1262,7 +1267,16 @@ fn drive_character_animation(
             continue;
         }
 
-        let Some(stand_idx) = resource.find_animation(group, ANIM_TYPE_STAND) else {
+        // The clips of a costume go before those of the weapon: with wings one flies who would
+        // run, and a devil stands and walks as one, too.
+        let costume = costumes.get(entity).ok();
+        let set = costume.map(|clips| clips.0.as_str());
+        let group_for = |typ: u32| resource.group_for(set, group, typ);
+        let find = |typ: u32| resource.find_animation(group_for(typ), typ);
+        let gaits = [Gait::Standing, Gait::Running, Gait::Walking];
+        let [stand_type, run_type, walk_type] = gaits.map(|gait| gait.anim_type(true));
+
+        let Some(stand_idx) = find(stand_type) else {
             continue;
         };
         let Some(stand_clip) =
@@ -1273,23 +1287,16 @@ fn drive_character_animation(
         // Fall back to the stand clip for weapon stances that have no run animation.
         // (Only stand/run are mapped today; movement uses the server's run speed
         // via `MovementSpeed` — selecting the walk *animation* is a follow-up.)
-        // The clips of a costume go before those of the weapon, and `avatar_wing`, the only set
-        // that costumes name, has this one.
-        let costume = costumes.get(entity).ok();
-        let run_group = costume.map(|clips| clips.0.as_str()).or(group);
-        let run_clip = resource
-            .find_animation(run_group, ANIM_TYPE_RUN)
+        let run_clip = find(run_type)
             .and_then(|idx| {
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             })
             .unwrap_or_else(|| stand_clip.clone());
         // Optional, unlike stand/run: a group without a WALK clip keeps
         // running, which is what every entity did before #275.
-        let walk_clip = resource
-            .find_animation(group, ANIM_TYPE_WALK)
-            .and_then(|idx| {
-                build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
-            });
+        let walk_clip = find(walk_type).and_then(|idx| {
+            build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
+        });
 
         *budget -= 1;
         let mut graph = AnimationGraph::new();
@@ -1300,13 +1307,13 @@ fn drive_character_animation(
         // silently break the animation-gated effects (death smoke on
         // "default"/4). Collect replacement entries for every node we add
         // and swap the library alongside the graph.
-        let group_name = group.unwrap_or("default");
         let mut library_entries: Vec<crate::commands::AnimationLibraryEntry> = Vec::new();
         let library_entry = |anim_type: u32, node: AnimationNodeIndex, events: Vec<AnimEvent>| {
+            let group = group_for(anim_type).unwrap_or("default");
             crate::commands::AnimationLibraryEntry {
-                group: group_name.to_string(),
+                group: group.to_string(),
                 anim_type,
-                label: format!("{group_name}/{anim_type}"),
+                label: format!("{group}/{anim_type}"),
                 node,
                 events,
             }
@@ -1314,29 +1321,21 @@ fn drive_character_animation(
         // Locomotion entries were given an empty event list before #276, which
         // is precisely where the 741 type-2 (footstep-shaped) events live —
         // WALK and RUN. They reach the library now; nothing consumes them yet.
-        let movement_events = |group: Option<&str>, typ: u32| {
+        let movement_events = |typ: u32| {
             resource
-                .find_animation_entry(group, typ)
+                .find_animation_entry(group_for(typ), typ)
                 .map(animation_events)
                 .unwrap_or_default()
         };
         library_entries.push(library_entry(
-            ANIM_TYPE_STAND,
+            stand_type,
             stand,
-            movement_events(group, ANIM_TYPE_STAND),
+            movement_events(stand_type),
         ));
-        let run_events = movement_events(run_group, ANIM_TYPE_RUN);
-        library_entries.push(crate::commands::AnimationLibraryEntry {
-            group: run_group.unwrap_or("default").to_string(),
-            ..library_entry(ANIM_TYPE_RUN, run, run_events)
-        });
+        library_entries.push(library_entry(run_type, run, movement_events(run_type)));
         let walk = walk_clip.map(|clip| {
             let node = graph.add_clip(clip, 1.0, graph.root);
-            library_entries.push(library_entry(
-                ANIM_TYPE_WALK,
-                node,
-                movement_events(group, ANIM_TYPE_WALK),
-            ));
+            library_entries.push(library_entry(walk_type, node, movement_events(walk_type)));
             node
         });
 
@@ -1609,17 +1608,24 @@ fn rebuild_stance_on_weapon_change(
         &PreferredAnimationGroup,
         Has<crate::plugins::cos::RiderOf>,
     )>,
-    wrappers: Query<(&MovementAnims, Option<&CostumeClips>, Has<DeadWrapper>)>,
+    wrappers: Query<(
+        &MovementAnims,
+        Option<&CostumeClips>,
+        Has<DeadWrapper>,
+        Has<OneShotAttack>,
+    )>,
     mut commands: Commands,
 ) {
     for (children, wanted, mounted) in owners.iter() {
         for child in children.iter() {
-            let Ok((anims, costume, dead)) = wrappers.get(child) else {
+            let Ok((anims, costume, dead, one_shot)) = wrappers.get(child) else {
                 continue;
             };
             let built = (anims.group.as_deref(), anims.costume.as_ref());
             let wanted_now = (Some(wanted.0.as_str()), costume);
-            if !stance_is_stale(built, wanted_now, mounted, dead) {
+            // The skill that makes one a devil is cast to its end before the new clips come.
+            let casts = one_shot && built.0 == wanted_now.0;
+            if casts || !stance_is_stale(built, wanted_now, mounted, dead) {
                 continue;
             }
             debug!(
@@ -3211,8 +3217,11 @@ mod test {
             // the body wrapper is a CHILD of the owner, as it is in the game
             let owner = world.spawn_empty().add_child(wrapper).id();
             let mut children = world.query::<&Children>();
-            let mut casting =
-                world.query::<(Option<&OneShotAttack>, Has<ChargingCast>, Has<KnockedDown>)>();
+            let mut casting = world.query::<(
+                Option<Ref<OneShotAttack>>,
+                Has<ChargingCast>,
+                Has<KnockedDown>,
+            )>();
             let (children, casting) = (children.query(&world), casting.query(&world));
             is_mid_cast(owner, &children, &casting)
         }

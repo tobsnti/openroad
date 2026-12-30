@@ -393,6 +393,12 @@ impl SkillDataRow {
         })
     }
 
+    /// The place of the skill on the strip of a devil's spirit; `None` is the next one
+    /// `[F OpenVSRO, e404152d5: CIFEquipment::SetAvatarSlotItem]`.
+    pub fn ui_row(&self) -> Option<u8> {
+        u8::try_from(self.ui_row).ok().filter(|row| *row != 255)
+    }
+
     /// Key of the skill's learn/study description (`SN_*_STUDY`, col 65) in
     /// the textdata name tables; `None` for the `xxx` placeholder.
     pub fn study_key(&self) -> Option<&str> {
@@ -411,8 +417,8 @@ impl SkillDataRow {
     pub fn params(&self) -> impl Iterator<Item = (&'static str, &[i64])> {
         let mut rest = &self.params[..];
         std::iter::from_fn(move || {
-            let at = (rest.iter()).position(|value| ARGUMENTS.contains_key(value))?;
-            let (key, count) = ARGUMENTS[&rest[at]];
+            let keyed = |(at, number): (usize, &i64)| Some((at, key_of(*number)?));
+            let (at, (key, count)) = rest.iter().enumerate().find_map(keyed)?;
             let behind = &rest[at + 1..];
             let (args, behind) = behind.split_at(count.min(behind.len()));
             rest = behind;
@@ -423,6 +429,9 @@ impl SkillDataRow {
     /// The arguments of the parameter `key`: the last one's where the row has
     /// it twice, as 136 rows have `'dura'` [F OpenVSRO, e404152d5].
     pub fn param(&self, key: &str) -> Option<&[i64]> {
+        if !self.carries(key) {
+            return None;
+        }
         let own = self.params().filter(|(k, _)| *k == key);
         own.last().map(|(_, args)| args)
     }
@@ -483,6 +492,19 @@ impl SkillDataRow {
             let most = number(most).filter(|most| *most != 0)?;
             Some((model, (*class & 0xF) as u8, number(least)?, most))
         })
+    }
+
+    /// How it hides who has it (`'hide'`), or what it lets see through, its holder (`'dtt'`) or
+    /// everybody who looks at him (`'dttp'`).
+    pub fn veil(&self, key: &str) -> Option<Veil> {
+        let whole = |n: i64| u32::try_from(n).ok();
+        match self.param(key) {
+            Some(&[kinds, level, ..]) => Some(Veil {
+                kinds: whole(kinds)?,
+                level: whole(level)?,
+            }),
+            _ => None,
+        }
     }
 
     /// The shape that a monster has from this skill on (`'msch'`), see [`shape`].
@@ -657,6 +679,22 @@ impl SkillDataRow {
     }
 }
 
+/// What hides someone, or sees through that [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil {
+    /// The bits of the kinds: 1 for the stealth of a rogue, 2 for the invisibility of a
+    /// wizard, 4 for a trap.
+    pub kinds: u32,
+    pub level: u32,
+}
+
+impl Veil {
+    /// Whether who sees through this sees through `other`.
+    pub fn covers(self, other: Veil) -> bool {
+        self.kinds & other.kinds != 0 && self.level >= other.level
+    }
+}
+
 /// Which of the shapes of a monster `number` stands for, in a skill (`'msch'`) and in a spawn:
 /// 1 for the second and 2 for the third [F OpenVSRO, e404152d5].
 pub fn shape(number: i64) -> Option<u8> {
@@ -777,14 +815,23 @@ const KEYS: [(usize, &str); 8] = [
     (usize::MAX, "ssou"),
 ];
 
-/// [`KEYS`] by the number the row has for each: the key and its arguments.
-static ARGUMENTS: LazyLock<HashMap<i64, (&str, usize)>> = LazyLock::new(|| {
+/// [`KEYS`] by the number the row has for each, in the order of the numbers.
+static ARGUMENTS: LazyLock<Vec<(i64, &str, usize)>> = LazyLock::new(|| {
     let keys = |(count, keys): (usize, &'static str)| {
-        let numbered = move |key| Some((fourcc(key)?, (key, count)));
+        let numbered = move |key| Some((fourcc(key)?, key, count));
         keys.split(' ').filter_map(numbered)
     };
-    KEYS.into_iter().flat_map(keys).collect()
+    let mut arguments: Vec<_> = KEYS.into_iter().flat_map(keys).collect();
+    arguments.sort_unstable();
+    arguments
 });
+
+/// The key that a row has `number` for, and how many arguments follow it.
+fn key_of(number: i64) -> Option<(&'static str, usize)> {
+    let at = ARGUMENTS.binary_search_by_key(&number, |(key, ..)| *key);
+    let (_, key, count) = ARGUMENTS[at.ok()?];
+    Some((key, count))
+}
 
 /// Encodes an ASCII tag (`att`, `dura`) as the big-endian integer the
 /// skilldata parameter stream uses.
@@ -1286,7 +1333,7 @@ mod test {
             let mut left: i64 = row.params.iter().sum();
             for (key, args) in row.params() {
                 left -= fourcc(key).unwrap() + args.iter().sum::<i64>();
-                let swallowed = args.iter().any(|arg| ARGUMENTS.contains_key(arg));
+                let swallowed = args.iter().any(|arg| key_of(*arg).is_some());
                 assert!(!swallowed || key == "ssou", "{}: {key}", row.code_name());
             }
             assert_eq!(left, 0, "{}", row.code_name());

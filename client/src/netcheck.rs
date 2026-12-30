@@ -41,10 +41,11 @@ use packets::agent::chat::{chat_type, ChatRequest, ChatResponse};
 use packets::agent::prelude::{
     ActionCommand, ActionTarget, CelestialPosition, CharacterDataBody, CharacterDataEnd,
     CharacterJoinRequest, CharacterJoinResponse, CharacterSelectionAction,
-    CharacterSelectionActionRequest, CharacterSelectionActionResponse, GameReady, GameReset,
-    GameResetComplete, GroupEntitySpawnBegin, GroupEntitySpawnData, GroupEntitySpawnEnd,
-    MovementRequest, MovementResponse, ObjectActionRequest, ObjectActionResponse,
-    SelectEntityRequest, SelectEntityResponse, SingleEntitySpawn,
+    CharacterSelectionActionRequest, CharacterSelectionActionResponse, EntityStateUpdate,
+    GameReady, GameReset, GameResetComplete, GroupEntitySpawnBegin, GroupEntitySpawnData,
+    GroupEntitySpawnEnd, MovementRequest, MovementResponse, ObjectActionRequest,
+    ObjectActionResponse, SelectEntityRequest, SelectEntityResponse, SingleEntitySpawn,
+    BODY_STATE_UNTOUCHABLE,
 };
 
 use crate::assets::textdata::characterdata::CharacterData;
@@ -428,6 +429,9 @@ struct ActionDriver {
     /// The uid the select named, kept so the attack step can act on the same
     /// entity the server just confirmed.
     selected_uid: Option<u32>,
+    select_confirmed: bool,
+    /// The own character is untouchable (0x30BF), as at first in the world.
+    untouchable: bool,
     attack_sent: bool,
     /// The chat line of the `spielbar` script has gone out.
     chat_sent: bool,
@@ -882,33 +886,43 @@ fn netcheck_select_target(
 /// combat plugin, so an `AttackOrder` here would be written and never read.
 /// The select step one function up builds its request the same way and for the
 /// same reason.
+///
+/// Who comes into the world is untouchable for some seconds, and the server
+/// refuses its attacks until they are over. So the attack waits for them.
 fn netcheck_attack_target(
     mut driver: ResMut<ActionDriver>,
+    mut states: MessageReader<EntityStateUpdate>,
     mut reader: MessageReader<SelectEntityResponse>,
     out: NetOut,
 ) {
     if !driver.enabled || driver.attack_sent {
         return;
     }
+    let own = driver.local_uid;
+    for state in states.read().filter(|state| Some(state.unique_id) == own) {
+        if let Some(body) = state.body_state_value() {
+            driver.untouchable = body == BODY_STATE_UNTOUCHABLE;
+        }
+    }
     for ack in reader.read() {
         // `result != 1` is a refused selection; attacking what the server did
         // not give us would be a different test than the one this drives.
-        if ack.result != 1 {
-            continue;
+        if ack.result == 1 && driver.selected_uid == Some(ack.unique_id) {
+            driver.select_confirmed = true;
         }
-        let Some(uid) = driver.selected_uid.filter(|&uid| uid == ack.unique_id) else {
-            continue;
-        };
-        let request = ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
-            unique_id: uid,
-        }));
-        if !out.send(request) {
-            return;
-        }
-        info!("netcheck: sent attack (0x7074 Execute/Attack) on uid={uid}");
-        driver.attack_sent = true;
-        break;
     }
+    let ready = driver.select_confirmed && !driver.untouchable;
+    let Some(uid) = driver.selected_uid.filter(|_| ready) else {
+        return;
+    };
+    let request = ObjectActionRequest::Execute(ActionCommand::Attack(ActionTarget::Entity {
+        unique_id: uid,
+    }));
+    if !out.send(request) {
+        return;
+    }
+    info!("netcheck: sent attack (0x7074 Execute/Attack) on uid={uid}");
+    driver.attack_sent = true;
 }
 
 /// Keep swinging until the target drops something, or the bound is reached.
@@ -1088,6 +1102,8 @@ fn netcheck_log_action_responses(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::prelude::{BODY_STATE_NONE, STATE_KIND_BODY};
+
     use super::*;
 
     /// Probe frames go out in order, and a talk ends a batch: the frames behind
@@ -1328,6 +1344,49 @@ mod tests {
         assert_eq!(sent(&mut app), [0x3012]);
         app.world_mut().write_message(CharacterDataEnd);
         assert_eq!(sent(&mut app), Vec::<u16>::new());
+    }
+
+    /// The first attack goes out when the own character is untouchable no longer, although the
+    /// select was confirmed before. What another character's body does is not about it.
+    #[test]
+    fn the_first_attack_waits_until_the_untouchable_time_is_over() {
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<EntityStateUpdate>()
+            .add_message::<SelectEntityResponse>()
+            .insert_resource(ActionDriver {
+                enabled: true,
+                local_uid: Some(1),
+                selected_uid: Some(2),
+                ..Default::default()
+            })
+            .add_systems(Update, netcheck_attack_target);
+        let agent = app
+            .world_mut()
+            .spawn(AgentConnectionBundle::new(connection))
+            .id();
+        let sent_after = |app: &mut App, unique_id: u32, value: u8| -> Vec<u16> {
+            app.world_mut().write_message(EntityStateUpdate {
+                unique_id,
+                kind: STATE_KIND_BODY,
+                value,
+                unk_u8_00: None,
+            });
+            app.update();
+            let connection = app.world().get::<SilkroadConnection>(agent);
+            let queued = connection.expect("the connection").queued();
+            queued.into_iter().map(|(opcode, _)| opcode).collect()
+        };
+
+        app.world_mut().write_message(SelectEntityResponse {
+            result: 1,
+            unique_id: 2,
+            tail: Bytes::new(),
+        });
+        assert!(sent_after(&mut app, 1, BODY_STATE_UNTOUCHABLE).is_empty());
+        assert!(sent_after(&mut app, 3, BODY_STATE_NONE).is_empty());
+        assert_eq!(sent_after(&mut app, 1, BODY_STATE_NONE), [0x7074]);
     }
 
     /// Build `[u32 id][u16 region][f32 x][f32 y][f32 z][u16 heading]`.

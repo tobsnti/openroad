@@ -1,8 +1,9 @@
 //! Whole-app start test: every plugin `main` registers, no window, no GPU.
 //!
-//! `make ci` builds and unit-tests but never starts the app, so a system that
-//! takes a resource nobody registered (Bevy's parameter validation panics the
-//! schedule) or a bundle with a component twice reaches a player unseen. This
+//! With this test `make ci` starts the app headless, but without game data
+//! and without a login: a system that takes a resource nobody registered
+//! (Bevy's parameter validation panics the schedule) or a bundle with a
+//! component twice fails here instead of reaching a player unseen. This
 //! builds the engine's own plugins without winit and with a renderer that has
 //! no backend, adds [`add_client_plugins`] (the same call `main` makes) and
 //! ticks the schedule. What it cannot reach: `SroAssetPlugin` needs the user's
