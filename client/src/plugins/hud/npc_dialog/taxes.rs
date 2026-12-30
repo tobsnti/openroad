@@ -8,15 +8,11 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::assets::textdata::siegeplaces::FortressPlaces;
-use crate::plugins::hud::region_banner::overworld_region_id;
 use crate::plugins::hud::siege::fortress_name;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::FortressHolders;
-use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
-use crate::plugins::world_origin::WorldOrigin;
 
 pub const SHOP_TAX: (&str, &str) = (
     "SN_FORTRESS_SHOP_TAX",
@@ -56,21 +52,6 @@ impl TownTax<'_> {
     /// Whether the NPC has just said it.
     pub fn is_changed(&self) -> bool {
         self.said.is_changed()
-    }
-}
-
-/// Where the player is. The manager of a fortress speaks for the one that it stands in, as its own
-/// row names none [F OpenVSRO, e404152d5].
-#[derive(SystemParam)]
-pub struct PlayerPlace<'w, 's> {
-    origin: Res<'w, WorldOrigin>,
-    player: Query<'w, 's, &'static Transform, With<Player>>,
-}
-
-impl PlayerPlace<'_, '_> {
-    pub fn fortress(&self, places: &FortressPlaces) -> Option<u32> {
-        let at = self.origin.to_sro(self.player.single().ok()?.translation);
-        places.fortress_at(overworld_region_id(-at.x, at.z)?)
     }
 }
 

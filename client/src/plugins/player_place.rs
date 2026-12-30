@@ -49,6 +49,11 @@ impl PlayerPlace<'_, '_> {
         }
     }
 
+    /// The fortress that the player is in.
+    pub fn fortress(&self) -> Option<u32> {
+        self.tables.fortress_places.fortress_at(self.get()?.region)
+    }
+
     pub fn in_a_town(&self) -> bool {
         let zone = self.get().and_then(|at| self.zone(at));
         zone.is_some_and(|zone| zone.kind == ZoneKind::Town)
