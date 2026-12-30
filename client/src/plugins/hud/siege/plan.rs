@@ -224,7 +224,9 @@ impl<'a> Structure<'a> {
 
     /// What it does to those who come near.
     fn features<'t>(&self, tables: &'t Tables) -> Option<&'t str> {
-        let skill = tables.skill_data.get(self.row.default_skills().next()?)?;
+        let skill = tables
+            .skill_data
+            .get(&(self.row.default_skills().next()? as i32))?;
         tables.text_names.name(skill.tooltip_key()?)
     }
 
