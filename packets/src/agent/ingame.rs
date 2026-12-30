@@ -3886,8 +3886,7 @@ impl EntityStateUpdate {
     ///
     /// [`Self::body_invisibility`] collapses the value to a yes/no, which is
     /// all your own body needs. Drawing *another* character needs the value
-    /// itself, because GM invisibility and stealth are shown differently — see
-    /// [`hidden_render`].
+    /// itself, because GM invisibility and stealth are shown differently.
     pub fn body_state_value(&self) -> Option<u8> {
         (self.kind == STATE_KIND_BODY).then_some(self.value)
     }

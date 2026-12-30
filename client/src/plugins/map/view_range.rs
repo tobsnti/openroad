@@ -24,6 +24,7 @@ use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::config::graphics::{ObjectLodSettings, ViewSettings};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::map::terrain::{REGION_SIZE, UNLOAD_BUFFER};
+use crate::plugins::unseen::Unseen;
 
 /// The derived view distances. Read it; only [`apply_view_range`] and the
 /// environment's `live_cull` follow-up write it.
@@ -213,8 +214,8 @@ pub const MIN_CHARACTER_DISTANCE: f32 = 1000.0;
 
 /// Marks a character [`cull_distant_characters`] hid, so it restores only
 /// what it hid itself and never reveals one another system keeps hidden.
-/// A pass that sets `Visibility` every frame has to read the marker as well,
-/// or it shows the character again (`gm::render_remote_invisibility` does).
+/// What shows a character again has to read the marker as well
+/// (`unseen::hide_unwanted` does).
 #[derive(Component)]
 pub struct SightCulled;
 
@@ -233,6 +234,7 @@ pub fn cull_distant_characters(
         &crate::plugins::net::entities::RemoteEntity,
         &mut Visibility,
         Has<SightCulled>,
+        Has<Unseen>,
     )>,
 ) {
     use crate::plugins::net::entities::RemoteEntity;
@@ -241,7 +243,7 @@ pub fn cull_distant_characters(
         _ => 0.0,
     };
     let camera = main_world_camera(&cameras).map(GlobalTransform::translation);
-    for (entity, global, kind, mut visibility, culled) in &mut characters {
+    for (entity, global, kind, mut visibility, culled, unseen) in &mut characters {
         if *kind == RemoteEntity::Item {
             continue;
         }
@@ -253,7 +255,9 @@ pub fn cull_distant_characters(
             // It may have left with its region this very frame.
             commands.entity(entity).try_insert(SightCulled);
         } else if inside && culled {
-            visibility.set_if_neq(Visibility::Inherited);
+            if !unseen {
+                visibility.set_if_neq(Visibility::Inherited);
+            }
             commands.entity(entity).remove::<SightCulled>();
         }
     }

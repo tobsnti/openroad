@@ -36,10 +36,12 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
 use crate::plugins::foes::Foes;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::map::view_range::cull_distant_characters;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
-use crate::plugins::net::entities::{NetworkId, RemoteEntity};
+use crate::plugins::net::entities::{BodyState, NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
+use crate::plugins::stealth::{hides, Look, Stealth};
 use crate::plugins::unseen::{hide_unwanted, Unseen, UnseenPlugin};
 use crate::scenes::SceneState;
 
@@ -108,7 +110,7 @@ impl Plugin for EntitySelectionPlugin {
                 Update,
                 (
                     enable_entity_picking_camera,
-                    hide_unwanted,
+                    hide_unwanted.after(cull_distant_characters),
                     tag_hoverable_entities,
                     maintain_hit_proxies,
                     untarget_entities,
@@ -473,13 +475,20 @@ fn update_selection(
     }
 }
 
-/// Drop a selection whose entity has despawned (e.g. a killed monster).
+/// Drop a selection whose entity has despawned (e.g. a killed monster) or is out of the player's
+/// sight. Who begins to hide is nobody's selection any longer, not even that of its party: the
+/// server took it from all [F OpenVSRO, e404152d5].
 fn clear_dangling_selection(
     mut selected: ResMut<SelectedEntity>,
     entities: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
+    changed: Query<&BodyState, Changed<BodyState>>,
+    stealth: Stealth,
 ) {
     if let Some(entity) = selected.0 {
-        if entities.get(entity).is_err() {
+        if entities.get(entity).is_err()
+            || changed.get(entity).is_ok_and(|body| hides(*body))
+            || stealth.look(entity) == Look::Nothing
+        {
             selected.0 = None;
         }
     }
