@@ -84,3 +84,4 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0016 | Feature modules, cross-feature rules, extension points (proposed) |
 | 0017 | Wire identity: direction types, strict decoding, collection limits (proposed) |
 | 0018 | Persistence: one transaction per action, fail-closed (proposed) |
+| 0020 | Connections are tasks on a few threads, tokio at the sockets only (proposed) |

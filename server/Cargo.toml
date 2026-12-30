@@ -33,6 +33,8 @@ sro_macro = { path = "../sro_macro" }
 sro_nav = { path = "../sro_nav" }
 sro_net = { path = "../sro_net" }
 sro_textdata = { path = "../sro_textdata" }
+# The sockets (ADR 0020). In the tree through `postgres` already.
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }
 toml = "1"
 
 [dev-dependencies]

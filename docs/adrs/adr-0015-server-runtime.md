@@ -19,10 +19,10 @@ trade, stall, storage) and is told apart by a sub-kind byte.
 
 ## Decision
 
-1. **One simulation thread owns the world** (single writer). Sockets run on std
-   threads and talk to the world through bounded channels (256 frames per
-   connection; overflow disconnects that session). No async runtime and no ECS
-   in the world.
+1. **One simulation thread owns the world** (single writer). The sockets have
+   threads of their own (ADR 0020) and talk to the world through bounded channels
+   (256 frames per connection; overflow disconnects that session). No async runtime
+   and no ECS in the world.
 2. **One registrar** is the only way to attach behaviour:
    - `handle`, `handle_silent` and `handle_locked` take a handler and the session
      phases it acts in. The handler's packet type (`P: C2s`) fixes the opcode, so
