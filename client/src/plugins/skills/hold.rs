@@ -14,8 +14,10 @@ use crate::plugins::player::Player;
 #[derive(Component)]
 pub struct OverHead(f32);
 
-/// Keeps `effect`, which is on a bone, the body or the character, where its row says.
+/// Keeps `effect`, which is on a bone, the body or the character, where its row says, and as
+/// large.
 pub fn hold(effect: &mut EntityCommands, emission: &SkillEmission) {
+    effect.insert(emission.size);
     match emission.hold {
         Hold::Along => {}
         Hold::Level => {

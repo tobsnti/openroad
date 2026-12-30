@@ -95,7 +95,7 @@ mod tests {
 
     use super::*;
     use crate::assets::bsr::resource::SroResource;
-    use crate::assets::textdata::skilleffect::{EffectPhase, Hold};
+    use crate::assets::textdata::skilleffect::{EffectPhase, EffectSize, Hold};
     use crate::plugins::skills::cast::move_skill_projectiles;
 
     fn rock(speed: f32) -> SkillEmission {
@@ -109,6 +109,7 @@ mod tests {
             hold: Hold::Along,
             start_offset: Vec3::new(20.0, 200.0, 15.0),
             turn: Quat::IDENTITY,
+            size: EffectSize::Own,
             impact_efp: None,
             target_offset: Vec3::new(20.0, 0.0, 15.0),
             over_target: false,

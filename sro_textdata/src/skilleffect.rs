@@ -14,9 +14,10 @@ pub struct CharacterInfoRow {
     pub codename: String,
     /// The object of its rows in `effectsound.txt`, which characters can share.
     pub sound_class: String,
+    /// How tall it is: a man is 2. Blank in the lines of a comment.
+    pub size: Option<f32>,
     /// What holds it and its ride together: `RT_FIXED`, `RT_DUMMY`, or `none` for a saddle
     /// and for who has no ride.
-    #[row(skip = 1)]
     pub ride_type: String,
     /// The model that it rides on, a `.bsr` inside Data.pk2, or `none`.
     pub ride: String,
@@ -84,6 +85,7 @@ mod tests {
         let row = |codename: &str| CharacterInfoRow {
             codename: codename.to_string(),
             sound_class: String::new(),
+            size: None,
             ride_type: String::new(),
             ride: String::new(),
             death_model: String::new(),
