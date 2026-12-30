@@ -141,6 +141,10 @@ pub struct SkillEmission {
     pub target_bone: Option<String>,
     /// How a flying object leaves the straight line to its target.
     pub arc: Option<Arc>,
+    /// It flies to no target, but this way from its caster (`SpecKind`, col 16).
+    pub away: Option<Away>,
+    /// How the cut of a blow is rolled about the look of its caster (`SCT_RUT` in column 25).
+    pub cut: Option<Cut>,
     /// `MovTypeSpeed` arg 1: per-row emission stagger in ms (Snow Storm
     /// spreads 20 icicles over 0..900 ms).
     pub mov_delay_ms: u32,
@@ -178,6 +182,34 @@ pub struct Arc {
     /// How far it leans from upright towards -x of its caster, in radians: somewhere between
     /// the two.
     pub lean: [f32; 2],
+}
+
+/// Where the shards of a skill fly that has no target for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Away {
+    /// How far off the look of its caster, in radians.
+    pub turned: f32,
+    /// How far, in units.
+    pub distance: f32,
+}
+
+/// How the cut of a blow lies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cut {
+    Rolled(Quat),
+    /// By the weapon and its swing, as the ordinary blows have it.
+    ByWeapon,
+}
+
+/// A `skilleffectset` row that puts out what the caster holds (`Kill`, col 10). A row can do
+/// so and show nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillEnd {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    /// The [`SkillEmission::id`] of what it puts out.
+    pub id: u8,
 }
 
 /// The sound that a `skilleffectset` row begins with (col 26). A row can have
@@ -220,6 +252,7 @@ pub struct SkillEntry {
     /// No two of them are alike: a skill whose rows all name one sound makes it once.
     pub sounds: Vec<SkillSound>,
     pub shakes: Vec<SkillShake>,
+    pub ends: Vec<SkillEnd>,
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -403,6 +436,27 @@ fn parse_turn(value: &str) -> Quat {
     }
 }
 
+/// `true,<degrees>,<distance>,...`, or `false`.
+fn parse_away(value: &str) -> Option<Away> {
+    let way = value.strip_prefix("true,")?;
+    let mut numbers = way.split(',').map(|part| part.trim().parse::<f32>());
+    let mut number = || numbers.next()?.ok();
+    Some(Away {
+        turned: number()?.to_radians(),
+        distance: number()?,
+    })
+}
+
+/// Up to a full turn it rolls from x to y, the degrees after that tip it from y to z.
+fn parse_cut(script: &str) -> Option<Cut> {
+    let degrees: f32 = script.strip_prefix("SCT_RUT,")?.trim().parse().ok()?;
+    Some(match degrees {
+        ..0.0 => Cut::ByWeapon,
+        0.0..360.0 => Cut::Rolled(Quat::from_rotation_z(degrees.to_radians())),
+        _ => Cut::Rolled(Quat::from_rotation_x((degrees - 360.0).to_radians())),
+    })
+}
+
 fn parse_phase(value: &str) -> EffectPhase {
     match value {
         "SHOT" => EffectPhase::Shot,
@@ -483,6 +537,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             emissions: Vec::new(),
             sounds: Vec::new(),
             shakes: Vec::new(),
+            ends: Vec::new(),
         });
     }
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
@@ -521,6 +576,14 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 phase,
                 start_event,
                 shake,
+            });
+        }
+        let id = |col: usize| field(&row, col).parse::<u8>().unwrap_or(0);
+        if id(10) != 0 {
+            skill.ends.push(SkillEnd {
+                phase,
+                start_event,
+                id: id(10),
             });
         }
         let obj_name = field(&row, 18);
@@ -569,14 +632,16 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             target_bone: (!is_none(target_bone) && !target_bone.starts_with('*'))
                 .then(|| target_bone.to_string()),
             arc,
+            away: parse_away(field(&row, 16)),
+            cut: parse_cut(script),
             mov_delay_ms,
             speed: [mov_num(2), mov_num(3)],
             arrival_sound: sound_path(field(&row, 27)),
             arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV"),
             mover: script == "SCT_MOVER",
             arrow: script == "SCT_ARROW",
-            id: field(&row, 7).parse().unwrap_or(0),
-            sends: field(&row, 9).parse().unwrap_or(0),
+            id: id(7),
+            sends: id(9),
             fade: [fade(), fade()],
         });
     }
