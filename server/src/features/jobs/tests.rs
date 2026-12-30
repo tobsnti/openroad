@@ -36,6 +36,7 @@ use crate::features::testing::{
 use crate::held::held_item;
 use crate::placed::{lay, Dropped};
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
