@@ -68,6 +68,12 @@ pub struct FoliagePartGeometry {
 
 pub struct FoliageModel {
     pub parts: Vec<FoliagePartGeometry>,
+    /// Linear mean color of the model's texture. The ground tint aims at the
+    /// tile's average color divided by it, so a card that is already green
+    /// takes on the ground's color instead of multiplying it in a second time.
+    /// `ONE` where it is not measured: native textures reach the GPU without a
+    /// CPU copy.
+    pub texture_mean: Vec3,
 }
 
 pub enum NativeModelState {
