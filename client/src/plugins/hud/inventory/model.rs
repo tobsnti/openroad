@@ -24,6 +24,7 @@ use crate::assets::bsr::resource::SroResource;
 use crate::commands::outfit::{MakeRoom, Worn};
 use crate::commands::SkeletonBinding;
 use crate::core::keys::{KeyAction, KeyActionPressed};
+use crate::features::item_sets;
 use crate::plugins::dynamic_resource_loader::{
     hang_item, AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
     PendingWeaponShine, PreferredAnimationGroup,
@@ -670,6 +671,7 @@ pub fn on_entity_unequip(
             );
             continue;
         };
+        item_sets::take_off(&mut commands, entity, item_row);
         if item_row.suit().is_some() {
             commands.entity(entity).remove::<WornSuit>();
         }
@@ -689,6 +691,14 @@ pub fn on_entity_unequip(
             commands
                 .entity(entity)
                 .insert(PreferredAnimationGroup("default".to_string()));
+        }
+        // Which of its two models hangs there is up to the rest of the set.
+        if item_row.full_set_path().is_some() {
+            commands.queue(MakeRoom {
+                character: entity,
+                worn: Worn::of(item_row.type_ids()),
+            });
+            continue;
         }
         // Nothing was ever attached for an item with no 3d resource, so there
         // is nothing to take off either.

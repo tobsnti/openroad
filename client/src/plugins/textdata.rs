@@ -50,6 +50,7 @@ use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
+use crate::features::item_sets::ItemSets;
 use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
@@ -1209,6 +1210,7 @@ pub struct Tables {
     pub item_effects: ItemEffects,
     pub item_index: ClientItemIndex,
     pub item_kinds: ClientItemKinds,
+    pub item_sets: ItemSets,
     pub level_data: ClientLevelData,
     // Read by `alchemy_fusion_allowed` once the alchemy window asks it.
     #[allow(dead_code)]
@@ -1585,6 +1587,8 @@ impl Tables {
                 .map(|(id, row)| (row.code_name().clone(), *id))
                 .collect(),
         );
+        let item_sets = item_data.as_ref().map(ItemSets::count);
+        let item_sets = item_sets.unwrap_or_default();
         let item_index = ClientItemIndex(
             item_data
                 .iter()
@@ -1617,6 +1621,7 @@ impl Tables {
             item_effects: item_effects.unwrap_or_default(),
             item_index,
             item_kinds: ClientItemKinds(item_kinds),
+            item_sets,
             level_data: ClientLevelData(level_data),
             magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
             magic_options: ClientMagicOptions(magic_options),

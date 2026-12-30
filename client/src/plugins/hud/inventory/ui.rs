@@ -1463,7 +1463,7 @@ fn wire_slot_of(
 /// "where does this go by default" needs the inventory to pick a free hand,
 /// "may it go HERE" must not — a ring dragged onto the *occupied* other hand
 /// is a legal swap, and judging it by the default target would refuse it.
-fn equip_slots(type_ids: (u32, u32, u32, u32)) -> Option<&'static [u8]> {
+pub(crate) fn equip_slots(type_ids: (u32, u32, u32, u32)) -> Option<&'static [u8]> {
     let (tid1, tid2, tid3, tid4) = type_ids;
     // Ammunition is the one equippable EXPENDABLE, so it has to be answered
     // before the equipment guard below turns every 3/3/* item away. Arrows
@@ -1480,18 +1480,18 @@ fn equip_slots(type_ids: (u32, u32, u32, u32)) -> Option<&'static [u8]> {
         return None;
     }
     Some(match (tid3, tid4) {
-        (1..=3, 1) => &[0],  // head
-        (1..=3, 2) => &[2],  // shoulder
-        (1..=3, 3) => &[1],  // body
-        (1..=3, 4) => &[4],  // legs
-        (1..=3, 5) => &[3],  // gauntlets
-        (1..=3, 6) => &[5],  // boots
-        (4, _) => &[7],      // shield
-        (6, _) => &[6],      // weapon
-        (5, 1) => &[9],      // earring
-        (5, 2) => &[10],     // necklace
-        (5, 3) => &[11, 12], // ring — either hand
-        (7, _) => &[8],      // job gear
+        (1..=3 | 9..=11, 1) => &[0], // head
+        (1..=3 | 9..=11, 2) => &[2], // shoulder
+        (1..=3 | 9..=11, 3) => &[1], // body
+        (1..=3 | 9..=11, 4) => &[4], // legs
+        (1..=3 | 9..=11, 5) => &[3], // gauntlets
+        (1..=3 | 9..=11, 6) => &[5], // boots
+        (4, _) => &[7],              // shield
+        (6, _) => &[6],              // weapon
+        (5 | 12, 1) => &[9],         // earring
+        (5 | 12, 2) => &[10],        // necklace
+        (5 | 12, 3) => &[11, 12],    // ring — either hand
+        (7, _) => &[8],              // job gear
         _ => return None,
     })
 }
@@ -3044,6 +3044,9 @@ mod test {
         // The slot tables themselves, which is what the guard consults.
         assert_eq!(equip_slots(SWORD), Some(&[6u8][..]));
         assert_eq!(equip_slots(RING), Some(&[11u8, 12][..]));
+        // European armor and jewels have kinds of their own.
+        assert_eq!(equip_slots((3, 1, 9, 3)), Some(&[1u8][..]));
+        assert_eq!(equip_slots((3, 1, 12, 3)), Some(&[11u8, 12][..]));
         // a potion (3/3/...) is not equipment at all
         assert_eq!(equip_slots((3, 3, 3, 2)), None);
         // ...but ammunition is the exception: arrows and bolts are expendables
