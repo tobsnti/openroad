@@ -20,7 +20,7 @@ use crate::plugins::hud::head::Head;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::player::{BodyAnim, Player};
 
-/// How far over the head of its master it sits.
+/// How far below the top of its master it sits.
 const SITS: f32 = 1.0;
 /// Where it strikes from: so far over the head of its target, and so far before it.
 const OVER: f32 = 9.0;
@@ -164,7 +164,7 @@ pub(super) fn fly(
 
         let target = falcon.order.as_ref().map(|order| order.target);
         let target = target.and_then(|target| characters.get(target).ok());
-        let seat = master.over(SITS);
+        let seat = master.over(-SITS);
         let goal = target.as_ref().map_or(seat, |(target, ..)| {
             let over = target.over(OVER);
             over + (seat - over).with_y(0.0).normalize_or_zero() * BEFORE
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn a_falcon_brings_its_blow() {
         let (mut app, falcon, monster) = hunt();
-        let seat = Vec3::Y * (crate::plugins::hud::head::MAN + SITS);
+        let seat = Vec3::Y * (crate::plugins::hud::head::MAN - SITS);
         assert!(run(&mut app, 1).is_empty());
         let at = |app: &App| app.world().get::<Falcon>(falcon).unwrap().at;
         assert_eq!(at(&app), seat);
