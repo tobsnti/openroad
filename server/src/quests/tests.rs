@@ -498,6 +498,7 @@ fn the_three() -> [Quest; 3] {
             skill_points: 0,
             shrine_points: None,
             items: vec![],
+            choice: vec![],
         },
         Quest {
             id: 48,
@@ -519,6 +520,7 @@ fn the_three() -> [Quest; 3] {
             skill_points: 0,
             shrine_points: None,
             items: vec![],
+            choice: vec![],
         },
         Quest {
             id: 154,
@@ -540,6 +542,7 @@ fn the_three() -> [Quest; 3] {
             skill_points: 0,
             shrine_points: None,
             items: vec![],
+            choice: vec![],
         },
     ]
 }
