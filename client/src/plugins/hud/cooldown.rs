@@ -233,7 +233,69 @@ impl Plugin for CooldownPlugin {
 
 #[cfg(test)]
 mod test {
+    use packets::agent::character_data::ItemTypeData;
+
     use super::*;
+    use crate::assets::textdata::itemdata::{ItemData, Waiting};
+    use crate::assets::textdata::test_row;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::inventory::InventoryItem;
+    use crate::plugins::textdata::ClientItemData;
+
+    /// A scroll that waits for another minute and a half says so on its quickslot, and in the bag
+    /// only its clock runs.
+    #[test]
+    fn a_waiting_item_shows_it_wherever_it_is() {
+        const SCROLL: u32 = 42;
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(1, "42"), (9, "3"), (10, "3"), (11, "9"), (118, "300000")] {
+            columns[column] = value.to_owned();
+        }
+        columns[119] = String::from("COOLTIME:0x00000000");
+        let rows = [(SCROLL as i32, test_row(columns))].into();
+
+        let mut app = hud_app();
+        let world = app.world_mut();
+        world.resource_mut::<Tables>().item_data = ClientItemData::from_data(ItemData(rows));
+        let on_the_bar = SlotAction::Item { ref_id: SCROLL };
+        world.resource_mut::<QuickSlots>().slots[0] = Some(on_the_bar);
+        let mut slots = vec![None; 45];
+        slots[13] = Some(InventoryItem {
+            slot: 13,
+            rent: default(),
+            ref_id: SCROLL,
+            data: ItemTypeData::MagicCube { elixir_count: 1 },
+        });
+        world.spawn((Player, Inventory { slots, ..default() }));
+        let now = world.resource::<Time>().elapsed();
+        let [whole, left] = [300, 90].map(Duration::from_secs);
+        let mut waits = world.resource_mut::<ItemWaits>();
+        waits.begin(Waiting::Item(SCROLL), whole, left, now);
+        app.update();
+
+        let world = app.world_mut();
+        let mut clocks = world.query::<(&Visibility, &ChildOf, &Clock)>();
+        let cells: Vec<Entity> = clocks
+            .iter(world)
+            .filter(|(visibility, ..)| **visibility == Visibility::Inherited)
+            .map(|(_, cell, _)| cell.parent())
+            .collect();
+        assert_eq!(cells.len(), 2);
+        let on_bar = |cell: &Entity| world.get::<UbSlotCell>(*cell).is_some_and(|cell| cell.0 == 0);
+        assert!(cells.iter().any(on_bar));
+        let in_bag = |cell: &Entity| world.get::<InventoryGridCell>(*cell).is_some();
+        assert!(cells.iter().any(in_bag));
+
+        let mut countdowns = world.query::<(&Countdown, &Children)>();
+        let mut running = countdowns.iter(world).filter(|(countdown, _)| countdown.0 > 0);
+        let (_, digits) = running.next().expect("the number on the quickslot");
+        assert!(running.next().is_none());
+        let [digit] = digits[..] else {
+            panic!("the minutes that are left have one digit");
+        };
+        let yellow = Color::srgb_u8(225, 231, 0);
+        assert_eq!(world.get::<ImageNode>(digit).unwrap().color, yellow);
+    }
 
     /// #369: the sweep is an index into the original's own 236-frame sheet, so
     /// the two ends have to land exactly — frame 0 is the full disc (nothing of

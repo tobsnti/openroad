@@ -79,6 +79,18 @@ impl ItemWaits {
         };
         what.is_some_and(|what| self.left(what, now).is_some())
     }
+
+    /// The seconds that the bubble of an item names: what is left of its wait, and how long it
+    /// waits when it does not. Only three kinds of items tell it
+    /// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendItemCooldown]`.
+    pub fn told(&self, row: &ItemDataRow, now: Duration) -> Option<u64> {
+        let (3, 3, 1, 10) | (3, 3, 6, 2) | (3, 3, 12, 7) = row.type_ids()? else {
+            return None;
+        };
+        let (what, whole) = row.reuse_delay()?;
+        let left = self.left(what, now).map_or(whole, |(left, _)| left);
+        Some(left.as_secs())
+    }
 }
 
 /// Whose wait the clock on an item shows. The original draws none on two of them, although they
