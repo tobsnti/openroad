@@ -3,7 +3,6 @@
 //! the Jangan gate, offer the services of their teleporter's row, teleport
 //! within 320, and a town gate becomes a character's return point (0x7059).
 
-use bytes::Bytes;
 use packets::agent::ingame::{
     GetUpRequest, TeleportRecallRequest, TeleportRequest, TeleportResponse,
 };
@@ -15,7 +14,7 @@ use packets::Packet;
 use super::{building, made, made_gate, opened_gate, FORTRESS, OPENED_GATE, WAYS};
 use crate::features::combat::api::kill;
 use crate::features::murder::testing::guilty;
-use crate::features::testing::{character, empty_shard, frames, loading, model_row, send, wire};
+use crate::features::testing::{character, empty_shard, enter, frames, model_row, send, wire};
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::{Character, Position};
@@ -76,7 +75,7 @@ fn by_the_tomb() -> Character {
 }
 
 /// `hero` in the game, in a world of five gates, the smith and the player
-/// model 1907; the entry's frames are handed back, the rest dropped. Fortress
+/// model 1907; what its client was sent until then is handed back. Fortress
 /// Jangan is listed and Donwhang's is not, as in the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     entered_with(hero, |_| {})
@@ -138,12 +137,9 @@ fn entered_with(
         .unwrap();
     refdata.add_fortresses(FORTRESS).unwrap();
     let mut world = empty_shard(refdata, extra, vec![hero]);
-    let s = loading(&mut world, "Hero");
-    frames(&mut world, s);
-    world.receive(s, 0x3012, Bytes::new());
+    let (s, uid) = enter(&mut world, "Hero");
     let entry = frames(&mut world, s);
     world.take_events();
-    let uid = world.uid(s).expect("Hero is in the game");
     (world, s, uid, entry)
 }
 

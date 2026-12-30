@@ -7,8 +7,8 @@
 //! ([`World::body_state`]). What follows from it is with whom it concerns: the
 //! damage in the combat, the speeds in the movement, the record others are
 //! shown in the sight. The minute ends early with a death and when the
-//! character leaves, a teleport too: in the original whoever comes into the
-//! world is untouchable at first, which is another state of the body [F OpenVSRO,
+//! character leaves, a teleport too: whoever comes into the world is
+//! untouchable at first, which is another state of the body [F OpenVSRO,
 //! e404152d5].
 //!
 //! Quests make it better: with a level ([`level`]) the character takes less damage in it, and

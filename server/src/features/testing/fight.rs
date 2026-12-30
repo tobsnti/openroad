@@ -1,6 +1,7 @@
 //! Monsters and a sword to fight them with, for the tests of the modules: the
 //! rows of the user's data, as far as the server reads them.
 
+use bytes::Bytes;
 use packets::agent::ingame::{
     ActionCommand, ActionTarget, LinkInstance, ObjectActionRequest, ObjectActionUpdate,
 };
@@ -261,6 +262,24 @@ pub(crate) fn until_dead(world: &mut World, session: SessionId, mob: u32) -> Vec
         }
     }
     panic!("the Mangnyang lives");
+}
+
+/// The client of `session` loads the place its character teleports to: for how many steps the
+/// character is untouchable there, as it is told.
+pub(crate) fn untouchable_for(world: &mut World, session: SessionId) -> u64 {
+    world.receive(session, 0x34B6, Bytes::new());
+    world.receive(session, 0x3012, Bytes::new());
+    let uid = world.uid(session).expect("the character is in the game");
+    let told = |world: &mut World, state| {
+        let frame = (0x30BF, of(uid, &[4, state]));
+        frames(world, session).contains(&frame)
+    };
+    assert!(told(world, 2));
+    let ends = (1..=900).find(|_| {
+        world.step();
+        told(world, 0)
+    });
+    ends.expect("it ends")
 }
 
 /// What the client of `session` is sent over `steps` steps, read, with the

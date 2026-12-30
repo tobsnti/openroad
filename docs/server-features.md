@@ -261,6 +261,12 @@ world (0x3012), at the login and after every teleport. The character is in the g
 then, and its client was sent what stands around it and gets what the function sends. A
 risen character lives again there (`server/src/features/combat/death.rs`).
 
+Whoever has just come is untouchable: nobody strikes it, and it can neither strike nor cast.
+That lasts 6.2 s, in the war for a fortress 11 s, and 15 s in the hall in front of the shrines.
+Whoever stands up after its death is untouchable for as long. Nothing but time ends it, and
+whoever sees the character is told of both ends (`spare_at_first` of
+`server/src/features/combat/death.rs`).
+
 A module that keeps something for a character registers a function with `on_leave`. It gets
 the character's unique id while `world.player(uid)` still has the character, and
 `world.session_of(uid)` says how it leaves:
@@ -545,7 +551,6 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
   selects it how many of each side are there, in the two numbers that its client reads first
   (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
-- Whoever comes into the hall is untouchable for 15 s, from the desert or back from a temple.
 - Whoever leaves the game in a temple comes back in the desert, by the gate of the side of its job.
   In the hall that is so for who has no suit on. The original looks at it only when the character
   comes back: if its temple is still open, it is in there again, and it is not in the hall if its
@@ -1223,4 +1228,5 @@ A test needs no socket: it gives the world a frame with `World::receive`, lets t
 with `World::step` and looks at the answers with `World::take_frames`
 (`server/src/features/login/tests/`). `server/src/features/testing.rs` has a world with
 characters in the game, for a test of several players, and `testing/client.rs` has what the
-clients of several features send and get alike.
+clients of several features send and get alike. They are not untouchable, although their clients
+were told so. A test of that uses `untouchable_for` of `testing/fight.rs`.
