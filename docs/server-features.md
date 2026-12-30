@@ -565,7 +565,8 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
   want to give away takes this one, as that of a party does.
 
 A companion has such a record too, and `r.companion_look(look)` is asked of its unique id. So
-the potion of growth puts its skill among the buffs of the pet it works on.
+the potion of growth puts its skill among the buffs of the pet it works on. For a monster it is
+`r.monster_look(look)`, by which the buffs it has from its own kind are shown.
 
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store

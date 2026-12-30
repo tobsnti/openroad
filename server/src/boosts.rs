@@ -228,7 +228,7 @@ impl Boosts {
             boosts.add(value, Kind::Fixed, -arg(key, 0) as f32);
         }
         // An attack's own 'cr' is for its hits alone.
-        if row.activity() == 0 {
+        if row.param("att").is_none() {
             boosts.add(Value::Critical, Kind::Fixed, arg("cr", 0) as f32);
             boosts.add(Value::Critical, Kind::Percent, arg("cr", 1) as f32);
         }
@@ -313,7 +313,7 @@ impl Boosts {
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
         let states = matches!(key, "bgra" | "reat" | "real");
-        let read = matches!(key, "br" | "odar" | "pola" | "dgmp");
+        let read = matches!(key, "br" | "cr" | "odar" | "pola" | "dgmp");
         states || read || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
@@ -502,6 +502,15 @@ mod tests {
         let higher = boosts(&["1919246700", "2048", "20", "3"]);
         let both = [one, higher].into_iter().sum();
         assert_eq!(chances(both), [40, 40, 40, 50, 60]);
+    }
+
+    /// `'cr' 25` of an attack is for its own hits, and that of any other skill for all.
+    #[test]
+    fn the_critical_of_an_attack_is_its_own() {
+        let critical = |params: &[&str]| boosts(params).on(Value::Critical, 0.0);
+        assert_eq!(critical(&["25458", "25"]), 25.0);
+        let attack = ["6386804", "6", "250", "317", "429", "250", "25458", "25"];
+        assert_eq!(critical(&attack), 0.0);
     }
 
     /// `'odar' 7 20` takes a fifth off a physical hit and nothing off a magical

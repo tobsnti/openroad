@@ -1,7 +1,9 @@
 //! What a monster casts besides the attacks it draws [F OpenVSRO, e404152d5]: the skills
 //! whose time comes ([`OwnCast`]), and those that call helpers (`'ssou'`), which some uniques
 //! cast when they lost enough of their HP ([`Calls`]). Haroeris and Seth change their shapes
-//! (`'msch'`): each has skills of its own, and only those of the shape it has are cast.
+//! (`'msch'`): each has skills of its own, and only those of the shape it has are cast. Many
+//! uniques, priests and witches have buffs and heals, for themselves or for all monsters that
+//! fight whom they fight ([`Buff::squad`](crate::refdata::Buff::squad)).
 //!
 //! The helpers stay with who called them: where it stands is their home, and whom it fights
 //! they fight. No nest has them, so nothing would take them away when it is gone: they leave
@@ -36,8 +38,8 @@ pub(crate) fn register(r: &mut Registrar) {
 struct Special {
     /// What each monster remembers, by its unique id.
     of: BTreeMap<u32, Memory>,
-    /// The calls, by the step at which the helpers come.
-    calls: BTreeMap<u64, Vec<Call>>,
+    /// What monsters cast that is no strike, by the step at which it comes.
+    casts: BTreeMap<u64, Vec<Cast>>,
     /// Who called each helper, by the helper's unique id.
     callers: BTreeMap<u32, Caller>,
     /// The chests by the unique ids of Haroeris and Seth, who call them. Nobody can strike
@@ -74,9 +76,9 @@ impl Memory {
 }
 
 #[derive(Clone, Copy)]
-struct Call {
+struct Cast {
     by: u32,
-    /// Who killed the caller, if it calls as it dies.
+    /// Who killed the caster, if it casts as it dies.
     killer: Option<u32>,
     skill: u32,
     instance: u32,
@@ -131,7 +133,7 @@ fn killed(world: &mut World, killer: u32, uid: u32) {
     };
     let skill = world.refdata().attack_skill(id, None, &Boosts::default());
     match skill.filter(AttackSkill::is_for_itself) {
-        Some(skill) => call(world, uid, &skill, Some(killer)),
+        Some(skill) => cast(world, uid, &skill, Some(killer)),
         None => combat::cast(world, uid, id, killer),
     }
 }
@@ -232,21 +234,22 @@ fn called_at(
     }
 }
 
-/// Monster `uid` calls helpers or changes its shape with `skill`. Who sees it is told (0xB070,
-/// with no target); helpers come when it has cast it, the shape changes at once. With a
-/// `killer` it calls as it dies of them.
-pub(super) fn call(world: &mut World, uid: u32, skill: &AttackSkill, killer: Option<u32>) {
-    let call = Call {
+/// Monster `uid` casts `skill`, which is for itself or helps it. Who sees it is told (0xB070,
+/// with no target); a shape changes at once, and the rest comes when it has cast it. With a
+/// `killer` it casts as it dies of them.
+pub(super) fn cast(world: &mut World, uid: u32, skill: &AttackSkill, killer: Option<u32>) {
+    let cast = Cast {
         by: uid,
         killer,
         skill: skill.cast.skill,
         instance: world.next_action(),
     };
+    let buff = world.refdata().buff(cast.skill);
     let update = ObjectActionUpdate::Success {
-        unknown: CALL_WORD,
-        skill_id: call.skill,
+        unknown: buff.map_or(CALL_WORD, |buff| buff.word()),
+        skill_id: cast.skill,
         source: uid,
-        instance: call.instance,
+        instance: cast.instance,
         target: 0,
         kind: ActionKind::None,
     };
@@ -258,32 +261,54 @@ pub(super) fn call(world: &mut World, uid: u32, skill: &AttackSkill, killer: Opt
     }
     let at = world.steps() + steps(skill.cast.casting_ms).max(1);
     let special = world.state_mut::<Special>();
-    special.of.entry(uid).or_default().lost = 0;
-    special.calls.entry(at).or_default().push(call);
+    if skill.calls {
+        special.of.entry(uid).or_default().lost = 0;
+    }
+    special.casts.entry(at).or_default().push(cast);
 }
 
 fn step(world: &mut World) {
     let now = world.steps();
-    let due = world.state_mut::<Special>().calls.remove(&now);
-    for call in due.unwrap_or_default() {
-        bring(world, call);
+    let due = world.state_mut::<Special>().casts.remove(&now);
+    for cast in due.unwrap_or_default() {
+        finish(world, cast);
     }
     if fires(now, STEPS_PER_SECOND) {
         tend(world);
     }
 }
 
-/// The helpers of `call` come up around the caller (0xB071), unless it froze since, or died of
-/// something else.
-fn bring(world: &mut World, call: Call) {
+/// Who cast `cast` is through with it (0xB071), unless it froze since, or died of something
+/// else: it helps the monster and its squad, or brings what the monster called.
+fn finish(world: &mut World, cast: Cast) {
     let now = world.steps();
-    let caller = world.monster(call.by);
-    let Some(caller) = caller.filter(|caller| {
-        let can = caller.hp > 0 && caller.still_until <= now;
-        can || call.killer.is_some()
-    }) else {
+    let able = world.monster(cast.by).is_some_and(|caster| {
+        let can = caster.hp > 0 && caster.still_until <= now;
+        can || cast.killer.is_some()
+    });
+    if !able {
         return;
+    }
+    let end = SkillEnd::Success {
+        instance: cast.instance,
+        target: 0,
+        kind: ActionKind::None,
     };
+    let seeing = world.observers(cast.by);
+    world.broadcast(&seeing, Packet::SkillEnd(end));
+    match world.refdata().buff(cast.skill) {
+        Some(buff) if buff.squad => {
+            let squad = fight::squad(world, cast.by);
+            combat::help(world, cast.by, cast.skill, &squad);
+        }
+        Some(_) => combat::help(world, cast.by, cast.skill, &[cast.by]),
+        None => bring(world, cast),
+    }
+}
+
+/// The helpers of `call` come up around the caller.
+fn bring(world: &mut World, call: Cast) {
+    let caller = world.monster(call.by).expect("it called them");
     let (at, body) = (caller.position, caller.data.radius);
     let refdata = world.refdata();
     let strikes = refdata.monster_attacks(caller.ref_id, caller.data.rarity & 0xf);
@@ -298,13 +323,6 @@ fn bring(world: &mut World, call: Call) {
     let kinds: Vec<_> = row.helpers().collect();
     let own = refdata.code_name(caller.ref_id).unwrap_or_default();
     let (own, skill) = (own.to_owned(), row.code_name().to_owned());
-    let end = SkillEnd::Success {
-        instance: call.instance,
-        target: 0,
-        kind: ActionKind::None,
-    };
-    let seeing = world.observers(call.by);
-    world.broadcast(&seeing, Packet::SkillEnd(end));
     for (kind, (model, class, least, most)) in kinds.into_iter().enumerate() {
         let refdata = world.refdata();
         let Some(mut data) = refdata.monster(model) else {
@@ -412,6 +430,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::boosts::Value;
     use crate::features::testing::fight::{against, lair, monster_row, MANGNYANG, MONSTERS};
     use crate::features::testing::{character, row, steps};
     use crate::monster::entity;
@@ -471,9 +490,12 @@ mod tests {
         assert_eq!(casts, [false, false, true, false, true]);
     }
 
-    /// The row of a skill `id` that costs no time, of the type `kind`, with `params`.
+    /// The row of a skill `id` that costs no time, of the type `kind`, with `params`. One with
+    /// `'dura'` runs.
     fn skill(id: &str, kind: &str, params: &[&str]) -> String {
-        let columns = [(1, id), (8, "2"), (21, "10"), (66, "100"), (67, kind)];
+        let runs = ["0", "3"][usize::from(params.contains(&"1685418593"))];
+        let columns = [(1, id), (2, id), (8, "2"), (21, "10"), (66, "100")];
+        let columns = [&columns[..], &[(67, kind), (68, runs)]].concat();
         let params = (69..).zip(params.iter().copied());
         row(119, &columns.into_iter().chain(params).collect::<Vec<_>>())
     }
@@ -504,7 +526,7 @@ mod tests {
         assert_eq!(chosen(&mut world), [(161, None), (162, Some(1))].into());
         let all = world.refdata().monster_attacks(1933, 0);
         let turning = all.iter().find(|skill| skill.turns.is_some()).unwrap();
-        call(&mut world, mob, turning, None);
+        cast(&mut world, mob, turning, None);
         assert_eq!(chosen(&mut world), [(163, None)].into());
         let shown = entity(mob, world.monster(mob).unwrap(), &world);
         let shown = shown.interaction.unwrap();
@@ -553,7 +575,7 @@ mod tests {
         refdata.add_shapes(tables).unwrap();
         let (mut world, _, hero, mob) = against(refdata, character("Hero", 985.0, 1419.0));
         let all = world.refdata().monster_attacks(1933, 0);
-        call(&mut world, mob, &all[0], None);
+        cast(&mut world, mob, &all[0], None);
         steps(&mut world, 1);
         let chest = world.monsters().find(|(uid, _)| *uid != mob);
         let (chest, at) = chest.map(|(uid, chest)| (uid, chest.position)).unwrap();
@@ -602,6 +624,55 @@ mod tests {
         }
         steps(&mut world, STEPS_PER_SECOND);
         assert_eq!(world.monsters().count(), 0);
+    }
+
+    /// What a monster does for its side is on all that fight whom it fights, until they die. Who
+    /// sees them later is shown it, and no heal gives more than they lost.
+    #[test]
+    fn a_monster_helps_who_fights_its_foe() {
+        let others = MANGNYANG.replace("1933", "1954").repeat(2);
+        let mut refdata = lair(&[MANGNYANG, &others].concat(), "0");
+        let own = [(77, "27"), (78, "2"), (83, "162")];
+        let own = monster_row(MONSTERS[0], &own);
+        refdata.add_characters(&own).unwrap();
+        // `'efr'` of the shape 7 with `'dura'` and `'dru'`, and with `'heal'`.
+        let squad = ["6645362", "1", "7", "100", "5", "0", "1"];
+        let runs = ["1685418593", "300000", "6582901", "30", "30"];
+        let heals = ["1751474540", "10", "50", "0", "0"];
+        for (id, kind, params) in [("162", "66", runs), ("163", "72", heals)] {
+            let own = skill(id, kind, &[squad.as_slice(), &params].concat());
+            refdata.add_skills(&own).unwrap();
+        }
+        let (mut world, _, hero, _) = against(refdata, character("Hero", 985.0, 1419.0));
+        let all = world.monsters().map(|(uid, monster)| (monster.ref_id, uid));
+        let all: Vec<_> = all.collect::<BTreeSet<_>>().into_iter().collect();
+        let [(_, mob), (_, other), (_, idle)] = all[..] else {
+            panic!("three are there");
+        };
+        world.monster_mut(idle).unwrap().tactics.aggressive = false;
+        for uid in [mob, other] {
+            fight::open(&mut world, uid, hero);
+        }
+        steps(&mut world, STEPS_PER_SECOND);
+        let on = |world: &World| {
+            [mob, other, idle].map(|uid| world.boosts(uid).on(Value::PhyDamage, 0.0))
+        };
+        assert_eq!(on(&world), [30.0, 30.0, 0.0]);
+        let shown = entity(other, world.monster(other).unwrap(), &world);
+        let shown = shown.state.unwrap().buffs;
+        let shown = shown.iter().map(|buff| buff.ref_skill_id);
+        assert_eq!(shown.collect::<Vec<_>>(), [162]);
+
+        let whole = world.monster(other).unwrap().data.max_hp;
+        for (uid, hp) in [(mob, 1), (other, whole - 20)] {
+            world.monster_mut(uid).unwrap().hp = hp;
+        }
+        combat::help(&mut world, mob, 163, &[mob, other]);
+        let hp = [mob, other].map(|uid| world.monster(uid).unwrap().hp);
+        assert_eq!(hp, [38, whole]);
+
+        combat::slay(&mut world, Some(hero), other);
+        assert_eq!(on(&world), [30.0, 0.0, 0.0]);
     }
 
     /// The jars of a tomb have six skills for it, of which one weighs half of a hundred.
