@@ -65,8 +65,8 @@ pub fn on_stats_update(
 
 /// Apply 0x304E `StatPoints`: the authoritative stat-point wallet.
 ///
-/// Also the one consumer that reports the kinds nothing uses, 16 and every
-/// `Other` kind, all [U]: the first of each kind warns, repeats go to debug.
+/// Also the one consumer that reports the kinds nothing uses, every `Other` kind, all [U]: the
+/// first of each kind warns, repeats go to debug.
 pub fn on_points_update(
     mut reader: MessageReader<CharacterPointsUpdate>,
     mut stats: ResMut<PlayerStats>,
@@ -80,11 +80,11 @@ pub fn on_points_update(
                 }
                 continue;
             }
-            // the inventory, the underbar and the mini info take these
+            // the inventory, the underbar, the mini info and the war for the shrines take these
             CharacterPointsUpdate::Gold { .. }
             | CharacterPointsUpdate::Sp { .. }
-            | CharacterPointsUpdate::Berserk { .. } => continue,
-            CharacterPointsUpdate::Kind16 { .. } => 16,
+            | CharacterPointsUpdate::Berserk { .. }
+            | CharacterPointsUpdate::Kind16 { .. } => continue,
             CharacterPointsUpdate::Other { kind } => *kind,
         };
         if unused.insert(kind) {

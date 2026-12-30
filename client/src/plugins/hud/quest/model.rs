@@ -366,7 +366,11 @@ pub fn quest_detail<'a>(
             .objective_keys
             .iter()
             .map(|key| ObjectiveLine {
-                text: speech(key).unwrap_or(key).replace(" (%d)", ""),
+                text: speech(key)
+                    .unwrap_or(key)
+                    .replace("(%d)", "")
+                    .trim_end()
+                    .to_string(),
                 done: true,
             })
             .collect(),
@@ -486,6 +490,22 @@ mod test {
         );
         assert_eq!(detail.follow_ups, ["General's Second Request"]);
         assert_eq!(detail.reward, Some(reward));
+    }
+
+    /// Some sentences of the player's data have no space before the counter.
+    #[test]
+    fn a_finished_quest_shows_no_counter_with_or_without_a_space() {
+        let table = table();
+        let speech = |key: &str| match key {
+            "SN_CON_QNO_CH_GENARAL_1_01" => Some("Hunt 10 wolves (%d)"),
+            "SN_CON_QNO_CH_GENARAL_1_02" => Some("Collect 5 pelts(%d)"),
+            _ => None,
+        };
+        let detail = quest_detail(Some(&table), speech, |_| None, None, 57);
+        assert_eq!(
+            lines(&detail),
+            [("Hunt 10 wolves", true), ("Collect 5 pelts", true)]
+        );
     }
 
     fn lines(detail: &QuestDetail) -> Vec<(&str, bool)> {
