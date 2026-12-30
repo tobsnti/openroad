@@ -74,6 +74,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use packets::agent::barena::ArenaKind;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
@@ -469,6 +470,38 @@ fn answer(command: &str, running: &Running) -> Value {
             match turned {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
+        Some("arena") => {
+            let usage =
+                || json!({"ok": false, "error": "usage: arena <random|party|guild|job> [now]"});
+            let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+            let kind = match args.first() {
+                Some(&"random") => ArenaKind::Random,
+                Some(&"party") => ArenaKind::Party,
+                Some(&"guild") => ArenaKind::Guild,
+                Some(&"job") => ArenaKind::Job,
+                _ => return usage(),
+            };
+            let turned = match args[1..] {
+                [] => running.act(move |world| server::open_arena(world, kind)),
+                ["now"] => running.act(move |world| server::hurry_arena(world, kind)),
+                _ => return usage(),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already, or there is no arena"}),
+            }
+        }
+        Some("flagwar") => {
+            let turned = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
+                [] => running.act(server::open_flag_war),
+                ["now"] => running.act(server::hurry_flag_war),
+                _ => return json!({"ok": false, "error": "usage: flagwar [now]"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already, or there is no cave"}),
             }
         }
         Some(what @ ("applications" | "taxes")) => {

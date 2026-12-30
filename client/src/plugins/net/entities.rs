@@ -59,7 +59,8 @@ pub struct CharacterRef(pub u32);
 /// Interaction option ids a talkable NPC advertises in its spawn record.
 /// NOTE: playtests showed these are NOT a reliable dialog-option list (city
 /// guards advertise trade-ish bits) — the dialog derives its options from
-/// the shop/teleport/speech tables and only logs these.
+/// the shop/teleport/speech tables and only logs these. That there are none is
+/// reliable. A gate has no such list.
 #[derive(Component, Clone, Debug)]
 pub struct NpcTalkOptions(pub Vec<u8>);
 

@@ -1,4 +1,6 @@
 pub mod academy;
+pub mod arena;
+pub mod flag_war;
 pub mod former_jobs;
 pub mod guild;
 pub mod guild_level;
@@ -27,6 +29,8 @@ impl Plugin for NpcDialogPlugin {
             .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
             .init_resource::<winch::WinchGate>()
+            .init_resource::<arena::ArenaManager>()
+            .init_resource::<flag_war::FlagWarHost>()
             .init_resource::<taxes::NpcTax>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
@@ -34,6 +38,8 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenConsignment>()
             .add_message::<model::OpenGrant>()
             .add_message::<academy::FoundAcademy>()
+            .add_message::<arena::ChooseArena>()
+            .add_message::<flag_war::ChooseFlagWar>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()

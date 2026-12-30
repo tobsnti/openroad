@@ -2,8 +2,8 @@
 //! devil over both, and a cape or the suit of a job over all of them.
 //!
 //! The original has this in `charactervisualchange.txt`. A row names the places of the body
-//! that a piece takes (`Slot`) and its turn (`Priority`: suits 10, capes 60, costumes from
-//! 70, armour 250). A piece whose place is taken when its turn comes does not appear.
+//! that a piece takes (`Slot`) and its turn (`Priority`: suits 10, the dress of a side 40, capes
+//! 60, costumes from 70, armour 250). A piece whose place is taken when its turn comes does not appear.
 //! [`Worn::hides`] is what comes of these rows.
 
 use bevy::prelude::*;
@@ -40,6 +40,8 @@ pub enum Worn {
     Devil,
     /// A cape of the free battle, or a suit that leaves the armour in sight, as a trader's.
     Cape,
+    /// The dress of a side in a fortress war, by the material set that is its colour.
+    Side(u32),
     /// A suit from head to foot, as a thief's.
     Suit,
 }
@@ -75,6 +77,9 @@ impl Worn {
                 ];
                 looks.contains(&other) || matches!(other, Self::Armour(_))
             }
+            Self::Side(_) => {
+                !matches!(other, Self::Side(_) | Self::Suit) && !other.is_never_covered()
+            }
             Self::Cape => {
                 let looks = [
                     Self::Hat,
@@ -89,6 +94,14 @@ impl Worn {
             Self::Dress => matches!(other, Self::Armour(_)),
             Self::Attachment => other == Self::Flag,
             _ => false,
+        }
+    }
+
+    /// Which of the material sets of its model it has.
+    pub(super) fn material_set(self) -> u32 {
+        match self {
+            Self::Side(number) => number,
+            _ => 0,
         }
     }
 
@@ -343,6 +356,8 @@ mod tests {
             [Helmet, MAIL, Cape]
         );
         assert_eq!(seen(&[Weapon, Helmet, MAIL, Dress, Suit]), [Weapon, Suit]);
+        assert_eq!(seen(&[Shield, Hat, MAIL, Cape, Side(3)]), [Shield, Side(3)]);
+        assert_eq!(seen(&[Side(3), Suit]), [Suit]);
     }
 
     #[test]

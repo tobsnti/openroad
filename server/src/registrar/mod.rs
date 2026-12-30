@@ -25,6 +25,7 @@ use std::panic::Location;
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::guild::GuildMember;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
@@ -87,6 +88,7 @@ pub struct Registrar {
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
+    selects: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
@@ -101,6 +103,7 @@ pub struct Registrar {
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
+    flag_war: Option<fn(&World, u32, u32) -> Option<FlagWarOffer>>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -146,6 +149,7 @@ pub struct Registrar {
     guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
+    matches: Option<(InMatch, Raises)>,
     fortress_npcs: Option<(TaxPercent, TaxIncome, Serves)>,
     captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
@@ -194,6 +198,8 @@ type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WarPartOf = fn(&World, u32) -> Option<WarPart>;
+type InMatch = fn(&World, u32) -> Option<bool>;
+type Raises = fn(&mut World, u32) -> bool;
 type TaxPercent = fn(&World, u32, Option<u32>) -> i16;
 type TaxIncome = fn(&mut World, u32, u64);
 type Serves = fn(&World, u32, u8) -> bool;
@@ -805,6 +811,12 @@ impl Registrar {
         self.trades.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of the NPC that it selects, after it
+    /// was told what that offers.
+    pub fn on_select(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
+        self.selects.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character whose talk with an NPC ends, or whose
     /// time at a menu of it, and of the NPC. It is still at it by then.
     pub fn on_talk_end(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
@@ -879,6 +891,13 @@ impl Registrar {
     /// a gate building offers [F OpenVSRO, e404152d5].
     pub fn greeting(&mut self, greeting: fn(&World, uid: u32, npc: u32) -> Vec<u8>) {
         self.greetings.push(greeting);
+    }
+
+    /// What the NPC `npc` has of Capture the Flag for the character `uid`, by their unique ids.
+    /// It stands behind what the NPC offers too (0xB045) [F OpenVSRO, e404152d5].
+    pub fn flag_war(&mut self, offer: fn(&World, uid: u32, npc: u32) -> Option<FlagWarOffer>) {
+        let other = self.flag_war.replace(offer);
+        assert!(other.is_none(), "two modules have Capture the Flag");
     }
 
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
@@ -1106,6 +1125,15 @@ impl Registrar {
     pub fn fortress_war(&mut self, in_war: InWar, comes_back: WarReturn, part: WarPartOf) {
         let other = self.fortress_war.replace((in_war, comes_back, part));
         assert!(other.is_none(), "two modules have the war");
+    }
+
+    /// The matches of the arenas, for the modules that do not have them: `in_match` says of a
+    /// character or a monster whether the match that it is in goes on, and `None` if it is in
+    /// none. `raises` has the match bring back the dead character `uid`, whose client asks to get
+    /// up, and says whether it does. One module says so.
+    pub(crate) fn matches(&mut self, in_match: InMatch, raises: Raises) {
+        let other = self.matches.replace((in_match, raises));
+        assert!(other.is_none(), "two modules have the matches");
     }
 
     /// What the fortresses have to say to the NPCs in them and in their towns. `percent` says what
@@ -1641,6 +1669,20 @@ impl World {
         modules.flat_map(|topics| topics(self, uid, npc)).collect()
     }
 
+    /// What the NPC `npc` has of Capture the Flag for the character `uid`
+    /// ([`Registrar::flag_war`]).
+    pub(crate) fn flag_war(&self, uid: u32, npc: u32) -> Option<FlagWarOffer> {
+        self.registrar().flag_war?(self, uid, npc)
+    }
+
+    /// Tells the modules that the character `uid` selected the NPC `npc`
+    /// ([`Registrar::on_select`]).
+    pub(crate) fn npc_selected(&mut self, uid: u32, npc: u32) {
+        for hook in &self.registrar().selects {
+            hook(self, uid, npc);
+        }
+    }
+
     /// What the character `uid` hears of the NPC `npc` as it selects it
     /// ([`Registrar::greeting`]).
     pub(crate) fn greeting(&self, uid: u32, npc: u32) -> Vec<u8> {
@@ -1915,6 +1957,19 @@ impl World {
     pub(crate) fn war_return(&mut self, uid: u32) -> Option<Position> {
         let (_, comes_back, _) = self.registrar().fortress_war?;
         self.in_war(uid).then(|| comes_back(self, uid)).flatten()
+    }
+
+    /// Whether the match goes on that the character or the monster `uid` is in, if it is in one
+    /// ([`Registrar::matches`]).
+    pub(crate) fn in_match(&self, uid: u32) -> Option<bool> {
+        let (in_match, _) = self.registrar().matches?;
+        in_match(self, uid)
+    }
+
+    /// Whether a match brings back the dead character `uid` ([`Registrar::matches`]).
+    pub(crate) fn raises(&mut self, uid: u32) -> bool {
+        let matches = self.registrar().matches;
+        matches.is_some_and(|(_, raises)| raises(self, uid))
     }
 
     /// The character `uid` throws something at what it has selected, to catch a monster of the

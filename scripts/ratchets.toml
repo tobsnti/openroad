@@ -55,7 +55,7 @@ regex = 'Val::Px\('
 # (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 395
+grenze = 391
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -277,7 +277,7 @@ gruppe = "ui"
 glob = ["client/src/plugins/**/*.rs", "client/src/features/**/*.rs", "client/src/scenes/**/*.rs"]
 regex = '\bJMXV2DT\b'
 je_datei = true
-grenze = 3
+grenze = 2
 ziel = 0
 herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }

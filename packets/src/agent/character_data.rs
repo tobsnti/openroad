@@ -809,7 +809,9 @@ pub struct PlayerExtras {
     /// exactly 1 `[V original handler]`.
     #[sro_packet(when = "transport_flag == 1")]
     pub transport_id: Option<u32>,
-    pub pvp_flag: u8,
+    /// The [`ArenaSide::byte`](crate::agent::barena::ArenaSide::byte) of the team it fights in
+    /// [F OpenVSRO, e404152d5].
+    pub team: u8,
     /// The hints that the character has seen
     /// ([`crate::agent::guide::GameGuideFlagRequest`]).
     pub guide_flag: u64,
@@ -2597,7 +2599,7 @@ mod test {
         let extras = info.extras.expect("extras");
         assert_eq!(extras.jid, 77);
         assert!(extras.gm);
-        assert_eq!(extras.pvp_flag, 0xFF);
+        assert_eq!(extras.team, 0xFF);
         assert_eq!(extras.transport_id, None);
     }
 
@@ -3163,7 +3165,7 @@ mod test {
             transport_flag: 1,
             in_combat: 0,
             transport_id: Some(42),
-            pvp_flag: 0xFF,
+            team: 0xFF,
             guide_flag: 0,
             jid: 77,
             gm: true,

@@ -256,7 +256,7 @@ impl AttachResource {
             // A resource can carry no material set at all: the corpus ships
             // 221-byte stub `.bsr` files.
             let Some((material_set, material_set_path)) = resource
-                .material_set(0)
+                .material_set(self.worn.material_set())
                 .and_then(|handle| handle.path().map(|path| (handle, path)))
             else {
                 debug!(

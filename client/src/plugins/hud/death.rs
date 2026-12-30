@@ -34,6 +34,7 @@ use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::net::siege::{FortressHolders, FortressWar};
 use crate::plugins::player::Player;
+use crate::plugins::teams::Team;
 use crate::scenes::intro_v2::fill_placeholders;
 
 /// The section of `ifmessagebox.txt`, and the `ID`s of the controls in it.
@@ -82,6 +83,7 @@ const SPECIFIED_POINT_LABEL: (&str, &str) = (
     "UIIT_MSG_MSGBOX_REBIRTH_POINT_BUTTON",
     "Resurrect at the specified point.",
 );
+const CAMP_LABEL: (&str, &str) = ("UIIT_MSG_FLAGWAR_GO_TO_REVIVAL", "Resurrect at your camp.");
 
 /// Who falls in the war for a fortress cannot come back for so long [F OpenVSRO, e404152d5].
 const WAR_WAIT: Duration = Duration::from_secs(15);
@@ -153,12 +155,14 @@ impl PlayerDeath {
 
 /// What the two buttons say, and what each asks of the server. The left one always
 /// asks for the return point: after a death in free battle the server raises the
-/// character on the spot all the same.
+/// character on the spot all the same, and in a team in the camp of that.
 fn ways_up(
     cause: u8,
     highest_level: u8,
+    in_team: bool,
 ) -> [((&'static str, &'static str), Option<GetUpRequest>); 2] {
     let left = match cause {
+        _ if in_team => CAMP_LABEL,
         CharacterDied::FREE_BATTLE => PRESENT_POINT_LABEL,
         _ => SPECIFIED_POINT_LABEL,
     };
@@ -212,6 +216,7 @@ pub fn sync_death_window(
     open: Query<Entity, With<DeathWindowRoot>>,
     vitals: Res<PlayerVitals>,
     records: Query<&CharacterInfo, With<Player>>,
+    in_team: Query<(), (With<Player>, With<Team>)>,
     side: WarSide,
     mut boxes: MessageBoxes,
 ) {
@@ -256,7 +261,7 @@ pub fn sync_death_window(
 
     let record = records.single().ok().and_then(|info| info.stats);
     let highest_level = record.map_or(0, |stats| stats.max_level).max(vitals.level);
-    let [left, right] = ways_up(death.cause, highest_level);
+    let [left, right] = ways_up(death.cause, highest_level, !in_team.is_empty());
     let word = |(key, english): (&str, &str)| boxes.tables.ui_strings.get_plain_or(key, english);
     let choose = if at_war {
         let [wait, itself] = WAR_LINES.map(word);
@@ -404,6 +409,7 @@ pub fn cleanup_death_window(
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::barena::ArenaSide;
     use packets::agent::guild::GuildData;
 
     use super::*;
@@ -500,6 +506,17 @@ mod tests {
             assert_eq!(boxes.iter(world).count(), 0, "{caption}");
             assert!(world.resource::<PlayerDeath>().dead, "still locked");
         }
+    }
+
+    /// Also after a death by a foe, which else ends on the spot.
+    #[test]
+    fn who_fights_in_a_team_comes_back_in_its_camp() {
+        let mut app = dead(CharacterDied::FREE_BATTLE, 90);
+        app.world_mut().spawn((Player, Team(ArenaSide::A)));
+        app.world_mut().resource_mut::<PlayerDeath>().set_changed();
+        app.update();
+        let caption = text_on(app.world_mut(), LEFT);
+        assert_eq!(caption.as_deref(), Some("Resurrect at your camp."));
     }
 
     /// The Reds hold the fortress, the Greens defend it with them, and the Blues attack.

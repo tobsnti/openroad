@@ -1,364 +1,268 @@
-//! The in-match arena overlays — `res_ui/arena_game_score.2dt` (the score
-//! strip) and `res_ui/arena_game_rank.2dt` (the 5-row rank board).
+//! The points of the two teams while the player fights in an arena and, in the game for points,
+//! who has most of them.
 //!
-//! Idea: these two files are **one widget shipped as two descriptors**. The
-//! strip's root `(515,228,252,23)` is x-identical to and 5 px below the board's
-//! root `(515,223,252,136)`, and the strip's slot rect equals the board's first
-//! row *exactly* (`docs/re/ui/hud-arena-windows.md` §3.5 — the strongest
-//! structural fact in that unit): the strip is the board's header row shipped
-//! standalone for the no-board case. So this module builds **one** panel and
-//! places the strip inside it at the offset the two roots' own coordinates
-//! give, rather than laying either of them out twice.
-//!
-//! Like `hud::free_pvp`, no rect is transcribed: both descriptors are loaded
-//! through the asset server and walked, so the layout stays the data's. Where
-//! the data is silent this module stays silent too — the four statics in a
-//! rank row carry no `Text` key and no art at all (§3.4), so they are filled
-//! from [`ArenaState`] and nothing else is invented.
-//!
-//! Stated deviations (ADR 0009):
-//!
-//! * **Anchored top-centre instead of the authored `(515,223)`.** That origin
-//!   is a point on the original's 1024x768 canvas — the corpus proves as much
-//!   (§3.6: 9 of 42 files place children outside their own root) — and pinning
-//!   it absolutely would misplace the board at every other resolution. The
-//!   panel-internal geometry, including the strip's 5 px offset, is exactly as
-//!   authored.
-//! * **TTF text in the digit and name cells**, not the original's bitmap digit
-//!   art. The descriptor names no art for any of them (§3.4, §3.5) — the
-//!   original draws them in code from an atlas we have not identified — so
-//!   drawing them as text is the honest option, and it is also the only one
-//!   that renders a three-digit score.
-//! * **The left digit pair is drawn as one field** spanning both cells. Ids
-//!   10/11 overlap by 7 px and the data cannot distinguish "tens/units with
-//!   kerning" from "mutually exclusive pair" (§3.5 `[U]` 3); one field over
-//!   their union commits to neither reading.
-//! * **The team crest cell is left empty.** The arena ships
-//!   `gil_arena_{tiger,dragon}_team.ddj` and nothing ties tiger/dragon to the
-//!   wire's `Red = 0` / `Blue = 1`. Drawing a guessed crest would be a fidelity
-//!   claim we cannot make; the row still names and scores its player.
+//! Idea: `res_ui/arena_game_score.2dt` and `arena_game_rank.2dt` only name the places. What
+//! belongs there is filled in before they are drawn: the crest of each team, and its points, which
+//! grow away from the middle. Both panels hang below the minimap [F OpenVSRO, e404152d5].
 
-use crate::plugins::hud::art::art_path;
-use crate::plugins::hud::layer;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
+use packets::agent::barena::{ArenaGame, ArenaRank, ArenaSide};
+use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
 
-use crate::assets::resinfo::interface_text::font_index_px;
-use crate::assets::twodt::{EntryExt, Jmxv2dtType, TwoDtAsset, JMXV2DT};
+use super::digits::Digits;
+use super::{ArenaState, Fight};
+use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::layer;
+use crate::plugins::hud::layout::spawn_node;
+use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-use super::{ArenaRankRow, ArenaState};
+const SCORE: &str = "media://res_ui/arena_game_score.2dt";
+const RANKING: &str = "media://res_ui/arena_game_rank.2dt";
+/// From the right edge of the screen to the left side of both, and from its top to theirs.
+const RIGHT: f32 = 262.0;
+const SCORE_TOP: f32 = 258.0;
+const RANKING_TOP: f32 = 288.0;
 
-/// The two descriptors, as the exe spells them (`res_ui\<file>.2dt`).
-const RANK_DESCRIPTOR: &str = "media://res_ui/arena_game_rank.2dt";
-const SCORE_DESCRIPTOR: &str = "media://res_ui/arena_game_score.2dt";
-/// A `.2dt` names no font (`docs/formats/newinterface-2dt.md`, "No font field"): its words are in
-/// the usual one.
-const FONT: f32 = font_index_px(0);
+// The controls of the score, from left to right.
+const POINTS_B: i32 = 10;
+const CREST_B: i32 = 11;
+const COLON: i32 = 12;
+const CREST_A: i32 = 13;
+const POINTS_A: i32 = 14;
+// Those in a row of the ranking.
+const PLACE: i32 = 100;
+const CREST: i32 = 101;
+const NAME: i32 = 102;
+const POINTS: i32 = 103;
 
-#[derive(Resource)]
-struct ArenaBoardDescriptors {
-    rank: Handle<TwoDtAsset>,
-    score: Handle<TwoDtAsset>,
-}
+const SMALL: Digits = Digits {
+    art: r"interface\guild\gil_small_count",
+    size: (12, 24),
+};
 
 #[derive(Component)]
-pub struct ArenaBoard;
+struct ArenaPanel;
 
-/// The board's rows, top to bottom. Sorted by `y`, never by record index —
-/// the same trap `frpvp.2dt` documents.
-fn rank_rows(descriptor: &JMXV2DT) -> Vec<&crate::assets::twodt::Jmxv2dtEntry> {
-    let mut rows: Vec<_> = descriptor
-        .entries()
-        .iter()
-        .filter(|entry| entry.ni_type() == Some(Jmxv2dtType::CNIFSlot))
-        .collect();
-    rows.sort_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y));
-    rows
+fn crest(side: ArenaSide) -> Art {
+    let animal = match side {
+        ArenaSide::A => "blue_tiger",
+        ArenaSide::B => "red_dregon",
+    };
+    Art::Image(format!(r"interface\guild\gil_{animal}.ddj"))
 }
 
-/// A row's four cells (rank number, crest, name, score), left to right. The
-/// descriptor gives them no names and no keys, so their order in `x` is the
-/// only thing that identifies them — which is exactly how §3.4 read them.
-fn row_cells<'a>(
-    descriptor: &'a JMXV2DT,
-    row_id: u32,
-) -> Vec<&'a crate::assets::twodt::Jmxv2dtEntry> {
-    let mut cells: Vec<_> = descriptor.children_of(row_id).collect();
-    cells.sort_by(|a, b| a.rect().min.x.total_cmp(&b.rect().min.x));
-    cells
-}
-
-/// The score strip's five statics as `(left field, separator, right field)`,
-/// in the strip's own absolute space.
-///
-/// Read as pixels rather than as ids (§3.5): two 19x19 cells, a taller 12x24
-/// glyph, two more 19x19 cells. The separator is the middle one by `x`, and
-/// each score field is the union of the pair on its side — see the module
-/// note on the 7 px overlap.
-fn score_fields(descriptor: &JMXV2DT) -> Option<(Rect, Rect, Rect)> {
-    let slot = descriptor
-        .entries()
-        .iter()
-        .find(|entry| entry.ni_type() == Some(Jmxv2dtType::CNIFSlot))?;
-    score_layout(
-        descriptor
-            .children_of(slot.id())
-            .map(|entry| entry.rect())
-            .collect(),
-    )
-}
-
-/// The geometry half of [`score_fields`], separated so it can be checked
-/// against the authored rects without an asset server.
-fn score_layout(mut cells: Vec<Rect>) -> Option<(Rect, Rect, Rect)> {
-    if cells.len() != 5 {
-        return None;
+fn fill_score(panel: &mut LayoutNode, (a, b): (u32, u32)) {
+    for row in &mut panel.children {
+        let mut numbers = Vec::new();
+        for control in &mut row.children {
+            match control.id {
+                POINTS_B => numbers.extend(SMALL.write(control, b, true)),
+                CREST_B => control.art = crest(ArenaSide::B),
+                COLON => control.art = SMALL.colon(),
+                CREST_A => control.art = crest(ArenaSide::A),
+                POINTS_A => numbers.extend(SMALL.write(control, a, false)),
+                _ => {}
+            }
+        }
+        row.children.extend(numbers);
     }
-    cells.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
-    let union = |a: Rect, b: Rect| Rect::from_corners(a.min.min(b.min), a.max.max(b.max));
-    Some((
-        union(cells[0], cells[1]),
-        cells[2],
-        union(cells[3], cells[4]),
-    ))
 }
 
-fn load_descriptors(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(ArenaBoardDescriptors {
-        rank: asset_server.load(RANK_DESCRIPTOR),
-        score: asset_server.load(SCORE_DESCRIPTOR),
-    });
+fn fill_ranking(panel: &mut LayoutNode, best: &[ArenaRank]) {
+    for (row, (rank, place)) in panel.children.iter_mut().zip(best.iter().zip(1..)) {
+        for control in &mut row.children {
+            match control.id {
+                PLACE => control.text_key = Some(format!("{place}.")),
+                CREST => {
+                    let side = ArenaSide::from_byte(rank.team);
+                    control.art = side.map_or(Art::None, crest);
+                }
+                NAME => control.text_key = Some(rank.name.clone()),
+                POINTS => control.text_key = Some(rank.points.to_string()),
+                _ => {}
+            }
+        }
+    }
 }
 
-/// Build (or rebuild) the overlay whenever the arena state or the descriptors
-/// change. Without the descriptors there is no board: the layout is the data's
-/// and we carry no transcribed fallback of it.
-fn rebuild_board(
+/// Draws the panels anew when what they show or their files change.
+fn draw(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     fonts: Res<FontAssets>,
-    descriptors: Res<Assets<TwoDtAsset>>,
-    handles: Option<Res<ArenaBoardDescriptors>>,
+    tables: Res<Tables>,
+    files: Res<Assets<TwoDtAsset>>,
+    mut handles: Local<Option<[Handle<TwoDtAsset>; 2]>>,
     state: Res<ArenaState>,
-    boards: Query<Entity, With<ArenaBoard>>,
-    cameras: Query<Entity, With<Camera2d>>,
+    panels: Query<Entity, With<ArenaPanel>>,
+    camera: Single<Entity, With<Camera2d>>,
 ) {
-    if !(state.is_changed() || descriptors.is_changed()) {
+    if !state.is_changed() && !files.is_changed() {
         return;
     }
-    for board in boards.iter() {
-        commands.entity(board).despawn();
+    for panel in &panels {
+        commands.entity(panel).despawn();
     }
-    if !state.board_visible() {
+    let Some(fight) = &state.fight else {
         return;
+    };
+    let [score, ranking] =
+        handles.get_or_insert_with(|| [SCORE, RANKING].map(|path| asset_server.load(path)));
+    let Fight { points, best, .. } = fight;
+    let mut panels = Vec::new();
+    if let Some(mut panel) = files.get(&*score).and_then(|file| panel(SCORE, file)) {
+        fill_score(&mut panel, *points);
+        panels.push((panel, SCORE_TOP));
     }
-    let (Some(handles), Ok(camera)) = (handles, cameras.single()) else {
-        return;
-    };
-    let (Some(rank), Some(score)) = (
-        descriptors.get(&handles.rank),
-        descriptors.get(&handles.score),
-    ) else {
-        return;
-    };
-    let (Some(rank_root), Some(score_root)) = (rank.root(), score.root()) else {
-        return;
-    };
-
+    if let Some(mut panel) = files.get(&*ranking).and_then(|file| panel(RANKING, file)) {
+        fill_ranking(&mut panel, best);
+        panels.extend((fight.game == ArenaGame::Score).then_some((panel, RANKING_TOP)));
+    }
     let s = hud_scale();
-    // Both files place their rects in the ONE flat design space (§3.6), so the
-    // strip's 5 px offset from the board falls out of its own coordinates the
-    // moment both are expressed relative to the board's root. Nothing about
-    // the relationship between the two files is transcribed here.
-    let origin = rank_root.rect().min;
-
-    let node = |rect: Rect| Node {
-        position_type: PositionType::Absolute,
-        left: Val::Px((rect.min.x - origin.x) * s),
-        top: Val::Px((rect.min.y - origin.y) * s),
-        width: Val::Px(rect.width() * s),
-        height: Val::Px(rect.height() * s),
-        ..default()
-    };
-    let label = |text: String, color: Color, justify: Justify| {
-        (
-            Text::new(text),
-            TextFont {
-                font: fonts.nine.clone().into(),
-                font_size: FontSize::Px(text_px(FONT, s)),
-                ..default()
-            },
-            TextColor(color),
-            TextLayout::justify(justify),
+    let font = TextFont::from(fonts.nine.clone());
+    for (panel, top) in &panels {
+        let place = Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px((RIGHT - panel.rect.w as f32) * s),
+            top: Val::Px(top * s),
+            width: Val::Px(panel.rect.w as f32 * s),
+            height: Val::Px(panel.rect.h as f32 * s),
+            ..default()
+        };
+        let holder = commands.spawn((
+            ArenaPanel,
+            Name::from("Arena Panel"),
+            place,
+            layer::STANDING,
+            UiTargetCamera(*camera),
             Pickable::IGNORE,
-        )
-    };
-
-    let size = rank_root.rect().size();
-    let board = commands
-        .spawn((
-            ArenaBoard,
-            Name::from("Arena Board"),
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(8.0 * s),
-                left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-size.x * s / 2.0)),
-                width: Val::Px(size.x * s),
-                height: Val::Px(size.y * s),
-                ..default()
-            },
-            layer::MESSAGE,
-            UiTargetCamera(camera),
-            Pickable::IGNORE,
-        ))
-        .id();
-
-    // The board's frame — `interface\guild\gil_list_frame.ddj`, which the arena
-    // borrows from the guild window (§3.4: directory != ownership).
-    if !rank_root.background().is_empty() {
-        commands.entity(board).with_child((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            ImageNode {
-                image: asset_server.load(art_path(rank_root.background())),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
+            DespawnOnExit(SceneState::GameWorld),
         ));
-    }
-
-    // The score strip: red score, separator, blue score.
-    if let Some((left, separator, right)) = score_fields(score) {
-        let colour = score_root.color();
-        for (rect, text) in [
-            (left, state.score.red.to_string()),
-            (separator, ":".to_string()),
-            (right, state.score.blue.to_string()),
-        ] {
-            commands.entity(board).with_child((
-                node(rect),
-                Pickable::IGNORE,
-                children![label(text, colour, Justify::Center)],
-            ));
-        }
-    }
-
-    // The rank rows. The authored 5 are a viewport: rows beyond what the
-    // server sent are simply not drawn, and rows beyond the authored 5 wait
-    // for the scrolled list this slice does not build.
-    for (row, entry) in rank_rows(rank).iter().zip(state.ranks.iter()) {
-        let cells = row_cells(rank, row.id());
-        let texts = row_texts(entry, cells.len());
-        for (cell, text) in cells.iter().zip(texts) {
-            let Some(text) = text else { continue };
-            commands.entity(board).with_child((
-                node(cell.rect()),
-                Pickable::IGNORE,
-                children![label(text, cell.color(), Justify::Left)],
-            ));
+        let mut open = vec![(holder.id(), panel)];
+        while let Some((parent, control)) = open.pop() {
+            let strings = &tables.ui_strings;
+            let (entity, _) = spawn_node(
+                &mut commands,
+                &asset_server,
+                strings,
+                &font,
+                control,
+                parent,
+                s,
+            );
+            open.extend(control.children.iter().map(|child| (entity, child)));
         }
     }
 }
 
-/// What each of a row's cells says, left to right: rank number, crest (never —
-/// see the module note), name, points. A row whose descriptor has a different
-/// number of cells gets as many as it has, rather than a panicking index.
-fn row_texts(entry: &ArenaRankRow, cells: usize) -> Vec<Option<String>> {
-    let mut texts = vec![
-        None,
-        None,
-        Some(entry.name.clone()),
-        Some(entry.points.to_string()),
-    ];
-    texts.truncate(cells);
-    texts
-}
-
-fn cleanup_board(mut commands: Commands, boards: Query<Entity, With<ArenaBoard>>) {
-    for board in boards.iter() {
-        commands.entity(board).despawn();
-    }
+/// The window that `file` describes, with its controls.
+fn panel(path: &str, file: &TwoDtAsset) -> Option<LayoutNode> {
+    let layout =
+        LayoutDoc::from_2dt(path, file).inspect_err(|error| error_once!("{path}: {error}"));
+    Some(layout.ok()?.windows.swap_remove(0).root.swap_remove(0))
 }
 
 pub struct ArenaScoreboardPlugin;
 
 impl Plugin for ArenaScoreboardPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(SceneState::GameWorld), load_descriptors)
-            .add_systems(OnExit(SceneState::GameWorld), cleanup_board)
-            .add_systems(
-                Update,
-                rebuild_board.run_if(in_state(SceneState::GameWorld)),
-            );
+        app.add_systems(Update, draw.run_if(in_state(SceneState::GameWorld)));
     }
 }
 
 #[cfg(test)]
-mod test {
+pub(super) mod tests {
     use super::*;
-    use crate::plugins::hud::arena::ArenaScore;
+    use sro_layout::tree::{CtlKey, IRect};
 
-    /// The rank number and the crest are not ours to fill: the first is the
-    /// row's index in a list the server orders, the second has no verified
-    /// art. Name and points are.
-    #[test]
-    fn a_rank_row_fills_only_the_cells_the_data_supports() {
-        let row = ArenaRankRow {
-            team: None,
-            name: "Kong".into(),
-            points: 42,
+    pub(in crate::plugins::hud::arena) fn control(
+        id: i32,
+        x: i32,
+        children: Vec<LayoutNode>,
+    ) -> LayoutNode {
+        let zero = IRect::default();
+        LayoutNode {
+            key: CtlKey(id.to_string()),
+            name: String::new(),
+            id,
+            class: "CNIFStatic".into(),
+            rect: IRect { x, ..zero },
+            client_rect: zero,
+            art: Art::None,
+            uv: None,
+            text_key: None,
+            font_index: 0,
+            font_color: 0,
+            halign: 0,
+            valign: 0,
+            style: 0,
+            command_id: None,
+            extra: Vec::new(),
+            children,
+        }
+    }
+
+    /// Where the controls in `row` stand, and their pictures.
+    pub(in crate::plugins::hud::arena) fn drawn(row: &LayoutNode) -> Vec<(i32, &str)> {
+        let art = |control: &LayoutNode| match &control.art {
+            Art::Image(path) => path.trim_start_matches(r"interface\guild\gil_"),
+            _ => "",
         };
-        assert_eq!(
-            row_texts(&row, 4),
-            vec![None, None, Some("Kong".into()), Some("42".into())]
-        );
-        // a descriptor with fewer cells must not index past its own row
-        assert_eq!(row_texts(&row, 2), vec![None, None]);
+        let row = row.children.iter();
+        row.map(|control| (control.rect.x, art(control))).collect()
     }
 
-    /// The strip's authored statics (§3.5: ids 10 `(593,228,19,19)`,
-    /// 11 `(605,228,19,19)`, 12 `(634,226,12,24)`, 13 `(657,228,19,19)`,
-    /// 14 `(689,228,19,19)`) read as `NN : NN`: the separator is the middle
-    /// one by x, and each score field is the union of the pair on its side.
-    /// The left pair's 7 px overlap therefore costs nothing — which is the
-    /// point, since the data cannot say whether it is kerning or exclusion.
+    /// The team A has 7 points and stands on the right, the team B on the left has 12.
     #[test]
-    fn the_score_strip_reads_as_a_pair_a_separator_and_a_pair() {
-        let cell = |x: f32, y: f32, w: f32, h: f32| Rect::new(x, y, x + w, y + h);
-        // deliberately not in x order: the descriptor's record order is not
-        // the layout order, here or anywhere else in the corpus
-        let cells = vec![
-            cell(634.0, 226.0, 12.0, 24.0),
-            cell(689.0, 228.0, 19.0, 19.0),
-            cell(593.0, 228.0, 19.0, 19.0),
-            cell(657.0, 228.0, 19.0, 19.0),
-            cell(605.0, 228.0, 19.0, 19.0),
+    fn the_points_grow_away_from_the_crests() {
+        let places = [
+            (POINTS_B, 78),
+            (CREST_B, 90),
+            (COLON, 119),
+            (CREST_A, 142),
+            (POINTS_A, 174),
         ];
-        let (left, separator, right) = score_layout(cells).expect("five statics");
-        assert_eq!((left.min.x, left.max.x), (593.0, 624.0));
-        assert_eq!((separator.min.x, separator.max.x), (634.0, 646.0));
-        assert_eq!((right.min.x, right.max.x), (657.0, 708.0));
-        // the separator is the only cell taller than the row
-        assert!(separator.height() > left.height());
-        // a file that is not this shape yields nothing rather than a guess
-        assert!(score_layout(vec![cell(0.0, 0.0, 1.0, 1.0)]).is_none());
+        let row = places.map(|(id, x)| control(id, x, Vec::new())).into();
+        let mut panel = control(200, 0, vec![control(9, 0, row)]);
+        fill_score(&mut panel, (7, 12));
+        let expected = [
+            (78, ""),
+            (90, "red_dregon.ddj"),
+            (119, "small_count.ddj"),
+            (142, "blue_tiger.ddj"),
+            (174, ""),
+            (54, "small_count_1.ddj"),
+            (66, "small_count_2.ddj"),
+            (174, "small_count_7.ddj"),
+        ];
+        assert_eq!(drawn(&panel.children[0]), expected);
     }
 
-    /// One [`ArenaScore`] feeds both readouts — the reason the strip is not a
-    /// second, independently laid-out copy of the same number.
     #[test]
-    fn both_totals_come_from_one_score() {
-        let score = ArenaScore { red: 17, blue: 9 };
-        assert_eq!(score.red.to_string(), "17");
-        assert_eq!(score.blue.to_string(), "9");
+    fn the_best_stand_in_the_first_rows() {
+        let row = |id| {
+            let cells = [PLACE, CREST, NAME, POINTS];
+            control(id, 0, cells.map(|id| control(id, 0, Vec::new())).into())
+        };
+        let mut panel = control(163, 0, vec![row(30), row(31)]);
+        let best = ArenaRank {
+            team: ArenaSide::byte(Some(ArenaSide::B)),
+            name: "Ab".into(),
+            points: 18,
+        };
+        fill_ranking(&mut panel, &[best]);
+        let words = |row: usize| {
+            let cells = panel.children[row].children.iter();
+            cells
+                .map(|cell| cell.text_key.as_deref())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(0), [Some("1."), None, Some("Ab"), Some("18")]);
+        assert_eq!(drawn(&panel.children[0])[1].1, "red_dregon.ddj");
+        assert_eq!(words(1), [None; 4]);
     }
 }

@@ -4,6 +4,7 @@
 
 mod academy;
 mod alchemy;
+pub(crate) mod arena;
 pub(crate) mod berserk;
 mod boost;
 pub(crate) mod buff;
@@ -16,6 +17,7 @@ mod cos;
 mod exchange;
 pub(crate) mod festival;
 mod firework;
+pub(crate) mod flag_war;
 mod friends;
 pub(crate) mod gm;
 mod guide;
@@ -28,6 +30,7 @@ mod lobby;
 mod login;
 mod loot;
 pub(crate) mod mall;
+mod matches;
 mod monster;
 pub(crate) mod movement;
 mod murder;
@@ -58,6 +61,7 @@ use crate::{companion, mount, outfit, question, skill_object, talk, waits};
 fn register(r: &mut Registrar) {
     academy::register(r);
     alchemy::register(r);
+    arena::register(r);
     berserk::register(r);
     boost::register(r);
     buff::register(r);
@@ -71,6 +75,7 @@ fn register(r: &mut Registrar) {
     exchange::register(r);
     festival::register(r);
     firework::register(r);
+    flag_war::register(r);
     friends::register(r);
     gm::register(r);
     guide::register(r);
@@ -83,6 +88,7 @@ fn register(r: &mut Registrar) {
     login::register(r);
     loot::register(r);
     mall::register(r);
+    matches::register(r);
     monster::register(r);
     mount::register(r);
     movement::register(r);

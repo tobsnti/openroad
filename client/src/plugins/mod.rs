@@ -44,6 +44,7 @@ pub mod skybox;
 pub mod small_popup;
 pub mod stealth;
 pub mod system_window;
+pub mod teams;
 pub mod texani;
 pub mod ui_v2;
 pub mod unseen;

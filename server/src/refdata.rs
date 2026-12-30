@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+use packets::agent::barena::ArenaGame;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
@@ -26,7 +27,7 @@ use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::magicoptionassign::MagicOptionAssign;
 use sro_textdata::mall::MallTable;
-use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon};
+use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon, RefTactics};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
@@ -38,6 +39,7 @@ use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
 
+use crate::arena::{self, Arena};
 use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
 use crate::gameworld::{self, GameWorld};
@@ -701,6 +703,8 @@ pub struct RefData {
     forge_wares: Table<ForgeWare>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// The arenas, by the game and by how many characters a team may have in them.
+    pub(crate) arenas: HashMap<(ArenaGame, u8), Arena>,
     /// What each structure there is built up to, by its model.
     siege_steps: BTreeMap<u32, [Option<u32>; 4]>,
     /// Which fortress a region is of, if it is of one.
@@ -752,6 +756,7 @@ impl Default for RefData {
             battle_ranks: BattleRankTable::default(),
             forge_wares: Table::default(),
             siege_places: Vec::new(),
+            arenas: HashMap::new(),
             siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
@@ -888,6 +893,13 @@ impl RefData {
             &siege[2],
             exported(RefWorldGroup::FILES[0]),
             exported(WorldGroupSetting::FILES[0]),
+        ])
+        .map_err(std::io::Error::other)?;
+        data.add_arenas([
+            exported(RefGameWorld::FILES[0]),
+            &siege[2],
+            exported(RefGameWorldNpc::FILES[0]),
+            exported(RefTactics::FILES[0]),
         ])
         .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
@@ -1446,6 +1458,8 @@ impl RefData {
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
+            // The client shows those among the curses, which are for a target.
+            "bbuf" => !row.target_required(),
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
@@ -1748,6 +1762,21 @@ impl RefData {
     /// The worlds of which there are copies, from the tables of [`gameworld::read`].
     pub fn add_worlds(&mut self, tables: [&str; 5]) -> Result<(), LoadError> {
         self.worlds = gameworld::read(tables)?;
+        Ok(())
+    }
+
+    /// The arenas, from the tables of [`arena::read`]. The teleporters come before
+    /// ([`RefData::add_teleports`]), and the monsters ([`RefData::add_characters`]).
+    pub(crate) fn add_arenas(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
+        let gates = self.teleports.info.iter();
+        let gates = gates.map(|(id, gate)| (gate.codename.as_str(), *id));
+        let gates: HashMap<&str, u32> = gates.collect();
+        let monsters = self.monsters.keys();
+        let monsters = monsters.filter_map(|id| Some((self.code_name(*id)?, *id)));
+        let monsters: HashMap<&str, u32> = monsters.collect();
+        let gate = |name: &str| gates.get(name).copied();
+        let monster = |name: &str| monsters.get(name).copied();
+        self.arenas = arena::read(tables, gate, monster)?;
         Ok(())
     }
 

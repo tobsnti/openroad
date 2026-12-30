@@ -186,8 +186,9 @@ pub struct PlayerBytes {
     /// How long the change of its cape still takes, 0 for no change
     /// [F OpenVSRO, e404152d5].
     pub outfit_seconds: u8,
-    /// The record's last byte.
-    pub tail: u8,
+    /// The [`ArenaSide::byte`](crate::agent::barena::ArenaSide::byte) of the team it fights in
+    /// [F OpenVSRO, e404152d5].
+    pub team: u8,
 }
 
 /// The mask a player wears [V original handler]: its ref id and, when the
@@ -824,7 +825,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
         None
     };
     bytes.outfit_seconds = r.u8()?;
-    bytes.tail = r.u8()?;
+    bytes.team = r.u8()?;
 
     Some(SpawnedEntity {
         ref_id,
@@ -2356,7 +2357,7 @@ mod test {
             before_mode: 11,
             trade_stage: 12,
             outfit_seconds: 28,
-            tail: 29,
+            team: 29,
         };
         let player = SpawnKind::Player {
             equipment: vec![(SWORD, 7)],

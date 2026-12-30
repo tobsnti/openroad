@@ -31,7 +31,7 @@ The worlds of which there are copies, such as dungeons and arenas:
 | `refgame_world.tsv` | `_RefGame_World` | `RefGameWorld` | how many copies of a world there may be, for how many characters each, and how long one is there |
 | `refinstance_world_start_pos.tsv` | `_RefInstance_World_Start_Pos` | `RefStartPos` | where characters come into one |
 | `refgameworldbindgameworldgroup.tsv` | `_RefGameWorldBindGameWorldGroup` | `RefWorldGroup` | which of them belong together: who was in one is kept out of the others for a while |
-| `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefGameWorldNpc` | where something comes up in a world, such as the flags of an arena and the helpers of Haroeris and Seth |
+| `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefGameWorldNpc` | where something comes up in a world: the monsters of an arena, for which levels, and what a team gets for killing one, its flags, and the helpers of Haroeris and Seth |
 
 The weather:
 
@@ -152,7 +152,8 @@ source:
   gives 192 of them to the monster in question.
 - `refobjcharextraskill.tsv`: 1 row, of Seth. It gives him 4 of the other 6.
 - `refgameworldnpc.tsv`: 340 rows, 7 of them for the helpers and the chests of
-  Haroeris and Seth. The server does not read the others, of the arenas.
+  Haroeris and Seth, 294 for the monsters of the arenas and 39 for their
+  flagpoles, which the server does not read yet.
 - `refobjchar.tsv`: 14,405 rows, `refobjcommon.tsv`: 35,818. All but one of the
   13,685 models in `characterdata` have a row, each with the same HP and all
   but 19 with the same level.

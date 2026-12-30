@@ -313,6 +313,9 @@ pub(super) fn sees(
     if !looks || !tactics.aggressive || monster.hp == 0 || monster.new_until > now {
         return None;
     }
+    if world.in_match(uid) == Some(false) {
+        return None;
+    }
     let sight = tactics.sight + monster.data.radius;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     // On its run home it only looks around once it has run as far as it sees.
@@ -400,6 +403,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         leash(here, home, monster.tactics)
     };
     let target = combat::exposed(world, uid, fight.target.uid);
+    let target = target.filter(|_| world.in_match(uid) != Some(false));
     let target = target.filter(|(at, _)| distance(position, *at) <= leash);
     let target = target.filter(|(at, _)| gets_to(world, position, *at));
     let Some((target, walks)) = target else {

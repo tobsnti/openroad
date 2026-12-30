@@ -88,7 +88,8 @@ pub(super) fn are_enemies(world: &World, number: u32, other: u32) -> bool {
     between(world, number, other).is_some()
 }
 
-pub(super) fn is_at_war(world: &World, number: u32) -> bool {
+/// Whether the guild `number` is at war with another.
+pub(crate) fn is_at_war(world: &World, number: u32) -> bool {
     wars(world, number).next().is_some()
 }
 

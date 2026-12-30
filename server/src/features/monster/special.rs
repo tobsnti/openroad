@@ -340,7 +340,7 @@ fn bring(world: &mut World, call: Cast) {
                     z: at.z + place.z,
                     ..at
                 };
-                (refdata.ground.nearest(there), place.around)
+                (refdata.ground.nearest(there), place.params[0] as f32)
             }
             None => (at, body + data.radius + AROUND),
         };

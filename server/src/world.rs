@@ -270,6 +270,25 @@ impl World {
         self.placed_in.retain(|square, _| square.layer() != layer);
     }
 
+    /// An NPC of the model `ref_id` stands at `position` from now on, for whoever sees that
+    /// place; its unique id.
+    pub(crate) fn add_npc(&mut self, ref_id: u32, position: Position) -> u32 {
+        let uid = self.place(sight::square(position));
+        self.npcs.insert(uid, Npc { ref_id, position });
+        sight::came_up(self, uid, position);
+        uid
+    }
+
+    /// It is gone for everyone who saw it.
+    pub(crate) fn remove_npc(&mut self, uid: u32) {
+        if let Some(npc) = self.npcs.remove(&uid) {
+            self.unplace(uid, sight::square(npc.position));
+        }
+        for session in self.observers(uid) {
+            self.hide(session, uid);
+        }
+    }
+
     /// Places the NPCs of the nests in `layer` that are awake.
     fn place_npcs(&mut self, layer: Layer) {
         for nest in self.refdata.nests_in(layer).to_vec() {

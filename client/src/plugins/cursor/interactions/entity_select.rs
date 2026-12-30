@@ -429,6 +429,7 @@ fn update_selection(
     mut strikes: Strikes,
     mut pickups: MessageWriter<PickupOrder>,
     mut talks: MessageWriter<super::npcs::TalkOrder>,
+    mute: super::npcs::MuteNpcs,
 ) {
     if chat.input_open || !buttons.just_pressed(MouseButton::Left) {
         return;
@@ -450,15 +451,17 @@ fn update_selection(
         // dialog. `interacts_as_character` is the general rule, and the ridden
         // mount falls out of it.
         let is_cos = cos.contains(target);
+        let is_mute = mute.contains(target);
         if let Ok(kind) = kinds.get(target) {
             let is_npc = matches!(kind, RemoteEntity::Npc) && !interacts_as_character(kind, is_cos);
-            if is_npc || stalls.contains(target) {
+            if (is_npc && !is_mute) || stalls.contains(target) {
                 talks.write(super::npcs::TalkOrder(target));
             }
         }
         *ring = Ring::Under(target);
         let selects = selected.0 != Some(target);
-        if selects {
+        // Each click on a mute one is told to the server.
+        if selects || is_mute {
             selected.0 = Some(target);
         }
         if !selects || strikes.foes.at_once(target) {
@@ -682,15 +685,18 @@ pub fn apply_selection_colors(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::capes::WornCape;
     use crate::plugins::combat::AttackOrder;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::gm::GmState;
-    use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::character_info::CharacterInfo;
+    use crate::plugins::net::entities::{NetworkEntities, NpcTalkOptions};
     use crate::plugins::net::party::PartyRoster;
     use crate::plugins::player::Player;
     use crate::plugins::siege_sides::tests::at_peace;
     use packets::agent::cape::Cape;
+    use packets::agent::character_data::PlayerExtras;
     use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH};
 
     #[test]
@@ -814,6 +820,69 @@ mod tests {
         assert_eq!(states.map(is_selected), [true, false, true, false]);
     }
 
+    /// The left button is down, on what the test puts under the cursor.
+    fn clicking() -> App {
+        let mut app = App::new();
+        at_peace(&mut app);
+        app.add_message::<AttackOrder>()
+            .add_message::<PickupOrder>()
+            .add_message::<TalkOrder>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ChatState>()
+            .init_resource::<HoveredEntity>()
+            .init_resource::<SelectedEntity>()
+            .init_resource::<NetworkEntities>()
+            .init_resource::<Ring>()
+            .add_systems(Update, (update_selection, send_select_request).chain());
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app
+    }
+
+    /// A flagpole in the world of a match has nothing to say, and the server waits for the click.
+    #[test]
+    fn each_click_on_an_npc_without_words_goes_to_the_server() {
+        const SHARED: u32 = 0x0001_0001;
+        const OF_A_MATCH: u32 = 0x0001_001D;
+        for (place, options, want) in [
+            (SHARED, vec![], [(1, 1), (1, 0)]),
+            (OF_A_MATCH, vec![], [(0, 1), (0, 1)]),
+            (OF_A_MATCH, vec![4], [(1, 1), (1, 0)]),
+        ] {
+            let mut app = clicking();
+            let world = app.world_mut();
+            let (connection, _peer) = SilkroadConnection::loopback();
+            let agent = world.spawn((connection, AgentConnection)).id();
+            let extras = PlayerExtras {
+                world: place,
+                ..default()
+            };
+            let info = CharacterInfo {
+                extras: Some(extras),
+                ..default()
+            };
+            world.spawn((Player, info));
+            let npc = (
+                RemoteEntity::Npc,
+                NetworkId(7),
+                NpcTalkOptions(options.clone()),
+            );
+            let npc = world.spawn(npc).id();
+            app.update();
+            app.world_mut().resource_mut::<HoveredEntity>().0 = Some(npc);
+            let clicks = [(); 2].map(|()| {
+                app.update();
+                let world = app.world_mut();
+                let talks = world.resource_mut::<Messages<TalkOrder>>().drain().count();
+                let connection = world.get::<SilkroadConnection>(agent).unwrap();
+                (talks, connection.queued().len())
+            });
+            assert_eq!(clicks, want, "{place:x} {options:?}");
+        }
+    }
+
     /// The first click on another player selects it, and the second attacks it if it
     /// wears another cape, or yellow like the player, and lives. With Alt held both
     /// attack one that wears none, and with Ctrl both attack a monster.
@@ -835,22 +904,11 @@ mod tests {
             (Monster, Cape::Red, None, false, CTRL, [1, 1]),
             (Monster, Cape::Red, None, true, CTRL, [0, 0]),
         ] {
-            let mut app = App::new();
-            at_peace(&mut app);
-            app.add_message::<AttackOrder>()
-                .add_message::<PickupOrder>()
-                .add_message::<TalkOrder>()
-                .init_resource::<ChatState>()
-                .init_resource::<SelectedEntity>()
-                .init_resource::<Ring>()
-                .init_resource::<NetworkEntities>()
-                .add_systems(Update, update_selection);
+            let mut app = clicking();
             let world = app.world_mut();
-            let mut keys = ButtonInput::default();
             if let Some(key) = held {
-                keys.press(key);
+                world.resource_mut::<ButtonInput<KeyCode>>().press(key);
             }
-            world.insert_resource(keys);
             world.spawn((Player, WornCape(own)));
             let mut who = world.spawn(kind);
             if let Some(cape) = other {
@@ -861,9 +919,6 @@ mod tests {
             }
             let who = who.id();
             world.insert_resource(HoveredEntity(Some(who)));
-            let mut buttons = ButtonInput::default();
-            buttons.press(MouseButton::Left);
-            world.insert_resource(buttons);
 
             let ordered = attacks.map(|_| {
                 app.update();

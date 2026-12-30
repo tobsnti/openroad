@@ -70,6 +70,7 @@ pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod market_search;
+pub mod match_clock;
 pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
@@ -110,6 +111,7 @@ pub mod tooltip_look;
 pub mod ui_parking;
 pub mod unavailable;
 pub mod underbar;
+pub mod way_back;
 pub mod window_order;
 pub mod window_positions;
 pub mod world_anchor;
@@ -249,6 +251,9 @@ impl Plugin for HudPlugin {
                 siege::SiegeHudPlugin,
                 // How both sides stand in the war of the job guilds for the shrines of Egypt.
                 shrine_war::ShrineWarPlugin,
+                // How long a fight of two teams still lasts, and who fell in it still lies there.
+                match_clock::MatchClockPlugin,
+                way_back::WayBackPlugin,
                 // The bars over the heads of the characters the player asked to watch.
                 quick_state::QuickStatePlugin,
                 splat::SplatPlugin,
