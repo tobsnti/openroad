@@ -67,9 +67,7 @@ struct Match {
     began: u64,
     ends: u64,
     /// Who is in it, by the ids in the store. Who logs out is not any more.
-    members: BTreeMap<u32, ArenaSide>,
-    /// What each member got its team, by the ids in the store.
-    points: BTreeMap<u32, u32>,
+    members: BTreeMap<u32, Member>,
     /// What the teams have, that of [`ArenaSide::A`] first.
     score: [u32; 2],
     /// The step at which the members were told the score last, and whether it is another now.
@@ -81,6 +79,14 @@ struct Match {
     due: Vec<(u64, ArenaMonsters)>,
     /// The step at which who fell comes back, by the ids in the store.
     rising: BTreeMap<u32, u64>,
+}
+
+struct Member {
+    side: ArenaSide,
+    /// As the others read it: who wears the suit of its job goes by its alias.
+    name: String,
+    /// What it got its team.
+    points: u32,
 }
 
 /// So long after the teams came in they fight, and so long before the round is over no more.
@@ -110,14 +116,18 @@ pub(super) fn begin(
     let rows = arena.monsters.iter();
     let rows = rows.filter(|row| row.levels == teams.levels);
     let monsters: Vec<ArenaMonsters> = rows.copied().collect();
+    let members = teams.members.iter().filter_map(|(id, side)| {
+        let name = sight::shown_name(world, uid_of(world, *id)?);
+        let (side, points) = (*side, 0);
+        Some((*id, Member { side, name, points }))
+    });
     let its = Match {
         kind,
         game,
         arena,
         began: now,
         ends: now + length * STEPS_PER_SECOND,
-        members: teams.members.iter().copied().collect(),
-        points: BTreeMap::new(),
+        members: members.collect(),
         score: [0; 2],
         told: 0,
         untold: false,
@@ -133,7 +143,7 @@ pub(super) fn begin(
     }
     for (id, side) in teams.members {
         let uid = uid_of(world, id)?;
-        if kind == ArenaKind::Random {
+        if kind != ArenaKind::Party {
             party::leave(world, uid);
         }
         let gate = gate(world, layer, side)?;
@@ -232,7 +242,8 @@ fn finish(world: &mut World, layer: Layer) {
     }
     let its = &world.state::<Matches>().0[&layer];
     let (kind, score, [won, lost, drawn]) = (its.kind, its.score, its.arena.rewards);
-    for (id, side) in its.members.clone() {
+    let members = its.members.iter().map(|(id, member)| (*id, member.side));
+    for (id, side) in members.collect::<Vec<_>>() {
         let [own, other] = [side as usize, 1 - side as usize].map(|side| score[side]);
         let (outcome, rate) = match own.cmp(&other) {
             Ordering::Greater => (ArenaOutcome::Won, won),
@@ -287,7 +298,7 @@ fn near(world: &mut World, at: Position, radius: f32) -> Position {
 /// The team of `c`, if it is in a match and there.
 fn side(world: &World, c: &Character) -> Option<ArenaSide> {
     let its = world.state::<Matches>().0.get(&c.position.layer)?;
-    its.members.get(&c.id).copied()
+    Some(its.members.get(&c.id)?.side)
 }
 
 /// The unique id of the member with the `id` in the store, if it is in the arena `layer`.
@@ -324,13 +335,16 @@ fn score(world: &mut World, uid: u32, points: u32) {
     let Some(c) = world.player(uid).map(|player| &player.character) else {
         return;
     };
-    let (id, layer, side) = (c.id, c.position.layer, side(world, c));
+    let (id, layer) = (c.id, c.position.layer);
     let its = world.state_mut::<Matches>().0.get_mut(&layer);
-    let Some((its, side)) = its.filter(|its| its.runs(now)).zip(side) else {
+    let Some(its) = its.filter(|its| its.runs(now)) else {
         return;
     };
-    its.score[side as usize] += points;
-    *its.points.entry(id).or_default() += points;
+    let Some(member) = its.members.get_mut(&id) else {
+        return;
+    };
+    member.points += points;
+    its.score[member.side as usize] += points;
     its.untold = true;
     notify(world, uid, ArenaNotice::Points { points });
 }
@@ -344,23 +358,16 @@ fn tell_score(world: &mut World, layer: Layer) {
         .get_mut(&layer)
         .expect("who tells the score has one");
     (its.told, its.untold) = (now, false);
-    let its = &world.state::<Matches>().0[&layer];
-    let mut best: Vec<(u32, u32)> = its
-        .points
-        .iter()
-        .map(|(id, points)| (*id, *points))
-        .collect();
-    best.sort_by_key(|(_, points)| Reverse(*points));
-    let rank = |&(id, points): &(u32, u32)| {
-        let player = uid_of(world, id).and_then(|uid| world.player(uid));
-        ArenaRank {
-            team: ArenaSide::byte(its.members.get(&id).copied()),
-            name: player.map_or(String::new(), |player| player.character.name.clone()),
-            points,
-        }
-    };
+    let scored = its.members.values().filter(|member| member.points > 0);
+    let mut best: Vec<&Member> = scored.collect();
+    best.sort_by_key(|member| Reverse(member.points));
+    let best = best.into_iter().take(BEST).map(|member| ArenaRank {
+        team: ArenaSide::byte(Some(member.side)),
+        name: member.name.clone(),
+        points: member.points,
+    });
+    let best = best.collect();
     let [a, b] = its.score;
-    let best = best.iter().take(BEST).map(rank).collect();
     let notice = ArenaNotice::Score { a, b, best };
     tell_members(world, layer, ArenaUpdate::Notice { notice });
 }
