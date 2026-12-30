@@ -10,7 +10,7 @@ use sro_textdata::characterdata::{StructureCosts, StructureKind};
 use super::build::room_for_barricade;
 use super::officers::{post_of, COMMANDER, OF_THE_WAR};
 use super::structures::{self, at, kind_of, place_of};
-use super::{applications, holder, war};
+use super::{applications, war};
 use crate::clock::unix_now;
 use crate::features::inventory::api::tell_gold;
 use crate::placed::WAR_AIDE;
@@ -199,19 +199,10 @@ fn minutes_left(world: &World, place: &SiegePlace, costs: StructureCosts) -> u32
     left as u32
 }
 
-/// The number of the guild of the character `uid`, which holds the fortress whose war aide it
-/// speaks with. The original's aide only shows himself to that guild.
+/// The number of the guild of the character `uid`, which has hired the war aide it speaks with.
 pub(super) fn aided(world: &World, uid: u32, npc: u32) -> Result<u32, u16> {
     counter(world, uid, npc, WAR_AIDE)?;
-    let region = world
-        .player(uid)
-        .ok_or(NOT_THERE)?
-        .character
-        .position
-        .region;
-    let fortress = world.refdata().fortress_at(region).ok_or(NOT_THERE)?;
-    let holder = holder(world, fortress).filter(|holder| world.guild_of(uid) == Some(*holder));
-    holder.ok_or(NO_RIGHT)
+    world.guild_of(uid).ok_or(NO_RIGHT)
 }
 
 pub(super) fn pay(world: &mut World, uid: u32, gold: u64) {

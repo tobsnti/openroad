@@ -46,9 +46,11 @@ use crate::plugins::hud::npc_dialog::model::{
     FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD, MAGIC_OPTION,
     ROBBED_GOODS, TALK, TRADE,
 };
+use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
+use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -142,6 +144,8 @@ enum DialogAction {
     TradeInfo,
     /// Asks an NPC of a fortress for something.
     Siege(SiegeAsk),
+    /// Does so once the player has said yes, or nothing.
+    Hire(Option<staff::Hire>),
     /// Asks how both sides stand in the war for the shrines.
     ShrineWar,
     /// Answers what the NPC says, by the number of the answer.
@@ -260,6 +264,7 @@ pub fn sync_dialog_window(
             let guild = roster.data.as_ref();
             mercenaries::speech(guild.map_or(0, |guild| guild.mercenary_attr), ui_strings)
         }
+        DialogPage::Staff(_) => ui_strings.get_or(staff::WHO.0, staff::WHO.1).to_owned(),
     }
     .replace("\\n", "\n");
 
@@ -462,6 +467,11 @@ pub fn sync_dialog_window(
                             let (key, fallback) = MANAGEMENT;
                             let action = DialogAction::Siege(SiegeAsk::TaxChest { fortress_id });
                             lines.push((ui(key, fallback), action, true));
+                            // The union sees this line, and only the guild itself hires.
+                            let (key, fallback) = staff::HIRING;
+                            let action = DialogAction::Siege(SiegeAsk::Helpers { fortress_id });
+                            let holds = holders.post(fortress_id, &roster, &vitals.name);
+                            lines.push((ui(key, fallback), action, holds.is_some()));
                         }
                         // The union of the guild that holds the fortress does not see these.
                         let post = |id| holders.post(id, &roster, &vitals.name);
@@ -530,6 +540,15 @@ pub fn sync_dialog_window(
                         for line in mercenaries::LINES {
                             let (key, fallback) = line.label();
                             lines.push((ui(key, fallback), DialogAction::Guild(line), true));
+                        }
+                    }
+                    DialogPage::Staff(hired) => {
+                        let own = roster.member(&vitals.name);
+                        let is_master = own.is_some_and(|own| own.is_master());
+                        let fortress_id = place.fortress().unwrap_or_default();
+                        for (label, hire) in staff::lines(&tables, fortress_id, *hired, is_master) {
+                            let is_open = hire.is_some();
+                            lines.push((label, DialogAction::Hire(hire), is_open));
                         }
                     }
                 }
@@ -664,6 +683,7 @@ fn on_dialog_line(
     mut academy: MessageWriter<FoundAcademy>,
     mut trade_info: MessageWriter<OpenTradeInfo>,
     mut gates: ResMut<GateUsers>,
+    mut pending: ResMut<PendingPetition>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -742,6 +762,13 @@ fn on_dialog_line(
                 out.send(SiegeRequest { target: id.0, ask });
             }
         }
+        DialogAction::Hire(Some((ask, lines))) => {
+            if let Ok(id) = ids.get(npc) {
+                let request = SiegeRequest { target: id.0, ask };
+                pending.0 = Some(Question::Fortress { request, lines });
+            }
+        }
+        DialogAction::Hire(None) => {}
         DialogAction::ShrineWar => {
             if let Ok(id) = ids.get(npc) {
                 out.send(ShrineWarRequest::Npc { unique_id: id.0 });
@@ -818,13 +845,16 @@ pub fn cleanup_npc_dialog(
 
 #[cfg(test)]
 mod test {
+    use packets::agent::siege_request::SiegeDone;
+
     use super::*;
     use crate::assets::textdata::siegeplaces::FortressPlaces;
     use crate::assets::textdata::teleport::TeleportTable;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-    use crate::plugins::hud::community::guild::test::record;
+    use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::npc_dialog::taxes::NpcTax;
+    use crate::plugins::hud::siege::test::hear;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::textdata::ClientTeleport;
     use crate::util::region::{region_id, REGION_SIZE};
@@ -1081,20 +1111,26 @@ mod test {
         assert_eq!(connection.queued(), [(0x705E, vec![7, 0, 0, 0, 6])]);
     }
 
-    /// The lines of an NPC with this option in the fortress of Jangan, while others hold it and
-    /// while the player's guild does, and what the first of the latter sends.
-    fn asked_in_a_fortress(option: u8) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
+    /// The player in the fortress of Jangan with an NPC of it, whose number is 7.
+    fn in_a_fortress() -> (App, Entity) {
         let mut app = hud_app();
-        let (connection, _peer) = SilkroadConnection::loopback();
         let at = Vec3::new(-168.5, 0.0, 98.5) * REGION_SIZE;
         let world = app.world_mut();
         world.spawn((Player, Transform::from_translation(at)));
         world.resource_mut::<Tables>().fortress_places =
             FortressPlaces::default().with_region(region_id(168, 98), 1);
         world.resource_mut::<GuildRoster>().data = Some(record());
-        let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
         world.insert_resource(SelectedEntity(Some(npc)));
+        (app, npc)
+    }
+
+    /// The lines of an NPC with this option in the fortress of Jangan, while others hold it and
+    /// while the player's guild does, and what the first of the latter sends.
+    fn asked_in_a_fortress(option: u8) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
+        let (mut app, npc) = in_a_fortress();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
         let mut offered = |holder: &str| {
             app.insert_resource(FortressHolders::with(1, holder, "Master"));
             let (page, offers) = (DialogPage::Options, vec![option]);
@@ -1117,8 +1153,41 @@ mod test {
     fn the_manager_of_a_fortress_is_asked_for_its_taxes() {
         let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER);
         assert_eq!(to_others, ["1. End conversation."]);
-        assert_eq!(to_own, ["1. Tax management", "2. End conversation."]);
+        let [tax, hiring] = ["1. Tax management", "2. Employing fortress NPC"];
+        assert_eq!(to_own, [tax, hiring, "3. End conversation."]);
         assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 0, 1, 0, 0, 0])]);
+    }
+
+    /// The answer of who works in the fortress opens the page of who can be hired. A line asks
+    /// the master first, and that of somebody who works there does nothing.
+    #[test]
+    fn the_master_is_asked_before_he_hires_somebody() {
+        let (mut app, npc) = in_a_fortress();
+        let mut guild = record();
+        guild.members = vec![member("Master", true)];
+        app.insert_resource(FortressHolders::with(1, &guild.name, "Master"));
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(guild);
+        app.world_mut().resource_mut::<PlayerVitals>().name = "Master".to_owned();
+        let (page, offers) = (DialogPage::Options, vec![FORTRESS_MANAGER]);
+        app.insert_resource(NpcDialogState::Open { npc, page, offers });
+
+        let mut press = |done| {
+            hear(&mut app, done);
+            let (options, texts) = lines(&mut app);
+            let aide = "1. Employing combat assistant ([30,000] Gold, [3000]GP)";
+            assert_eq!(texts, [aide, "2. End conversation."]);
+            app.world_mut().trigger(Activate { entity: options[0] });
+            app.world_mut().resource_mut::<PendingPetition>().0.take()
+        };
+        let asked = press(SiegeDone::Helpers { hired: 0 });
+        let Some(Question::Fortress { request, lines }) = asked else {
+            panic!("a line asks first");
+        };
+        let (fortress_id, hired) = (1, 1);
+        let ask = SiegeAsk::HireHelpers { fortress_id, hired };
+        assert_eq!(request, SiegeRequest { target: 7, ask });
+        assert_eq!(lines[0], "Do you want to employ [Combat Assistant]?");
+        assert!(press(SiegeDone::HelpersHired { hired: 1 }).is_none());
     }
 
     /// The guild that holds the fortress in which the aide stands gets to its structures.

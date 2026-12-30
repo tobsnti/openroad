@@ -409,8 +409,12 @@ do at any time by that plan. The admin command `war <minutes>` begins a war at o
 The guild that holds a fortress has the taxes of its town (`siege/taxes.rs`). Its master sets them
 from -20 to 20 percent and takes out what came in, at the manager and after the war (Saturday from
 20:05 to Sunday 12:00 UTC by the plan, or `taxes <on|off>`). Whoever sells something for gold asks
-`World::tax` for what comes on top of a price and brings it in with `World::take_tax`. The module
-that has the fortresses answers with `r.fortress_tax(percent, income)`.
+`World::tax` for what comes on top of a price and brings it in with `World::take_tax`.
+
+The war aide, the smith and the trainer in a fortress work only for the guild that holds it, and
+once its master has hired them at the manager (`siege/helpers.rs`). `talk::options_for` says what an
+NPC offers a character, and asks `World::serves` for it. The module that has the fortresses
+answers with `r.fortress_npcs(percent, income, serves)`.
 
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before

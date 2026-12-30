@@ -78,6 +78,8 @@ pub enum DialogPage {
     Reward(u32),
     /// What the mercenaries of the player's guild are good at.
     Mercenaries,
+    /// Who can be hired to work in a fortress, and who does, a bit each.
+    Staff(u8),
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]

@@ -191,14 +191,14 @@ impl Counter<'_, '_> {
 
 /// What the smith or the trainer of the fortress makes, what needs the lowest level first: the
 /// trainer the scrolls that call a beast of burden, and the smith the rest.
-fn wares(tables: &Tables, forge: &Forge) -> Vec<u32> {
+pub fn wares(tables: &Tables, fortress_id: u32, maker: Maker) -> Vec<u32> {
     let row = |item: u32| tables.item_data.get(&(item as i32));
     let is_beast = |item| row(item).and_then(|row| row.type_ids()) == Some((3, 3, 3, 2));
     let all = tables.forge_wares.rows().iter();
     let mut wares: Vec<u32> = all
-        .filter(|ware| ware.fortress_id == forge.fortress_id)
+        .filter(|ware| ware.fortress_id == fortress_id)
         .map(|ware| ware.item)
-        .filter(|item| is_beast(*item) == (forge.maker == Maker::Trainer))
+        .filter(|item| is_beast(*item) == (maker == Maker::Trainer))
         .collect();
     wares.sort_by_key(|item| row(*item).and_then(|row| row.required_level()));
     wares
@@ -384,7 +384,7 @@ pub fn show_window(
     commands.entity(content).with_children(|content| {
         list = spawn_scroll_list(content, &asset_server, place, bar, ROW_SIZE.1, scale).id();
     });
-    let wares = wares(&tables, now);
+    let wares = wares(&tables, now.fortress_id, now.maker);
     for row in 0..wares.len().max(ROWS) {
         let ware = wares.get(row).copied();
         let shown: &[i32] = match ware {

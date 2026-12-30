@@ -1,8 +1,10 @@
 //! The tables of who holds the fortresses, of who applied for the next war, of the taxes, of what
-//! stands in the fortresses and of what is made there, and how they are read when the server starts.
+//! stands in the fortresses, of who works there and what is made, and how they are read when the
+//! server starts.
 
 use super::applications::{Application, Applications};
 use super::forge::{Maker, Order, Orders};
+use super::helpers::{Helpers, Hired};
 use super::structures::{Built, Works};
 use super::taxes::{Tax, Taxes};
 use super::{Holder, Holders};
@@ -191,6 +193,35 @@ impl Persist for Orders {
         let rows = store.read(&ORDERS, &[])?;
         let orders: Result<Kept<Order, (u32, Maker)>, String> = rows.iter().map(order).collect();
         Ok(Self(orders?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static HELPERS: Table = Table {
+    name: "siege_helpers",
+    key: 1,
+    columns: &["fortress_id", "hired"],
+    unique: &[],
+};
+
+impl Record for Hired {
+    fn add_rows(&self, fortress: u32, rows: &mut Rows) {
+        rows.add(&HELPERS, vec![fortress.into(), self.0.into()]);
+    }
+}
+
+impl Persist for Helpers {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let hired = |row: &Row| -> Result<(u32, Hired), String> {
+            let mut row = Reader::new(&HELPERS, row);
+            Ok((row.take()?, Hired(row.take()?)))
+        };
+        let rows = store.read(&HELPERS, &[])?;
+        let helpers: Result<Kept<Hired>, String> = rows.iter().map(hired).collect();
+        Ok(Self(helpers?))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
