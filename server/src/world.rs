@@ -181,6 +181,8 @@ pub struct World {
     shown: Shown,
     /// Characters by unique id, from the join on.
     players: BTreeMap<u32, Player>,
+    /// Their unique ids by the character's id in the store.
+    uids: BTreeMap<u32, u32>,
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
@@ -231,6 +233,7 @@ impl World {
             sessions: BTreeMap::new(),
             shown: Shown::default(),
             players: BTreeMap::new(),
+            uids: BTreeMap::new(),
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
@@ -643,7 +646,7 @@ impl World {
         }
         self.settle();
         for uid in gone {
-            self.players.remove(&uid);
+            self.remove_player(uid);
             for observer in self.observers(uid) {
                 self.hide(observer, uid);
             }
@@ -1065,6 +1068,18 @@ impl World {
         self.players.get(&uid)
     }
 
+    /// The unique id of the character with the id `character` in the store, if it is in the
+    /// game.
+    pub(crate) fn uid_of(&self, character: u32) -> Option<u32> {
+        let uid = *self.uids.get(&character)?;
+        self.session_of(uid).map(|_| uid)
+    }
+
+    /// [`World::uid_of`] the character with this name, in small letters or capital ones.
+    pub(crate) fn uid_named(&self, name: &str) -> Option<u32> {
+        self.uid_of(self.character_named(name)?)
+    }
+
     /// The characters in `layer`, by unique id, those too whose clients still load it.
     pub(crate) fn characters_in(&self, layer: Layer) -> Vec<u32> {
         let all = self.players.iter();
@@ -1158,11 +1173,14 @@ impl World {
 
     pub(crate) fn add_player(&mut self, uid: u32, player: Player) {
         self.saving.touch(uid);
+        self.uids.insert(player.character.id, uid);
         self.players.insert(uid, player);
     }
 
     pub(crate) fn remove_player(&mut self, uid: u32) -> Option<Player> {
-        self.players.remove(&uid)
+        let player = self.players.remove(&uid)?;
+        self.uids.remove(&player.character.id);
+        Some(player)
     }
 
     /// The ids `session`'s client was shown and still knows.
