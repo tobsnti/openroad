@@ -105,13 +105,22 @@ pub(crate) fn gather(world: &mut World, layer: Layer, parties: bool) {
 /// back stands up where it goes from there.
 pub(crate) fn close(world: &mut World, layer: Layer) {
     for uid in world.characters_in(layer) {
-        let player = world.player(uid).expect("it is in there");
-        if player.dead {
-            let to = player.character.lasting_place();
-            rise_at(world, uid, to);
+        if world.player(uid).is_some_and(|player| player.dead) {
+            leave(world, uid);
         }
     }
     travel::close(world, layer);
+}
+
+/// The character `uid` goes where it goes from its match. If it fell it stands up there.
+pub(crate) fn leave(world: &mut World, uid: u32) {
+    let player = world.player(uid).expect("it is in a match");
+    let (dead, to) = (player.dead, player.character.lasting_place());
+    if dead {
+        rise_at(world, uid, to);
+    } else {
+        travel::start_teleport(world, uid, to);
+    }
 }
 
 /// Whether they fight now in the match in `layer`.

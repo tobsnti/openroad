@@ -7,13 +7,13 @@ use packets::agent::barena::ArenaSide;
 
 /// Who comes into one match, and into which arena.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Teams {
+pub(crate) struct Teams {
     /// How many characters a team has places for there: 8, 16 or 32.
     pub(super) size: u8,
     /// Whose monsters there are ([`crate::arena::ArenaMonsters::levels`]).
-    pub(super) levels: u8,
+    pub(crate) levels: u8,
     /// The characters by their ids in the store.
-    pub(super) members: Vec<(u32, ArenaSide)>,
+    pub(crate) members: Vec<(u32, ArenaSide)>,
 }
 
 /// Characters by their ids in the store, with the highest level each ever had.
@@ -21,10 +21,9 @@ type Players = Vec<(u32, u8)>;
 
 impl Teams {
     /// `teams` meet in the smallest arena that has a place for each, and which gate is whose
-    /// is chance. The monsters are for the average of all levels.
-    fn meet(teams: [&[(u32, u8)]; 2], chance: &mut Rng) -> Teams {
+    /// is chance. The monsters are for what `level` makes of all levels.
+    fn meet(teams: [&[(u32, u8)]; 2], level: Level, chance: &mut Rng) -> Teams {
         let all = teams.concat();
-        let sum: u32 = all.iter().map(|(_, level)| u32::from(*level)).sum();
         let sides = match chance.bool() {
             true => [ArenaSide::A, ArenaSide::B],
             false => [ArenaSide::B, ArenaSide::A],
@@ -37,10 +36,23 @@ impl Teams {
                 17..=32 => 16,
                 _ => 32,
             },
-            levels: group(sum / all.len() as u32),
+            levels: group(level(&all)),
             members: members.collect(),
         }
     }
+}
+
+/// The one level that counts for a match between such players.
+type Level = fn(&[(u32, u8)]) -> u32;
+
+pub(super) fn average(players: &[(u32, u8)]) -> u32 {
+    let sum: u32 = players.iter().map(|(_, level)| u32::from(*level)).sum();
+    sum / players.len() as u32
+}
+
+pub(crate) fn highest(players: &[(u32, u8)]) -> u32 {
+    let levels = players.iter().map(|(_, level)| u32::from(*level));
+    levels.max().unwrap_or(0)
 }
 
 /// Which of six groups of levels `level` is in, 1 the lowest, 0 for one below them all.
@@ -61,9 +73,8 @@ fn ids(players: &[(u32, u8)]) -> impl Iterator<Item = u32> + '_ {
 /// left over.
 ///
 /// The best meet the best: of the players by their levels each sixteen have a match. The last
-/// may have fewer, but not an odd number, and at least four, or eight where the levels are 51
-/// on average.
-pub(super) fn draw(mut players: Players, chance: &mut Rng) -> (Vec<Teams>, Vec<u32>) {
+/// may have fewer, but not an odd number, and at least four, or eight from the `level` 51 on.
+pub(crate) fn draw(mut players: Players, level: Level, chance: &mut Rng) -> (Vec<Teams>, Vec<u32>) {
     const MOST: usize = 16;
     best_first(&mut players);
     let (mut matches, mut left) = (vec![], vec![]);
@@ -79,7 +90,7 @@ pub(super) fn draw(mut players: Players, chance: &mut Rng) -> (Vec<Teams>, Vec<u
             left.extend(ids(odd));
             continue;
         }
-        let teams = Teams::meet([&one, &other], chance);
+        let teams = Teams::meet([&one, &other], level, chance);
         let least = if teams.levels <= 2 { 4 } else { 8 };
         if even.len() < least {
             left.extend(ids(players));
@@ -98,7 +109,7 @@ pub(super) fn pair(mut crews: Vec<Players>, chance: &mut Rng) -> (Vec<Teams>, Ve
     crews.sort_by_key(|crew| Reverse(crew.iter().map(|(_, level)| *level).max()));
     let pairs = crews.chunks_exact(2);
     let left = ids(&pairs.remainder().concat()).collect();
-    let matches = pairs.map(|pair| Teams::meet([&pair[0], &pair[1]], chance));
+    let matches = pairs.map(|pair| Teams::meet([&pair[0], &pair[1]], average, chance));
     (matches.collect(), left)
 }
 
@@ -117,7 +128,7 @@ pub(super) fn split(mut sides: [Players; 2], chance: &mut Rng) -> (Vec<Teams>, V
             let (these, those);
             (these, hunters) = hunters.split_at(size);
             (those, thieves) = thieves.split_at(size);
-            matches.push(Teams::meet([these, those], chance));
+            matches.push(Teams::meet([these, those], average, chance));
         }
     }
     let left = ids(hunters).chain(ids(thieves)).collect();
@@ -159,7 +170,7 @@ mod tests {
     #[test]
     fn who_registers_alone_meets_the_next_best() {
         let players = (0..19).map(|id| (id, 100 - id as u8)).collect();
-        let (matches, left) = draw(players, &mut Rng::with_seed(1));
+        let (matches, left) = draw(players, average, &mut Rng::with_seed(1));
         let outer = vec![0, 3, 4, 7, 8, 11, 12, 15];
         let inner = vec![1, 2, 5, 6, 9, 10, 13, 14];
         assert_eq!(shown(&matches), [(8, 6, [outer, inner])]);
@@ -168,12 +179,20 @@ mod tests {
 
     #[test]
     fn from_level_51_a_match_needs_eight() {
-        let drawn = |count, level| draw(of(0, count, level), &mut Rng::with_seed(1));
+        let drawn = |count, level| draw(of(0, count, level), average, &mut Rng::with_seed(1));
         assert_eq!(drawn(4, 50).0.len(), 1);
         assert_eq!(drawn(3, 50), (vec![], vec![0, 1, 2]));
         assert_eq!(drawn(7, 51), (vec![], (0..7).collect()));
         let (matches, left) = drawn(9, 51);
         assert_eq!((matches[0].members.len(), left), (8, vec![0]));
+    }
+
+    #[test]
+    fn a_game_may_go_by_the_highest_level() {
+        let players = || [of(0, 1, 51), of(1, 5, 40)].concat();
+        let drawn = |level| draw(players(), level, &mut Rng::with_seed(1)).0;
+        assert_eq!(drawn(average).len(), 1);
+        assert_eq!(drawn(highest), []);
     }
 
     /// The highest level of a party decides whom it meets. Nobody of the second one may come.

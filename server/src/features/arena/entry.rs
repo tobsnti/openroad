@@ -128,7 +128,7 @@ pub(super) fn crew(world: &World, kind: ArenaKind, entry: &Entry) -> Vec<u32> {
 /// Whether the character `uid` may come into an arena for a round of `kind`, or why not: it is
 /// in a town, alive, and at nothing else, and wears the suit of its job there and only there
 /// where jobs meet.
-pub(super) fn may_come(world: &World, uid: u32, kind: ArenaKind) -> Result<(), ArenaNotice> {
+pub(crate) fn may_come(world: &World, uid: u32, kind: ArenaKind) -> Result<(), ArenaNotice> {
     /// It trades, or is at a stall.
     const TRADES: [u8; 4] = [2, 4, 6, 7];
     let player = world.player(uid).ok_or(ArenaNotice::Busy)?;

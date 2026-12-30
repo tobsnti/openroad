@@ -247,7 +247,7 @@ fn start(world: &mut World, kind: ArenaKind) {
         });
         let crews: Vec<Vec<(u32, u8)>> = crews.collect();
         let (matches, left) = match kind {
-            ArenaKind::Random => teams::draw(crews.concat(), world.chance()),
+            ArenaKind::Random => teams::draw(crews.concat(), teams::average, world.chance()),
             ArenaKind::Party | ArenaKind::Guild => teams::pair(crews, world.chance()),
             ArenaKind::Job => {
                 let robs = |(id, _): &(u32, u8)| {

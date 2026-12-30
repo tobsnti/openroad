@@ -64,6 +64,7 @@ pub use features::berserk::api::set_level as set_berserk_level;
 pub use features::chat::api::{announce, have_say};
 pub use features::combat::api::{kill, play_scene};
 pub use features::festival::api::{festivals, hold as hold_festival, Held};
+pub use features::flag_war::api::{hurry as hurry_flag_war, open as open_flag_war};
 pub use features::gm::api::set_level as set_gm_level;
 pub use features::hunt::api::fulfil as fulfil_mission;
 pub use features::mall::api::grant as grant_silk;
