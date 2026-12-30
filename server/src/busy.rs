@@ -38,10 +38,12 @@ impl Busy {
         self.steps.sort_unstable();
         let ms = |time: Duration| time.as_secs_f64() * 1000.0;
         let at = |percent: usize| ms(self.steps[(self.steps.len() - 1) * percent / 100]);
+        let mean = ms(self.steps.iter().sum::<Duration>()) / self.steps.len() as f64;
         let passed = (now - self.since).as_secs_f64();
         let line = format!(
-            "steps: p50 {:.2} p99 {:.2} max {:.2} ms of {:.1}, thread busy {:.0} %, \
+            "steps: mean {:.2} p50 {:.2} p99 {:.2} max {:.2} ms of {:.1}, thread busy {:.0} %, \
              {} characters, {} monsters, {:.0} frames/s out",
+            mean,
             at(50),
             at(99),
             at(100),
@@ -74,7 +76,7 @@ mod tests {
         let step =
             |busy: &mut Busy, ms| busy.stepped(late - Duration::from_millis(ms), late, &world);
         assert!((1..30).all(|ms| step(&mut busy, ms).is_none()));
-        let line = "steps: p50 15.00 p99 29.00 max 30.00 ms of 33.3, thread busy 25 %, \
+        let line = "steps: mean 15.50 p50 15.00 p99 29.00 max 30.00 ms of 33.3, thread busy 25 %, \
                     0 characters, 0 monsters, 300 frames/s out";
         assert_eq!(step(&mut busy, 30).as_deref(), Some(line));
         assert!(step(&mut busy, 1).is_none() && busy.frames == 0);

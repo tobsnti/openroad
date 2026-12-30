@@ -13,7 +13,7 @@ use packets::agent::siege_request::{
 use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
-use super::{calendar, holder, holds, kin, leads, taxes, tell_everybody, winch};
+use super::{calendar, holder, holds, kin, leads, taxes, tell_everybody, upgrade, winch};
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -132,6 +132,33 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
                 let gone = SiegeUpdate::Withdrawn { fortress_id, side };
                 tell_guild(world, guild, gone);
             }
+        }
+        // Only asked whether the character may.
+        SiegeAsk::Works => {
+            if let Err(why) = upgrade::aided(world, uid, npc) {
+                answer(world, session, 9, Err(why));
+            }
+        }
+        SiegeAsk::Build { fortress_id, place } => {
+            let built = upgrade::build(world, uid, npc, fortress_id, place);
+            answer(world, session, 10, built);
+        }
+        SiegeAsk::Upgrade {
+            fortress_id,
+            place,
+            choice,
+        } => {
+            let there = [fortress_id, place];
+            let built = upgrade::build_up(world, uid, npc, there, choice);
+            answer(world, session, 11, built);
+        }
+        SiegeAsk::Repair { fortress_id, place } => {
+            let repaired = upgrade::repair(world, uid, npc, fortress_id, place);
+            answer(world, session, 12, repaired);
+        }
+        SiegeAsk::BuildTimes { fortress_id } => {
+            let times = upgrade::times(world, fortress_id);
+            answer(world, session, 24, times);
         }
         SiegeAsk::Gate { fortress_id, state } => {
             let done = winch::move_gate(world, uid, npc, fortress_id, state);

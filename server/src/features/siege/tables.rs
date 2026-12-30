@@ -1,7 +1,8 @@
-//! The tables of who holds the fortresses, of who applied for the next war and of the taxes, and
-//! how they are read when the server starts.
+//! The tables of who holds the fortresses, of who applied for the next war, of the taxes and of
+//! what stands in the fortresses, and how they are read when the server starts.
 
 use super::applications::{Application, Applications};
+use super::structures::{Built, Works};
 use super::taxes::{Tax, Taxes};
 use super::{Holder, Holders};
 use crate::persist::rows::{Reader, Row, Rows, Table};
@@ -98,6 +99,51 @@ impl Persist for Taxes {
         let rows = store.read(&TAXES, &[])?;
         let taxes: Result<Kept<Tax>, String> = rows.iter().map(tax).collect();
         Ok(Self(taxes?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static STRUCTURES: Table = Table {
+    name: "siege_structures",
+    key: 1,
+    columns: &["place_id", "ref_id", "guild_id", "hp", "state", "built_at"],
+    unique: &[],
+};
+
+impl Record for Built {
+    fn add_rows(&self, place: u32, rows: &mut Rows) {
+        let row = vec![
+            place.into(),
+            self.model.into(),
+            self.guild.into(),
+            self.hp.into(),
+            self.state.into(),
+            self.since.into(),
+        ];
+        rows.add(&STRUCTURES, row);
+    }
+}
+
+impl Persist for Works {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let built = |row: &Row| -> Result<(u32, Built), String> {
+            let mut row = Reader::new(&STRUCTURES, row);
+            let place = row.take()?;
+            let built = Built {
+                model: row.take()?,
+                guild: row.take()?,
+                hp: row.take()?,
+                state: row.take()?,
+                since: row.take()?,
+            };
+            Ok((place, built))
+        };
+        let rows = store.read(&STRUCTURES, &[])?;
+        let built: Result<Kept<Built>, String> = rows.iter().map(built).collect();
+        Ok(Self(built?))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

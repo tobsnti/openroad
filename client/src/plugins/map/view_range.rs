@@ -213,6 +213,8 @@ pub const MIN_CHARACTER_DISTANCE: f32 = 1000.0;
 
 /// Marks a character [`cull_distant_characters`] hid, so it restores only
 /// what it hid itself and never reveals one another system keeps hidden.
+/// A pass that sets `Visibility` every frame has to read the marker as well,
+/// or it shows the character again (`gm::render_remote_invisibility` does).
 #[derive(Component)]
 pub struct SightCulled;
 

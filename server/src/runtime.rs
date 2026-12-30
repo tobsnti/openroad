@@ -473,7 +473,11 @@ fn listen(
             let held = addresses.entry(client.ip()).or_default();
             // One of the clones is the map's own.
             let open = Arc::strong_count(held) - 1;
-            if Arc::strong_count(&places) > cap || open >= per_address {
+            if Arc::strong_count(&places) > cap {
+                eprintln!("{client} turned away: a listener holds {cap} connections at most");
+                return Ok(());
+            }
+            if open >= per_address {
                 return Ok(());
             }
             if open + 1 == per_address {

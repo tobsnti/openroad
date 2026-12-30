@@ -12,7 +12,7 @@ use packets::Packet;
 use super::codes::MEMBER_FULL;
 use super::crest::{self, Crest};
 use super::election::Election;
-use super::history::Spending;
+use super::history::{self, Spending};
 use super::level::Level;
 use super::storage::Holder;
 use super::war::{self, War};
@@ -40,7 +40,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0013_mercenaries.sql"),
     ];
     r.persist::<Guilds>("guild", steps);
-    r.guilds(number_of, shown, set_post);
+    r.guilds(number_of, shown, set_post, history::spend);
 }
 
 /// The guilds by their number.
@@ -134,6 +134,7 @@ fn shown(world: &World, number: u32) -> Option<KnownGuild<'_>> {
     Some(KnownGuild {
         name: &guild.name,
         level: guild.level,
+        points: guild.points,
         master: &master.name,
         crest: guild.crest.revision(),
         union: guild.union.unwrap_or(0),

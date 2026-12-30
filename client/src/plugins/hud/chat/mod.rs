@@ -14,6 +14,7 @@ pub mod ui;
 mod unheard;
 
 use bevy::prelude::*;
+use sro_ui::windows::UiAppExt;
 
 /// Self-registration for the chat window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
@@ -32,6 +33,8 @@ impl Plugin for ChatPlugin {
             .init_resource::<model::ChatState>()
             .init_resource::<blocked::WhisperBlocks>()
             .add_message::<blocked::BlockOrder>()
+            .add_window::<ui::ChatWindow>()
+            .add_observer(ui::wire_chat)
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_chat_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_chat_window)
             .add_systems(
