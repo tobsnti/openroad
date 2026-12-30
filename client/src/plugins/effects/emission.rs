@@ -10,7 +10,8 @@ use bevy::asset::{AssetServer, LoadState, RecursiveDependencyLoadState};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::math::{Affine3A, Quat, Vec3};
 use bevy::prelude::{
-    warn, Commands, Entity, Has, Name, Query, Res, Time, Transform, Visibility, With, Without,
+    warn, Children, Commands, Entity, Has, Name, Query, Res, Time, Transform, Visibility, With,
+    Without,
 };
 
 use crate::assets::efp::JMXVEFF;
@@ -79,6 +80,31 @@ pub fn instantiate_effects(
             .entity(entity)
             .remove::<EffectPendingInit>()
             .insert((node, emitter, EffectPool::default()));
+    }
+}
+
+/// Lets effects play out: what starts over does so no more, and the effect itself emits nothing.
+pub fn end_effects(
+    ending: Query<(Entity, Option<&Children>), With<EndingEffect>>,
+    mut particles: Query<(&mut EffectNode, &EmittedBy)>,
+    mut commands: Commands,
+) {
+    for (effect, children) in &ending {
+        let mut ended = commands.entity(effect);
+        ended.remove::<(EndingEffect, EffectEmitter)>();
+        ended.insert(OneShotEffect);
+        for &particle in children.into_iter().flatten() {
+            let Ok((mut node, by)) = particles.get_mut(particle) else {
+                continue;
+            };
+            let Lifespan::Loop(length) = node.lifespan else {
+                continue;
+            };
+            if by.emitter == effect {
+                node.step %= length;
+                node.lifespan = Lifespan::Once(length);
+            }
+        }
     }
 }
 
@@ -451,7 +477,7 @@ pub mod tests {
     use bevy::ecs::bundle::Bundle;
     use bevy::ecs::schedule::IntoScheduleConfigs;
     use bevy::math::Mat4;
-    use bevy::mesh::Mesh;
+    use bevy::mesh::{Mesh, MeshTag};
     use bevy::prelude::{GlobalTransform, TransformPlugin};
 
     use super::*;
@@ -464,7 +490,7 @@ pub mod tests {
     };
     use crate::plugins::effects::material::SroEffectMaterial;
     use crate::plugins::effects::spawn::{EffectMaterials, EffectMeshes, EffectQuad};
-    use crate::plugins::effects::systems::{run_programs, sample_graphs};
+    use crate::plugins::effects::systems::{fade_effects, run_programs, sample_graphs};
     use crate::plugins::effects::{EffectAdditiveIntensity, EffectLdrAdditive, EffectSoftFade};
 
     /// An effect that plays in a world of its own.
@@ -507,10 +533,12 @@ pub mod tests {
             .add_systems(
                 Update,
                 (
+                    end_effects,
                     instantiate_effects,
                     tick_effect_nodes,
                     run_programs,
                     emit_particles,
+                    fade_effects,
                     sample_graphs,
                 )
                     .chain(),
@@ -750,6 +778,42 @@ pub mod tests {
         assert_eq!((lasting.ages(0), lasting.ages(1)), (vec![3], vec![0]));
         once.frames(3);
         assert!(once.ages(0).is_empty() && once.ages(1).is_empty());
+    }
+
+    #[test]
+    fn an_effect_that_ends_plays_out() {
+        let sparks = node([0, 1, 1, 1], 10, &[]);
+        let mut stage = Stage::new(effect([node([0, 99, 1, 1], 20, &[1]), sparks]));
+        stage.frames(45);
+        let root = stage.root;
+        stage.app.world_mut().entity_mut(root).insert(EndingEffect);
+        stage.frames(14);
+        assert_eq!((stage.ages(0), stage.ages(1)), (vec![19], vec![]));
+        stage.frames(3);
+        assert!(stage.ages(0).is_empty() && stage.ages(1).is_empty());
+    }
+
+    #[test]
+    fn an_effect_comes_into_sight_from_when_it_begins() {
+        let half = EffectCommand::SetGraphDiffuse(vec![0x80ff_ffff]);
+        let plate = EfStoredObject {
+            render_shape: RenderShape::Plate,
+            ..with([half], node([0, 1, 1, 1], 20, &[]))
+        };
+        let mut stage = Stage::play(effect([plate]), EffectFade::into_sight(1.0));
+        let particle = stage.only(0);
+        let seen = |stage: &mut Stage, seconds| {
+            stage.wait(seconds);
+            stage.app.world().get::<MeshTag>(particle).unwrap().value
+        };
+        assert_eq!(seen(&mut stage, 0.0), 0x00ff_ffff);
+        assert_eq!(seen(&mut stage, 0.5), 0x40ff_ffff);
+        assert_eq!(seen(&mut stage, 1.0), 0x80ff_ffff);
+        let root = stage.root;
+        let gone = EffectFade::out_of_sight(1.0);
+        stage.app.world_mut().entity_mut(root).insert(gone);
+        assert_eq!(seen(&mut stage, 0.5), 0x40ff_ffff);
+        assert_eq!(seen(&mut stage, 1.0), 0x00ff_ffff);
     }
 
     #[test]

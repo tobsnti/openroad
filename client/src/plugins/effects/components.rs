@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::time::Duration;
 
 use bevy::asset::Handle;
 use bevy::math::{Quat, Vec3, Vec4};
-use bevy::prelude::{Component, Entity};
+use bevy::prelude::{Component, Entity, Timer, TimerMode};
 
 use crate::assets::ban::BanAsset;
 use crate::assets::efp::format::{
@@ -52,6 +53,11 @@ pub struct EffectSimPaused;
 /// (no marker) keep the loop-respawn that holds them visible continuously.
 #[derive(Component)]
 pub struct OneShotEffect;
+
+/// Put on an effect that is to come to its end: it emits nothing more, and what is there
+/// plays out.
+#[derive(Component)]
+pub struct EndingEffect;
 
 /// How long a particle lives. The number is the length of its program in
 /// frames.
@@ -188,6 +194,44 @@ pub struct EffectTimeScale(pub f32);
 /// down without affecting the global effect brightness.
 #[derive(Component, Clone, Copy)]
 pub struct EffectIntensity(pub f32);
+
+/// An effect that comes into sight or goes out of it: how opaque everything in it is that has
+/// a graph for its colour. It begins once the effect does.
+///
+/// [F OpenVSRO, e404152d5]
+#[derive(Component)]
+pub struct EffectFade {
+    time: Timer,
+    out: bool,
+}
+
+impl EffectFade {
+    pub fn into_sight(seconds: f32) -> Self {
+        Self {
+            time: Timer::from_seconds(seconds, TimerMode::Once),
+            out: false,
+        }
+    }
+
+    pub fn out_of_sight(seconds: f32) -> Self {
+        Self {
+            out: true,
+            ..Self::into_sight(seconds)
+        }
+    }
+
+    pub fn pass(&mut self, time: Duration) {
+        self.time.tick(time);
+    }
+
+    pub fn opacity(&self) -> f32 {
+        if self.out {
+            self.time.fraction_remaining()
+        } else {
+            self.time.fraction()
+        }
+    }
+}
 
 /// Index-based reference back into an [`EfStoredObject`]'s command lists,
 /// mirroring the `program_sources` chain order (programs, then every

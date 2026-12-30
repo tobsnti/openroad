@@ -40,7 +40,8 @@ pub(super) fn show_catches(
         };
         for row in &rows.emissions {
             let at = place.translation() + row.start_offset;
-            spawn_impact_effect(&mut commands, &asset_server, &row.efp_path, at, at, 0.0);
+            let efp = &row.efp_path;
+            spawn_impact_effect(&mut commands, &asset_server, efp, Quat::IDENTITY, at, 0.0);
         }
     }
 }

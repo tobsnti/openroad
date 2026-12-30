@@ -37,6 +37,8 @@ use crate::plugins::net::entities::{
 };
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
+use crate::plugins::skills::flight::Shot;
+use crate::plugins::skills::hold::HeldFrom;
 use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::textdata::Tables;
@@ -2348,8 +2350,14 @@ fn resolve_or_add_clip(
     )
 }
 
-/// What a skill has yet to do: to show, to sound like, to shake.
-type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>, With<DelayedShake>)>;
+/// What a skill has yet to do: to show, to sound like, to shake, to hold and to send off.
+type NotYetBegun = Or<(
+    With<DelayedEffect>,
+    With<DelayedSound>,
+    With<DelayedShake>,
+    With<HeldFrom>,
+    With<Shot>,
+)>;
 
 /// A freshly stunned/frozen entity loses its in-flight one-shot cast: the
 /// wrapper snaps back to stand and every not-yet-started skill emission

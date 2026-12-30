@@ -106,8 +106,10 @@ pub enum EffectPhase {
 pub enum Hold {
     /// It moves and turns with its bone, or with the body.
     Along,
-    /// `@`, `#`: it is where its bone is, but does not turn with it.
+    /// `@`: it is where its bone is, but does not turn with it.
     Level,
+    /// `#`: it is on one spot of its bone, but does not turn with it.
+    Pinned,
     /// `*`: it is over the head.
     OverHead,
 }
@@ -150,8 +152,13 @@ pub struct SkillEmission {
     pub start_event: u32,
     /// `AT_ONE_FOLLOW`, `AT_LOOP`, `AT_MOV_1TAR`, ...
     pub act_type: String,
-    /// How many times a firework goes off (`CreateCnt`, col 11).
+    /// How many times a firework goes off, how many stand in one place or leave together
+    /// (`CreateCnt`, col 11).
     pub times: u32,
+    /// It flies on from one of those whom the skill strikes to the next (`AT_MOV_SPLASH`).
+    pub goes_on: bool,
+    /// It leaves away from where it is to go, and turns round on its way (`MOV_HWAN`).
+    pub swings: bool,
     /// Path inside Particles.pk2, forward slashes, e.g. `system/system_hwan_keep.efp`.
     pub efp_path: String,
     /// Attach bone (`Bip01 Spine`); `None` = character root.
@@ -170,19 +177,21 @@ pub struct SkillEmission {
     pub target_offset: Vec3,
     /// That is from its top, not from its feet: `*` as its `TargetBone`, col 21.
     pub over_target: bool,
-    /// `MOV_UPR` rows (col 14 `MovTypeSpeed`) fly a parabolic arc instead of
-    /// a straight line (Berserker Arrow, the base bow shot, catapults);
-    /// the value is col 15 `Param`'s first number = the arc's peak height in
-    /// SRO units (player bows 40-60, catapults 200+; a few rows author 0 —
-    /// the flight code substitutes a distance fraction). `None` = straight.
-    pub arc: Option<f32>,
+    /// That is from this bone of it, such as `Bip01 Head`.
+    pub target_bone: Option<String>,
+    /// How a flying object leaves the straight line to its target.
+    pub arc: Option<Arc>,
+    /// It flies to no target, but this way from its caster (`SpecKind`, col 16).
+    pub away: Option<Away>,
+    /// How the cut of a blow is rolled about the look of its caster (`SCT_RUT` in column 25).
+    pub cut: Option<Cut>,
     /// `MovTypeSpeed` arg 1: per-row emission stagger in ms (Snow Storm
     /// spreads 20 icicles over 0..900 ms).
     pub mov_delay_ms: u32,
-    /// `MovTypeSpeed` arg 2: authored projectile speed in units/s (0 when
-    /// unauthored). An object of `AT_TARGET` that has one falls from
-    /// `StartOffset` to `TargetOffset`.
-    pub mov_speed: f32,
+    /// `MovTypeSpeed` args 2 and 3: the speed of a flying object in units/s, somewhere
+    /// between the two. An object of `AT_TARGET` that has one falls from `StartOffset` to
+    /// `TargetOffset`.
+    pub speed: [f32; 2],
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
     /// How it shakes the view where what it sends flying lands (`SCT_SHAKECAM_MOV0` to
@@ -191,6 +200,70 @@ pub struct SkillEmission {
     /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
     /// falcon of an archer, in 3 rows.
     pub mover: bool,
+    /// Its object is an arrow, which has the trail and the power of the skill on it
+    /// (`SCT_ARROW` in column 25).
+    pub arrow: bool,
+    /// What [`Self::sends`] calls this one (`ID`, col 7). 0 = nothing.
+    pub id: u8,
+    /// It has no object of its own, but sends off what the caster holds since that row
+    /// (`Trade`, col 9). 0 = none.
+    pub sends: u8,
+    /// How long it takes to show and to go, in ms (`Fade`, col 12). Less than 0: it goes at
+    /// once.
+    pub fade: [i32; 2],
+}
+
+impl SkillEmission {
+    /// Its object is a model, not an effect.
+    pub fn is_model(&self) -> bool {
+        self.efp_path.ends_with(".bsr")
+    }
+
+    /// The seconds in which it comes into sight, and goes out of it.
+    pub fn fade_secs(&self) -> f32 {
+        self.fade[0].max(0) as f32 / 1000.0
+    }
+}
+
+/// The way of a flying object over the straight line to its target, which is half a sine
+/// (`MOV_UPR` in col 14, `Param` in col 15) [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arc {
+    /// How high it gets, as a part of the distance.
+    pub height: f32,
+    /// How far it leans from upright towards -x of its caster, in radians: somewhere between
+    /// the two.
+    pub lean: [f32; 2],
+}
+
+/// Where the shards of a skill fly that has no target for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Away {
+    /// How far off the look of its caster, in radians.
+    pub turned: f32,
+    /// How far, in units.
+    pub distance: f32,
+    /// After every so many units one more of them is left standing.
+    pub apart: f32,
+}
+
+/// How the cut of a blow lies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cut {
+    Rolled(Quat),
+    /// By the weapon and its swing, as the ordinary blows have it.
+    ByWeapon,
+}
+
+/// A `skilleffectset` row that puts out what the caster holds (`Kill`, col 10). A row can do
+/// so and show nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillEnd {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    /// The [`SkillEmission::id`] of what it puts out.
+    pub id: u8,
 }
 
 /// The sound that a `skilleffectset` row begins with (col 26). A row can have
@@ -235,6 +308,7 @@ pub struct SkillEntry {
     /// As long as it runs.
     pub changes: Vec<BodyChange>,
     pub shakes: Vec<SkillShake>,
+    pub ends: Vec<SkillEnd>,
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -264,6 +338,13 @@ pub struct CharacterEffects {
     pub hit_reach: f32,
     /// Its rows of what it gives off all the time, as if they were a skill.
     pub keep: String,
+}
+
+impl CharacterEffects {
+    /// How far off its feet a hit out of the direction `from` shows.
+    pub fn hit_from(&self, from: Vec3) -> Vec3 {
+        from.normalize_or_zero() * self.hit_reach + Vec3::Y * self.hit_height
+    }
 }
 
 /// What a character comes riding on.
@@ -438,6 +519,28 @@ fn parse_turn(value: &str) -> Quat {
     }
 }
 
+/// `true,<degrees>,<distance>,<units apart>,...`, or `false`.
+fn parse_away(value: &str) -> Option<Away> {
+    let way = value.strip_prefix("true,")?;
+    let mut numbers = way.split(',').map(|part| part.trim().parse::<f32>());
+    let mut number = || numbers.next()?.ok();
+    Some(Away {
+        turned: number()?.to_radians(),
+        distance: number()?,
+        apart: number().filter(|&apart| apart > 0.0)?,
+    })
+}
+
+/// Up to a full turn it rolls from x to y, the degrees after that tip it from y to z.
+fn parse_cut(script: &str) -> Option<Cut> {
+    let degrees: f32 = script.strip_prefix("SCT_RUT,")?.trim().parse().ok()?;
+    Some(match degrees {
+        ..0.0 => Cut::ByWeapon,
+        0.0..360.0 => Cut::Rolled(Quat::from_rotation_z(degrees.to_radians())),
+        _ => Cut::Rolled(Quat::from_rotation_x((degrees - 360.0).to_radians())),
+    })
+}
+
 fn parse_phase(value: &str) -> EffectPhase {
     match value {
         "SHOT" => EffectPhase::Shot,
@@ -540,6 +643,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             sounds: Vec::new(),
             changes: Vec::new(),
             shakes: Vec::new(),
+            ends: Vec::new(),
         });
     }
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
@@ -549,8 +653,6 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             orphaned += 1;
             continue;
         };
-        // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
-        // typo among AT_MOV rows, hence contains() not equality
         let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
         let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
         let mov_num = |idx: usize| {
@@ -585,6 +687,14 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 shake,
             });
         }
+        let id = |col: usize| field(&row, col).parse::<u8>().unwrap_or(0);
+        if id(10) != 0 {
+            skill.ends.push(SkillEnd {
+                phase,
+                start_event,
+                id: id(10),
+            });
+        }
         let obj_name = field(&row, 18);
         if is_none(obj_name) {
             continue;
@@ -598,40 +708,59 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         let start_bone = field(&row, 19);
         let hold = match start_bone.chars().next() {
             Some('*') => Hold::OverHead,
-            Some('@' | '#') => Hold::Level,
+            Some('@') => Hold::Level,
+            Some('#') => Hold::Pinned,
             _ => Hold::Along,
         };
         let start_bone = start_bone.trim_start_matches(['*', '@', '#']);
         let obj_name2 = field(&row, 23);
-        let arced = mov_type.contains("UPR");
-        let arc = arced.then(|| {
-            field(&row, 15)
-                .split(',')
-                .next()
-                .and_then(|h| h.trim().parse::<f32>().ok())
-                .unwrap_or(0.0)
+        let act_type = field(&row, 13);
+        // Such a one flies straight, and is neither heard nor felt where it lands.
+        let goes_on = act_type == "AT_MOV_SPLASH";
+        // Nor does such a one burst, and it is gone once it is there.
+        let swings = mov_type == "MOV_HWAN";
+        // The other types fly straight, also the one row with a `MOV_MOV_UPR`.
+        let arc = (mov_type == "MOV_UPR" && !goes_on).then(|| {
+            let [height, from, to] = parse_vec3(field(&row, 15)).to_array();
+            Arc {
+                height: height / 1000.0,
+                lean: [from.to_radians(), to.to_radians()],
+            }
         });
+        let target_bone = field(&row, 21);
+        let mut fade = field(&row, 12).split(',').map(|ms| ms.trim().parse());
+        let mut fade = || fade.next().and_then(Result::ok).unwrap_or(0);
         skill.emissions.push(SkillEmission {
             phase,
             start_event,
-            act_type: field(&row, 13).to_string(),
+            act_type: act_type.to_string(),
             times: field(&row, 11).parse().unwrap_or(0),
+            goes_on,
+            swings,
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
             hold,
             start_offset: parse_vec3(field(&row, 20)),
             turn: parse_turn(field(&row, 24)),
-            size: parse_size(phase, field(&row, 13), field(&row, 6), script),
-            impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
+            size: parse_size(phase, act_type, field(&row, 6), script),
+            impact_efp: (!swings && !is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
-            over_target: field(&row, 21).starts_with('*'),
+            over_target: target_bone.starts_with('*'),
+            target_bone: (!is_none(target_bone) && !target_bone.starts_with('*'))
+                .then(|| target_bone.to_string()),
             arc,
+            away: parse_away(field(&row, 16)),
+            cut: parse_cut(script),
             mov_delay_ms,
-            mov_speed: mov_num(2),
-            arrival_sound: sound_path(field(&row, 27)),
-            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV"),
+            speed: [mov_num(2), mov_num(3)],
+            arrival_sound: sound_path(field(&row, 27)).filter(|_| !goes_on),
+            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV").filter(|_| !goes_on),
             mover: script == "SCT_MOVER",
+            arrow: script == "SCT_ARROW",
+            id: id(7),
+            sends: id(9),
+            fade: [fade(), if swings { -1 } else { fade() }],
         });
     }
     if orphaned > 0 {
@@ -1045,11 +1174,73 @@ mod tests {
         let expected = [
             (Hold::OverHead, None, false),
             (Hold::Level, Some("Bip01"), true),
-            (Hold::Level, Some("Bip01 Head"), false),
+            (Hold::Pinned, Some("Bip01 Head"), false),
             (Hold::Along, Some("Bip01"), false),
             (Hold::Along, None, false),
         ];
         assert_eq!(read.collect::<Vec<_>>(), expected);
+    }
+
+    /// An arrow is in the hand until the second row sends it off in a bow. The third shows
+    /// nothing, and puts out what has the number 4.
+    #[test]
+    fn a_row_says_how_what_is_held_goes_on() {
+        let skill = "SKILL_CH_BOW_CHAIN_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let rows: [&[(usize, &str)]; 3] = [
+            &[
+                (2, "READY"),
+                (7, "3"),
+                (12, "200"),
+                (13, "AT_LOOP"),
+                (18, "arrow.bsr"),
+            ],
+            &[
+                (2, "SHOT"),
+                (3, "1"),
+                (9, "3"),
+                (12, "300,-1"),
+                (13, "AT_MOV_1TAR"),
+                (14, "MOV_UPR,0,300,400"),
+                (15, "500,-30,30"),
+                (18, "arrow.bsr"),
+            ],
+            &[(2, "SHOT"), (3, "2"), (10, "4"), (18, "none")],
+        ];
+        let rows = rows.map(|cells| row(&[&[(1, skill)][..], cells].concat(), 28));
+        let rows = rows.join("\n");
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{rows}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let skill = &table.skills[0];
+        let read = skill.emissions.iter();
+        let read = read.map(|row| (row.id, row.sends, row.fade, row.speed, row.arc));
+        let bow = Arc {
+            height: 0.5,
+            lean: [-30.0_f32, 30.0].map(f32::to_radians),
+        };
+        let expected = [
+            (3, 0, [200, 0], [0.0, 0.0], None),
+            (0, 3, [300, -1], [300.0, 400.0], Some(bow)),
+        ];
+        assert_eq!(read.collect::<Vec<_>>(), expected);
+        let end = SkillEnd {
+            phase: EffectPhase::Shot,
+            start_event: 2,
+            id: 4,
+        };
+        assert_eq!(skill.ends, [end]);
+    }
+
+    #[test]
+    fn a_cut_is_rolled_a_full_turn_and_tipped_after_that() {
+        let rolled = |degrees| match parse_cut(&format!("SCT_RUT,{degrees}")) {
+            Some(Cut::Rolled(turn)) => (turn * Vec3::new(1.0, 2.0, 3.0)).round(),
+            other => panic!("{degrees}: {other:?}"),
+        };
+        let expected = [[1.0, 2.0, 3.0], [-2.0, 1.0, 3.0], [1.0, -3.0, 2.0]];
+        assert_eq!([0, 90, 450].map(rolled), expected.map(Vec3::from));
+        assert_eq!(parse_cut("SCT_RUT,-1"), Some(Cut::ByWeapon));
     }
 
     /// End-to-end check of the skill table load path against the real
