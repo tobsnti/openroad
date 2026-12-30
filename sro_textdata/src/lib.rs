@@ -22,6 +22,7 @@ pub mod gameguide;
 pub mod gameworld;
 pub mod hwanleveldata;
 pub mod itemdata;
+pub mod itemeffect;
 pub mod itemkinds;
 pub mod leveldata;
 pub mod levelgold;

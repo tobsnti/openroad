@@ -54,6 +54,7 @@ use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
 use sro_textdata::hwanleveldata::BerserkTitle;
+use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
 use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
@@ -1197,6 +1198,7 @@ pub struct Tables {
     pub game_guide: ClientGameGuide,
     pub hints: ClientHints,
     pub item_data: ClientItemData,
+    pub item_effects: ItemEffects,
     pub item_index: ClientItemIndex,
     pub item_kinds: ClientItemKinds,
     pub level_data: ClientLevelData,
@@ -1377,6 +1379,9 @@ impl Tables {
             Ok(ItemData(sharded(&textdata, "itemdata.txt", |content| {
                 Ok(ItemData::parse_shard(content)?.0)
             })?))
+        });
+        let item_effects = table("itemeffect", || {
+            Ok(ItemEffects::parse(&textdata("itemeffect.txt")?)?)
         });
         let item_kinds = table("fmncategorytreedata", || {
             Ok(ItemKinds::parse(&textdata("fmncategorytreedata.txt")?)?)
@@ -1597,6 +1602,7 @@ impl Tables {
             },
             hints: ClientHints(hints.unwrap_or_default()),
             item_data: ClientItemData(item_data),
+            item_effects: item_effects.unwrap_or_default(),
             item_index,
             item_kinds: ClientItemKinds(item_kinds),
             level_data: ClientLevelData(level_data),
