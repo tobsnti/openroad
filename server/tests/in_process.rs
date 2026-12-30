@@ -85,6 +85,22 @@ fn a_session_that_stops_reading_is_cut_off() {
     assert!(world.take_frames(s).is_empty());
 }
 
+/// The transport asks which sessions have frames to send, so that the others
+/// cost it nothing.
+#[test]
+fn a_session_waits_from_its_first_frame_until_they_are_taken() {
+    let mut world = World::new(Arc::new(MemoryStore::default()), RefData::default());
+    let [_quiet, asks, leaves] = [(); 3].map(|_| world.connect());
+    for s in [asks, asks, leaves] {
+        world.receive(s, 0x7046, Bytes::from_static(&[0x02, 0x10, 0x00, 0x00]));
+    }
+    assert_eq!(world.waiting(), [asks, leaves]);
+    world.hang_up(leaves);
+    assert_eq!(world.waiting(), [asks]);
+    assert_eq!(world.take_frames(asks).len(), 2);
+    assert!(world.waiting().is_empty());
+}
+
 /// The original client logs in right after the handshake; a session that has
 /// not after 30 s is closed.
 #[test]
