@@ -141,6 +141,7 @@ mod tests {
     use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
     use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState, ROBBED_GOODS, TRADE};
+    use crate::plugins::hud::npc_dialog::taxes::test::say_rate;
 
     /// The slots with goods in the bag of the COS, and how many there are.
     const LOAD: [(u8, u16); 3] = [(31, 1), (2, 20), (5, 7)];
@@ -154,6 +155,7 @@ mod tests {
         world.spawn((connection, AgentConnection));
         let button = world.spawn(SellAll).id();
         fill(world, kind);
+        say_rate(world, 0);
         let good = |&(slot, count): &(u8, u16)| InventoryItem {
             slot,
             ..stack(GOOD, count)
