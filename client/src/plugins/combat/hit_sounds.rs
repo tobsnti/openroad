@@ -29,7 +29,7 @@ const HEARD_AFTER_SECS: f32 = 0.1;
 const PLAYER: &str = "PLAYER";
 
 #[derive(QueryData)]
-pub(super) struct Fighter {
+pub(crate) struct Fighter {
     kind: Option<&'static RemoteEntity>,
     character: Option<&'static CharacterRef>,
     buffs: Option<&'static ActiveBuffs>,
@@ -76,7 +76,7 @@ impl FighterItem<'_, '_> {
     }
 
     /// Its row of `characterInfo`.
-    pub(super) fn effects<'a>(&self, tables: &'a Tables) -> Option<&'a CharacterEffects> {
+    pub(crate) fn effects<'a>(&self, tables: &'a Tables) -> Option<&'a CharacterEffects> {
         let id = self.character.map(|character| character.0 as i32);
         let row = id.and_then(|id| tables.character_data.get(&id));
         tables.skill_effects.character(row)

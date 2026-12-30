@@ -15,7 +15,7 @@ pub mod action_slot;
 mod afterimage;
 mod hit_effects;
 mod hit_shakes;
-mod hit_sounds;
+pub(crate) mod hit_sounds;
 mod leap;
 mod orbs;
 
@@ -1329,6 +1329,13 @@ impl TimedEffect {
     /// lifetime once an effect's true duration is known).
     pub fn set_remaining(&mut self, secs: f32) {
         self.timer = Timer::from_seconds(secs.max(0.05), TimerMode::Once);
+    }
+
+    /// It goes in `secs` at the latest.
+    pub fn go_within(&mut self, secs: f32) {
+        if secs < self.timer.remaining_secs() {
+            self.set_remaining(secs);
+        }
     }
 }
 

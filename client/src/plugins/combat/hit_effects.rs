@@ -82,7 +82,7 @@ pub(super) fn show_hits(
         });
         if shows {
             for efp in shown.efps {
-                spawn_impact_effect(&mut commands, &asset_server, efp, shown.from, shown.at, 0.0);
+                spawn_impact_effect(&mut commands, &asset_server, efp, shown.looks, shown.at, 0.0);
             }
         }
         false
@@ -95,11 +95,11 @@ fn has_part_in(popup: &DamagePopup, player: Entity, selected: Option<Entity>) ->
     strikes || popup.anchor == player || selected == Some(popup.anchor)
 }
 
-/// What a hit shows, turned as if it came `from` who strikes.
+/// What a hit shows, turned like who strikes.
 #[derive(Debug, PartialEq)]
 struct Shown<'a> {
     efps: Vec<&'a str>,
-    from: Vec3,
+    looks: Quat,
     at: Vec3,
 }
 
@@ -136,11 +136,11 @@ fn shown<'a>(
         efps.extend(body.hit_efp.as_deref());
     }
 
-    let from = places.get(blow.attacker).ok()?.translation();
+    let striker = places.get(blow.attacker).ok()?;
     let feet = places.get(popup.anchor).ok()?.translation();
-    let towards = (from - feet).normalize_or_zero();
-    let at = feet + towards * body.hit_reach + Vec3::Y * body.hit_height;
-    Some(Shown { efps, from, at })
+    let at = feet + body.hit_from(striker.translation() - feet);
+    let looks = striker.rotation();
+    Some(Shown { efps, looks, at })
 }
 
 #[cfg(test)]

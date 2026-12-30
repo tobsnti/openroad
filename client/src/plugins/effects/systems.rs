@@ -546,6 +546,12 @@ fn dim_argb_rgb(argb: u32, factor: f32) -> u32 {
     (argb & 0xff00_0000) | chan(16) | chan(8) | chan(0)
 }
 
+/// `argb` with its alpha times `opacity`.
+fn see_through(argb: u32, opacity: f32) -> u32 {
+    let alpha = (argb >> 24) as f32 * opacity;
+    (argb & 0x00ff_ffff) | ((alpha as u32) << 24)
+}
+
 fn lerp_u8(a: u8, b: u8, s: f32) -> u8 {
     (a as f32 + (b as f32 - a as f32) * s)
         .round()
@@ -640,6 +646,12 @@ fn sample_argb(binding: &GraphBinding, node_data: &EfStoredObject, frac: f32) ->
     }
 }
 
+pub fn fade_effects(time: Res<Time>, mut fades: Query<&mut EffectFade, With<EffectNode>>) {
+    for mut fade in &mut fades {
+        fade.pass(time.delta());
+    }
+}
+
 /// Applies the scale/diffuse keyframe graphs and the texture slide to what a
 /// node draws. Materials are immutable and shared.
 pub fn sample_graphs(
@@ -655,6 +667,7 @@ pub fn sample_graphs(
         (Without<PooledParticle>, Without<EffectSimPaused>),
     >,
     intensities: Query<&EffectIntensity>,
+    fades: Query<&EffectFade>,
 ) {
     // Everything is per node, so it runs across the compute pool:
     // single-threaded this was ~0.4 ms per frame at a crowded spot (trace of
@@ -681,7 +694,8 @@ pub fn sample_graphs(
             // Per-effect brightness dim (rare auras), applied to the tint RGB.
             let intensity = intensities.get(node.root).map_or(1.0, |i| i.0);
             if let Some(argb) = sample_argb(&cache.diffuse, node_data, frac) {
-                let argb = dim_argb_rgb(argb, intensity);
+                let opacity = fades.get(node.root).map_or(1.0, EffectFade::opacity);
+                let argb = see_through(dim_argb_rgb(argb, intensity), opacity);
                 if argb != visual.last_argb {
                     tag.value = argb;
                     visual.last_argb = argb;

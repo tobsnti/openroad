@@ -194,6 +194,7 @@ pub(crate) fn spawn_emission<'a>(
             timer: Timer::from_seconds(0.0, TimerMode::Once),
         });
     }
+    effect.insert(emission.size);
     hold(&mut effect, emission);
     effect
 }

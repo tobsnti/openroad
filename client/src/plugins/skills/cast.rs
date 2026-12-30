@@ -8,20 +8,19 @@
 //! the whole loop locally: validate against the [`SkillBook`] + skilldata
 //! target rules, resolve the skill's shot animation from skilleffect.txt
 //! ([`SkillSwing`] → played one-shot by the player plugin, which reports the
-//! clip's combat-hit keytimes back as [`SkillSwingStarted`]), fire the
-//! Shot-phase `.efp` emissions timed to those keytimes, schedule flat
-//! per-hit damage ([`PendingHits`]), and apply self-buffs/status effects.
+//! clip's combat-hit keytimes back as [`SkillSwingStarted`], by which
+//! [`super::show`] times all that is seen of it), schedule flat per-hit damage
+//! ([`PendingHits`]), and apply self-buffs/status effects.
 
 use bevy::prelude::*;
 
 use packets::agent::prelude::CharacterFinished;
 
+use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{
-    slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission,
+    slot_to_anim_type, EffectPhase, SkillAniSet, SkillEntry,
 };
-use crate::commands::SkeletonBinding;
-use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
     ActiveAttack, AttackOrder, AttackSwing, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
@@ -32,15 +31,11 @@ use crate::plugins::error_text::{
     Refusal, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
 };
 use crate::plugins::foes::Foes;
-use crate::plugins::hud::head::Head;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::shapes::Turning;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
-use crate::plugins::skills::falling::Fall;
-use crate::plugins::skills::hold::hold;
-use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
 use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, Tables};
@@ -81,8 +76,8 @@ pub struct SkillSwing {
     /// Wind-up before the shot fires, in seconds (skilldata preparing +
     /// casting time) — the charge phase plays the ready clip then the wait
     /// clip (each held for its own authored sub-duration) + READY
-    /// emissions throughout, then the shot lands. Zero where the wind-up is
-    /// in the shot clip itself (see `wind_up`).
+    /// emissions throughout, then the shot lands. Without a wait clip the
+    /// casting time is in the shot clip itself (see `wind_up`).
     pub charge_secs: f32,
     /// The `preparing_secs` (skilldata col 11) portion of `charge_secs` —
     /// the ready pose's own duration; the remainder (`charge_secs -
@@ -99,7 +94,7 @@ pub struct SkillSwing {
     /// The cast's victim, on EVERY path — deliberately independent of
     /// [`Self::damage`], which only the offline sim populates.
     ///
-    /// This is what [`spawn_cast_effects`] needs: every target-directed
+    /// This is what [`super::show`] needs: every target-directed
     /// emission (`AT_MOV_*` projectiles, `AT_TARGET`/`AT_TARGET_F`/
     /// `AT_DMG_POS` impacts, the aniset `DamageEfp`) is gated on knowing where
     /// the victim is. Deriving it from `damage` meant online casts — where
@@ -163,33 +158,6 @@ pub struct SkillSwingStarted {
     pub flight_secs: f32,
 }
 
-/// A skill emission flying from the caster toward its target (`AT_MOV_*`
-/// act types); despawned on arrival. `.efp` projectiles start flying once
-/// their [`DelayedEffect`] keytime elapses; `.bsr` model projectiles (bow
-/// arrows) use [`ProjectileLaunch`] instead.
-#[derive(Component)]
-pub struct SkillProjectile {
-    pub to: Vec3,
-    pub speed: f32,
-    /// `MOV_UPR` (effectset MovTypeSpeed col): fly a parabolic arc peaking
-    /// at this height (Param col, SRO units; 0 = derive from the distance).
-    /// `None` = straight line.
-    pub arc: Option<f32>,
-    /// Whether the flyer is a `.bsr` model (−Z forward) or a directional
-    /// `.efp` (+Z forward) — picks the rotation recipe when the arc bends
-    /// the flight tangent.
-    pub model_frame: bool,
-    /// Flight baseline, captured on the first moving tick (after any
-    /// [`LaunchFrom`] re-seat), and the fraction of the path covered.
-    pub from: Option<Vec3>,
-    pub progress: f32,
-}
-
-/// A model projectile ([`SkillProjectile`] on a `.bsr` arrow) held hidden at
-/// its start until the launch delay elapses, then revealed and flown.
-#[derive(Component)]
-pub struct ProjectileLaunch(pub Timer);
-
 /// A bone-parented effect whose WORLD orientation is held fixed at `rotation`
 /// while its position rides the animated bone: [`orient_aimed_bone_effects`]
 /// rewrites the local rotation each frame as inverse(parent affine linear) ×
@@ -199,29 +167,6 @@ pub struct ProjectileLaunch(pub Timer);
 pub struct AimedBoneEffect {
     pub rotation: Quat,
 }
-
-/// Seed this projectile's flight start from an anchor entity's world
-/// position, sampled when `sample` fires (ticked by
-/// [`move_skill_projectiles`], so a `DelayedEffect`-gated projectile starts
-/// counting at its keytime). The bow arrow samples at CHARGE END — the held
-/// full-draw pose — because by the launch keytime the shot clip has already
-/// swung the draw hand (and the nock riding it) down to the waist; `.efp`
-/// projectiles sample immediately (the draw pose develops during the charge,
-/// so the cast-time body-center point is an arm's reach off).
-#[derive(Component)]
-pub struct LaunchFrom {
-    pub anchor: Entity,
-    pub sample: Timer,
-}
-
-/// The draw-phase force aura this arrow adopts on its launch frame: the
-/// wrapper is reparented from the draw hand into the arrow's frame with its
-/// running effect state intact. Vanilla launches the nocked arrow OBJECT
-/// itself, so its aura's age (scale/alpha graphs) carries into flight —
-/// spawning a fresh instance instead restarts those graphs and made the
-/// aura visibly shrink at release.
-#[derive(Component)]
-pub struct AdoptEffectAtLaunch(pub Entity);
 
 /// One scheduled damage application, released at its clip-synced moment.
 pub struct PendingHit {
@@ -327,90 +272,24 @@ pub fn release_queued_press(
 /// How long an emission wrapper outlives its start moment before cleanup —
 /// our effect runtime loops programs, so this is what makes one-shot cast
 /// visuals actually end.
-const EMISSION_LINGER_SECS: f32 = 2.5;
+pub(super) const EMISSION_LINGER_SECS: f32 = 2.5;
 /// Rough mid-body height of a character, in world units (SRO bodies are
 /// ~18 tall) — where projectiles/target flashes anchor.
 pub(super) const EFFECT_MID_HEIGHT: f32 = 9.0;
-/// Last-resort flight duration, for an emission that authors **no** speed at
-/// all — neither an effectset `MovTypeSpeed` nor a skilldata
-/// `Action_FlyingSpeed`. Kept short so the projectile arrives about when the
-/// damage lands (charge + keytime, with no flight added).
-const PROJECTILE_FLIGHT_SECS: f32 = 0.35;
 
-/// The flight speed of one emission, in world units/sec.
-///
-/// **The emission's own `MovTypeSpeed` (skilleffect col 14) wins**, because it
-/// is the only per-object speed the data has. Skilldata's
-/// `Action_FlyingSpeed` (col 16) is not one: censused over the user's
-/// `Media.pk2`, every skill carrying an `AT_MOV_*` emission has col 16 equal
-/// to either **0 (71 skills) or 400 (58 skills)** — a has-a-projectile flag,
-/// not a speed. The effectset meanwhile authors the real spread: 100, 150,
-/// 200, 250, 300, 350, 400, 420, 450, 500, 600, plus a few ramps.
-///
-/// They also disagree almost always — of the 606 `AT_MOV_*` rows, 183 join a
-/// player skilldata row and only **9 agree**. Reading col 16 therefore flew
-/// everything at a uniform 400: Soul Cut Blade's blade force (authored 300
-/// over its 120-unit range) arrived in 0.30 s instead of 0.40, and a bow's
-/// arrow (authored 500) in 0.375 s instead of 0.30.
-///
-/// The `AT_TARGET` motion path already preferred the authored value; this is
-/// what makes the caster→target path agree with it.
-///
-/// Ramped rows (`250,300`, `230,0`) keep only the start speed — constant-speed
-/// flight is the existing simplification, not something changed here.
-/// How long a cast's projectile flies before it reaches a victim `distance`
-/// away: its first SHOT-phase `AT_MOV_*` emission's flight, `0.0` when the
-/// cast flies nothing.
-///
-/// Hits are timed to it because the original lands a projectile's hit when the
-/// projectile arrives. Damage used to land on the launch keytime, so a bow shot
-/// at range showed its number and flinch before the arrow got there. Same
-/// speed rule as the flying effect itself ([`projectile_speed`]), so number
-/// and arrow agree.
-pub fn projectile_flight_secs(
-    entry: &crate::assets::textdata::skilleffect::SkillEntry,
-    flying_speed: Option<f32>,
-    distance: f32,
-) -> f32 {
-    entry
-        .emissions
-        .iter()
-        .find(|em| em.phase == EffectPhase::Shot && em.act_type.starts_with("AT_MOV"))
-        .map_or(0.0, |em| {
-            distance / projectile_speed(em.mov_speed, flying_speed, distance)
-        })
+/// How long what a cast sends off flies until it is at a victim `distance` away, which is when
+/// the cast hits. 0 if it sends nothing off.
+pub fn projectile_flight_secs(entry: &SkillEntry, flying_speed: Option<f32>, distance: f32) -> f32 {
+    let mut rows = entry.emissions.iter();
+    let sent =
+        rows.find(|row| row.phase == EffectPhase::Shot && row.act_type.starts_with("AT_MOV"));
+    let own = sent.map(|row| (row.speed[0] + row.speed[1]) / 2.0);
+    // `Action_FlyingSpeed` is 0 or 400 throughout: whether a skill sends something off, not how
+    // fast.
+    let mut speeds = [own, sent.and(flying_speed)].into_iter().flatten();
+    let speed = speeds.find(|&speed| speed > 0.0);
+    speed.map_or(0.0, |speed| distance / speed)
 }
-
-fn projectile_speed(mov_speed: f32, flying_speed: Option<f32>, distance: f32) -> f32 {
-    if mov_speed > 0.0 {
-        return mov_speed;
-    }
-    flying_speed
-        .filter(|speed| *speed > 0.0)
-        .unwrap_or((distance / PROJECTILE_FLIGHT_SECS).max(1.0))
-}
-/// Flying-projectile model scale. The old 2.5 "visibility bump" was tuned
-/// when the arrow mesh never actually rendered (the group-less `.bsr` bug);
-/// with the real 14-unit shaft visible, authored size is right — anything
-/// larger makes the arrow balloon at launch next to the 1:1 nocked one.
-const ARROW_SCALE: f32 = 1.0;
-/// Arc apex of a `MOV_UPR` projectile: playtest-calibrated reading is that
-/// Param is an initial vertical SPEED (units/s), whose ballistic apex over a
-/// flight of duration `T` is `v·T/4`.
-///
-/// `T` is now the projectile's REAL flight time (distance / its authored
-/// speed). It used to be the fixed [`PROJECTILE_FLIGHT_SECS`] folded into a
-/// constant, which was fair while every projectile flew for 0.35 s — but once
-/// the authored `MovTypeSpeed` is honoured ([`projectile_speed`]) flight time
-/// varies per emission and per range, and a constant apex would make a slow
-/// long lob arc exactly as low as a fast short one. Same numbers as before
-/// wherever the flight really does last 0.35 s.
-fn arc_apex(param: f32, flight_secs: f32) -> f32 {
-    param * flight_secs / 4.0
-}
-/// Arc apex as a distance fraction for the few `MOV_UPR` rows authored with
-/// Param 0.
-const ARC_DEFAULT_FRACTION: f32 = 0.05;
 
 /// 0xB070 cast instances awaiting their 0xB071 end, for damage attribution
 /// (this server delivers targeted skill damage in the 0xB071 tail). Entries
@@ -536,7 +415,7 @@ impl PredictedCasts {
 /// One swing's resolved presentation timing: when it started and the
 /// combat-hit keytimes (seconds into the shot clip) its damage lands on.
 /// Recorded from [`SkillSwingStarted`] once the clip actually resolves — the
-/// same data [`spawn_cast_effects`] already uses to time impact VFX, kept
+/// same data [`super::show`] already uses to time impact VFX, kept
 /// here so damage popups can be timed to it too, even when the popup arrives
 /// on a *later* packet than the one that started the swing.
 #[derive(Clone)]
@@ -937,15 +816,16 @@ pub fn resolve_online_swing(
 }
 
 /// How long a cast winds up before its shot, in seconds: in all, and the part of it the
-/// READY clip has. Where the shot is the only clip the wind-up is in it, its hit lying on
-/// the casting time, so it starts at once.
-fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
-    let has = |slot: &str| slot_to_anim_type(slot).is_some();
-    if aniset.is_some_and(|a| has(&a.ani_shot) && !has(&a.ani_ready) && !has(&a.ani_wait)) {
-        return (0.0, 0.0);
-    }
+/// READY clip has. Only a WAIT clip holds the shot back for the casting time. Without one
+/// that time is in the shot, whose hit lies on it [F OpenVSRO, e404152d5].
+pub(super) fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
     let secs = |ms: u32| ms as f32 / 1000.0;
     let preparing = row.preparing_time_ms();
+    let has = |slot: &str| slot_to_anim_type(slot).is_some();
+    if let Some(clips) = aniset.filter(|clips| has(&clips.ani_shot) && !has(&clips.ani_wait)) {
+        let ready = if has(&clips.ani_ready) { preparing } else { 0 };
+        return (secs(ready), secs(ready));
+    }
     (secs(preparing + row.casting_time_ms()), secs(preparing))
 }
 
@@ -1714,7 +1594,7 @@ pub fn advance_chain_casts(
 /// effect visibly repeats).
 #[derive(Component)]
 pub struct OneShotCastEffect {
-    pub handle: Handle<crate::assets::efp::JMXVEFF>,
+    pub handle: Handle<JMXVEFF>,
     /// Seconds already spent (the emission's start delay).
     pub start_delay: f32,
 }
@@ -1725,132 +1605,17 @@ pub struct OneShotCastEffect {
 /// carry it themselves so their `.efp` content mirrors the same single time.
 pub(super) const SRO_MIRROR: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
 
-/// A yaw that maps a directional effect's authored local **+Z** onto the
-/// horizontal caster→target shot direction. These `.efp`s emit their particles
-/// along +Z (verified: `SetVelocity (0,0,+z)`), so a draw aura or impact burst
-/// must point +Z at the target to stream toward it — combined with
-/// [`SRO_MIRROR`] the X-flip leaves +Z untouched. Pure yaw (no roll/pitch);
-/// identity when `from == to`.
-fn shot_rotation(from: Vec3, to: Vec3) -> Quat {
-    let (dx, dz) = (to.x - from.x, to.z - from.z);
-    if dx.abs() < f32::EPSILON && dz.abs() < f32::EPSILON {
-        return Quat::IDENTITY;
-    }
-    Quat::from_rotation_y(dx.atan2(dz))
-}
-
-/// Model-frame variant of [`shot_rotation`]: `.bsr` models are authored
-/// facing local **−Z** like character bodies ("SRO bodies face −Z, so add
-/// PI" — see `combat::face_targets`), so their nose points at the target
-/// when −Z maps onto the shot direction — a half turn from the effect frame.
-pub(super) fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
-    shot_rotation(from, to) * Quat::from_rotation_y(std::f32::consts::PI)
-}
-
-/// [`shot_rotation`] with pitch: maps local +Z onto the full 3D `dir` (yaw
-/// about world Y, then pitch about local X, no roll) — holds an arcing
-/// projectile's nose on its flight tangent, where the yaw-only helpers
-/// would fly it level through the parabola.
-pub(super) fn pitched_shot_rotation(dir: Vec3) -> Quat {
-    let horizontal = (dir.x * dir.x + dir.z * dir.z).sqrt();
-    if horizontal < f32::EPSILON && dir.y.abs() < f32::EPSILON {
-        return Quat::IDENTITY;
-    }
-    Quat::from_rotation_y(dir.x.atan2(dir.z)) * Quat::from_rotation_x(-dir.y.atan2(horizontal))
-}
-
-/// How a bow's aniset trail + force effects (`.efp`) are placed. Those two
-/// effects live in the skillaniset2 row (not the effectset), so the arrow
-/// would otherwise fly bare. The `.efp`s are authored along their own Z axis
-/// (particles travel +Z), so they must land in the shot's frame; the draw
-/// aura additionally has to sit AT the drawing hand — a fixed world spawn
-/// point put its ~15-unit authored tail through the caster's hip.
-enum ArrowEffectAnchor {
-    /// Ride the flying arrow entity as a child; `scale` counters the arrow's
-    /// own scale so the `.efp` renders at authored size (single inherited
-    /// mirror). No local rotation: arrow-attached effects live in the
-    /// ARROW's model frame — the same convention as the draw-phase force
-    /// (playtest-calibrated 2026-08-03: with a half-turn mapping +Z onto the
-    /// flight direction they read 180° flipped, pointing at the shooter).
-    /// Cleaned up when the arrow despawns (recursive despawn).
-    Riding { arrow: Entity, scale: Vec3 },
-    /// Parented to the draw-hand bone (position tracks the animated hand for
-    /// free); world orientation held on the shot axis each frame by
-    /// [`AimedBoneEffect`]. No local mirror: the wrapper's `scale.x = -1` is
-    /// inherited once through the bone chain (the inverse-affine rewrite nets
-    /// a single residual reflection — equivalent to the unparented
-    /// [`SRO_MIRROR`] for the Z-axial force content). Lasts `lifetime`.
-    Drawn {
-        bone: Entity,
-        rotation: Quat,
-        lifetime: f32,
-    },
-}
-
-/// Spawn the given aniset `.efp` effects placed by `anchor`, appearing at
-/// `spawn_delay`. Callers pass the trail + force for the flying arrow, but only
-/// the force for the draw — the trail is a flight motion-streak that reads as a
-/// sideways artifact on the stationary nocked arrow.
-fn spawn_arrow_effects(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    effects: &[&Option<String>],
-    spawn_delay: f32,
-    anchor: ArrowEffectAnchor,
-) -> Vec<Entity> {
-    let mut spawned = Vec::new();
-    for efp in effects.iter().copied().flatten() {
-        let delayed = DelayedEffect {
-            handle: asset_server.load(format!("particles://{efp}")),
-            timer: Timer::from_seconds(spawn_delay, TimerMode::Once),
-        };
-        let name = Name::new(format!("arrow effect: {efp}"));
-        let entity = match anchor {
-            ArrowEffectAnchor::Riding { arrow, scale } => commands
-                .spawn((
-                    delayed,
-                    Transform::from_scale(scale),
-                    Visibility::Inherited,
-                    name,
-                    ChildOf(arrow),
-                ))
-                .id(),
-            ArrowEffectAnchor::Drawn {
-                bone,
-                rotation,
-                lifetime,
-            } => commands
-                .spawn((
-                    delayed,
-                    TimedEffect::new(spawn_delay + lifetime),
-                    Transform::IDENTITY,
-                    Visibility::Inherited,
-                    AimedBoneEffect { rotation },
-                    name,
-                    ChildOf(bone),
-                ))
-                .id(),
-        };
-        spawned.push(entity);
-    }
-    spawned
-}
-
-/// Spawn a skill's impact `.efp` (the effectset `ObjName2`) at the target,
-/// unparented with the mirror applied and trimmed to one program cycle — the
-/// authored explosion of a projectile on arrival, or an `AT_TARGET` row's
-/// secondary burst. Oriented by [`shot_rotation`] from `from` (the caster) so
-/// the burst faces along the incoming shot rather than a fixed world axis.
+/// Shows the `.efp` of a hit or a landing once, at a place in the world. It is turned like who
+/// struck or what landed.
 pub(crate) fn spawn_impact_effect(
     commands: &mut Commands,
     asset_server: &AssetServer,
     efp: &str,
-    from: Vec3,
+    looks: Quat,
     at_world: Vec3,
     delay: f32,
 ) {
-    let handle: Handle<crate::assets::efp::JMXVEFF> =
-        asset_server.load(format!("particles://{efp}"));
+    let handle: Handle<JMXVEFF> = asset_server.load(format!("particles://{efp}"));
     commands.spawn((
         DelayedEffect {
             handle: handle.clone(),
@@ -1858,7 +1623,7 @@ pub(crate) fn spawn_impact_effect(
         },
         TimedEffect::new(delay + EMISSION_LINGER_SECS),
         Transform::from_translation(at_world)
-            .with_rotation(shot_rotation(from, at_world))
+            .with_rotation(looks)
             .with_scale(SRO_MIRROR),
         Visibility::Visible,
         Name::new(format!("skill impact: {efp}")),
@@ -1870,468 +1635,11 @@ pub(crate) fn spawn_impact_effect(
     ));
 }
 
-/// When what a row of `phase` shows or sounds like begins, in seconds after the
-/// cast. `None` for the phases of a buff, which `spawn_buff_auras` shows.
-fn begins_at(swing: &SkillSwingStarted, phase: EffectPhase, start_event: u32) -> Option<f32> {
-    match phase {
-        EffectPhase::Ready => Some(0.0),
-        EffectPhase::Shot => {
-            let event = match start_event {
-                0 => 0.0,
-                n => swing
-                    .hit_times
-                    .get(n as usize - 1)
-                    .or(swing.hit_times.last())
-                    .copied()
-                    .unwrap_or(0.0),
-            };
-            Some(swing.charge_secs + event)
-        }
-        _ => None,
-    }
-}
-
-/// Fire a started swing's emissions across both phases: READY at the charge
-/// start (looping through the wind-up, cleaned up when the shot lands), SHOT
-/// at `charge_secs` + the combat-hit keytime, routed by act-type —
-/// projectiles (`AT_MOV_*`, incl. bow-arrow `.bsr` models) fly caster →
-/// target; `AT_TARGET`/`AT_DMG_POS` anchor unparented at the target's ground
-/// (carrying [`SRO_MIRROR`] themselves); the rest anchor to their authored
-/// **caster bone** (hand/finger/pelvis) with the raw offset, inheriting the
-/// single character mirror — the same recipe as the always-on and
-/// animation-effect paths. Reuses the animation-effects [`DelayedEffect`]
-/// path + combat's [`TimedEffect`].
-pub fn spawn_cast_effects(
-    mut started: MessageReader<SkillSwingStarted>,
-    tables: Res<Tables>,
-    skeletons: Query<&SkeletonBinding>,
-    bodies: Query<Head>,
-    others: Query<&RemoteEntity>,
-    asset_server: Res<AssetServer>,
-    mut commands: Commands,
-) {
-    let skill_effects = &tables.skill_effects;
-    for swing in started.read() {
-        let Some(entry) = skill_effects.get(&swing.codename) else {
-            warn_once!(
-                "skills: no skilleffect row for codename {} — this cast plays no effects",
-                swing.codename
-            );
-            continue;
-        };
-        let caster_pos = bodies
-            .get(swing.owner)
-            .map(|caster| caster.feet.translation())
-            .unwrap_or_default();
-        let target = swing.target.and_then(|target| bodies.get(target).ok());
-        let target_pos = target.as_ref().map(|target| target.feet.translation());
-        // What stands at the target is off it in the directions of the target.
-        let off_target = |emission: &SkillEmission| {
-            target.as_ref().map_or(Vec3::ZERO, |target| {
-                let top = target.over(0.0) - target.feet.translation();
-                let from = if emission.over_target {
-                    top
-                } else {
-                    Vec3::ZERO
-                };
-                from + target.feet.rotation() * (emission.target_offset * SRO_MIRROR)
-            })
-        };
-        let caster_bone = |bone: &Option<String>| {
-            skeletons
-                .get(swing.wrapper)
-                .ok()
-                .and_then(|binding| {
-                    bone.as_ref()
-                        .and_then(|bone| binding.bones.get(bone).copied())
-                })
-                .unwrap_or(swing.wrapper)
-        };
-
-        // The READY nocked arrow, so the SHOT projectile can launch exactly
-        // where the nock is at release (READY rows precede SHOT rows in the
-        // effectset; the authored bone is the fallback).
-        let mut nocked_arrow: Option<Entity> = None;
-        // The draw-phase force aura, handed to the flying arrow at launch
-        // (see [`AdoptEffectAtLaunch`]).
-        let mut drawn_force: Option<Entity> = None;
-
-        for sound in &entry.sounds {
-            if let Some(begin) = begins_at(swing, sound.phase, sound.start_event) {
-                let delay = begin + sound.delay_ms as f32 / 1000.0;
-                sound_in(delay, swing.wrapper, &sound.path, &mut commands);
-            }
-        }
-
-        // The skills of other players do not shake the view.
-        let shakes_view = others.get(swing.owner) != Ok(&RemoteEntity::Player);
-        for shake in entry.shakes.iter().filter(|_| shakes_view) {
-            if let Some(delay) = begins_at(swing, shake.phase, shake.start_event) {
-                shake_in(delay, swing.wrapper, shake.shake, &mut commands);
-            }
-        }
-
-        // What a flying object does where it lands: its sound, its shake, and what it
-        // bursts into.
-        let land = |emission: &SkillEmission, secs: f32, at: Vec3, commands: &mut Commands| {
-            if let Some(sound) = &emission.arrival_sound {
-                sound_in(secs, swing.wrapper, sound, commands);
-            }
-            if let Some(shake) = emission.arrival_shake.filter(|_| shakes_view) {
-                shake_in(secs, swing.wrapper, shake, commands);
-            }
-            if let Some(impact) = &emission.impact_efp {
-                spawn_impact_effect(commands, &asset_server, impact, caster_pos, at, secs);
-            }
-        };
-
-        for emission in &entry.emissions {
-            let Some(delay) = begins_at(swing, emission.phase, emission.start_event) else {
-                continue;
-            };
-            let name = Name::new(format!("skill effect: {}", emission.efp_path));
-
-            let fall = target_pos.and_then(|target| Fall::of(emission, target, delay));
-            if let Some(fall) = fall {
-                fall.begin(emission, name, &asset_server, &mut commands);
-                land(emission, fall.lands, fall.to, &mut commands);
-                continue;
-            }
-
-            // READY loops through the whole wind-up, then vanishes as the
-            // shot lands; SHOT one-shots are trimmed to one program cycle.
-            let looping = emission.phase == EffectPhase::Ready;
-            let lifetime = if looping {
-                (swing.charge_secs - delay).max(0.2)
-            } else {
-                EMISSION_LINGER_SECS
-            };
-            let is_mov = emission.act_type.starts_with("AT_MOV");
-            // Every act type that needs to know where the victim is. The
-            // corpus has exactly these families with a target (censused over
-            // `#section skilleffectset`): AT_MOV_{1TAR,OPTION,SPLASH},
-            // AT_TARGET, AT_TARGET_F, AT_DMG_POS. The rest anchor on the
-            // caster and are unaffected by a missing target.
-            let is_target_directed = is_mov
-                || emission.act_type.starts_with("AT_TARGET")
-                || emission.act_type == "AT_DMG_POS";
-
-            // The authored bone a projectile launches from, resolved STRICTLY
-            // (no wrapper fallback — the feet are worse than the body-center
-            // default). The flight start position is sampled from it on the
-            // launch frame, not now: the draw pose develops during the charge.
-            let launch_bone = skeletons.get(swing.wrapper).ok().and_then(|binding| {
-                emission
-                    .start_bone
-                    .as_ref()
-                    .and_then(|bone| binding.bones.get(bone).copied())
-            });
-
-            // A `.bsr` MODEL, not a particle effect — the bow arrow. When it
-            // is an AT_MOV emission it is the flying projectile; otherwise
-            // (a READY nocked arrow) it is held on the draw hand.
-            if emission.efp_path.ends_with(".bsr") {
-                let model = crate::plugins::dynamic_resource_loader::UnloadedResource(
-                    asset_server.load(format!("data://{}", emission.efp_path)),
-                );
-                if let (true, Some(target)) = (is_mov, target_pos) {
-                    let from = caster_pos + Vec3::Y * EFFECT_MID_HEIGHT;
-                    let to = target + Vec3::Y * EFFECT_MID_HEIGHT;
-                    let speed =
-                        projectile_speed(emission.mov_speed, swing.flying_speed, from.distance(to));
-                    let flight_secs = from.distance(to) / speed;
-                    let mut arrow_cmd = commands.spawn((
-                        model,
-                        crate::plugins::dynamic_resource_loader::MirroredResource,
-                        SkillProjectile {
-                            to,
-                            speed,
-                            arc: emission.arc,
-                            model_frame: true,
-                            from: None,
-                            progress: 0.0,
-                        },
-                        ProjectileLaunch(Timer::from_seconds(delay, TimerMode::Once)),
-                        TimedEffect::new(delay + flight_secs + 1.0),
-                        // model frame: cha_arrow_01.bms is authored shaft
-                        // along −Z (measured AABB z ∈ [−13.55, 0.48], nock at
-                        // the origin), so the body-model convention applies.
-                        Transform::from_translation(from)
-                            .with_rotation(model_shot_rotation(from, to))
-                            .with_scale(SRO_MIRROR * ARROW_SCALE),
-                        Visibility::Hidden,
-                        name,
-                    ));
-                    // Launch from the nocked arrow's position, sampled at
-                    // CHARGE END while the draw is still held — the shot
-                    // clip swings the hand (and the nock riding it) down to
-                    // the waist before the launch keytime, so a launch-frame
-                    // sample starts the flight low. Fall back to the
-                    // authored bone.
-                    if let Some(anchor) = nocked_arrow.or(launch_bone) {
-                        arrow_cmd.insert(LaunchFrom {
-                            anchor,
-                            sample: Timer::from_seconds(swing.charge_secs, TimerMode::Once),
-                        });
-                    }
-                    let arrow = arrow_cmd.id();
-                    if let Some(nock) = nocked_arrow {
-                        // Keep the nock alive until the launch frame (plus a
-                        // sampling margin — despawn and snap race in the same
-                        // Update otherwise): a nock that vanishes at charge
-                        // end leaves the hand empty through the shot swing.
-                        commands.entity(nock).insert(TimedEffect::new(delay + 0.05));
-                    }
-                    // The flying arrow carries the aniset trail/force, scaled
-                    // down to net the single mirror at authored size, appearing
-                    // as it launches and despawned with it (recursive despawn).
-                    // The force continues from the draw when one glowed there —
-                    // a fresh instance would restart its grow-in graphs and
-                    // visibly shrink at release — so only the trail (a flight
-                    // streak, correctly starting at launch) spawns new here.
-                    if let Some(force) = drawn_force.take() {
-                        // outlive the draw window it was scheduled for; the
-                        // arrow's recursive despawn cleans it up after adoption
-                        commands
-                            .entity(force)
-                            .insert(TimedEffect::new(delay + flight_secs + 1.0));
-                        commands.entity(arrow).insert(AdoptEffectAtLaunch(force));
-                    } else {
-                        spawn_arrow_effects(
-                            &mut commands,
-                            &asset_server,
-                            &[&entry.aniset.arrow_force],
-                            delay,
-                            ArrowEffectAnchor::Riding {
-                                arrow,
-                                scale: Vec3::splat(1.0 / ARROW_SCALE),
-                            },
-                        );
-                    }
-                    spawn_arrow_effects(
-                        &mut commands,
-                        &asset_server,
-                        &[&entry.aniset.arrow_tail],
-                        delay,
-                        ArrowEffectAnchor::Riding {
-                            arrow,
-                            scale: Vec3::splat(1.0 / ARROW_SCALE),
-                        },
-                    );
-                    let at = target + emission.target_offset;
-                    land(emission, delay + flight_secs, at, &mut commands);
-                } else if is_target_directed {
-                    // A target-directed MODEL. The `.bsr` test above runs
-                    // BEFORE act-type routing, so these used to fall into the
-                    // held-arrow arm below and appear as a prop stuck in the
-                    // caster's hand — which is exactly what a flying sword
-                    // (`AT_MOV_SPLASH res\etc\sword_skill_a.bsr`) looked like
-                    // whenever it had no target to fly at.
-                    let Some(to) = target_pos else {
-                        warn_once!(
-                            "skills: {} is target-directed ({}) but the cast has no target — \
-                             not spawning it",
-                            emission.efp_path,
-                            emission.act_type
-                        );
-                        continue;
-                    };
-                    commands.spawn((
-                        model,
-                        crate::plugins::dynamic_resource_loader::MirroredResource,
-                        TimedEffect::new(delay + lifetime),
-                        Transform::from_translation(to + off_target(emission))
-                            .with_rotation(model_shot_rotation(caster_pos, to))
-                            .with_scale(SRO_MIRROR),
-                        Visibility::Inherited,
-                        name,
-                    ));
-                } else {
-                    // A held arrow model (the nocked READY arrow during the
-                    // draw), on the draw hand. Position rides the animated
-                    // hand bone; orientation is held in WORLD space by
-                    // AimedBoneEffect (model frame: the shaft is authored
-                    // along −Z, so −Z tracks the target through the draw) —
-                    // static bone-frame corrections (HAND_GRIP, the `turn` of
-                    // its row) proved uncalibratable against the twisted
-                    // draw-hand frame.
-                    // MirroredResource: the bone chain above carries the
-                    // character's `scale.x = -1` (negative determinant), so
-                    // the arrow's winding must be reversed or backface
-                    // culling renders it inside-out/invisible (BRP-verified
-                    // 2026-08-03: the model spawned, resolved, and rode the
-                    // hand — but never showed).
-                    let mut nocked_cmd = commands.spawn((
-                        model,
-                        crate::plugins::dynamic_resource_loader::MirroredResource,
-                        TimedEffect::new(delay + lifetime),
-                        Transform::from_translation(emission.start_offset)
-                            .with_rotation(crate::commands::attach::HAND_GRIP),
-                        Visibility::Inherited,
-                        name,
-                        ChildOf(caster_bone(&emission.start_bone)),
-                    ));
-                    if let Some(target) = target_pos {
-                        nocked_cmd.insert(AimedBoneEffect {
-                            rotation: model_shot_rotation(caster_pos, target),
-                        });
-                    }
-                    nocked_arrow = Some(nocked_cmd.id());
-                    // Only the force aura glows through the draw (the trail is
-                    // a flight streak — sideways on a stationary arrow). It
-                    // rides the draw-hand bone for position (a fixed world
-                    // point put its authored backward tail through the hip)
-                    // while AimedBoneEffect holds its world orientation.
-                    // Playtest-calibrated 2026-08-03: the DRAW-phase force
-                    // faces AWAY from the target (its authored −Z tail runs
-                    // down the drawn shaft toward the string), a half turn
-                    // from the flight convention — hence model_shot_rotation,
-                    // not shot_rotation.
-                    if let Some(target) = target_pos {
-                        drawn_force = spawn_arrow_effects(
-                            &mut commands,
-                            &asset_server,
-                            &[&entry.aniset.arrow_force],
-                            delay,
-                            ArrowEffectAnchor::Drawn {
-                                bone: caster_bone(&emission.start_bone),
-                                rotation: model_shot_rotation(caster_pos, target),
-                                lifetime,
-                            },
-                        )
-                        .first()
-                        .copied();
-                    }
-                }
-                continue;
-            }
-            let handle: Handle<crate::assets::efp::JMXVEFF> =
-                asset_server.load(format!("particles://{}", emission.efp_path));
-
-            // AT_MOV_* — an effect flying from the caster to the target.
-            if is_mov {
-                let Some(target) = target_pos else {
-                    warn_once!(
-                        "skills: projectile {} dropped — the cast has no target to fly at",
-                        emission.efp_path
-                    );
-                    continue;
-                };
-                let from = caster_pos + Vec3::Y * EFFECT_MID_HEIGHT;
-                let to = target + Vec3::Y * EFFECT_MID_HEIGHT;
-                let speed =
-                    projectile_speed(emission.mov_speed, swing.flying_speed, from.distance(to));
-                let flight_secs = from.distance(to) / speed;
-                let mut projectile_cmd = commands.spawn((
-                    DelayedEffect {
-                        handle,
-                        timer: Timer::from_seconds(delay, TimerMode::Once),
-                    },
-                    SkillProjectile {
-                        to,
-                        speed,
-                        arc: emission.arc,
-                        model_frame: false,
-                        from: None,
-                        progress: 0.0,
-                    },
-                    TimedEffect::new(delay + flight_secs + 1.0),
-                    Transform::from_translation(from)
-                        .with_rotation(shot_rotation(from, to))
-                        .with_scale(SRO_MIRROR),
-                    Visibility::Visible,
-                    name,
-                ));
-                if let Some(bone) = launch_bone {
-                    projectile_cmd.insert(LaunchFrom {
-                        anchor: bone,
-                        sample: Timer::from_seconds(0.0, TimerMode::Once),
-                    });
-                }
-                let at = target + emission.target_offset;
-                land(emission, delay + flight_secs, at, &mut commands);
-                continue;
-            }
-
-            // AT_TARGET / AT_DMG_POS — at the target's ground (Earth Shock's
-            // rising rocks, hit flashes). Spawned UNPARENTED at the target's
-            // world position with the mirror applied, rather than parented to
-            // the un-mirrored, yaw-rotated monster root (which sent the
-            // authored rise/spread off-target).
-            if matches!(
-                emission.act_type.as_str(),
-                "AT_TARGET" | "AT_TARGET_F" | "AT_DMG_POS"
-            ) {
-                let Some(to) = target_pos else {
-                    warn_once!(
-                        "skills: target effect {} dropped — the cast has no target",
-                        emission.efp_path
-                    );
-                    continue;
-                };
-                // Its row can let it wait.
-                let delay = delay + emission.mov_delay_ms as f32 / 1000.0;
-                let offset = match emission.act_type.as_str() {
-                    "AT_DMG_POS" => emission.start_offset,
-                    _ => off_target(emission),
-                };
-                commands.spawn((
-                    DelayedEffect {
-                        handle: handle.clone(),
-                        timer: Timer::from_seconds(delay, TimerMode::Once),
-                    },
-                    TimedEffect::new(delay + lifetime),
-                    Transform::from_translation(to + offset)
-                        .with_rotation(shot_rotation(caster_pos, to))
-                        .with_scale(SRO_MIRROR),
-                    Visibility::Visible,
-                    name,
-                    OneShotEffect,
-                    OneShotCastEffect {
-                        handle,
-                        start_delay: delay,
-                    },
-                ));
-                continue;
-            }
-
-            // Everything else (hand glows, imbue auras, cast circles,
-            // hit-on-self bursts) anchors to its authored bone — matching the
-            // proven always-on / animation-effect recipe (`sync_animation_effects`,
-            // `commands/mod.rs`): `ChildOf(bone)` with the raw authored offset,
-            // no per-effect mirror (inherited once through the character
-            // hierarchy). The bone falls back to the wrapper when unnamed.
-            let mut cmd = commands.spawn((
-                DelayedEffect {
-                    handle: handle.clone(),
-                    timer: Timer::from_seconds(delay, TimerMode::Once),
-                },
-                TimedEffect::new(delay + lifetime),
-                Transform::from_translation(emission.start_offset).with_rotation(emission.turn),
-                Visibility::Inherited,
-                name,
-                ChildOf(caster_bone(&emission.start_bone)),
-            ));
-            hold(&mut cmd, emission);
-            // one-shot phases get a precise lifetime once the asset loads
-            if !looping {
-                cmd.insert((
-                    OneShotEffect,
-                    OneShotCastEffect {
-                        handle,
-                        start_delay: delay,
-                    },
-                ));
-            }
-        }
-    }
-}
-
 /// Trim a [`OneShotCastEffect`] to exactly one authored program cycle once
 /// its `.efp` is available — the fixed [`EMISSION_LINGER_SECS`] fallback
 /// otherwise loops a short cast effect two or three times.
 pub fn resolve_oneshot_cast_lifetime(
-    effects: Res<Assets<crate::assets::efp::JMXVEFF>>,
+    effects: Res<Assets<JMXVEFF>>,
     mut pending: Query<(Entity, &OneShotCastEffect, &mut TimedEffect)>,
     mut commands: Commands,
 ) {
@@ -2343,101 +1651,6 @@ pub fn resolve_oneshot_cast_lifetime(
         // start delay + one cycle + a short tail for trailing particles
         timed.set_remaining(oneshot.start_delay + cycle + 0.4);
         commands.entity(entity).remove::<OneShotCastEffect>();
-    }
-}
-
-/// Fly started [`SkillProjectile`] emissions toward their target point —
-/// straight, or on a parabolic arc for `MOV_UPR` rows (Berserker Arrow, the
-/// base bow shot), nose held on the flight tangent; despawn on arrival (the
-/// hit flash is its own emission). `.efp` projectiles wait out their
-/// [`DelayedEffect`] keytime; `.bsr` arrows their [`ProjectileLaunch`] (held
-/// hidden until it fires).
-pub fn move_skill_projectiles(
-    time: Res<Time>,
-    bones: Query<&GlobalTransform>,
-    mut projectiles: Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut SkillProjectile,
-            Option<&mut ProjectileLaunch>,
-            Option<&mut LaunchFrom>,
-            Option<&AdoptEffectAtLaunch>,
-            &mut Visibility,
-        ),
-        Without<DelayedEffect>,
-    >,
-    mut commands: Commands,
-) {
-    for (entity, mut transform, mut projectile, launch, launch_from, adopt, mut visibility) in
-        projectiles.iter_mut()
-    {
-        // Re-seat the (still hidden) flight start once the sample moment
-        // arrives — for the bow arrow that is charge end, before the shot
-        // swing drops the anchor; retried until the anchor's global resolves.
-        if let Some(mut launch_from) = launch_from {
-            launch_from.sample.tick(time.delta());
-            if launch_from.sample.is_finished() {
-                if let Ok(anchor_gt) = bones.get(launch_from.anchor) {
-                    transform.translation = anchor_gt.translation();
-                    commands.entity(entity).remove::<LaunchFrom>();
-                }
-            }
-        }
-        // hold the arrow hidden at its start until the launch delay elapses
-        if let Some(mut launch) = launch {
-            if !launch.0.tick(time.delta()).just_finished() {
-                continue;
-            }
-            *visibility = Visibility::Visible;
-            commands.entity(entity).remove::<ProjectileLaunch>();
-        }
-        // Adopt the draw-phase force aura into the arrow's frame, running
-        // state intact (Riding convention: no local rotation, the inverse
-        // arrow scale nets the single mirror). Its world orientation barely
-        // moves — the draw held it on the same shot axis the arrow flies.
-        if let Some(AdoptEffectAtLaunch(force)) = adopt {
-            if let Ok(mut force_cmd) = commands.get_entity(*force) {
-                force_cmd
-                    .insert((
-                        ChildOf(entity),
-                        Transform::from_scale(Vec3::splat(1.0 / ARROW_SCALE)),
-                    ))
-                    .remove::<(AimedBoneEffect, TimedEffect)>();
-            }
-            commands.entity(entity).remove::<AdoptEffectAtLaunch>();
-        }
-        let from = *projectile.from.get_or_insert(transform.translation);
-        let to = projectile.to;
-        let total = from.distance(to).max(f32::EPSILON);
-        projectile.progress += projectile.speed * time.delta_secs() / total;
-        let t = projectile.progress;
-        if t >= 1.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let mut position = from.lerp(to, t);
-        if let Some(height) = projectile.arc {
-            let peak = if height > 0.0 {
-                arc_apex(height, total / projectile.speed.max(f32::EPSILON))
-            } else {
-                total * ARC_DEFAULT_FRACTION
-            };
-            // parabola over the straight baseline, peaking mid-flight, with
-            // the nose following the tangent (d/dt of the lift is 4p(1-2t))
-            position.y += 4.0 * peak * t * (1.0 - t);
-            let tangent = (to - from) + Vec3::Y * (4.0 * peak * (1.0 - 2.0 * t));
-            if let Some(dir) = tangent.try_normalize() {
-                transform.rotation = if projectile.model_frame {
-                    // .bsr models fly nose (−Z) first — the same half turn
-                    // as model_shot_rotation
-                    pitched_shot_rotation(dir) * Quat::from_rotation_y(std::f32::consts::PI)
-                } else {
-                    pitched_shot_rotation(dir)
-                };
-            }
-        }
-        transform.translation = position;
     }
 }
 
@@ -2491,30 +1704,19 @@ pub fn apply_pending_hits(
     });
 }
 
-// Pin the two shot-frame conventions so the 0°/180° flip-flop can't recur:
-// `.efp` content is authored traveling local +Z, `.bsr` models face local −Z
-// like bodies, and the riding trail/force child must net the same frame as an
-// unparented effect spawn.
 #[cfg(test)]
 mod tests {
-    use bevy::app::TaskPoolPlugin;
-    use bevy::ecs::system::RunSystemOnce;
-
     use super::*;
-    use crate::assets::bsr::resource::SroResource;
-    use crate::assets::efp::JMXVEFF;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::net::guild::GuildRoster;
-    use crate::plugins::skills::sounds::DelayedSound;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
         let table = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
         table.into_rows().remove(0)
     }
-    use bevy::math::Mat3;
 
     /// The core of the dedup: one keypress presents once, and the server's
     /// echo of that same cast presents nothing. Without this the clip restarts
@@ -2564,134 +1766,32 @@ mod tests {
         assert!(!predicted.forget(7185), "nothing left to retract");
     }
 
-    /// One thing falls beside the target and bursts where it lands. Another stands there, at
-    /// an offset that turns with the target. Each waits as long as its row says. The cut is on
-    /// the caster, turned as its row says.
+    /// The blade force of Soul Cut Blade flies at its own 300 units a second, not at the 400 of
+    /// its skilldata row. A cast that sends nothing off hits at once.
     #[test]
-    fn a_skill_sets_things_on_its_target() {
-        let row = |cells: &[(usize, &str)]| {
-            let mut row = vec![""; 28];
-            let common = [(1, "SKILL_A"), (2, "SHOT"), (3, "1"), (13, "AT_TARGET")];
-            for (at, cell) in common.iter().chain(cells) {
-                row[*at] = cell;
+    fn a_projectile_flies_at_the_speed_of_its_row() {
+        let flies = |act_type| {
+            let mut row = [""; 28];
+            let cells = [
+                (1, "SKILL_A"),
+                (2, "SHOT"),
+                (13, act_type),
+                (18, "blade.efp"),
+            ];
+            for (at, cell) in cells {
+                row[at] = cell;
             }
-            row.join("\t")
+            row[14] = "MOV_STRAIGHT,0,250,350";
+            let sheet = format!(
+                "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{}",
+                "\t".repeat(24),
+                row.join("\t")
+            );
+            let sheet = ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+            projectile_flight_secs(sheet.get("SKILL_A").unwrap(), Some(400.0), 120.0)
         };
-        let rock = row(&[
-            (14, "MOV_STRAIGHT,300,200,200"),
-            (18, "rock.bsr"),
-            (20, "10,100,0"),
-            (22, "10,0,0"),
-            (23, "burst.efp"),
-            (27, "thud.wav"),
-        ]);
-        let dust = row(&[
-            (14, "MOV_NONE,200,0,0"),
-            (18, "dust.efp"),
-            (20, "0,50,0"),
-            (22, "0,5,8"),
-        ]);
-        let cut = row(&[
-            (13, "AT_ONE_FOLLOW"),
-            (18, "cut.efp"),
-            (20, "0,10,-12"),
-            (24, "810"),
-        ]);
-        let sheet = format!(
-            "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{rock}\n{dust}\n{cut}",
-            "\t".repeat(24)
-        );
-        let mut app = App::new();
-        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
-            .init_asset::<SroResource>()
-            .init_asset::<JMXVEFF>()
-            .add_message::<SkillSwingStarted>()
-            .insert_resource(Tables {
-                skill_effects: ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap()),
-                ..default()
-            });
-        let world = app.world_mut();
-        let caster = world.spawn(GlobalTransform::IDENTITY).id();
-        let place = Transform::from_xyz(0.0, 0.0, 50.0)
-            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
-        let target = world.spawn(GlobalTransform::from(place)).id();
-        world.write_message(SkillSwingStarted {
-            owner: caster,
-            wrapper: caster,
-            skill_id: None,
-            codename: "SKILL_A".into(),
-            charge_secs: 0.0,
-            hit_times: vec![0.5],
-            duration_secs: 1.0,
-            waits: false,
-            target: Some(target),
-            flying_speed: None,
-            instance: None,
-            flight_secs: 0.0,
-        });
-        world.run_system_once(spawn_cast_effects).unwrap();
-
-        let mut rocks = world.query::<(&Transform, &SkillProjectile, &ProjectileLaunch)>();
-        let (from, rock, begins) = rocks.single(world).unwrap();
-        assert_eq!(from.translation, Vec3::new(-10.0, 100.0, 50.0));
-        assert_eq!(rock.to, Vec3::new(-10.0, 0.0, 50.0));
-        assert_eq!(begins.0.duration().as_millis(), 800);
-
-        let mut effects = world.query::<(&Transform, &DelayedEffect)>();
-        let effects = effects.iter(world).map(|(at, effect)| {
-            let begins = (effect.timer.duration().as_secs_f32() * 1000.0).round() as u32;
-            (begins, at.translation.round())
-        });
-        let dust = (700, Vec3::new(8.0, 5.0, 50.0));
-        let burst = (1300, Vec3::new(-10.0, 0.0, 50.0));
-        let cut = (500, Vec3::new(0.0, 10.0, -12.0));
-        let mut effects: Vec<_> = effects.collect();
-        effects.sort_by_key(|(begins, _)| *begins);
-        assert_eq!(effects, [cut, dust, burst]);
-
-        let mut on_caster = world.query_filtered::<(&Transform, &ChildOf), With<DelayedEffect>>();
-        let (cut, on) = on_caster.single(world).unwrap();
-        assert_eq!(on.parent(), caster);
-        let turned = cut.rotation * Vec3::X;
-        assert!(turned.abs_diff_eq(Vec3::Y, 1e-5), "{turned}");
-        assert_eq!(world.query::<&DelayedSound>().iter(world).count(), 1);
-    }
-
-    /// The emission's own authored speed wins over skilldata's, which is a
-    /// has-a-projectile flag (0 or 400 corpus-wide), not a speed. Real rows:
-    /// Soul Cut Blade authors 300 against skilldata's 400, a bow arrow 500.
-    #[test]
-    fn an_emissions_own_authored_speed_wins() {
-        assert_eq!(projectile_speed(300.0, Some(400.0), 120.0), 300.0);
-        assert_eq!(projectile_speed(500.0, Some(400.0), 150.0), 500.0);
-        // no per-emission speed: skilldata's is better than nothing
-        assert_eq!(projectile_speed(0.0, Some(400.0), 120.0), 400.0);
-        // neither authored → the fixed presentation window
-        assert!((projectile_speed(0.0, None, 120.0) - 120.0 / PROJECTILE_FLIGHT_SECS).abs() < 1e-3);
-        // a zero skilldata speed is "no projectile speed", not "instant"
-        assert!((projectile_speed(0.0, Some(0.0), 35.0) - 100.0).abs() < 1e-3);
-    }
-
-    /// Soul Cut Blade's blade force: authored 300 u/s over its authored
-    /// 120-unit range is a 0.4 s flight. Flying it at skilldata's 400 made it
-    /// 0.3 s — a third too fast — which is what the speed report was about.
-    #[test]
-    fn the_blade_force_flight_matches_its_authored_speed() {
-        let range = 120.0;
-        let flight = range / projectile_speed(300.0, Some(400.0), range);
-        assert!((flight - 0.4).abs() < 1e-3, "{flight}");
-    }
-
-    /// The arc apex follows the projectile's REAL flight time, so a slow long
-    /// lob arcs higher than a fast short one instead of both getting the apex
-    /// the old fixed-window constant baked in.
-    #[test]
-    fn arc_apex_scales_with_actual_flight_time() {
-        // the old constant was PROJECTILE_FLIGHT_SECS / 4, so a 0.35 s flight
-        // must still land on exactly the previously calibrated value
-        assert!((arc_apex(60.0, PROJECTILE_FLIGHT_SECS) - 60.0 * 0.35 / 4.0).abs() < 1e-4);
-        // twice the flight time, twice the apex
-        assert!((arc_apex(60.0, 0.7) - 2.0 * arc_apex(60.0, 0.35)).abs() < 1e-4);
+        assert_eq!(flies("AT_MOV_1TAR"), 0.4);
+        assert_eq!(flies("AT_TARGET"), 0.0);
     }
 
     /// A bare queued skill swing for the queue tests.
@@ -3082,56 +2182,6 @@ mod tests {
         assert!((segment_secs(&chain_row("7229", "0", "0", "1188")) - 1.188).abs() < 1e-6);
     }
 
-    /// The Skills test-scene geometry (character → dummy).
-    const FROM: Vec3 = Vec3::new(40.0, 0.0, 0.0);
-    const TO: Vec3 = Vec3::new(85.0, 0.0, 15.0);
-
-    fn shot_dir() -> Vec3 {
-        (TO - FROM).normalize()
-    }
-
-    #[test]
-    fn shot_rotation_maps_plus_z_onto_shot_dir() {
-        let rotated = shot_rotation(FROM, TO) * Vec3::Z;
-        assert!(rotated.abs_diff_eq(shot_dir(), 1e-6), "{rotated:?}");
-        // azimuth of the scene shot: atan2(45, 15) ≈ 71.6°
-        assert!((45.0f32.atan2(15.0).to_degrees() - 71.565).abs() < 0.01);
-    }
-
-    #[test]
-    fn model_shot_rotation_maps_minus_z_onto_shot_dir() {
-        let rotated = model_shot_rotation(FROM, TO) * Vec3::NEG_Z;
-        assert!(rotated.abs_diff_eq(shot_dir(), 1e-6), "{rotated:?}");
-    }
-
-    #[test]
-    fn pitched_shot_rotation_maps_plus_z_onto_full_dir() {
-        // an arc tangent: the horizontal shot direction plus climb
-        let dir = (shot_dir() + Vec3::Y * 0.6).normalize();
-        let rotated = pitched_shot_rotation(dir) * Vec3::Z;
-        assert!(rotated.abs_diff_eq(dir, 1e-6), "{rotated:?}");
-        // level input degenerates to the yaw-only shot_rotation
-        let level = pitched_shot_rotation(shot_dir()) * Vec3::Z;
-        assert!(level.abs_diff_eq(shot_dir(), 1e-6), "{level:?}");
-    }
-
-    #[test]
-    fn riding_child_keeps_the_arrow_model_frame_at_authored_scale() {
-        // arrow: model frame + mirror·scale; child: counter-scale only —
-        // arrow-attached effects live in the ARROW's frame (playtest: a
-        // half-turn onto the flight direction read 180° flipped).
-        let arrow = Mat3::from_quat(model_shot_rotation(FROM, TO))
-            * Mat3::from_diagonal(SRO_MIRROR * ARROW_SCALE);
-        let child = Mat3::from_diagonal(Vec3::splat(1.0 / ARROW_SCALE));
-        let expected =
-            Mat3::from_quat(model_shot_rotation(FROM, TO)) * Mat3::from_diagonal(SRO_MIRROR);
-        assert!(
-            (arrow * child).abs_diff_eq(expected, 1e-5),
-            "{:?} vs {expected:?}",
-            arrow * child
-        );
-    }
-
     /// 0x3077's per-entry record is UNVERIFIED (the only capture has both
     /// lists empty), so a replayed remaining time is clamped to the skill's
     /// own `Action_ReuseDelay` — a wrong unit can then cost at most one full
@@ -3181,7 +2231,8 @@ mod tests {
         assert_eq!((swing.charge_secs, swing.preparing_secs), (0.9, 0.2));
     }
 
-    /// A shot with no clip before it starts at once, for the wind-up is in the shot.
+    /// A shot starts at once, or when the clip before it is over. Only one that has to wait
+    /// is held back for the casting time.
     #[test]
     fn only_a_clip_before_the_shot_holds_it_back() {
         let wind_up = |clips| {
@@ -3189,7 +2240,7 @@ mod tests {
             (swing.charge_secs, swing.preparing_secs)
         };
         assert_eq!(wind_up(["none", "none", "ANI_ATTACK2"]), (0.0, 0.0));
-        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.9, 0.2));
+        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.2, 0.2));
         assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
     }
 

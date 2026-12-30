@@ -40,9 +40,9 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 4 | AniTRUE | |
 | 5 | Hide Weapon | ✔ not 0: the weapon is out of sight while the skill runs, and leaves no streak |
 | 6 | AniGroup | ✔ lowercased to match `.bsr` animation group names (`BOW`, …) |
-| 7 | AniReady | ✔ charge/wind-up clip slot (`ANI_READY01`) |
-| 8 | AniWait | ✔ |
-| 9 | AniShot | ✔ shot clip slot (`ANI_SKILL_40`, mapped by `slot_to_anim_type`). Where 7 and 8 are `none` the wind-up is in this clip, which starts at once: most have a hit on the casting time (skilldata col 12) |
+| 7 | AniReady | ✔ clip of the preparing time (`ANI_READY01`), as long as skilldata col 11 |
+| 8 | AniWait | ✔ clip of the casting time, skilldata col 12. Without one the shot begins as soon as the clip before it is over, and has the casting time in it: 26 rows have 7 and 9 alone [F OpenVSRO, e404152d5] |
+| 9 | AniShot | ✔ shot clip slot (`ANI_SKILL_40`, mapped by `slot_to_anim_type`). Alone in 1,566 rows, where it starts at once: most have a hit on the casting time |
 | 10–12 | Ani play Timing, Act W, Act S | |
 | 13 | DefenseEfp | ✔ of a skill that guards: its `.efp` at who is hit, instead of the `DamageEfp`. 71 rows |
 | 14 | DamageEfp | ✔ `.efp` of every hit on every target (`hiteffect\hit_3_critical.efp`), 1,250 rows |
@@ -51,8 +51,8 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 17 | Op. | how the streak is laid over the picture: `ONE` (added) in every row that has one |
 | 18 | Texture | ✔ of the streak, in `textures\` of Particles.pk2: one of eight `mirage_texture_*.ddj`, 221 rows |
 | 19 | start timing | `none` in every row with a streak |
-| 20 | 화살 꼬리 (arrow tail) | ✔ trail `.efp` riding the projectile (`skill\china\mirage_bow_critical.efp`) |
-| 21 | 화살 포스 (arrow force) | ✔ force aura `.efp`: draw phase + riding the projectile |
+| 20 | 화살 꼬리 (arrow tail) | ✔ trail `.efp` on the tip of the arrow (`skill\china\mirage_bow_critical.efp`), the bone `Bone01` of its model |
+| 21 | 화살 포스 (arrow force) | ✔ power `.efp` in the same place |
 | 22 | Light Effect | `LIGHT_4` (unparsed) |
 | 23 | Skill Object | |
 | 24 | 허리 돌리기 (waist turn) | `none`/`Roll`/`Yaw`/`Pitch` — torso aim mode (unparsed) |
@@ -97,22 +97,25 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 3 | StartEvent | ✔ which combat-hit keytime fires the row |
 | 4–5 | DMG Event, DamageType | |
 | 6 | Scale | ✔ `none`, `CHAR_BASE` or `MOB_BASE`: see [the size of an effect](#the-size-of-an-effect) |
-| 7–10 | ID, Attach, Trade, Kill | |
-| 11 | CreateCnt | ✔(fireworks) how many times the object is made. A firework goes off that often, one time every two seconds: 8 on the tadpole and the chain bomb. Of a skill it is how many fly, 2 to 5 on `SKILL_CH_BOW_SPECIAL_A` to `_D` (unparsed) [F OpenVSRO, e404152d5: `CIParticleObj`, `CIDecoSkill`] |
-| 12 | Fade | |
-| 13 | ActType | ✔ `AT_LOOP`, `AT_MOV_1TAR`/`AT_MOV_*` (projectile), `AT_TARGET`, `AT_TARGET_F`, `AT_DMG_POS`, … |
-| 14 | MovTypeSpeed | ✔(type) `MOV_<type>,<delay?>,<speed_start>,<speed_end>` — projectile motion. AT_MOV census: 479 `MOV_STRAIGHT`, 116 `MOV_UPR` (parabolic arc: Berserker Arrow `SKILL_CH_BOW_AREA_A`, the base bow shot, Arrow Combo, catapults; plus one `MOV_MOV_UPR` typo row), 6 `MOV_PIERCE`, 4 `MOV_ROUND`. Speeds unparsed; client hardcodes `PROJECTILE_FLIGHT_SECS` |
-| 15 | Param | ✔(arc) first number = the `MOV_UPR` arc size (player bows 40–60, catapults/bosses 200–500; straight rows are all `0,0,0`, a few UPR rows author 0 → client derives from distance). Playtest-calibrated reading: an initial vertical **speed** (units/s), apex = `Param·T/4` over flight time T (≈5 units for bows at T = 0.35 s) — direct height and height/4 both read far too steep; exact exe semantics unverified |
-| 16 | Act Option | |
+| 7 | ID | ✔ a number for what the row shows, by which a later row of the skill can mean it. 715 rows |
+| 8 | Attach | 0 throughout |
+| 9 | Trade | ✔ the row has no object of its own, but sends off what the caster holds under this number: the arrow that was in his hand. 66 rows. If he holds none, the row has its own after all [F OpenVSRO, e404152d5] |
+| 10 | Kill | ✔ puts out what has this number. 373 rows, in 194 of them there is such a one; 115 show nothing themselves [F OpenVSRO, e404152d5] |
+| 11 | CreateCnt | ✔ how many times the object is made. A firework goes off that often, one time every two seconds: 8 on the tadpole and the chain bomb. Of `AT_MOV_1TAR` it is how many fly, each to the next of those whom the skill strikes, and of `AT_TARGET` how many are in one place. It says nothing on the other types [F OpenVSRO, e404152d5: `CIParticleObj`, `CIDecoSkill`] |
+| 12 | Fade | ✔ `<ms>,<at its end>`: how long an effect takes to come into sight, and to go out of it. The second number is for what flies, once it is there: less than 0 it is gone, 0 it plays out, more it goes out of sight in the time of the first [F OpenVSRO, e404152d5] |
+| 13 | ActType | ✔ where the object is and how long, see below |
+| 14 | MovTypeSpeed | ✔ `MOV_<type>,<delay>,<speed>,<speed>`. The delay in ms counts on every row, also on one that flies nowhere. The speed is a random one between the two, which differ in 23 of the 478 `AT_MOV_*` rows. `MOV_UPR` flies in a bow (85 rows), `MOV_HWAN` swings round to the caster (19). `MOV_PIERCE` (6), `MOV_ROUND` (4) and the one `MOV_MOV_UPR` fly straight [F OpenVSRO, e404152d5] |
+| 15 | Param | ✔ of a `MOV_UPR`, `<height>,<lean>,<lean>`: the bow is half a sine, as high as this part in 1,000 of the distance over the ground. It leans to the side by a random angle between the two, in degrees; 20 rows have one [F OpenVSRO, e404152d5] |
+| 16 | SpecKind | ✔ `true,<degrees>,<distance>,<apart>,<ms>,<…>` in 29 rows, `false,…` in all others. It flies to no target, but this far, at this angle to the look of its caster, and leaves one more of its kind standing after every so many units: the ice of `SKILL_CH_COLD_BINGPAN_*`. Unparsed: a distance of 0, in 8 rows, is the trail behind a caster who runs [F OpenVSRO, e404152d5] |
 | 17 | Obj Path | ✔ directory of the emitted object |
 | 18 | ObjName | ✔ `.efp` particle or `.bsr` model (bow arrow: `cha_arrow_normal.bsr`). 26 buffs hang a balloon on their body and 2 a flag |
-| 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`): the effect is where the bone is and turns with it. After `@` or `#` it does not turn with it. `*` is no bone but the top of the character, in 191 rows [F OpenVSRO, e404152d5] |
-| 20 | StartOffset | ✔ `x,y,z` in SRO units |
-| 21 | TargetBone | ✔(`*`) the top of the target, in 6 rows; the names of bones in 171 rows are unparsed |
-| 22 | TargetOffset | ✔ where at the target something lands or stands |
+| 19 | StartBone | ✔ caster bone anchor (`Bip01 R Hand`): the effect is on the bone and turns with it. After `@` or `#` it stays upright. `*` is no bone but the top of the character, in 191 rows [F OpenVSRO, e404152d5] |
+| 20 | StartOffset | ✔ `x,y,z` in SRO units, from the bone but in the directions of the body. After `#` in those of the bone |
+| 21 | TargetBone | ✔ the bone of the target, in 97 rows, or `*`, its top, in 6 |
+| 22 | TargetOffset | ✔ from there, where something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | ✔ degrees that an effect on its caster is turned by, in the frame of its bone: up to 360 from x towards z, the next 360 from y towards z, all after them from x towards y. So 810 is a quarter turn about the line ahead, and 990 the same the other way. In 262 rows: the cuts of swords and daggers, the smoke of guardians, balloons, the arrow in the hand. What flies or stands at the target is not turned, though 7 rows say so [F OpenVSRO, e404152d5] |
-| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon; `SCT_EFFECT_SCALE` for [the size of an effect](#the-size-of-an-effect), in 75 rows. `SCT_MAT,64,16,0,140,32,0,1000`: as long as the state lasts, its body goes between two colours, red, green and blue, in so many ms from one to the other (16 rows: berserk, the Flame Master, who is turned to stone). `SCT_CHAR_SCALE,1.1,1000`: it grows to so many times its size in so many ms, and shrinks back afterwards (13 rows: berserk, the skills of the Devil's Spirit dresses). Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees) |
+| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon; `SCT_EFFECT_SCALE` for [the size of an effect](#the-size-of-an-effect), in 75 rows. `SCT_MAT,64,16,0,140,32,0,1000`: as long as the state lasts, its body goes between two colours, red, green and blue, in so many ms from one to the other (16 rows: berserk, the Flame Master, who is turned to stone). `SCT_CHAR_SCALE,1.1,1000`: it grows to so many times its size in so many ms, and shrinks back afterwards (13 rows: berserk, the skills of the Devil's Spirit dresses). `SCT_ARROW` on 186 arrows, which get cols 20 and 21 of their `skillaniset2` row. `SCT_RUT` on 235 cuts of blows, see [below](#where-an-object-is-and-how-long-acttype) |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
 
@@ -129,15 +132,15 @@ It does not change once the effect is there [F OpenVSRO, e404152d5: `CIDecoSkill
 The scale of a body is that of `characterdata` × that of its rarity. The height that a player
 chose does not count.
 
-Our client gives what is on a body this size. What flies or stands beside a body has 1.
+What flies or stands beside a body has its size from the moment it leaves its caster.
 
 ## Orientation conventions (why the parsed columns are enough)
 
-Directional `.efp`s are authored along their own local **+Z** while `.bsr`
-models face **−Z** like character bodies — see the authoring-convention note
-in `efp-jmxveff.md` and the `shot_rotation`/`model_shot_rotation` helpers in
-`client/src/plugins/skills/cast.rs`. Effect rows carry no per-row aim data;
-the shot frame comes entirely from caster→target geometry.
+All that flies, and the burst where it lands, has its front at **−Z**, as the body of a
+character has it. A model turns that way along its flight, also up and down
+(`flight::facing`). An effect turns with the look of its caster alone. In a bow of its own
+lean (`Param`) it follows its path. An object that falls straight down stays upright, a
+model looking along the x axis.
 
 Verification sample (`SKILL_CH_BOW_CRITICAL_A`, "Anti Devil Bow - Missile"):
 aniset row carries `DamageEfp = hiteffect\hit_3_critical.efp`, arrow tail
@@ -148,7 +151,33 @@ nocked arrow (`Rotate=90`, `SCT_ARROW`) and the SHOT flying arrow
 `Bip01 R Hand`. Pinned by the `--ignored` test `parses_real_skilleffect` in
 `client/src/assets/textdata/skilleffect.rs`.
 
-## What an `AT_TARGET` row shows falls or stands
+## Where an object is and how long: `ActType`
+
+| type | rows | |
+|------|------|-|
+| `AT_ONE_FOLLOW` | 2,599 | on its caster, plays once |
+| `AT_LOOP` | 1,386 | on its caster until the skill ends, or a `Trade` or `Kill` before that |
+| `AT_STOP` | 43 | where the caster stood when it began |
+| `AT_TARGET` | 345 | at the target, falling or standing |
+| `AT_TARGET_F` | 27 | on the target, and goes with it |
+| `AT_DMG_POS` | 269 | the cut where a blow meets its target |
+| `AT_MOV_1TAR` | 436 | flies to one target |
+| `AT_MOV_SPLASH` | 24 | flies from one of those whom the skill strikes to the next, and shows `ObjName2` at each |
+| `AT_MOV_OPTION` | 18 | flies the way of `SpecKind` |
+| `AT_SOURCE` | 35 | flies from the target to the caster |
+
+- What flies has its goal from the moment it leaves. It does not follow a target that goes
+  on [F OpenVSRO, e404152d5].
+- A target that has gone by then gets nothing. A skill without a target has its caster as one.
+- `AT_DMG_POS`: `SCT_RUT` says how the cut lies. Up to 360 it is rolled by so many degrees
+  from x towards y, and what is above 360 tips it from y towards z. With a number below 0 it
+  lies as the weapon and its swing say, which is parsed but not shown yet. The 34 rows without
+  `SCT_RUT` show nothing.
+- The place of the cut is at the target, on the side of the caster, by `Hit_Position` of its
+  `characterInfo` row. The source takes the same point from the caster, which would be on the
+  wrong side of the blow. This is the one place where we differ on purpose.
+
+### What an `AT_TARGET` row shows falls or stands
 
 With a speed (the third value of `MovTypeSpeed`) the object of an `AT_TARGET` row flies
 from `StartOffset` to `TargetOffset`. Both count from the target, in the directions of the
@@ -158,16 +187,12 @@ Either way it begins after the delay, the second value of `MovTypeSpeed`
 138 stand.
 
 - 106 of the rows that fly have a `.bsr` model, such as the rocks of Blindmon, Kerberos and
-  Tahomet. A model that falls straight down stays upright and looks along the x axis.
+  Tahomet.
 - The others have an effect, such as the 20 icicles of Snow Storm
   (`SKILL_CH_COLD_GIGONGSUL_B` and `_D`): `MOV_STRAIGHT,<0 to 900>,200,300` from
   `(x,100,z)` to `(x,0,z)`. The `.efp` itself has no rotation, velocity or gravity. Its mesh
   is long along the z axis, and the trail is at −Z.
 - `ObjName2` shows where a flying object lands. An object that stands never shows it.
-
-The client lets them fall in `client/src/plugins/skills/falling.rs`. Two things are
-simplified. The original picks a speed between the third and the fourth value, we always
-take the third. And it makes the offset of what stands larger for a taller target.
 
 ## Known gaps (audited 2026-08-05)
 
@@ -187,21 +212,15 @@ take the third. And it makes the offset of what stands larger for a taller targe
   than segments (Billow Chain: 6 events / 5 segments) — segment *i* → event *i*
   is the current mapping, and the segment boundaries are a subset of the
   keytimes, but nothing labels them.
-- **Authored projectile speeds** (`MovTypeSpeed` args 2/3) are now honoured on
-  **every** path (`cast::projectile_speed`), not just the AT_TARGET one.
-  Previously caster→target flights used skilldata col 16 `Action_FlyingSpeed`,
-  which is **not a speed**: censused over the user's Media.pk2, every skill
-  carrying an `AT_MOV_*` emission has col 16 equal to either **0 (71 skills)
-  or 400 (58 skills)** — a has-a-projectile flag. The effectset carries the
-  real spread (100/150/200/250/300/350/400/420/450/500/600 plus ramps), and of
-  the 606 `AT_MOV_*` rows, 183 join a player skilldata row and only **9
-  agree**. So everything flew at a uniform 400: Soul Cut Blade's blade force
-  (authored 300 over its 120-unit `Action_Range`) arrived in 0.30 s instead of
-  0.40, a bow arrow (authored 500) in 0.375 s instead of 0.30. Col 16 is kept
-  as the fallback when a row authors no `MovTypeSpeed`.
-  Still simplified: a **ramped** row (`250,300`; `230,0`) keeps only its start
-  speed, and the `MovTypeSpeed` delay arg is used only for `AT_TARGET`,
-  `AT_TARGET_F` and `AT_DMG_POS` rows and for the sound of a row.
+- **Authored projectile speeds** (`MovTypeSpeed` args 2/3) are honoured on every path.
+  Skilldata col 16 `Action_FlyingSpeed` is **not a speed**: censused over the user's
+  Media.pk2, every skill carrying an `AT_MOV_*` emission has col 16 equal to either
+  **0 (71 skills) or 400 (58 skills)** — a has-a-projectile flag. It is only the fallback
+  of a row without a `MovTypeSpeed`.
+- **The numbers of a skill that strikes many** all show when its first object lands. What it
+  gives off flies to each of them at its own time.
+- **Ordinary blows and shots** have rows of their own, `SKILL_*_BASE_01`, which name no
+  `skillaniset2` row and are left out: no arrow, no cut.
 - The tooltip stat walker (`skilldata.rs::stat_lines`) still stops at ~35
   unverified tags; top truncators by CH row count: `fz` 210, `bl` 133,
   `kb` 126, `bu` 123, `ko` 87, `sl` 86, `da` 85, `br` 72, `onff` 65, `es` 61.
