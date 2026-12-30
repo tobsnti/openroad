@@ -26,6 +26,9 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   every measured lever
 
 ## Client architecture
+- [`client-features.md`](client-features.md) — how a client feature hangs itself in:
+  its folder, `FeaturePlugins`, the extension points in `client/src/core/`, the rules
+  and the checks
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
 - [`ui-windows.md`](ui-windows.md) — how a window is built from the original's layout
