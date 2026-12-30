@@ -28,7 +28,7 @@ use super::attack::held;
 use super::blow::guard_strikes;
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
-use crate::refdata::Cure;
+use crate::refdata::{Cure, EUROPE};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
@@ -88,9 +88,6 @@ const VIGOR: Waiting = Waiting::Kind((3, 3, 1, 3));
 const PILL: Waiting = Waiting::Kind((3, 3, 2, 6));
 /// Those against one state with a level.
 const PURIFICATION: Waiting = Waiting::Kind((3, 3, 2, 1));
-
-/// The country of the European models (`RefData::country`).
-const EUROPE: u8 = 1;
 
 /// How many milliseconds the next potion of a kind waits: 4.1 s after one of a
 /// percentage, 1.1 s after one of a flat amount, and 15.1 s if a European drank

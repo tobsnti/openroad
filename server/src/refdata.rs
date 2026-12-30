@@ -588,6 +588,10 @@ pub struct Link {
     pub most: u32,
 }
 
+/// The countries of the player models ([`RefData::country`]).
+pub(crate) const CHINA: u8 = 0;
+pub(crate) const EUROPE: u8 = 1;
+
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
@@ -982,7 +986,7 @@ impl RefData {
         name.is_some_and(|name| name.contains("_QT_"))
     }
 
-    /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
+    /// The country of characterdata row `ref_id`: [`CHINA`] or [`EUROPE`].
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
     }
