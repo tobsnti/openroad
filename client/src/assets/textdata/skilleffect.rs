@@ -14,7 +14,7 @@
 //! files; `none` marks empty fields and `//` starts a comment row.
 
 use bevy::math::{Quat, Vec3};
-use bevy::prelude::{Color, Resource};
+use bevy::prelude::{Color, Component, Resource};
 use std::collections::HashMap;
 
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
@@ -110,6 +110,17 @@ pub enum Hold {
     OverHead,
 }
 
+/// How large the effect of a row is [F OpenVSRO, e404152d5].
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub enum EffectSize {
+    /// The same on every body.
+    Own,
+    /// It goes by how tall the body is, [`CharacterEffects::height`].
+    Height,
+    /// As much larger than its model as the body is, times this.
+    Body(f32),
+}
+
 /// One `skilleffectset` row: a single `.efp` emission.
 #[derive(Debug, Clone)]
 pub struct SkillEmission {
@@ -129,6 +140,7 @@ pub struct SkillEmission {
     pub start_offset: Vec3,
     /// The turn that something on its caster has there (`Rotate`, col 24).
     pub turn: Quat,
+    pub size: EffectSize,
     /// Second effect object (`ObjName2`, col 23): what a flying object bursts
     /// into where it lands. `particles://` path.
     pub impact_efp: Option<String>,
@@ -216,6 +228,8 @@ pub struct SkillEffectTable {
 pub struct CharacterEffects {
     /// The object of its rows in `effectsound.txt`.
     pub sound_class: String,
+    /// How many times as tall as a man it is.
+    pub height: f32,
     pub ride: Option<Ride>,
     /// The model it dies into, an asset path.
     pub death_model: Option<String>,
@@ -394,6 +408,25 @@ fn parse_phase(value: &str) -> EffectPhase {
     }
 }
 
+/// `Scale` (col 6) is for what a state shows, and for two of the kinds that are at the target of
+/// a cast. The rest of a cast goes by its caster. `SCT_EFFECT_SCALE` (col 25) comes on top.
+fn parse_size(phase: EffectPhase, act_type: &str, scale: &str, script: &str) -> EffectSize {
+    let times = script.strip_prefix("SCT_EFFECT_SCALE,");
+    let times = times.and_then(|times| times.trim().parse().ok());
+    let body = EffectSize::Body(times.unwrap_or(1.0));
+    let by_scale = match scale {
+        "CHAR_BASE" => EffectSize::Height,
+        "MOB_BASE" => body,
+        _ => EffectSize::Own,
+    };
+    match (phase, act_type) {
+        (_, "AT_TARGET_F" | "AT_DMG_POS") => by_scale,
+        (EffectPhase::Shot, "AT_TARGET") => EffectSize::Own,
+        (EffectPhase::Ready | EffectPhase::Wait | EffectPhase::Shot, _) => body,
+        _ => by_scale,
+    }
+}
+
 /// Parses the decoded file content into a [`SkillEffectTable`].
 pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
     let mut table = SkillEffectTable::default();
@@ -407,6 +440,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         };
         let effects = CharacterEffects {
             sound_class: row.sound_class.clone(),
+            height: row.size.map_or(1.0, |size| size / 2.0),
             ride: model_path(&row.ride).map(|model| Ride { model, typ }),
             death_model: model_path(&row.death_model),
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
@@ -541,6 +575,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             hold,
             start_offset: parse_vec3(field(&row, 20)),
             turn: parse_turn(field(&row, 24)),
+            size: parse_size(phase, field(&row, 13), field(&row, 6), script),
             impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
@@ -767,7 +802,12 @@ mod tests {
         let hit = [(8, "0,14,-3.6"), (9, "hit_2_RedBlood")];
         let fall = [(5, "res\\mob\\Wolf_die.bsr")];
         let wolves = row(
-            &[&[(0, "WOLF_09~10"), (1, "DOG")][..], &fall, &hit].concat(),
+            &[
+                &[(0, "WOLF_09~10"), (1, "DOG"), (2, "1.5")][..],
+                &fall,
+                &hit,
+            ]
+            .concat(),
             16,
         );
         let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A"), (3, "2")], 27);
@@ -796,6 +836,7 @@ mod tests {
         let table = parse_skilleffect(&content.join("\n")).unwrap();
         let wolf = CharacterEffects {
             sound_class: "DOG".to_string(),
+            height: 0.75,
             ride: None,
             death_model: Some("data://res/mob/wolf_die.bsr".to_string()),
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
@@ -818,6 +859,20 @@ mod tests {
         };
         let hit = emission.arrival_sound.as_deref();
         assert_eq!(hit, Some("prim/snd/hit.wav"));
+    }
+
+    /// A curse, a frozen body, a blessing, the blow of a boss, and what is at its target.
+    #[test]
+    fn a_row_says_what_the_size_of_its_effect_goes_by() {
+        use EffectPhase::{ActL, Shot};
+        let size = |phase, act, scale| parse_size(phase, act, scale, "SCT_EFFECT_SCALE,3.0");
+        let body = EffectSize::Body(3.0);
+        assert_eq!(size(ActL, "AT_LOOP", "CHAR_BASE"), EffectSize::Height);
+        assert_eq!(size(ActL, "AT_LOOP", "MOB_BASE"), body);
+        assert_eq!(size(ActL, "AT_LOOP", "none"), EffectSize::Own);
+        assert_eq!(size(Shot, "AT_ONE_FOLLOW", "none"), body);
+        assert_eq!(size(Shot, "AT_TARGET", "MOB_BASE"), EffectSize::Own);
+        assert_eq!(size(Shot, "AT_TARGET_F", "CHAR_BASE"), EffectSize::Height);
     }
 
     #[test]

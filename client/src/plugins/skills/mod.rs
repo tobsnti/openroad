@@ -29,6 +29,7 @@ pub mod ground;
 pub mod hold;
 mod item_use;
 mod keep;
+mod size;
 pub mod sounds;
 pub mod status;
 pub mod tempo;
@@ -260,7 +261,11 @@ impl Plugin for SkillsPlugin {
             // animated bone chain right before this frame's propagation.
             .add_systems(
                 PostUpdate,
-                (cast::orient_aimed_bone_effects, hold::hang_over_heads)
+                (
+                    cast::orient_aimed_bone_effects,
+                    hold::hang_over_heads,
+                    size::size_effects,
+                )
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),
             );

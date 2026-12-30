@@ -19,7 +19,7 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 |-----|-------|-------|
 | 0 | ResourceFileID | ✔ codename of a character, or of a run of them: `COS_P_WOLF_001~039` (26 rows) |
 | 1 | ResourceTypeName | ✔ the `object` of its rows in `effectsound.txt`; 353 of them for 1,296 rows. A character without a row has that of the one it is a copy of (`characterdata` col 4), and one with neither the first of the file, a player's |
-| 2 | Size | |
+| 2 | Size | ✔ how tall it is, where a man is 2: 8 for the White Snake, 20 for Seth |
 | 3 | Ride Type | ✔ how the character and its ride go together. `none`: the character sits on the bone `saddle` of its ride (Tiger Girl, Uruchi). `RT_FIXED`: the ride does not turn with it (Ishade's ice). `RT_DUMMY`: the ride turns with it (Demon Shaitan's devil) |
 | 4 | ride | ✔ the model of the ride, a `.bsr` inside Data.pk2, on 10 rows; `none` on the others. It has clips under the animation types of its rider, and plays them along with it |
 | 5 | Die Bsr | ✔ the model that takes the place of its body when it dies on its feet, such as the shards of a tomb stone: a `.bsr` inside Data.pk2 with a fall (animation type 4) and what follows it (36) and no stand. 20 models on 50 rows, `none` on the others |
@@ -95,7 +95,8 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 1 | SkillEffectID | ✔ join key → aniset SkillID |
 | 2 | AniType | ✔ phase: `READY` / `SHOT` (and numbered `SHOT` variants) |
 | 3 | StartEvent | ✔ which combat-hit keytime fires the row |
-| 4–6 | DMG Event, DamageType, Scale | |
+| 4–5 | DMG Event, DamageType | |
+| 6 | Scale | ✔ `none`, `CHAR_BASE` or `MOB_BASE`: see [the size of an effect](#the-size-of-an-effect) |
 | 7–10 | ID, Attach, Trade, Kill | |
 | 11 | CreateCnt | ✔(fireworks) how many times the object is made. A firework goes off that often, one time every two seconds: 8 on the tadpole and the chain bomb. Of a skill it is how many fly, 2 to 5 on `SKILL_CH_BOW_SPECIAL_A` to `_D` (unparsed) [F OpenVSRO, e404152d5: `CIParticleObj`, `CIDecoSkill`] |
 | 12 | Fade | |
@@ -111,9 +112,24 @@ The one row with a `Length` of 800 lasts 32 there, as the number is kept in a by
 | 22 | TargetOffset | ✔ where at the target something lands or stands |
 | 23 | ObjName2 | ✔ `.efp` that a flying object bursts into where it lands; one that stands has none |
 | 24 | Rotate | ✔ degrees that an effect on its caster is turned by, in the frame of its bone: up to 360 from x towards z, the next 360 from y towards z, all after them from x towards y. So 810 is a quarter turn about the line ahead, and 990 the same the other way. In 262 rows: the cuts of swords and daggers, the smoke of guardians, balloons, the arrow in the hand. What flies or stands at the target is not turned, though 7 rows say so [F OpenVSRO, e404152d5] |
-| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon. Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees), `SCT_EFFECT_SCALE`, `SCT_CHAR_SCALE`, `SCT_MAT` |
+| 25 | Script | ✔ `SCT_SHAKECAM0` to `3` shake the view when the row begins, `SCT_SHAKECAM_MOV0` to `3` where its object lands: 0.5, 2, 3 or 4 units to either side [F OpenVSRO, e404152d5: `CGInterface`]; `SCT_MOVER` on the falcon; `SCT_EFFECT_SCALE` for [the size of an effect](#the-size-of-an-effect), in 75 rows. Unparsed: `SCT_ARROW` on the nocked arrow, `SCT_RUT` (a turn, in degrees), `SCT_CHAR_SCALE`, `SCT_MAT` |
 | 26 | SndBegin | ✔ sound of the beginning, below `Data.pk2:prim/snd/`; after the delay of col 14. 910 rows, 54 of them show nothing |
 | 27 | SndEnd | ✔ sound of the arrival of what flies, 113 rows |
+
+### The size of an effect
+
+It does not change once the effect is there [F OpenVSRO, e404152d5: `CIDecoSkill`]:
+
+| rows | size |
+|------|------|
+| of a cast (`READY`, `WAIT`, `SHOT`) | the scale of the caster × `SCT_EFFECT_SCALE` |
+| of these, `AT_TARGET`, and what a flying object bursts into | 1 |
+| of these, `AT_TARGET_F` and `AT_DMG_POS`; and what a state shows (`ACT_S`, `ACT_L`) | by `Scale`: 1 for `none`, half the `Size` of the body × its scale for `CHAR_BASE`, its scale × `SCT_EFFECT_SCALE` for `MOB_BASE` |
+
+The scale of a body is that of `characterdata` × that of its rarity. The height that a player
+chose does not count.
+
+Our client gives what is on a body this size. What flies or stands beside a body has 1.
 
 ## Orientation conventions (why the parsed columns are enough)
 
