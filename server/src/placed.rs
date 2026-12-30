@@ -180,8 +180,8 @@ const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"
 /// What an NPC of a town offers by its trade, which its code name has next: the
 /// smiths repair, the stables keep animals, the guilds are founded at the
 /// fourth, and the others are masters of the traders (0x14), the thieves and the
-/// hunters [F OpenVSRO, e404152d5].
-const TRADES: [(&str, &[u8]); 11] = [
+/// hunters, or the officials with whom guilds apply for a fortress [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 12] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
     ("HORSE", &[STORE, STABLE]),
@@ -193,6 +193,7 @@ const TRADES: [(&str, &[u8]); 11] = [
     ("GENARAL_SW", &[0x16]),
     ("MINISTER", &[0x16]),
     ("HUNTER", &[0x16]),
+    ("FORTRESS_OFFICIAL", &[STORE, OFFICIAL]),
 ];
 
 /// Who founds the guilds in Jangan. The general of this name in Donwhang does
@@ -210,13 +211,15 @@ const FENCE: &str = "NPC_TD_THIEF_BUY";
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of the one with robbed goods, of a guide and of the consignment.
+/// between the towns, of the one with robbed goods, of the official of a fortress, of a guide
+/// and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 pub(crate) const WAREHOUSE: u8 = 0x03;
 pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
 pub(crate) const ROBBED_GOODS: u8 = 0x0D;
+pub(crate) const OFFICIAL: u8 = 0x18;
 const GUIDE: u8 = 0x1E;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
@@ -244,8 +247,8 @@ pub(crate) const HERB_DEALERS: [&str; 5] = [
 /// to a merchant of its own, Juel, who has neither a model nor a place in the
 /// user's data.
 ///
-/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
-/// fortresses and the arena is left out.
+/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the arena and for
+/// those who work in the fortresses is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);

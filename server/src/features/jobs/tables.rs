@@ -1,10 +1,14 @@
-//! The tables of the careers and of the pots, and how they are read when the server starts.
+//! The tables of the careers, of the pots and of the shrines, and how they are read when the server
+//! starts.
 
 use packets::agent::job::{Job, JobProgress};
+use packets::agent::shrine::ShrinePoints;
 
 use super::earnings::Earnings;
+use super::log::Log;
 use super::reward::{Pot, Pots};
 use super::safe_trade::SafeTrade;
+use super::shrines::{Standing, Standings};
 use super::{Career, Careers};
 use crate::persist::rows::{Reader, Row, Rows, Table};
 use crate::persist::{Kept, Persist, Record};
@@ -125,5 +129,84 @@ impl Persist for Pots {
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
         self.0.changed(before, after);
+    }
+}
+
+static SHRINES: Table = Table {
+    name: "shrines",
+    key: 1,
+    columns: &["shrine", "opened", "side", "traders_and_hunters", "thieves"],
+    unique: &[],
+};
+
+impl Record for Standing {
+    fn add_rows(&self, shrine: u32, rows: &mut Rows) {
+        let ShrinePoints {
+            traders_and_hunters,
+            thieves,
+        } = self.points;
+        let row = vec![
+            shrine.into(),
+            self.opened.into(),
+            self.side.into(),
+            traders_and_hunters.into(),
+            thieves.into(),
+        ];
+        rows.add(&SHRINES, row);
+    }
+}
+
+impl Persist for Standings {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let standing = |row: &Row| -> Result<(u32, Standing), String> {
+            let mut row = Reader::new(&SHRINES, row);
+            let shrine = row.take()?;
+            let standing = Standing {
+                opened: row.take()?,
+                side: row.take()?,
+                points: ShrinePoints {
+                    traders_and_hunters: row.take()?,
+                    thieves: row.take()?,
+                },
+            };
+            Ok((shrine, standing))
+        };
+        let rows = store.read(&SHRINES, &[])?;
+        let standings: Result<Kept<Standing>, String> = rows.iter().map(standing).collect();
+        Ok(Self(standings?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+pub(super) static LOG: Table = Table {
+    name: "job_log",
+    key: 1,
+    columns: &[
+        "line",
+        "event",
+        "more",
+        "character_id",
+        "job",
+        "alias",
+        "level",
+        "experience",
+        "earned",
+    ],
+    unique: &[],
+};
+
+impl Persist for Log {
+    /// Nothing in the game goes by the lines that are written.
+    fn load(_: &dyn Store) -> Result<Self, String> {
+        Ok(Self::default())
+    }
+
+    fn changed(&mut self, _: &mut Rows, after: &mut Rows) {
+        for line in self.0.drain(..) {
+            after.add(&LOG, line);
+        }
     }
 }

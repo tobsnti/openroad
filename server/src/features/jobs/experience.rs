@@ -4,6 +4,7 @@
 use packets::agent::job::{Job, JobProgress, JobProgressUpdate};
 use packets::Packet;
 
+use super::log::{self, Event};
 use super::reward::give;
 use super::{career, character, set_career};
 use crate::outfit::{partners, worn_suit};
@@ -73,9 +74,9 @@ pub(super) fn change(world: &mut World, uid: u32, amount: i32) {
     let before = *progress;
     let level = before.level;
     let experience = before.experience.saturating_add_signed(amount);
-    let needed = world.refdata().levels().job_exp.get(&level);
-    let needed = needed.copied().filter(|_| level < LAST);
-    *progress = match needed.and_then(|needed| experience.checked_sub(needed)) {
+    let needed = world.refdata().levels().job_exp.get(&level).copied();
+    let rises_at = needed.filter(|_| level < LAST);
+    *progress = match rises_at.and_then(|needed| experience.checked_sub(needed)) {
         Some(experience) => JobProgress {
             level: level + 1,
             experience,
@@ -92,6 +93,12 @@ pub(super) fn change(world: &mut World, uid: u32, amount: i32) {
         let news = JobProgressUpdate { job, progress };
         let player = world.player(uid).expect("who learns is in the game");
         world.send(player.session, Packet::JobProgressUpdate(news));
+    }
+    let percent = |of: u32| (u64::from(of) * 100).checked_div(needed?.into());
+    if progress.level > level {
+        log::add(world, uid, Event::Rose, amount);
+    } else if percent(progress.experience) != percent(before.experience) {
+        log::add(world, uid, Event::Learned, amount);
     }
 }
 

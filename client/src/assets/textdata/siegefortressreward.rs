@@ -27,12 +27,9 @@
 //! world** one — an icon on the overview map, not a position inside the
 //! instance.
 //!
-//! `PosX`/`PosY` are the in-region offset. The unit is [S]: the same file
-//! family measures in-region coordinates in display units (`worldmap_mapinfo`
-//! row 0 spans a region 0..192 in its `좌표 LT/RB` columns, and our
-//! [`crate::assets::textdata::worldmap`] reader uses the same 192-per-region
-//! scale), so du is the consistent reading — but nothing in the file says so,
-//! and 3..28 du puts all three crests near a cell corner. Carried verbatim.
+//! `PosX`/`PosY` are pixels of the map of the world, which draws a region 32 of
+//! them wide, from the upper left corner of the region cell
+//! [F OpenVSRO, e404152d5: `CNIFWorldMap::LoadGuildMarks`].
 //!
 //! **Version note.** Read by index with a minimum width: a client version that
 //! appends columns is fine, and both comment lines are skipped by prefix rather
@@ -40,7 +37,9 @@
 
 use std::collections::BTreeMap;
 
+use bevy::math::Vec2;
 use sro_textdata::siegefortress::FortressRewardRow;
+use sro_textdata::worldmap::MapDef;
 use sro_textdata::{LoadError, Table};
 
 use crate::util::region;
@@ -58,7 +57,7 @@ pub struct FortressReward {
     pub region_x: u8,
     /// `RGy`: main-world region cell, y.
     pub region_y: u8,
-    /// `PosX`, in-region offset. Unit [S], see the module note.
+    /// `PosX`, in pixels of the map, see the module note.
     pub pos_x: u32,
     /// `PosY`, same.
     pub pos_y: u32,
@@ -69,6 +68,12 @@ impl FortressReward {
     /// main-world cells, so this is the overworld composition.
     pub fn region_id(&self) -> u16 {
         region::region_id(self.region_x, self.region_y)
+    }
+
+    /// Where the crests hang on the map of the world: the middle of their upper edge.
+    pub fn map_px(&self, map: &MapDef) -> Vec2 {
+        let region = (self.region_x.into(), self.region_y.into());
+        map.in_region(region, Vec2::new(self.pos_x as f32, self.pos_y as f32))
     }
 }
 

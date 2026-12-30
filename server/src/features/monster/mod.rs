@@ -10,6 +10,7 @@ mod fight;
 mod life;
 mod raid;
 mod recovery;
+mod special;
 #[cfg(test)]
 mod tests;
 mod unique;
@@ -35,6 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     life::register(r);
     raid::register(r);
     recovery::register(r);
+    special::register(r);
     unique::register(r);
 }
 
@@ -105,6 +107,7 @@ fn awake(world: &World) -> Awake {
     let monsters = near.flat_map(|region| world.placed_in_region(region));
     let monsters = monsters.copied().collect();
     let pets = world.companions();
+    let pets = pets.filter(|(uid, _)| !world.is_mercenary(*uid));
     characters.extend(pets.map(|(uid, pet)| (sight::square(pet.position), uid)));
     characters.sort_unstable();
     Awake {

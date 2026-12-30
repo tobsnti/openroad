@@ -18,7 +18,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY;
-use crate::plugins::textdata::{item_name, Tables};
+use crate::plugins::textdata::{item_name, ClientMasteryData, Tables};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
 /// the party's own maximum, confirmed three independent ways — the EXP-shared
@@ -209,6 +209,14 @@ pub fn quick_party_rows<'a>(
         next += 1;
     }
     rows
+}
+
+/// The icons of the two masteries of a member, none for one that he has not learned.
+pub fn mastery_icons(member: &PartyMemberCore, data: &ClientMasteryData) -> [Option<String>; 2] {
+    [member.mastery_primary, member.mastery_secondary].map(|id| {
+        let mastery = id.filter(|id| *id != 0).and_then(|id| data.get(id));
+        mastery.and_then(|mastery| mastery.icon.clone())
+    })
 }
 
 /// The HP and MP fractions to draw for one member, in 0..=1.

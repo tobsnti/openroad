@@ -37,13 +37,13 @@ fn the_first_step_tells_the_hp_as_a_change() {
     assert_eq!(news(&mut world, kiro), []);
 }
 
-/// A tenth of HP or MP, a level, a mastery among the two highest and a step
-/// into another block of 320 units: Hero and Rin hear each as its part alone,
-/// Kiro itself nothing.
+/// A tenth of HP or MP, a level, a mastery among the two highest, a step into
+/// another block of 320 units and another model, which has the name with it: Hero
+/// and Rin hear each as its part alone, Kiro itself nothing.
 #[test]
 fn a_change_is_told_to_the_others() {
     type Change = fn(&mut Player);
-    let cases: [(Change, u8, &[u8]); 6] = [
+    let cases: [(Change, u8, &[u8]); 7] = [
         (|p| p.character.hp = 100, 0x04, &[0x65]),
         (|p| p.character.mp = 191, 0x04, &[0x75]),
         (|p| p.dead = true, 0x04, &[0x70]),
@@ -58,6 +58,11 @@ fn a_change_is_told_to_the_others() {
             &[0xA8, 0x61, 0xBF, 0x03, 0xDF, 0xFF, 0x8B, 0x05, 1, 0, 1, 0],
         ),
         (|p| p.character.level = 11, 0x02, &[11]),
+        (
+            |p| p.character.ref_id = 1908,
+            0x01,
+            b"\x04\0Kiro\x74\x07\0\0",
+        ),
     ];
     let (mut world, [(hero, _), (kiro, kiro_uid), (rin, _), ..]) = settled();
     for (change, mask, part) in cases {

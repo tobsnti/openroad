@@ -43,8 +43,8 @@ impl Plugin for CosPlugin {
             .add_systems(
                 Update,
                 (
-                    ui::follow_summon.before(ui::apply_cos_visibility),
-                    ui::apply_cos_visibility,
+                    (ui::follow_summon, ui::apply_cos_visibility).chain(),
+                    ui::sync_title,
                     // 0x30C8/0x30C9 -> CosState -> the info page's statics
                     state::on_pet_data,
                     state::on_pet_update,

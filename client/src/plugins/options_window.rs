@@ -29,13 +29,14 @@ use crate::plugins::options_beginner_mark::{
     default_beginner_mark, refresh_beginner_mark, save_beginner_mark,
 };
 use crate::plugins::options_camera::{refresh_sight_radios, spawn_camera_pane};
-use crate::plugins::options_game::{refresh_game_toggles, spawn_game_pane};
+use crate::plugins::options_game::{refresh_game_extras, refresh_game_toggles, spawn_game_pane};
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
 use crate::plugins::options_video::{
-    apply_bloom_option, apply_config_rows, apply_profile_tab, refresh_config_rows,
-    refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
+    apply_bloom_option, apply_brightness_option, apply_config_rows, apply_profile_tab,
+    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
 };
 use crate::plugins::settings::edit_session::OptionsEditSession;
+use crate::plugins::settings::extras::apply_extras;
 use crate::plugins::settings::options::{
     AudioOptions, CameraOptions, GameOptions, GameplayOptions, VideoOptions,
 };
@@ -146,10 +147,12 @@ impl OptionsTab {
     /// The pane's own height from `ifoption.txt` — `GDR_OPTION_WND_*` are
     /// all `11,62,364,H` but H differs per pane: video `:167`, input `:110`
     /// and game `:91` are 313, audio `:148` is 219, camera `:129` is 212.
+    /// Audio carries one group of ours below the data's three, and is that much
+    /// taller (`options_audio::PANE_H`).
     fn pane_height(self) -> f32 {
         match self {
             OptionsTab::Video | OptionsTab::Game | OptionsTab::Input => CONTENT_H,
-            OptionsTab::Audio => 219.0,
+            OptionsTab::Audio => crate::plugins::options_audio::PANE_H,
             OptionsTab::Camera => 212.0,
         }
     }
@@ -180,7 +183,10 @@ impl OptionsTab {
                 };
             }
             OptionsTab::Audio => options.audio = AudioOptions::default(),
-            OptionsTab::Game => options.gameplay = GameplayOptions::default(),
+            OptionsTab::Game => {
+                options.gameplay = GameplayOptions::default();
+                crate::plugins::options_game::reset_extras(options);
+            }
             // The keymap default is per-action (`reset_key` falls back to the
             // shipped binding), not an empty map, so it keeps its own reset.
             // `mouse_shortcut_swapped` (id 3101) is part of the same tab.
@@ -238,6 +244,7 @@ impl Plugin for OptionsWindowPlugin {
                 refresh_row_values,
                 refresh_extra_rows,
                 refresh_config_rows,
+                refresh_game_extras,
                 refresh_game_toggles,
                 refresh_beginner_mark,
                 refresh_sight_radios,
@@ -249,18 +256,24 @@ impl Plugin for OptionsWindowPlugin {
                 // (`hud/character_info/mod.rs` reads the same pair). Nothing
                 // here touches the world; the systems only repaint the window
                 // a scene spawned, so in a scene that spawns none they are
-                // empty queries.
-                .run_if(in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting))),
+                // empty queries. `IntroV2`: the launcher's Option button opens
+                // it on the login screen (`intro_v2::open_options`).
+                .run_if(
+                    in_state(SceneState::GameWorld)
+                        .or_else(in_state(SceneState::UiTesting))
+                        .or_else(in_state(SceneState::IntroV2)),
+                ),
         )
         // The applied options must survive the window being closed, so this
         // runs regardless of whether it is open. The window mode is not here:
         // it is resolved from `config.yaml` plus the session-only override by
         // `config::window::apply_window_settings`, the single writer.
-        .add_systems(Update, apply_bloom_option)
+        .add_systems(Update, (apply_bloom_option, apply_brightness_option))
         // saved config-backed rows outrank config.yaml from the first frame
         .add_systems(
             PreUpdate,
-            apply_config_rows.run_if(crate::plugins::settings::live::options_changed),
+            (apply_config_rows, apply_extras)
+                .run_if(crate::plugins::settings::live::options_changed),
         );
     }
 }
@@ -620,6 +633,7 @@ fn on_close(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::settings::extras::Extra;
 
     /// The title and the footer take their size from the two blocks this file
     /// already transcribes: `GDR_OPTION:CIFOption` and
@@ -694,6 +708,9 @@ mod test {
         edited.video.graphic1.brightness = 4;
         edited.audio.bgm_volume = 99;
         edited.gameplay.toggles.insert(2001, false);
+        edited
+            .extras
+            .insert(Extra::CautionPercent.key().to_string(), 30.0);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -709,6 +726,9 @@ mod test {
                 tab == OptionsTab::Game,
                 "{tab:?}"
             );
+            // the Warning rows are on the Game tab, and keep their choice in
+            // `extras`, outside the group Default replaces
+            assert_eq!(opts.extras == d.extras, tab == OptionsTab::Game, "{tab:?}");
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");
             assert_eq!(
                 opts.camera == d.camera,
@@ -740,13 +760,14 @@ mod test {
     /// `ifoption.txt` — the five `GDR_OPTION_WND_*` panes are `11,62,364,H`
     /// with H **per pane**: video `:167`, input `:110` and game `:91` are
     /// 313, audio `:148` is 219 and camera `:129` is 212. The shell used to
-    /// apply 313 to all five, leaving the camera pane +101 too tall.
+    /// apply 313 to all five, leaving the camera pane +101 too tall. Audio is
+    /// the data's 219 and the one group of ours.
     #[test]
     fn each_options_pane_uses_its_own_ifoption_height() {
         assert_eq!(OptionsTab::Video.pane_height(), 313.0);
         assert_eq!(OptionsTab::Input.pane_height(), 313.0);
         assert_eq!(OptionsTab::Game.pane_height(), 313.0);
-        assert_eq!(OptionsTab::Audio.pane_height(), 219.0);
+        assert_eq!(OptionsTab::Audio.pane_height(), 219.0 + 64.0);
         assert_eq!(OptionsTab::Camera.pane_height(), 212.0);
     }
 

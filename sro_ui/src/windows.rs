@@ -2,12 +2,15 @@
 //! window and its layout, `Windows` opens and closes it.
 //!
 //! Idea: a window is built from data alone. Opening asks for its layout file
-//! (and for `ginterface.txt`, where the register gives a class its place), and
-//! once both are loaded one system builds it with [`spawn_window`], tags its
-//! controls for `UiCommand` and marks the root [`WindowRoot`]. Its close button
-//! closes it, and so does Escape ([`crate::focus`]). The order of the windows and
-//! their remembered places stay with the client's services, which hang on to
-//! that root; sro_ui does not know them.
+//! (and for `ginterface.txt`, where the register block of its class gives it
+//! its place, its size, its frame and its title), and once both are loaded one
+//! system builds it with [`spawn_window`], tags its controls for `UiCommand`
+//! and marks the root [`WindowRoot`]. Its close button closes it, and so does
+//! Escape ([`crate::focus`]). The order of the windows and their remembered
+//! places stay with the client's services, which hang on to that root; sro_ui
+//! does not know them.
+
+mod compose;
 
 use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
@@ -17,11 +20,12 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use sro_layout::kind::{kind_of, Kind};
 use sro_layout::register::{read_class_layouts, Register, CLASS_LAYOUTS};
-use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode, LayoutWindow};
+use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode};
 
+use self::compose::{compose, Wanted};
 use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
-use crate::command::{tag_controls, WindowId};
+use crate::command::{tag_controls, UiCommandPlugin, UiCtl, UiRef, WindowId};
 use crate::focus::HudWindow;
 use crate::layout::HudLayouts;
 use crate::loader::InterfaceTextAsset;
@@ -55,9 +59,29 @@ impl Default for WindowLook {
     }
 }
 
+/// What the service knows of a window: where its layout is, whose places it
+/// takes and which register block frames it.
+#[derive(Clone, Copy)]
+struct Spec {
+    layout: LayoutRef,
+    places: Option<&'static str>,
+    register: Option<&'static str>,
+}
+
 /// The windows that can be opened, by name.
 #[derive(Resource, Default)]
-pub struct WindowRegister(HashMap<WindowId, (LayoutRef, Option<&'static str>)>);
+pub struct WindowRegister(HashMap<WindowId, Spec>);
+
+impl WindowRegister {
+    /// The class of the window's layout, if it has one: its row in
+    /// `class_layouts.tsv` and its block in the register.
+    pub fn class_of(&self, id: WindowId) -> Option<&'static str> {
+        match self.0.get(&id)?.layout {
+            LayoutRef::Class(class) | LayoutRef::ClassSection { class, .. } => Some(class),
+            LayoutRef::File { .. } => None,
+        }
+    }
+}
 
 /// Which windows are wanted open, and the root of each one built.
 #[derive(Resource, Default)]
@@ -111,7 +135,14 @@ impl UiAppExt for App {
         // a feature's plugin may be built before the window service's
         self.init_resource::<WindowRegister>();
         let mut register = self.world_mut().resource_mut::<WindowRegister>();
-        register.0.insert(W::ID, (W::LAYOUT, W::PLACES));
+        register.0.insert(
+            W::ID,
+            Spec {
+                layout: W::LAYOUT,
+                places: W::PLACES,
+                register: W::REGISTER,
+            },
+        );
         if W::PLACE == WindowPlace::ScreenCenter {
             self.add_observer(center_on_screen::<W>);
         }
@@ -135,7 +166,8 @@ impl<S> Default for WindowServicePlugin<S> {
 
 impl<S: UiStringsSource> Plugin for WindowServicePlugin<S> {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WindowRegister>()
+        app.add_plugins(UiCommandPlugin)
+            .init_resource::<WindowRegister>()
             .init_resource::<WindowStack>()
             .init_resource::<WindowLook>()
             .add_observer(close_by_its_button)
@@ -165,20 +197,22 @@ fn close_by_its_button(
     }
 }
 
-/// Where a window stands: the register's place when it has one (61 of its 90
-/// blocks say `0,0`, "placed by the window service"), else its own section's,
-/// else the middle of the design space. The size is the section's.
+/// Where a window stands and how large it is. The place is the register's when
+/// it has one (61 of its 90 blocks say `0,0`, "placed by the window service"),
+/// else the section's own, else the middle of the design space. The size is the
+/// section's; a side it leaves at 0 (all 476 sections of the player's resinfo
+/// do) is the register's.
 pub fn place(register: Option<IRect>, section: IRect) -> IRect {
     let set = |r: &IRect| (r.x, r.y) != (0, 0);
+    let block = register.unwrap_or_default();
+    let side = |own: i32, register: i32| if own == 0 { register } else { own };
+    let (w, h) = (side(section.w, block.w), side(section.h, block.h));
     let (x, y) = match (register.filter(set), set(&section)) {
         (Some(r), _) => (r.x, r.y),
         (None, true) => (section.x, section.y),
-        (None, false) => (
-            (DESIGN_SPACE.0 - section.w) / 2,
-            (DESIGN_SPACE.1 - section.h) / 2,
-        ),
+        (None, false) => ((DESIGN_SPACE.0 - w) / 2, (DESIGN_SPACE.1 - h) / 2),
     };
-    IRect { x, y, ..section }
+    IRect { x, y, w, h }
 }
 
 /// The file and section of a layout, and the class whose register place counts.
@@ -250,70 +284,61 @@ fn build_windows<S: UiStringsSource>(
         .copied()
         .collect();
     for id in waiting {
-        let (layout, places) = register.0[&id];
-        let Some((file, section, class)) = resolve(layout) else {
+        let spec = register.0[&id];
+        let Some((file, section, class)) = resolve(spec.layout) else {
             warn!("window {:?}: its layout is not in class_layouts.tsv", id.0);
             stack.wanted.remove(&id);
             continue;
         };
-        layouts.request(&asset_server, &file);
-        if class.is_some() {
-            layouts.request(&asset_server, REGISTER_FILE);
+        let framed = class.is_some() || spec.register.is_some();
+        let needs = [
+            Some(file.as_str()),
+            framed.then_some(REGISTER_FILE),
+            spec.places,
+        ];
+        for need in needs.into_iter().flatten() {
+            layouts.request(&asset_server, need);
         }
-        let failed = |f: &str| layouts.failed(f, &asset_server);
-        if failed(&file) || (class.is_some() && failed(REGISTER_FILE)) {
-            warn!("window {:?}: {file} or {REGISTER_FILE} did not load", id.0);
+        // a file that is there did not fail, whatever its load says
+        let gone = needs.into_iter().flatten().find(|need| {
+            layouts.get(need, &texts).is_none() && layouts.failed(need, &asset_server)
+        });
+        if let Some(gone) = gone {
+            warn!("window {:?}: {gone} did not load", id.0);
             stack.wanted.remove(&id);
             continue;
         }
         let Some(text) = layouts.get(&file, &texts) else {
             continue;
         };
-        let register_place = match class {
+        let ginterface = match framed {
+            false => None,
+            true => match layouts.get(REGISTER_FILE, &texts) {
+                Some(text) => Some(Register::from_doc(&LayoutDoc::from_resinfo(
+                    REGISTER_FILE,
+                    text,
+                ))),
+                None => continue,
+            },
+        };
+        let places = match spec.places {
             None => None,
-            Some(class) => {
-                let Some(ginterface) = layouts.get(REGISTER_FILE, &texts) else {
-                    continue;
-                };
-                let doc = LayoutDoc::from_resinfo(REGISTER_FILE, ginterface);
-                let entries = Register::from_doc(&doc).entries;
-                entries
-                    .into_iter()
-                    .find(|e| e.class == class)
-                    .map(|e| e.rect)
-            }
+            Some(places) => match layouts.get(places, &texts) {
+                Some(ours) => Some(ours),
+                None => continue,
+            },
+        };
+        let wanted = Wanted {
+            id,
+            file: &file,
+            section: &section,
+            class,
+            register: spec.register,
         };
         let doc = LayoutDoc::from_resinfo(&file, text);
-        let found = match places {
-            None => doc.windows.into_iter().find(|w| w.section == section),
-            Some(places) => {
-                layouts.request(&asset_server, places);
-                if layouts.failed(places, &asset_server) {
-                    warn!("window {:?}: {places} did not load", id.0);
-                    stack.wanted.remove(&id);
-                    continue;
-                }
-                let Some(ours) = layouts.get(places, &texts) else {
-                    continue;
-                };
-                let ours = ours.0.iter().find(|s| s.name == section);
-                ours.and_then(|ours| sro_layout::places::place_window(&doc, &section, ours))
-                    .map(|(window, missing)| {
-                        if !missing.is_empty() {
-                            warn!("window {:?}: {file} has no {missing:?}", id.0);
-                        }
-                        window
-                    })
-            }
-        };
-        let Some(window) = found else {
-            warn!("window {:?}: {file} has no section {section}", id.0);
+        let Some((window, block)) = compose(&wanted, doc, places, ginterface.as_ref()) else {
             stack.wanted.remove(&id);
             continue;
-        };
-        let window = LayoutWindow {
-            rect: place(register_place, window.rect),
-            ..window
         };
         let (root, controls) = spawn_window(
             &mut commands,
@@ -324,7 +349,17 @@ fn build_windows<S: UiStringsSource>(
             look.scale,
         );
         tag_controls(&mut commands, id, &controls);
-        commands.entity(root).insert(WindowRoot(id));
+        let mut entity = commands.entity(root);
+        entity.insert(WindowRoot(id));
+        // what is dropped on the window itself is addressed to its block
+        if let Some(block) = block {
+            let ui = UiRef {
+                window: id,
+                key: CtlKey(block),
+                cell: None,
+            };
+            entity.insert(UiCtl(ui));
+        }
         // Its (X) closes it, and Escape presses that (X) while it is the
         // foremost window (`focus::HudWindow`).
         if let Some(close) = close_button(&window.root).and_then(|k| controls.by_key.get(k)) {
@@ -348,7 +383,7 @@ mod tests {
     }
 
     /// The register's place first, then the section's, then the middle; the
-    /// size is always the section's.
+    /// size is the section's, and the register's where the section has none.
     #[test]
     fn a_window_stands_where_the_data_puts_it() {
         let section = rect(0, 0, 254, 361);
@@ -360,6 +395,19 @@ mod tests {
         assert_eq!(place(Some(rect(0, 0, 363, 363)), own), own);
         assert_eq!(place(None, own), own);
         assert_eq!(place(None, section), rect(385, 203, 254, 361));
+        let bare = rect(0, 0, 0, 0);
+        assert_eq!(
+            place(Some(rect(200, 150, 254, 317)), bare),
+            rect(200, 150, 254, 317)
+        );
+        assert_eq!(
+            place(Some(rect(0, 0, 254, 317)), bare),
+            rect(385, 225, 254, 317)
+        );
+        assert_eq!(
+            place(Some(rect(0, 0, 300, 317)), rect(0, 0, 254, 0)),
+            rect(385, 225, 254, 317)
+        );
     }
 
     /// A class layout resolves through class_layouts.tsv.

@@ -20,6 +20,17 @@ impl CharacterData {
             rows.into_iter().map(|row| (row.id as i32, row)).collect(),
         ))
     }
+
+    /// The path of a creature's model: its own ([`CharacterDataRow::resource_path`]), or that of
+    /// the one it is a copy of, as a summoned water ghost's. The data's copies are at most two
+    /// away from it; the end is for a row that is a copy of itself.
+    pub fn model_path(&self, row: &CharacterDataRow) -> Option<String> {
+        let originals = std::iter::successors(Some(row), |copy| {
+            let code = copy.org_obj_code()?;
+            self.values().find(|row| row.code_name() == code)
+        });
+        originals.take(5).find_map(CharacterDataRow::resource_path)
+    }
 }
 
 /// One row of a `characterdata_*.txt` shard: the columns the game reads,
@@ -209,17 +220,23 @@ pub enum StructureKind {
 }
 
 impl CharacterDataRow {
-    /// The `.bsr` model path, or `None` when the row has no own model — the
+    /// The path of the model, a `.bsr` or a `.cpd`.
+    ///
+    /// `None` when the row has no own model — the
     /// column is `xxx`/blank for summon clones and invisible helpers (e.g.
     /// `MOB_CH_WATERGHOST_CLON`, the "water ghost slave"). Loading `xxx`
     /// produced spurious `Path not found: res/xxx` errors, so callers skip
     /// the model when this is `None` (the entity still spawns, indexed).
     pub fn resource_path(&self) -> Option<String> {
-        let path = &self.resource_path;
-        if path.is_empty() || path == "xxx" {
-            return None;
-        }
-        Some(format!("data://res/{}", path.replace("\\", "/")))
+        self.resource_paths().next()
+    }
+
+    /// The same for each of its shapes. Haroeris and Seth have several, and come in the first
+    /// [F OpenVSRO, e404152d5].
+    pub fn resource_paths(&self) -> impl Iterator<Item = String> + '_ {
+        let paths = self.resource_path.split(',');
+        let paths = paths.filter(|path| !matches!(*path, "" | "xxx"));
+        paths.map(|path| format!("data://res/{}", path.replace('\\', "/")))
     }
 
     /// The row's size as a plain multiplier: `Scale` is a percentage with 100 =
@@ -532,6 +549,34 @@ mod test {
         assert_eq!(row("xxx").fortress(), None);
     }
 
+    #[test]
+    fn a_creature_comes_in_the_first_of_its_shapes() {
+        let mut fields = zeros();
+        fields[52] = r"mob\sd\seth.bsr,mob\sd\seth_t2.bsr".to_string();
+        let model = parse_row(fields).resource_path();
+        assert_eq!(model.as_deref(), Some("data://res/mob/sd/seth.bsr"));
+    }
+
+    #[test]
+    fn a_copy_has_the_model_of_its_original() {
+        let row = |id: &str, code: &str, original: &str, model: &str| {
+            let mut fields = zeros();
+            for (column, value) in [(1, id), (2, code), (4, original), (52, model)] {
+                fields[column] = value.to_string();
+            }
+            fields.join("\t")
+        };
+        let rows = [
+            row("1", "MOB_GHOST", "xxx", r"mob\ghost.bsr"),
+            row("2", "MOB_GHOST_CLON", "MOB_GHOST", "xxx"),
+            row("3", "MOB_ITSELF", "MOB_ITSELF", "xxx"),
+        ];
+        let table = CharacterData::parse_shard(&rows.join("\n")).unwrap();
+        let model = |id: i32| table.model_path(&table[&id]);
+        assert_eq!(model(2).as_deref(), Some("data://res/mob/ghost.bsr"));
+        assert_eq!(model(3), None);
+    }
+
     fn typed_row(tid: (u32, u32, u32, u32)) -> CharacterDataRow {
         let mut fields = zeros();
         fields[9] = tid.0.to_string();
@@ -680,8 +725,9 @@ mod test {
         // misclassify these as Vehicle/PickPet.
         assert_eq!(typed_row((1, 2, 4, 1)).cos_kind(), None);
         assert_eq!(typed_row((1, 2, 4, 4)).cos_kind(), None);
+        assert_eq!(typed_row((1, 2, 3, 6)).cos_kind(), Some(CosKind::Captured));
         // Unknown tid4 and non-character families classify as nothing.
-        assert_eq!(typed_row((1, 2, 3, 6)).cos_kind(), None);
+        assert_eq!(typed_row((1, 2, 3, 9)).cos_kind(), None);
         assert_eq!(typed_row((3, 3, 3, 2)).cos_kind(), None);
         // COS rows are neither player nor monster.
         let cos = typed_row((1, 2, 3, 2));

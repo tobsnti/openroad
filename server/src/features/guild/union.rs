@@ -54,6 +54,9 @@ fn invite(
 
 fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     world.session_of(target).ok_or(INVALID_TARGET)?;
+    if in_siege(world, uid) || in_siege(world, target) {
+        return Err(CANT_ALLY_IN_SIEGE);
+    }
     let number = may_ask(world, uid)?;
     if player(world, target).dead {
         return Err(INVALID_TARGET);
@@ -61,6 +64,12 @@ fn ask(world: &mut World, uid: u32, target: u32) -> Result<(), u16> {
     may_join(world, number, target)?;
     let petition = InvitePetition::new(PETITION_UNION, uid);
     question::ask(world, target, petition, answered).map_err(|_| INVALID_TARGET)
+}
+
+/// Whether the guild of the character `uid` is in the war for a fortress. Until the end of it
+/// nothing changes its union, whoever wants that.
+fn in_siege(world: &World, uid: u32) -> bool {
+    guild_of(world, uid).is_some_and(|(number, _)| world.guild_in_war(number))
 }
 
 /// The guild of the character `uid`, if that is its master and may ask others
@@ -145,9 +154,13 @@ fn join(world: &mut World, question: &Question) -> Result<(), u16> {
 /// 0x70FC. The master guild takes the whole union with it.
 fn leave(world: &mut World, session: SessionId, _: UnionLeaveRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    let outcome = own_union(world, uid).map(|(number, _)| {
-        part(world, number, UnionLoss::Left { guild_id: number });
-    });
+    let outcome = if in_siege(world, uid) {
+        Err(CANT_LEAVE_UNION_IN_SIEGE)
+    } else {
+        own_union(world, uid).map(|(number, _)| {
+            part(world, number, UnionLoss::Left { guild_id: number });
+        })
+    };
     let answer = UnionLeaveAck::of(outcome);
     world.send(session, Packet::UnionLeaveAck(answer));
     Ok(())
@@ -157,18 +170,25 @@ fn leave(world: &mut World, session: SessionId, _: UnionLeaveRequest) -> Result<
 fn expel(world: &mut World, session: SessionId, request: UnionExpelRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let guild_id = request.guild_id;
-    let outcome = own_union(world, uid).and_then(|(number, union)| {
-        if number != union {
-            return Err(PERMISSION_DENIED);
-        }
-        if !guilds(world, union).contains(&guild_id) {
-            return Err(NOT_IN_THE_UNION);
-        }
-        part(world, guild_id, UnionLoss::Expelled { guild_id });
-        Ok(())
-    });
+    let outcome = if in_siege(world, uid) || world.guild_in_war(guild_id) {
+        Err(CANT_EXPEL_GUILD_IN_SIEGE)
+    } else {
+        throw_out(world, uid, guild_id)
+    };
     let answer = UnionExpelAck::of(outcome);
     world.send(session, Packet::UnionExpelAck(answer));
+    Ok(())
+}
+
+fn throw_out(world: &mut World, uid: u32, guild_id: u32) -> Result<(), u16> {
+    let (number, union) = own_union(world, uid)?;
+    if number != union {
+        return Err(PERMISSION_DENIED);
+    }
+    if !guilds(world, union).contains(&guild_id) {
+        return Err(NOT_IN_THE_UNION);
+    }
+    part(world, guild_id, UnionLoss::Expelled { guild_id });
     Ok(())
 }
 
@@ -181,7 +201,7 @@ fn own_union(world: &World, uid: u32) -> Result<(u32, u32), u16> {
 
 /// The guild `number` goes out of its union, if it is in one, and `loss` says how.
 /// All its guilds hear it, this one too. Without its master guild, or with one
-/// guild left, the union is no more [F OpenVSRO, 3fd41c714].
+/// guild left, the union is no more [F OpenVSRO, 3fd41c714], nor its crest.
 pub(super) fn part(world: &mut World, number: u32, loss: UnionLoss) {
     let Some(union) = guild(world, number).union else {
         return;
@@ -195,7 +215,9 @@ pub(super) fn part(world: &mut World, number: u32, loss: UnionLoss) {
         tell(world, number, GuildUpdate::UnionLost { loss: loss.clone() });
     }
     for number in gone {
-        guild_mut(world, number).union = None;
+        let guild = guild_mut(world, number);
+        guild.union = None;
+        guild.union_crest.picture = None;
     }
 }
 
@@ -214,12 +236,12 @@ pub(super) fn tell_others(world: &mut World, change: UnionGuildChange) {
     }
 }
 
-/// The union `union` as the wire has it. No crest yet.
+/// The union `union` as the wire has it.
 pub(super) fn record(world: &World, union: u32) -> UnionData {
     let guilds = guilds(world, union).into_iter();
     UnionData {
         union_id: union,
-        crest: 0,
+        crest: guild(world, union).union_crest.revision(),
         master_guild: union,
         guilds: guilds
             .map(|number| guild(world, number).brief(number))
@@ -242,7 +264,7 @@ fn hearers(world: &World, uid: u32) -> Result<Vec<SessionId>, u16> {
 }
 
 /// The numbers of the guilds in the union `union`.
-fn guilds(world: &World, union: u32) -> Vec<u32> {
+pub(super) fn guilds(world: &World, union: u32) -> Vec<u32> {
     let open = world.state::<Guilds>().open.iter();
     let inside = open.filter(|(_, guild)| guild.union == Some(union));
     inside.map(|(number, _)| number).collect()

@@ -35,6 +35,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{
     EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, VitalsSet,
 };
+use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
@@ -713,9 +714,9 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547), nor does a hit that
-            // brings states alone: a 0 would say that it did nothing [assumed].
-            let value = hit.value().filter(|value| !value.is_states_alone());
+            // every other payload-less arm carries no popup (#547), nor does a hit that took
+            // nothing: the original draws no digit for a 0 [F OpenVSRO, e404152d5].
+            let value = hit.value().filter(|value| value.amount > 0);
             let Some(value) = value else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;
@@ -1378,11 +1379,11 @@ fn expire_timed_effects(
     }
 }
 
-/// Despawn corpses once their linger runs out.
+/// Lets corpses fade once their linger runs out.
 fn finish_dying(time: Res<Time>, mut dying: Query<(Entity, &mut Dying)>, mut commands: Commands) {
     for (entity, mut dying) in dying.iter_mut() {
         if dying.timer.tick(time.delta()).just_finished() {
-            commands.entity(entity).despawn();
+            commands.run_system_cached_with(fade_away, entity);
         }
     }
 }

@@ -80,11 +80,23 @@ var env_texture: texture_2d<f32>;
 var env_sampler: sampler;
 
 // The colour an ailment gives this body (`ailment_tint` in
-// `plugins/skills/status.rs`): sRGB bytes in the tag of its mesh, 0 for none.
+// `plugins/skills/status.rs`): sRGB, the three lower bytes in the tag of its
+// mesh, 0 for none.
 fn ailment_tint(instance_index: u32) -> vec4<f32> {
     let tag = get_tag(instance_index);
     let color = pow(unpack4x8unorm(tag).rgb, vec3<f32>(2.2));
-    return vec4<f32>(select(color, vec3<f32>(1.0), tag == 0u), 1.0);
+    return vec4<f32>(select(color, vec3<f32>(1.0), (tag & 0xFFFFFFu) == 0u), 1.0);
+}
+
+// Leaves out the share of the pixels that the highest byte of the tag says, in
+// a noise that is the same for every body: it comes or goes
+// (`plugins/player/fade.rs`).
+fn leave_out_missing(position: vec2<f32>, instance_index: u32) {
+    let missing = unpack4x8unorm(get_tag(instance_index)).a;
+    let noise = fract(52.9829189 * fract(dot(position, vec2<f32>(0.06711056, 0.00583715))));
+    if noise < missing {
+        discard;
+    }
 }
 
 @fragment
@@ -96,6 +108,7 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
     // gives every part one) hard-cuts at the far edge instead of dithering out.
     @if(VISIBILITY_RANGE_DITHER)
     visibility_range_dither(in.position, in.visibility_range_dither);
+    leave_out_missing(in.position.xy, in.instance_index);
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     // the sampled diffuse alpha is the sheen mask

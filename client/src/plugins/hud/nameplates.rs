@@ -18,7 +18,9 @@
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
 //! stands the title of an open stall ([`StallOwner`]), which stays when the names
 //! are switched off [F OpenVSRO, e404152d5]. A beginner has a sprout left of its name
-//! ([`NameFlags`]).
+//! ([`NameFlags`]), and who wears the suit of a job has the mark of it right of the name
+//! ([`WornSuit`]) and no guild over it. The own plate says the alias of the job then, in
+//! place of the name [F OpenVSRO, e404152d5].
 
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
@@ -28,26 +30,31 @@ use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
+use crate::assets::crb::CREST_SIDE;
 use crate::assets::FontAssets;
 use crate::core::keys::{KeyAction, KeyActionsHeld, KeyAppExt};
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::CosOwner;
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
-use crate::plugins::foes::{Foes, Standing};
+use crate::plugins::foes::{Foes, Standing, WornSuit};
+use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::murder::Marked;
+use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{
     DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
+use crate::plugins::net::guild::crest::{CrestPictures, Crests};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
 use crate::plugins::settings::options::GameOptions;
+use packets::agent::job::Job;
 use packets::agent::murder::Mark;
 use packets::agent::spawn_reader::GuildTag;
 
@@ -140,6 +147,20 @@ const LINE_RISE: f32 = 20.0;
 /// [F OpenVSRO, e404152d5].
 const SPROUT_DDJ: &str = "media://icon/etc/icon_rudiment.ddj";
 const SPROUT_LEFT: f32 = -20.0;
+/// How far left of the guild its crest is, and that of its union [F OpenVSRO, e404152d5].
+const CREST_LEFT: [f32; 2] = [-20.0, -36.0];
+/// The mark of a job is 16x16 as well, and begins 4 px right of the name
+/// [F OpenVSRO, e404152d5].
+const JOB_MARK_GAP: f32 = 4.0;
+
+/// The picture of the mark of a job [V PK2, interface\ifcommon\com_job_merchant.ddj].
+fn job_mark_ddj(job: Job) -> &'static str {
+    match job {
+        Job::Trader => "media://interface/ifcommon/com_job_merchant.ddj",
+        Job::Thief => "media://interface/ifcommon/com_job_thief.ddj",
+        Job::Hunter => "media://interface/ifcommon/com_job_hunter.ddj",
+    }
+}
 
 /// `SROptionSet` display toggles that gate the plates (docs/formats/sroptionset.md,
 /// `UIIT_STT_*_SIGN`): own name, other players, monsters, NPCs — and the guild
@@ -161,13 +182,20 @@ pub struct Nameplate {
     anchor: Entity,
     /// The texts over the name, the lowest first.
     above: [Entity; 2],
+    /// Left of the guild, its crest and that of its union.
+    crests: [Entity; 2],
     sprout: Entity,
+    job_mark: Entity,
 }
 
 /// A text of a plate over the name. It is a text of its own because it has its
 /// own colour and stays when the name is switched off.
 #[derive(Component)]
 pub struct NameplateAbove;
+
+/// A crest on a plate, hidden without a picture.
+#[derive(Component)]
+pub struct NameplateCrest;
 
 /// Marks the sub-line span child of a pooled plate: what stands *under* the
 /// name.
@@ -177,6 +205,12 @@ pub struct NameplateSubLines;
 /// The sprout of a beginner on a plate, hidden for everybody else.
 #[derive(Component)]
 pub struct NameplateSprout;
+
+/// The mark of the job of a suit on a plate, hidden for everybody else. It keeps the job whose
+/// picture it has, none before the first, so that the picture is asked for when the job of the
+/// plate changes and not in every frame.
+#[derive(Component, Default)]
+pub struct NameplateJobMark(Option<Job>);
 
 /// What a slot shows this frame.
 struct Label {
@@ -195,7 +229,9 @@ struct Label {
     below: String,
     /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`].
     above: Vec<(String, Color)>,
+    crests: Crests,
     beginner: bool,
+    job: Option<Job>,
 }
 
 /// Whether a display toggle is on. Ids we have never been told about default to
@@ -243,7 +279,39 @@ pub struct NameplateLines<'w, 's> {
             Without<NameplateSubLines>,
         ),
     >,
-    sprouts: Query<'w, 's, &'static mut Visibility, (With<NameplateSprout>, Without<Nameplate>)>,
+    sprouts: Query<
+        'w,
+        's,
+        &'static mut Visibility,
+        (
+            With<NameplateSprout>,
+            Without<Nameplate>,
+            Without<NameplateJobMark>,
+        ),
+    >,
+    job_marks: Query<
+        'w,
+        's,
+        (
+            &'static mut NameplateJobMark,
+            &'static mut ImageNode,
+            &'static mut Visibility,
+        ),
+        (Without<Nameplate>, Without<NameplateSprout>),
+    >,
+    crests: Query<
+        'w,
+        's,
+        (&'static mut ImageNode, &'static mut Visibility),
+        (
+            With<NameplateCrest>,
+            Without<Nameplate>,
+            Without<NameplateSprout>,
+            Without<NameplateJobMark>,
+        ),
+    >,
+    pictures: Res<'w, CrestPictures>,
+    assets: Res<'w, AssetServer>,
 }
 
 impl NameplateLines<'_, '_> {
@@ -275,6 +343,22 @@ impl NameplateLines<'_, '_> {
         }
     }
 
+    fn show_crests(&mut self, places: [Entity; 2], crests: Crests) {
+        for (place, picture) in places.into_iter().zip(self.pictures.of(crests)) {
+            let Ok((mut image, mut visibility)) = self.crests.get_mut(place) else {
+                continue;
+            };
+            let Some(picture) = picture else {
+                visibility.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            if image.image != *picture {
+                image.image = picture.clone();
+            }
+            visibility.set_if_neq(Visibility::Inherited);
+        }
+    }
+
     fn show_sprout(&mut self, sprout: Entity, beginner: bool) {
         if let Ok(mut visibility) = self.sprouts.get_mut(sprout) {
             visibility.set_if_neq(if beginner {
@@ -283,6 +367,21 @@ impl NameplateLines<'_, '_> {
                 Visibility::Hidden
             });
         }
+    }
+
+    fn show_job_mark(&mut self, mark: Entity, job: Option<Job>) {
+        let Ok((mut has, mut image, mut visibility)) = self.job_marks.get_mut(mark) else {
+            return;
+        };
+        let Some(job) = job else {
+            visibility.set_if_neq(Visibility::Hidden);
+            return;
+        };
+        if has.0 != Some(job) {
+            has.0 = Some(job);
+            image.image = self.assets.load(job_mark_ddj(job));
+        }
+        visibility.set_if_neq(Visibility::Inherited);
     }
 }
 
@@ -421,6 +520,21 @@ pub fn spawn_nameplate_pool(
             );
             commands.spawn(text).id()
         });
+        let crests = CREST_LEFT.map(|left| {
+            let crest = (
+                NameplateCrest,
+                ImageNode::default(),
+                abs_node((left, 0.0, CREST_SIDE as f32, CREST_SIDE as f32), 1.0),
+                Visibility::Hidden,
+                Pickable::IGNORE,
+            );
+            commands.spawn(crest).id()
+        });
+        let guild = commands
+            .spawn((Node::default(), Pickable::IGNORE))
+            .add_child(above[0])
+            .add_children(&crests)
+            .id();
         let sprout = (
             NameplateSprout,
             ImageNode::new(asset_server.load(SPROUT_DDJ)),
@@ -433,13 +547,28 @@ pub fn spawn_nameplate_pool(
             Pickable::IGNORE,
         );
         let sprout = commands.spawn(sprout).id();
+        let job_mark = (
+            NameplateJobMark::default(),
+            ImageNode::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(100),
+                margin: UiRect::left(px(JOB_MARK_GAP)),
+                ..default()
+            },
+            Visibility::Hidden,
+            Pickable::IGNORE,
+        );
+        let job_mark = commands.spawn(job_mark).id();
         let name = commands
             .spawn((
                 Nameplate {
                     of: None,
                     anchor,
                     above,
+                    crests,
                     sprout,
+                    job_mark,
                 },
                 Text::default(),
                 font.clone(),
@@ -453,7 +582,7 @@ pub fn spawn_nameplate_pool(
             .id();
         let name = commands
             .spawn((Node::default(), Pickable::IGNORE))
-            .add_children(&[name, sprout])
+            .add_children(&[name, sprout, job_mark])
             .id();
         commands
             .spawn((
@@ -469,7 +598,7 @@ pub fn spawn_nameplate_pool(
                 UiTransform::from_translation(Val2::new(Val::Percent(-50.0), Val::Percent(-100.0))),
                 Pickable::IGNORE,
             ))
-            .add_children(&[above[1], above[0], name]);
+            .add_children(&[above[1], guild, name]);
     }
 }
 
@@ -498,11 +627,13 @@ pub fn update_nameplates(
         &RemoteEntity,
         Has<UniqueMonster>,
         Option<&GuildTag>,
+        Option<&Crests>,
         Option<&StallOwner>,
         Option<&CosOwner>,
         Option<&DropRarity>,
         Has<SealDrop>,
         Option<&NameFlags>,
+        Option<&WornSuit>,
     )>,
     local: Query<
         (
@@ -512,6 +643,8 @@ pub fn update_nameplates(
             Option<&StallOwner>,
             Option<&Marked>,
             Option<&NameFlags>,
+            Option<&WornSuit>,
+            Option<&CharacterInfo>,
         ),
         With<Player>,
     >,
@@ -624,16 +757,39 @@ pub fn update_nameplates(
         let stall = stall.and_then(|stall| stall_line(stall, &colors));
         guild.into_iter().chain(stall).collect()
     };
+    let crests_of = |tag: Option<&GuildTag>, seen: Option<&Crests>| {
+        let tag = tag.filter(|_| show_guild);
+        let seen = seen.copied().unwrap_or_default();
+        tag.map_or(Crests::default(), |tag| {
+            input.roster.crests(&tag.name, seen)
+        })
+    };
 
     let is_beginner = |flags: Option<&NameFlags>| flags.is_some_and(|flags| flags.beginner());
     let mut labels: Vec<Label> = Vec::new();
-    for (entity, head, name, kind, unique, guild, stall, cos_owner, drop, seal, flags) in
-        remotes.iter()
+    for (
+        entity,
+        head,
+        name,
+        kind,
+        unique,
+        guild,
+        crests,
+        stall,
+        cos_owner,
+        drop,
+        seal,
+        flags,
+        suit,
+    ) in remotes.iter()
     {
         if Some(entity) == ridden {
             continue;
         }
+        // The pet of a suit wears the suit of its owner too (`WornSuit`), and has no mark.
+        let suit = suit.filter(|_| matches!(kind, RemoteEntity::Player));
         let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
+        let guild = guild.filter(|_| suit.is_none());
         let above = lines_above(guild, stall);
         if !shows_name && above.is_empty() {
             continue;
@@ -668,17 +824,24 @@ pub fn update_nameplates(
             underlined: underlined(entity),
             below,
             above,
+            crests: crests_of(guild, crests),
             beginner: shows_name && is_beginner(flags),
+            job: suit.filter(|_| shows_name).map(|suit| suit.0),
         });
     }
     // our own character's plate (never a hover target)
-    if let Ok((entity, head, name, stall, marked, flags)) = local.single() {
-        let above = lines_above(input.roster.tag(&name.0).as_ref(), stall);
+    if let Ok((entity, head, name, stall, marked, flags, suit, info)) = local.single() {
+        let guild = input.roster.tag(&name.0).filter(|_| suit.is_none());
+        let above = lines_above(guild.as_ref(), stall);
+        let alias = info
+            .and_then(|info| info.job.as_ref())
+            .map(|job| job.job_name.as_str())
+            .filter(|alias| !alias.is_empty());
         let shows_name = toggle_on(&options, OPT_OWN_NAME);
-        let name = if shows_name {
-            name.0.clone()
-        } else {
-            String::new()
+        let name = match (shows_name, suit, alias) {
+            (false, ..) => String::new(),
+            (true, Some(_), Some(alias)) => alias.to_owned(),
+            (true, ..) => name.0.clone(),
         };
         let world = head.over(NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && above.is_empty()));
@@ -693,7 +856,9 @@ pub fn update_nameplates(
                 underlined: false,
                 below: String::new(),
                 above,
+                crests: crests_of(guild.as_ref(), None),
                 beginner: shows_name && is_beginner(flags),
+                job: suit.filter(|_| shows_name).map(|suit| suit.0),
             });
         }
     }
@@ -727,7 +892,9 @@ pub fn update_nameplates(
             // a freed slot must not keep what else the previous entity had
             lines.show_below(slot, String::new(), Color::WHITE);
             lines.show_above(plate.above, Vec::new());
+            lines.show_crests(plate.crests, Crests::default());
             lines.show_sprout(plate.sprout, false);
+            lines.show_job_mark(plate.job_mark, None);
             continue;
         };
         if let Ok((mut transform, mut z)) = roots.get_mut(plate.anchor) {
@@ -775,7 +942,9 @@ pub fn update_nameplates(
         // same size and colour as the name (§9-U4)
         lines.show_below(slot, label.below, label.color);
         lines.show_above(plate.above, label.above);
+        lines.show_crests(plate.crests, label.crests);
         lines.show_sprout(plate.sprout, label.beginner);
+        lines.show_job_mark(plate.job_mark, label.job);
     }
 }
 
@@ -789,6 +958,7 @@ impl Plugin for NameplatesPlugin {
 
         app.add_key_action(VIEW_DROP_ITEM)
             .init_resource::<crate::plugins::config::nameplates::NameplateColors>()
+            .init_resource::<CrestPictures>()
             .add_systems(
                 PreUpdate,
                 apply_nameplate_colors.run_if(crate::plugins::settings::live::config_changed),
@@ -817,6 +987,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::proj;
     use bevy::time::TimeUpdateStrategy;
+    use packets::agent::character_data::JobInfo;
     use packets::agent::guild_union::UnionData;
     use packets::agent::prelude::NAME_FLAG_BEGINNER;
 
@@ -824,6 +995,7 @@ mod tests {
     use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::net::guild::crest::tests::picture_of;
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::net::guild::war::War;
 
@@ -1087,6 +1259,164 @@ mod tests {
         options.gameplay.toggles.insert(OPT_OWN_NAME, false);
         app.update();
         assert!(sprouts(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_guild_has_its_crests_beside_it_as_soon_as_there_are_pictures() {
+        let mut app = app();
+        let other = stand(&mut app, "other", 100);
+        let tag = GuildTag {
+            name: "Dawn".into(),
+            granted_nick: String::new(),
+        };
+        let crests = Crests {
+            guild: Some(8),
+            union: Some(9),
+        };
+        app.world_mut().entity_mut(other).insert((tag, crests));
+        let drawn = |app: &mut App| {
+            app.update();
+            let slot = names(app)["other"];
+            let plate = app.world().get::<Nameplate>(slot).expect("a plate");
+            let shown =
+                |crest| app.world().get::<Visibility>(crest) == Some(&Visibility::Inherited);
+            plate.crests.map(shown)
+        };
+        assert_eq!(drawn(&mut app), [false, false]);
+        app.insert_resource(picture_of(8));
+        assert_eq!(drawn(&mut app), [true, false]);
+
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(OPT_GUILD_NAME, false);
+        assert_eq!(drawn(&mut app), [false, false]);
+    }
+
+    #[test]
+    fn in_a_suit_the_guild_is_gone_and_the_own_plate_has_the_alias() {
+        let mut app = app();
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(record());
+        let guild = GuildTag {
+            name: "Dawn".to_owned(),
+            granted_nick: String::new(),
+        };
+        let suited = stand(&mut app, "suited", 100);
+        app.world_mut().entity_mut(suited).insert(guild.clone());
+        let other = stand(&mut app, "other", 110);
+        app.world_mut().entity_mut(other).insert(guild);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
+        let job = JobInfo {
+            job_name: "Fox".into(),
+            job_type: 2,
+            job_level: 1,
+            job_exp: 0,
+            job_contribution: 0,
+            job_reward: 0,
+        };
+        let info = CharacterInfo {
+            job: Some(job),
+            ..default()
+        };
+        let own = (Player, DisplayName("Grunt".into()), at, info);
+        let own = app.world_mut().spawn(own).id();
+        app.update();
+
+        let colors = NameplateColors::default();
+        let none = (String::new(), Color::WHITE);
+        let dawn = ("[Dawn]".to_owned(), colors.guild);
+        let roadmen = ("[Roadmen]".to_owned(), colors.own_guild);
+        let expected = [
+            ("Grunt".to_owned(), [roadmen, none.clone()]),
+            ("other".to_owned(), [dawn.clone(), none.clone()]),
+            ("suited".to_owned(), [dawn, none.clone()]),
+        ];
+        assert_eq!(plates(&mut app), expected);
+
+        app.world_mut().entity_mut(own).insert(WornSuit(Job::Thief));
+        app.world_mut()
+            .entity_mut(suited)
+            .insert(WornSuit(Job::Trader));
+        app.update();
+        let in_suit = |name: &str, line| (name.to_owned(), [line, none.clone()]);
+        let dawn = ("[Dawn]".to_owned(), colors.guild);
+        let expected = [
+            in_suit("Fox", none.clone()),
+            in_suit("other", dawn),
+            in_suit("suited", none.clone()),
+        ];
+        assert_eq!(plates(&mut app), expected);
+    }
+
+    /// The names on screen with the mark of a job by them, and the picture of each.
+    fn job_marks(app: &mut App) -> Vec<(String, Handle<Image>)> {
+        let mut shown = names(app);
+        let world = app.world();
+        let mark_of = |slot: Entity| world.get::<Nameplate>(slot).expect("a plate").job_mark;
+        shown.retain(|_, slot| {
+            world.get::<Visibility>(mark_of(*slot)) == Some(&Visibility::Inherited)
+        });
+        let art = |slot: Entity| {
+            world
+                .get::<ImageNode>(mark_of(slot))
+                .expect("a mark")
+                .image
+                .clone()
+        };
+        shown
+            .into_iter()
+            .map(|(name, slot)| (name, art(slot)))
+            .collect()
+    }
+
+    #[test]
+    fn a_suit_has_the_mark_of_its_job_by_its_name() {
+        let mut app = app();
+        let trader = stand(&mut app, "trader", 100);
+        app.world_mut()
+            .entity_mut(trader)
+            .insert(WornSuit(Job::Trader));
+        let thief = stand(&mut app, "thief", 110);
+        app.world_mut()
+            .entity_mut(thief)
+            .insert(WornSuit(Job::Thief));
+        stand(&mut app, "civilian", 120);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
+        let own = (Player, DisplayName("own".into()), at, WornSuit(Job::Hunter));
+        app.world_mut().spawn(own);
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 130.0);
+        let pet = (
+            RemoteEntity::Npc,
+            DisplayName("pet".into()),
+            at,
+            WornSuit(Job::Thief),
+        );
+        app.world_mut().spawn(pet);
+        app.update();
+        let marks = job_marks(&mut app);
+        let art = |job| {
+            app.world()
+                .resource::<AssetServer>()
+                .load(job_mark_ddj(job))
+        };
+        let wanted = [
+            (Job::Hunter, "own"),
+            (Job::Thief, "thief"),
+            (Job::Trader, "trader"),
+        ];
+        let wanted: Vec<_> = wanted
+            .map(|(job, name)| (name.to_string(), art(job)))
+            .into();
+        assert_eq!(marks, wanted);
+
+        // the trader took its suit off, and the own name is switched off
+        app.world_mut().entity_mut(trader).remove::<WornSuit>();
+        let mut options = app.world_mut().resource_mut::<GameOptions>();
+        options.gameplay.toggles.insert(OPT_OWN_NAME, false);
+        app.update();
+        let shown: Vec<_> = job_marks(&mut app)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(shown, ["thief"]);
     }
 
     #[test]

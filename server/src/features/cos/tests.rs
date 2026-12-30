@@ -1,6 +1,7 @@
 mod bag;
 mod battle;
 mod border;
+mod captive;
 mod cure;
 mod fetch;
 mod follow;
@@ -9,6 +10,7 @@ mod hunger;
 mod mercenary;
 mod name;
 mod pets;
+mod potion;
 mod rent;
 mod transport;
 

@@ -97,7 +97,7 @@ pub enum SpawnKind {
         /// The owner tail between the owner's name and `owner_uid`, by
         /// position [U]: a byte, a second one except for a pick pet, and a
         /// u32 for a Fellow. xBot's `PacketParser.cs:791-807` calls them job
-        /// type, PVP state and owner object id.
+        /// type, PVP state and owner object id. What a quest gives has none.
         owner_bytes: Option<(u8, Option<u8>, Option<u32>)>,
         owner_uid: Option<u32>,
     },
@@ -234,8 +234,10 @@ pub struct SpawnedEntity {
 /// The interaction block as the original client reads it
 /// [V original handler]: a flag byte, then a text for bit 1, the talk options
 /// for bit 2 (kept in [`SpawnedEntity::talk_options`], the one place of that
-/// list) and for bit 4 a type byte (1 or 2) and a u32. The meanings of the
-/// text and of the typed value are [U].
+/// list) and for bit 4 a type byte and a u32: 1 is the share of its HP that a
+/// box of Pandora has left, in thousandths, and 2 the shape of a monster, the
+/// `'msch'` of the skill that gave it (5 or 6) [F OpenVSRO, e404152d5]. The
+/// meaning of the text is [U].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Interaction {
     pub flags: u8,
@@ -950,7 +952,10 @@ fn parse_character(
 /// by the ref's characterdata tid4 — the wire carries **no** subtype byte.
 /// Ride-only horses (tid4 1) have no tail; everything else ends in
 /// `OwnerUniqueID`, with pets prefixing their given name, pick pets omitting
-/// the PVP-state byte and guild guards inserting an `OwnerObjectID`. Routing
+/// the PVP-state byte and guild guards inserting an `OwnerObjectID`. What a quest gives has
+/// neither of the bytes, and only a caught monster (tid4 6) the owner's name [F OpenVSRO,
+/// e404152d5: CGObjCOS_Captured::WriteToStream, CGObjCOS_Summoned::WriteToStreamWithOwner].
+/// Routing
 /// these rows through the plain NPC parse (the pre-COS behavior) left the tail
 /// unconsumed and desynced every later record in the batch.
 fn parse_cos(
@@ -974,19 +979,23 @@ fn parse_cos(
         if matches!(kind, CosKind::GrowthPet | CosKind::GrabPet) {
             pet_name = Some(r.string()?).filter(|n| !n.is_empty());
         }
-        owner_name = Some(r.string()?).filter(|n| !n.is_empty());
-        let first = r.u8()?;
-        let second = if kind != CosKind::GrabPet {
-            Some(r.u8()?)
-        } else {
-            None
-        };
-        let fellow = if kind == CosKind::Fellow {
-            Some(r.u32()?)
-        } else {
-            None
-        };
-        owner_bytes = Some((first, second, fellow));
+        if !matches!(kind, CosKind::Follower | CosKind::Assaulter) {
+            owner_name = Some(r.string()?).filter(|n| !n.is_empty());
+        }
+        if !kind.is_of_a_quest() {
+            let first = r.u8()?;
+            let second = if kind != CosKind::GrabPet {
+                Some(r.u8()?)
+            } else {
+                None
+            };
+            let fellow = if kind == CosKind::Fellow {
+                Some(r.u32()?)
+            } else {
+                None
+            };
+            owner_bytes = Some((first, second, fellow));
+        }
         owner_uid = Some(r.u32()?);
     }
     Some(SpawnedEntity {
@@ -2564,6 +2573,8 @@ mod test {
         const WOLF: u32 = 6106;
         const RABBIT: u32 = 10365;
         const GUARD: u32 = 2100;
+        const CAPTIVE: u32 = 14903; // MOB_QT_01_DOWB_COS
+        const FOLLOWER: u32 = 22947; // NPC_CH_QT_MOONSHADOW_COS
         const GOLD: u32 = 1;
         const BOX: u32 = 3862;
         const GATE: u32 = 2094;
@@ -2583,6 +2594,8 @@ mod test {
             (WOLF, cos(CosKind::GrowthPet)),
             (RABBIT, cos(CosKind::GrabPet)),
             (GUARD, cos(CosKind::Fellow)),
+            (CAPTIVE, cos(CosKind::Captured)),
+            (FOLLOWER, cos(CosKind::Follower)),
             (GOLD, item(false, true, false)),
             (BOX, item(false, false, true)),
             (GATE, RefType::Structure),
@@ -2662,6 +2675,9 @@ mod test {
             .u8(0xFF)
             .u32(777)
             .u32(1002);
+        // what quests give: only a caught monster names its owner
+        body = body.raw(&cos_head(CAPTIVE, 25).0).string("Owner").u32(1001);
+        body = body.raw(&cos_head(FOLLOWER, 26).0).u32(1001);
         // a sword with an owner, a gold pile, a named box
         body = drop_tail(drop_head(body, SWORD).u8(5), 31)
             .u8(1)
@@ -2682,7 +2698,7 @@ mod test {
             .u16(0)
             .raw(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
             .0;
-        let parsed = parse_group_spawn(&body, true, 11, &res);
+        let parsed = parse_group_spawn(&body, true, 13, &res);
         assert!(parsed.notes.is_empty(), "{:?}", parsed.notes);
         assert_eq!(parsed.end, body.len());
         assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(body));

@@ -6,11 +6,12 @@ use packets::agent::character_data::{
 use packets::agent::quest::{QuestNotice, QuestRewardOffer};
 
 use super::{
-    choose, claim, done, hero, hunt, kill, line, refdata, state, take_from, talk_to, MERCHANT,
+    choose, claim, done, frames, hero, hunt, kill, line, refdata, state, take_from, talk_to,
+    MERCHANT,
 };
 use crate::features::testing::gold::{fall, pickup};
 use crate::features::testing::{
-    frames, loading, on_store, opcodes, own_record, send, steps, unnumbered, wire,
+    loading, on_store, opcodes, own_record, send, steps, unnumbered, wire,
 };
 use crate::placed::Dropped;
 use crate::store::Item;

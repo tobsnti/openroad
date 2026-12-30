@@ -44,6 +44,9 @@ fn invite(
 
 fn ask(world: &mut World, number: u32, uid: u32, target: u32) -> Result<(), u16> {
     guild(world, number).room()?;
+    if world.guild_in_war(number) {
+        return Err(CANT_INVITE_IN_SIEGE);
+    }
     let other = question::within_reach(world, uid, target)?;
     if world.occupation(target) != 0 {
         return Err(TARGET_BUSY);

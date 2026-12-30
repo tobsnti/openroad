@@ -11,7 +11,7 @@ use super::death;
 use super::knockdown;
 use crate::boosts::Value;
 use crate::outfit::is_robbed_by;
-use crate::refdata::AttackSkill;
+use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
 use crate::store::Position;
 use crate::world::{Player, SessionId, World};
@@ -150,54 +150,64 @@ pub(super) fn known(
     })
 }
 
-/// The level of the monster or the character `uid`.
+/// The row of the monster, the companion or the mount `uid`.
+pub(super) fn creature(world: &World, uid: u32) -> Option<MonsterRef> {
+    if let Some((_, data)) = striker(world, uid) {
+        return Some(data);
+    }
+    let (_, mount) = world.ridden(uid)?;
+    world.refdata().mount(mount.ref_id)
+}
+
+/// The level of `uid`, or 0 if it is gone.
 pub(super) fn level(world: &World, uid: u32) -> u8 {
-    match world.monster(uid) {
-        Some(monster) => monster.data.level,
-        None => world.player(uid).map_or(0, |p| p.character.level),
+    match world.player(uid) {
+        Some(player) => player.character.level,
+        None => creature(world, uid).map_or(0, |creature| creature.level),
     }
 }
 
-/// How `uid` defends itself against `skill`.
+/// How `uid`, or the mount under it, defends itself against `skill`.
 pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
-    let refdata = world.refdata();
-    if let Some((_, data)) = striker(world, uid) {
-        let boosts = world.boosts(uid);
-        let mut guard = damage::monster_guard(&data, skill);
-        let defense = if skill.magical {
-            Value::MagDefense
-        } else {
-            Value::PhyDefense
-        };
-        guard.defense = boosts.on(defense, guard.defense);
-        guard.parry = boosts.on(Value::Parry, guard.parry).max(1.0);
-        guard.suffers = boosts.on(Value::Suffered, 1.0);
-        return guard;
+    let uid = world.mover(uid);
+    let boosts = world.boosts(uid);
+    if let Some(player) = world.player(uid) {
+        return damage::guard(&player.character, &boosts, skill, world.refdata());
     }
-    if let Some(mount) = world.mount(uid) {
-        let row = refdata.mount(mount.ref_id).expect("a mount has its row");
-        return damage::monster_guard(&row, skill);
-    }
-    let player = world.player(uid).expect("it is there to be hit");
-    damage::guard(&player.character, &world.boosts(uid), skill, refdata)
+    let creature = creature(world, uid).expect("it is there to be hit");
+    let mut guard = damage::monster_guard(&creature, skill);
+    let defense = if skill.magical {
+        Value::MagDefense
+    } else {
+        Value::PhyDefense
+    };
+    guard.defense = boosts.on(defense, guard.defense);
+    guard.parry = boosts.on(Value::Parry, guard.parry).max(1.0);
+    guard.taken = boosts.taken(skill.magical);
+    guard.suffers = boosts.on(Value::Suffered, 1.0);
+    let monster = world.monster(uid);
+    guard.frail = monster.is_some_and(|monster| world.is_guest(monster.ref_id));
+    guard
 }
 
 /// The HP that hits on `uid` are taken off.
 pub(super) fn hp(world: &mut World, uid: u32) -> &mut u32 {
-    if world.rides(uid) {
-        return &mut world.mount_mut(uid).expect("it rides").hp;
-    }
-    own_hp(world, uid)
+    let struck = world.mover(uid);
+    own_hp(world, struck)
 }
 
 /// The HP of `uid` itself, in the saddle too.
 pub(super) fn own_hp(world: &mut World, uid: u32) -> &mut u32 {
+    if world.player(uid).is_some() {
+        let player = world.player_mut(uid).expect("it is there");
+        return &mut player.character.hp;
+    }
     if world.monster(uid).is_some() {
         return &mut world.monster_mut(uid).expect("it is there").hp;
     }
     if world.companion(uid).is_some() {
         return &mut world.companion_mut(uid).expect("it is there").hp;
     }
-    let player = world.player_mut(uid).expect("it is there to be hit");
-    &mut player.character.hp
+    let (rider, _) = world.ridden(uid).expect("it is there to be hit");
+    &mut world.mount_mut(rider).expect("just seen").hp
 }

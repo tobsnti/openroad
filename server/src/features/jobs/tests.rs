@@ -1,6 +1,7 @@
 //! The jobs in-process: Hero and Kiro by a master of the traders and one of the
 //! hunters.
 
+mod log;
 mod rival;
 
 use packets::agent::cape::CapeRequest;

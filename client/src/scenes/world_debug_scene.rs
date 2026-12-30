@@ -72,8 +72,7 @@ pub fn run_terrain_benchmark(config: ClientConfig, assets_dir: PathBuf) {
         .insert_resource(material_defaults)
         .add_plugins((
             SroAssetPlugin,
-            DefaultPlugins
-                .build()
+            crate::crash::without_panic_handler(DefaultPlugins.build())
                 .set(bevy::asset::AssetPlugin {
                     file_path: assets_dir.to_string_lossy().into_owned(),
                     watch_for_changes_override: Some(cfg!(debug_assertions)),

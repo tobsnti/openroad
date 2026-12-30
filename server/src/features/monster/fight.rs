@@ -19,7 +19,7 @@ use std::f32::consts::TAU;
 use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::{characters_in, detour, raid, set_out, ASIDE};
+use super::{characters_in, detour, raid, set_out, special, ASIDE};
 use crate::features::combat::api as combat;
 use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
@@ -167,8 +167,11 @@ const TURNED: f32 = 0.996_194_7;
 
 /// The character or pet `by` took `damage` off monster `uid`. The hit that opens its
 /// fight counts more, and others join in ([`called`]), each half as much as the one
-/// before.
+/// before. A mercenary's hits stir nothing: it is no foe of a monster.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
+    if world.is_mercenary(by) {
+        return;
+    }
     let (threat, now) = (damage as f32, world.steps());
     if let Some(fight) = world.state_mut::<Fights>().of.get_mut(&uid) {
         if fight.target.uid == by {
@@ -343,11 +346,18 @@ pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
     let gap = |uid: u32| Some(distance(here, combat::stands(world, uid)?.0));
     let owner = world.master(foe);
     let pets = world.companions_of(owner).map(|(pet, _)| pet);
+    let pets = pets.filter(|pet| !world.is_mercenary(*pet));
     let all = std::iter::once(owner).chain(pets);
     let gaps = all.filter_map(|uid| Some((gap(uid)?, uid)));
     let nearest = gaps.min_by(|a, b| a.0.total_cmp(&b.0));
     let other = nearest.filter(|(near, _)| gap(foe).is_none_or(|gap| gap - near >= NEARER));
     other.map_or(foe, |(_, uid)| uid)
+}
+
+/// Whom monster `uid` fights.
+pub(super) fn foe(world: &World, uid: u32) -> Option<u32> {
+    let fight = world.state::<Fights>().of.get(&uid);
+    fight.map(|fight| fight.target.uid)
 }
 
 /// Monster `uid` goes for the character or pet `foe` of itself.
@@ -386,7 +396,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let gap = span(here, there);
     let next = fight
         .next
-        .or_else(|| combat::choose(world, uid, gap - radii));
+        .or_else(|| special::choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
         return world.halt_monster(uid);
@@ -404,9 +414,14 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         fight.runs = gap < near(region, walks);
     }
     // On its way to its place, it goes on to it, unless the target walks.
-    if gap.trunc() <= reach && level && (walks || !moving) {
+    let reaches = gap.trunc() <= reach && level && (walks || !moving);
+    if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        combat::strike(world, uid, fight.target.uid, skill);
+        if skill.is_for_itself() {
+            special::call(world, uid, &skill);
+        } else {
+            combat::strike(world, uid, fight.target.uid, skill);
+        }
         raid::struck(world, uid);
         fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;

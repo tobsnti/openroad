@@ -18,6 +18,9 @@ fn standing(name: &str) -> Character {
 /// A skill, as it lies on a slot.
 const SKILL: u8 = 73;
 
+/// A command for a summon, as it lies on a slot [F OpenVSRO, e404152d5].
+const COMMAND: u8 = 37;
+
 fn puts(slot: u8, content_kind: u8, data: u32) -> ClientSettingsSave {
     ClientSettingsSave::Hotkey {
         slot,
@@ -39,7 +42,8 @@ fn left(world: &mut World, session: SessionId) -> (u8, Vec<(u8, u8, u32)>, [u16;
 }
 
 /// Each character its own, and whatever became of the server. A new one has mark
-/// 0, and slot 51 is one too many.
+/// 0, and slot 51 is one too many. The server keeps what lies on a slot without
+/// asking what it is, a command for a summon too.
 #[test]
 fn what_a_client_left_comes_with_the_record() {
     let cast = vec![standing("Hero"), standing("Kiro")];
@@ -54,19 +58,25 @@ fn what_a_client_left_comes_with_the_record() {
         universal: 0x004A,
         delay: 5,
     };
-    let bar = [puts(50, 70, 13), puts(1, SKILL, 1374), puts(51, SKILL, 1)];
+    let bar = [
+        puts(50, 70, 13),
+        puts(1, SKILL, 1374),
+        puts(2, COMMAND, 6),
+        puts(51, SKILL, 1),
+    ];
     for saved in [Reset { mark: 7 }, potions].into_iter().chain(bar) {
         send(&mut world, a, saved);
     }
     teleport(&mut world, a, 969.0, 1419.0);
     let words = [0xB211, 0x014A, 0x004A, 5];
-    let slots = vec![(1, SKILL, 1374), (50, 70, 13)];
+    let slots = vec![(1, SKILL, 1374), (2, COMMAND, 6), (50, 70, 13)];
     assert_eq!(left(&mut world, a), (7, slots, words));
     send(&mut world, a, puts(50, 0, 0));
 
     let mut world = on_store(world.take_store(), RefData::default(), |_| {});
     let (a, b) = (loading(&mut world, "Hero"), loading(&mut world, "Kiro"));
-    assert_eq!(left(&mut world, a), (7, vec![(1, SKILL, 1374)], words));
+    let slots = vec![(1, SKILL, 1374), (2, COMMAND, 6)];
+    assert_eq!(left(&mut world, a), (7, slots, words));
     assert_eq!(left(&mut world, b), (0, vec![], [0; 4]));
 }
 

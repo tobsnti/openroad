@@ -166,7 +166,8 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
         );
     }
 
-    // It turns and leaves: the storage thread writes it as it left.
+    // It turns and leaves: five seconds later it is gone, and the storage thread writes it as it
+    // left.
     let turn = MovementRequest::ToAngle { angle: 0x4000 };
     agent_wire.send(0x7021, &bytes(Packet::MovementRequest(turn)), false);
     drop(agent_wire);
@@ -175,7 +176,7 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let started = Instant::now();
     while heading() != 0x4000 {
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(20),
             "the store has the character as it left"
         );
     }
@@ -559,8 +560,13 @@ fn end_of(test: &str) -> ExitStatus {
     panic!("{test} goes on");
 }
 
-/// A store that is read like any other and writes like this.
-struct Faulty(MemoryStore, fn() -> Result<(), String>);
+/// A store like any other until the server runs, and then one that writes like this. What the
+/// world writes before that depends on the time of day: a war for a shrine may be on.
+struct Faulty {
+    store: MemoryStore,
+    runs: AtomicBool,
+    write: fn() -> Result<(), String>,
+}
 
 impl Store for Faulty {
     fn read(
@@ -568,11 +574,14 @@ impl Store for Faulty {
         table: &'static Table,
         only: &[(&'static str, Value)],
     ) -> Result<Vec<Row>, String> {
-        self.0.read(table, only)
+        self.store.read(table, only)
     }
 
-    fn write(&self, _: &[Change]) -> Result<(), String> {
-        self.1()
+    fn write(&self, changes: &[Change]) -> Result<(), String> {
+        if self.runs.load(Ordering::Relaxed) {
+            return (self.write)();
+        }
+        self.store.write(changes)
     }
 }
 
@@ -580,8 +589,10 @@ impl Store for Faulty {
 fn faulty(write: fn() -> Result<(), String>) -> (Running, u32) {
     let mut store = MemoryStore::default();
     store.add_account("Hero", "", vec![level_10("Hero")]);
-    let store = Arc::new(Faulty(store, write));
-    let (world, entered) = common::world_with(store, &["Hero"]);
+    let runs = AtomicBool::new(false);
+    let store = Arc::new(Faulty { store, runs, write });
+    let (world, entered) = common::world_with(store.clone(), &["Hero"]);
+    store.runs.store(true, Ordering::Relaxed);
     let server = start(common::loopback(), world, |_, _| {}, |_| {});
     (server.expect("the server starts"), entered[0].1)
 }

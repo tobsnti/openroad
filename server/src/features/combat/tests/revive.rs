@@ -79,7 +79,7 @@ fn fallen(level: u8, exp: u64) -> (World, [SessionId; 2], [u32; 2]) {
         max_level: level,
         exp,
         hp: 1,
-        mp: 0,
+        mp: 1,
         ..character("Second", 989.0, 1419.0)
     };
     let (mut world, cast) = shard(refdata, |_| {}, vec![hero, second]);
@@ -121,7 +121,7 @@ fn answer(world: &mut World, session: SessionId, yes: u8) -> Vec<(u16, Vec<u8>)>
 /// Second is asked in Hero's name after the cast, whose buff on the dead is told as one
 /// of the instance 0. His yes stands him up where he lies, as on the vSRO server: life
 /// state 1, body state 2 for 186 steps, and at once 1 HP and a tenth of his 239 HP and
-/// MP [V capture, peer vSRO].
+/// MP [V capture, peer vSRO], here on top of the 1 MP he fell with.
 #[test]
 fn who_says_yes_stands_up_where_it_lies() {
     let (mut world, [a, b], uids) = fallen(10, 0);
@@ -133,7 +133,7 @@ fn who_says_yes_stands_up_where_it_lies() {
     assert_eq!(to_second[3].1, [&[4][..], &uids[0].to_le_bytes()].concat());
 
     let second = uids[1];
-    let bars = [8, 1, 3, 24, 0, 0, 0, 23, 0, 0, 0];
+    let bars = [8, 1, 3, 24, 0, 0, 0, 24, 0, 0, 0];
     let risen = [
         (0x30BF, of(second, &[0, 1])),
         (0x30BF, of(second, &[4, 2])),
@@ -278,7 +278,7 @@ fn a_scroll_gives_back_what_it_says() {
     let cases = [
         (SIXTY, (17, 1_940), None),
         (ALL, (17, 3_234), None),
-        (FIFTY, (16, 127_839), Some((51, 50))),
+        (FIFTY, (16, 127_839), Some((51, 51))),
     ];
     for (scroll, level_and_exp, hp_and_mp) in cases {
         let (mut world, [_, b], [_, second]) = fallen(17, 3_234);

@@ -980,7 +980,11 @@ fn on_close_button(
     out: NetOut,
     mut state: ResMut<StoreState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
+    mut sale: ResMut<super::closing::BargainSale>,
 ) {
+    if !sale.may_leave() {
+        return;
+    }
     if let Some(session) = state.session.take() {
         out.send(CloseTalkRequest {
             unique_id: session.npc_id,
