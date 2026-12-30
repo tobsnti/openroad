@@ -419,6 +419,7 @@ packets! {
     0x3C82 => AcademySavings { s2c },
     0x3C86 => AcademySavingsTime { s2c },
     0x3C87 => AcademyGiftTime { s2c },
+    0x3CA2 => QuestScene { s2c },
     0x7483 => AcademyPassRequest { c2s, rate: Action },
     0xB483 => AcademyGifts { s2c },
 
