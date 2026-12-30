@@ -990,10 +990,11 @@ fn strike(
     let own = part(skill);
     if let Some(force) = batter::force(world, uid, target, own.0.attack) {
         let shares = Shares::of(world, target, skill);
-        let mut hp = *target::hp(world, target);
+        let had = *target::hp(world, target);
+        let mut hp = had;
         let (hits, dealt) = batter::hits(force, skill.hits, &mut hp, world.chance());
         *target::hp(world, target) = hp;
-        let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+        let toll = Toll::new(dealt, &hits, shares, skill, had);
         return (wall::told(world.mover(target), hits, None), toll);
     }
     let mut parts = vec![own];
@@ -1010,7 +1011,8 @@ fn strike(
         guard.taken *= (lying * ailing) as f32 / 10_000.0;
     }
     let mut shares = Shares::of(world, target, skill);
-    let mut hp = *target::hp(world, target);
+    let had = *target::hp(world, target);
+    let mut hp = had;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
     let walled = wall::takes(world, target, skill, &mut parts, &mut dice);
@@ -1025,7 +1027,7 @@ fn strike(
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     *target::hp(world, target) = hp;
-    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+    let toll = Toll::new(dealt, &hits, shares, skill, had);
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -1099,6 +1101,7 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
         stance::engage(world, uid);
         world.stir(uid);
     }
+    blow::drain(world, uid, &tolls);
     for (target, toll) in tolls {
         if skill.harmless {
             // It tells the states, which else go with what a hit took.

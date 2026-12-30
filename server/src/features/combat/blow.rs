@@ -26,9 +26,10 @@ use crate::companion::Task;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{dismount, rise};
 use crate::monster::Pace;
-use crate::refdata::{AttackSkill, MonsterRef, Taunt};
+use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::{Death, Registrar};
 use crate::tick::{steps, Stage};
+use crate::values;
 use crate::walk::distance;
 use crate::world::World;
 
@@ -151,14 +152,33 @@ pub(crate) fn help(world: &mut World, by: u32, id: u32, on: &[u32]) {
     for uid in on {
         buff::give(world, by, &buff, (*uid, 100), None);
         if let (Some(heal), Some(monster)) = (buff.heal, world.monster_mut(*uid)) {
-            let max = monster.data.max_hp;
-            let share = u64::from(max) * u64::from(heal.of_max[0]) / 100;
-            monster.hp = max.min(monster.hp + heal.fixed[0] + share as u32);
-            attack::tell_hp(world, *uid, buff::SOURCE_HEAL);
+            let share = u64::from(monster.data.max_hp) * u64::from(heal.of_max[0]) / 100;
+            gains(world, *uid, heal.fixed[0] + share as u32);
         }
         if let Some(cure) = &buff.cures {
             ailment::cure(world, *uid, cure);
         }
+    }
+}
+
+/// Monster `uid` has `hp` more, up to its most, and who has it selected is told.
+fn gains(world: &mut World, uid: u32, hp: u32) {
+    let monster = world.monster_mut(uid).expect("it is there to be healed");
+    monster.hp = monster.data.max_hp.min(monster.hp + hp);
+    attack::tell_hp(world, uid, buff::SOURCE_HEAL);
+}
+
+/// Who struck, `by`, gets what its hits drained of whom they are on ([`Toll::drained`]).
+pub(super) fn drain(world: &mut World, by: u32, tolls: &[(u32, Toll)]) {
+    let all = |n: usize| tolls.iter().map(|(_, toll)| toll.drained[n]).sum();
+    let (hp, mp): (u32, u32) = (all(0), all(1));
+    if hp + mp == 0 {
+        return;
+    }
+    if world.monster(by).is_some() {
+        gains(world, by, hp);
+    } else if world.player(by).is_some() {
+        values::heal(world, by, (hp, mp), buff::SOURCE_HEAL);
     }
 }
 
@@ -232,10 +252,12 @@ fn step(world: &mut World) {
 #[derive(Default)]
 pub(super) struct Toll {
     pub dealt: u32,
-    /// What they threaten a monster with ([`Taunt::threat`]).
+    /// What they threaten a monster with ([`AttackSkill::taunt`]).
     pub threat: u32,
     /// The MP they cost it ([`Shares::by_mp`]).
     mp: u32,
+    /// The HP and MP that who strikes gets for them ([`AttackSkill::drains`]).
+    drained: [u32; 2],
     pub counted: Hits,
     parts: Vec<(u32, Vec<u32>)>,
 }
@@ -250,13 +272,22 @@ impl Toll {
         }
     }
 
-    pub(super) fn new(dealt: u32, hits: &[SkillPartDamage], shares: Shares, taunt: Taunt) -> Self {
+    /// That of `hits` with `skill`, which `dealt` this much to one who `had` so many HP.
+    pub(super) fn new(
+        dealt: u32,
+        hits: &[SkillPartDamage],
+        shares: Shares,
+        skill: &AttackSkill,
+        had: u32,
+    ) -> Self {
         let each = hits.iter().filter_map(SkillPartDamage::value);
+        let part = |n: usize| (u64::from(dealt) * u64::from(skill.drains[n]) / 100) as u32;
         Toll {
             dealt,
-            threat: taunt.threat(each.map(|value| value.amount)),
+            threat: skill.taunt.threat(each.map(|value| value.amount)),
             counted: Hits::from(hits),
             mp: shares.paid,
+            drained: [part(0).min(had), part(1).min(shares.mp)],
             parts: shares.parts(),
         }
     }
@@ -391,7 +422,8 @@ fn hits_on(
     let mut dice = dice.copied().unwrap_or_default();
     let walled = wall::takes(world, target, skill, &mut parts, &mut dice);
     let mut shares = Shares::of(world, target, skill);
-    let mut hp = *target::hp(world, target);
+    let had = *target::hp(world, target);
+    let mut hp = had;
     let (hits, dealt) = damage::roll(
         &parts[0],
         None,
@@ -404,7 +436,7 @@ fn hits_on(
     *target::hp(world, target) = hp;
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
-    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+    let toll = Toll::new(dealt, &hits, shares, skill, had);
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -421,6 +453,7 @@ fn hits_on(
 /// After the hits of `by` with `skill`, with what they did to each: what they dealt a monster
 /// counts for who struck it ([`attack::lost`]), and anybody else is [`hurt`].
 pub(super) fn landed(world: &mut World, by: u32, skill: &AttackSkill, tolls: Vec<(u32, Toll)>) {
+    drain(world, by, &tolls);
     for (uid, toll) in tolls {
         if world.monster(uid).is_none() {
             hurt(world, uid, skill.cast.skill, toll, by);

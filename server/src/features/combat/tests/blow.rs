@@ -119,6 +119,32 @@ pub(super) fn bite(world: &mut World, uid: u32, attack: f32, magical: bool) -> A
     bite
 }
 
+/// A monster gets a part of what it deals as HP, but no more than whom it strikes had, and
+/// none above its most [F OpenVSRO, e404152d5].
+#[test]
+fn a_monster_drains_whom_it_strikes() {
+    let drained = |percent: u32, had: u32| {
+        let (mut world, _, uid, mob) = against(lair(MANGNYANG, "0"), hero());
+        world.monster_mut(mob).unwrap().hp = 10;
+        of(&mut world, uid).hp = had;
+        let bite = AttackSkill {
+            hits: 1,
+            percent: 100,
+            adds: (60.0, 60.0),
+            critical: false,
+            drains: [percent, 0],
+            ..world.refdata().monster_attacks(1933, 0)[0]
+        };
+        strike(&mut world, mob, uid, bite);
+        (had - left(&world, uid).0, world.monster(mob).unwrap().hp)
+    };
+    let (dealt, hp) = drained(50, 239);
+    assert!(dealt > 5, "{dealt}");
+    assert_eq!(hp, 10 + dealt / 2);
+    assert_eq!(drained(100, 5), (5, 15));
+    assert_eq!(drained(1000, 239).1, 54);
+}
+
 /// What Hero, Near and Third have [`left`] when Hero took two hits of `attack`, `magical`
 /// or not, with the link [`DIVIDE`] on him that Near cast, and the parts that Third is told
 /// of after them. Their party has `setup`, and `before` is done with them first.
