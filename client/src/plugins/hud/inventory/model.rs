@@ -845,7 +845,7 @@ mod test {
         }
         app.add_message::<LocalAttackLanded>()
             .add_message::<AmmoLeft>()
-            .insert_resource(EquippedWeapon { class, reach: None })
+            .insert_resource(EquippedWeapon { class, ..default() })
             .add_systems(Update, predict_ammo_consumption);
         app.world_mut().spawn((
             Player,
@@ -867,7 +867,7 @@ mod test {
 
     /// One arrow per shot — every shot, not once per engagement.
     ///
-    /// The regression this pins: the count was first taken off `AttackSwing`,
+    /// The regression this pins: the count was first taken off the swing,
     /// which travels through the `PendingSwings` presentation queue and so is
     /// delayed, coalesced and dropped. That spent a single arrow per monster
     /// attacked no matter how many shots were loosed at it.

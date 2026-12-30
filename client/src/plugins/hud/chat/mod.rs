@@ -35,6 +35,8 @@ impl Plugin for ChatPlugin {
             .add_message::<blocked::BlockOrder>()
             .add_window::<ui::ChatWindow>()
             .add_observer(ui::wire_chat)
+            .add_window::<ui::ChatModeWindow>()
+            .add_observer(ui::wire_chat_mode)
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_chat_window)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_chat_window)
             .add_systems(
@@ -59,7 +61,8 @@ impl Plugin for ChatPlugin {
                         .after(crate::plugins::system_window::toggle_system_window),
                     input::refresh_whisper_panel,
                     ui::update_chat_tab_visuals,
-                    ui::update_chat_mode_popup,
+                    ui::open_chat_mode,
+                    ui::tint_chat_mode_rows,
                     ui::update_chat_penalty,
                     ui::apply_chat_window_mode,
                     ui::fade_chat_window,

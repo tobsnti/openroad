@@ -31,7 +31,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::prelude::{
     CharacterPointsUpdate, CharacterStatsUpdate, EntityBarsUpdate, HwanActionRequest,
-    HwanActionResponse, HwanLevelUpdate,
+    HwanActionResponse,
 };
 
 use crate::assets::bsr::resource::SroResource;
@@ -50,6 +50,7 @@ use crate::plugins::hud::gauge::{gauge, Glide};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::berserk::BerserkLevel;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{NetworkId, VitalsSet};
 use crate::plugins::player::Player;
@@ -93,18 +94,19 @@ const MP_TEXT_RECT: (f32, f32, f32, f32) = (79.0, 42.0, 124.0, 12.0);
 // GDR_PMI_BTN_JAHWAN — the berserk activation button on top of the ring;
 // vanilla shows it only while the hwan gauge is full (5 pips).
 const JAHWAN_BUTTON_RECT: (f32, f32, f32, f32) = (16.0, -5.0, 20.0, 20.0);
-const JAHWAN_BUTTON_NORMAL: &str = "media://interface/playerminiinfo/pmi_jahwan_button.ddj";
-const JAHWAN_BUTTON_FOCUS: &str = "media://interface/playerminiinfo/pmi_jahwan_button_focus.ddj";
-const JAHWAN_BUTTON_PRESS: &str = "media://interface/playerminiinfo/pmi_jahwan_button_press.ddj";
-// GDR_PMI_CIRCLE0..4 — the hwan pip sockets on the portrait ring's arc
-const PIP_POSITIONS: [(f32, f32); 5] = [
-    (7.0, 13.0),
-    (4.0, 28.0),
-    (7.0, 43.0),
-    (17.0, 54.0),
-    (31.0, 60.0),
+/// The pictures of the button, without and with a level of the berserk.
+const JAHWAN_BUTTON_NORMAL: [&str; 2] = [
+    "media://interface/playerminiinfo/pmi_jahwan_button.ddj",
+    "media://interface/playerminiinfo/pmi_jahwan_02_button.ddj",
 ];
-const PIP_SIZE: f32 = 8.0;
+const JAHWAN_BUTTON_FOCUS: [&str; 2] = [
+    "media://interface/playerminiinfo/pmi_jahwan_button_focus.ddj",
+    "media://interface/playerminiinfo/pmi_jahwan_02_button_focus.ddj",
+];
+const JAHWAN_BUTTON_PRESS: [&str; 2] = [
+    "media://interface/playerminiinfo/pmi_jahwan_button_press.ddj",
+    "media://interface/playerminiinfo/pmi_jahwan_02_button_press.ddj",
+];
 
 const LEVEL_COLOR: Color = Color::srgb_u8(255, 217, 83);
 /// `GDR_PMI_TXT_ID` and `GDR_PMI_TXT_LEVEL` carry `FontIndex=0`, like 49 of the
@@ -176,32 +178,17 @@ const CINFO_STR_VALUE_RECT: (f32, f32, f32, f32) = (100.0, 65.0, 29.0, 12.0);
 const CINFO_INT_LABEL_RECT: (f32, f32, f32, f32) = (145.0, 65.0, 23.0, 12.0);
 const CINFO_INT_VALUE_RECT: (f32, f32, f32, f32) = (170.0, 65.0, 29.0, 12.0);
 
-// --- Hwan (berserk) aura ------------------------------------------------------
-//
-// `GDR_PMI_EFFECT_JAHWAN` (id 46) is the glow the original lights around the
-// whole panel while the player is in hwan. Its rect is `-4,-3,220,80` — larger
-// than the 212x70 frame and starting outside it, which is what makes it read as
-// an aura rather than a border — and its art is `pmi_jahwan_glow.ddj`, a
-// 256x128 sheet whose authored UVs resolve to exactly 220x80
-// (`docs/re/ui/hud-player-mini-info.md` §3). The doc records that region's
-// *size*, not its origin, so the crop is taken at the sheet origin: the only
-// placement that needs no invented offset, and the one the 220x80-of-256x128
-// arithmetic implies.
-//
-// What is NOT modelled: the original tiers the aura by hwan level (§9), and
-// what each tier looks like is [U]. `PlayerVitals::hwan_level` (0x30DF) has
-// been parsed and stored since the panel was built but drove nothing; this
-// wires it to the one thing the data does state — the glow is on while the
-// level is non-zero — instead of inventing a per-tier ramp.
+// --- The lines around the panel -----------------------------------------------
 
-/// `ifplayerminiinfo.txt` id 46, window space like every rect here.
-const JAHWAN_GLOW_RECT: (f32, f32, f32, f32) = (-4.0, -3.0, 220.0, 80.0);
-const JAHWAN_GLOW_ART: &str = "media://interface/playerminiinfo/pmi_jahwan_glow.ddj";
-/// The 220x80 region of the 256x128 sheet (see the note above).
-const JAHWAN_GLOW_SHEET: (f32, f32) = (220.0, 80.0);
+/// `ifplayerminiinfo.txt` id 46, the glow of a berserk ([`super::berserk_gauge`]). Its
+/// rect starts outside the frame and is larger than that.
+pub(super) const JAHWAN_GLOW_RECT: (f32, f32, f32, f32) = (-4.0, -3.0, 220.0, 80.0);
+/// The piece of its 256x128 sheet that it shows. The data state the size, not where the
+/// piece begins.
+pub(super) const JAHWAN_GLOW_SHEET: (f32, f32) = (220.0, 80.0);
 
 /// `GDR_PMI_SELECT` (id 200): a line around the panel. It has the rect and the UVs
-/// of the aura, so it takes both from it.
+/// of the glow, so it takes both from it.
 const SELECT_ART: &str = "media://interface/playerminiinfo/pmi_select.ddj";
 
 /// The line around the panel while the player's own character is the target.
@@ -232,39 +219,6 @@ pub fn frame_own_selection(
     };
     for mut visibility in &mut frame {
         visibility.set_if_neq(shown);
-    }
-}
-
-/// Marker on the hwan aura.
-#[derive(Component, Default, Clone)]
-pub struct MiniInfoJahwanGlow;
-
-/// The aura is lit exactly while the server says the player is in hwan.
-///
-/// One predicate, kept separate from the system so the rule is testable: the
-/// tier the original derives from the same value is [U], so a non-zero level
-/// lights the one glow the art gives us.
-pub fn jahwan_glow_lit(hwan_level: u8) -> bool {
-    hwan_level > 0
-}
-
-/// Show or hide the hwan aura as 0x30DF changes.
-pub fn update_jahwan_glow(
-    vitals: Res<PlayerVitals>,
-    mut glow: Query<&mut Visibility, With<MiniInfoJahwanGlow>>,
-) {
-    if !vitals.is_changed() {
-        return;
-    }
-    let target = if jahwan_glow_lit(vitals.hwan_level) {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    for mut visibility in glow.iter_mut() {
-        if *visibility != target {
-            *visibility = target;
-        }
     }
 }
 
@@ -375,9 +329,6 @@ pub struct PlayerVitals {
     pub max_mp: Option<u32>,
     /// Hwan/berserk gauge fill, 0-5.
     pub berserk_pips: u8,
-    /// The server's hwan level for the local player (0x30DF). Stored but not
-    /// yet rendered — the original drives the hwan aura tier from it.
-    pub hwan_level: u8,
 }
 
 impl PlayerVitals {
@@ -419,9 +370,6 @@ pub struct MiniInfoMpText;
 pub struct MiniInfoHpFill;
 #[derive(Component, Default, Clone)]
 pub struct MiniInfoMpFill;
-/// Hwan pip with its slot index (0-4).
-#[derive(Component, Default, Clone)]
-pub struct MiniInfoPip(pub u8);
 /// The berserk activation button (visible only at a full gauge).
 #[derive(Component, Default, Clone)]
 pub struct MiniInfoJahwanButton;
@@ -529,8 +477,6 @@ fn mini_info(
     let frame_crop = Rect::new(fx, fy, fx + fw, fy + fh);
     let hp_image: Handle<Image> = asset_server.load("media://interface/playerminiinfo/pmi_hp.ddj");
     let mp_image: Handle<Image> = asset_server.load("media://interface/playerminiinfo/pmi_mp.ddj");
-    let pip_image: Handle<Image> =
-        asset_server.load("media://interface/playerminiinfo/pmi_jahwan.ddj");
 
     let name_font = fonts.nine.clone();
     let level_font = fonts.nine.clone();
@@ -549,14 +495,13 @@ fn mini_info(
     let (hpt_l, hpt_t, hpt_w, hpt_h) = scaled(HP_TEXT_RECT, s);
     let (mpt_l, mpt_t, mpt_w, mpt_h) = scaled(MP_TEXT_RECT, s);
     let (jbt_l, jbt_t, jbt_w, jbt_h) = scaled(JAHWAN_BUTTON_RECT, s);
-    let jahwan_button: Handle<Image> = asset_server.load(JAHWAN_BUTTON_NORMAL);
+    let jahwan_button: Handle<Image> = asset_server.load(JAHWAN_BUTTON_NORMAL[0]);
     let (hpc_l, hpc_t, hpc_w, hpc_h) = scaled(HP_CAUTION_RECT, s);
     let (mpc_l, mpc_t, mpc_w, mpc_h) = scaled(MP_CAUTION_RECT, s);
     let hp_caution: Handle<Image> = asset_server.load(HP_CAUTION_ART);
     let mp_caution: Handle<Image> = asset_server.load(MP_CAUTION_ART);
     let (glow_l, glow_t, glow_w, glow_h) = scaled(JAHWAN_GLOW_RECT, s);
-    let jahwan_glow: Handle<Image> = asset_server.load(JAHWAN_GLOW_ART);
-    let jahwan_glow_crop = Rect::new(0.0, 0.0, JAHWAN_GLOW_SHEET.0, JAHWAN_GLOW_SHEET.1);
+    let glow_crop = Rect::new(0.0, 0.0, JAHWAN_GLOW_SHEET.0, JAHWAN_GLOW_SHEET.1);
     let select_frame: Handle<Image> = asset_server.load(SELECT_ART);
     let (cbt_l, cbt_t, cbt_w, cbt_h) = scaled(CINFO_BUTTON_RECT, s);
     let cinfo_normal: Handle<Image> = asset_server.load(CINFO_BUTTON_NORMAL);
@@ -584,18 +529,8 @@ fn mini_info(
         }
         layer::STANDING
         Children [
-            // hwan aura (id 46). Declared first so it sits under the portrait,
-            // the name and the gauges: the descriptor states no z-order for it,
-            // and an aura drawn over the readouts would obscure them. Spawned
-            // hidden; `update_jahwan_glow` is the only thing that shows it.
-            MiniInfoJahwanGlow
-            ImageNode { image: {jahwan_glow}, image_mode: NodeImageMode::Stretch, rect: {Some(jahwan_glow_crop)} }
-            Node { position_type: PositionType::Absolute, left: px(glow_l), top: px(glow_t), width: px(glow_w), height: px(glow_h) }
-            Visibility::Hidden
-            Pickable::IGNORE
-        --
             MiniInfoSelectFrame
-            ImageNode { image: {select_frame}, image_mode: NodeImageMode::Stretch, rect: {Some(jahwan_glow_crop)} }
+            ImageNode { image: {select_frame}, image_mode: NodeImageMode::Stretch, rect: {Some(glow_crop)} }
             Node { position_type: PositionType::Absolute, left: px(glow_l), top: px(glow_t), width: px(glow_w), height: px(glow_h) }
             Visibility::Hidden
             Pickable::IGNORE
@@ -682,13 +617,6 @@ fn mini_info(
             TextColor(Color::WHITE)
             Node { position_type: PositionType::Absolute, left: px(mpt_l), top: px(mpt_t), width: px(mpt_w), height: px(mpt_h) }
         --
-            // hwan/berserk pips along the portrait ring's arc; visibility is
-            // driven by refresh_mini_info (hidden while the gauge is empty)
-            @pip(pip_image.clone(), 0)--
-            @pip(pip_image.clone(), 1)--
-            @pip(pip_image.clone(), 2)--
-            @pip(pip_image.clone(), 3)--
-            @pip(pip_image, 4)--
             // the expanded stat drawer and its toggle; the drawer hangs below
             // the 70px frame and starts hidden. The toggle's hover/press art is
             // swapped by the shared `ImageButtonStyle` updater, so it needs no
@@ -1015,23 +943,6 @@ pub fn refresh_stat_drawer(
     }
 }
 
-fn pip(image: Handle<Image>, index: u8) -> impl Scene {
-    let s = hud_scale();
-    let (x, y) = PIP_POSITIONS[index as usize];
-    bsn! {
-        MiniInfoPip({index})
-        ImageNode { image: {image}, image_mode: NodeImageMode::Stretch }
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(x * s),
-            top: px(y * s),
-            width: px(PIP_SIZE * s),
-            height: px(PIP_SIZE * s),
-        }
-        Pickable::IGNORE
-    }
-}
-
 // --- Vitals updates ---------------------------------------------------------
 
 /// Take name/level/hp/mp/berserk from the `CharacterInfo` the game scene
@@ -1171,8 +1082,8 @@ pub(super) fn gauge_fill(cur: u32, max: Option<u32>) -> f32 {
     }
 }
 
-/// Push [`PlayerVitals`] into the panel: texts, bar fill widths, pip
-/// visibility. Until 0x303D supplies a max the bars stay empty and read
+/// Push [`PlayerVitals`] into the panel: texts, bar fill widths, the berserk
+/// button. Until 0x303D supplies a max the bars stay empty and read
 /// `cur / ?` — see [`gauge_text`].
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_mini_info(
@@ -1184,8 +1095,8 @@ pub fn refresh_mini_info(
     mut hp_fills: Query<&mut Glide, (With<MiniInfoHpFill>, Without<MiniInfoMpFill>)>,
     mut mp_fills: Query<&mut Glide, With<MiniInfoMpFill>>,
     mut texts: Query<&mut Text>,
-    mut pips: Query<(&MiniInfoPip, &mut Visibility), Without<MiniInfoJahwanButton>>,
-    mut jahwan_button: Query<&mut Visibility, (With<MiniInfoJahwanButton>, Without<MiniInfoPip>)>,
+    mut nodes: Query<&mut Node>,
+    mut jahwan_button: Query<&mut Visibility, With<MiniInfoJahwanButton>>,
 ) {
     let mut set_text = |entity: Entity, value: String| {
         if let Ok(mut text) = texts.get_mut(entity) {
@@ -1216,14 +1127,6 @@ pub fn refresh_mini_info(
         fill.set_if_neq(fill.to(gauge_fill(vitals.mp, vitals.max_mp)));
     }
 
-    for (pip, mut visibility) in pips.iter_mut() {
-        *visibility = if pip.0 < vitals.berserk_pips {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-    }
-
     // the activation button appears once the gauge is full
     for mut visibility in jahwan_button.iter_mut() {
         *visibility = if vitals.berserk_pips >= BERSERK_FULL_GAUGE {
@@ -1248,6 +1151,7 @@ pub fn refresh_mini_info(
 /// where `Changed<Interaction>` used to.
 pub fn update_jahwan_button(
     asset_server: Res<AssetServer>,
+    level: Query<&BerserkLevel, With<Player>>,
     uninit: Query<Entity, (With<MiniInfoJahwanButton>, Without<Button>)>,
     mut buttons: Query<(&Hovered, Has<Pressed>, &mut ImageNode), With<MiniInfoJahwanButton>>,
     just_pressed: Query<(), (Added<Pressed>, With<MiniInfoJahwanButton>)>,
@@ -1261,13 +1165,14 @@ pub fn update_jahwan_button(
         debug!("mini-info: berserk button pressed, sending 0x70A7");
         out.send(HwanActionRequest::berserk());
     }
+    let set = usize::from(level.single().is_ok_and(|level| level.0 > 0));
     for (hovered, pressed, mut image) in buttons.iter_mut() {
-        let path = match (pressed, hovered.get()) {
+        let paths = match (pressed, hovered.get()) {
             (true, _) => JAHWAN_BUTTON_PRESS,
             (_, true) => JAHWAN_BUTTON_FOCUS,
             _ => JAHWAN_BUTTON_NORMAL,
         };
-        let next = asset_server.load(path);
+        let next = asset_server.load(paths[set]);
         if image.image != next {
             image.image = next;
         }
@@ -1371,28 +1276,6 @@ pub fn on_hwan_action_response(
         match &mut log {
             Some(log) => log.tell(text),
             None => info!("mini-info (headless): {text}"),
-        }
-    }
-}
-
-/// Apply 0x30DF for the local player: the server's authoritative hwan level.
-/// Updates naming other entities are ignored here, exactly like 0x3057 —
-/// remote hwan auras are not modelled yet.
-pub fn on_hwan_level_update(
-    mut reader: MessageReader<HwanLevelUpdate>,
-    player: Query<&NetworkId, With<Player>>,
-    mut vitals: ResMut<PlayerVitals>,
-) {
-    for msg in reader.read() {
-        let Ok(NetworkId(uid)) = player.single() else {
-            continue;
-        };
-        if msg.unique_id != *uid {
-            continue;
-        }
-        if vitals.hwan_level != msg.level {
-            debug!("mini-info: hwan level {}", msg.level);
-            vitals.hwan_level = msg.level;
         }
     }
 }
@@ -1815,29 +1698,6 @@ mod tests {
         assert!(!berserk_hotkey_fires(BERSERK_FULL_GAUGE, false, true));
     }
 
-    /// The button and the key must agree on what "full" means, and the ring
-    /// must have exactly that many pips to fill — one constant, three readers.
-    #[test]
-    fn the_button_the_key_and_the_pip_row_share_one_full_gauge() {
-        assert_eq!(BERSERK_FULL_GAUGE, 5);
-        assert_eq!(PIP_POSITIONS.len(), BERSERK_FULL_GAUGE as usize);
-    }
-
-    /// The hwan aura is the one thing `PlayerVitals::hwan_level` (0x30DF) can
-    /// drive without inventing anything: on while the server says the player
-    /// is in hwan, off otherwise. The original's per-level tiers are [U], so
-    /// there is exactly one glow and no ramp (#303).
-    #[test]
-    fn the_hwan_aura_follows_the_servers_hwan_level() {
-        assert!(!jahwan_glow_lit(0));
-        for level in 1..=u8::MAX {
-            assert!(
-                jahwan_glow_lit(level),
-                "hwan level {level} must light the aura"
-            );
-        }
-    }
-
     /// The aura is authored `-4,-3,220,80`: it starts outside the 212x70 frame
     /// and is larger than it on both axes, which is what makes it an aura and
     /// not a border — and its crop is the 220x80 region of the 256x128 sheet.
@@ -2252,7 +2112,6 @@ impl Plugin for PlayerMiniInfoPlugin {
                     on_points_update,
                     on_stats_update,
                     on_hwan_action_response,
-                    on_hwan_level_update,
                     attach_portrait_rig,
                     tag_player_meshes_for_portrait,
                     aim_portrait_camera,
@@ -2263,7 +2122,7 @@ impl Plugin for PlayerMiniInfoPlugin {
                     wire_statup_button,
                     refresh_statup_button,
                     update_caution_overlays,
-                    (update_jahwan_glow, frame_own_selection),
+                    frame_own_selection,
                     // the pet panel is a child control of this one (#303)
                     crate::plugins::hud::pet_mini_info::spawn_pet_mini_info,
                     (

@@ -26,7 +26,7 @@ use super::TimeOfDay;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::nav::NavMeshRaycast;
-use crate::GameState;
+use crate::scenes::SceneState;
 
 /// The flare chain: texture, position on the line from the sun (0) through
 /// the screen centre (1) and beyond, and size as a fraction of the screen
@@ -59,8 +59,13 @@ pub struct LensFlarePlugin;
 impl Plugin for LensFlarePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FlareState>()
-            .add_systems(OnEnter(GameState::Game), spawn_lens_flare)
-            .add_systems(Update, update_lens_flare.run_if(in_state(GameState::Game)));
+            // They hang on the camera, and the one of the scenes before the world goes with all that
+            // hangs on it.
+            .add_systems(OnEnter(SceneState::GameWorld), spawn_lens_flare)
+            .add_systems(
+                Update,
+                update_lens_flare.run_if(in_state(SceneState::GameWorld)),
+            );
     }
 }
 

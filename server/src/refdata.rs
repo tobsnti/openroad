@@ -1254,7 +1254,7 @@ impl RefData {
         self.passive_boosts
             .extend(passive.filter_map(passive_boosts));
         self.skills.0.extend(rows);
-        self.basic_skills = basic_skills(&self.skills);
+        self.basic_skills = self.skills.basic_attacks();
         Ok(())
     }
 
@@ -1587,8 +1587,8 @@ impl RefData {
     }
 
     /// The basic attack of weapons of type `kind`, from the index
-    /// [`basic_skills`] builds when the table loads: one lookup per swing
-    /// instead of a search through all skills (M9).
+    /// [`SkillData::basic_attacks`] builds when the table loads: one lookup
+    /// per swing instead of a search through all skills (M9).
     fn basic_skill(&self, kind: u8) -> Option<(i32, &SkillDataRow)> {
         let id = *self.basic_skills.get(&kind)?;
         Some((id, self.skills.get(&id)?))
@@ -1998,33 +1998,6 @@ fn ordinary(row: &CharacterDataRow) -> MonsterRef {
             _ => None,
         },
     }
-}
-
-/// The basic attack of each weapon type (TypeID4; bare hands are type 1,
-/// which only the punch names): the player skill (`SKILL_`) of level 1 that
-/// is cast, stays out of the skill book (tab 255), needs no mastery level,
-/// and names the type among its cast weapons. The original names its basic
-/// attacks by their codes [V original server]; this rule needs no list of
-/// names. In the user's data it finds one row for each of 15 types, 13 rows
-/// in all, as sword and spear serve two types each. Should two rows name one
-/// type, the lower id wins; 255 is "any second weapon", no type.
-fn basic_skills(skills: &SkillData) -> HashMap<u8, i32> {
-    let mut index = HashMap::new();
-    for (&id, row) in skills.iter() {
-        let basic = row.code_name().starts_with("SKILL_")
-            && row.basic_level() == 1
-            && row.activity() == 2
-            && row.ui_grid().is_none()
-            && row.mastery_req().is_none_or(|(_, level)| level == 0);
-        let Some((first, second)) = row.required_weapons().filter(|_| basic) else {
-            continue;
-        };
-        for kind in [first, second].into_iter().filter(|&kind| kind != 255) {
-            let entry = index.entry(kind).or_insert(id);
-            *entry = (*entry).min(id);
-        }
-    }
-    index
 }
 
 /// The gear that `row` names (`'reqi'`): its TypeID3 and TypeID4.

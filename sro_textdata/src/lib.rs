@@ -20,6 +20,7 @@ pub mod effectsound;
 pub mod eventguide;
 pub mod gameguide;
 pub mod gameworld;
+pub mod hwanleveldata;
 pub mod itemdata;
 pub mod itemkinds;
 pub mod leveldata;

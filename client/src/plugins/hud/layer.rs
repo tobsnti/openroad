@@ -19,7 +19,7 @@ const fn above(layer: GlobalZIndex) -> GlobalZIndex {
 /// The developers' performance panel, behind everything.
 pub const DEBUG: GlobalZIndex = GlobalZIndex(i32::MIN);
 
-/// The light of a flash in the sky.
+/// The light of a flash in the sky, and the one when the own body gets into another state.
 pub const LIGHTNING: GlobalZIndex = GlobalZIndex(0);
 /// The names over the heads.
 pub const NAMEPLATE: GlobalZIndex = above(LIGHTNING);
