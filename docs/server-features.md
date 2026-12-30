@@ -305,6 +305,10 @@ A character need not be in the game to be found by its name: `World::character_n
 `id` until it is erased. The lobby goes by it, so that no name is given twice
 (`server/src/features/lobby/creation.rs`).
 
+One that is in the game is asked for with `World::player_of` by that `id`, and with
+`World::player_named` by its name. Both give its unique id with it. `World::players()` goes through
+everybody, so no request and no step does that to find one of them (`server/src/players.rs`).
+
 ## When a monster comes up, is hurt or killed, or a character dies
 
 A module that has something to do then registers a function.
@@ -1046,7 +1050,8 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
 
 - `uid` is the speaker. It hears its own line, so its session is one of the hearers.
 - A session that loads the world must not be one: the original client crashes on a chat
-  frame before its 0x3012. `world.players()` gives only characters in the game.
+  frame before its 0x3012. `world.players()` and `world.player_of(id)` give only characters in
+  the game.
 - An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
   such as 0x200A without a party.
 - The line itself is the chat's: it cuts what is longer than 128 characters.
