@@ -18,6 +18,7 @@ use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
 use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::error_text::Shown;
+use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::layout::{spawn_controls, HudLayouts};
 use crate::plugins::hud::layout_window::{open_layout_window, LayoutWindow};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
@@ -322,7 +323,7 @@ pub fn show_contents(
         };
     }
     for mut thumb in &mut thumbs {
-        thumb.left = Val::Px(thumb_left(window.percent) * layout.scale);
+        thumb.left = abs_node((thumb_left(window.percent), 0.0, 0.0, 0.0), layout.scale).left;
     }
 }
 
