@@ -1183,7 +1183,7 @@ impl World {
         guild: u32,
         (serial, ref_id, amount): (u64, u32, u64),
     ) {
-        let id = |uid| self.players[&uid].character.id;
+        let id = |uid| self.players.get(&uid).expect("it is there").character.id;
         self.saving.log(Passed {
             operation,
             character: id(who.0),
