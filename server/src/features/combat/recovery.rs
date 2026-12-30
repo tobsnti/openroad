@@ -34,7 +34,7 @@ use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::values::{heal, maxima, stats};
 use crate::waits;
-use crate::world::{Phase, World};
+use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Potions>();
@@ -264,7 +264,6 @@ fn tend(world: &mut World) {
     let beating: Vec<(u32, u64)> = world
         .players()
         .filter(|(_, p)| !p.dead && fires(now - p.beat, STEPS_PER_SECOND))
-        .filter(|(_, p)| matches!(world.phase(p.session), Some(Phase::Game { .. })))
         .map(|(uid, p)| (uid, now - p.beat))
         .collect();
     for (uid, age) in beating {

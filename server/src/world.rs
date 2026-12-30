@@ -639,6 +639,7 @@ impl World {
             .map(|(uid, _)| *uid)
             .collect();
         for uid in &gone {
+            self.players.set_in_game(*uid, false);
             self.leave(*uid);
             self.saving.touch_whole(*uid);
         }
@@ -1016,11 +1017,17 @@ impl World {
     }
 
     pub(crate) fn enter(&mut self, session: SessionId, phase: Phase) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            s.phase = phase;
-            if phase == Phase::Closed {
-                self.events.push(Event::Closed(session));
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let earlier = std::mem::replace(&mut s.phase, phase);
+        for (phase, in_game) in [(earlier, false), (phase, true)] {
+            if let Phase::Game { uid, .. } = phase {
+                self.players.set_in_game(uid, in_game);
             }
+        }
+        if phase == Phase::Closed {
+            self.events.push(Event::Closed(session));
         }
     }
 
@@ -1070,11 +1077,7 @@ impl World {
 
     /// The characters in the game, by unique id.
     pub fn players(&self) -> impl Iterator<Item = (u32, &Player)> {
-        let in_game = |p: &Player| matches!(self.phase(p.session), Some(Phase::Game { .. }));
-        self.players
-            .iter()
-            .filter(move |(_, p)| in_game(p))
-            .map(|(uid, p)| (*uid, p))
+        self.players.in_game()
     }
 
     pub fn player(&self, uid: u32) -> Option<&Player> {
