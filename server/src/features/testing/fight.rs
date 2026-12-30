@@ -6,7 +6,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use super::{frames, of, row, send, shard};
+use super::{frames, of, row, send, shard, steps};
 use crate::refdata::RefData;
 use crate::registrar::Death;
 use crate::store::{Character, Item};
