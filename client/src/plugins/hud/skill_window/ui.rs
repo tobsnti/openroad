@@ -42,6 +42,7 @@ use sro_textdata::media_path;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::features::devil_spirit::skills::SpiritSkill;
 use crate::features::missions::{self, Missions};
 use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
@@ -1953,6 +1954,7 @@ pub fn update_skill_tooltip(
         reqs,
         ub_cells,
         ub_special,
+        spirit_skills,
         quickslots,
         buff_icons,
         others,
@@ -1966,6 +1968,7 @@ pub fn update_skill_tooltip(
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
+        Query<(&SpiritSkill, &Hovered)>,
         Res<QuickSlots>,
         Query<(&BuffIcon, Option<&Bearer>, &Hovered)>,
         Query<&ActiveBuffs>,
@@ -2110,6 +2113,12 @@ pub fn update_skill_tooltip(
                     .iter()
                     .find(|hovered| hovered.get())
                     .and_then(|_| quickslots.special)
+            })
+            .or_else(|| {
+                let mut places = spirit_skills.iter();
+                let (place, _) = places.find(|(_, hovered)| hovered.get())?;
+                let ref_id = place.skill?;
+                Some(SlotAction::Skill { ref_id })
             })
         {
             // a hovered underbar skill slot: name + level + description +
