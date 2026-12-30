@@ -95,11 +95,7 @@ fn may_pay(world: &World, uid: u32, cost: u64) -> Result<(), u16> {
 /// all its members see that. What it spent them on is in its history.
 fn pay(world: &mut World, uid: u32, cost: u64) {
     let (number, _) = guild_of(world, uid).expect("it is the master of a guild with the points");
-    let guild = guild_mut(world, number);
-    guild.points -= cost as u32;
-    let change = GuildChange::points(guild.points);
-    history::note(world, number, uid, cost as u32, GP_FOR_GOODS);
-    tell(world, number, GuildUpdate::Guild { change });
+    history::spend(world, number, uid, cost as u32, GP_FOR_GOODS);
 }
 
 /// The lowest level of a guild whose mercenaries are given abilities, and how many they have at
