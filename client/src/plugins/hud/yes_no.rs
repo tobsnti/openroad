@@ -36,6 +36,8 @@ const BUTTON: &str = "ifcommon/com_button";
 pub enum Asker {
     /// [`super::store::for_good`]: a sale that no store takes back.
     SaleForGood,
+    /// [`super::store::closing`]: leaving the store that sells its bargain goods.
+    LeavingSale,
 }
 
 /// The player's answer to the question of `asker`.
@@ -347,7 +349,12 @@ mod tests {
     #[test]
     fn a_question_taken_back_takes_its_box_with_it() {
         let mut app = asked();
-        assert!(control(app.world_mut(), YES).is_some(), "the box is drawn");
+        app.world_mut()
+            .resource_mut::<YesNo>()
+            .withdraw(Asker::LeavingSale);
+        app.update();
+        let is_up = control(app.world_mut(), YES).is_some();
+        assert!(is_up, "another asker cannot take it back");
         app.world_mut()
             .resource_mut::<YesNo>()
             .withdraw(Asker::SaleForGood);

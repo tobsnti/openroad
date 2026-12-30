@@ -76,7 +76,7 @@ impl Plugin for StorePlugin {
                 (
                     closing::forget_with_store,
                     closing::close_after_sale,
-                    closing::draw_question,
+                    closing::ask_before_leaving,
                 )
                     .run_if(super::hud_scenes),
             );
