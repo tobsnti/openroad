@@ -79,7 +79,7 @@ pub enum Value {
 const VALUES: usize = Value::Speed as usize + 1;
 
 /// What is added to each [`Value`], and to each hit.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Boosts {
     fixed: [f32; VALUES],
     percent: [f32; VALUES],
@@ -97,6 +97,22 @@ pub struct Boosts {
     pub by_mp: u32,
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
+}
+
+/// By hand: an array of more than 32 values has no default of its own.
+impl Default for Boosts {
+    fn default() -> Boosts {
+        Boosts {
+            fixed: [0.0; VALUES],
+            percent: [0.0; VALUES],
+            lost: [0.0; VALUES],
+            spared: [0.0; 2],
+            unseen: [0; 2],
+            resists: [Resistance::default(); Ailment::ALL.len()],
+            by_mp: 0,
+            imbue: None,
+        }
+    }
 }
 
 /// What keeps a state off a character.
