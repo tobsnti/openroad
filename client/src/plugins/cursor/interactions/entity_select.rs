@@ -34,10 +34,12 @@ use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
 use crate::plugins::foes::Strikes;
 use crate::plugins::hud::chat::model::ChatState;
+use crate::plugins::map::view_range::cull_distant_characters;
 use crate::plugins::nav::ring::Ring;
-use crate::plugins::net::entities::{NetworkId, RemoteEntity};
+use crate::plugins::net::entities::{BodyState, NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
+use crate::plugins::stealth::{hides, Look, Stealth};
 use crate::plugins::unseen::{hide_unwanted, Unseen, UnseenPlugin};
 use crate::scenes::SceneState;
 
@@ -101,7 +103,7 @@ impl Plugin for EntitySelectionPlugin {
                 Update,
                 (
                     enable_entity_picking_camera,
-                    hide_unwanted,
+                    hide_unwanted.after(cull_distant_characters),
                     tag_hoverable_entities,
                     maintain_hit_proxies,
                     untarget_entities,
@@ -465,13 +467,20 @@ fn update_selection(
     }
 }
 
-/// Drop a selection whose entity has despawned (e.g. a killed monster).
+/// Drop a selection whose entity has despawned (e.g. a killed monster) or is out of the player's
+/// sight. Who begins to hide is nobody's selection any longer, not even that of its party: the
+/// server took it from all [F OpenVSRO, e404152d5].
 fn clear_dangling_selection(
     mut selected: ResMut<SelectedEntity>,
     entities: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
+    changed: Query<&BodyState, Changed<BodyState>>,
+    stealth: Stealth,
 ) {
     if let Some(entity) = selected.0 {
-        if entities.get(entity).is_err() {
+        if entities.get(entity).is_err()
+            || changed.get(entity).is_ok_and(|body| hides(*body))
+            || stealth.look(entity) == Look::Nothing
+        {
             selected.0 = None;
         }
     }
@@ -676,10 +685,13 @@ mod tests {
     use crate::plugins::capes::WornCape;
     use crate::plugins::combat::AttackOrder;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
+    use crate::plugins::gm::GmState;
     use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::party::PartyRoster;
     use crate::plugins::player::Player;
     use crate::plugins::siege_sides::tests::at_peace;
     use packets::agent::cape::Cape;
+    use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH};
 
     #[test]
     fn a_selected_body_glows_in_the_colours_of_its_texture() {
@@ -772,6 +784,34 @@ mod tests {
         assert!(!is_target(&mut app, hat));
         app.world_mut().entity_mut(root).remove::<Unseen>();
         assert!([body, hat].map(|mesh| is_target(&mut app, mesh)) == [true; 2]);
+    }
+
+    /// Who begins to hide is nobody's selection any longer, though who sees him may select him
+    /// again. Whom one does not see is never selected.
+    #[test]
+    fn who_hides_is_not_selected_any_longer() {
+        let mut app = App::new();
+        at_peace(&mut app);
+        app.init_resource::<GmState>()
+            .init_resource::<PartyRoster>()
+            .add_systems(Update, clear_dangling_selection);
+        let who = (RemoteEntity::Player, GlobalTransform::default());
+        let who = app.world_mut().spawn(who).id();
+        let is_selected = |state: Option<u8>| {
+            app.world_mut().insert_resource(SelectedEntity(Some(who)));
+            if let Some(state) = state {
+                app.world_mut().entity_mut(who).insert(BodyState(state));
+            }
+            app.update();
+            app.world().resource::<SelectedEntity>().0.is_some()
+        };
+        let states = [
+            Some(BODY_STATE_NONE),
+            Some(BODY_STATE_STEALTH),
+            None,
+            Some(BODY_STATE_GM_INVISIBLE),
+        ];
+        assert_eq!(states.map(is_selected), [true, false, true, false]);
     }
 
     /// The first click on another player selects it, and the second attacks it if it

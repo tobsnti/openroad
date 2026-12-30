@@ -48,7 +48,7 @@ pub(super) fn takes(
     });
     let on_wall: Vec<_> = on_wall.collect();
     let (mut left, mut rolled) = (holds, *dice);
-    let (mut hits, taken) = damage::roll(
+    let (mut hits, taken, _) = damage::roll(
         &on_wall[0],
         on_wall.get(1),
         skill,

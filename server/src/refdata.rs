@@ -32,7 +32,7 @@ use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress};
-use sro_textdata::skilldata::{SkillData, SkillDataRow};
+use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
@@ -243,6 +243,8 @@ pub struct Passives {
     pub lasts: Option<&'static str>,
     /// How many percent less MP it costs.
     pub mp: Option<&'static str>,
+    /// What each hit adds to its attack if it comes out of stealth.
+    pub ambush: Option<&'static str>,
     /// How much more it deals for sure ([`AttackSkill::sure`]).
     pub sure: Option<&'static str>,
 }
@@ -304,6 +306,9 @@ pub struct AttackSkill {
     /// What it adds to the least and the most attack (`'att'`, third and
     /// fourth).
     pub adds: (f32, f32),
+    /// What it adds to both as it comes out of stealth ([`Passives::ambush`]), after all that
+    /// grows them [F OpenVSRO, e404152d5].
+    pub ambush: f32,
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
@@ -513,6 +518,16 @@ pub struct Buff {
     /// The percent of the hits on its caster that end it (`'skc'`, which has the rest of
     /// them) [F OpenVSRO, e404152d5].
     pub breaks: u32,
+    /// Whether it ends when who has it strikes or casts (a bit of `'skc'`)
+    /// [F OpenVSRO, e404152d5].
+    pub ends_by_acts: bool,
+    /// How it hides whom it is on (`'hide'`), what those see through who have it (`'dtt'`),
+    /// and what all see through on whom it is (`'dttp'`) [F OpenVSRO, e404152d5].
+    pub hides: Option<Veil>,
+    pub sees: Option<Veil>,
+    pub reveals: Option<Veil>,
+    /// How many ms a passive skill lets it run longer, if one may ([`RefData::learned_buff`]).
+    pub longer_ms: Option<u32>,
     /// What ties its caster to whom it is on (`'lnks'`).
     pub link: Option<Link>,
     /// The percent of each hit that the party of whom it is on takes for them
@@ -1388,8 +1403,7 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (560 rows of a character: 131 ask for a target, 44 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
+    /// or links, [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
     /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
     /// monsters, 38 are for a [`Buff::squad`], and 12 for who killed it, an enemy
@@ -1407,6 +1421,9 @@ impl RefData {
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
+            "dtt" | "dttp" | "bbuf" => true,
+            // Only of an attack does the original ask what it says.
+            "tnt2" => row.column_68() == 3,
             "pdmg" => pulse.is_some(),
             _ => Boosts::reads(key),
         };
@@ -1420,20 +1437,24 @@ impl RefData {
             },
             false => area,
         });
+        let whole = |n: i64| u32::try_from(n).ok();
+        let reveals = row.veil("dttp");
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster if lies => a.whom == 7,
+            Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
             _ => false,
         };
         let all_read = row.params().all(|(key, _)| read(key));
         let squad = matches!(row.param("efr"), Some(&[1, 7, _, _, _, 1]));
-        let near = row.param("efr").is_none() || squad || area.is_some_and(near);
-        let near = near || pulse.is_some();
+        // The area of what sees is how far its client shows the hidden.
+        let sees = row.veil("dtt");
+        let none = row.param("efr").is_none() || sees.is_some();
+        let near = none || squad || pulse.is_some() || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
-        let whole = |n: i64| u32::try_from(n).ok();
         let upkeep = match row.param("onff") {
             Some(&[every_ms, mp, ..]) => Some(Upkeep {
                 every_ms: whole(every_ms)?,
@@ -1468,10 +1489,13 @@ impl RefData {
             (None, Some(0x20)) => Some(Music::Dance),
             _ => return None,
         };
-        let breaks = match row.param("skc") {
-            Some(&[15, 0, kept, ..]) => 100u32.checked_sub(whole(kept)?)?,
+        // Nothing the original server does ends one by the bit 8 of its acts.
+        let (breaks, ends_by_acts) = match row.param("skc") {
+            Some(&[12 | 15, acts @ (0 | 2 | 10), kept, ..]) => {
+                (100u32.checked_sub(whole(kept)?)?, acts != 0)
+            }
             Some(_) => return None,
-            None => 0,
+            None => (0, false),
         };
         let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
         let revives = match (row.param("resu"), row.param("heal")) {
@@ -1561,6 +1585,11 @@ impl RefData {
             upkeep,
             music,
             breaks,
+            ends_by_acts,
+            hides: row.veil("hide"),
+            sees,
+            reveals,
+            longer_ms: row.carries("STDU").then_some(0),
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,
@@ -1596,6 +1625,11 @@ impl RefData {
         if let Some(area) = &mut buff.area {
             area.radius += adds("MUER") + adds("DSER");
         }
+        if let Some(longer) = &mut buff.longer_ms {
+            *longer = adds("STDU") as u32;
+            buff.dura_ms = buff.dura_ms.map(|ms| ms + *longer);
+        }
+        buff.boosts.speed_up(adds("STSP"));
         let seldom = adds("MUCR") + adds("DSCR");
         buff.breaks = buff.breaks.saturating_sub(seldom as u32);
         for (value, name) in [
@@ -2129,6 +2163,7 @@ fn passives(row: &SkillDataRow) -> Passives {
         reach: named(&["CBRA", "WIRU"]),
         lasts: named(&["DTDR"]),
         mp: named(&["WIMD", "BDMD", "HLMD"]),
+        ambush: named(&["DGAA"]),
         sure: named(&["SAAA"]),
     }
 }
@@ -2161,6 +2196,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
+        ambush: 0.0,
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
         dru: row.param_after("att").is_some_and(|kind| kind & 3 != 0),

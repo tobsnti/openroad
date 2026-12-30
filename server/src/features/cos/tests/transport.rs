@@ -12,7 +12,7 @@ use crate::companion::Task;
 use crate::features::combat::api::{choose, engage, kill, strike};
 use crate::features::movement::api::dismount;
 use crate::features::progress::api::gain;
-use crate::features::testing::fight::{lair, MANGNYANG};
+use crate::features::testing::fight::{hide, lair, learn_one, HIDING, MANGNYANG};
 use crate::features::testing::scene::{itemdata, Scene, TRADE_GOOD};
 use crate::features::testing::transport::{
     add_cow, add_transport, call_transport, load, transport_is_out, COW, COW_SCROLL, SUITS,
@@ -236,6 +236,25 @@ fn who_does_not_get_on_is_told_why() {
         frames(&mut scene.world, session);
     }
     refused(&mut scene, "{pet}", "0B00");
+}
+
+/// The hidden neither get on one nor call one [F OpenVSRO, e404152d5].
+#[test]
+fn the_hidden_do_not_ride() {
+    let mut refdata = refdata();
+    let hiding = learn_one(&mut refdata, HIDING, false);
+    let hero = Character {
+        skills: vec![hiding],
+        ..hero()
+    };
+    let (world, who) = shard(refdata, |_| {}, vec![hero]);
+    let mut scene = Scene { world, who };
+    let (session, uid) = scene.who[0];
+    let cow = transport_is_out(&mut scene.world, (session, uid), vec![]);
+    hide(&mut scene.world, session);
+    assert_eq!(may_call(&scene.world, uid, COW_SCROLL), Err(0x187A));
+    frames(&mut scene.world, session);
+    play(&mut scene, cow, "A> 70CB 01 {pet}\nA< B0CB 02 0C00");
 }
 
 #[test]

@@ -7,7 +7,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use super::{frames, of, row, send, shard};
+use super::{frames, of, row, send, shard, steps};
 use crate::refdata::RefData;
 use crate::registrar::Death;
 use crate::store::{Character, Item};
@@ -166,6 +166,16 @@ fn number(word: &str) -> String {
 /// ([`learn_aid`]), here with the sword of [`arena`].
 pub(crate) const DIVIDE: &str = "8527 543 1 2 0 500 2000 75 17 \
     lnks 0 1500 2 1 dura 300000 lkdd 35 reqi 6 2";
+
+/// SKILL_EU_ROG_STEALTHA_HIDING_A_01, here without its weapon.
+pub(crate) const HIDING: &str = "9374 588 1 2 140 526 20000 419430448 53 dura 60000 \
+    hide 1 3 50 getv STDU getv STSP skc 12 10 0";
+
+/// Hides the one of `session`, who learned [`HIDING`].
+pub(crate) fn hide(world: &mut World, session: SessionId) {
+    send(world, session, cast(9374));
+    steps(world, 25);
+}
 
 /// Puts the skill rows `skills` into `refdata` ([`learn_one`]); their ids. An
 /// attack of its own (Activity 2 with `'att'`, `'tant'` or `'tnt2'`) is cast at a target.

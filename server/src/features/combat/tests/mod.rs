@@ -1,5 +1,6 @@
 mod ailing;
 mod ailment;
+mod ambush;
 mod ammo;
 mod area;
 mod attack;
@@ -14,6 +15,7 @@ mod kill;
 mod knockdown;
 mod leap;
 mod recovery;
+mod returns;
 mod revive;
 mod rival;
 mod robber;
