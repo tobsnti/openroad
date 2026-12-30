@@ -381,10 +381,12 @@ fn simulate(
                 eprintln!("{line}");
             }
         }
-        for (session, connection) in &connections {
+        for session in world.waiting() {
+            let connection = connections.get(&session);
             // One of the clones is the connection's own.
-            if Arc::strong_count(&connection.writing) <= WRITING {
-                let frames = hand_over(&mut world, *session, connection);
+            let takes_more = |c: &&Connection| Arc::strong_count(&c.writing) <= WRITING;
+            if let Some(connection) = connection.filter(takes_more) {
+                let frames = hand_over(&mut world, session, connection);
                 if let Some(busy) = &mut busy {
                     busy.frames += frames;
                 }
