@@ -14,14 +14,14 @@
 //! files; `none` marks empty fields and `//` starts a comment row.
 
 use bevy::math::{Quat, Vec3};
-use bevy::prelude::{Color, Component, Resource};
-use std::collections::HashMap;
+use bevy::prelude::{default, Color, Component, Resource};
+use std::collections::{HashMap, HashSet};
 
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::{LoadError, Table};
 
 /// One `skillaniset2` row: the animation binding of a skill.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SkillAniSet {
     /// Skill codename, e.g. `SKILL_CH_SWORD_SMASH_A` (join key).
     pub codename: String,
@@ -34,7 +34,12 @@ pub struct SkillAniSet {
     /// Symbolic slots (`ANI_SKILL_1`, `none`, ...), see [`slot_to_anim_type`].
     pub ani_ready: String,
     pub ani_wait: String,
-    pub ani_shot: String,
+    /// The types of the clips of its shot. Each shot has one of them, any [F OpenVSRO,
+    /// e404152d5].
+    pub ani_shot: Vec<u32>,
+    /// Its shot is a clip with which the body strikes (`ANI_ATTACK1` ...), with none before
+    /// it. An ordinary blow is such a one, and so are the skills of a harp.
+    pub strikes: bool,
     /// Damage/impact effect (aniset col 14, "DamageEfp") — the hit burst at
     /// the target. Melee also carries an effectset `AT_DMG_POS` impact; bow
     /// skills only have this one, so it is played at the target when the
@@ -307,6 +312,20 @@ pub struct SkillEntry {
     pub changes: Vec<BodyChange>,
     pub shakes: Vec<SkillShake>,
     pub ends: Vec<SkillEnd>,
+}
+
+impl SkillEntry {
+    /// The entry of a skill without the rows of its effects.
+    fn of(aniset: SkillAniSet) -> Self {
+        Self {
+            aniset,
+            emissions: Vec::new(),
+            sounds: Vec::new(),
+            changes: Vec::new(),
+            shakes: Vec::new(),
+            ends: Vec::new(),
+        }
+    }
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -594,13 +613,14 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         let characters = names.map(|name| (name, effects.clone()));
         table.characters.extend(characters);
     }
-    let mut orphaned = 0usize;
+    let mut disabled = HashSet::new();
     for aniset in Table::<SkillAniSetRow>::parse(content)?.rows() {
         let row = aniset.cells();
+        let codename = field(&row, 2);
         if field(&row, 0) != "1" {
+            disabled.insert(codename.to_string());
             continue;
         }
-        let codename = field(&row, 2);
         if codename.is_empty() {
             continue;
         }
@@ -615,40 +635,55 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             let value = field(&row, idx);
             (!is_none(value)).then(|| value.replace('\\', "/"))
         };
-        table.skills.push(SkillEntry {
-            aniset: SkillAniSet {
-                codename: codename.to_string(),
-                priority: field(&row, 3).parse().unwrap_or(0),
-                ani_group: field(&row, 6).to_string(),
-                ani_ready: field(&row, 7).to_string(),
-                ani_wait: field(&row, 8).to_string(),
-                ani_shot: field(&row, 9).to_string(),
-                damage_efp: efp_field(14),
-                defense_efp: efp_field(13),
-                arrow_tail: efp_field(20),
-                arrow_force: efp_field(21),
-                on_ground: efp_field(23),
-                afterimage: parse_afterimage(&row),
-                hides_weapon: !matches!(field(&row, 5), "" | "0"),
-                turn: match field(&row, 10) {
-                    "after" => Some(Turn::First),
-                    "before" => Some(Turn::Last),
-                    _ => None,
-                },
+        let shots = field(&row, 9).split(',').map(str::trim);
+        table.skills.push(SkillEntry::of(SkillAniSet {
+            codename: codename.to_string(),
+            priority: field(&row, 3).parse().unwrap_or(0),
+            ani_group: field(&row, 6).to_string(),
+            ani_ready: field(&row, 7).to_string(),
+            ani_wait: field(&row, 8).to_string(),
+            ani_shot: shots.clone().filter_map(slot_to_anim_type).collect(),
+            strikes: [7, 8].into_iter().all(|col| is_none(field(&row, col)))
+                && shots.clone().all(|slot| slot.starts_with("ANI_ATTACK")),
+            damage_efp: efp_field(14),
+            defense_efp: efp_field(13),
+            arrow_tail: efp_field(20),
+            arrow_force: efp_field(21),
+            on_ground: efp_field(23),
+            afterimage: parse_afterimage(&row),
+            hides_weapon: !matches!(field(&row, 5), "" | "0"),
+            turn: match field(&row, 10) {
+                "after" => Some(Turn::First),
+                "before" => Some(Turn::Last),
+                _ => None,
             },
-            emissions: Vec::new(),
-            sounds: Vec::new(),
-            changes: Vec::new(),
-            shakes: Vec::new(),
-            ends: Vec::new(),
-        });
+        }));
     }
+    let mut orphaned = 0usize;
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
         let row = effectset.cells();
         let codename = field(&row, 1);
-        let Some(&idx) = table.by_codename.get(codename) else {
-            orphaned += 1;
-            continue;
+        // The ordinary blows have their row under the first level of the skill. A row of which
+        // no other sheet knows is all there is of its skill [F OpenVSRO, e404152d5].
+        let line = codename.strip_suffix("_01").unwrap_or(codename);
+        let known = [codename, line]
+            .into_iter()
+            .find_map(|name| table.by_codename.get(name));
+        let idx = match known {
+            Some(&idx) => idx,
+            None if codename.is_empty() || disabled.contains(codename) => {
+                orphaned += 1;
+                continue;
+            }
+            None => {
+                let idx = table.skills.len();
+                table.by_codename.insert(codename.to_string(), idx);
+                table.skills.push(SkillEntry::of(SkillAniSet {
+                    codename: codename.to_string(),
+                    ..default()
+                }));
+                idx
+            }
         };
         let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
         let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
@@ -761,7 +796,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         });
     }
     if orphaned > 0 {
-        bevy::log::debug!("skilleffect: {orphaned} effectset rows without aniset row skipped");
+        bevy::log::debug!("skilleffect: {orphaned} effectset rows of disabled skills skipped");
     }
     Ok(table)
 }
@@ -867,17 +902,24 @@ mod tests {
             28,
         );
         let orphan = row(&[(1, "SKILL_UNKNOWN"), (18, "x.efp")], 28);
+        let first_level = row(&[(1, "SKILL_TEST_A_01"), (18, "y.efp")], 28);
         let disabled = row(&[(0, "0"), (2, "SKILL_DISABLED")], 27);
+        let of_disabled = row(&[(1, "SKILL_DISABLED"), (18, "z.efp")], 28);
         let content = format!(
             "#section\tskillaniset2\n//\tSkillName\tSkillID\n{aniset}\n{disabled}\n\
-             #section\tskilleffectset\n{shot}\n{loop_row}\n{orphan}\n"
+             #section\tskilleffectset\n{shot}\n{loop_row}\n{orphan}\n{first_level}\n\
+             {of_disabled}\n"
         );
 
         let table = parse_skilleffect(&content).unwrap();
-        assert_eq!(table.skills.len(), 1);
+        assert_eq!(table.skills.len(), 2);
+        let alone = &table.skills[table.by_codename["SKILL_UNKNOWN"]];
+        assert!(alone.aniset.ani_shot.is_empty() && !alone.aniset.strikes);
+        assert_eq!(alone.emissions[0].efp_path, "x.efp");
         let entry = &table.skills[table.by_codename["SKILL_TEST_A"]];
         assert_eq!(entry.aniset.ani_group, "SWORD");
-        assert_eq!(entry.aniset.ani_shot, "ANI_SKILL_1");
+        assert_eq!(entry.aniset.ani_shot, [26]);
+        assert!(!entry.aniset.strikes);
         assert_eq!(
             entry.aniset.damage_efp.as_deref(),
             Some("hiteffect/hit_3_bow.efp")
@@ -891,7 +933,8 @@ mod tests {
             entry.aniset.on_ground.as_deref(),
             Some("skill/china/water_harmony_keep_a.efp")
         );
-        assert_eq!(entry.emissions.len(), 2);
+        assert_eq!(entry.emissions.len(), 3);
+        assert_eq!(entry.emissions[2].efp_path, "y.efp");
 
         let shot = &entry.emissions[0];
         assert_eq!(shot.phase, EffectPhase::Shot);
@@ -1269,7 +1312,7 @@ mod tests {
         // hit effect fired at hit event 1
         let smash = &table.skills[table.by_codename["SKILL_CH_SWORD_SMASH_A"]];
         assert_eq!(smash.aniset.ani_group, "SWORD");
-        assert_eq!(slot_to_anim_type(&smash.aniset.ani_shot), Some(26));
+        assert_eq!(smash.aniset.ani_shot, [26]);
         let cut = smash
             .emissions
             .iter()
