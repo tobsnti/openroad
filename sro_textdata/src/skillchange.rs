@@ -48,7 +48,7 @@ pub struct Change {
     pub on_man: Vec<String>,
     pub on_woman: Vec<String>,
     /// The clip set of the character, which goes before that of the weapon.
-    pub clips: Option<String>,
+    pub clips: String,
     /// The row of `skilleffect.txt` that is seen as long as it lasts.
     pub glow: Option<String>,
     pub stirs: Stirs,
@@ -68,7 +68,9 @@ impl Changes {
             let change = changes.entry(row.skill).or_default();
             change.on_man.extend(model(row.on_man));
             change.on_woman.extend(model(row.on_woman));
-            change.clips = change.clips.take().or(set(row.clips));
+            if let Some(clips) = set(row.clips) {
+                change.clips = clips;
+            }
             change.glow = change.glow.take().or(set(row.glow));
             match row.stirs.as_str() {
                 "2" => change.stirs = Stirs::AtARun,
@@ -77,7 +79,7 @@ impl Changes {
             }
         }
         // The capes of the free battle are rows of the same kind, without a clip set.
-        changes.retain(|_, change| change.clips.is_some());
+        changes.retain(|_, change| !change.clips.is_empty());
         Ok(Self(changes))
     }
 
@@ -107,7 +109,7 @@ mod test {
         let of_woman =
             ["", "_hat"].map(|part| format!("res/item/avatar/avatar_w_nasrun{part}.bsr"));
         assert_eq!(devil.on_woman, of_woman);
-        assert_eq!(devil.clips.as_deref(), Some("avatar_nasrun3"));
+        assert_eq!(devil.clips, "avatar_nasrun3");
         let glow = "AVATAR_MALL_NASRUN_THEDEVILCONFUSION_01";
         assert_eq!(devil.glow.as_deref(), Some(glow));
         assert_eq!(devil.stirs, Stirs::AtEachStep);

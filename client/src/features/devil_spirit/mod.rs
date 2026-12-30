@@ -19,6 +19,7 @@ use crate::plugins::skills::book::seed_skillbook_from_character_info;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
+mod change;
 pub mod skills;
 
 /// The type ids of a spirit, and those of the item that makes its time longer.
@@ -126,6 +127,7 @@ impl Plugin for DevilSpiritPlugin {
                     .after(seed_skillbook_from_character_info)
                     .before(sync_quickslots_with_book),
                 skills::show,
+                (change::turn, change::dress, change::glow).chain(),
             )
                 .run_if(in_state(SceneState::GameWorld)),
         );

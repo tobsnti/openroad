@@ -1612,17 +1612,24 @@ fn rebuild_stance_on_weapon_change(
         &PreferredAnimationGroup,
         Has<crate::plugins::cos::RiderOf>,
     )>,
-    wrappers: Query<(&MovementAnims, Option<&CostumeClips>, Has<DeadWrapper>)>,
+    wrappers: Query<(
+        &MovementAnims,
+        Option<&CostumeClips>,
+        Has<DeadWrapper>,
+        Has<OneShotAttack>,
+    )>,
     mut commands: Commands,
 ) {
     for (children, wanted, mounted) in owners.iter() {
         for child in children.iter() {
-            let Ok((anims, costume, dead)) = wrappers.get(child) else {
+            let Ok((anims, costume, dead, one_shot)) = wrappers.get(child) else {
                 continue;
             };
             let built = (anims.group.as_deref(), anims.costume.as_ref());
             let wanted_now = (Some(wanted.0.as_str()), costume);
-            if !stance_is_stale(built, wanted_now, mounted, dead) {
+            // The skill that makes one a devil is cast to its end before the new clips come.
+            let casts = one_shot && built.0 == wanted_now.0;
+            if casts || !stance_is_stale(built, wanted_now, mounted, dead) {
                 continue;
             }
             debug!(
