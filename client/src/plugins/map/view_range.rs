@@ -223,7 +223,8 @@ pub struct SightCulled;
 /// character_distance` (0 = never), measured from the camera, and shows them
 /// again once they are back inside 90% of it. The 10% band keeps a character
 /// walking along the edge from flickering. Only characters that are visible
-/// get hidden, and only the ones hidden here get shown again.
+/// get hidden, and only the ones hidden here get shown again, but none that is
+/// [`Unseen`].
 pub fn cull_distant_characters(
     mut commands: Commands,
     config: Res<ClientConfig>,
@@ -250,7 +251,7 @@ pub fn cull_distant_characters(
         let dist_sq = camera.map_or(0.0, |c| global.translation().distance_squared(c));
         let beyond = range > 0.0 && dist_sq > range * range;
         let inside = range <= 0.0 || dist_sq < (range * 0.9) * (range * 0.9);
-        if beyond && !culled && *visibility != Visibility::Hidden {
+        if beyond && !culled && (unseen || *visibility != Visibility::Hidden) {
             *visibility = Visibility::Hidden;
             // It may have left with its region this very frame.
             commands.entity(entity).try_insert(SightCulled);

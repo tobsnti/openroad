@@ -699,7 +699,7 @@ mod test {
     use super::*;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
-    use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE};
+    use crate::plugins::net::party::PartyRoster;
     use std::collections::HashMap;
 
     /// The two ids used throughout: the staff from the request that prompted
@@ -814,6 +814,38 @@ mod test {
         assert_eq!(worn::<StandardMaterial>(&world, skin), plain);
         assert_eq!(worn::<SroRimMaterial>(&world, cloth), rim);
         assert_eq!(worn::<SroSheenMaterial>(&world, blade), sheen);
+    }
+
+    /// Whom the player sees as a ghost is drawn as one until he is none.
+    #[test]
+    fn another_is_faint_while_the_player_sees_a_ghost() {
+        use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE};
+
+        let mut world = World::new();
+        world.insert_resource(GmState {
+            is_gm: true,
+            ..default()
+        });
+        world.init_resource::<PartyRoster>();
+        world.init_resource::<Tables>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<Assets<SroRimMaterial>>();
+        world.init_resource::<Assets<SroSheenMaterial>>();
+        let skin = StandardMaterial::default();
+        let skin = world.resource_mut::<Assets<StandardMaterial>>().add(skin);
+        let other = (BodyState::default(), GlobalTransform::default());
+        let other = world.spawn(other).id();
+        let mesh = (MeshMaterial3d(skin.clone()), ChildOf(other));
+        let mesh = world.spawn(mesh).id();
+        let render = world.register_system(render_ghosts);
+        let is_faint = |state| {
+            world.entity_mut(other).insert(BodyState(state));
+            world.run_system(render).unwrap();
+            let worn = world.get::<MeshMaterial3d<StandardMaterial>>(mesh);
+            worn.unwrap().0 != skin
+        };
+        let states = [BODY_STATE_NONE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE];
+        assert_eq!(states.map(is_faint), [false, true, false]);
     }
 
     /// The command that prompted all of this: an equipment row, so the count
@@ -1049,88 +1081,6 @@ mod test {
         assert_eq!(states, [Some(&berserk), Some(&berserk), None]);
         let united = [own, other].map(|who| app.world().get::<United>(who));
         assert_eq!(united, [Some(&United(false)), Some(&United(true))]);
-    }
-
-    /// One remote player `distance` from a camera at the origin, the sight
-    /// range at its shortest (1000), and the two passes that write the
-    /// player's `Visibility` scheduled the way the game schedules them.
-    fn player_at(body_state: u8, distance: f32) -> (App, Entity) {
-        use bevy::camera::{Camera, Camera3d, RenderTarget};
-        use bevy::window::WindowRef;
-
-        let mut config = crate::plugins::config::tests::example_config();
-        config.graphics.view.character_distance = 1000.0;
-        let mut app = App::new();
-        app.insert_resource(config)
-            .init_resource::<GmState>()
-            .init_resource::<Assets<StandardMaterial>>()
-            .init_resource::<Assets<SroRimMaterial>>()
-            .init_resource::<Assets<SroSheenMaterial>>()
-            .add_systems(
-                Update,
-                (
-                    cull_distant_characters,
-                    render_remote_invisibility.after(cull_distant_characters),
-                ),
-            );
-        let world = app.world_mut();
-        world.spawn((
-            Camera3d::default(),
-            Camera {
-                is_active: true,
-                ..default()
-            },
-            RenderTarget::Window(WindowRef::Primary),
-            GlobalTransform::default(),
-        ));
-        let player = world
-            .spawn((
-                RemoteEntity::Player,
-                BodyState(body_state),
-                Visibility::Inherited,
-                GlobalTransform::from_translation(Vec3::new(0.0, 0.0, distance)),
-            ))
-            .id();
-        (app, player)
-    }
-
-    /// The sight range hides a player past it. The invisibility pass writes the
-    /// same `Visibility` every frame and showed the player again, so only NPCs
-    /// and monsters were ever culled.
-    #[test]
-    fn a_player_beyond_the_sight_range_stays_hidden() {
-        let (mut app, player) = player_at(BODY_STATE_NONE, 2000.0);
-        for _ in 0..3 {
-            app.update();
-        }
-        assert_eq!(
-            app.world().get::<Visibility>(player),
-            Some(&Visibility::Hidden)
-        );
-    }
-
-    /// Inside nine tenths of the range again, the body state decides: a player
-    /// is shown, and one this viewer must not see stays hidden, with no frame
-    /// of the wrong state in between.
-    #[test]
-    fn a_player_back_in_the_sight_range_is_drawn_by_its_body_state() {
-        for (body_state, drawn) in [
-            (BODY_STATE_NONE, Visibility::Inherited),
-            (BODY_STATE_GM_INVISIBLE, Visibility::Hidden),
-        ] {
-            let (mut app, player) = player_at(body_state, 2000.0);
-            app.update();
-            app.update();
-            let back = GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 500.0));
-            app.world_mut().entity_mut(player).insert(back);
-            app.update();
-            assert_eq!(
-                app.world().get::<Visibility>(player),
-                Some(&drawn),
-                "body state {body_state}"
-            );
-            assert!(app.world().get::<SightCulled>(player).is_none());
-        }
     }
 
     /// The original's words for the rarity; without one it is the model's own

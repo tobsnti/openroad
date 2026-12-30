@@ -44,3 +44,16 @@ pub(crate) fn test_row<R: sro_textdata::Row>(columns: Vec<String>) -> R {
     let table = sro_textdata::Table::<R>::parse(&columns.join("\t")).unwrap();
     table.into_rows().remove(0)
 }
+
+/// The skill `id` with these parameters: a name stands for the number that the table has for it
+/// (tests).
+#[cfg(test)]
+pub(crate) fn test_skill(id: i32, params: &str) -> skilldata::SkillDataRow {
+    let mut columns = vec!["0".to_string(); 119];
+    columns[1] = id.to_string();
+    for (column, param) in columns[69..].iter_mut().zip(params.split(' ')) {
+        let name = param.bytes().fold(0, |name: i64, letter| name << 8 | i64::from(letter));
+        *column = param.parse().unwrap_or(name).to_string();
+    }
+    test_row(columns)
+}

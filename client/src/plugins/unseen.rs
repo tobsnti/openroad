@@ -144,15 +144,24 @@ pub fn hide_unwanted(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
+    use crate::plugins::config::tests::example_config;
+    use crate::plugins::gm::GmState;
+    use crate::plugins::map::view_range::cull_distant_characters;
+    use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId, RemoteEntity};
+    use crate::plugins::net::party::PartyRoster;
     use crate::plugins::net::siege::FortressWar;
     use crate::plugins::siege_sides::tests::{at_peace, go_to_war, ALLY, OWN};
+    use bevy::camera::RenderTarget;
+    use bevy::window::WindowRef;
+    use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE};
 
     fn app() -> App {
         let mut app = App::new();
         at_peace(&mut app);
         app.add_plugins((NetworkEntitiesPlugin, UnseenPlugin))
             .init_resource::<GameOptions>()
+            .init_resource::<GmState>()
+            .init_resource::<PartyRoster>()
             .add_systems(Update, hide_unwanted);
         app
     }
@@ -235,5 +244,60 @@ mod tests {
         }
         app.world_mut().resource_mut::<FortressWar>().on = false;
         assert_eq!(hidden(&mut app, bodies), [false; 7]);
+    }
+
+    /// One whom the player cannot see is hidden, and the horse under him, but not his other
+    /// animals.
+    #[test]
+    fn who_is_invisible_takes_his_horse_along() {
+        let mut app = app();
+        let horse = pet(&mut app, CosKind::Vehicle, 2);
+        let invisible = (NetworkId(2), RiderOf(horse), Visibility::default());
+        let bodies = [
+            app.world_mut().spawn(invisible).id(),
+            horse,
+            pet(&mut app, CosKind::GrowthPet, 2),
+        ];
+        for (state, expected) in [
+            (BODY_STATE_GM_INVISIBLE, [true, true, false]),
+            (BODY_STATE_NONE, [false; 3]),
+        ] {
+            let body = (BodyState(state), GlobalTransform::default());
+            app.world_mut().entity_mut(bodies[0]).insert(body);
+            assert_eq!(hidden(&mut app, bodies), expected);
+        }
+    }
+
+    /// Who comes back into the sight range is drawn at once, and at no time who is invisible.
+    #[test]
+    fn the_sight_range_shows_only_whom_nothing_else_hides() {
+        let mut config = example_config();
+        config.graphics.view.character_distance = 1000.0;
+        let mut app = app();
+        app.insert_resource(config)
+            .add_systems(Update, cull_distant_characters.before(hide_unwanted));
+        let window = RenderTarget::Window(WindowRef::Primary);
+        let camera = (Camera3d::default(), window, GlobalTransform::default());
+        app.world_mut().spawn(camera);
+        let bodies = [(); 2].map(|()| {
+            let body = (RemoteEntity::Player, Visibility::default());
+            app.world_mut().spawn(body).id()
+        });
+        let (none, invisible) = (BODY_STATE_NONE, BODY_STATE_GM_INVISIBLE);
+        for (distance, states, drawn) in [
+            (2000.0, [none, invisible], [false, false]),
+            (2000.0, [none, invisible], [false, false]),
+            (500.0, [none, invisible], [true, false]),
+            (2000.0, [invisible, none], [false, false]),
+            (500.0, [invisible, none], [false, true]),
+        ] {
+            for (who, state) in bodies.into_iter().zip(states) {
+                let at = GlobalTransform::from_xyz(0.0, 0.0, distance);
+                app.world_mut().entity_mut(who).insert((BodyState(state), at));
+            }
+            app.update();
+            let is_drawn = |who| app.world().get::<Visibility>(who) == Some(&Visibility::Inherited);
+            assert_eq!(bodies.map(is_drawn), drawn, "at {distance}, {states:?}");
+        }
     }
 }

@@ -579,7 +579,7 @@ pub fn apply_network_buffs(
     }
     // Buffs an entity already carries when it comes into view arrive in its
     // spawn record, not as 0xB0BD, and join the same live list. The record does
-    // not say how long they still run, so the full authored 'dura' bounds each
+    // not say how long they still run, so each shows the full authored 'dura'
     // until its 0xB072. Their beginning is over: only the loop shows, and is
     // heard [F OpenVSRO, e404152d5].
     for (owner, remote) in spawned.iter() {
@@ -815,12 +815,13 @@ mod tests {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::efp::JMXVEFF;
-    use crate::assets::textdata::test_row;
+    use crate::assets::textdata::{test_row, test_skill};
     use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
     use crate::plugins::textdata::ClientSkillEffects;
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
+    use std::time::Duration;
 
     /// A balloon of the item mall, which is a model, and the glow of a power on a weapon.
     #[test]
@@ -983,12 +984,7 @@ mod tests {
     #[test]
     fn a_buff_lasts_as_long_as_the_server_says() {
         let mut app = app_holding(None);
-        let mut columns = vec!["0".to_string(); 119];
-        columns[1] = "9374".to_string();
-        let [dura, getv, stdu] = [b"dura", b"getv", b"STDU"].map(|tag| u32::from_be_bytes(*tag));
-        let params = [dura, 60_000, getv, stdu].map(|param| param.to_string());
-        columns[69..73].clone_from_slice(&params);
-        let rows = [(9374, test_row(columns))];
+        let rows = [(9374, test_skill(9374, "dura 60000 getv STDU"))];
         app.world_mut()
             .resource_mut::<crate::plugins::textdata::Tables>()
             .skill_data = crate::plugins::textdata::ClientSkillData::from_rows(rows);
