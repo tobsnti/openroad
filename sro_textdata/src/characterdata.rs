@@ -80,12 +80,21 @@ pub struct CharacterDataRow {
     /// 15 of them for gold; see [`CharacterDataRow::sell_price`].
     #[row(skip = 1)]
     can_sell: u8,
-    #[row(skip = 13)]
+    /// RefObjCommon CanRevive(23), CostRepair(27), CostRevive(28) and ReqLevel1(33), see
+    /// [`StructureCosts`].
+    #[row(skip = 5)]
+    can_revive: u8,
+    #[row(skip = 3)]
+    cost_repair: u32,
+    cost_revive: u32,
+    #[row(skip = 2)]
     sell_price: u64,
+    #[row(skip = 1)]
+    needs_level: u32,
     /// RefObjCommon MaxContain(40): on a monster the HP it regains every 4 s
     /// (101 of 108 regains, the others filled it up) [V capture, peer vSRO], 3 on
     /// MOB_CH_MANGNYANG; -1 on the players and some NPCs.
-    #[row(skip = 8)]
+    #[row(skip = 6)]
     max_contain: i32,
     /// RefObjChar Speed1/Speed2: walk/run speed in world units per second
     /// (players are 16/50; COS_C mounts run 90-150, COS_T transports 36-50).
@@ -175,6 +184,8 @@ pub struct CharacterDataRow {
     default_skills: [u32; 10],
     /// RefObjChar TextureType (93), see [`Self::material_set`].
     texture_type: u32,
+    /// RefObjChar Except_1 to _3 (94 to 96): of a structure its [`StructureCosts`].
+    except: [u32; 3],
 }
 
 impl Deref for CharacterData {
@@ -217,6 +228,23 @@ pub enum StructureKind {
     Defence,
     CommandPost,
     Barricade,
+}
+
+/// What the structure of a fortress costs its guild [V PK2]. What the columns mean is
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StructureCosts {
+    /// The gold to mend it from nothing until it is whole.
+    pub repair: u32,
+    /// The gold besides if it lies in ruins, and `None` if it stays so.
+    pub revive: Option<u32>,
+    /// What it takes to build it up to its next step: gold, guild points, and for how many
+    /// minutes it has to have stood.
+    pub gold: u32,
+    pub guild_points: u32,
+    pub minutes: u32,
+    /// The level that a character needs to build it up to this one.
+    pub level: u32,
 }
 
 impl CharacterDataRow {
@@ -461,6 +489,20 @@ impl CharacterDataRow {
             (1, 2, 5, 6) => Some(StructureKind::Barricade),
             _ => None,
         }
+    }
+
+    /// What it costs, of a structure of a fortress.
+    pub fn structure_costs(&self) -> Option<StructureCosts> {
+        self.structure_kind()?;
+        let [gold, guild_points, minutes] = self.except;
+        Some(StructureCosts {
+            repair: self.cost_repair,
+            revive: (self.can_revive == 1).then_some(self.cost_revive),
+            gold,
+            guild_points,
+            minutes,
+            level: self.needs_level,
+        })
     }
 
     /// The fortress the row belongs to. On an NPC row (TID 1/2/2) and a TID1 4
@@ -784,5 +826,39 @@ mod test {
         let mut blank = zeros();
         blank[5] = String::new();
         assert_eq!(parse_row(blank).name_key(), None);
+    }
+
+    /// `STRUCTURE_BIG_GATE_JA_02` of the client's data [V PK2].
+    #[test]
+    fn a_structure_says_what_it_costs() {
+        let mut fields = zeros();
+        assert_eq!(parse_row(fields.clone()).structure_costs(), None);
+
+        let cells = [
+            (9, 1),
+            (10, 2),
+            (11, 5),
+            (12, 3),
+            (23, 1),
+            (27, 193_200),
+            (33, 40),
+        ];
+        for (column, value) in cells {
+            fields[column] = value.to_string();
+        }
+        fields[94..97].clone_from_slice(&["20000", "2000", "20160"].map(String::from));
+        let costs = StructureCosts {
+            repair: 193_200,
+            revive: Some(0),
+            gold: 20_000,
+            guild_points: 2000,
+            minutes: 20_160,
+            level: 40,
+        };
+        assert_eq!(parse_row(fields.clone()).structure_costs(), Some(costs));
+
+        fields[23] = "0".into();
+        let costs = parse_row(fields).structure_costs().expect("it is a gate");
+        assert_eq!(costs.revive, None);
     }
 }

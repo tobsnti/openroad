@@ -1830,7 +1830,7 @@ impl RefData {
                 name: zone.name.clone(),
                 structure: *structures.get(zone.object.as_str())?,
                 next: upgrades.rows().iter().find_map(|row| {
-                    let next = structures.get(row.next.as_str()).copied();
+                    let next = structures.get(row.next[0].as_str()).copied();
                     next.filter(|_| row.object == zone.object)
                 }),
             })

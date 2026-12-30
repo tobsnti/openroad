@@ -94,7 +94,8 @@ impl FortressPlaces {
                 StructureKind::CommandPost => {
                     let mut steps = upgrades.rows().iter();
                     let step = steps.find(|row| row.object == zone.object)?;
-                    (step.next != "xxx").then(|| step.next.clone())?
+                    let [next, ..] = &step.next;
+                    (next != "xxx").then(|| next.clone())?
                 }
                 _ => zone.object.clone(),
             };
