@@ -33,10 +33,11 @@ use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
-use crate::plugins::config::graphics::{FoliageMode, RenderMode, RenderScale, WaterQuality};
+use crate::plugins::config::graphics::{FoliageMode, RenderMode, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::settings::extras::Extra;
 use crate::plugins::settings::options::{GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -891,9 +892,11 @@ pub(crate) fn spawn_video_pane(
 // the original's vocabulary. They sit below the 13 original rows so the
 // vanilla list is untouched.
 //
-// They write `ClientConfig` directly and are applied by
-// `map::foliage::apply_foliage_settings` on the live-settings mechanism
-// (`plugins::settings::live`) — no restart, no scene reload.
+// A click saves the next step in `GameOptions::extras`, which is kept, and
+// `settings::extras::apply_extras` lays it over `ClientConfig`; the config's
+// own apply systems (`map::foliage::apply_foliage_settings` and the like, on
+// the live-settings mechanism of `plugins::settings::live`) take it from there
+// — no restart, no scene reload.
 // ---------------------------------------------------------------------------
 
 /// openroad-added rows, drawn below the original's detail list.
@@ -935,21 +938,10 @@ const EXTRA_ROWS: [ExtraRow; 5] = [
     ExtraRow::FoliageSightRange,
 ];
 
-/// Density steps. 1.0 is the authored baseline, so the scale is centred on it
-/// rather than starting there.
-const DENSITY_STEPS: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
-/// Sight-range steps in world units. 300 is the config default and covers the
-/// camera's working range (`camera.rs`: 40..400); 0 means "never cull", which
-/// is what shipped before #366 and is kept reachable but is not a step anyone
-/// lands on by accident.
-const SIGHT_RANGE_STEPS: [f32; 4] = [150.0, 300.0, 600.0, 0.0];
 /// Preset steps. `None` — "follow `config.yaml`" — is a step of its own, and
 /// deliberately the first: without it a single click would take the choice
 /// away from the file for good, and there would be no way back to it from the
 /// window. The rest follow the order `config.example.yaml` documents.
-/// Render-scale steps. 1.0 is the native default and sits in the middle: the
-/// two below it buy frames, the two above spend them on supersampling.
-const RENDER_SCALE_STEPS: [f32; 5] = [0.5, 0.75, 1.0, 1.5, 2.0];
 const PRESET_STEPS: [Option<QualityPreset>; 7] = [
     None,
     Some(QualityPreset::Auto),
@@ -962,9 +954,6 @@ const PRESET_STEPS: [Option<QualityPreset>; 7] = [
 /// Openroad additions are drawn in their own colour so a screenshot never
 /// suggests the original had this control.
 pub(crate) const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
-/// The tooltip's last sentence on a row whose change applies at once but is
-/// gone at the next start — see [`ExtraRow::help`].
-const NOT_KEPT: &str = "Applies at once, but is not kept for the next start.";
 
 impl ExtraRow {
     fn label(self) -> &'static str {
@@ -977,18 +966,22 @@ impl ExtraRow {
         }
     }
 
+    /// The value of `config.yaml` the row steps. A click saves the next step in
+    /// `GameOptions::extras`, where it is kept. The preset is no value of the
+    /// config but a choice read before the config exists, and keeps its own.
+    fn extra(self) -> Option<Extra> {
+        match self {
+            ExtraRow::Preset => None,
+            ExtraRow::RenderScale => Some(Extra::RenderScale),
+            ExtraRow::FoliageMode => Some(Extra::FoliageMode),
+            ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
+            ExtraRow::FoliageSightRange => Some(Extra::FoliageSightRange),
+        }
+    }
+
     /// The row's tooltip. The original has no text for these rows, so it is ours.
-    ///
-    /// The last sentence is the honest half of a row that writes `ClientConfig`:
-    /// that is gone on the next launch, because `config.yaml` is an
-    /// **author-owned, read-only input** (`settings/persistence.rs:1-6`) and the
-    /// player's own store, `user_settings.yaml`, never receives `ClientConfig`.
-    /// Mirroring these fields into [`GameOptions`] is the real fix and is a
-    /// bigger change than these rows deserve. The note is not in the value,
-    /// which has 132 px on one line. The preset row writes `GameOptions` and
-    /// names its own timing.
-    fn help(self) -> String {
-        let what = match self {
+    fn help(self) -> &'static str {
+        match self {
             ExtraRow::Preset => {
                 "Quality tier, applied at the next start. config: config.yaml decides. \
                  yours: your saved tier is running. next: your saved tier waits for a restart."
@@ -1010,18 +1003,7 @@ impl ExtraRow {
                 "How far from the camera grass is drawn, in world units. Unlimited draws \
                  all of it and costs frames."
             }
-        };
-        if self.session_only() {
-            format!("{what} {NOT_KEPT}")
-        } else {
-            what.to_string()
         }
-    }
-
-    /// Whether the row's write is gone on the next launch — true for every
-    /// row that writes `ClientConfig`, which is all of them but the preset.
-    fn session_only(self) -> bool {
-        !matches!(self, ExtraRow::Preset)
     }
 
     /// What the row shows, on one line: the widest text it can take,
@@ -1076,32 +1058,13 @@ impl ExtraRow {
         }
     }
 
-    /// Advances the row one step. The foliage rows write `ClientConfig` (they
-    /// are live); the preset row writes `GameOptions`, because it is read
-    /// before the next `ClientConfig` exists.
-    fn cycle(self, config: &mut ClientConfig, options: &mut GameOptions) {
-        let foliage = &mut config.graphics.foliage;
-        match self {
-            ExtraRow::FoliageMode => {
-                foliage.mode = match foliage.mode {
-                    FoliageMode::Off => FoliageMode::Native,
-                    FoliageMode::Native => FoliageMode::Pack,
-                    FoliageMode::Pack => FoliageMode::Both,
-                    FoliageMode::Both => FoliageMode::Off,
-                }
-            }
-            ExtraRow::FoliageDensity => {
-                foliage.density = next_step(&DENSITY_STEPS, foliage.density)
-            }
-            ExtraRow::FoliageSightRange => {
-                foliage.view_distance = next_step(&SIGHT_RANGE_STEPS, foliage.view_distance)
-            }
-            ExtraRow::RenderScale => {
-                let graphics = &mut config.graphics;
-                graphics.render_scale =
-                    RenderScale(next_step(&RENDER_SCALE_STEPS, graphics.render_scale.0))
-            }
-            ExtraRow::Preset => {
+    /// Advances the row one step. A value of the config is saved as the next
+    /// [`Extra`] step, counted from the value in effect; the preset writes its
+    /// own choice, which is read before the next `ClientConfig` exists.
+    fn cycle(self, config: &ClientConfig, options: &mut GameOptions) {
+        match self.extra() {
+            Some(extra) => extra.step(options, config),
+            None => {
                 let at = PRESET_STEPS
                     .iter()
                     .position(|step| *step == options.video.preset_override)
@@ -1112,17 +1075,12 @@ impl ExtraRow {
     }
 }
 
-/// The step after `current`, wrapping. A hand-edited `config.yaml` value that
-/// is not on the scale snaps to the first step rather than being preserved —
-/// the row is a stepper, and silently keeping an off-scale value would make
-/// the next click look like it did nothing.
-fn next_step(steps: &[f32], current: f32) -> f32 {
-    match steps
-        .iter()
-        .position(|s| (*s - current).abs() < f32::EPSILON)
-    {
-        Some(i) => steps[(i + 1) % steps.len()],
-        None => steps[0],
+/// The Default button of this tab takes back the choices of these rows too. They
+/// are kept in `extras`, outside the `video` group the button replaces, so they
+/// would stand otherwise.
+pub(crate) fn reset_extras(options: &mut GameOptions) {
+    for extra in EXTRA_ROWS.into_iter().filter_map(ExtraRow::extra) {
+        options.extras.remove(extra.key());
     }
 }
 
@@ -1147,9 +1105,9 @@ fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: Ex
     ));
     entity.observe(
         move |_activate: On<Activate>,
-              mut config: ResMut<ClientConfig>,
+              config: Res<ClientConfig>,
               mut options: ResMut<GameOptions>| {
-            row.cycle(&mut config, &mut options);
+            row.cycle(&config, &mut options);
         },
     );
     attach_tooltip(&mut entity, row.help());
@@ -1769,7 +1727,9 @@ pub(crate) fn apply_brightness_option(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::config::graphics::RenderScale;
     use crate::plugins::hud::window_smoke::layout_app;
+    use crate::plugins::settings::extras::apply_extras;
     use bevy::camera::ImageRenderTarget;
     use bevy::ui::ComputedNode;
     use bevy::window::WindowRef;
@@ -2236,20 +2196,15 @@ mod tests {
     #[test]
     fn every_extra_row_cycles_back_to_its_starting_value() {
         for row in EXTRA_ROWS {
-            let mut config = test_config();
-            let mut options = GameOptions::default();
-            let start = row.value_text(&config, &options);
-            let steps = match row {
-                ExtraRow::FoliageMode => 4,
-                ExtraRow::FoliageDensity => DENSITY_STEPS.len(),
-                ExtraRow::FoliageSightRange => SIGHT_RANGE_STEPS.len(),
-                ExtraRow::Preset => PRESET_STEPS.len(),
-                ExtraRow::RenderScale => RENDER_SCALE_STEPS.len(),
+            let mut app = settled();
+            let steps = match row.extra() {
+                Some(extra) => extra.steps().len(),
+                None => PRESET_STEPS.len(),
             };
-            let mut seen = vec![start.clone()];
+            let mut seen = vec![shown(&app, row)];
             for _ in 0..steps {
-                row.cycle(&mut config, &mut options);
-                seen.push(row.value_text(&config, &options));
+                click(&mut app, row);
+                seen.push(shown(&app, row));
             }
             assert_eq!(seen.first(), seen.last(), "{row:?} does not wrap: {seen:?}");
             assert_eq!(
@@ -2339,12 +2294,17 @@ mod tests {
     /// than stopping there.
     #[test]
     fn the_render_scale_row_reaches_both_sides_of_native() {
-        let mut config = test_config();
-        let mut options = GameOptions::default();
+        let mut app = settled();
         let mut seen = Vec::new();
-        for _ in 0..RENDER_SCALE_STEPS.len() {
-            seen.push(config.graphics.render_scale.0);
-            ExtraRow::RenderScale.cycle(&mut config, &mut options);
+        for _ in 0..Extra::RenderScale.steps().len() {
+            seen.push(
+                app.world()
+                    .resource::<ClientConfig>()
+                    .graphics
+                    .render_scale
+                    .0,
+            );
+            click(&mut app, ExtraRow::RenderScale);
         }
         assert!(
             seen.iter().any(|scale| *scale < 1.0),
@@ -2360,6 +2320,7 @@ mod tests {
             "native must be reachable exactly once per lap: {seen:?}"
         );
         // and the row names which side of native it is on
+        let (mut config, options) = (test_config(), GameOptions::default());
         config.graphics.render_scale = RenderScale(2.0);
         assert_eq!(
             ExtraRow::RenderScale.value_text(&config, &options),
@@ -2376,10 +2337,10 @@ mod tests {
     /// single click would take the setting away from the file for good.
     #[test]
     fn the_preset_row_can_hand_the_choice_back_to_the_file() {
-        let mut config = test_config();
+        let config = test_config();
         let mut options = GameOptions::default();
         for _ in 0..PRESET_STEPS.len() {
-            ExtraRow::Preset.cycle(&mut config, &mut options);
+            ExtraRow::Preset.cycle(&config, &mut options);
         }
         assert_eq!(options.video.preset_override, None);
     }
@@ -2398,40 +2359,6 @@ mod tests {
         );
     }
 
-    /// Every row that writes `ClientConfig` says in its tooltip that the change
-    /// is gone at the next start, because no player-facing store persists it —
-    /// `config.yaml` is an author-owned read-only input. The preset row writes
-    /// `GameOptions`, which is kept, and names its own timing, so it must *not*
-    /// say it.
-    #[test]
-    fn a_tooltip_says_the_change_is_not_kept_exactly_when_the_row_writes_the_config() {
-        let snapshot = |config: &ClientConfig| {
-            let foliage = &config.graphics.foliage;
-            (
-                config.graphics.render_scale.0,
-                foliage.mode,
-                foliage.density,
-                foliage.view_distance,
-            )
-        };
-        for row in EXTRA_ROWS {
-            let (mut config, mut options) = (test_config(), GameOptions::default());
-            let (config_before, choice_before) = (snapshot(&config), options.video.preset_override);
-            row.cycle(&mut config, &mut options);
-            let wrote_config = snapshot(&config) != config_before;
-            let wrote_choice = options.video.preset_override != choice_before;
-            assert_eq!(
-                wrote_choice, !wrote_config,
-                "{row:?} writes both or neither"
-            );
-            assert_eq!(
-                row.help().ends_with(NOT_KEPT),
-                wrote_config,
-                "{row:?} misreports whether its change survives a restart"
-            );
-        }
-    }
-
     /// A second line would lie over the row below: the row is 22 px high.
     #[test]
     fn the_value_of_an_extra_row_stays_on_one_line() {
@@ -2446,14 +2373,33 @@ mod tests {
         assert_eq!(seen, EXTRA_ROWS.len());
     }
 
-    /// A hand-edited `config.yaml` value that is not on the stepper's scale
-    /// must snap onto it, or the first click looks like it did nothing.
-    #[test]
-    fn an_off_scale_value_snaps_onto_the_first_step() {
-        assert_eq!(next_step(&DENSITY_STEPS, 0.37), DENSITY_STEPS[0]);
-        assert_eq!(next_step(&SIGHT_RANGE_STEPS, 1234.0), SIGHT_RANGE_STEPS[0]);
-        // and an on-scale value advances rather than snapping
-        assert_eq!(next_step(&DENSITY_STEPS, 1.0), 1.5);
+    /// The shipped config and no choice yet, with the system that lays the
+    /// choices over it, the way the game runs it.
+    fn settled() -> App {
+        let mut app = App::new();
+        app.insert_resource(test_config())
+            .insert_resource(GameOptions::default())
+            .add_systems(Update, apply_extras);
+        app.update();
+        app
+    }
+
+    /// One click on `row`, and the frame that lays its choice over the config.
+    fn click(app: &mut App, row: ExtraRow) {
+        app.world_mut()
+            .resource_scope(|world, mut options: Mut<GameOptions>| {
+                row.cycle(world.resource::<ClientConfig>(), &mut options);
+            });
+        app.update();
+    }
+
+    /// What the row shows now.
+    fn shown(app: &App, row: ExtraRow) -> String {
+        let world = app.world();
+        row.value_text(
+            world.resource::<ClientConfig>(),
+            world.resource::<GameOptions>(),
+        )
     }
 
     /// `config.example.yaml` through the loader `main()` uses — the same file a

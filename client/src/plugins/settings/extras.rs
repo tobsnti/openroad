@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
+use crate::plugins::config::graphics::{FoliageMode, RenderScale};
 use crate::plugins::config::ClientConfig;
 
 use super::options::GameOptions;
@@ -29,30 +30,66 @@ pub enum Extra {
     /// level is not in its data, so the player picks one and no step is the
     /// game's.
     CautionPercent,
+    /// `graphics.render_scale`: the 3D view's size against the window. Read as
+    /// [`RenderScale::factor`], the scale in effect, so a hand-edited value
+    /// outside the range shows where it landed.
+    RenderScale,
+    /// `graphics.foliage.mode`, kept as a number: 0 off, 1 native, 2 pack, 3
+    /// both.
+    FoliageMode,
+    /// `graphics.foliage.density`: the multiplier on the authored tuft count.
+    FoliageDensity,
+    /// `graphics.foliage.view_distance` in world units; 0 never culls.
+    FoliageSightRange,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 1] = [Extra::CautionPercent];
+    pub const ALL: [Extra; 5] = [
+        Extra::CautionPercent,
+        Extra::RenderScale,
+        Extra::FoliageMode,
+        Extra::FoliageDensity,
+        Extra::FoliageSightRange,
+    ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
     pub fn key(self) -> &'static str {
         match self {
             Extra::CautionPercent => "hud.low_vitals_caution_percent",
+            Extra::RenderScale => "graphics.render_scale",
+            Extra::FoliageMode => "graphics.foliage.mode",
+            Extra::FoliageDensity => "graphics.foliage.density",
+            Extra::FoliageSightRange => "graphics.foliage.view_distance",
         }
     }
 
-    /// What a click steps through, in order. Tens up to half: above half the
-    /// warning would light most of the time.
+    /// What a click steps through, smallest first.
     pub fn steps(self) -> &'static [f32] {
         match self {
+            // tens up to half: above half the warning would light most of the time
             Extra::CautionPercent => &[0.0, 10.0, 20.0, 30.0, 40.0, 50.0],
+            // 1.0 is the native default and sits in the middle: the two below
+            // buy frames, the two above spend them on supersampling
+            Extra::RenderScale => &[0.5, 0.75, 1.0, 1.5, 2.0],
+            Extra::FoliageMode => &[0.0, 1.0, 2.0, 3.0],
+            // 1.0 is the authored baseline, so the scale is centred on it
+            Extra::FoliageDensity => &[0.5, 1.0, 1.5, 2.0],
+            // 300 is the config default and covers the camera's working range
+            // (`camera.rs`: 40..400); 0 never culls, which is what shipped
+            // before #366 and is kept reachable
+            Extra::FoliageSightRange => &[0.0, 150.0, 300.0, 600.0],
         }
     }
 
-    /// What the row writes after the number.
+    /// What a row of plain numbers writes after the number; the rows that name
+    /// their values in words write none.
     pub fn unit(self) -> &'static str {
         match self {
             Extra::CautionPercent => "%",
+            Extra::RenderScale
+            | Extra::FoliageMode
+            | Extra::FoliageDensity
+            | Extra::FoliageSightRange => "",
         }
     }
 
@@ -60,12 +97,32 @@ impl Extra {
     pub fn get(self, config: &ClientConfig) -> f32 {
         match self {
             Extra::CautionPercent => f32::from(config.hud.low_vitals_caution_percent),
+            Extra::RenderScale => config.graphics.render_scale.factor(),
+            Extra::FoliageMode => match config.graphics.foliage.mode {
+                FoliageMode::Off => 0.0,
+                FoliageMode::Native => 1.0,
+                FoliageMode::Pack => 2.0,
+                FoliageMode::Both => 3.0,
+            },
+            Extra::FoliageDensity => config.graphics.foliage.density,
+            Extra::FoliageSightRange => config.graphics.foliage.view_distance,
         }
     }
 
     fn set(self, config: &mut ClientConfig, value: f32) {
         match self {
             Extra::CautionPercent => config.hud.low_vitals_caution_percent = value as u8,
+            Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
+            Extra::FoliageMode => {
+                config.graphics.foliage.mode = match value as usize {
+                    0 => FoliageMode::Off,
+                    1 => FoliageMode::Native,
+                    2 => FoliageMode::Pack,
+                    _ => FoliageMode::Both,
+                }
+            }
+            Extra::FoliageDensity => config.graphics.foliage.density = value,
+            Extra::FoliageSightRange => config.graphics.foliage.view_distance = value,
         }
     }
 
@@ -151,6 +208,25 @@ mod test {
         assert_eq!(extra.next(50.0), 0.0);
         assert_eq!(extra.next(25.0), 30.0);
         assert_eq!(extra.next(70.0), 0.0);
+    }
+
+    /// The steps rise, which is what [`Extra::next`] counts on, and every one
+    /// reads back as written: a row that wrote a step it could not read back
+    /// would show another value than the one it chose.
+    #[test]
+    fn every_step_of_every_extra_reads_back_as_written() {
+        for extra in Extra::ALL {
+            let steps = extra.steps();
+            assert!(
+                steps.windows(2).all(|pair| pair[0] < pair[1]),
+                "{extra:?} does not rise"
+            );
+            let mut config = test_config();
+            for step in steps {
+                extra.set(&mut config, *step);
+                assert_eq!(extra.get(&config), *step, "{extra:?}");
+            }
+        }
     }
 
     /// The click counts from what is in effect, `config.yaml`'s value included,
