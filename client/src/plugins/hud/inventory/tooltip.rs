@@ -23,6 +23,7 @@ use packets::agent::character_data::{
 use packets::agent::pet::CosKind;
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::textdata::characterdata::CharacterDataRow;
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
@@ -408,8 +409,8 @@ fn mastery_lines(
         .collect()
 }
 
-/// What the COS arm needs to say of a pet: where its kind and its level come from, and the
-/// level of the player to judge the pet's by.
+/// What the arms for pets, for mounts and for transformations need: where the kind and the
+/// level of an animal come from, and the level of the player to judge them by.
 ///
 /// Together rather than three more parameters: `tooltip_lines` was already at six.
 #[derive(Clone, Copy)]
@@ -563,6 +564,92 @@ fn rent_block(under: String, ui_strings: &ClientUiStrings) -> [(String, Color); 
     [(heading.to_string(), HEADING_COLOR), (under, TEXT_COLOR)]
 }
 
+/// The animal that a scroll for a mount or a beast of burden calls: the one of its code or, when it
+/// lists stages, the one of the last stage that the player's level has come to, and of the first
+/// at the least. A stage counts only with a comma behind it, so the last number of a list is none
+/// [F OpenVSRO, e404152d5: CItemData::CollectReferences, CIFSlotWithHelp::AppendPetHelp].
+fn called_animal<'a>(row: &ItemDataRow, pets: PetContext<'a>) -> Option<&'a CharacterDataRow> {
+    let code = row.param_desc(1)?;
+    let named = |name: &str| -> Option<&'a CharacterDataRow> {
+        let table = pets.char_data.data()?;
+        table.values().find(|animal| animal.code_name() == name)
+    };
+    let Some(levels) = row.param_desc(2) else {
+        return named(code);
+    };
+    let (counted, _) = levels.rsplit_once(',')?;
+    let stages: Vec<_> = counted
+        .split(',')
+        .filter_map(|stage| {
+            let level: u8 = stage.parse().ok()?;
+            Some((level, named(&format!("{code}_{level}"))?))
+        })
+        .collect();
+    let reached = stages
+        .iter()
+        .rev()
+        .find(|(level, _)| u32::from(*level) <= pets.player_level);
+    reached.or(stages.first()).map(|(_, animal)| *animal)
+}
+
+/// What the scroll for a mount or a beast of burden says of the animal it calls: what it is, its
+/// HP and its pace, and of a beast of burden how much its bag holds
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendPetHelp].
+fn mount_scroll_lines(
+    row: &ItemDataRow,
+    pets: PetContext<'_>,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    if !row.is_cos_summon_scroll() {
+        return Vec::new();
+    }
+    let Some(animal) = called_animal(row, pets) else {
+        return Vec::new();
+    };
+    let (key, english) = match animal.cos_kind() {
+        Some(CosKind::Vehicle) => ("SN_TAB_VEHICLE", "Vehicle"),
+        Some(CosKind::Transport) => ("SN_TAB_CART", "Trans"),
+        _ => return Vec::new(),
+    };
+    let summon = ui_strings.get_or("UIIT_STT_ITEM_SUMMON", "Summon item");
+    let kind = ui_strings.get_or(key, english);
+    let hp = ui_strings.get_or("PARAM_HP", "HP");
+    let speed = ui_strings.get_or("PARAM_HSTE", "Moving speed");
+    // A whole number of metres is told with the word of the unit, a fraction with a plain "m".
+    let tenths = animal.run_speed().unwrap_or_default() as i32;
+    let pace = if tenths % 10 == 0 {
+        let unit = ui_strings.get_or("UIIT_STT_DISTANCE_UNIT", "m");
+        format!("{} {unit}", tenths / 10)
+    } else {
+        format!("{:.1} m", f64::from(tenths) / 10.0)
+    };
+    let mut lines = vec![
+        (format!("{summon}: {kind}"), HEADING_COLOR),
+        (format!("{hp} {}", animal.max_hp().unwrap_or_default()), TEXT_COLOR),
+        (format!("{speed} {pace}"), TEXT_COLOR),
+    ];
+    if animal.cos_kind() == Some(CosKind::Transport) {
+        let slots = ui_strings.get_or("UIIT_STT_SLOT_AMOUNT", "Maximum number of slots");
+        let room = animal.inventory_size().unwrap_or_default();
+        lines.push((format!("{slots} {room}"), TEXT_COLOR));
+    }
+    lines
+}
+
+/// What the scroll of a transformation says of the monster it makes its user look like
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendSpecialConsumableHelp].
+fn monster_line(
+    monster_ref_id: u32,
+    pets: PetContext<'_>,
+    names: &ClientTextNames,
+    ui_strings: &ClientUiStrings,
+) -> Option<(String, Color)> {
+    let monster = pets.char_data.get(&(monster_ref_id as i32))?;
+    let name = names.name(monster.name_key()?)?;
+    let label = ui_strings.get_or("UIIT_STT_MONSTER", "Monster");
+    Some((format!("{label} : {name}"), TEXT_COLOR))
+}
+
 fn tooltip_lines(
     item: &InventoryItem,
     row: Option<&ItemDataRow>,
@@ -631,6 +718,7 @@ fn tooltip_lines(
                 let probability = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
                 lines.push((format!("{what} {probability}: {percent}%"), TEXT_COLOR));
             }
+            lines.extend(mount_scroll_lines(row, pets, ui_strings));
         }
         ItemTypeData::MagicCube { elixir_count } => {
             lines.push((format!("Contains {elixir_count} elixirs"), TEXT_COLOR));
@@ -650,7 +738,10 @@ fn tooltip_lines(
             pets,
             ui_strings,
         )),
-        ItemTypeData::TransformScroll { .. } | ItemTypeData::Unknown => {}
+        ItemTypeData::TransformScroll { mask_ref_id } => {
+            lines.extend(monster_line(*mask_ref_id, pets, names, ui_strings));
+        }
+        ItemTypeData::Unknown => {}
     }
 
     // A blank line sets the requirement/origin footer off from the stats.
@@ -905,6 +996,7 @@ mod test {
     use super::*;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::magicoption::MagicOptionData;
+    use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
@@ -1066,6 +1158,110 @@ mod test {
         ];
         assert_eq!(lines, days);
         assert!(pet_hint(&scroll("-1"), nothing, &none, 50).is_empty());
+    }
+
+    /// The row of a scroll for a mount or a beast of burden that calls the animal `code`, with the
+    /// stages of its levels or "xxx" for none.
+    fn animal_scroll(code: &str, stages: &str) -> ItemDataRow {
+        let mut fields = vec![String::from("0"); 161];
+        for (column, value) in [(9, "3"), (10, "3"), (11, "3"), (12, "2")] {
+            fields[column] = value.into();
+        }
+        fields[119] = code.into();
+        fields[121] = stages.into();
+        crate::assets::textdata::test_row(fields)
+    }
+
+    /// The characterdata of animals that a scroll calls, each as (ref id, code name, TypeID4,
+    /// MaxHP, Speed2, InventorySize).
+    fn animal_rows(animals: &[(i32, &str, &str, &str, &str, &str)]) -> ClientCharacterData {
+        let rows = animals.iter().map(|&(ref_id, code, tid4, hp, speed, slots)| {
+            let mut fields = vec![String::from("0"); 105];
+            for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, tid4)] {
+                fields[column] = value.into();
+            }
+            for (column, value) in [(2, code), (47, speed), (59, hp), (61, slots)] {
+                fields[column] = value.into();
+            }
+            (ref_id, crate::assets::textdata::test_row(fields))
+        });
+        ClientCharacterData::from_table(CharacterData(rows.collect()))
+    }
+
+    /// The scroll of a mount tells what the animal is, its HP and its pace; one of a beast of
+    /// burden adds the room in its bag. A pace that is no whole number of metres has a decimal.
+    #[test]
+    fn a_scroll_of_a_mount_tells_its_hp_and_its_pace() {
+        let animals = animal_rows(&[
+            (2137, "COS_C_HORSE1", "1", "983", "90", "0"),
+            (2183, "COS_T_DONKEY", "2", "3933", "36", "32"),
+        ]);
+        let told = |code| {
+            let cos = roster(vec![]);
+            let pets = PetContext {
+                cos: &cos,
+                char_data: &animals,
+                player_level: 50,
+            };
+            let words = ClientUiStrings::default();
+            let lines = mount_scroll_lines(&animal_scroll(code, "xxx"), pets, &words);
+            lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+        };
+        let horse = ["Summon item: Vehicle", "HP 983", "Moving speed 9 m"];
+        assert_eq!(told("COS_C_HORSE1"), horse);
+        let donkey = [
+            "Summon item: Trans",
+            "HP 3933",
+            "Moving speed 3.6 m",
+            "Maximum number of slots 32",
+        ];
+        assert_eq!(told("COS_T_DONKEY"), donkey);
+    }
+
+    /// A scroll with stages calls the animal of the last stage that the player's level has come
+    /// to, and of the first at the least. The last number of the list is no stage.
+    #[test]
+    fn a_scroll_with_stages_calls_the_mount_that_the_players_level_reaches() {
+        let stages = animal_rows(&[
+            (1, "COS_C_OSTRICH_5", "1", "100", "90", "0"),
+            (2, "COS_C_OSTRICH_10", "1", "200", "90", "0"),
+            (3, "COS_C_OSTRICH_20", "1", "300", "90", "0"),
+            (4, "COS_C_OSTRICH_30", "1", "400", "90", "0"),
+        ]);
+        let scroll = animal_scroll("COS_C_OSTRICH", "5,10,20,30");
+        let hp_at = |level| {
+            let cos = roster(vec![]);
+            let pets = PetContext {
+                cos: &cos,
+                char_data: &stages,
+                player_level: level,
+            };
+            let lines = mount_scroll_lines(&scroll, pets, &ClientUiStrings::default());
+            lines[1].0.clone()
+        };
+        assert_eq!([1, 12, 99].map(hp_at), ["HP 100", "HP 200", "HP 300"]);
+    }
+
+    /// The scroll of a transformation says which monster its user looks like.
+    #[test]
+    fn a_transformation_scroll_names_the_monster_it_shows() {
+        let mut fields = vec![String::from("0"); 105];
+        fields[5] = "SN_MOB_TIGERWOMAN".into();
+        let row: CharacterDataRow = crate::assets::textdata::test_row(fields);
+        let monsters = ClientCharacterData::from_table(CharacterData([(1910, row)].into()));
+        let names = ClientTextNames::from_table(TextdataNames(
+            [("SN_MOB_TIGERWOMAN".to_string(), "Tiger Woman".to_string())].into(),
+        ));
+        let cos = roster(vec![]);
+        let pets = PetContext {
+            cos: &cos,
+            char_data: &monsters,
+            player_level: 1,
+        };
+        let words = ClientUiStrings::default();
+        let told = monster_line(1910, pets, &names, &words);
+        assert_eq!(told, Some(line("Monster : Tiger Woman", TEXT_COLOR)));
+        assert_eq!(monster_line(7, pets, &names, &words), None);
     }
 
     /// Route 1: the slot's ref matches a pet on the roster, so the wire's own
