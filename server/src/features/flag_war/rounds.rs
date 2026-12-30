@@ -1,7 +1,7 @@
 //! When there is a flag war, who registers for it, and what everybody is told of it.
 
 use packets::agent::barena::ArenaKind;
-use packets::agent::flagwar::{FlagWarNotice, FlagWarRequest, FlagWarUpdate};
+use packets::agent::flagwar::{FlagWarNotice, FlagWarOffer, FlagWarRequest, FlagWarUpdate};
 use packets::Packet;
 
 use super::{game, notify};
@@ -89,19 +89,19 @@ pub fn hurry(world: &mut World) -> bool {
     true
 }
 
-/// What the character `uid` may do at the NPC `npc`: nothing, register, or take that back.
-pub(super) fn takes(world: &World, uid: u32, npc: u32) -> u8 {
+/// What the character `uid` can ask for at the NPC `npc`.
+pub(super) fn offer(world: &World, uid: u32, npc: u32) -> Option<FlagWarOffer> {
     /// `NPC_CH_EVENT_KISAENG1`, of which each town has one.
     const HOST: u32 = 3_861;
-    let is_host = world.npc(npc).is_some_and(|npc| npc.ref_id == HOST);
-    let who = world
-        .player(uid)
-        .filter(|_| is_host && game::has_world(world));
-    who.map_or(0, |player| {
-        let round = world.state::<Rounds>().on.as_ref();
-        let id = player.character.id;
-        1 + u8::from(round.is_some_and(|round| round.entries.contains(&id)))
-    })
+    let is_host = world.npc(npc)?.ref_id == HOST;
+    let id = world.player(uid)?.character.id;
+    let round = world.state::<Rounds>().on.as_ref();
+    let is_registered = round.is_some_and(|round| round.entries.contains(&id));
+    let offer = match is_registered {
+        true => FlagWarOffer::Withdraw,
+        false => FlagWarOffer::Register,
+    };
+    (is_host && game::has_world(world)).then_some(offer)
 }
 
 /// 0x74B2: the character registers, or takes that back.

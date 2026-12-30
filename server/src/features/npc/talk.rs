@@ -3,6 +3,7 @@
 
 use bytes::{BufMut, BytesMut};
 use packets::agent::entity_spawn::{SpawnKind, STRUCTURE_DESTROYED};
+use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::prelude::{
     CloseTalkRequest, CloseTalkResponse, SelectEntityRequest, SelectEntityResponse, TalkRequest,
     TalkResponse, TALK_OPTION_WITH_EXTRA,
@@ -74,7 +75,7 @@ fn select(
         let gate = monster::gate_of(world, ref_id);
         tail.put_u16_le(gate.map_or(STRUCTURE_DESTROYED, |(_, gate)| gate.state));
     }
-    tail.put_u8(world.flag_war(character, uid));
+    tail.put_u8(FlagWarOffer::byte(world.flag_war(character, uid)));
     if world.refdata().fortress_of(ref_id).is_some() {
         tail.put_i16_le(world.tax_percent(ref_id, None));
     }

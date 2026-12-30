@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::guild::GuildMember;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
@@ -98,7 +99,7 @@ pub struct Registrar {
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
-    flag_war: Option<fn(&World, u32, u32) -> u8>,
+    flag_war: Option<fn(&World, u32, u32) -> Option<FlagWarOffer>>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -874,11 +875,10 @@ impl Registrar {
         self.greetings.push(greeting);
     }
 
-    /// What the NPC `npc` takes from the character `uid` for Capture the Flag, by their unique
-    /// ids: 1 its registration, 2 its wish to take that back, 0 neither. It stands behind what
-    /// the NPC offers too (0xB045) [F OpenVSRO, e404152d5].
-    pub fn flag_war(&mut self, takes: fn(&World, uid: u32, npc: u32) -> u8) {
-        let other = self.flag_war.replace(takes);
+    /// What the NPC `npc` has of Capture the Flag for the character `uid`, by their unique ids.
+    /// It stands behind what the NPC offers too (0xB045) [F OpenVSRO, e404152d5].
+    pub fn flag_war(&mut self, offer: fn(&World, uid: u32, npc: u32) -> Option<FlagWarOffer>) {
+        let other = self.flag_war.replace(offer);
         assert!(other.is_none(), "two modules have Capture the Flag");
     }
 
@@ -1626,11 +1626,10 @@ impl World {
         modules.flat_map(|topics| topics(self, uid, npc)).collect()
     }
 
-    /// What the NPC `npc` takes from the character `uid` for Capture the Flag
+    /// What the NPC `npc` has of Capture the Flag for the character `uid`
     /// ([`Registrar::flag_war`]).
-    pub(crate) fn flag_war(&self, uid: u32, npc: u32) -> u8 {
-        let takes = self.registrar().flag_war;
-        takes.map_or(0, |takes| takes(self, uid, npc))
+    pub(crate) fn flag_war(&self, uid: u32, npc: u32) -> Option<FlagWarOffer> {
+        self.registrar().flag_war?(self, uid, npc)
     }
 
     /// Tells the modules that the character `uid` selected the NPC `npc`

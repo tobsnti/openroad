@@ -27,6 +27,7 @@ use std::io::Read;
 
 use crate::agent::barena::ArenaOffer;
 use crate::agent::cursor::{put_string, Cursor};
+use crate::agent::flagwar::FlagWarOffer;
 use crate::agent::guild_war::GuildWarStartRequest;
 use crate::agent::job::Job;
 use crate::region::is_dungeon;
@@ -1216,6 +1217,14 @@ impl SelectEntityResponse {
             .first_chunk()
             .filter(|_| options.contains(&Self::ARENA))?;
         Some(ArenaOffer::from_word(u16::from_le_bytes(*word)))
+    }
+
+    /// What the NPC has of Capture the Flag. A winch has nothing of it.
+    pub fn flag_war(&self) -> Option<FlagWarOffer> {
+        let options = self.talk_options();
+        let is_npc = self.tail.first() == Some(&0) && !options.contains(&Self::WINCH);
+        let byte = self.tail.get(2 + options.len()).filter(|_| is_npc)?;
+        FlagWarOffer::from_byte(*byte)
     }
 
     /// The tax in percent of the fortress that the NPC belongs to, one byte behind its options
@@ -4811,6 +4820,26 @@ mod test {
         }
         assert_eq!(answer(&[0, 1, 0x18, 0, 4, 0]).arena(), None);
         assert_eq!(answer(&[0, 1, 0x21, 0]).arena(), None);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn an_npc_may_have_capture_the_flag() {
+        let offer = |tail: &'static [u8]| {
+            let answer = SelectEntityResponse {
+                result: 1,
+                unique_id: 7,
+                tail: Bytes::from_static(tail),
+            };
+            answer.flag_war()
+        };
+        for offered in [FlagWarOffer::Register, FlagWarOffer::Withdraw] {
+            let tail = vec![0, 1, 5, FlagWarOffer::byte(Some(offered))];
+            assert_eq!(offer(tail.leak()), Some(offered));
+        }
+        assert_eq!(offer(&[0, 1, 5, 0]), None);
+        assert_eq!(offer(&[0, 1, 0x1F, 2, 0, 0]), None, "a winch");
+        assert_eq!(offer(&[1, 5, 2, 9]), None, "a player");
     }
 
     /// Witness: the answers of a vSRO server to a click on two NPCs, one of a town with a fortress

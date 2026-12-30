@@ -21,7 +21,7 @@ pub(crate) fn register(r: &mut Registrar) {
     rounds::register(r);
     game::register(r);
     r.handle(rounds::request, Phases::GAME);
-    r.flag_war(rounds::takes);
+    r.flag_war(rounds::offer);
 }
 
 fn notify(world: &mut World, uid: u32, notice: FlagWarNotice) {

@@ -19,8 +19,8 @@ use crate::features::testing::client::select;
 use crate::features::testing::fight::{self, armed, attack, over, refused};
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
-    arrive, character, enter, found_party, frames, npc_row, opcodes, own_record, row, send, shard,
-    steps, REGION,
+    arrive, character, enter, found_party, frames, npc, npc_row, opcodes, own_record, row, send,
+    shard, steps, REGION,
 };
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
@@ -205,12 +205,6 @@ fn kills(world: &mut World, session: SessionId, target: u32) {
         world.step();
     }
     panic!("it lives");
-}
-
-/// The NPC of the model `ref_id`.
-fn npc(world: &World, ref_id: u32) -> u32 {
-    let (uid, _) = world.npcs().find(|(_, npc)| npc.ref_id == ref_id).unwrap();
-    uid
 }
 
 /// The monster of the arena, if it lives.

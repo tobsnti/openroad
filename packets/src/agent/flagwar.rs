@@ -15,6 +15,26 @@ use sro_macro_derive::*;
 
 use crate::agent::barena::ArenaSide;
 
+/// What an NPC has of Capture the Flag for who clicks on it: a byte right behind its options in
+/// 0xB045, 0 for nothing [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlagWarOffer {
+    Register = 1,
+    /// The player is registered and can take that back.
+    Withdraw = 2,
+}
+
+impl FlagWarOffer {
+    pub fn byte(offer: Option<Self>) -> u8 {
+        offer.map_or(0, |offer| offer as u8)
+    }
+
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        let mut offers = [Self::Register, Self::Withdraw].into_iter();
+        offers.find(|offer| *offer as u8 == byte)
+    }
+}
+
 /// 0x74B2 — client → server. The player registers itself, or takes that back if it is
 /// registered.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, Default, PartialEq)]
