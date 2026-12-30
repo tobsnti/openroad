@@ -431,7 +431,7 @@ graphics:
   # not its cost - the shader still marches. The low tier has no reflection to
   # switch.
   # The depth cues read the camera's depth prepass to measure how much water a
-  # pixel looks through: `shore_fade` is the column, in world units, over which
+  # pixel looks through: `shore_fade` is the depth, in world units, over which
   # the surface fades into what is behind it instead of cutting the terrain on a
   # hard line, and `absorption` (0..1) is how fast the light coming through is
   # swallowed - toward the colour of your own water texture, not a value here.
@@ -440,7 +440,7 @@ graphics:
   # water:
     # quality: high
     # reflection: true
-    # shore_fade: 24.0
+    # shore_fade: 30.0
     # absorption: 1.0
     # How fast the surface flows, as a multiple of the speed the original's own
     # shader was written for (its header names the UV/sec scroll it uploads).
