@@ -224,6 +224,7 @@ impl Tables<'_> {
             skill_exp: exp(reward.skill_exp)?,
             skill_points: reward.skill_points,
             shrine_points: shrine_points(reward)?,
+            berserk_level: reward.berserk_level,
             items,
             choice,
         };

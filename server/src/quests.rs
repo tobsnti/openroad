@@ -91,6 +91,8 @@ pub struct Quest {
     /// The points it gives for a shrine, if it is a quest of the war of the jobs for them. It
     /// keeps the character in its job until it is over [F OpenVSRO, e404152d5].
     pub shrine_points: Option<(Shrine, u32)>,
+    /// The level that the berserk of the character gets, 0 where it keeps the one it has.
+    pub berserk_level: u8,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
     /// What the character gets one of, which it chooses.

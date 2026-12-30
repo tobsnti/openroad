@@ -38,6 +38,10 @@ use crate::{LoadError, Row, Table};
 /// fight for, and its code name: the texts of all 30 rows that name one say "AP"
 /// and the same number. `QNO_SD_GU_004`: `[14]=100 [15]=TEMPLE_ANUBIS` vs
 /// "AP 100".
+/// Column 16 **[V]** is the level that the berserk of the character gets
+/// [F OpenVSRO, e404152d5]. 8 rows have one, each the last quest of a part of the Hwan
+/// chain: `QNO_CH_HWAN_1_6` has `[16]=1`, `QNO_CH_HWAN_2_6` 2, `QNO_SD_HW_018` 3 and
+/// `QNO_SD_HW_020` 4.
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["refqusetreward.txt"], columns = 25)]
 pub struct QuestRewardRow {
@@ -53,7 +57,8 @@ pub struct QuestRewardRow {
     pub skill_points: u32,
     pub shrine_points: u32,
     pub shrine: String,
-    #[row(skip = 2)]
+    pub berserk_level: u8,
+    #[row(skip = 1)]
     pub choose_one: bool,
 }
 
