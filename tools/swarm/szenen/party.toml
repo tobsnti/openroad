@@ -1,0 +1,30 @@
+# Parties: every fourth bot founds a party with the bot after it, asks the next two in, says a line to the party and
+# whispers to the first; the three come in, say a line to the party and leave a few seconds later. Twenty seconds on the
+# leader does it again. For the packets of a party (0x7060, 0x7062, 0x3080, 0x3065, 0x3864, 0x7061) under load.
+# The server asks only who stands within 600 units (`server/src/question.rs`), and founds a party only for a character
+# of level 5 or more (`server/src/features/party/roster.rs`): the bench's characters are of level 10, and
+# `swarm welt --per-square 4` puts each four bots in one square of the server's sight, 320 units a side.
+name = "party"
+region = 25000
+x = 969
+y = 0
+z = 1419
+
+[[ablauf]]
+name = "leader"
+every = 4
+at = 1.0
+each = 0.1
+steps = [
+    { found = 1 },
+    { invite = 2 },
+    { invite = 3 },
+    { say_party = "Welcome to the party" },
+    { whisper = { to = 1, say = "Thanks for coming" } },
+    { pause = 20.0 },
+]
+
+[[ablauf]]
+name = "member"
+each = 0.1
+steps = [{ wait = 0x3065 }, { say_party = "Hello all" }, { pause = 3.0 }, "leave"]
