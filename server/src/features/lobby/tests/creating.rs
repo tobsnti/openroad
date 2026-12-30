@@ -3,9 +3,10 @@ use std::path::Path;
 use packets::agent::entity_spawn::{parse_single_spawn, SpawnKind};
 
 use super::*;
-use crate::features::lobby::creation::{self, outfit, CHINA};
+use crate::features::lobby::creation::{self, outfit, ORIGINS};
 use crate::features::testing::{enter, join, teleport};
 use crate::ground::Ground;
+use crate::refdata::CHINA;
 use crate::store::{AccountId, Character, Item};
 use crate::walk::distance;
 
@@ -63,18 +64,44 @@ fn a_new_character_starts_around_a_place() {
     assert!(around > 0);
 }
 
+/// Bela from Europe, in no armour.
+fn european(weapon: u32) -> CharacterCreate {
+    CharacterCreate {
+        ref_obj_id: EUROPEAN,
+        chest: 0,
+        pants: 0,
+        boots: 0,
+        weapon,
+        ..wish("Bela")
+    }
+}
+
+/// [F OpenVSRO, e404152d5]
+#[test]
+fn a_european_starts_in_europe_with_its_own_masteries() {
+    let (mut world, s) = lobby();
+    assert_eq!(create(&mut world, s, european(EUROPEAN_SWORD)), [1, 1]);
+    let bela = world.characters(s).nth(1).unwrap();
+    let at = bela.position;
+    assert!([0x6B4F, 0x694D].contains(&at.region), "{at:?}");
+    let masteries: Vec<_> = (513..=518).map(|id| (id, 0)).collect();
+    assert_eq!(bela.masteries, masteries);
+}
+
 #[test]
 fn the_weapon_decides_what_is_in_the_other_hand() {
-    for (weapon, off_hand) in [
-        (SWORD, Some((SHIELD, 1))),
-        (BOW, Some((ARROWS, 250))),
-        (SPEAR, None),
+    let chinese = |weapon| CharacterCreate {
+        weapon,
+        ..wish("Bela")
+    };
+    for (wish, off_hand) in [
+        (chinese(SWORD), Some((SHIELD, 1))),
+        (chinese(BOW), Some((ARROWS, 250))),
+        (chinese(SPEAR), None),
+        (european(EUROPEAN_SWORD), Some((EUROPEAN_SHIELD, 1))),
+        (european(CROSSBOW), Some((BOLTS, 250))),
     ] {
         let (mut world, s) = lobby();
-        let wish = CharacterCreate {
-            weapon,
-            ..wish("Bela")
-        };
         assert_eq!(create(&mut world, s, wish), [1, 1]);
         let bela = world.characters(s).nth(1).unwrap();
         let held = bela.equipment.iter().find(|item| item.slot == 7);
@@ -278,7 +305,13 @@ fn the_client_offers_nothing_that_is_refused() {
             }
         }
     }
-    for (code, _) in [creation::SHIELD, creation::ARROWS] {
+    let shields = ORIGINS.map(|origin| origin.shield);
+    for code in [
+        shields[0],
+        shields[1],
+        creation::ARROWS.0,
+        creation::BOLTS.0,
+    ] {
         item(code);
     }
 }

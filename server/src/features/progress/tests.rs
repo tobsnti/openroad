@@ -8,7 +8,7 @@ use packets::agent::ingame::{
 };
 
 use super::api::grant_exp as grant;
-use crate::features::testing::{character, frames, row, send, shard, wire};
+use crate::features::testing::{character, frames, row, send, shard, wire, EUROPEAN, MODEL};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{Event, Reason, SessionId, World};
@@ -182,6 +182,29 @@ fn the_masteries_of_a_chinese_character_add_up_to_330_at_most() {
     assert_eq!(raise(&mut world, s, 273, 1), mastery_refused(0x3805));
 }
 
+/// [V original server]
+#[test]
+fn the_masteries_of_a_european_add_up_to_twice_its_level_and_to_240_at_most() {
+    for (level, [first, second], rises) in [
+        (10, [10, 9], true),
+        (10, [10, 10], false),
+        (125, [120, 119], true),
+        (125, [120, 120], false),
+    ] {
+        let hero = Character {
+            ref_id: EUROPEAN,
+            level,
+            masteries: vec![(513, first), (514, second), (515, 0)],
+            ..hero()
+        };
+        let (mut world, s, uid) = entered(hero, "", &[]);
+        let answer = raise(&mut world, s, 515, 1);
+        assert_eq!(answer == mastery_refused(0x3805), !rises);
+        let masteries = &world.player(uid).unwrap().character.masteries;
+        assert_eq!(masteries[2], (515, u8::from(rises)));
+    }
+}
+
 /// A skilldata row of 119 columns: service 1, id, group, level, the mastery
 /// it asks and its level, the SP it costs, and `more` at their columns.
 fn skill(
@@ -218,6 +241,29 @@ fn learned(sp: u32, id: u32, max_hp: u32) -> Told {
     };
     let ack = SkillLearnResponse::Success { ref_skill_id: id };
     (vec![wire(sp), wire(ack)], Some(max_hp))
+}
+
+/// Skilldata column 47: 0 is for the Chinese, 1 for the Europeans and 3 for both.
+#[test]
+fn a_skill_is_for_its_own_country() {
+    let rows = ["0", "1", "3"].map(|race| {
+        let (id, group) = (format!("90{race}"), format!("18{race}"));
+        skill(&id, &group, "1", ("257", "1"), "1", &[(47, race)])
+    });
+    for (ref_id, own) in [(MODEL, 900), (EUROPEAN, 901)] {
+        let hero = Character {
+            ref_id,
+            skill_points: 10,
+            masteries: vec![(257, 7)],
+            ..hero()
+        };
+        let (mut world, s, uid) = entered(hero, "", &rows);
+        for id in [900, 901, 903] {
+            learn(&mut world, s, id);
+        }
+        let skills = &world.player(uid).unwrap().character.skills;
+        assert_eq!(skills[..], [own, 903]);
+    }
 }
 
 /// The original's rules for a skill [V original server], for a hero at level
