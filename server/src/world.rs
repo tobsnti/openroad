@@ -1197,7 +1197,8 @@ impl World {
         self.session_on(account).is_some() || self.sessions.values().any(loading)
     }
 
-    /// The session that is logged in to `account`. For the penalties.
+    /// The session that is logged in to `account`. For the penalties and the goods with the
+    /// merchant.
     pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
         self.saving.holder(account)
     }

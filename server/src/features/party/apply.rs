@@ -140,8 +140,7 @@ fn leader_to_ask(world: &World, uid: u32, number: u32) -> Result<(u32, SessionId
         return Err(ALREADY_ASKED);
     }
     let (leader, _) = entry.leader(world).ok_or(CANT_FIND_ENTRY)?;
-    let mut players = world.players();
-    let leader = players.find(|(_, player)| player.character.id == leader.character);
+    let leader = world.player_of(leader.character);
     let (uid, player) = leader.ok_or(CANT_FIND_CREATOR)?;
     Ok((uid, player.session))
 }
