@@ -10,7 +10,8 @@
 use packets::agent::pet::MonsterCaught;
 use packets::Packet;
 
-use super::tools;
+use super::{tools, trial};
+use crate::features::combat::api::hold;
 use crate::monster::Monster;
 use crate::refdata::Snare;
 use crate::registrar::Registrar;
@@ -122,8 +123,12 @@ fn leaves(world: &mut World, uid: u32) {
     }
 }
 
-/// The `monster` stepped into the snare `uid`.
+/// The `monster` stepped into the snare `uid`. In one for a trial it only stands still for a while.
 fn spring(world: &mut World, uid: u32, object: &SkillObject, monster: u32) {
+    if let Some(stands) = trial::stands(world, object.caster, object.skill) {
+        world.remove_skill_object(uid);
+        return hold(world, monster, world.steps() + steps(stands));
+    }
     let caught = tools::sprung(world, object.caster, object.skill);
     if caught {
         // The client shows what the skill of the snare does, so this comes before that is gone.

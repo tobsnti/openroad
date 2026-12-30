@@ -13,7 +13,7 @@ use packets::agent::quest::{
 };
 
 use super::foe::come_up;
-use super::{catch, journal, snare};
+use super::{catch, journal, snare, trial};
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
 use crate::quests::{Foe, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
@@ -76,10 +76,14 @@ fn needed(world: &World, uid: u32, item: u32) -> Option<(&Quest, &Tool)> {
     })
 }
 
-/// The tool that `item` is for the character `uid`, or the key of what its client shows if
-/// it cannot be used now.
-fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
+/// Whether the tool `item` is gone when the character `uid` uses it now, or the key of what its
+/// client shows if it cannot be used.
+fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     let character = &world.player(uid).ok_or(CANNOT)?.character;
+    let skill = world.refdata().skill_of_item(item);
+    if skill.is_some_and(|skill| trial::stands(world, uid, skill).is_some()) {
+        return snare::fits(world, uid, item).map(|()| true);
+    }
     let Some((_, tool)) = needed(world, uid, item) else {
         let quests = world.refdata().quests().iter();
         let taken = quests.filter(|quest| journal::state(world, uid, quest.id).is_some());
@@ -105,7 +109,7 @@ fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
         return Err(tool.no_room.as_deref().unwrap_or(FULL));
     }
     snare::fits(world, uid, item)?;
-    Ok(tool)
+    Ok(!tool.stays())
 }
 
 /// Whether one of the tools `item` is gone when the character `uid` uses it now. If it
@@ -115,7 +119,7 @@ fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
         return thrown;
     }
     let text = match can(world, uid, item) {
-        Ok(tool) => return Ok(!tool.stays()),
+        Ok(gone) => return Ok(gone),
         Err(text) => text.to_owned(),
     };
     tell(world, uid, Some(text));

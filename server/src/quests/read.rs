@@ -376,6 +376,7 @@ impl Tables<'_> {
             calm: text(calm)?,
             takes: self.parcel(takes)?,
             gives: self.parcel(gives)?,
+            stands: listed(stands).map_or(Ok(0), time)? * 1_000,
         };
         Ok(Some((line, trial)))
     }
