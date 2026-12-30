@@ -20,7 +20,8 @@ use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::guild::{GuildMember, UnionGuild};
+use packets::agent::guild::GuildMember;
+use packets::agent::guild_union::UnionGuild;
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
@@ -330,7 +331,8 @@ pub fn update_guild_letter(
 
 #[cfg(test)]
 mod test {
-    use packets::agent::guild::{GuildData, UnionData};
+    use packets::agent::guild::GuildData;
+    use packets::agent::guild_union::UnionData;
 
     use super::*;
     use crate::plugins::hud::community::guild::test::{member, record};
