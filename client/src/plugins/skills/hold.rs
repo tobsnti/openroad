@@ -213,4 +213,42 @@ mod tests {
         assert!(up.distance(Vec3::Y) < 1e-4, "the fire burns towards {up}");
         assert_eq!(glow, Transform::default());
     }
+
+    /// A ring beside a hand, and the eyes in a hat.
+    #[test]
+    fn what_is_beside_a_bone_does_not_turn_with_it_unless_it_is_pinned() {
+        let sheet = ClientSkillEffects::from_emissions(&[
+            ["RING", "ACT_L", "ring.efp", "Bip01 R Hand"],
+            ["EYES", "ACT_L", "eyes.efp", "#Bip01 Head"],
+        ]);
+        let off = Vec3::new(1.0, 5.0, 2.0);
+        let turned = Transform::from_rotation(Quat::from_rotation_y(1.0));
+        let body = GlobalTransform::from(turned.with_scale(SRO_MIRROR));
+        let tilted = Quat::from_rotation_z(2.0);
+        let bone = body * Transform::from_xyz(0.0, 10.0, 0.0).with_rotation(tilted);
+        let skeleton = SkeletonBinding {
+            bones: default(),
+            bind_poses: default(),
+        };
+        let mut world = World::new();
+        let on_body = world.spawn((body, skeleton)).id();
+        let on_bone = world.spawn((bone, ChildOf(on_body))).id();
+        let [ring, eyes] = ["RING", "EYES"].map(|skill| {
+            let place = Transform::from_translation(off);
+            let effect = world.spawn((place, ChildOf(on_bone))).id();
+            let mut emission = sheet.get(skill).unwrap().emissions[0].clone();
+            emission.start_offset = off;
+            hold(&mut world.commands().entity(effect), &emission);
+            effect
+        });
+        world.flush();
+
+        world.run_system_once(keep_off_bones).unwrap();
+        for (effect, directions) in [(ring, body), (eyes, bone)] {
+            let place = bone * *world.get::<Transform>(effect).unwrap();
+            let is = place.translation() - bone.translation();
+            let expected = directions.affine().transform_vector3(off);
+            assert!(is.distance(expected) < 1e-4, "{is} instead of {expected}");
+        }
+    }
 }

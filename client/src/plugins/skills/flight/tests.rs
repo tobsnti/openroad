@@ -306,6 +306,17 @@ fn a_blade_goes_through_all_whom_it_strikes() {
     assert_eq!(stage.places("skill impact: burst.efp"), [first, second]);
 }
 
+/// The right hand of who looks along -Z is on the side of +x.
+#[test]
+fn a_cut_is_on_the_victim_and_rolled_to_the_right_of_its_caster() {
+    let mut stage = Stage::new(&[&[(13, "AT_DMG_POS"), (18, "cut.efp"), (25, "SCT_RUT,90")]]);
+    stage.pass(0.6);
+    let (cut, place) = stage.seen("skill effect: cut.efp")[0];
+    assert_eq!(place, Vec3::NEG_Z * 50.0);
+    let up = stage.app.world().get::<Transform>(cut).unwrap().rotation * Vec3::Y;
+    assert!(up.distance(Vec3::X) < 1e-4, "{up}");
+}
+
 /// It leaves to the far side of the victim, and does not burst at the caster.
 #[test]
 fn what_is_drawn_out_of_a_victim_swings_round_to_the_caster() {

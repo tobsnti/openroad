@@ -1060,6 +1060,68 @@ mod tests {
         assert_eq!(read.collect::<Vec<_>>(), expected);
     }
 
+    /// An arrow is in the hand until the second row sends it off in a bow. The third shows
+    /// nothing, and puts out what has the number 4.
+    #[test]
+    fn a_row_says_how_what_is_held_goes_on() {
+        let skill = "SKILL_CH_BOW_CHAIN_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let rows: [&[(usize, &str)]; 3] = [
+            &[
+                (2, "READY"),
+                (7, "3"),
+                (12, "200"),
+                (13, "AT_LOOP"),
+                (18, "arrow.bsr"),
+            ],
+            &[
+                (2, "SHOT"),
+                (3, "1"),
+                (9, "3"),
+                (12, "300,-1"),
+                (13, "AT_MOV_1TAR"),
+                (14, "MOV_UPR,0,300,400"),
+                (15, "500,-30,30"),
+                (18, "arrow.bsr"),
+            ],
+            &[(2, "SHOT"), (3, "2"), (10, "4"), (18, "none")],
+        ];
+        let rows = rows.map(|cells| row(&[&[(1, skill)][..], cells].concat(), 28));
+        let rows = rows.join("\n");
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{rows}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let skill = &table.skills[0];
+        let read = skill.emissions.iter();
+        let read = read.map(|row| (row.id, row.sends, row.fade, row.speed, row.arc));
+        let bow = Arc {
+            height: 0.5,
+            lean: [-30.0_f32, 30.0].map(f32::to_radians),
+        };
+        let expected = [
+            (3, 0, [200, 0], [0.0, 0.0], None),
+            (0, 3, [300, -1], [300.0, 400.0], Some(bow)),
+        ];
+        assert_eq!(read.collect::<Vec<_>>(), expected);
+        let end = SkillEnd {
+            phase: EffectPhase::Shot,
+            start_event: 2,
+            id: 4,
+        };
+        assert_eq!(skill.ends, [end]);
+    }
+
+    #[test]
+    fn a_cut_is_rolled_a_full_turn_and_tipped_after_that() {
+        let rolled = |degrees| match parse_cut(&format!("SCT_RUT,{degrees}")) {
+            Some(Cut::Rolled(turn)) => (turn * Vec3::new(1.0, 2.0, 3.0)).round(),
+            other => panic!("{degrees}: {other:?}"),
+        };
+        let expected = [[1.0, 2.0, 3.0], [-2.0, 1.0, 3.0], [1.0, -3.0, 2.0]];
+        assert_eq!([0, 90, 450].map(rolled), expected.map(Vec3::from));
+        assert_eq!(parse_cut("SCT_RUT,-1"), Some(Cut::ByWeapon));
+    }
+
     /// End-to-end check of the skill table load path against the real
     /// archive: read from Media.pk2, decode, parse, and verify anchor facts.
     #[test]
