@@ -6,6 +6,7 @@ pub mod bind;
 pub mod build;
 pub mod command;
 pub mod fade;
+pub mod flipbook;
 pub mod focus;
 pub mod gauge;
 pub mod lattice;
