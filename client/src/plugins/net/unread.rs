@@ -33,6 +33,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0x7110, "GuildWarStartRequest"),
     // An effect on the monster that a trap holds, which comes next.
     (0x30DC, "QuestCatchResult"),
+    // The client has no player for the scenes of the user's own files yet; the server lets nobody
+    // strike the character for as long as one is told to last.
+    (0x3CA2, "QuestScene"),
 ];
 
 /// Logs a decoded packet whose type nothing reads: `warn` on the first frame

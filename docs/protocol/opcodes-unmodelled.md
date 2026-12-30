@@ -13,7 +13,7 @@ Cross-checked both ways:
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
 
-**77 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
+**76 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
 unexplored surface, not a defect list: an opcode the original dispatches may still be dead in
 practice.
 
@@ -25,7 +25,7 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-1 of the 77 already have captured frames in `packet_dump/`, so they are measurable today
+1 of the 76 already have captured frames in `packet_dump/`, so they are measurable today
 without a server session. The counts here are what a single tree held when the table was
 written; a sweep over every dump tree can be much larger — `0x70EA` stood at 2 and turned out
 to have 118:
