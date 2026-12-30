@@ -114,7 +114,7 @@ fn a_caught_monster_goes_after_its_owner_from_where_it_stood() {
 #[test]
 fn a_throw_that_cannot_hit_is_told_why() {
     let far = "1933\t25000\t1279.0\t0.0\t1419.0\r\n";
-    let near = "1954\t25001\t979.0\t0.0\t1419.0\r\n";
+    let near = "1954\t25000\t979.0\t0.0\t1419.0\r\n";
     let (mut world, [(hero, uid), (_, ada)]) = scene(&[far, near].concat());
     let throw = |world: &mut World| world.catch(uid, PREY, CAPTIVE);
     assert_eq!(throw(&mut world), Catch::NoTarget);

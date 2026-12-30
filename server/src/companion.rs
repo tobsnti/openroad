@@ -347,7 +347,7 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         *owner_bytes = owner_bytes.map(|(job, murderer, _)| (job, murderer, model));
     }
     let speeds = speeds(world, uid, companion);
-    SpawnedEntity {
+    let mut shown = SpawnedEntity {
         ref_id: companion.ref_id,
         unique_id: uid,
         position: ground.place(companion.walk, companion.position).into(),
@@ -371,7 +371,9 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         talk_options: Vec::new(),
         interaction: Some(Interaction::default()),
         kind,
-    }
+    };
+    world.complete_companion(uid, &mut shown);
+    shown
 }
 
 #[cfg(test)]

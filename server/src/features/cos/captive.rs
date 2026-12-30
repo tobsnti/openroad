@@ -20,7 +20,7 @@ use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.captives(catch, leads, part_with);
-    r.on_death(|world, death| lose_all(world, death.uid));
+    r.on_interrupt(lose_all);
     r.on_leave(leaves);
 }
 
@@ -130,8 +130,12 @@ pub(super) fn dies(world: &mut World, led: u32) {
     world.captive_lost(owner, model, CaptiveLost::Died);
 }
 
-/// The character `uid` died, and what it leads goes.
+/// The character `uid` died, whatever of, and what it leads goes. Who only asks to log out
+/// keeps it until it leaves.
 fn lose_all(world: &mut World, uid: u32) {
+    if !world.player(uid).is_some_and(|player| player.dead) {
+        return;
+    }
     for (led, model) in led(world, uid) {
         go(world, uid, led);
         world.captive_lost(uid, model, CaptiveLost::OwnerDied);

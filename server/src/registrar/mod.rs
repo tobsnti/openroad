@@ -105,6 +105,7 @@ pub struct Registrar {
     /// By the group's number on the wire.
     letter_groups: BTreeMap<u8, LetterGroup>,
     looks: Vec<Look>,
+    companion_looks: Vec<Look>,
     item_looks: Vec<ItemLook>,
     boosts: Vec<Boost>,
     records: Vec<Box<Record>>,
@@ -540,6 +541,12 @@ impl Registrar {
     /// the character already hears of a change from the module's packets.
     pub fn look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
         self.looks.push(look);
+    }
+
+    /// Calls `look` when the companion `uid` comes into the sight of a client, to fill in
+    /// what the module knows of it, as [`Self::look`] does for a character.
+    pub fn companion_look(&mut self, look: fn(&World, uid: u32, &mut SpawnedEntity)) {
+        self.companion_looks.push(look);
     }
 
     /// Calls `look` when a client is sent the record of an item that somebody
@@ -1930,6 +1937,14 @@ impl World {
     /// record others are shown of it ([`Registrar::look`]). For the sight.
     pub(crate) fn complete_look(&self, uid: u32, shown: &mut SpawnedEntity) {
         for look in &self.registrar().looks {
+            look(self, uid, shown);
+        }
+    }
+
+    /// The same for the companion `uid` ([`Registrar::companion_look`]). For
+    /// [`crate::companion`].
+    pub(crate) fn complete_companion(&self, uid: u32, shown: &mut SpawnedEntity) {
+        for look in &self.registrar().companion_looks {
             look(self, uid, shown);
         }
     }

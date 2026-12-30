@@ -554,6 +554,9 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
   character's head: in the suit of a job its alias. A list that names a character it does not
   want to give away takes this one, as that of a party does.
 
+A companion has such a record too, and `r.companion_look(look)` is asked of its unique id. So
+the potion of growth puts its skill among the buffs of the pet it works on.
+
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
 keeps of every item. A module that keeps more of one, such as the companion behind a summoner,
