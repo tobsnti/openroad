@@ -918,6 +918,9 @@ pub(crate) enum ExtraRow {
     /// answer to "can I have DLSS": it needs no vendor and no SDK, and it
     /// works on every backend we run on.
     RenderScale,
+    /// `window_settings.fps_limit`: the cap on the frame rate while the window
+    /// has focus, 0 for none. Live (`frame_pacing`).
+    FpsLimit,
     /// The graphics preset (`graphics.preset`): the one row that moves every
     /// other value at once, which is what a weak machine needs first.
     ///
@@ -930,9 +933,10 @@ pub(crate) enum ExtraRow {
     Preset,
 }
 
-const EXTRA_ROWS: [ExtraRow; 5] = [
+const EXTRA_ROWS: [ExtraRow; 6] = [
     ExtraRow::Preset,
     ExtraRow::RenderScale,
+    ExtraRow::FpsLimit,
     ExtraRow::FoliageMode,
     ExtraRow::FoliageDensity,
     ExtraRow::FoliageSightRange,
@@ -963,6 +967,7 @@ impl ExtraRow {
             ExtraRow::FoliageSightRange => "Grass Sight Range (openroad)",
             ExtraRow::Preset => "Graphics Preset (openroad)",
             ExtraRow::RenderScale => "Render Scale (openroad)",
+            ExtraRow::FpsLimit => "FPS Limit (openroad)",
         }
     }
 
@@ -973,6 +978,7 @@ impl ExtraRow {
         match self {
             ExtraRow::Preset => None,
             ExtraRow::RenderScale => Some(Extra::RenderScale),
+            ExtraRow::FpsLimit => Some(Extra::FpsLimit),
             ExtraRow::FoliageMode => Some(Extra::FoliageMode),
             ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
             ExtraRow::FoliageSightRange => Some(Extra::FoliageSightRange),
@@ -989,6 +995,11 @@ impl ExtraRow {
             ExtraRow::RenderScale => {
                 "Size of the 3D view against the window. Below 100% buys frames, \
                  above 100% supersamples at a cost that grows with the square of the scale."
+            }
+            ExtraRow::FpsLimit => {
+                "Caps the frame rate while the window has focus. Unlimited draws as fast as \
+                 the graphics card allows, which runs a laptop hot; a cap at or above your \
+                 display's refresh rate costs nothing you can see."
             }
             ExtraRow::FoliageMode => {
                 "Grass the original never draws. Off is the original, Authored takes the \
@@ -1030,6 +1041,14 @@ impl ExtraRow {
                     format!("{percent:.0}% (upscaled)")
                 } else {
                     "100% (native)".to_string()
+                }
+            }
+            ExtraRow::FpsLimit => {
+                let limit = config.window_settings.fps_limit;
+                if limit > 0.0 {
+                    format!("{limit:.0}{}", Extra::FpsLimit.unit())
+                } else {
+                    "Unlimited".to_string()
                 }
             }
             ExtraRow::FoliageSightRange => {
@@ -2331,6 +2350,19 @@ mod tests {
             ExtraRow::RenderScale.value_text(&config, &options),
             "50% (upscaled)"
         );
+    }
+
+    /// 0 is the config's word for no cap, and the row says so in words; any
+    /// other value reads as the rate.
+    #[test]
+    fn the_fps_limit_row_names_no_cap_and_otherwise_the_rate() {
+        let (mut config, options) = (test_config(), GameOptions::default());
+        assert_eq!(
+            ExtraRow::FpsLimit.value_text(&config, &options),
+            "Unlimited"
+        );
+        config.window_settings.fps_limit = 144.0;
+        assert_eq!(ExtraRow::FpsLimit.value_text(&config, &options), "144 fps");
     }
 
     /// One lap hands the choice back to `config.yaml`. Without that step a

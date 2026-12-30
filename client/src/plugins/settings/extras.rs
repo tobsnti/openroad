@@ -34,6 +34,9 @@ pub enum Extra {
     /// [`RenderScale::factor`], the scale in effect, so a hand-edited value
     /// outside the range shows where it landed.
     RenderScale,
+    /// `window_settings.fps_limit`: the cap on the frame rate while the window
+    /// has focus; 0 is no cap. `plugins::frame_pacing` applies it live.
+    FpsLimit,
     /// `graphics.foliage.mode`, kept as a number: 0 off, 1 native, 2 pack, 3
     /// both.
     FoliageMode,
@@ -44,9 +47,10 @@ pub enum Extra {
 }
 
 impl Extra {
-    pub const ALL: [Extra; 5] = [
+    pub const ALL: [Extra; 6] = [
         Extra::CautionPercent,
         Extra::RenderScale,
+        Extra::FpsLimit,
         Extra::FoliageMode,
         Extra::FoliageDensity,
         Extra::FoliageSightRange,
@@ -57,6 +61,7 @@ impl Extra {
         match self {
             Extra::CautionPercent => "hud.low_vitals_caution_percent",
             Extra::RenderScale => "graphics.render_scale",
+            Extra::FpsLimit => "window_settings.fps_limit",
             Extra::FoliageMode => "graphics.foliage.mode",
             Extra::FoliageDensity => "graphics.foliage.density",
             Extra::FoliageSightRange => "graphics.foliage.view_distance",
@@ -71,6 +76,8 @@ impl Extra {
             // 1.0 is the native default and sits in the middle: the two below
             // buy frames, the two above spend them on supersampling
             Extra::RenderScale => &[0.5, 0.75, 1.0, 1.5, 2.0],
+            // the rates displays run at `[U]`: the original has no cap to copy
+            Extra::FpsLimit => &[0.0, 30.0, 60.0, 120.0, 144.0, 240.0],
             Extra::FoliageMode => &[0.0, 1.0, 2.0, 3.0],
             // 1.0 is the authored baseline, so the scale is centred on it
             Extra::FoliageDensity => &[0.5, 1.0, 1.5, 2.0],
@@ -86,6 +93,7 @@ impl Extra {
     pub fn unit(self) -> &'static str {
         match self {
             Extra::CautionPercent => "%",
+            Extra::FpsLimit => " fps",
             Extra::RenderScale
             | Extra::FoliageMode
             | Extra::FoliageDensity
@@ -98,6 +106,7 @@ impl Extra {
         match self {
             Extra::CautionPercent => f32::from(config.hud.low_vitals_caution_percent),
             Extra::RenderScale => config.graphics.render_scale.factor(),
+            Extra::FpsLimit => config.window_settings.fps_limit,
             Extra::FoliageMode => match config.graphics.foliage.mode {
                 FoliageMode::Off => 0.0,
                 FoliageMode::Native => 1.0,
@@ -113,6 +122,7 @@ impl Extra {
         match self {
             Extra::CautionPercent => config.hud.low_vitals_caution_percent = value as u8,
             Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
+            Extra::FpsLimit => config.window_settings.fps_limit = value,
             Extra::FoliageMode => {
                 config.graphics.foliage.mode = match value as usize {
                     0 => FoliageMode::Off,
