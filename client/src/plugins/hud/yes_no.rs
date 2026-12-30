@@ -12,8 +12,8 @@ use bevy::text::{LineHeight, TextLayoutInfo};
 use bevy::ui_widgets::Activate;
 
 use crate::assets::resinfo::interface_text::{Element, Value};
-use crate::plugins::hud::message_box::{place, MessageBoxes};
-use crate::plugins::hud::modal_dialog::{text_size, MODAL_BOTTOM, MODAL_SIDE};
+use crate::plugins::hud::message_box::{MessageBoxes, place};
+use crate::plugins::hud::modal_dialog::{MODAL_BOTTOM, MODAL_SIDE, text_size};
 use crate::plugins::hud::system_message::model::format_template;
 use crate::scenes::SceneState;
 
@@ -297,7 +297,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{file_comes, the_box, GROUND_RECT, NO_RECT, WORDS_RECT, YES_RECT};
+    use super::testing::{GROUND_RECT, NO_RECT, WORDS_RECT, YES_RECT, file_comes, the_box};
     use super::*;
     use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
 

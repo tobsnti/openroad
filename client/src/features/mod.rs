@@ -7,6 +7,7 @@
 //! names no type (AGENTS.md), and a line can carry the `#[cfg(feature = ..)]`
 //! of its Cargo feature.
 
+mod arena;
 pub mod exchange;
 mod honor_ranking;
 pub mod missions;
@@ -19,6 +20,7 @@ use bevy::app::plugin_group;
 plugin_group! {
     /// The plugin of every feature.
     pub struct FeaturePlugins {
+        arena:::ArenaEntryPlugin,
         exchange:::ExchangePlugin,
         honor_ranking:::HonorRankingPlugin,
         missions:::MissionsPlugin,

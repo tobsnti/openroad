@@ -6,10 +6,10 @@ use bevy::ui_widgets::Activate;
 use packets::agent::barena::ArenaGame;
 use sro_layout::tree::LayoutNode;
 
-use super::{cancel, game_label, Registering};
-use crate::plugins::hud::consignment::ui::{add_lit_plates, button, shown_if, LIT_PLATE};
+use super::{Registering, cancel, game_label};
+use crate::plugins::hud::consignment::ui::{LIT_PLATE, add_lit_plates, button, shown_if};
 use crate::plugins::hud::file_window::FileWindows;
-use crate::plugins::hud::npc_dialog::arena::{kind_label, ArenaRound};
+use crate::plugins::hud::npc_dialog::arena::{ArenaRound, kind_label};
 use crate::plugins::hud::yes_no::{Asker, UiText, YesNo};
 use crate::plugins::textdata::Tables;
 
@@ -146,7 +146,10 @@ pub(super) fn show(
     mut plates: Query<(&Lit, &mut Visibility)>,
     mut descriptions: Query<&mut Text, With<Description>>,
 ) {
-    let picked = registering.0.as_ref().and_then(|registration| registration.game);
+    let picked = registering
+        .0
+        .as_ref()
+        .and_then(|registration| registration.game);
     let Some(picked) = picked else {
         return;
     };

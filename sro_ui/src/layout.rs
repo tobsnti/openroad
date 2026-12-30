@@ -71,15 +71,15 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::text::{EditableText, LineHeight};
 use bevy::ui_widgets::TextInput;
-use sro_layout::kind::{kind_of, Kind};
+use sro_layout::kind::{Kind, kind_of};
 use sro_layout::resinfo::{Element, InterfaceText, Section, Value};
 use sro_layout::tree::{self, CtlKey, IRect, LayoutNode};
 
 use crate::gauge::{fill_gauges, insert_gauge};
-use crate::lattice::{resolve_layout_lattices, LayoutLattice, CELL_PIECES};
+use crate::lattice::{CELL_PIECES, LayoutLattice, resolve_layout_lattices};
 use crate::loader::InterfaceTextAsset;
 use crate::node::{abs_node, quarter_turned, text_px};
-use crate::properties::{font_index_px, Properties};
+use crate::properties::{Properties, font_index_px};
 use crate::skin::{drawable, update_button_labels, update_image_button_visuals};
 use crate::strings::UiStrings;
 use crate::widget::insert_widget;
@@ -412,7 +412,9 @@ pub fn spawn_node(
         Art::None => {}
         Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
             // The data names any one of the three.
-            let stem = path.rsplit_once('_').map_or(path.as_str(), |(stem, _)| stem);
+            let stem = path
+                .rsplit_once('_')
+                .map_or(path.as_str(), |(stem, _)| stem);
             let pieces =
                 ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}_{p}.ddj")));
             entity.with_children(|bar| spawn_bar(bar, pieces));
