@@ -6,7 +6,7 @@ use packets::agent::guild::GuildUpdate;
 use packets::agent::guild_war::{GuildWarKill, GUILD_WAR_GOALS};
 use packets::agent::ingame::CharacterDied;
 
-use super::{are_enemies, between, end};
+use super::{are_enemies, between, end, is_at_war};
 use crate::features::guild::roster::{guild_mut, guild_of, player, tell, Guilds};
 use crate::outfit::in_suit;
 use crate::registrar::{Death, Registrar};
@@ -18,12 +18,18 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_death(killed);
 }
 
-/// Whether the guilds of the characters `a` and `b` are at war with each other.
-fn foes(world: &World, a: u32, b: u32) -> bool {
+/// Whether the guilds of the characters `a` and `b` are at war with each other. The members of
+/// one that is at war share that as well.
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
     let of = &world.state::<Guilds>().of;
     let guild = |uid| of.get(&world.player(uid)?.character.id).copied();
-    let both = guild(a).zip(guild(b));
-    both.is_some_and(|(a, b)| are_enemies(world, a, b))
+    let (a, b) = (guild(a)?, guild(b)?);
+    let is_shared = if a == b {
+        is_at_war(world, a)
+    } else {
+        are_enemies(world, a, b)
+    };
+    is_shared.then_some(a != b)
 }
 
 /// Who killed a character of a guild at war with its own brings that points. In the original

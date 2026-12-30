@@ -38,6 +38,10 @@ const SEALED: u16 = 0x3040;
 /// It is the heart, whose seal broke less than [`SEAL_STEPS`] ago.
 const SEAL_BREAKS: u16 = 0x3046;
 
+/// Why a character may not attack another there [F OpenVSRO, e404152d5]: that is of its own
+/// guild or its union.
+const KIN: u16 = 0x303C;
+
 /// Why a teleporter does not send a character into a fortress, each [F OpenVSRO, e404152d5]: it
 /// wears the suit of a job.
 const IN_SUIT: u16 = 0x1C1A;
@@ -61,6 +65,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<War>();
     r.structures(barred, struck);
     r.foes(CharacterDied::FORTRESS_WAR, foes);
+    r.bars_attack(|world, by, target| (foes(world, by, target) == Some(false)).then_some(KIN));
     r.bars_gate(shut);
     r.on_enter(come_in);
     r.timer(Stage::World, tick);
@@ -339,18 +344,20 @@ fn in_town(world: &mut World, fortress: u32) -> Option<Position> {
     arrival(teleports, *id)
 }
 
-/// In a war, those in one fortress are foes unless they are of one guild or one union
-/// [F OpenVSRO, e404152d5].
-fn foes(world: &World, a: u32, b: u32) -> bool {
+/// In a war, those in one fortress who take part in it ([`fights`]) are foes, unless they are
+/// of one guild or one union [F OpenVSRO, e404152d5].
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
+    if !is_on(world) {
+        return None;
+    }
     let at = |uid| {
         let position = world.player(uid)?.character.position;
-        world.refdata().fortress_at(position.region)
+        let fortress = world.refdata().fortress_at(position.region)?;
+        fights(world, uid, fortress).then_some(fortress)
     };
-    let are_kin = || match (world.guild_of(a), world.guild_of(b)) {
-        (Some(a), Some(b)) => kin(world, a, b),
-        _ => false,
-    };
-    is_on(world) && at(a).is_some_and(|fortress| at(b) == Some(fortress)) && !are_kin()
+    let are_there = at(a)? == at(b)?;
+    let (a, b) = (world.guild_of(a)?, world.guild_of(b)?);
+    are_there.then(|| !kin(world, a, b))
 }
 
 /// Whether the guild of the character `uid` takes part in the war for the fortress: it has
