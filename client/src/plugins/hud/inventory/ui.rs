@@ -24,6 +24,7 @@
 //! short drags silently do nothing.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -44,7 +45,7 @@ use crate::plugins::hud::collection;
 use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::cos::carry::CosBag;
 use crate::plugins::hud::exchange::carry::Offer;
-use crate::plugins::hud::flipbook::Flipbook;
+use crate::plugins::hud::flipbook::{Flipbook, Sheet};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
@@ -58,7 +59,7 @@ use crate::plugins::hud::inventory::tooltip;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, sheet, SlotMark, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::on_bag_gold_button;
 use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
@@ -90,74 +91,18 @@ const OUT_OF_REACH_TINT: Color = Color::srgb(0.5, 0.5, 0.5);
 // --- Animated icon effects --------------------------------------------------
 //
 // The original animates the *item icon itself* for special items, with a
-// sprite sheet per category under `icon/item/etc/`. Each one tiles exactly into
-// 32x32 tiles — the icon's own size — with no remainder, which is what
-// identifies them as frame sheets rather than plain art:
-//
-//   icon_edge_rare.ddj      256x128  8x4  = 32 frames
-//   icon_edge_nasrun.ddj    512x32   16x1 = 16 frames
-//   icon_edge_legendry.ddj  640x64   20x2 = 40 frames
-//
-// (Measured from the DDS headers. A census of that folder finds nine
-// multi-frame 32px sheets in all; the other six are event items.)
-//
-// This is what the pulsing gold rectangle we used to draw was standing in for.
-//
-// Two things the archive does NOT give, because no resinfo control references
-// these sheets at all — the whole `Style=512` corpus is six controls on four
-// files, all vitals gauges. So the *cadence* and the *frame order* are
-// code-side in the original and are ours to choose:
-//   * frame_ms is a config knob (`hud.icon_effect_frame_ms`), not a constant.
-//   * row-major is assumed, matching `hud::cooldown`'s own sheet walk.
-
-const ICON_EFFECT_DIR: &str = "media://icon/item/etc/";
-
-/// Milliseconds per frame when no config says otherwise.
-///
-/// **Not from the data** — see above; nothing references these sheets, so the
-/// original's cadence is unrecorded. 50 ms (20 fps) runs the 32-frame rare
-/// sheet in about 1.6 s, which reads as a slow sweep rather than a flicker.
-/// `hud.icon_effect_frame_ms` overrides it.
-pub const DEFAULT_ICON_EFFECT_FRAME_MS: f32 = 50.0;
-
-/// A sheet's grid, before the configured frame rate is applied.
-struct IconEffectSheet {
-    file: &'static str,
-    frame_count: usize,
-    cols: usize,
-    rows: usize,
-    sheet: (f32, f32),
-}
-
-impl IconEffectSheet {
-    fn flipbook(&self, frame_ms: f32) -> Flipbook {
-        Flipbook {
-            frame_count: self.frame_count,
-            cols: self.cols,
-            rows: self.rows,
-            frame_ms,
-            sheet: self.sheet,
-        }
-    }
-}
+// sprite sheet of 32x32 tiles — the icon's own size — per category under
+// `icon/item/etc/`. That folder holds nine such sheets (measured from the DDS
+// headers): these two, `icon_edge_legendry.ddj` and six for event items. This
+// is what the pulsing gold rectangle we used to draw was standing in for. The
+// sheets are controls of our `or_slot.txt`, which also says why their cadence
+// is ours; `hud.icon_effect_frame_ms` overrides it.
 
 /// Seal-grade items (`_RARE` / `_B_RARE` / `_C_RARE`).
-const ICON_EFFECT_RARE: IconEffectSheet = IconEffectSheet {
-    file: "icon_edge_rare.ddj",
-    frame_count: 32,
-    cols: 8,
-    rows: 4,
-    sheet: (256.0, 128.0),
-};
+static RARE: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_RARE"));
 /// A devil's spirit while it is awake
 /// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`.
-const ICON_EFFECT_NASRUN: IconEffectSheet = IconEffectSheet {
-    file: "icon_edge_nasrun.ddj",
-    frame_count: 16,
-    cols: 16,
-    rows: 1,
-    sheet: (512.0, 32.0),
-};
+static NASRUN: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_NASRUN"));
 
 /// Tint for the summoned-COS use of the icon effect.
 ///
@@ -921,22 +866,14 @@ fn spawn_equipment_panel(
 fn icon_effect_for(
     row: Option<&ItemDataRow>,
     item: Option<&InventoryItem>,
-    frame_ms: f32,
+    frame_ms: Option<f32>,
 ) -> Option<(Flipbook, &'static str, Color)> {
     let row = row?;
     if row.seal_tier().is_some() {
-        return Some((
-            ICON_EFFECT_RARE.flipbook(frame_ms),
-            ICON_EFFECT_RARE.file,
-            Color::WHITE,
-        ));
+        return Some(at_cadence(&RARE, frame_ms, Color::WHITE));
     }
     if item.and_then(awake_for).is_some_and(|left| left > 0) {
-        return Some((
-            ICON_EFFECT_NASRUN.flipbook(frame_ms),
-            ICON_EFFECT_NASRUN.file,
-            Color::WHITE,
-        ));
+        return Some(at_cadence(&NASRUN, frame_ms, Color::WHITE));
     }
     // The summoned-COS marker. Reuses the mechanism and the subtlest sheet;
     // the tint is what makes it read as a state rather than a rarity.
@@ -944,13 +881,23 @@ fn icon_effect_for(
         .and_then(|item| item.data.cos_state())
         .is_some_and(|state| state == COS_STATE_SUMMONED)
     {
-        return Some((
-            ICON_EFFECT_NASRUN.flipbook(frame_ms),
-            ICON_EFFECT_NASRUN.file,
-            PET_SUMMONED_TINT,
-        ));
+        return Some(at_cadence(&NASRUN, frame_ms, PET_SUMMONED_TINT));
     }
     None
+}
+
+/// `sheet` at the configured cadence, or at its own `Speed` without one.
+fn at_cadence(
+    sheet: &'static Sheet,
+    frame_ms: Option<f32>,
+    tint: Color,
+) -> (Flipbook, &'static str, Color) {
+    let frame_ms = frame_ms.unwrap_or(sheet.book.frame_ms);
+    let book = Flipbook {
+        frame_ms,
+        ..sheet.book
+    };
+    (book, sheet.art.as_str(), tint)
 }
 
 /// Everything [`refresh_inventory`] needs to drive the animated icon overlays.
@@ -975,11 +922,12 @@ pub struct IconEffects<'w, 's> {
 }
 
 impl IconEffects<'_, '_> {
-    /// The configured frame cadence — see [`DEFAULT_ICON_EFFECT_FRAME_MS`].
-    fn frame_ms(&self) -> f32 {
+    /// The configured frame cadence, if any; without one each sheet runs at
+    /// its own `Speed`.
+    fn frame_ms(&self) -> Option<f32> {
         self.config
             .as_deref()
-            .map_or(DEFAULT_ICON_EFFECT_FRAME_MS, |c| c.hud.icon_effect_frame_ms)
+            .and_then(|c| c.hud.icon_effect_frame_ms)
     }
 
     /// Which overlay a slot holding `item` should draw, if any.
@@ -1012,7 +960,7 @@ impl IconEffects<'_, '_> {
                 slot_effect.flipbook = flipbook;
                 if slot_effect.sheet != file {
                     slot_effect.sheet = file;
-                    image.image = asset_server.load(format!("{ICON_EFFECT_DIR}{file}"));
+                    image.image = asset_server.load(file);
                     // Start at frame 0 so a slot that just changed sheets does
                     // not show one frame of the previous grid's tiling.
                     image.rect = Some(flipbook.frame_rect(0));
@@ -1035,7 +983,7 @@ impl IconEffects<'_, '_> {
 fn spawn_slot_icon_effect(cell: &mut ChildSpawnerCommands) {
     cell.spawn((
         SlotIconEffect {
-            flipbook: ICON_EFFECT_RARE.flipbook(DEFAULT_ICON_EFFECT_FRAME_MS),
+            flipbook: RARE.book,
             // No sheet loaded yet; the first `apply` fills it in.
             sheet: "",
         },
@@ -2367,39 +2315,34 @@ mod test {
         assert!(found > 0, "the window spawned no icon-effect nodes at all");
     }
 
-    /// The icon-effect sheets are transcriptions of real art, so pin the
-    /// measurements: each sheet must tile **exactly** into 32x32 tiles — the
-    /// icon's own size — and its declared frame count must be the grid it
-    /// describes. A sheet whose grid does not divide cleanly is a mis-read
-    /// header, and the animation would walk off the edge of the art.
+    /// The icon-effect sheets of `or_slot.txt` describe real art, so each must
+    /// tile **exactly** into 32x32 tiles — the icon's own size — and its frame
+    /// count must be the grid it describes. A sheet whose grid does not divide
+    /// cleanly is a mis-read header, and the animation would walk off the edge
+    /// of the art.
     #[test]
     fn the_icon_effect_sheets_tile_exactly_into_icon_sized_frames() {
-        for sheet in [&ICON_EFFECT_RARE, &ICON_EFFECT_NASRUN] {
-            let fb = sheet.flipbook(DEFAULT_ICON_EFFECT_FRAME_MS);
+        for sheet in [&*RARE, &*NASRUN] {
+            let fb = sheet.book;
             assert_eq!(
                 fb.tile(),
                 (32.0, 32.0),
                 "{} does not tile into 32px frames",
-                sheet.file
+                sheet.art
             );
             assert_eq!(
-                sheet.frame_count,
-                sheet.cols * sheet.rows,
+                fb.frame_count,
+                fb.cols * fb.rows,
                 "{} declares {} frames for a {}x{} grid",
-                sheet.file,
-                sheet.frame_count,
-                sheet.cols,
-                sheet.rows
+                sheet.art,
+                fb.frame_count,
+                fb.cols,
+                fb.rows
             );
             // and the last frame is inside the sheet
-            let last = fb.frame_rect(sheet.frame_count - 1);
-            assert!(last.max.x <= sheet.sheet.0 && last.max.y <= sheet.sheet.1);
+            let last = fb.frame_rect(fb.frame_count - 1);
+            assert!(last.max.x <= fb.sheet.0 && last.max.y <= fb.sheet.1);
         }
-        // the measurements themselves, from the DDS headers
-        assert_eq!(ICON_EFFECT_RARE.sheet, (256.0, 128.0));
-        assert_eq!(ICON_EFFECT_RARE.frame_count, 32);
-        assert_eq!(ICON_EFFECT_NASRUN.sheet, (512.0, 32.0));
-        assert_eq!(ICON_EFFECT_NASRUN.frame_count, 16);
     }
 
     /// Seal grade is the headline fact about an item, so it wins over the other
@@ -2424,16 +2367,19 @@ mod test {
         let mut rare_row = criteria_fields((3, 2, 1, 1), 0, None);
         rare_row[2] = "ITEM_COS_P_WOLF_B_RARE".into();
         let rare_row: ItemDataRow = crate::assets::textdata::test_row(rare_row);
-        let (_, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), 50.0)
+        let (book, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), None)
             .expect("a rare item must draw an effect");
-        assert_eq!(file, ICON_EFFECT_RARE.file);
+        assert_eq!((book, file), (RARE.book, RARE.art.as_str()));
         assert_eq!(tint, Color::WHITE, "rarity is not tinted");
+        // the config's cadence wins over the sheet's own `Speed`
+        let (book, ..) = icon_effect_for(Some(&rare_row), None, Some(25.0)).expect("rare");
+        assert_eq!(book.frame_ms, 25.0);
 
         // the same scroll when it is NOT rare falls through to the summoned marker
         let plain = criteria_row((3, 2, 1, 1), 0, None);
-        let (_, file, tint) = icon_effect_for(Some(&plain), Some(&summoned), 50.0)
+        let (_, file, tint) = icon_effect_for(Some(&plain), Some(&summoned), None)
             .expect("a summoned pet must be marked");
-        assert_eq!(file, ICON_EFFECT_NASRUN.file);
+        assert_eq!(file, NASRUN.art.as_str());
         assert_eq!(tint, PET_SUMMONED_TINT, "the marker is the tinted one");
     }
 
@@ -2442,8 +2388,8 @@ mod test {
     #[test]
     fn an_ordinary_item_draws_no_icon_effect() {
         let plain = criteria_row((3, 1, 6, 2), 0, None);
-        assert!(icon_effect_for(Some(&plain), None, 50.0).is_none());
-        assert!(icon_effect_for(None, None, 50.0).is_none());
+        assert!(icon_effect_for(Some(&plain), None, None).is_none());
+        assert!(icon_effect_for(None, None, None).is_none());
     }
 
     /// The edge is for the one that is awake. One that sleeps looks like any other item.
@@ -2455,7 +2401,7 @@ mod test {
         let items = [(1, criteria_row(DEVIL_SPIRIT, 0, None))].into();
         let items = crate::assets::textdata::itemdata::ItemData(items);
         app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
-        let edge = Some(ICON_EFFECT_NASRUN.file);
+        let edge = Some(NASRUN.art.as_str());
         for (awake, shown) in [
             (None, (None, SlotMark::None)),
             (Some(1), (edge, SlotMark::None)),
@@ -2466,7 +2412,7 @@ mod test {
                 bag.set_awake(BAG_FIRST_SLOT, seconds);
             }
             let spirit = bag.get(BAG_FIRST_SLOT).cloned();
-            let edge = icon_effect_for(Some(&row), spirit.as_ref(), 50.0).map(|(_, file, _)| file);
+            let edge = icon_effect_for(Some(&row), spirit.as_ref(), None).map(|(_, file, _)| file);
             let marked = move |wearer: Wearer| wearer.mark(spirit.as_ref(), &bag);
             let mark = app.world_mut().run_system_once(marked).unwrap();
             assert_eq!((edge, mark), shown);

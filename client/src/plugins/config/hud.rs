@@ -131,13 +131,13 @@ pub struct HudSettings {
     pub hide_statup_when_empty: bool,
     /// Milliseconds per frame of the animated item-icon overlays
     /// (`icon/item/etc/icon_edge_*.ddj` — the sweep on Seal-grade and Nasrun
-    /// items, and the summoned-COS marker).
+    /// items, and the summoned-COS marker), or none for the `Speed` of their
+    /// controls in `assets/ui/layout/or_slot.txt`.
     ///
-    /// A knob rather than a constant because the archive does not fix it: the
-    /// sheets are real data and their grids are measured, but **no resinfo
-    /// control references them**, so the original's cadence lives in its code
+    /// A knob because the archive does not fix the cadence: **no resinfo
+    /// control references these sheets**, so the original's lives in its code
     /// and is unrecoverable. Lower is faster; `0` freezes on frame 0.
-    pub icon_effect_frame_ms: f32,
+    pub icon_effect_frame_ms: Option<f32>,
     /// Seconds the quickslot arm indicator (`ub_slot_arrow.ddj`) stays at full
     /// opacity after a slot is used, before it fades out and the slot disarms.
     ///
@@ -175,7 +175,7 @@ impl Default for HudSettings {
             hud_scale: crate::plugins::hud::scale::DEFAULT_HUD_SCALE,
             toast_original_warning_color: false,
             hide_statup_when_empty: true,
-            icon_effect_frame_ms: crate::plugins::hud::inventory::ui::DEFAULT_ICON_EFFECT_FRAME_MS,
+            icon_effect_frame_ms: None,
             quickslot_arm_hold_seconds: 2.5,
             quickslot_arm_fade_seconds: 0.5,
             window_fades: true,
