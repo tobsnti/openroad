@@ -23,13 +23,10 @@
 
 use std::collections::HashMap;
 
-use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 use packets::agent::prelude::BuffRemainTime;
 
 use super::falcon;
-use crate::assets::bmt::rim::SroRimMaterial;
-use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::{SkeletonBinding, SpawnedFromResource};
@@ -232,6 +229,10 @@ fn spawn_buff_phase(
         sound_in(delay, wrapper, &sound.path, commands);
     }
     let mut effects = Vec::new();
+    if phase == EffectPhase::ActL {
+        let changes = entry.changes.iter();
+        effects.extend(changes.map(|&change| commands.spawn((change, ChildOf(wrapper))).id()));
+    }
     for emission in entry.emissions.iter().filter(|row| row.phase == phase) {
         if emission.mover {
             let (model, impact) = (&emission.efp_path, entry.aniset.damage_efp.clone());
@@ -683,7 +684,7 @@ pub fn expire_buffs(time: Res<Time>, mut buffs: Query<&mut ActiveBuffs>, mut com
 // whose `.efp` is missing from the archive simply shows nothing rather than
 // borrowing another's art.
 
-use packets::agent::prelude::{Ailment, BadStatus};
+use packets::agent::prelude::Ailment;
 
 use crate::plugins::net::entities::EntityAilments;
 
@@ -791,71 +792,6 @@ pub fn sync_ailment_effects(
     }
 }
 
-/// The two colours a body pulses between under `ailment`, for those that have
-/// some [F OpenVSRO, e404152d5].
-fn ailment_colors(ailment: Ailment) -> Option<[[u8; 3]; 2]> {
-    Some(match ailment {
-        Ailment::Frostbite => [[120, 140, 255], [80, 98, 255]],
-        Ailment::ElectricShock | Ailment::Darkness | Ailment::Stun => {
-            [[255, 255, 64], [160, 255, 0]]
-        }
-        Ailment::Burn => [[255, 80, 80], [255, 144, 32]],
-        Ailment::Poison => [[28, 50, 16], [64, 91, 45]],
-        Ailment::Zombie => [[104, 80, 255], [80, 48, 154]],
-        _ => return None,
-    })
-}
-
-/// The colour that `ailments` give a body at `secs`, a second each way: red,
-/// green and blue from the lowest byte up, 0 for none. Of several, the last
-/// counts.
-fn ailment_tint(ailments: BadStatus, secs: f32) -> u32 {
-    let colors = ailments.ailments().filter_map(ailment_colors).last();
-    let Some([from, to]) = colors.map(|colors| colors.map(|c| c.map(f32::from))) else {
-        return 0;
-    };
-    let way = 1.0 - (secs % 2.0 - 1.0).abs();
-    let mix = |i: usize| (from[i] + (to[i] - from[i]) * way) as u8;
-    u32::from_le_bytes([mix(0), mix(1), mix(2), 0])
-}
-
-/// The parts of a body, whose shaders read its tag.
-pub type BodyPart = Or<(
-    With<MeshMaterial3d<SroRimMaterial>>,
-    With<MeshMaterial3d<SroSheenMaterial>>,
-)>;
-
-/// The bits in the tag of a body part that are not its colour, but say how much
-/// of it is missing (`plugins::player::fade`).
-pub const MISSING: u32 = 0xFF00_0000;
-
-/// Colours the bodies of who suffers an ailment ([`ailment_tint`]). The colour
-/// travels in the tag of each part, as bodies share their materials, and the
-/// clock gives its phase, so nothing is kept per body.
-pub fn tint_ailing_bodies(
-    time: Res<Time>,
-    ailing: Query<(Entity, &EntityAilments)>,
-    children: Query<&Children>,
-    mut parts: Query<Option<&mut MeshTag>, BodyPart>,
-    mut commands: Commands,
-) {
-    for (entity, ailments) in &ailing {
-        let tint = ailment_tint(ailments.0, time.elapsed_secs_wrapped());
-        for part in children.iter_descendants(entity) {
-            match parts.get_mut(part) {
-                Ok(Some(mut tag)) => {
-                    let missing = tag.value & MISSING;
-                    tag.set_if_neq(MeshTag::new(missing | tint));
-                }
-                Ok(None) => {
-                    commands.entity(part).try_insert(MeshTag::new(tint));
-                }
-                Err(_) => {}
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,35 +835,6 @@ mod tests {
         assert_eq!(shown.map(is_effect), [false, true]);
         let turned = |of: Entity| world.get::<Transform>(of).unwrap().rotation;
         assert_eq!(shown.map(turned), [turn; 2]);
-    }
-
-    /// A burning body goes from one of its colours to the other and back, a
-    /// second each way. An effect on it keeps its own.
-    #[test]
-    fn a_body_pulses_in_the_colours_of_its_ailment() {
-        let burn = BadStatus(Ailment::Burn.bit());
-        let [from, to] = [[255, 80, 80, 0], [255, 144, 32, 0]];
-        let seen = [0.0, 0.5, 1.0, 2.0].map(|secs| ailment_tint(burn, secs).to_le_bytes());
-        assert_eq!(seen, [from, [255, 112, 56, 0], to, from]);
-
-        let mut world = World::new();
-        world.init_resource::<Time>();
-        let skin = MeshMaterial3d::<SroRimMaterial>(Handle::default());
-        let part = world.spawn(skin).id();
-        let plate = world.spawn(MeshTag::new(7)).id();
-        let body = world.spawn_empty().add_children(&[part, plate]).id();
-        let root = world.spawn_empty().add_child(body).id();
-        let tags = |world: &mut World, ailments| {
-            world.entity_mut(root).insert(EntityAilments(ailments));
-            world.run_system_once(tint_ailing_bodies).unwrap();
-            [part, plate].map(|e| world.get::<MeshTag>(e).unwrap().value)
-        };
-        assert_eq!(tags(&mut world, burn), [u32::from_le_bytes(from), 7]);
-        assert_eq!(tags(&mut world, BadStatus(0)), [0, 7]);
-
-        world.entity_mut(part).insert(MeshTag::new(MISSING));
-        let gone = MISSING | u32::from_le_bytes(from);
-        assert_eq!(tags(&mut world, burn), [gone, 7]);
     }
 
     /// One buff already held, started on [`PERMANENT_BUFF_SECS`] — the value

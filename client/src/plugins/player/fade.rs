@@ -15,7 +15,7 @@ use crate::plugins::camera::CameraRig;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::entities::RemoteEntity;
 use crate::plugins::player::Player;
-use crate::plugins::skills::status::{BodyPart, MISSING};
+use crate::plugins::skills::body::{BodyPart, MISSING};
 use crate::scenes::in_playable_world;
 
 const COME_SECS: f32 = 2.0;

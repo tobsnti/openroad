@@ -121,6 +121,25 @@ pub enum EffectSize {
     Body(f32),
 }
 
+/// What a row does to the body of its character [F OpenVSRO, e404152d5].
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub enum BodyChange {
+    Colors(Pulse),
+    /// It grows to so many times its height, in so many seconds.
+    Grows {
+        times: f32,
+        secs: f32,
+    },
+}
+
+/// Two colours, red, green and blue, that something goes back and forth between.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pulse {
+    pub colors: [[f32; 3]; 2],
+    /// From one to the other.
+    pub secs: f32,
+}
+
 /// One `skilleffectset` row: a single `.efp` emission.
 #[derive(Debug, Clone)]
 pub struct SkillEmission {
@@ -211,6 +230,8 @@ pub struct SkillEntry {
     pub emissions: Vec<SkillEmission>,
     /// No two of them are alike: a skill whose rows all name one sound makes it once.
     pub sounds: Vec<SkillSound>,
+    /// As long as it runs.
+    pub changes: Vec<BodyChange>,
     pub shakes: Vec<SkillShake>,
 }
 
@@ -371,6 +392,24 @@ fn parse_shake(script: &str, command: &str) -> Option<Shake> {
     })
 }
 
+/// `SCT_MAT,<red>,<green>,<blue>,<red>,<green>,<blue>,<ms>` or `SCT_CHAR_SCALE,<times>,<ms>`.
+fn parse_change(script: &str) -> Option<BodyChange> {
+    let (command, values) = script.split_once(',')?;
+    let values = values.split(',').map(|value| value.trim().parse());
+    let values: Vec<f32> = values.collect::<Result<_, _>>().ok()?;
+    Some(match (command, values.as_slice()) {
+        ("SCT_MAT", &[r, g, b, to_r, to_g, to_b, ms]) => BodyChange::Colors(Pulse {
+            colors: [[r, g, b], [to_r, to_g, to_b]],
+            secs: ms / 1000.0,
+        }),
+        ("SCT_CHAR_SCALE", &[times, ms]) => BodyChange::Grows {
+            times,
+            secs: ms / 1000.0,
+        },
+        _ => return None,
+    })
+}
+
 /// The asset path of a model column's file.
 fn model_path(value: &str) -> Option<String> {
     let file = value.trim().replace('\\', "/").to_lowercase();
@@ -496,6 +535,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             },
             emissions: Vec::new(),
             sounds: Vec::new(),
+            changes: Vec::new(),
             shakes: Vec::new(),
         });
     }
@@ -532,6 +572,9 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             }
         }
         let script = field(&row, 25);
+        if phase == EffectPhase::ActL {
+            skill.changes.extend(parse_change(script));
+        }
         if let Some(shake) = parse_shake(script, "SCT_SHAKECAM") {
             skill.shakes.push(SkillShake {
                 phase,
@@ -873,6 +916,21 @@ mod tests {
         assert_eq!(size(Shot, "AT_ONE_FOLLOW", "none"), body);
         assert_eq!(size(Shot, "AT_TARGET", "MOB_BASE"), EffectSize::Own);
         assert_eq!(size(Shot, "AT_TARGET_F", "CHAR_BASE"), EffectSize::Height);
+    }
+
+    #[test]
+    fn a_state_can_colour_the_body_or_make_it_larger() {
+        let glow = BodyChange::Colors(Pulse {
+            colors: [[64.0, 16.0, 0.0], [140.0, 32.0, 0.0]],
+            secs: 1.0,
+        });
+        assert_eq!(parse_change("SCT_MAT,64,16,0,140,32,0,1000"), Some(glow));
+        let larger = BodyChange::Grows {
+            times: 1.1,
+            secs: 1.0,
+        };
+        assert_eq!(parse_change("SCT_CHAR_SCALE,1.1,1000"), Some(larger));
+        assert_eq!(parse_change("SCT_EFFECT_SCALE,3.0"), None);
     }
 
     #[test]
