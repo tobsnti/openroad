@@ -825,6 +825,10 @@ packets! {
     0x34D2 => ArenaUpdate { s2c },
     0x74D3 => ArenaRequest { c2s, evidence: "built by the original client", rate: Action },
 
+    // Capture the Flag (agent/flagwar.rs).
+    0x34B1 => FlagWarUpdate { s2c },
+    0x74B2 => FlagWarRequest { c2s, evidence: "built by the original client", rate: Action },
+
     // Pet / COS wire family (see agent/pet.rs, docs/re/net/{inbound,outbound}/
     // pet-cos.md). Layouts come from the original client's own handlers and
     // builders, cross-checked against the vSRO server's writers where one
