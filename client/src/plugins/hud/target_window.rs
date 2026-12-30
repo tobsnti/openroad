@@ -1165,6 +1165,35 @@ mod tests {
         assert_eq!([page.alias, page.grade].map(said), ["*Owl", "6 Grade"]);
     }
 
+    /// A click from one target straight on the next keeps the window: it is not
+    /// closed and built again, only what it shows changes.
+    #[test]
+    fn the_next_target_keeps_the_window() {
+        let mut app = hud_app();
+        let [a, b] = [1, 2].map(|id| {
+            let target = (NetworkId(id), RemoteEntity::Monster);
+            app.world_mut().spawn(target).id()
+        });
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(a);
+        app.update();
+        app.update();
+        let plates = [PLATE_COMMON, PLATE_SPECIAL, PLATE_PLAYER, PLATE, CLOSE].map(|key| (key, 1));
+        plant_tree(&mut app, "iftargetwindowex.txt", &plates);
+        plant_tree(&mut app, "ginterface.txt", &[]);
+        // the window asks once a selection changes, and its load may have failed by now
+        let root_for = |app: &mut App, target| {
+            app.world_mut().resource_mut::<SelectedEntity>().0 = Some(target);
+            for _ in 0..5 {
+                app.update();
+            }
+            let world = app.world_mut();
+            let mut roots = world.query_filtered::<Entity, With<TargetWindowRoot>>();
+            roots.single(world).expect("the window stands")
+        };
+        let first = root_for(&mut app, a);
+        assert_eq!(root_for(&mut app, b), first);
+    }
+
     /// `update_target_window` now writes `Visibility` through three queries that
     /// Bevy only proves disjoint at system-init time, so run it once in an `App`:
     /// a missing `Without` is a B0001 panic on the first frame in `GameWorld`,
