@@ -317,8 +317,9 @@ const CAUTION: Flipbook = Flipbook {
     sheet: (CAUTION_SHEET_W, CAUTION_SHEET_H),
 };
 
-/// Frame index at `elapsed` seconds, looping (`EnableLoop=1`).
-fn caution_frame(elapsed_secs: f32) -> usize {
+/// Frame index at `elapsed` seconds, looping (`EnableLoop=1`). The pet's warning reads the same
+/// clock, so that the two blink in step.
+pub(crate) fn caution_frame(elapsed_secs: f32) -> usize {
     CAUTION.frame_at(elapsed_secs)
 }
 
@@ -377,6 +378,25 @@ pub struct PlayerVitals {
     /// The server's hwan level for the local player (0x30DF). Stored but not
     /// yet rendered — the original drives the hwan aura tier from it.
     pub hwan_level: u8,
+}
+
+impl PlayerVitals {
+    /// `[hp, mp]`: whether each is at or below `percent` of its maximum, the one
+    /// rule of the low-HP/MP warning. `0` switches the warning off.
+    pub fn low(&self, percent: u8) -> [bool; 2] {
+        let threshold = percent as f32 / 100.0;
+        let below = |cur: u32, max: Option<u32>| -> bool {
+            if threshold <= 0.0 {
+                return false;
+            }
+            // Without maxima there is no fraction to compare — do not guess one.
+            let Some(max) = max else {
+                return false;
+            };
+            max > 0 && (cur as f32 / max as f32) <= threshold
+        };
+        [below(self.hp, self.max_hp), below(self.mp, self.max_mp)]
+    }
 }
 
 /// The portrait's render-target image, sampled by the UI portrait node.
@@ -1684,23 +1704,9 @@ pub fn update_caution_overlays(
         (With<MiniInfoMpCaution>, Without<MiniInfoHpCaution>),
     >,
 ) {
-    let threshold = config.hud.low_vitals_caution_percent as f32 / 100.0;
+    let [hp_on, mp_on] = vitals.low(config.hud.low_vitals_caution_percent);
     let frame_rect = caution_frame(time.elapsed_secs());
     let rect = caution_frame_rect(frame_rect);
-
-    let below = |cur: u32, max: Option<u32>| -> bool {
-        if threshold <= 0.0 {
-            return false;
-        }
-        // Without maxima there is no fraction to compare — do not guess one.
-        let Some(max) = max else {
-            return false;
-        };
-        max > 0 && (cur as f32 / max as f32) <= threshold
-    };
-
-    let hp_on = below(vitals.hp, vitals.max_hp);
-    let mp_on = below(vitals.mp, vitals.max_mp);
 
     for (mut visibility, mut image) in hp_q.iter_mut() {
         *visibility = if hp_on {
@@ -2276,7 +2282,14 @@ impl Plugin for PlayerMiniInfoPlugin {
                     crate::plugins::hud::pet_mini_info::spawn_pet_mini_info,
                     (
                         crate::plugins::hud::pet_mini_info::refresh_pet_mini_info,
+                        crate::plugins::hud::pet_mini_info::refresh_pet_vitals,
                         crate::plugins::hud::pet_mini_info::show_pet_picture,
+                        // once a second, as the original's viewer is
+                        crate::plugins::hud::pet_mini_info::refresh_pet_mini_effects.run_if(
+                            bevy::time::common_conditions::on_timer(
+                                std::time::Duration::from_secs(1),
+                            ),
+                        ),
                     ),
                     refresh_mini_info.run_if(mini_info_needs_refresh),
                 )

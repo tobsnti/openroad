@@ -65,16 +65,23 @@ pub(crate) fn register(r: &mut Registrar) {
 /// Who came back from death.
 #[derive(Default)]
 struct Risen {
-    /// The characters on their way to where they are to be untouchable, by `id`,
-    /// which a teleport leaves them; each lives there once its client has loaded
-    /// the world.
+    /// The characters on their way to the return point, by `id`, which a
+    /// teleport leaves them; each lives again once its client has loaded the
+    /// world.
     under_way: BTreeSet<u32>,
     /// The step the untouchability of each ends, by uid.
     untouchable: BTreeMap<u32, u64>,
     /// What each of the dead was asked to stand up with ([`offer`]), by uid.
     offered: BTreeMap<u32, Offer>,
-    /// The kind of the last death of each (0x3011), by uid.
-    died_of: BTreeMap<u32, u8>,
+    /// The last death of each, by uid.
+    deaths: BTreeMap<u32, Death>,
+}
+
+struct Death {
+    /// As 0x3011 names it.
+    kind: u8,
+    /// The step it died in.
+    at: u64,
 }
 
 /// What a dead character gets when it stands up where it lies.
@@ -96,6 +103,12 @@ const SOURCE_RISEN: u16 = 0x0108;
 /// How long a risen character stays untouchable: 6.2 s.
 const UNTOUCHABLE_STEPS: u64 = 62 * STEPS_PER_SECOND / 10;
 
+/// In the war for a fortress that is 11 s, the death window does nothing for the first 15 s, and
+/// 180 s after its death a character comes back by itself [F OpenVSRO, e404152d5].
+const UNTOUCHABLE_IN_WAR: u64 = 11 * STEPS_PER_SECOND;
+const LIES_IN_WAR: u64 = 15 * STEPS_PER_SECOND;
+const WAITS_IN_WAR: u64 = 180 * STEPS_PER_SECOND;
+
 pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
     Packet::EntityStateUpdate(EntityStateUpdate {
         unique_id: uid,
@@ -113,7 +126,7 @@ pub(super) fn state(uid: u32, kind: u8, value: u8) -> Packet {
 /// [`Companion::spared_until`]: crate::companion::Companion::spared_until
 pub(crate) fn attackable(world: &World, uid: u32) -> bool {
     if let Some(monster) = world.monster(uid) {
-        return monster.hp > 0;
+        return monster.hp > 0 && !monster.untouchable;
     }
     let spared = matches!(
         world.body_state(world.master(uid)),
@@ -142,29 +155,33 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
     die(world, uid, CharacterDied::MONSTER)
 }
 
-/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of a robber that
-/// is a foe of its job, or of any other monster; of a character by what makes the two foes, or
-/// just of a character if nothing does; of nobody if `by` is gone, whose state goes on. In a
-/// match it falls in free battle, even if that is over [F OpenVSRO, e404152d5].
+/// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of nobody if `by` is
+/// gone, whose state goes on; of the war for a fortress in one, and of free battle in a match of
+/// an arena ([`World::in_match`]), whoever strikes; of a robber that is a foe of its job, or of
+/// any other monster; of a character by what makes the two foes, or just of a character if
+/// nothing does [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     let monster = world.monster(by);
     if monster.is_none() && world.player(by).is_none() {
         return CharacterDied::NOBODY;
     }
-    if world.bout(uid, by).is_some() {
+    if world.in_war(uid) {
+        return CharacterDied::FORTRESS_WAR;
+    }
+    if world.in_match(uid).is_some() {
         return CharacterDied::FREE_BATTLE;
     }
-    if let Some(monster) = monster {
-        let own = world.player(uid).expect("who dies is a character");
-        let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
-        return if monster.data.side.is_some_and(is_foe) {
-            CharacterDied::JOB
-        } else {
-            CharacterDied::MONSTER
-        };
+    let Some(monster) = monster else {
+        let foes_by = world.foes_by(uid, by);
+        return foes_by.unwrap_or(CharacterDied::CHARACTER);
+    };
+    let own = world.player(uid).expect("who dies is a character");
+    let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
+    if monster.data.side.is_some_and(is_foe) {
+        CharacterDied::JOB
+    } else {
+        CharacterDied::MONSTER
     }
-    let foes_by = world.foes_by(uid, by);
-    foes_by.unwrap_or(CharacterDied::CHARACTER)
 }
 
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
@@ -187,7 +204,11 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     recovery::stop(world, uid);
     knockdown::rise(world, uid);
     world.interrupt(uid);
-    world.state_mut::<Risen>().died_of.insert(uid, cause);
+    let death = Death {
+        kind: cause,
+        at: world.steps(),
+    };
+    world.state_mut::<Risen>().deaths.insert(uid, death);
     let died = CharacterDied { death_cause: cause };
     world.send(session, Packet::CharacterDied(died));
     buff::died(world, uid);
@@ -213,53 +234,60 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     true
 }
 
-/// 0x3053, the death window: a match brings back who fell in it ([`Registrar::raises`]). Else
-/// the dead character stands up on the spot, if it fell in free battle or may choose that, and
-/// else option 1 takes it to its return point with HP and MP full. Anything else is not acted
-/// on.
+/// 0x3053, the death window: the dead character stands up on the spot, if it fell in free
+/// battle or may choose that, and else option 1 has it come back ([`comes_back`]). Who is in a
+/// match of an arena gets up as that has it ([`World::raises`]). Anything else is not acted on.
 fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    if world.player(uid).is_some_and(|player| player.dead) && world.raises(uid) {
+    if world.raises(uid) {
         return Ok(());
     }
-    let player = world
-        .player(uid)
-        .expect("a character in the game has a player");
+    let player = world.player(uid).filter(|player| player.dead);
+    let death = world.state::<Risen>().deaths.get(&uid);
+    let (Some(player), Some(death)) = (player, death) else {
+        return Err(Reason::NotHandled);
+    };
+    if world.in_war(uid) && world.steps() < death.at + LIES_IN_WAR {
+        return Err(Reason::NotHandled);
+    }
     let c = &player.character;
-    let full = values::maxima(c, &world.boosts(uid));
-    let to = travel::return_point(world.refdata().teleports(), c);
     let may_choose = c.max_level <= GetUpRequest::PRESENT_POINT_UP_TO;
-    let died_of = world.state::<Risen>().died_of.get(&uid);
-    let here = died_of == Some(&CharacterDied::FREE_BATTLE)
+    let here = death.kind == CharacterDied::FREE_BATTLE
         || (may_choose && request.option == GetUpRequest::PRESENT_POINT);
-    if player.dead && here {
-        let [hp, mp] = [full.0, full.1].map(|max| max * ON_THE_SPOT / 100);
+    if here {
+        let (max_hp, max_mp) = values::maxima(c, &world.boosts(uid));
+        let [hp, mp] = [max_hp, max_mp].map(|max| max * ON_THE_SPOT / 100);
         stand_up(world, uid, Offer { hp, mp, exp: 0 });
         return Ok(());
     }
-    let (true, GetUpRequest::RETURN_TO_TOWN, Some(to)) = (player.dead, request.option, to) else {
+    if request.option != GetUpRequest::RETURN_TO_TOWN || !comes_back(world, uid) {
         return Err(Reason::NotHandled);
-    };
-    rise_at(world, uid, to);
+    }
     Ok(())
 }
 
-/// The character `uid`, dead or not, goes to `to` with HP and MP full, and is [`spared`] there.
-pub(crate) fn rise_at(world: &mut World, uid: u32, to: Position) {
-    let c = &world
-        .player(uid)
-        .expect("who rises is in the game")
-        .character;
-    let full = values::maxima(c, &world.boosts(uid));
-    let player = world.player_mut(uid).expect("just seen");
-    (player.character.hp, player.character.mp) = full;
-    spared(world, uid, to);
+/// The dead character `uid` comes back at its return point, or where its side does in the war
+/// for a fortress ([`World::war_return`]). Whether there is such a place.
+fn comes_back(world: &mut World, uid: u32) -> bool {
+    let to = world.war_return(uid).or_else(|| {
+        let c = &world.player(uid)?.character;
+        travel::return_point(world.refdata().teleports(), c)
+    });
+    if let Some(to) = to {
+        rise_at(world, uid, to);
+    }
+    to.is_some()
 }
 
-/// The character `uid` goes to `to` and is untouchable for a while once its client has loaded
-/// the world.
-pub(crate) fn spared(world: &mut World, uid: u32, to: Position) {
-    let id = world.player(uid).expect("it is in the game").character.id;
+/// The dead character `uid` rises at another place, with HP and MP full.
+pub(crate) fn rise_at(world: &mut World, uid: u32, to: Position) {
+    let Some(player) = world.player(uid) else {
+        return;
+    };
+    let full = values::maxima(&player.character, &world.boosts(uid));
+    let player = world.player_mut(uid).expect("just seen");
+    (player.character.hp, player.character.mp) = full;
+    let id = player.character.id;
     world.state_mut::<Risen>().under_way.insert(id);
     travel::start_teleport(world, uid, to);
 }
@@ -353,25 +381,49 @@ fn arrived(world: &mut World, uid: u32) {
 }
 
 /// Whoever sees the character `uid` is told that it lives (life state 1) and is
-/// untouchable (body state 2). A game master's body has a state of its own and keeps it.
+/// untouchable ([`spare`]).
 fn lives(world: &mut World, uid: u32) {
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_ALIVE));
+    let time = match world.in_war(uid) {
+        true => UNTOUCHABLE_IN_WAR,
+        false => UNTOUCHABLE_STEPS,
+    };
+    spare(world, uid, time);
+}
+
+/// The character `uid` is untouchable (body state 2) for `time` steps from now, or as long as it
+/// is already if that is longer. A game master's body has a state of its own and keeps it.
+pub(crate) fn spare(world: &mut World, uid: u32, time: u64) {
+    let until = world.steps() + time;
+    if let Some(ends) = world.state_mut::<Risen>().untouchable.get_mut(&uid) {
+        *ends = until.max(*ends);
+        return;
+    }
     if world.body_state(uid) != BODY_STATE_NONE {
         return;
     }
-    let until = world.steps() + UNTOUCHABLE_STEPS;
-    let untouchable = &mut world.state_mut::<Risen>().untouchable;
-    untouchable.insert(uid, until);
+    world.state_mut::<Risen>().untouchable.insert(uid, until);
+    let observers = world.observers(uid);
     world.broadcast(
         &observers,
         state(uid, STATE_KIND_BODY, BODY_STATE_UNTOUCHABLE),
     );
 }
 
-/// Ends each untouchability whose time is up (body state 0).
+/// Ends each untouchability whose time is up (body state 0), and has whoever has lain long
+/// enough in the war for a fortress come back.
 fn tend(world: &mut World) {
     let now = world.steps();
+    let deaths = world.state::<Risen>().deaths.iter();
+    let waited = deaths.filter(|(_, death)| death.at + WAITS_IN_WAR == now);
+    let waited: Vec<u32> = waited.map(|(uid, _)| *uid).collect();
+    for uid in waited {
+        let lies = world.player(uid).is_some_and(|player| player.dead);
+        if lies && world.in_war(uid) {
+            comes_back(world, uid);
+        }
+    }
     let untouchable = &world.state::<Risen>().untouchable;
     let ended = untouchable.iter().filter(|(_, until)| **until <= now);
     let ended: Vec<u32> = ended.map(|(uid, _)| *uid).collect();
@@ -383,14 +435,24 @@ fn tend(world: &mut World) {
 }
 
 /// A character leaves the world: its untouchability ends with its unique id,
-/// and one whose session ends does not rise any more.
+/// and one whose session ends does not rise any more. If that one is dead, or in the war for a
+/// fortress, it is at its return point when it comes back [F OpenVSRO, e404152d5].
 fn left(world: &mut World, uid: u32) {
     let gone = world.session_of(uid).is_none();
     let id = world.player(uid).map(|p| p.character.id);
+    let back = gone && (world.in_war(uid) || world.player(uid).is_some_and(|player| player.dead));
+    let to = world
+        .player(uid)
+        .filter(|_| back)
+        .and_then(|player| travel::return_point(world.refdata().teleports(), &player.character));
+    if let Some(to) = to {
+        let player = world.player_mut(uid).expect("just seen");
+        player.character.go_to(to);
+    }
     let risen = world.state_mut::<Risen>();
     risen.untouchable.remove(&uid);
     risen.offered.remove(&uid);
-    risen.died_of.remove(&uid);
+    risen.deaths.remove(&uid);
     if let Some(id) = id.filter(|_| gone) {
         risen.under_way.remove(&id);
     }

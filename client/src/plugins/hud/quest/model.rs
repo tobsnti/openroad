@@ -26,13 +26,12 @@ use bevy::prelude::*;
 
 use crate::assets::textdata::quest::{conventional_title_key, QuestTable};
 use crate::assets::textdata::questreward::QuestRewardValue;
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::error_text::Refusal;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_QUEST;
-use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::scenes::intro_v2::fill_placeholders;
 use packets::agent::character_data::{
@@ -192,18 +191,15 @@ fn admits(quest: &ActiveQuest, table: Option<&QuestTable>) -> bool {
     timed || !missing
 }
 
-/// The `KeyQuest` shortcut toggles the window, unless the chat input is
-/// capturing keystrokes. Rebindable via the Key Map tab.
+/// The `KeyQuest` shortcut, `Q` unless the player rebound it.
+pub(crate) const QUEST_KEY: KeyAction = KeyAction { option: KEY_QUEST };
+
+/// The quest shortcut toggles the window.
 pub fn toggle_quest(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<QuestWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_QUEST) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(QUEST_KEY)) {
         state.open = !state.open;
     }
 }
@@ -242,15 +238,16 @@ pub fn apply_quest_updates(
     }
 }
 
-/// 0x30EC: what there is to tell of a quest, over the world
-/// [F OpenVSRO, e404152d5].
+/// 0x30EC: what there is to tell of a quest, over the world, in the words of its own or
+/// in those of the windows [F OpenVSRO, e404152d5].
 pub fn tell_quest_notices(
     mut notices: MessageReader<QuestNotice>,
     tables: Res<Tables>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
     for notice in notices.read() {
-        if let Some(text) = tables.speech_text.get(&notice.text) {
+        let own = tables.speech_text.get(&notice.text);
+        if let Some(text) = own.or_else(|| tables.ui_strings.get(&notice.text)) {
             toasts.write(ShowToast::new(ToastKind::QuestUpdate, text));
         }
     }
@@ -369,7 +366,11 @@ pub fn quest_detail<'a>(
             .objective_keys
             .iter()
             .map(|key| ObjectiveLine {
-                text: speech(key).unwrap_or(key).replace(" (%d)", ""),
+                text: speech(key)
+                    .unwrap_or(key)
+                    .replace("(%d)", "")
+                    .trim_end()
+                    .to_string(),
                 done: true,
             })
             .collect(),
@@ -489,6 +490,22 @@ mod test {
         );
         assert_eq!(detail.follow_ups, ["General's Second Request"]);
         assert_eq!(detail.reward, Some(reward));
+    }
+
+    /// Some sentences of the player's data have no space before the counter.
+    #[test]
+    fn a_finished_quest_shows_no_counter_with_or_without_a_space() {
+        let table = table();
+        let speech = |key: &str| match key {
+            "SN_CON_QNO_CH_GENARAL_1_01" => Some("Hunt 10 wolves (%d)"),
+            "SN_CON_QNO_CH_GENARAL_1_02" => Some("Collect 5 pelts(%d)"),
+            _ => None,
+        };
+        let detail = quest_detail(Some(&table), speech, |_| None, None, 57);
+        assert_eq!(
+            lines(&detail),
+            [("Hunt 10 wolves", true), ("Collect 5 pelts", true)]
+        );
     }
 
     fn lines(detail: &QuestDetail) -> Vec<(&str, bool)> {

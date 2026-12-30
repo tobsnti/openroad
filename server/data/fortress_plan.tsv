@@ -1,0 +1,9 @@
+# When the wars for the fortresses are, when guilds apply for them, and when the masters of those
+# that hold one see to its taxes: every week, at the times of the original [V Shard, _Schedule],
+# but by UTC and not by the local time of the server. Guilds apply on every day of the week, which
+# is one time here. Each war has the last time for applications that begins before it.
+#
+# kind	day	from	minutes
+applications	Sun	00:00	10080
+war	Sat	18:00	120
+taxes	Sat	20:05	955

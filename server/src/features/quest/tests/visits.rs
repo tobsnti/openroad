@@ -3,17 +3,18 @@
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_OPEN,
 };
+use packets::agent::ingame::HwanLevelUpdate;
 use packets::agent::quest::{
     QuestAbandonRequest, QuestJournalUpdate, QuestNotice, QuestRewardOffer, QUEST_UPDATE_ADD,
     QUEST_UPDATE_END,
 };
 
 use super::{
-    ask, change, choose, claim, done, hero_among, hunt, last_word, menu, nothing, take, talk,
-    talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
+    ask, change, choose, claim, done, hero_among, hunt, last_word, menu, nothing, notice, take,
+    talk, talk_to, with_givers, HUNTRESS, MERCHANT, SOLDIER,
 };
 use crate::features::testing::{opcodes, unnumbered, wire};
-use crate::quests::tests::{given_errand, given_round, given_search, given_tale};
+use crate::quests::tests::{given_errand, given_pill, given_round, given_search, given_tale};
 use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
@@ -22,6 +23,8 @@ const LETTER: u32 = 3950;
 const PARCEL: u32 = 3951;
 /// What the trader Tina answers the letter with.
 const ANSWERS: [u32; 2] = [3952, 3953];
+/// The hunt for wolves in the menu of Tina.
+const HER_OWN: &str = "SN_QNO_EU_CONS_5";
 
 /// A hero that took the quest of the soldier, and what its client was told.
 fn sent(refdata: RefData) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
@@ -30,16 +33,16 @@ fn sent(refdata: RefData) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     (world, s, uid, told)
 }
 
-fn bag(world: &World, uid: u32) -> Vec<u32> {
+pub(super) fn bag(world: &World, uid: u32) -> Vec<u32> {
     let bag = unnumbered(&world.player(uid).unwrap().character.bag);
     bag.iter().map(|item| item.ref_id).collect()
 }
 
 /// The number of a line, its state, and how often it was done.
-type Line = (u8, u8, u32);
+pub(super) type Line = (u8, u8, u32);
 
 /// The quest in the journal with these `lines` and the NPCs it sends to.
-fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
+pub(super) fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
     let line = |&(id, state, count): &Line| QuestObjective {
         id,
         state,
@@ -56,11 +59,6 @@ fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
         target_npcs: npcs.to_vec(),
         ..hunt()
     }
-}
-
-fn notice(number: &str) -> (u16, Vec<u8>) {
-    let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
-    wire(QuestNotice { text })
 }
 
 /// The NPC says the text `number`, to which the hero can only answer with `answer`.
@@ -85,8 +83,8 @@ fn a_letter_is_paid_by_who_gets_it() {
     talk(&mut world, s);
     assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
     choose(&mut world, s, 0);
-    let quests = menu("SN_NPC_EU_SPECIAL_QS", &["SN_QNO_CH_SOLDIER_EA1_1"]);
-    let offered = [(0xB046, vec![1, 2]), quests];
+    let quests = ["SN_QNO_CH_SOLDIER_EA1_1", HER_OWN];
+    let offered = [(0xB046, vec![1, 2]), menu("SN_NPC_EU_SPECIAL_QS", &quests)];
     assert_eq!(talk_to(&mut world, s, HUNTRESS), offered);
     let ready = QuestRewardOffer {
         quest: 5,
@@ -117,12 +115,17 @@ fn a_full_bag_gets_no_letter() {
     assert_ne!(choose(&mut world, s, 0), [last_word("04")]);
 }
 
+/// Tina offers only her own quest.
 #[test]
 fn without_the_letter_there_is_nothing_to_say() {
     let (mut world, s, uid, _) = sent(given_errand());
     let bag = &mut world.player_mut(uid).unwrap().character.bag;
     bag.retain(|item| item.ref_id != LETTER);
-    assert_eq!(talk_to(&mut world, s, HUNTRESS), [nothing()]);
+    let offered = [
+        (0xB046, vec![1, 2]),
+        menu("SN_NPC_EU_SPECIAL_QS", &[HER_OWN]),
+    ];
+    assert_eq!(talk_to(&mut world, s, HUNTRESS), offered);
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn the_letter_goes_with_a_quest_that_is_given_up() {
 }
 
 /// The lines that changed, and the NPCs that are left.
-fn went(lines: &[Line], npcs: &[u32]) -> (u16, Vec<u8>) {
+pub(super) fn went(lines: &[Line], npcs: &[u32]) -> (u16, Vec<u8>) {
     let ActiveQuest {
         objectives,
         target_npcs,
@@ -287,4 +290,24 @@ fn a_quest_can_be_only_to_listen() {
     let told = [wire(over), wire(finished), notice("07"), (0xB04B, vec![1])];
     assert_eq!(choose(&mut world, s, 0), told);
     assert_eq!(talk(&mut world, s), [nothing()]);
+}
+
+/// With the last word of the hero the quest is paid, though nothing shows what it gives: a level
+/// of its berserk.
+#[test]
+fn a_quest_can_be_paid_for_an_answer() {
+    let (mut world, s, unique_id) = hero_among(with_givers(given_pill()), 3);
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    choose(&mut world, s, 0);
+    choose(&mut world, s, 0);
+    let eaten = "SN_TALK_QNO_CH_SOLDIER_EA1_1_07";
+    assert_eq!(choose(&mut world, s, 0), [page("06", eaten)]);
+    let paid = choose(&mut world, s, 0);
+    let risen = HwanLevelUpdate {
+        unique_id,
+        level: 2,
+    };
+    assert_eq!(paid[0], wire(risen));
+    assert_eq!(opcodes(&paid), [0x30DF, 0x30D5, 0x30EC, 0xB04B]);
 }

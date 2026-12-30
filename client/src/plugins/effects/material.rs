@@ -32,7 +32,7 @@ const ADDITIVE_EFFECT_BOOST: f32 = 1.0;
 
 /// Added to the distance the transparent things are sorted by, in world units: more
 /// than the picture is deep.
-const DRAWN_LAST: f32 = 1.0e6;
+pub const DRAWN_LAST: f32 = 1.0e6;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(SroEffectMaterialKey)]

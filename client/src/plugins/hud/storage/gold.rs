@@ -1,7 +1,9 @@
 //! The box that asks how much gold to move, one for all who move it
 //! `[F OpenVSRO, e404152d5: CIFInventory::SetupGoldDialog, CIFMessageBox::SetMessageType]`. The
 //! money button of a warehouse takes gold out, the one of our side of a trade offers it, and the
-//! one of the bag puts it into the warehouse that is open or, with none open, throws it away.
+//! one of the bag puts it into the warehouse that is open or, with none open, throws it away. The
+//! taxes of a fortress are taken with it too, where the original has a second box that asks the
+//! same [F OpenVSRO, e404152d5].
 
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::{FocusCause, InputFocus};
@@ -13,6 +15,7 @@ use packets::agent::inventory::{
     ExchangeGoldRequest, GoldDropRequest, GuildStorageGoldPutRequest, GuildStorageGoldTakeRequest,
     InventoryOperationRequest as Request, StorageGoldPutRequest, StorageGoldTakeRequest,
 };
+use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
 
 use super::model::StorageState;
 use super::ui::StorageClosing;
@@ -20,7 +23,7 @@ use crate::assets::resinfo::interface_text::Value;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
-use crate::plugins::hud::focus::{enter_pressed, EnterConsumed};
+use crate::plugins::hud::focus::{EnterConsumed, FocusKeys};
 use crate::plugins::hud::game_window::{art_piece, text_line};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::guild_storage::model::GuildStorageState;
@@ -29,6 +32,7 @@ use crate::plugins::hud::modal_dialog::Area;
 use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::store::model::StoreState;
 use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::siege::FortressTax;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
@@ -65,6 +69,10 @@ pub enum GoldMove {
     Offer,
     /// Onto the ground, for whoever comes first.
     Drop,
+    /// Out of the taxes of a fortress, by the unique id of its manager.
+    Tax {
+        npc: u32,
+    },
 }
 
 /// The move the box asks about, while it is open.
@@ -86,6 +94,7 @@ pub struct Purses<'w, 's> {
     exchange: Res<'w, ExchangeState>,
     stall: Res<'w, StallState>,
     shop: Res<'w, StoreState>,
+    tax: Res<'w, FortressTax>,
 }
 
 impl Purses<'_, '_> {
@@ -98,10 +107,12 @@ impl Purses<'_, '_> {
             GoldMove::StoreForGuild | GoldMove::TakeFromGuild => self.guild.session.is_some(),
             GoldMove::Offer => trade.is_some_and(ExchangeSession::offer_open),
             GoldMove::Drop => trade.is_none() && !self.stall.open && self.shop.session.is_none(),
+            GoldMove::Tax { .. } => self.tax.0.is_some(),
         };
         let held = match goes {
             GoldMove::Take => self.storage.items.gold,
             GoldMove::TakeFromGuild => self.guild.items.gold,
+            GoldMove::Tax { .. } => self.tax.0.map_or(0, |tax| tax.chest.max(0) as u64),
             _ => self.bags.single().map_or(0, |bag| bag.gold),
         };
         let at_once = match goes {
@@ -162,6 +173,10 @@ pub fn sync_gold_modal(
             ("UIIT_STT_AMOUNT_MONEY", "Amount"),
             ("UIIT_CTL_CONFIRM", "Confirm"),
         ),
+        GoldMove::Tax { .. } => (
+            ("UIIT_STT_FORT_MANAGER_TAXLEVY_TAX", "Tax"),
+            ("UIIT_CTL_CONFIRM", "Confirm"),
+        ),
     };
     let cancel = ("UIIT_CTL_CANCEL", "Cancel");
     for (id, text) in [(CAPTION, caption), (OK, answer), (CANCEL, cancel)] {
@@ -215,14 +230,14 @@ pub fn watch_gold_modal(
 /// Enter throws no gold away `[F OpenVSRO, e404152d5: CIFMessageBox::HandleMessageBoxKey]`, and
 /// typed in the box it is not for the chat either.
 pub fn keep_enter_from_throwing(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     modal: Res<GoldModal>,
     fields: Query<(), With<GoldField>>,
     focus: Res<InputFocus>,
     mut consumed: ResMut<EnterConsumed>,
 ) {
     let typed = focus.get().is_some_and(|field| fields.contains(field));
-    if modal.0 == Some(GoldMove::Drop) && typed && enter_pressed(&keys) {
+    if modal.0 == Some(GoldMove::Drop) && typed && keys.enter() {
         consumed.claim();
     }
 }
@@ -256,6 +271,16 @@ fn on_ok(
         ),
         GoldMove::Offer => Request::InventoryGoldToExchange(ExchangeGoldRequest { amount }),
         GoldMove::Drop => Request::DropGold(GoldDropRequest { amount }),
+        GoldMove::Tax { npc } => {
+            if let Some(tax) = purses.tax.0 {
+                let ask = SiegeAsk::TakeTaxes {
+                    fortress_id: tax.fortress_id,
+                    gold: amount as i64,
+                };
+                out.send(SiegeRequest { target: npc, ask });
+            }
+            return;
+        }
     };
     info!("storage: sending {request:?}");
     out.send(request);
@@ -317,6 +342,7 @@ mod test {
     use crate::plugins::hud::storage::model::StorageSession;
     use crate::plugins::hud::storage::ui::despawn_closing_storage;
     use crate::plugins::hud::store::model::StoreSession;
+    use crate::plugins::net::siege::Tax;
 
     fn holding(gold: u64) -> Inventory {
         Inventory { gold, ..default() }
@@ -332,9 +358,10 @@ mod test {
         LockedTrade,
         Stall,
         Shop,
+        Manager,
     }
 
-    /// The storage holds 70 gold and the guild's 90.
+    /// The storage holds 70 gold, the guild's 90, and the manager of a fortress 80.
     fn open(app: &mut App, beside: Beside) {
         let (npc, npc_id) = (Entity::PLACEHOLDER, 1);
         let storage = || StorageSession {
@@ -380,6 +407,12 @@ mod test {
             session: (beside == Beside::Shop).then(shop),
             ..default()
         });
+        let tax = Tax {
+            fortress_id: 1,
+            percent: 5,
+            chest: 80,
+        };
+        app.insert_resource(FortressTax((beside == Beside::Manager).then_some(tax)));
     }
 
     #[test]
@@ -420,6 +453,7 @@ mod test {
             GoldMove::StoreForGuild | GoldMove::TakeFromGuild => Beside::GuildStorage,
             GoldMove::Offer => Beside::Trade,
             GoldMove::Drop => Beside::Nothing,
+            GoldMove::Tax { .. } => Beside::Manager,
         };
         open(&mut app, beside);
         app.world_mut().spawn((Player, holding(bag)));
@@ -440,6 +474,7 @@ mod test {
             (GoldMove::TakeFromGuild, "Taken", "Take", "0"),
             (GoldMove::Offer, "Amount", "Confirm", "1"),
             (GoldMove::Drop, "Amount", "Confirm", "0"),
+            (GoldMove::Tax { npc: 4 }, "Tax", "Confirm", "0"),
         ] {
             let mut app = asked(goes, 500);
             let world = app.world_mut();
@@ -454,6 +489,21 @@ mod test {
             assert_eq!(typed.value().to_string(), amount, "{goes:?}");
             assert_eq!(world.resource::<InputFocus>().get(), Some(field));
         }
+    }
+
+    /// What goes out when `typed` is the answer.
+    fn answered(goes: GoldMove, bag: u64, typed: &str) -> Vec<(u16, Vec<u8>)> {
+        let mut app = asked(goes, bag);
+        type_into::<GoldField>(&mut app, typed);
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        let entity = control(world, OK).expect("the box is drawn");
+        world.trigger(Activate { entity });
+        let case = format!("{goes:?}: {typed:?} of {bag}");
+        assert_eq!(world.resource::<GoldModal>().0, None, "{case}");
+        let mut servers = world.query::<&SilkroadConnection>();
+        servers.single(world).expect("one server").queued()
     }
 
     #[test]
@@ -486,25 +536,31 @@ mod test {
             (GoldMove::Drop, 500, "900", Some(drop(500))),
             (GoldMove::Drop, u64::MAX, "900000000", Some(drop(DROP_MAX))),
         ] {
-            let mut app = asked(goes, bag);
-            type_into::<GoldField>(&mut app, typed);
-            let (connection, _peer) = SilkroadConnection::loopback();
-            let world = app.world_mut();
-            world.spawn((connection, AgentConnection));
-            let entity = control(world, OK).expect("the box is drawn");
-            world.trigger(Activate { entity });
-
-            let mut servers = world.query::<&SilkroadConnection>();
-            let sent = servers.single(world).expect("one server").queued();
             let want = want.map_or_else(Vec::new, |request| {
                 sent_by(move |out: NetOut| {
                     out.send(request.clone());
                 })
             });
-            let case = format!("{goes:?}: {typed:?} of {bag}");
-            assert_eq!(sent, want, "{case}");
-            assert_eq!(world.resource::<GoldModal>().0, None, "{case}");
+            let sent = answered(goes, bag, typed);
+            assert_eq!(sent, want, "{goes:?}: {typed:?} of {bag}");
         }
+    }
+
+    #[test]
+    fn taxes_are_taken_up_to_what_came_in() {
+        let take = |gold| {
+            sent_by(move |out: NetOut| {
+                let ask = SiegeAsk::TakeTaxes {
+                    fortress_id: 1,
+                    gold,
+                };
+                out.send(SiegeRequest { target: 4, ask });
+            })
+        };
+        let goes = GoldMove::Tax { npc: 4 };
+        assert_eq!(answered(goes, 500, "30"), take(30));
+        assert_eq!(answered(goes, 500, "900"), take(80));
+        assert_eq!(answered(goes, 500, "0"), Vec::new());
     }
 
     #[test]
@@ -570,6 +626,8 @@ mod test {
             (GoldMove::Offer, Beside::Storage, false),
             (GoldMove::Drop, Beside::Nothing, true),
             (GoldMove::Drop, Beside::Trade, false),
+            (GoldMove::Tax { npc: 4 }, Beside::Manager, true),
+            (GoldMove::Tax { npc: 4 }, Beside::Nothing, false),
         ] {
             let mut app = App::new();
             open(&mut app, beside);

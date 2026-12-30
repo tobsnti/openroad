@@ -11,10 +11,9 @@ use packets::agent::pet::{CosKind, PetActionResponse, PET_ACTION_ATTACK};
 use packets::Packet;
 
 use super::follow::{away, run, LOOK_STEPS, TOO_FAR};
-use super::{growth, own, pets, transport};
+use super::{captive, growth, mercenary, own, pets, transport};
 use crate::companion::Task;
 use crate::features::combat::api as combat;
-use crate::monster::Pace;
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::walk::{in_world, on_one_floor, short_of, span};
@@ -63,6 +62,8 @@ fn fall(world: &mut World) {
             Task::Lies(until) if until <= now => pets::vanish(world, uid),
             Task::Lies(_) => {}
             _ if kind == CosKind::Transport => transport::dies(world, uid),
+            _ if kind == CosKind::Fellow => mercenary::dies(world, uid),
+            _ if kind.is_of_a_quest() => captive::dies(world, uid),
             _ => {
                 growth::lose(world, uid);
                 pets::dies(world, uid);
@@ -84,7 +85,7 @@ fn recover(world: &mut World) {
         let pet = world.companion_mut(uid).expect("just listed");
         let max = pet.data.max_hp;
         pet.hp = max.min(pet.hp + max * 16 / 1000);
-        world.tell_companion_hp(uid, BARS_SOURCE_REGEN);
+        combat::tell_hp(world, uid, BARS_SOURCE_REGEN);
     }
 }
 
@@ -98,7 +99,8 @@ fn step(world: &mut World) {
         Task::Fights(target) if pet.rests_until <= now => Some((uid, target)),
         _ => None,
     });
-    for (uid, target) in fighting.collect::<Vec<_>>() {
+    let able = fighting.filter(|(uid, _)| !combat::held(world, *uid));
+    for (uid, target) in able.collect::<Vec<_>>() {
         decide(world, uid, target);
     }
 }
@@ -132,6 +134,6 @@ fn decide(world: &mut World, uid: u32, target: u32) {
     }
     world.halt_companion(uid);
     combat::strike(world, uid, target, skill);
-    let until = world.steps() + combat::pause(world, &skill, Pace::FULL);
+    let until = world.steps() + combat::pause(world, &skill, combat::pace(world, uid));
     world.companion_mut(uid).expect("just seen").rests_until = until;
 }

@@ -28,7 +28,7 @@ use crate::plugins::nav::{NavLocation, NavMeshRaycast};
 
 /// How fast a remote entity turns (radians/sec of slerp weight) to face its
 /// direction of travel — mirrors the local player's `PLAYER_TURN_SPEED`.
-const REMOTE_TURN_SPEED: f32 = 12.0;
+pub const REMOTE_TURN_SPEED: f32 = 12.0;
 
 /// Which kind of networked entity a [`RemoteEntity`] is — the local per-frame
 /// systems (input, follow camera) key off [`crate::plugins::player::Player`]

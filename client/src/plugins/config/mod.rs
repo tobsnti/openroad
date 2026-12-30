@@ -69,6 +69,10 @@ impl Plugin for ConfigPlugin {
                     crate::plugins::settings::live::config_changed
                         .or_else(crate::plugins::settings::live::options_changed),
                 ),
+            )
+            .add_systems(
+                PreUpdate,
+                window::apply_present_mode.run_if(crate::plugins::settings::live::config_changed),
             );
     }
 }

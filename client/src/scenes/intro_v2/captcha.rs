@@ -17,6 +17,7 @@ use packets::login::{
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::net::out::NetOut;
+use crate::plugins::hud::focus::FocusKeys;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::modal_dialog::{modal_plate, modal_scrim};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
@@ -475,13 +476,13 @@ pub fn focus_captcha_input(
 /// submits, so Enter on some other focused widget still does that widget's own
 /// thing.
 pub fn confirm_captcha_on_enter(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FocusKeys,
     focus: Res<InputFocus>,
     input_query: Query<(), With<CaptchaInput>>,
     confirm_query: Query<Entity, With<CaptchaConfirmButton>>,
     mut commands: Commands,
 ) {
-    if !keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+    if !keys.enter() {
         return;
     }
     let Some(focused) = focus.get() else {

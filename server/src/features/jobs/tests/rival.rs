@@ -23,7 +23,7 @@ const BEFORE: JobProgress = JobProgress {
 };
 
 /// Characters 5 units apart, each of its level and in the suit of its job.
-fn suited(cast: &[(Job, u8)]) -> (World, Vec<(SessionId, u32)>) {
+pub(super) fn suited(cast: &[(Job, u8)]) -> (World, Vec<(SessionId, u32)>) {
     let mut refdata = lair("", "0");
     add_robbers(&mut refdata);
     add_transport(&mut refdata, "1");

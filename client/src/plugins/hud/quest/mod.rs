@@ -1,7 +1,9 @@
 //! The quest journal window (`KeyQuest`, `Q` by default). State and the pure
-//! view functions are in [`model`], the window in [`ui`].
+//! view functions are in [`model`], the window in [`ui`]. [`signs`] are over the
+//! NPCs of the quests.
 
 pub mod model;
+mod signs;
 pub mod ui;
 
 use bevy::prelude::*;
@@ -12,7 +14,11 @@ pub struct QuestWindowPlugin;
 
 impl Plugin for QuestWindowPlugin {
     fn build(&self, app: &mut App) {
+        use crate::core::keys::KeyAppExt;
         use crate::scenes::SceneState;
+
+        app.add_key_action(model::QUEST_KEY);
+        app.add_plugins(signs::QuestSignsPlugin);
 
         app.init_resource::<model::QuestWindowState>()
             .init_resource::<model::QuestJournal>()
@@ -24,8 +30,7 @@ impl Plugin for QuestWindowPlugin {
             .add_systems(
                 Update,
                 (
-                    model::toggle_quest
-                        .run_if(not(crate::plugins::settings::keymap::text_field_focused)),
+                    model::toggle_quest,
                     model::seed_journal,
                     model::apply_quest_updates,
                     model::tell_quest_notices,

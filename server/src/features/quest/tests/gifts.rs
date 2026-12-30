@@ -1,24 +1,27 @@
-//! The hunt for weasels pays in 330 potions, too, which take two slots.
+//! The hunt for weasels pays in 330 potions, too, which take two slots, or in an item that
+//! the hero chooses.
 
 use packets::agent::quest::QuestRewardOffer;
 
-use super::{after, choose, claim, last_word, talk, with_givers};
+use super::{after, choose, claim, frames, last_word, talk, with_givers};
 use crate::features::testing::{
-    enter, frames, item_log, note_items, on_store, opcodes, unnumbered, wire, NotedItems,
+    enter, item_log, note_items, on_store, opcodes, unnumbered, wire, NotedItems,
 };
 use crate::persist::rows::Value;
-use crate::quests::tests::given_with_potions;
+use crate::quests::tests::{given_a_choice, given_with_potions};
+use crate::refdata::RefData;
 use crate::store::Item;
 use crate::world::{SessionId, World};
 
 const POTION: u32 = 4;
+const TROPHY: u32 = 3951;
 
-/// A hero that is done with the hunt. Its bag has `free` free slots, and in each
-/// of the others a potion.
-fn hunter(free: usize) -> (World, SessionId, u32) {
+/// A hero that is done with the hunt among the `quests`. Its bag has `free` free slots,
+/// and in each of the others a potion.
+fn hunter(quests: RefData, free: usize) -> (World, SessionId, u32) {
     let (mut world, s, _) = after(14);
     world.disconnect(s);
-    let refdata = with_givers(given_with_potions());
+    let refdata = with_givers(quests);
     let mut world = on_store(world.take_store(), refdata, note_items);
     let (s, uid) = enter(&mut world, "Hero");
     let character = &mut world.player_mut(uid).unwrap().character;
@@ -34,7 +37,7 @@ fn hunter(free: usize) -> (World, SessionId, u32) {
 /// nothing of gold when the quest gives none.
 #[test]
 fn a_quest_can_pay_in_items() {
-    let (mut world, s, uid) = hunter(2);
+    let (mut world, s, uid) = hunter(given_with_potions(), 2);
     talk(&mut world, s);
     choose(&mut world, s, 0);
     let paid = claim(&mut world, s, 5, vec![]);
@@ -65,7 +68,7 @@ fn a_quest_can_pay_in_items() {
 /// hero gets its reward.
 #[test]
 fn a_full_bag_waits_for_the_reward() {
-    let (mut world, s, uid) = hunter(1);
+    let (mut world, s, uid) = hunter(given_with_potions(), 1);
     let bag = |world: &World| unnumbered(&world.player(uid).unwrap().character.bag);
     let before = bag(&world);
     talk(&mut world, s);
@@ -84,4 +87,26 @@ fn a_full_bag_waits_for_the_reward() {
     assert_eq!(choose(&mut world, s, 0), [wire(ready)]);
     let paid = claim(&mut world, s, 5, vec![]);
     assert_eq!(paid.last(), Some(&(0xB515, vec![1])));
+}
+
+/// It gets the item, for which it needs a free slot, and nothing for any other answer.
+#[test]
+fn the_hero_chooses_its_reward() {
+    let (mut world, s, _) = hunter(given_a_choice(), 0);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("05")]);
+
+    let (mut world, s, uid) = hunter(given_a_choice(), 1);
+    for chosen in [vec![], vec![5], vec![TROPHY, POTION]] {
+        talk(&mut world, s);
+        choose(&mut world, s, 0);
+        let refused = [(0xB04B, vec![1]), (0xB515, vec![2, 2])];
+        assert_eq!(claim(&mut world, s, 5, chosen), refused);
+    }
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    let paid = claim(&mut world, s, 5, vec![TROPHY]);
+    assert_eq!(paid.last(), Some(&(0xB515, vec![1])));
+    let bag = world.player(uid).unwrap().character.bag.iter();
+    assert_eq!(bag.filter(|item| item.ref_id == TROPHY).count(), 1);
 }

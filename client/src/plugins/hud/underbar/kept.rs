@@ -12,6 +12,7 @@ use packets::agent::character_data::{ClientSettingsSave, Hotkey, InventoryItem};
 
 use super::model::{self, QuickSlots, SlotAction};
 use crate::net::out::NetOut;
+use crate::plugins::hud::cos_command::companion_art;
 use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -22,11 +23,12 @@ use crate::plugins::textdata::Tables;
 pub(super) const MARK: u8 = 7;
 
 /// What a slot holds, on the wire: a skill, what lies in a slot of the bag, what
-/// is worn in one, or an action [F OpenVSRO, e404152d5].
+/// is worn in one, an action, or a command for a summon [F OpenVSRO, e404152d5].
 const SKILL: u8 = 73;
 const IN_THE_BAG: u8 = 70;
 const WORN: u8 = 71;
 const ACTION: u8 = 74;
+const COMPANION: u8 = 37;
 
 /// The command id in the data of an [`ACTION`]. The byte above is 100 for the
 /// first panel of the action window, one more for the next [F OpenVSRO,
@@ -53,8 +55,8 @@ impl Kept {
 
     /// The server has `hotkeys`. Also gives what they are here, the slot of the
     /// right mouse button first. A slot whose item is gone is empty here, and the
-    /// next [`save_quickslots`] says so. One with a command for a pet looks empty,
-    /// for this bar cannot hold them yet, and is left as it is.
+    /// next [`save_quickslots`] says so. So is one with a number that no cell of the
+    /// summons has.
     pub(super) fn hotkeys(
         player: Entity,
         hotkeys: &[Hotkey],
@@ -82,6 +84,11 @@ impl Kept {
                     item.map(|item| SlotAction::Item {
                         ref_id: item.ref_id,
                     })
+                }
+                COMPANION => {
+                    let command = u8::try_from(data).ok();
+                    let known = command.filter(|command| companion_art(*command).is_some());
+                    known.map(|command| SlotAction::Companion { command })
                 }
                 _ => continue,
             };
@@ -161,6 +168,7 @@ fn wire(quickslots: &QuickSlots, inventory: &Inventory, tables: &Tables) -> [Hel
                 let panel = tables.action_commands.get(command)?.group;
                 Some((ACTION, ((99 + u32::from(panel)) << 24) | command))
             }
+            SlotAction::Companion { command } => Some((COMPANION, command.into())),
         }
     };
     let mut slots = [EMPTY; SLOTS];
@@ -256,8 +264,7 @@ mod tests {
     }
 
     /// The first slot of the wire is that of the right mouse button. The slot
-    /// whose item is gone is emptied, the one with a command for a pet is not
-    /// touched.
+    /// whose item is gone is emptied, the one with a command for a summon is not.
     #[test]
     fn what_the_server_kept_lies_on_the_bar_again() {
         let kept = vec![
@@ -265,14 +272,15 @@ mod tests {
             on(1, IN_THE_BAG, 13),
             on(2, IN_THE_BAG, 20),
             on(3, ACTION, 0x6400_03EA),
-            on(4, 37, 1),
+            on(4, COMPANION, 1),
             on(50, SKILL, SMASH),
         ];
         let mut app = entered(MARK, kept);
         let bar = app.world().resource::<QuickSlots>();
         assert_eq!(bar.special, Some(SKILL_ON_IT));
         let attack = Some(SlotAction::Action { command: 1002 });
-        assert_eq!(bar.slots[..4], [Some(HERB_ON_IT), None, attack, None]);
+        let ride = Some(SlotAction::Companion { command: 1 });
+        assert_eq!(bar.slots[..4], [Some(HERB_ON_IT), None, attack, ride]);
         assert_eq!(bar.slots[49], Some(SKILL_ON_IT));
         assert_eq!(sent(&mut app), [told(2, 0, 0)]);
         app.update();
@@ -299,6 +307,17 @@ mod tests {
         assert_eq!(sent(&mut app), [told(5, 0, 0)]);
         let bar = app.world().resource::<QuickSlots>();
         assert_eq!(bar.slots[4], None, "the last herb leaves the bar");
+    }
+
+    /// A command for a summon is kept by its number, and a number no cell has is emptied.
+    #[test]
+    fn a_command_for_a_summon_is_kept_by_its_number() {
+        let mut app = entered(MARK, vec![on(1, COMPANION, 7)]);
+        assert_eq!(sent(&mut app), [told(1, 0, 0)]);
+        app.world_mut().resource_mut::<QuickSlots>().slots[5] =
+            Some(SlotAction::Companion { command: 3 });
+        app.update();
+        assert_eq!(sent(&mut app), [told(6, COMPANION, 3)]);
     }
 
     /// Without the mark there is nothing to take, and the client says so first.

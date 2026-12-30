@@ -145,10 +145,11 @@ decisions go to `docs/adrs/adr-xxxx-*.md` with Date and Status.
 Every merge to `main` that changes the game also renews what a visitor sees first:
 
 - "What works today" and "Not there yet" in `README.md`, and an entry in `CHANGELOG.md`.
-- The film and the pictures. They are recorded in play from the merged commit and pushed
-  to the branch `media` as its only commit, never to the source: they show the player's
-  own PK2 art, and a branch without history can be deleted. Its `README.md` names the
-  commit and the date.
+- The films and the pictures. They are recorded in play from the merged commit. The
+  pictures are pushed to the branch `media` as its only commit, the films are uploaded as
+  the files of the releases `scenes` and `tour`, and neither goes to the source: they show
+  the player's own PK2 art, and what has no history can be deleted. The `README.md` of the
+  branch names the commit and the date.
 
 ### Citations that point at documents this repository does not carry
 

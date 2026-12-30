@@ -10,17 +10,19 @@ use std::ops::RangeInclusive;
 use bytes::{BufMut, BytesMut};
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
-use packets::agent::ingame::{MOTION_STATE_RUN, MOTION_STATE_WALK};
+use packets::agent::ingame::{
+    BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, MOTION_STATE_RUN, MOTION_STATE_WALK,
+};
 use packets::agent::prelude::SelectEntityResponse;
 use sro_textdata::characterdata::StructureKind;
 
-use crate::ground::Ground;
 use crate::nest::Tactics;
 use crate::refdata::MonsterRef;
 use crate::sight;
 use crate::store::Position;
 use crate::tick::STEPS_PER_SECOND;
 use crate::walk::Walk;
+use crate::world::World;
 
 /// How fast a body goes and acts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,11 +66,24 @@ pub struct Monster {
     pub new_until: u64,
     /// The step until which it rests, if it is calm.
     pub rest_until: u64,
+    /// Which of its shapes it has ([`crate::refdata::AttackSkill::turns`]): 0 the first.
+    pub shape: u8,
+    /// Whether nobody can strike it.
+    pub untouchable: bool,
     /// The players that hurt it and their damage, in the order of their first
     /// hit; each gains for its share when it dies (`features/progress`).
     pub hurt_by: Vec<(u32, u32)>,
     /// What it is besides, if it is a structure of a fortress.
     pub structure: Option<Structure>,
+}
+
+/// The gate that the winch `ref_id` moves, with its unique id.
+pub(crate) fn gate_of(world: &World, ref_id: u32) -> Option<(u32, Structure)> {
+    let place = world.refdata().place_of_gate(ref_id)?.id;
+    let mut structures = world
+        .monsters()
+        .filter_map(|(uid, m)| Some((uid, m.structure?)));
+    structures.find(|(_, structure)| structure.place == place)
 }
 
 /// A gate, a tower or another structure of a fortress.
@@ -83,6 +98,8 @@ pub struct Structure {
     /// [`STRUCTURE_DESTROYED`]: packets::agent::entity_spawn::STRUCTURE_DESTROYED
     /// [`STRUCTURE_OPEN`]: packets::agent::entity_spawn::STRUCTURE_OPEN
     pub state: u16,
+    /// The number of the guild whose command post or barricade it is, else 0.
+    pub guild: u32,
 }
 
 impl Monster {
@@ -102,6 +119,8 @@ impl Monster {
             still_until: 0,
             new_until: 0,
             rest_until: 0,
+            shape: 0,
+            untouchable: false,
             hurt_by: Vec::new(),
             structure: None,
         }
@@ -159,13 +178,13 @@ fn options(monster: &Monster) -> &'static [u8] {
 /// as the vSRO server sends one (4323 monster records) [V capture, peer vSRO]:
 /// alive, the walk and run speeds and the rarity of its characterdata row (all
 /// records but the champions, which the server makes from normal ones at run
-/// time), Hwan speed 100, no buffs, no name, and interaction flag 2 with its
-/// option. Standing, it faces its heading. On its way, it carries its
+/// time), Hwan speed 100, no name, and interaction flag 2 with its
+/// option, and the buffs it has. Standing, it faces its heading. On its way, it carries its
 /// destination, with movement type 0 and motion state 2 when it walks and 1 and
 /// 3 when it runs (438 of 438 and 18 of 18 in 0x3015). Under a frostbite it
 /// goes at half its speeds, with Hwan speed 200 [F OpenVSRO, e404152d5]. A structure has
 /// neither the option nor its flag, and no rarity [F OpenVSRO, e404152d5].
-pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEntity {
+pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntity {
     let (walk_speed, run_speed) = monster.speeds();
     let motion_state = match monster.walk {
         None => 0,
@@ -178,11 +197,12 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
     };
     let (spawn_rarity, kind) = match monster.structure {
         Some(structure) => {
+            let guild = world.known_guild(structure.guild);
             let kind = SpawnKind::SiegeStructure {
                 hp: monster.hp,
                 place: structure.place,
                 state: structure.state,
-                guild: None,
+                guild: guild.map(|guild| (structure.guild, guild.name.to_owned())),
             };
             (None, kind)
         }
@@ -193,10 +213,16 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
         }
     };
     let options = options(monster);
-    SpawnedEntity {
+    // A shape but the first is told as the number that the skill has which gave it.
+    let shape = (monster.shape > 0).then(|| (2, u32::from(monster.shape) + 4));
+    let mut shown = SpawnedEntity {
         ref_id: monster.ref_id,
         unique_id: uid,
-        position: ground.place(monster.walk, monster.position).into(),
+        position: world
+            .refdata()
+            .ground
+            .place(monster.walk, monster.position)
+            .into(),
         name: None,
         guild: None,
         movement: Some(movement),
@@ -204,7 +230,10 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
             life_state: 1,
             unk: 0,
             motion_state,
-            body_state: 0,
+            body_state: match monster.untouchable {
+                true => BODY_STATE_UNTOUCHABLE,
+                false => BODY_STATE_NONE,
+            },
             walk_speed,
             run_speed,
             hwan_speed: 100.0 * monster.pace.lasts,
@@ -213,11 +242,14 @@ pub(crate) fn entity(uid: u32, monster: &Monster, ground: &Ground) -> SpawnedEnt
         spawn_rarity,
         talk_options: options.to_vec(),
         interaction: Some(Interaction {
-            flags: if options.is_empty() { 0 } else { 2 },
+            flags: 2 * u8::from(!options.is_empty()) | 4 * u8::from(shape.is_some()),
+            typed_value: shape,
             ..Interaction::default()
         }),
         kind,
-    }
+    };
+    world.complete_monster(uid, &mut shown);
+    shown
 }
 
 /// The answer to selecting the monster (0x7045), as the vSRO server sends it

@@ -15,7 +15,7 @@ use crate::features::progress::api::gain;
 use crate::features::testing::fight::{lair, MANGNYANG};
 use crate::features::testing::scene::{itemdata, Scene, TRADE_GOOD};
 use crate::features::testing::transport::{
-    add_transport, call_transport, load, transport_is_out, COW, COW_SCROLL, SUITS,
+    add_cow, add_transport, call_transport, load, transport_is_out, COW, COW_SCROLL, SUITS,
 };
 use crate::features::testing::{
     character, enter, frames, npc_row, on_store, opcodes, record, row, send, shard, steps,
@@ -109,11 +109,7 @@ fn a_struck_transport_goes_on_after_its_owner() {
     for attack in ["0", "160"] {
         let mut refdata = lair(MANGNYANG, "0");
         add_transport(&mut refdata, "99");
-        let is = [(1, "3915"), (2, "COS_T_COW1"), (83, attack)];
-        let type_ids = [(9, "1"), (10, "2"), (11, "3"), (12, "2")];
-        let has = [(46, "24"), (47, "36"), (59, "1000"), (61, "99"), (66, "1")];
-        let cow = row(105, &[&is[..], &type_ids, &has].concat());
-        refdata.add_characters(&cow).unwrap();
+        add_cow(&mut refdata, "99", attack);
         let (mut world, who) = shard(refdata, |_| {}, vec![hero()]);
         let cow = transport_is_out(&mut world, who[0], Vec::new());
         let mob = world.monsters().next().unwrap().0;
@@ -201,7 +197,9 @@ fn a_transport_goes_on_in_a_direction() {
 fn a_transport_is_for_a_trader_or_a_thief_who_has_none() {
     for (battlefield, thief) in [(0, Err(0x1895)), (1, Ok(()))] {
         let mut refdata = refdata();
-        refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t{battlefield}\t1\t-1\n"));
+        refdata
+            .add_regions(&format!("{REGION}\t0\t0\tx\tx\t{battlefield}\t1\t-1\n"))
+            .unwrap();
         let (world, who) = shard(refdata, |_| {}, vec![hero()]);
         let mut scene = Scene { world, who };
         let who = scene.who[0];

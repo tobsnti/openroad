@@ -15,10 +15,13 @@ pub(crate) mod combat;
 mod consignment;
 mod cos;
 mod exchange;
+pub(crate) mod festival;
+mod firework;
 mod friends;
 pub(crate) mod gm;
 mod guide;
 mod guild;
+pub(crate) mod hunt;
 pub(crate) mod inventory;
 mod jobs;
 mod letters;
@@ -50,7 +53,7 @@ use crate::refdata::RefData;
 use crate::registrar::Registrar;
 use crate::store::Store;
 use crate::world::World;
-use crate::{casting, companion, mount, outfit, question, skill_object, talk};
+use crate::{companion, mount, outfit, question, skill_object, talk, waits};
 
 fn register(r: &mut Registrar) {
     academy::register(r);
@@ -60,7 +63,6 @@ fn register(r: &mut Registrar) {
     boost::register(r);
     buff::register(r);
     capes::register(r);
-    casting::register(r);
     chat::register(r);
     collection::register(r);
     combat::register(r);
@@ -68,10 +70,13 @@ fn register(r: &mut Registrar) {
     consignment::register(r);
     cos::register(r);
     exchange::register(r);
+    festival::register(r);
+    firework::register(r);
     friends::register(r);
     gm::register(r);
     guide::register(r);
     guild::register(r);
+    hunt::register(r);
     inventory::register(r);
     jobs::register(r);
     letters::register(r);
@@ -98,6 +103,7 @@ fn register(r: &mut Registrar) {
     stall::register(r);
     talk::register(r);
     travel::register(r);
+    waits::register(r);
 }
 
 /// What makes the modules' own tables, in the order the modules stand above.

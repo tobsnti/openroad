@@ -16,12 +16,10 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
     let Some(area) = buff.area else {
         return vec![(target, 100)];
     };
-    let all = match area.whom & 2 {
-        0 => world.comrades(uid),
-        _ => {
-            let all = world.players().map(|(uid, _)| uid);
-            all.filter(|other| !world.shuns(uid, *other)).collect()
-        }
+    let is_for_all = area.whom & 2 != 0;
+    let all = match is_for_all {
+        true => world.players().map(|(uid, _)| uid).collect(),
+        false => world.comrades(uid),
     };
     let character = |of: u32| &world.player(of).expect("it is in the game").character;
     let around = |centre: u32| {
@@ -30,6 +28,7 @@ pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u3
         let able = |of: &u32| character(*of).hp > 0 || buff.revives.is_some();
         around.retain(|of| able(of) && far(of) <= area.radius);
         around.retain(|of| *of != uid || area.whom & 1 != 0);
+        around.retain(|of| !is_for_all || !world.shuns(uid, *of));
         around.sort_by(|a, b| far(a).total_cmp(&far(b)));
         around
     };

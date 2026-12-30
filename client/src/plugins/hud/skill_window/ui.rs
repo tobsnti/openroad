@@ -37,20 +37,23 @@ use bevy::ui::{ComputedNode, ScrollPosition, UiTargetCamera};
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::ingame::CharacterStatsUpdate;
+use sro_textdata::media_path;
 
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::features::missions::{self, Missions};
 use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
 use crate::plugins::hud::consignment::model::Consignment;
+use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::game_window::spawn_game_window;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::{
     control, control_by_id, control_rect, section_with, spawn_controls, HudLayouts,
 };
-use crate::plugins::hud::magic_state_board::{BuffIcon, GaugeSource};
+use crate::plugins::hud::magic_state_board::{Bearer, BuffIcon, GaugeSource};
 use crate::plugins::hud::message_box::place;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::{spawn_scroll_list, turn_wheel, Lists};
@@ -67,6 +70,8 @@ use crate::plugins::hud::underbar::model::{PlayerProgress, QuickSlots, SlotActio
 use crate::plugins::hud::underbar::ui::{UbSlotCell, UbSpecialSlotCell};
 use crate::plugins::net::academy::savings::AcademyPoints;
 use crate::plugins::net::academy::AcademyRoster;
+use crate::plugins::net::item_effects::ItemEffects;
+use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::own_ailments::{self, OwnAilments};
 use crate::plugins::skills::book::{self, LearnBlock, LearnReq, SkillBook, SkillGroupIndex};
 use crate::plugins::skills::status::{ActiveBuffs, Frozen, Stunned};
@@ -1029,7 +1034,8 @@ fn branch_icon(
     }
     for candidate in candidates {
         if GROUP_ICON_PACKS.contains(&candidate.as_str()) {
-            return (format!("media://icon/skillgroup/{candidate}.ddj"), true);
+            let path = media_path(&format!("icon/skillgroup/{candidate}.ddj"));
+            return (path, true);
         }
     }
     (root_icon.to_string(), false)
@@ -1665,34 +1671,17 @@ fn spawn_skill_cell(
                 },
                 Pickable::IGNORE,
             ));
-            // cooldown countdown, centered over the icon (hud/cooldown.rs)
             icon.spawn((
-                crate::plugins::hud::cooldown::CooldownOverlay,
+                clock(asset_server),
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(0.0),
-                    top: Val::Px(0.0),
+                    left: Val::ZERO,
+                    top: Val::ZERO,
                     width: Val::Px(ICON_SIZE * s),
                     height: Val::Px(ICON_SIZE * s),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
                     ..default()
                 },
-                // the original's clock sweep; the frame is picked per-frame in
-                // hud/cooldown.rs
-                crate::plugins::hud::cooldown::wedge_image(asset_server),
-                Visibility::Hidden,
-                Pickable::IGNORE,
-            ))
-            .with_children(|overlay| {
-                overlay.spawn((
-                    crate::plugins::hud::cooldown::CooldownText,
-                    Text::new(""),
-                    text_font(font_index_px(0)),
-                    TextColor(Color::WHITE),
-                    Pickable::IGNORE,
-                ));
-            });
+            ));
         }
     });
 
@@ -1916,6 +1905,22 @@ fn remaining_line(seconds: u32, ui_strings: &ClientUiStrings) -> String {
     }
 }
 
+/// The ranks of the soldiers of a fortress, whose names stand without a level as those of what
+/// the item mall has for pets do [F OpenVSRO, e404152d5: CIFBuffViewer::BuildBuffTooltip].
+const RANKS: [&str; 6] = [
+    "SN_SKILL_ASSAULTING_SOILDER",
+    "SN_SKILL_ELITE_ASSAULTING_SOILDER",
+    "SN_SKILL_CENTURION",
+    "SN_SKILL_ASSAULTING_LEADER",
+    "SN_SKILL_ELITE_IMPERIAL_GUARD",
+    "SN_SKILL_COMBAT_COMMANDER",
+];
+
+/// Whether the buff with the name `key` has one level alone, which its hint leaves out.
+fn is_without_level(key: &str) -> bool {
+    key.starts_with("SN_SKILL_MALL_PET_") || RANKS.contains(&key)
+}
+
 pub fn update_skill_tooltip(
     mut commands: Commands,
     cells: Query<(&SkillCell, &Hovered)>,
@@ -1950,24 +1955,28 @@ pub fn update_skill_tooltip(
         ub_special,
         quickslots,
         buff_icons,
+        others,
         player_status,
-        consignment,
+        (consignment, trade),
         (points, roster),
         ailments,
+        (effects, missions),
         time,
     ): (
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
         Res<QuickSlots>,
-        Query<(&BuffIcon, &Hovered)>,
+        Query<(&BuffIcon, Option<&Bearer>, &Hovered)>,
+        Query<&ActiveBuffs>,
         Query<
             (Option<&ActiveBuffs>, Option<&Stunned>, Option<&Frozen>),
             With<crate::plugins::player::Player>,
         >,
-        Res<Consignment>,
+        (Res<Consignment>, Res<OwnTrade>),
         (Res<AcademyPoints>, Res<AcademyRoster>),
         Res<OwnAilments>,
+        (Res<ItemEffects>, Res<Missions>),
         Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
@@ -1983,6 +1992,10 @@ pub fn update_skill_tooltip(
     let text = |name, word| ui_strings.get_or(name, word);
     let skill = |id: i32| skill_data.get(&id);
     let lv = text("UIIT_STT_LEVEL_LV", "Lv");
+    let buffs_of = |bearer: Option<&Bearer>| match bearer {
+        Some(bearer) => others.get(bearer.body).ok(),
+        None => player_status.single().ok().and_then(|(buffs, _, _)| buffs),
+    };
 
     // a hovered branch badge shows the series' own title + description; a
     // hovered skill cell adds the next rung's requirements (unmet in red)
@@ -2129,21 +2142,26 @@ pub fn update_skill_tooltip(
                 String::new(),
                 true,
             )
-        } else if let Some(icon) = buff_icons
+        } else if let Some((icon, bearer)) = buff_icons
             .iter()
-            .find(|(_, hovered)| hovered.get())
-            .map(|(icon, _)| icon)
+            .find(|(_, _, hovered)| hovered.get())
+            .map(|(icon, bearer, _)| (icon, bearer))
         {
-            // a hovered magic-state-board icon: buff name + remaining time
+            // a hovered icon of the magic state board, or of the effects on a pet or on
+            // the target: buff name + remaining time
             // (whole seconds, so the panel diff rebuilds once per second) +
             // the buff's stat lines; an ailment says what it does
-            let (mut effect, mut power) = (None, None);
+            let (mut effect, mut power) = (None, vec![]);
             let (title, remaining, row) = match &icon.0 {
                 GaugeSource::Buff(codename) => {
-                    let buff = player_status.single().ok().and_then(|(buffs, _, _)| {
-                        buffs?.0.iter().find(|buff| &buff.codename == codename)
-                    });
-                    let remaining = buff.map_or(0.0, |buff| buff.timer.remaining_secs());
+                    let mut buffs = buffs_of(bearer).into_iter().flat_map(|buffs| &buffs.0);
+                    let buff = buffs.find(|buff| &buff.codename == codename);
+                    let is_told = bearer.is_none_or(|bearer| bearer.is_own_pet);
+                    let remaining = match buff {
+                        _ if !is_told => f32::NAN,
+                        Some(buff) => buff.timer.remaining_secs(),
+                        None => 0.0,
+                    };
                     // the level cast: all levels of a skill share the codename
                     let row = buff
                         .and_then(|buff| buff.skill_id)
@@ -2153,11 +2171,13 @@ pub fn update_skill_tooltip(
                     let partner = partner.map_or(String::new(), |name| format!(": {name}"));
                     let title = row
                         .map(|r| {
-                            let name = r
-                                .name_key()
-                                .and_then(|key| names.name(key))
-                                .unwrap_or(r.code_name());
-                            format!("{name}  {lv} {}{partner}", r.basic_level())
+                            let key = r.name_key();
+                            let name = key.and_then(|key| names.name(key));
+                            let name = name.unwrap_or(r.code_name());
+                            match key {
+                                Some(key) if is_without_level(key) => name.to_string(),
+                                _ => format!("{name}  {lv} {}{partner}", r.basic_level()),
+                            }
                         })
                         .unwrap_or_else(|| codename.clone());
                     (title, remaining, row)
@@ -2183,16 +2203,22 @@ pub fn update_skill_tooltip(
                     None,
                 ),
                 GaugeSource::Ailment(ailment) => {
-                    let own = ailments.get(*ailment);
+                    let own = ailments.get(*ailment).filter(|_| bearer.is_none());
                     let left = own.map_or(f32::NAN, |own| own.left(time.elapsed()).as_secs_f32());
                     let tip = own_ailments::tip(*ailment, own, ui_strings);
-                    (effect, power) = (Some(tip.effect), tip.power);
+                    (effect, power) = (Some(tip.effect), Vec::from_iter(tip.power));
                     (tip.title, left, None)
                 }
                 GaugeSource::SafeTrade => {
                     let key = "UIIT_STT_SAFETRADE_PROGRESS";
                     let text = ui_strings.get_or(key, "Safe trade is in progress.");
                     (text.to_string(), f32::NAN, None)
+                }
+                GaugeSource::BargainWait => {
+                    let key = "UIIT_STT_ICON_SPECIALITY_TIME";
+                    let text = ui_strings.get_or(key, "Repurchase Time For Bargain Goods");
+                    let left = trade.bargain_wait(time.elapsed()).unwrap_or_default();
+                    (text.to_string(), left.as_secs_f32(), None)
                 }
                 GaugeSource::ConsignmentTicket => {
                     let ticket = consignment.ticket;
@@ -2205,6 +2231,23 @@ pub fn update_skill_tooltip(
                     let left = points.get(*from).map(|points| points.left(time.elapsed()));
                     let left = left.unwrap_or_default().as_secs_f32();
                     (academy_points::title(*from, ui_strings), left, None)
+                }
+                GaugeSource::ItemEffect(item) => {
+                    let left = effects.get(*item).map(|one| one.left(time.elapsed()));
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (item_name(&tables.item_data, names, *item), left, None)
+                }
+                GaugeSource::MissionReward(number) => {
+                    let reward = missions.reward(*number);
+                    let name = reward.map(|reward| missions::name_key(reward.mission));
+                    let name = ui_strings.get_or(&name.unwrap_or_default(), "Mission");
+                    let left = reward.map(|reward| reward.left(time.elapsed()));
+                    let words = reward
+                        .map(|reward| reward.words(|key, english| ui_strings.get_or(key, english)));
+                    let words = words.into_iter().flatten();
+                    power = words.map(|more| format!("{more}%")).collect();
+                    let left = left.unwrap_or_default().as_secs_f32();
+                    (name.to_string(), left, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
@@ -2326,6 +2369,40 @@ pub fn update_skill_tooltip(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::skills::status::BuffInstance;
+
+    /// The server says how long a buff on the player's own pet lasts, and of no other body's.
+    #[test]
+    fn a_hint_names_the_time_of_a_buff_on_the_own_pet_but_not_on_another_body() {
+        const SONG: &str = "SONG";
+        let mut app = hud_app();
+        let song = BuffInstance {
+            codename: SONG.to_string(),
+            timer: Timer::from_seconds(90.0, TimerMode::Once),
+            loop_effects: Vec::new(),
+            icon: None,
+            instance_id: None,
+            skill_id: None,
+            partner: None,
+        };
+        let body = app.world_mut().spawn(ActiveBuffs(vec![song])).id();
+        let mut lines = |is_own_pet| -> Vec<String> {
+            let icon = BuffIcon(GaugeSource::Buff(SONG.to_string()));
+            let bearer = Bearer { body, is_own_pet };
+            let icon = app.world_mut().spawn((icon, bearer, Hovered(true))).id();
+            app.update();
+            let world = app.world_mut();
+            world.despawn(icon);
+            let mut lines = world.query_filtered::<Entity, With<SkillTooltipReqs>>();
+            let lines = lines.single(world).expect("the hint has room for lines");
+            let mut texts = world.query::<(&Text, &ChildOf)>();
+            let texts = texts.iter(world).filter(|(_, of)| of.parent() == lines);
+            texts.map(|(text, _)| text.0.clone()).collect()
+        };
+        assert_eq!(lines(true), ["Remaining time 1 minutes 30 seconds"]);
+        assert_eq!(lines(false), [""; 0]);
+    }
 
     #[test]
     fn a_remaining_time_has_the_units_that_fit_it() {

@@ -8,8 +8,6 @@
 //! A press on a row of the upper list picks the war that the page is about. The lower one has
 //! every member with the points it brought the guild in all wars, by the name until a press on
 //! its head sorts it by them [F OpenVSRO, e404152d5].
-//!
-//! **Stated deviation (ADR 0009).** The lists scroll by the mouse wheel and draw no scroll bar.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -17,19 +15,19 @@ use std::time::Duration;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{Overflow, ScrollPosition};
+use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
 use crate::plugins::hud::community::page::{
-    label_static, scroll_by_wheel, spawn_row, spawn_tree, VALUE_COLOR,
+    label_static, pressed_row, spawn_row, spawn_tree, spawn_tree_list, tip, VALUE_COLOR,
 };
 use crate::plugins::hud::community::ui::{tab_art, CommunityPageRoot};
 use crate::plugins::hud::community::war_box::{goal, UNLIMITED};
 use crate::plugins::hud::gold_amount::format_thousands;
-use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::war::War;
@@ -166,7 +164,8 @@ pub fn update_combat_page(
         image_mode: NodeImageMode::Stretch,
         ..default()
     };
-    commands.spawn((tab, plate_node(TAB), ChildOf(page)));
+    let about = tip(ui_strings, ("UIIT_CTL_WARSIT_GUILDWAR", "Guild war"));
+    commands.spawn((tab, about, plate_node(TAB), ChildOf(page)));
     let place = (plate_node(PLACE), Pickable::IGNORE, ChildOf(page));
     let place = commands.spawn(place).id();
     // The first section lies under the others, and in each the first control on top.
@@ -226,20 +225,13 @@ pub fn update_combat_page(
     }
 
     let mut open = |name: &str, list: CombatList| {
-        let place = *parts.by_name.get(name)?;
-        let rect = section_with(tree, name).and_then(|section| control(section, name))?;
         let mut old = lists.iter();
         let scrolled = old.find(|(old, _)| **old == list);
         let scrolled = scrolled.map(|(_, scrolled)| scrolled.clone());
-        let scrolled = scrolled.unwrap_or_default();
-        commands
-            .entity(place)
-            .insert((list, scrolled, Pickable::default()))
-            .observe(scroll_by_wheel)
-            .entry::<Node>()
-            .and_modify(|mut node| node.overflow = Overflow::scroll_y());
-        let (.., width, _) = control_rect(rect);
-        Some((place, width))
+        let opened = spawn_tree_list(&mut commands, &asset_server, (tree, name), place, s)?;
+        let marks = (list, scrolled.unwrap_or_default());
+        commands.entity(opened.0).insert(marks);
+        Some(opened)
     };
     let wars = open(WARS, CombatList::Wars);
     let members = open(MEMBERS, CombatList::Members);
@@ -266,8 +258,7 @@ pub fn update_combat_page(
 }
 
 fn on_war_row(mut press: On<PointerPress>, rows: Query<&WarRow>, mut view: ResMut<CombatView>) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0);
     }
 }

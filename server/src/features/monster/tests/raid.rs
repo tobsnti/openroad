@@ -9,7 +9,9 @@ use crate::features::testing::fight::{
     add_robbers, armed, attack, lair, HUNTER, THIEF, THIEF_OF_EUROPE,
 };
 use crate::features::testing::scene::TRADE_GOOD;
-use crate::features::testing::transport::{add_trade_good, add_transport, transport_is_out, SUITS};
+use crate::features::testing::transport::{
+    add_special_good, add_trade_good, add_transport, transport_is_out, SPECIAL_GOOD, SUITS,
+};
 use crate::features::testing::{character, record, send, shard, steps, REGION};
 use crate::outfit::SUIT_SLOT;
 use crate::store::Item;
@@ -32,11 +34,23 @@ fn caravan(
     land: &str,
     spared: bool,
 ) -> (World, [(SessionId, u32); 2], u32) {
+    caravan_of(TRADE_GOOD, suit, pieces, land, spared)
+}
+
+/// [`caravan`] with `good` for the goods.
+fn caravan_of(
+    good: u32,
+    suit: u32,
+    pieces: u16,
+    land: &str,
+    spared: bool,
+) -> (World, [(SessionId, u32); 2], u32) {
     let mut refdata = lair("", "0");
     add_robbers(&mut refdata);
     add_transport(&mut refdata, "99");
     add_trade_good(&mut refdata);
-    refdata.add_regions(&format!("{REGION}{land}"));
+    add_special_good(&mut refdata);
+    refdata.add_regions(&format!("{REGION}{land}")).unwrap();
     let mut trader = armed(hero());
     trader.equipment.push(Item::one(SUIT_SLOT, suit));
     let body: fn(&World, u32) -> u8 = if spared {
@@ -46,7 +60,7 @@ fn caravan(
     };
     let cast = vec![trader, character("Ada", 972.0, 1419.0)];
     let (mut world, who) = shard(refdata, |r| r.dimension("body", body), cast);
-    let goods = (pieces > 0).then(|| Item::new(0, TRADE_GOOD, pieces));
+    let goods = (pieces > 0).then(|| Item::new(0, good, pieces));
     let transport = transport_is_out(&mut world, who[0], goods.into_iter().collect());
     (world, [who[0], who[1]], transport)
 }
@@ -102,6 +116,17 @@ fn more_goods_bring_more_robbers() {
         let (_, robbers) = first_robbers(&mut world);
         assert!(numbers.contains(&robbers.len()));
     }
+}
+
+/// Special goods bring more robbers than as many others. The dice are the same in both worlds,
+/// so it is the 55 % more that makes the difference [F OpenVSRO, e404152d5].
+#[test]
+fn special_goods_bring_more_robbers() {
+    let robbers = |good| {
+        let (mut world, _, _) = caravan_of(good, SUITS[0], 200, FIELD, true);
+        first_robbers(&mut world).1.len()
+    };
+    assert!(robbers(SPECIAL_GOOD) > robbers(TRADE_GOOD));
 }
 
 /// One that strikes nobody is gone after 20 s, even while Hero fights it. Else it stays,

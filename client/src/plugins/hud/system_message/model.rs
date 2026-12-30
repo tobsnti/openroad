@@ -31,7 +31,8 @@ pub const SYSTEM_MESSAGE_HISTORY_CAP: usize = 100;
 pub enum SystemMessageClass {
     /// textuisystem :2105 `Acquisition`
     Acquisition,
-    /// textuisystem :2106 `Combat`
+    /// textuisystem :2106 `Combat`; the original has the filter and writes no
+    /// line of this class [F OpenVSRO, e404152d5]
     Combat,
     /// textuisystem :2107 `Status`
     Status,

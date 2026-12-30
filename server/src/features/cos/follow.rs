@@ -10,6 +10,7 @@ use std::mem;
 use super::beside;
 use super::fetch::BUSY;
 use crate::companion::{Companion, Task};
+use crate::features::combat::api as combat;
 use crate::features::movement::api::{gait, in_reach, Motion};
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage};
@@ -39,7 +40,8 @@ fn look(world: &mut World) {
     }
     let all = world.companions();
     let idle = all.filter(|(_, pet)| pet.task == Task::Follows && pet.rests_until <= now);
-    let far = idle.filter(|(_, pet)| away(world, pet) > TOO_FAR);
+    let able = idle.filter(|(uid, _)| !combat::held(world, *uid));
+    let far = able.filter(|(_, pet)| away(world, pet) > TOO_FAR);
     for pet in far.map(|(pet, _)| pet).collect::<Vec<_>>() {
         come(world, pet);
     }
@@ -51,12 +53,12 @@ pub(super) fn call_back(world: &mut World, uid: u32, pet: u32) {
     let Some(companion) = beside(world, uid, pet) else {
         return;
     };
-    let far = away(world, companion) > AT_ITS_SIDE;
+    let goes = away(world, companion) > AT_ITS_SIDE && !combat::held(world, pet);
     let companion = world.companion_mut(pet).expect("just seen");
     if let Task::Fetches(item) = mem::take(&mut companion.task) {
         world.tell_fetched(pet, item, Err(BUSY));
     }
-    if far {
+    if goes {
         come(world, pet);
     }
 }
@@ -88,6 +90,8 @@ fn come(world: &mut World, uid: u32) {
     let left_behind = away(world, pet) >= LEFT_BEHIND;
     let runs = gait(world, pet.owner) == Motion::Runs;
     let speed = match (left_behind, runs) {
+        // Its owner has to wait for a captive [F OpenVSRO, e404152d5: CTactics, action 10].
+        _ if pet.kind.is_of_a_quest() => pet.data.run_speed,
         (true, true) => owner.run_speed * HASTE,
         (false, false) => owner.walk_speed,
         _ => owner.run_speed,

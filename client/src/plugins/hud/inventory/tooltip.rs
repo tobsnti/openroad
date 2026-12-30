@@ -23,6 +23,7 @@ use packets::agent::character_data::{
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
+use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
 use crate::assets::FontAssets;
 use crate::plugins::hud::consignment::details::PointedGood;
@@ -31,9 +32,10 @@ use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::inventory::avatar;
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{
-    equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer,
+    equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer, MASTERIES,
 };
 use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
+use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
@@ -168,6 +170,9 @@ pub fn refresh_tooltip(
     cos_state: Res<CosState>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
+    waits: Res<ItemWaits>,
+    time: Res<Time>,
+    mut told: Local<Option<u64>>,
     roots: Query<Entity, With<InventoryTooltipRoot>>,
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
@@ -177,17 +182,6 @@ pub fn refresh_tooltip(
     let char_data = &tables.character_data;
     let names = &tables.text_names;
     let magic_options = &tables.magic_options;
-    if !state.is_changed()
-        && !hovered_storage.is_changed()
-        && !hovered_store.is_changed()
-        && !pointed_good.is_changed()
-        && changed.is_empty()
-    {
-        return;
-    }
-    let Ok(root) = roots.single() else {
-        return;
-    };
     let own = inventories.single().ok();
     let item = own
         .filter(|_| state.open && state.drag.is_none())
@@ -205,19 +199,40 @@ pub fn refresh_tooltip(
             PointedGood::Known(item) => Some(item),
             _ => None,
         });
+    let ref_id = match (item, &*hovered_store, &*pointed_good) {
+        (Some(item), ..) => Some(item.ref_id),
+        (None, StoreHover::Good { ref_id, .. }, _) | (None, _, PointedGood::Kind(ref_id)) => {
+            Some(*ref_id)
+        }
+        _ => None,
+    };
+    let row = ref_id.and_then(|ref_id| item_data.get(&(ref_id as i32)));
+    let reuse = row.and_then(|row| waits.told(row, time.elapsed()));
+    if !state.is_changed()
+        && !hovered_storage.is_changed()
+        && !hovered_store.is_changed()
+        && !pointed_good.is_changed()
+        && changed.is_empty()
+        && reuse == *told
+    {
+        return;
+    }
+    *told = reuse;
+    let Ok(root) = roots.single() else {
+        return;
+    };
     // The requirement lines are reddened for the criteria *this* character
     // fails, through the same evaluator the slot wash uses — see
     // `ui::equip_criteria`.
     let empty_inventory = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty_inventory);
-    let (player_level, player_gender) = wearer.level_and_sex();
+    let profile = wearer.profile();
     let criteria = |row: Option<&ItemDataRow>| {
-        row.map(|row| equip_criteria(row, player_level, player_gender, &item_data, inventory))
+        row.map(|row| equip_criteria(row, profile, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
     let lines = match (item, &*hovered_store, &*pointed_good) {
         (Some(item), ..) => {
-            let row = item_data.get(&(item.ref_id as i32));
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
             // Seal item does not glow in the bag, the only question is what its
@@ -244,11 +259,12 @@ pub fn refresh_tooltip(
                     cos: &cos_state,
                     char_data: &char_data,
                 },
+                reuse,
             )
         }
         (None, StoreHover::Good { ref_id, prices }, _) => {
-            let row = item_data.get(&(*ref_id as i32));
-            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings);
+            let mut lines =
+                catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings, reuse);
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
@@ -257,8 +273,7 @@ pub fn refresh_tooltip(
             lines
         }
         (None, _, PointedGood::Kind(ref_id)) => {
-            let row = item_data.get(&(*ref_id as i32));
-            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings)
+            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings, reuse)
         }
         (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
@@ -364,6 +379,49 @@ fn armor_mix_line(criteria: EquipCriteria) -> Option<(String, Color)> {
     })
 }
 
+/// What a suit takes of the level of its job, as the title of that level in the words of the
+/// suit's country. It is red until the character has come so far in its own job.
+///
+/// There is no line for an item of no country, as in the original [F OpenVSRO, e404152d5].
+fn job_grade_line(
+    row: &ItemDataRow,
+    criteria: EquipCriteria,
+    ui_strings: &ClientUiStrings,
+) -> Option<(String, Color)> {
+    let (job, level) = row.job_level()?;
+    let set = match row.country()? {
+        0 => RankNameSet::Chinese,
+        1 => RankNameSet::European,
+        _ => return None,
+    };
+    let key = rank_name_key(JobType::from_wire(job)?, u8::try_from(level).ok()?, set)?;
+    let number = level.to_string();
+    let title = ui_strings.get_or(&key, &number);
+    let label = ui_strings.get_or("UIIT_STT_CHAR_JOBGRADE", "Job level");
+    Some((format!("{label}: {title}"), criteria_color(criteria.job_ok)))
+}
+
+/// What an item takes of the masteries it names, a line for each: `Mastery level: <name> Mastery
+/// <level>`, in the colour of the test of its own [F OpenVSRO, e404152d5].
+fn mastery_lines(
+    row: &ItemDataRow,
+    criteria: EquipCriteria,
+    names: &ClientTextNames,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    let label = ui_strings.get_or("PARAM_MASTERY_LEVEL", "Mastery level");
+    let word = ui_strings.get_or("PARAM_MASTERY", "Mastery");
+    let named = MASTERIES.iter().zip(criteria.masteries);
+    named
+        .filter_map(|(&(id, key, english), met)| {
+            let (_, level) = row.requirements().find(|(kind, _)| *kind == id)?;
+            let name = names.name(key).unwrap_or(english);
+            let line = format!("{label}: {name} {word} {level}");
+            Some((line, criteria_color(met?)))
+        })
+        .collect()
+}
+
 /// What the COS arm needs to name a pet's level.
 ///
 /// A pair rather than two more parameters: `tooltip_lines` was already at six,
@@ -448,6 +506,7 @@ fn rent_lines(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tooltip_lines(
     item: &InventoryItem,
     row: Option<&ItemDataRow>,
@@ -456,6 +515,7 @@ fn tooltip_lines(
     magic_options: &ClientMagicOptions,
     criteria: EquipCriteria,
     pets: PetContext<'_>,
+    reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -572,6 +632,7 @@ fn tooltip_lines(
         }
         ItemTypeData::TransformScroll { .. } | ItemTypeData::Unknown => {}
     }
+    lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
 
     // A blank line sets the requirement/origin footer off from the stats.
     if !lines.last().is_some_and(|(text, _)| text.is_empty()) {
@@ -583,6 +644,8 @@ fn tooltip_lines(
             criteria_color(criteria.level_ok),
         ));
     }
+    lines.extend(job_grade_line(row, criteria, ui_strings));
+    lines.extend(mastery_lines(row, criteria, names, ui_strings));
     if let Some(line) = armor_mix_line(criteria) {
         lines.push(line);
     }
@@ -604,6 +667,13 @@ fn tooltip_lines(
     lines
 }
 
+/// How many seconds are left until an item can be used again, or how long that always takes.
+fn reuse_line(seconds: u64, ui_strings: &ClientUiStrings) -> (String, Color) {
+    let time = ui_strings.get_or("UIIT_STT_ITEM_FORMAT_COOLTIME", "Reuse time");
+    let second = ui_strings.get_or("PARAM_SECOND", "Second");
+    (format!("{time} {seconds} {second}"), TEXT_COLOR)
+}
+
 /// Tooltip lines for a CATALOG row — a shop good, which is an item *type* and
 /// not an instance.
 ///
@@ -616,6 +686,7 @@ fn catalog_tooltip_lines(
     names: &ClientTextNames,
     criteria: EquipCriteria,
     ui_strings: &ClientUiStrings,
+    reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -650,6 +721,7 @@ fn catalog_tooltip_lines(
 
     let before_stats = lines.len();
     white_lines(&mut lines, row, (0, 0), None, ui_strings);
+    lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
     if lines.len() > before_stats {
         lines.insert(before_stats, (String::new(), TEXT_COLOR));
     }
@@ -661,6 +733,8 @@ fn catalog_tooltip_lines(
             criteria_color(criteria.level_ok),
         ));
     }
+    lines.extend(job_grade_line(row, criteria, ui_strings));
+    lines.extend(mastery_lines(row, criteria, names, ui_strings));
     if let Some(line) = armor_mix_line(criteria) {
         lines.push(line);
     }
@@ -818,13 +892,18 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 
 #[cfg(test)]
 mod test {
+    use std::time::Duration;
+
     use super::*;
+    use crate::assets::textdata::itemdata::Waiting;
     use crate::assets::textdata::magicoption::MagicOptionData;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
+    use crate::plugins::net::character_info::CharacterInfo;
+    use crate::plugins::skills::book::SkillBook;
     use crate::plugins::textdata::ClientItemData;
-    use packets::agent::character_data::{MagicParam, RentInfo};
+    use packets::agent::character_data::{JobInfo, MagicParam, RentInfo};
     use packets::agent::pet::{CosBody, CosGrowth, CosKind};
 
     /// A summoned growth pet at `ref_obj_id`/`level`, shaped like the captured
@@ -962,6 +1041,8 @@ mod test {
         .init_resource::<StoreHover>()
         .init_resource::<PointedGood>()
         .init_resource::<CosState>()
+        .init_resource::<ItemWaits>()
+        .init_resource::<Time>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {
@@ -1089,6 +1170,36 @@ mod test {
         assert!(lines.any(|line| world.get::<Text>(*line).unwrap().0 == told));
     }
 
+    /// The seconds until its next use run down under the pointer, and afterwards it tells again
+    /// how long that takes.
+    #[test]
+    fn a_repair_kit_counts_down() {
+        let (mut app, root) = tooltip_app(Some(13));
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, "3"), (10, "3"), (11, "1"), (12, "10")] {
+            columns[column] = value.into();
+        }
+        columns[118] = String::from("20000");
+        columns[119] = String::from("COOLTIME:0x000000C9");
+        let kit = crate::assets::textdata::test_row(columns);
+        let items = crate::assets::textdata::itemdata::ItemData([(4, kit)].into());
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(items);
+        app.update();
+        assert_eq!(color_of(&app, root, "Reuse time 20 Second"), TEXT_COLOR);
+
+        let whole = Duration::from_secs(20);
+        let mut waits = app.world_mut().resource_mut::<ItemWaits>();
+        waits.begin(Waiting::Group(0xC9), whole, whole, Duration::ZERO);
+        for (passed, left) in [(5, 15), (14, 1), (1, 20)] {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(passed));
+            app.update();
+            let line = format!("Reuse time {left} Second");
+            assert_eq!(color_of(&app, root, &line), TEXT_COLOR);
+        }
+    }
+
     /// The panel stays up while the merchant tells all of a good that so far
     /// had only a kind, and it goes with the pointer.
     #[test]
@@ -1168,6 +1279,107 @@ mod test {
             world.get::<TextColor>(*required.unwrap()).unwrap().0
         };
         assert_eq!([4, 5].map(color_at), [WARN_COLOR, TEXT_COLOR]);
+    }
+
+    /// A suit tells what it takes of the level of its job, in the words of its country, and the
+    /// line is red until the character has come so far in its own job.
+    #[test]
+    fn a_suit_tells_the_level_of_its_job_it_takes() {
+        for (country, title) in [(0, "Thief"), (1, "Outlaw")] {
+            let (mut app, root) = tooltip_app(None);
+            let mut columns = vec![String::from("0"); 161];
+            let suit = [
+                (9, 3),
+                (10, 1),
+                (11, 7),
+                (12, 2),
+                (14, country),
+                (33, 20),
+                (34, 3),
+                (35, 3),
+            ];
+            for (column, value) in suit {
+                columns[column] = value.to_string();
+            }
+            let suit = crate::assets::textdata::test_row(columns);
+            let mut tables = app.world_mut().resource_mut::<Tables>();
+            tables.item_data = ClientItemData::from_data(
+                crate::assets::textdata::itemdata::ItemData([(107, suit)].into()),
+            );
+            tables.ui_strings = ClientUiStrings::from_rows(&[
+                ("UIIT_STT_CHAR_JOBGRADE", "Job level"),
+                ("UIIT_STT_CLASS_THIEF_3", "Thief"),
+                ("UIIT_STT_CLASS_EU_THIEF_3", "Outlaw"),
+            ]);
+            let mut players = app.world_mut().query_filtered::<Entity, With<Player>>();
+            let player = players.single(app.world()).unwrap();
+            let color_at = |job_level| {
+                let job = JobInfo {
+                    job_name: String::new(),
+                    job_type: 2,
+                    job_level,
+                    job_exp: 0,
+                    job_contribution: 0,
+                    job_reward: 0,
+                };
+                let info = CharacterInfo {
+                    job: Some(job),
+                    ..default()
+                };
+                app.world_mut().entity_mut(player).insert(info);
+                *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+                    ref_id: 107,
+                    prices: Vec::new(),
+                };
+                app.update();
+                color_of(&app, root, &format!("Job level: {title}"))
+            };
+            assert_eq!([2, 3].map(color_at), [WARN_COLOR, TEXT_COLOR]);
+        }
+    }
+
+    /// A European armour names the masteries it is for, and a line is red unless the character has
+    /// learned that mastery to the level asked: the line of level 0 too, which the server lets
+    /// anybody wear.
+    #[test]
+    fn an_armour_tells_the_masteries_it_is_for() {
+        let (mut app, root) = tooltip_app(None);
+        let mut columns = vec![String::from("0"); 161];
+        let kind = [(9, 3), (10, 1), (11, 10), (12, 3), (14, 1), (33, 1)];
+        let asked = [(34, 513), (35, 20), (36, 515), (37, 20), (38, 518), (39, 0)];
+        for (column, value) in kind.into_iter().chain(asked) {
+            columns[column] = value.to_string();
+        }
+        let light = crate::assets::textdata::test_row(columns);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(
+            crate::assets::textdata::itemdata::ItemData([(107, light)].into()),
+        );
+        let mut book = SkillBook::default();
+        book.masteries.insert(515, 20);
+        app.insert_resource(book);
+        *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+            ref_id: 107,
+            prices: Vec::new(),
+        };
+        app.update();
+        let line = |(name, level): (&str, u32)| {
+            color_of(
+                &app,
+                root,
+                &format!("Mastery level: {name} Mastery {level}"),
+            )
+        };
+        let colors = [("Warrior", 20), ("Rogue", 20), ("Cleric", 0)].map(line);
+        assert_eq!(colors, [WARN_COLOR, TEXT_COLOR, WARN_COLOR]);
+    }
+
+    /// The colour of the line of the panel that says `text`.
+    fn color_of(app: &App, root: Entity, text: &str) -> Color {
+        let world = app.world();
+        let line = world.get::<Children>(root).unwrap()[..]
+            .iter()
+            .find(|line| world.get::<Text>(**line).unwrap().0 == text);
+        world.get::<TextColor>(*line.unwrap()).unwrap().0
     }
 
     /// 10 percent of the 44 points of its kind are 4 more.

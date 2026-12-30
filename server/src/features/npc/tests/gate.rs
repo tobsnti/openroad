@@ -12,11 +12,12 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::FORTRESS;
+use super::{building, made, made_gate, opened_gate, FORTRESS, OPENED_GATE, WAYS};
 use crate::features::combat::api::kill;
 use crate::features::murder::testing::guilty;
 use crate::features::testing::{character, empty_shard, frames, loading, model_row, send, wire};
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
 
@@ -45,17 +46,6 @@ const TD_GATE: u32 = 2197;
 const ROC_GATE: u32 = 24297;
 /// `STORE_RC_TAHOMET_GATE`, the Roc's mountain gate, whose point owns a link.
 const MOUNTAIN_GATE: u32 = 24296;
-
-/// A `teleportbuilding.txt` row with its place (cols 41, 43-45) and fortress
-/// (col 55), as the user's data has them for 2094 and 2095.
-fn building(owner: u32, codename: &str, place: [&str; 4], fortress: &str) -> String {
-    let owner = owner.to_string();
-    let mut row = vec!["0"; 58];
-    (row[0], row[1], row[2], row[5]) = ("1", &owner, codename, "SN_GATE");
-    (row[41], row[43], row[44], row[45]) = (place[0], place[1], place[2], place[3]);
-    row[55] = fortress;
-    row.join("\t")
-}
 
 /// Hero, level 30 with 10000 gold, at `(x, z)` in Jangan's region.
 fn hero(x: f32, z: f32) -> Character {
@@ -89,6 +79,14 @@ fn by_the_tomb() -> Character {
 /// model 1907; the entry's frames are handed back, the rest dropped. Fortress
 /// Jangan is listed and Donwhang's is not, as in the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
+    entered_with(hero, |_| {})
+}
+
+/// The same with what `extra` registers.
+fn entered_with(
+    hero: Character,
+    extra: impl FnOnce(&mut Registrar),
+) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     let mut refdata = RefData::default();
     refdata
         .add_characters(&model_row(2003, [1, 2, 2], [0, 0]))
@@ -121,6 +119,7 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
             ["25001", "300", "0", "1500"],
             "xxx",
         ),
+        building(OPENED_GATE, "INS_QUEST_TELEPORT", ["0"; 4], "xxx"),
         building(
             JANGAN_GATE,
             "STORE_CH_GATE",
@@ -138,7 +137,7 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
         .add_teleports([TELEPORTERS, LINKS, &buildings.join("\n")])
         .unwrap();
     refdata.add_fortresses(FORTRESS).unwrap();
-    let mut world = empty_shard(refdata, |_| {}, vec![hero]);
+    let mut world = empty_shard(refdata, extra, vec![hero]);
     let s = loading(&mut world, "Hero");
     frames(&mut world, s);
     world.receive(s, 0x3012, Bytes::new());
@@ -305,6 +304,67 @@ fn a_gate_of_the_four_read_further_is_not_answered() {
     let select = SelectEntityRequest { unique_id: tomb };
     send(&mut world, s, Packet::SelectEntityRequest(select));
     assert_eq!(frames(&mut world, s), []);
+}
+
+/// By Jangan's gate, one that Hero opened to the first room of the Forgotten World.
+fn opened(world: &mut World) -> u32 {
+    let to = Position::at(32484, 1063.5, -693.9, 1125.0);
+    opened_gate(world, "Hero", Position::at(25000, 1000.0, 0.0, 1310.0), to)
+}
+
+/// A gate that a character opened is shown alone (0x3015) to whoever sees its place, with
+/// that one's name and the item, and is taken back (0x3016) when it goes.
+/// Witness: [F OpenVSRO, e404152d5] alone.
+#[test]
+fn an_opened_gate_comes_and_goes() {
+    let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));
+    let gate = opened(&mut world);
+    let shown = frames(&mut world, s);
+    let whose = [&[1, 6, 4, 0][..], b"Hero", &35883u32.to_le_bytes(), &[1]].concat();
+    assert_eq!((shown.len(), shown[0].0), (1, 0x3015));
+    assert!(shown[0].1.ends_with(&whose), "{:02x?}", shown[0].1);
+    world.remove_gate(gate);
+    let gone = (0x3016, gate.to_le_bytes().to_vec());
+    assert_eq!(frames(&mut world, s), [gone]);
+}
+
+/// It offers 0x1C and says where it leads: to one place, by its region and three whole
+/// numbers.
+/// Witness: [F OpenVSRO, e404152d5] alone, its server and its client.
+#[test]
+fn selecting_an_opened_gate_tells_where_it_leads() {
+    let (mut world, s, _, _) = entered(hero(1000.0, 1300.0));
+    let unique_id = opened(&mut world);
+    frames(&mut world, s);
+    let select = SelectEntityRequest { unique_id };
+    send(&mut world, s, Packet::SelectEntityRequest(select));
+    let mut answer = [&[1][..], &unique_id.to_le_bytes(), &[1, 0x1C, 1, 2]].concat();
+    answer.extend(32484u16.to_le_bytes());
+    answer.extend([1063i32, -693, 1125].iter().flat_map(|n| n.to_le_bytes()));
+    assert_eq!(frames(&mut world, s), [(0xB045, answer)]);
+}
+
+/// A gate that a module put up offers 0x1C and the places that the module says, each by its
+/// region and three whole numbers, to whoever selects it.
+/// Witness: [F OpenVSRO, e404152d5] alone, its server and its client.
+#[test]
+fn selecting_a_gate_of_a_module_tells_where_it_leads() {
+    let (mut world, s, _, _) = entered_with(hero(1000.0, 1300.0), |r| r.passage(made));
+    let unique_id = made_gate(&mut world, Position::at(25000, 1000.0, 0.0, 1310.0));
+    frames(&mut world, s);
+    let select = SelectEntityRequest { unique_id };
+    send(&mut world, s, Packet::SelectEntityRequest(select));
+    let mut answer = [&[1][..], &unique_id.to_le_bytes(), &[1, 0x1C, 2]].concat();
+    for to in WAYS {
+        answer.push(2);
+        answer.extend(to.region.to_le_bytes());
+        answer.extend(
+            [to.x, to.y, to.z]
+                .iter()
+                .flat_map(|n| (*n as i32).to_le_bytes()),
+        );
+    }
+    assert_eq!(frames(&mut world, s), [(0xB045, answer)]);
 }
 
 /// A talk at the gate is refused with 3 and its close answered 0x1C0D, as the

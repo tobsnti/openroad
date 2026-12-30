@@ -13,11 +13,12 @@
 //! family that names its own columns, and it names different ones.
 //!
 //! `siegefortressbattlerank.txt` is here too: the client reads the ladder
-//! behind the rank byte of `0x385F` from it.
+//! behind the rank byte of `0x385F` from it. So is `force_addobject.txt`, the
+//! flags that show whose fortress it is.
 
 use std::collections::BTreeMap;
 
-use crate::{LoadError, Row, Table};
+use crate::{media_path, LoadError, Row, Table};
 
 /// One row of `siegefortress.txt`, a `Table` keyed by the id `0x385F`
 /// carries (column 1).
@@ -38,11 +39,13 @@ pub struct Fortress {
     pub small: u32,
     /// So many characters fit into it in a war [F OpenVSRO, e404152d5].
     pub places: u32,
-    /// Columns 8..=10, in file order. No header names them and no other table
-    /// references them, so they are carried rather than christened. In this
-    /// drop they read `30 25 63` for Jangan and Hotan and `15 20 96` for
-    /// Bijeokdan.
-    pub unk: [u32; 3],
+    /// So many guards can be in it [F OpenVSRO, e404152d5].
+    pub guards: u32,
+    /// So many barricades can stand in it at a time [F OpenVSRO, e404152d5].
+    pub barricades: u32,
+    /// The kinds of shops whose taxes go to its holder, a bit for each
+    /// [F OpenVSRO, e404152d5].
+    pub taxes: u32,
     /// The gold that a guild pays to attack it [F OpenVSRO, e404152d5].
     pub fee: u64,
     /// `etc\fort_jangan.ddj`.
@@ -63,12 +66,19 @@ pub struct BattleRank {
     /// Points at which the rank is reached: 45, 75, 135, 210, 300, 450.
     #[row(skip = 1)]
     pub points: u32,
-    /// `characterdata` id of the guard unit, **not** a text id — 21234..=21239
-    /// are `COS_GUARD_EU_BOW_01_116`..`_121` in `characterdata_25000.txt`.
-    pub guard_character_id: u32,
-    /// `etc\rank_centurion.ddj`. The file stem is the only English name this
-    /// drop carries for a rank.
+    /// The skill whose buff the rank brings, and whose name it has: 21234..=21239 are
+    /// `SKILL_FORT_ASSAULTING_SOILDER`..`SKILL_FORT_COMBAT_COMMANDER` in `skilldata_25000.txt`
+    /// [F OpenVSRO, e404152d5].
+    pub skill_id: u32,
+    /// `etc\rank_centurion.ddj`.
     pub icon: String,
+}
+
+impl BattleRank {
+    /// The path of its icon, as the other tables give theirs.
+    pub fn icon_path(&self) -> String {
+        media_path(&format!("icon\\{}", self.icon))
+    }
 }
 
 /// Ordered by rank.
@@ -102,6 +112,32 @@ pub struct FortressRewardRow {
     pub pos_y: u32,
 }
 
+/// A row of `force_addobject.txt`: a flag at a gate of a fortress, or of the town next to it. The
+/// file's own header names the columns.
+#[derive(Debug, Clone, PartialEq, Row)]
+#[row(files = ["force_addobject.txt"], columns = 12, service)]
+pub struct FortressFlag {
+    /// `res\artifact\guild\flag\fortress_flag.bsr`.
+    pub model: String,
+    pub region_x: u8,
+    pub region_z: u8,
+    /// In the region; the second is the height.
+    pub position: [f32; 3],
+    /// Around the vertical axis, in radians.
+    pub turn: f32,
+    /// Whether it shows the crest of the union that holds the fortress, and not the guild's.
+    #[row(skip = 1)]
+    pub of_union: bool,
+    /// The codename of its [`Fortress`].
+    pub fortress: String,
+}
+
+impl FortressFlag {
+    pub fn model_path(&self) -> String {
+        format!("data://{}", self.model.replace('\\', "/"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,17 +162,15 @@ mod tests {
         assert_eq!(jangan.official_codename, "NPC_CH_FORTRESS_OFFICIAL");
     }
 
-    /// The five unnamed columns are carried verbatim, not interpreted. Bijeokdan
-    /// differs from the other two in every one of them, which is why guessing a
-    /// meaning from a single row would have been easy and wrong.
     #[test]
-    fn a_fortress_has_places_and_a_fee_and_three_unnamed_columns() {
+    fn a_fortress_says_what_fits_into_it_and_what_it_costs_and_brings() {
         let table = Table::<Fortress>::parse(FORTRESS_ROWS).unwrap();
         let [jangan, bandits] = [1, 6].map(|id| table.get(id).unwrap());
         assert_eq!((jangan.places, jangan.fee), (300, 1_000_000));
-        assert_eq!(jangan.unk, [30, 25, 63]);
+        let rest = |row: &Fortress| [row.guards, row.barricades, row.taxes];
+        assert_eq!(rest(jangan), [30, 25, 63]);
         assert_eq!((bandits.places, bandits.fee), (200, 500_000));
-        assert_eq!(bandits.unk, [15, 20, 96]);
+        assert_eq!(rest(bandits), [15, 20, 96]);
     }
 
     fn ids(table: &Table<Fortress>) -> Vec<u32> {
@@ -167,24 +201,38 @@ mod tests {
          1\t5\t?????\t300\t21238\tetc\\rank_elite_guard.ddj\t\n\
          1\t6\t????\t450\t21239\tetc\\rank_combat_commander.ddj\t";
 
-    /// Six ranks, a rising threshold, and the fifth column read as what it
-    /// resolves to: a guard character id.
     #[test]
-    fn the_rank_ladder_rises_and_its_fifth_column_is_a_character_id() {
+    fn the_rank_ladder_rises_and_each_rank_has_its_skill() {
         let table = BattleRankTable::parse(RANK_ROWS).unwrap();
         assert_eq!(
             table.0.values().map(|r| r.points).collect::<Vec<_>>(),
             vec![45, 75, 135, 210, 300, 450]
         );
         assert_eq!(
-            table
-                .0
-                .values()
-                .map(|r| r.guard_character_id)
-                .collect::<Vec<_>>(),
+            table.0.values().map(|r| r.skill_id).collect::<Vec<_>>(),
             vec![21234, 21235, 21236, 21237, 21238, 21239]
         );
-        assert_eq!(table.0[&3].icon, "etc\\rank_centurion.ddj");
+        let icon = "media://icon/etc/rank_centurion.ddj";
+        assert_eq!(table.0[&3].icon_path(), icon);
+    }
+
+    /// Two rows of `textdata/force_addobject.txt`, its comments left out.
+    const FLAG_ROWS: &str = "1\tres\\artifact\\guild\\flag\\fortress_flag.bsr\t168\t96\t800\t218\t1620\t0\t0\t0\tFORTRESS_JANGAN\t\n\
+         1\tres\\artifact\\guild\\flag\\fortress_flag.bsr\t169\t98\t1720\t218\t60\t1.5707959\t0\t1\tFORTRESS_JANGAN\t";
+
+    #[test]
+    fn a_flag_has_a_place_and_shows_the_crest_of_the_guild_or_of_the_union() {
+        let table = Table::<FortressFlag>::parse(FLAG_ROWS).unwrap();
+        let [guild, union] = table.rows() else {
+            panic!("two flags");
+        };
+        assert_eq!((guild.region_x, guild.region_z), (168, 96));
+        assert_eq!(guild.position, [800.0, 218.0, 1620.0]);
+        assert_eq!(guild.fortress, "FORTRESS_JANGAN");
+        assert_eq!([guild.of_union, union.of_union], [false, true]);
+        assert!((union.turn - std::f32::consts::FRAC_PI_2).abs() < 0.001);
+        let model = "data://res/artifact/guild/flag/fortress_flag.bsr";
+        assert_eq!(guild.model_path(), model);
     }
 
     /// Below the first threshold there is no rank at all — the ladder starts at

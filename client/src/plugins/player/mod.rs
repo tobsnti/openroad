@@ -10,11 +10,12 @@ use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{
     SroResource, ANIM_GROUP_RIDING, ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_DIE,
     ANIM_TYPE_DOWN_DAMAGE, ANIM_TYPE_DOWN_DIE, ANIM_TYPE_DOWN_ENTER, ANIM_TYPE_DOWN_LOOP,
-    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_RUN,
-    ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
+    ANIM_TYPE_DOWN_UP, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP, ANIM_TYPE_READY,
+    ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_STUN, ANIM_TYPE_WALK,
 };
 use crate::commands::outfit::CostumeClips;
 use crate::commands::{animation_events, AnimEvent, SpawnedFromResource};
+use crate::plugins::camera::shake::DelayedShake;
 use crate::plugins::combat::{
     AttackSwing, AttackSwingStarted, Blow, DamagePopup, EntityDied, Fallen, HitcountSet,
     KnockdownHit,
@@ -35,8 +36,9 @@ use crate::plugins::net::entities::{
     EntityAilments, NetworkEntities, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::net::stall::StallOwner;
-use crate::plugins::settings::keymap::text_field_focused;
 use crate::plugins::skills::cast::{PendingHit, PendingHits, SkillSwing, SkillSwingStarted};
+use crate::plugins::skills::flight::Shot;
+use crate::plugins::skills::hold::HeldFrom;
 use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::{Frozen, Stunned};
 use crate::plugins::textdata::Tables;
@@ -47,8 +49,11 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
+pub mod act;
 mod death_model;
+pub mod fade;
 mod idle;
+mod ready;
 mod ride;
 mod thrown;
 mod wings;
@@ -58,9 +63,14 @@ pub(crate) use thrown::Thrown;
 pub mod body_shape;
 pub mod collisions;
 pub mod motion_lock;
+pub(crate) mod placing;
+pub(crate) mod shapes;
 pub mod sit;
 pub(crate) mod steer;
+pub(crate) mod structure;
 use sit::{player_sits, Posture};
+
+use crate::core::animation::Gait;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -415,10 +425,15 @@ impl Plugin for PlayerPlugin {
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
             .add_plugins((
+                act::plugin,
                 body_shape::plugin,
                 death_model::plugin,
+                fade::plugin,
                 idle::plugin,
+                ready::plugin,
                 ride::plugin,
+                shapes::plugin,
+                structure::plugin,
                 wings::plugin,
             ))
             .add_systems(OnEnter(SceneState::WorldSandbox), setup_player)
@@ -481,8 +496,7 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 Update,
-                text_field_focused
-                    .pipe(steer::steer)
+                steer::steer
                     .before(apply_local_move_order)
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
@@ -731,33 +745,6 @@ fn handle_player_commands(
 /// animation graph so [`drive_character_animation`] can cross between them by
 /// just switching the played node instead of rebuilding a clip every time
 /// movement starts/stops or a swing lands.
-/// Which locomotion clip an entity should be playing, decided by its owner
-/// (input for the local player, the server's motion state for remotes) and
-/// resolved to an animation type by [`Gait::anim_type`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Gait {
-    Standing,
-    /// The server put this entity in the walking motion state
-    /// (`MOTION_STATE_WALK`).
-    Walking,
-    Running,
-}
-
-impl Gait {
-    /// The animation type to play. `has_walk` is whether the resource's group
-    /// actually resolves a WALK clip: only 958 of the corpus's groups do
-    /// (`docs/re/formats/anim-state-coverage.md`), and a walking entity
-    /// without one keeps the run clip it used before this existed rather than
-    /// freezing on stand.
-    fn anim_type(self, has_walk: bool) -> u32 {
-        match self {
-            Gait::Standing => ANIM_TYPE_STAND,
-            Gait::Walking if has_walk => ANIM_TYPE_WALK,
-            Gait::Walking | Gait::Running => ANIM_TYPE_RUN,
-        }
-    }
-}
-
 #[derive(Component)]
 #[require(idle::IdleClock)]
 struct MovementAnims {
@@ -780,6 +767,8 @@ struct MovementAnims {
     /// corpus's groups carry it. Held while the entity is `Stunned`/`Frozen`;
     /// a group without one keeps the stand pose it used before.
     stun: Option<AnimationNodeIndex>,
+    /// What it stands with instead of [`Self::stand`] while it is ready to fight ([`ready`]).
+    ready: Option<AnimationNodeIndex>,
     /// What it sits and keeps a stall with ([`sit::CLIPS`]), by type. Empty for a body
     /// that never does.
     sit: Vec<(u32, AnimationNodeIndex)>,
@@ -803,6 +792,29 @@ struct MovementAnims {
     group: Option<String>,
     /// The set of a costume that the run clip is from.
     costume: Option<CostumeClips>,
+}
+
+#[cfg(test)]
+impl MovementAnims {
+    /// A body at its stand, with nothing but the clips for that and to run.
+    fn standing(stand: AnimationNodeIndex, run: AnimationNodeIndex) -> Self {
+        Self {
+            stand,
+            run,
+            walk: None,
+            attacks: Vec::new(),
+            damage: Vec::new(),
+            die: None,
+            pickup: None,
+            stun: None,
+            ready: None,
+            sit: Vec::new(),
+            current: ANIM_TYPE_STAND,
+            stood: true,
+            group: None,
+            costume: None,
+        }
+    }
 }
 
 /// The gait a remote entity is driven with: it only distinguishes walk from
@@ -1171,7 +1183,10 @@ fn drive_character_animation(
             if posed {
                 continue;
             }
-            let desired = gait.anim_type(movement.walk.is_some());
+            let desired = match gait.anim_type(movement.walk.is_some()) {
+                ANIM_TYPE_STAND if movement.ready.is_some() => ANIM_TYPE_READY,
+                desired => desired,
+            };
             let idles = ANIM_TYPE_IDLE.contains(&movement.current) && !anim_player.all_finished();
             if movement.current == desired || (idles && desired == ANIM_TYPE_STAND) {
                 continue;
@@ -1179,6 +1194,7 @@ fn drive_character_animation(
             let node = match desired {
                 ANIM_TYPE_WALK => movement.walk.unwrap_or(movement.run),
                 ANIM_TYPE_RUN => movement.run,
+                ANIM_TYPE_READY => movement.ready.unwrap_or(movement.stand),
                 _ => movement.stand,
             };
             anim_player.switch_to(node).repeat();
@@ -1228,7 +1244,8 @@ fn drive_character_animation(
         let stun_idx = resource.find_animation(group, ANIM_TYPE_STUN);
         let sit_entries: Vec<(u32, usize)> = sit::CLIPS
             .iter()
-            .filter_map(|&typ| Some((typ, resource.find_animation(group, typ)?)))
+            .flat_map(|act| act.anim_types())
+            .filter_map(|typ| Some((typ, resource.find_animation(group, typ)?)))
             .collect();
         if attack_entries
             .iter()
@@ -1432,6 +1449,7 @@ fn drive_character_animation(
                     die,
                     pickup,
                     stun,
+                    ready: None,
                     sit,
                     current: desired,
                     stood: gait == Gait::Standing,
@@ -1749,6 +1767,11 @@ fn reset_pose_after_dismount(
 /// Fallback per-hit stagger when a swing has no (or too few) typ-1 events.
 const HIT_FALLBACK_STAGGER: f32 = 0.3;
 
+/// How many times as long as usual a blow or a cast of `actor` lasts.
+fn action_lasts(speeds: &Query<&MovementSpeed>, actor: Entity) -> f32 {
+    speeds.get(actor).map_or(1.0, MovementSpeed::action_lasts)
+}
+
 /// Play a one-shot attack clip on a swinging entity's body wrapper — driven by
 /// 0xB070 action updates ([`AttackSwing`]), so the server schedules swings for
 /// the local player and remotes alike. Cycles through the group's resolved
@@ -1762,6 +1785,7 @@ fn play_attack_swings(
     mut swings: MessageReader<AttackSwing>,
     children_query: Query<&Children>,
     mut wrapper_query: CharacterWrapperQuery,
+    speeds: Query<&MovementSpeed>,
     mut popups: MessageWriter<DamagePopup>,
     mut started: MessageWriter<AttackSwingStarted>,
     mut cycle: Local<usize>,
@@ -1827,6 +1851,8 @@ fn play_attack_swings(
             break;
         }
         let hit_times = hit_times.unwrap_or_default();
+        // The clip runs slower by as much (`skills::tempo`).
+        let lasts = action_lasts(&speeds, swing.owner);
         // The one hop where a damage number can go missing without vanishing:
         // it is still written, but with a delay taken from the clip's combat-hit
         // keytimes, so a bad keytime parks it out of sight instead of dropping
@@ -1840,7 +1866,7 @@ fn play_attack_swings(
         );
         for q in &swing.popups {
             let mut popup = q.popup.clone();
-            popup.delay = match hit_times.get(q.hit_index) {
+            let hits_at = match hit_times.get(q.hit_index) {
                 Some(&t) => t,
                 // eventless clip / unloaded body: stagger past the last
                 // known hit moment instead of dropping everything at once
@@ -1849,6 +1875,7 @@ fn play_attack_swings(
                         + (q.hit_index + 1 - hit_times.len()) as f32 * HIT_FALLBACK_STAGGER
                 }
             };
+            popup.delay = hits_at * lasts;
             popups.write(popup);
         }
     }
@@ -1881,11 +1908,12 @@ fn play_skill_swings(
     mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     transforms: Query<&GlobalTransform>,
     // Grouped to stay under Bevy's 16-parameter limit.
-    (mut popups, mut pending, mut started, tables): (
+    (mut popups, mut pending, mut started, tables, speeds): (
         MessageWriter<DamagePopup>,
         ResMut<PendingHits>,
         MessageWriter<SkillSwingStarted>,
         Res<Tables>,
+        Query<&MovementSpeed>,
     ),
     mut cycle: Local<usize>,
 ) {
@@ -1911,9 +1939,15 @@ fn play_skill_swings(
             }
             _ => 0.0,
         };
+        // Its clips run slower by as much (`skills::tempo`), and so does its wind-up.
+        let lasts = action_lasts(&speeds, swing.owner);
+        let charge_secs = swing.charge_secs * lasts;
+        let skill = swing.skill_id;
+        let skill = skill.and_then(|id| tables.skill_data.get(&(id as i32)));
+        let is_last = skill.is_some_and(|skill| skill.ai_type() == b'D');
         let mut hit_times: Vec<f32> = Vec::new();
         let mut wrapper_entity = None;
-        // The shot clip's own length, so `RunningSwings` can tell "the next
+        // How long the shot clip plays, so `RunningSwings` can tell "the next
         // segment of the chain still playing" from "the skill pressed again".
         let mut duration_secs = 0.0_f32;
         let group = swing.anim_group.as_deref();
@@ -1930,7 +1964,9 @@ fn play_skill_swings(
             let Some(mut movement) = movement else {
                 continue;
             };
-            if dead {
+            // The jars of a tomb have no clip for their death but that of the skill they
+            // cast then.
+            if dead && !is_last {
                 continue;
             }
             // A cast outranks every other one-shot, so this never refuses
@@ -1970,7 +2006,7 @@ fn play_skill_swings(
                     })
                 });
 
-            let charging = swing.charge_secs > 0.05;
+            let charging = charge_secs > 0.05;
             if charging {
                 // charge phase, sub-phase 1: hold on the ready clip (if any)
                 // for `preparing_secs`, then swap to the wait clip (if any)
@@ -2015,7 +2051,7 @@ fn play_skill_swings(
                 });
                 movement.current = u32::MAX;
                 let shot_node = shot.as_ref().map(|(node, _)| *node);
-                let preparing_secs = swing.preparing_secs.clamp(0.0, swing.charge_secs);
+                let preparing_secs = (swing.preparing_secs * lasts).clamp(0.0, charge_secs);
                 // always schedule the charge end so the ready/wait hold can't
                 // run forever (imbues have a wind-up but no shot clip)
                 commands.entity(entity).try_insert((
@@ -2025,7 +2061,7 @@ fn play_skill_swings(
                         next: ChargingPhase::Wait {
                             wait_node: wait_node.map(|(node, _)| node),
                             shot_node,
-                            shot_secs: swing.charge_secs - preparing_secs,
+                            shot_secs: charge_secs - preparing_secs,
                         },
                     },
                 ));
@@ -2064,6 +2100,8 @@ fn play_skill_swings(
         if hit_times.is_empty() {
             hit_times.push(HIT_FALLBACK_STAGGER);
         }
+        duration_secs *= lasts;
+        hit_times.iter_mut().for_each(|at| *at *= lasts);
         if let Some(damage) = &swing.damage {
             let world = transforms
                 .get(damage.target)
@@ -2071,7 +2109,7 @@ fn play_skill_swings(
                 .unwrap_or_default();
             let now = time.elapsed_secs_f64();
             for &t in &hit_times {
-                let at = swing.charge_secs + t + flight_secs;
+                let at = charge_secs + t + flight_secs;
                 popups.write(DamagePopup {
                     anchor: damage.target,
                     world,
@@ -2103,7 +2141,7 @@ fn play_skill_swings(
         // skill's wind-up needs and a basic attack never has.
         for q in &swing.popups {
             let mut popup = q.popup.clone();
-            popup.delay = swing.charge_secs
+            popup.delay = charge_secs
                 + flight_secs
                 + hit_times
                     .get(q.hit_index)
@@ -2117,9 +2155,10 @@ fn play_skill_swings(
                 wrapper,
                 skill_id: swing.skill_id,
                 codename: swing.codename.clone(),
-                charge_secs: swing.charge_secs,
+                charge_secs,
                 hit_times,
                 duration_secs,
+                waits: swing.wait_anim_type.is_some(),
                 // `swing.target`, NOT the damage template's: online casts
                 // carry no `damage` (their numbers ride `popups`), so reading
                 // the target off it left every online cast target-less and
@@ -2311,8 +2350,14 @@ fn resolve_or_add_clip(
     )
 }
 
-/// What a skill has yet to show or to sound like.
-type NotYetBegun = Or<(With<DelayedEffect>, With<DelayedSound>)>;
+/// What a skill has yet to do: to show, to sound like, to shake, to hold and to send off.
+type NotYetBegun = Or<(
+    With<DelayedEffect>,
+    With<DelayedSound>,
+    With<DelayedShake>,
+    With<HeldFrom>,
+    With<Shot>,
+)>;
 
 /// A freshly stunned/frozen entity loses its in-flight one-shot cast: the
 /// wrapper snaps back to stand and every not-yet-started skill emission
@@ -2462,8 +2507,8 @@ fn play_emotes(
                 continue;
             };
             // Whatever else a living body does has moved `current` off the stand.
-            let stands =
-                movement.current == ANIM_TYPE_STAND || ANIM_TYPE_IDLE.contains(&movement.current);
+            let stands = matches!(movement.current, ANIM_TYPE_STAND | ANIM_TYPE_READY)
+                || ANIM_TYPE_IDLE.contains(&movement.current);
             if dead || !stands {
                 continue;
             }
@@ -2523,12 +2568,17 @@ struct PendingHitReactions(Vec<(Entity, f32)>);
 /// popup this reads, so both are queued from one place with one delay and
 /// cannot drift apart.
 fn reaction_delay(popup: &DamagePopup) -> Option<f32> {
+    let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
+    landing_delay(popup).filter(|_| !falls)
+}
+
+/// How long until the blow of a popup lands on a body that survives it, `None` where none does.
+fn landing_delay(popup: &DamagePopup) -> Option<f32> {
     let blow = !matches!(
         popup.set,
         HitcountSet::Ailment { .. } | HitcountSet::Part { .. }
     );
-    let falls = popup.knockdown.is_some_and(|hit| hit.arm == HIT_ARM_DOWN);
-    (blow && !popup.killing_blow && !popup.blocked && !falls).then(|| popup.delay.max(0.0))
+    (blow && !popup.killing_blow && !popup.blocked).then(|| popup.delay.max(0.0))
 }
 
 /// Tick every queued reaction by `dt` and take out the ones now due, in queue
@@ -2653,6 +2703,13 @@ pub(crate) struct KnockedDown {
     /// `DOWN_DIE` (66), used by [`play_death_animations`] instead of DIE1 when
     /// the killing blow lands on a body that is already down.
     die: Option<AnimationNodeIndex>,
+}
+
+impl KnockedDown {
+    /// Whether it does not get up yet.
+    pub(crate) fn lies(&self) -> bool {
+        !matches!(self.phase, DownPhase::GettingUp)
+    }
 }
 
 /// The authored length of the clip behind a graph node, in seconds.
@@ -3089,20 +3146,6 @@ mod test {
         assert!(!stance_is_stale(sword, bow, false, true));
     }
 
-    /// The gait -> animation-type mapping is the whole of #275's walk wiring:
-    /// a walking entity plays WALK only when its resource group actually has
-    /// one, and otherwise keeps the RUN clip it played before — never stand,
-    /// which would look like it froze mid-stroll.
-    #[test]
-    fn gait_picks_walk_only_when_the_group_has_one() {
-        assert_eq!(Gait::Standing.anim_type(true), ANIM_TYPE_STAND);
-        assert_eq!(Gait::Standing.anim_type(false), ANIM_TYPE_STAND);
-        assert_eq!(Gait::Walking.anim_type(true), ANIM_TYPE_WALK);
-        assert_eq!(Gait::Walking.anim_type(false), ANIM_TYPE_RUN);
-        assert_eq!(Gait::Running.anim_type(true), ANIM_TYPE_RUN);
-        assert_eq!(Gait::Running.anim_type(false), ANIM_TYPE_RUN);
-    }
-
     /// A parked entity stands whatever its motion state says — the server
     /// leaves the gait set after a stroll ends, so keying the animation off
     /// the gait alone would leave it walking on the spot.
@@ -3149,7 +3192,7 @@ mod test {
         assert_eq!(reaction_delay(&popup), Some(0.35));
     }
 
-    fn test_popup(delay: f32, killing_blow: bool, knockdown: bool) -> DamagePopup {
+    pub(super) fn test_popup(delay: f32, killing_blow: bool, knockdown: bool) -> DamagePopup {
         DamagePopup {
             anchor: Entity::from_raw_u32(1).unwrap(),
             world: Vec3::ZERO,
@@ -3367,19 +3410,8 @@ mod test {
         let (graph, die) = AnimationGraph::from_clip(clip);
         let graph = world.resource_mut::<Assets<AnimationGraph>>().add(graph);
         let anims = MovementAnims {
-            stand: die,
-            run: die,
-            walk: None,
-            attacks: Vec::new(),
-            damage: Vec::new(),
             die: Some(die),
-            pickup: None,
-            stun: None,
-            sit: Vec::new(),
-            current: ANIM_TYPE_STAND,
-            stood: true,
-            group: None,
-            costume: None,
+            ..MovementAnims::standing(die, die)
         };
         let body = (
             anims,
@@ -3401,6 +3433,74 @@ mod test {
         assert_eq!(stands.get::<MovementAnims>().unwrap().current, u32::MAX);
     }
 
+    /// An app with what the clips of a body come from.
+    fn with_clips() -> App {
+        let mut app = App::new();
+        app.init_resource::<crate::plugins::map::objects::SroAnimationClips>()
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .init_resource::<Assets<SroResource>>()
+            .init_resource::<Assets<BskAsset>>()
+            .init_resource::<Assets<BanAsset>>();
+        app
+    }
+
+    /// A dead body plays no skill but the one that a monster casts as it dies.
+    #[test]
+    fn a_dead_body_casts_only_its_last_skill() {
+        let row = |id: u32, kind: u8| {
+            let mut row = vec!["0".to_string(); 119];
+            (row[1], row[67]) = (id.to_string(), kind.to_string());
+            (id as i32, crate::assets::textdata::test_row(row))
+        };
+        let skills = [row(1, b'P'), row(2, b'D')];
+        let mut app = with_clips();
+        app.init_resource::<Time>()
+            .init_resource::<PendingHits>()
+            .insert_resource(Tables {
+                skill_data: crate::plugins::textdata::ClientSkillData::from_rows(skills),
+                ..default()
+            })
+            .add_message::<SkillSwing>()
+            .add_message::<DamagePopup>()
+            .add_message::<SkillSwingStarted>()
+            .add_systems(Update, play_skill_swings);
+        let world = app.world_mut();
+        let stands = AnimationNodeIndex::new(0);
+        let body = (
+            SpawnedFromResource(Handle::default()),
+            MovementAnims::standing(stands, stands),
+            AnimationPlayer::default(),
+            AnimationGraphHandle::default(),
+            DeadWrapper,
+        );
+        let body = world.spawn(body).id();
+        let owner = world.spawn_empty().add_child(body).id();
+        for skill in [1, 2] {
+            world.write_message(SkillSwing {
+                owner,
+                skill_id: Some(skill),
+                codename: String::new(),
+                anim_group: None,
+                ready_anim_type: None,
+                wait_anim_type: None,
+                anim_type: None,
+                charge_secs: 0.0,
+                preparing_secs: 0.0,
+                flying_speed: None,
+                damage: None,
+                target: None,
+                popups: Vec::new(),
+                instance: None,
+            });
+        }
+        app.update();
+        let started = app.world().resource::<Messages<SkillSwingStarted>>();
+        let started = started.iter_current_update_messages();
+        let started: Vec<_> = started.map(|swing| swing.skill_id).collect();
+        assert_eq!(started, [Some(2)]);
+    }
+
     #[test]
     fn an_emote_ends_with_the_first_step() {
         let holds = |finished, gait| holds_the_body(ClipPriority::Emote, finished, false, gait);
@@ -3416,14 +3516,8 @@ mod test {
         use crate::plugins::combat::QueuedPopup;
 
         const BLOW: u32 = u32::MAX;
-        let mut app = App::new();
+        let mut app = with_clips();
         app.init_resource::<PlayerCommands>()
-            .init_resource::<crate::plugins::map::objects::SroAnimationClips>()
-            .init_resource::<Assets<AnimationClip>>()
-            .init_resource::<Assets<AnimationGraph>>()
-            .init_resource::<Assets<SroResource>>()
-            .init_resource::<Assets<BskAsset>>()
-            .init_resource::<Assets<BanAsset>>()
             .add_message::<AttackSwing>()
             .add_message::<AttackSwingStarted>()
             .add_message::<DamagePopup>()
@@ -3434,19 +3528,8 @@ mod test {
         let [stand, run, node] = [0, 1, 2].map(AnimationNodeIndex::new);
         let hit_times = Vec::new();
         let anims = MovementAnims {
-            stand,
-            run,
-            walk: None,
             attacks: vec![AttackAnim { node, hit_times }],
-            damage: Vec::new(),
-            die: None,
-            pickup: None,
-            stun: None,
-            sit: Vec::new(),
-            current: ANIM_TYPE_STAND,
-            stood: true,
-            group: None,
-            costume: None,
+            ..MovementAnims::standing(stand, run)
         };
         let world = app.world_mut();
         let body = (
@@ -3503,6 +3586,40 @@ mod test {
         // The three before it are told as begun, this one is not.
         let begun = world.resource::<Messages<AttackSwingStarted>>();
         assert_eq!((begun.oldest_message_count(), begun.len()), (3, 0));
+    }
+
+    /// Who needs twice as long for a blow hits twice as late with it.
+    #[test]
+    fn a_slow_blow_shows_its_numbers_later() {
+        use crate::plugins::combat::QueuedPopup;
+        use bevy::ecs::system::RunSystemOnce;
+
+        for (hwan, delays) in [(100.0, [0.3, 0.6]), (200.0, [0.6, 1.2])] {
+            let mut world = World::new();
+            world.init_resource::<Messages<AttackSwing>>();
+            world.init_resource::<Messages<AttackSwingStarted>>();
+            world.init_resource::<Messages<DamagePopup>>();
+            let speed = MovementSpeed {
+                hwan,
+                ..MovementSpeed::DEFAULT
+            };
+            let owner = world.spawn(speed).id();
+            let popups = [0, 1].map(|hit_index| QueuedPopup {
+                hit_index,
+                popup: test_popup(0.0, false, false),
+            });
+            world.write_message(AttackSwing {
+                owner,
+                skill: None,
+                popups: popups.into(),
+                replay_clip: true,
+                waited: false,
+            });
+            world.run_system_once(play_attack_swings).unwrap();
+            let mut numbers = world.resource_mut::<Messages<DamagePopup>>();
+            let shown: Vec<f32> = numbers.drain().map(|number| number.delay).collect();
+            assert_eq!(shown, delays);
+        }
     }
 
     /// An avoided hit landed nothing, so it gets no flinch — otherwise every

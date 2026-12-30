@@ -3,9 +3,9 @@
 //! three of them, one opened, are seeded here. `UI_ONLY=guild_letter` shows a
 //! letter to the guild instead, next to the list of its members.
 //!
-//! In the game an opened letter stands in the middle of the screen and darkens
-//! the list behind it. Here the two stand side by side in full light, so that
-//! one picture shows both. That takes a window 1374 wide at the HUD's own scale.
+//! In the game an opened letter stands in the middle of the screen. Here it stands
+//! beside the list, so that one picture shows both. That takes a window 1374 wide
+//! at the HUD's own scale.
 
 use bevy::prelude::*;
 
@@ -17,7 +17,7 @@ use crate::plugins::hud::community::letter_guild::{GuildLetter, GuildLetterTick}
 use crate::plugins::hud::community::letter_sub::LetterSubRoot;
 use crate::plugins::hud::community::mailbox::{Letters, PickedLetter};
 use crate::plugins::hud::community::model::{
-    CommunityPage, CommunityState, LetterSubWindow, Receivers,
+    CommunityPage, CommunityState, LetterGroup, LetterSubWindow, Receivers,
 };
 use crate::plugins::hud::community::ui::{spawn_community_window, CommunityWindowRoot};
 use crate::plugins::net::guild::GuildRoster;
@@ -118,7 +118,7 @@ fn seed_mock_guild(mut roster: ResMut<GuildRoster>, mut state: ResMut<CommunityS
         elections: vec![],
     });
     state.letter_sub = LetterSubWindow::Write {
-        to: Receivers::Guild(vec!["Solveig".into(), "Baekho".into()]),
+        to: Receivers::Many(LetterGroup::Guild, vec!["Solveig".into(), "Baekho".into()]),
         text: "The caravan to Hotan leaves at nine.".into(),
     };
 }
@@ -129,7 +129,7 @@ fn tick_two_members(
     mut guild_letter: ResMut<GuildLetter>,
 ) {
     if drawn.is_empty() {
-        guild_letter.0 = Some([2, 3].into());
+        guild_letter.0 = Some((LetterGroup::Guild, [2, 3].into()));
     }
 }
 
@@ -140,9 +140,8 @@ fn move_window_left(mut windows: Query<&mut Node, With<CommunityWindowRoot>>) {
     }
 }
 
-fn move_letter_right(mut letters: Query<(&mut Node, &mut BackgroundColor), Added<LetterSubRoot>>) {
-    for (mut node, mut scrim) in &mut letters {
+fn move_letter_right(mut letters: Query<&mut Node, Added<LetterSubRoot>>) {
+    for mut node in &mut letters {
         node.justify_content = JustifyContent::FlexEnd;
-        scrim.0 = Color::NONE;
     }
 }

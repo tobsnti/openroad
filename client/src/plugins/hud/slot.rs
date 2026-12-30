@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy::ui::UiSystems;
 
 use packets::agent::character_data::InventoryItem;
+use sro_textdata::media_path;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::plugins::hud::flipbook::Flipbook;
@@ -111,7 +112,7 @@ const WORN_OUT: Flipbook = Flipbook {
     sheet: (128.0, 64.0),
 };
 
-fn stretched() -> ImageNode {
+pub(super) fn stretched() -> ImageNode {
     ImageNode {
         image_mode: NodeImageMode::Stretch,
         ..default()
@@ -133,7 +134,7 @@ fn draw_slot_marks(
             SlotMark::Broken => "item_broken",
             SlotMark::WornOut => "item_warning",
         };
-        image.image = asset_server.load(format!("media://icon/icon_{art}.ddj"));
+        image.image = asset_server.load(media_path(&format!("icon/icon_{art}.ddj")));
         image.rect = None;
         *visibility = Visibility::Inherited;
     }

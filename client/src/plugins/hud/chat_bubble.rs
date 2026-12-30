@@ -23,7 +23,8 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::hud::chat::blocked::Unheard;
-use crate::plugins::hud::head::Head;
+use crate::plugins::hud::chat::net::npc_speech;
+use crate::plugins::hud::head::{Head, Rides};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::nameplates::NAME_GAP;
 use crate::plugins::hud::world_anchor::{
@@ -31,6 +32,7 @@ use crate::plugins::hud::world_anchor::{
 };
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::stall::StallOwner;
+use crate::plugins::textdata::Tables;
 
 /// Concurrent bubbles; further speakers while all slots are busy are dropped.
 const POOL_SIZE: usize = 16;
@@ -68,7 +70,7 @@ const MAX_TEXT_W: f32 = 310.0;
 const FONT_SIZE: f32 = font_index_px(7);
 /// How far over the top of the speaker the bubble starts, over the name so that the
 /// two do not overlap. **Ours** — the original's offset is not in the data.
-const BUBBLE_GAP: f32 = NAME_GAP + 11.0;
+const BUBBLE_GAP: f32 = NAME_GAP + 12.0;
 /// Seconds a bubble stays up. **Ours** — dwell time is not in the data.
 const LIFETIME: f32 = 5.0;
 
@@ -287,11 +289,12 @@ pub fn update_chat_bubbles(
     mut commands: Commands,
     time: Res<Time>,
     assets: Option<Res<ChatBubbleAssets>>,
-    entities: Res<NetworkEntities>,
+    (entities, tables): (Res<NetworkEntities>, Res<Tables>),
     (mut updates, unheard): (MessageReader<ChatUpdate>, Unheard),
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
     anchors: Query<Head, Without<StallOwner>>,
+    rides: Rides,
     mut slots: Query<
         (
             Entity,
@@ -321,16 +324,17 @@ pub fn update_chat_bubbles(
         // All/AllGm (`docs/re/net/wired-opcode-audit.md:251`).
         // Own speech arrives here too — the log drops it as a duplicate of the
         // 0xB025 ack, but for a bubble it is the only source.
-        let (ChatUpdate::All { sender_id, message }
-        | ChatUpdate::AllGm { sender_id, message }
-        | ChatUpdate::Npc { sender_id, message }) = update
-        else {
-            continue;
+        let (speaker, said) = match update {
+            ChatUpdate::All { sender_id, message } | ChatUpdate::AllGm { sender_id, message } => {
+                (*sender_id, message.as_str())
+            }
+            ChatUpdate::Npc { sender_id, message } => (*sender_id, npc_speech(message, &tables)),
+            _ => continue,
         };
         if unheard.says(update) {
             continue;
         }
-        let Some(anchor) = entities.get(*sender_id) else {
+        let Some(anchor) = entities.get(speaker) else {
             continue;
         };
         // A speaker has one bubble: talking again replaces it rather than
@@ -350,7 +354,7 @@ pub fn update_chat_bubbles(
         };
         for child in children.iter_descendants(slot) {
             if let Ok((mut text, _)) = labels.get_mut(child) {
-                text.0 = message.clone();
+                text.0 = said.to_owned();
             }
         }
         commands
@@ -367,7 +371,8 @@ pub fn update_chat_bubbles(
         active.age += time.delta_secs();
         let expired = active.age >= LIFETIME;
         // a speaker that is gone or keeps a stall takes its bubble with it
-        let world = anchors.get(active.anchor).map(|head| head.over(BUBBLE_GAP));
+        let speaker = anchors.get(active.anchor);
+        let world = speaker.map(|head| rides.label(&head, BUBBLE_GAP));
         let Ok(world) = world else {
             *visibility = Visibility::Hidden;
             commands.entity(entity).remove::<ActiveBubble>();

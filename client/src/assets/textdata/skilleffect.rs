@@ -13,8 +13,8 @@
 //! The file is UTF-16LE with BOM and tab-separated like the other textdata
 //! files; `none` marks empty fields and `//` starts a comment row.
 
-use bevy::math::Vec3;
-use bevy::prelude::{Color, Resource};
+use bevy::math::{Quat, Vec3};
+use bevy::prelude::{Color, Component, Resource};
 use std::collections::HashMap;
 
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
@@ -50,13 +50,24 @@ pub struct SkillAniSet {
     /// flying arrow projectile; bow skills only. `particles://` path.
     pub arrow_force: Option<String>,
     /// What the skill leaves on the ground (aniset col 23, "Skill Object"): the
-    /// effect of a trap or a circle. `particles://` path. Nine rows name a model
-    /// there instead, the traps of quests, which are not read.
+    /// effect of a trap or a circle, a `particles://` path. The nine traps of
+    /// quests and events have a model there instead, a `.bsr` in `data://`.
     pub on_ground: Option<String>,
     /// What the blade leaves in the air while the skill runs.
     pub afterimage: Option<Afterimage>,
     /// Whether the weapon is out of sight while the skill runs (aniset col 5).
     pub hides_weapon: bool,
+    /// Whether a monster turns into its next shape with the skill (aniset col 10).
+    pub turn: Option<Turn>,
+}
+
+/// When a monster turns into its next shape [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// As the skill begins, which it casts in its new shape.
+    First,
+    /// When the skill is over.
+    Last,
 }
 
 /// The streak behind a blade (aniset cols 15, 16 and 18). Col 17 names how it is laid
@@ -88,6 +99,49 @@ pub enum EffectPhase {
     Other,
 }
 
+/// How an effect goes along with the body it starts on, by the first letter of its `StartBone`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// It moves and turns with its bone, or with the body.
+    Along,
+    /// `@`: it is where its bone is, but does not turn with it.
+    Level,
+    /// `#`: it is on one spot of its bone, but does not turn with it.
+    Pinned,
+    /// `*`: it is over the head.
+    OverHead,
+}
+
+/// How large the effect of a row is [F OpenVSRO, e404152d5].
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub enum EffectSize {
+    /// The same on every body.
+    Own,
+    /// It goes by how tall the body is, [`CharacterEffects::height`].
+    Height,
+    /// As much larger than its model as the body is, times this.
+    Body(f32),
+}
+
+/// What a row does to the body of its character [F OpenVSRO, e404152d5].
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub enum BodyChange {
+    Colors(Pulse),
+    /// It grows to so many times its height, in so many seconds.
+    Grows {
+        times: f32,
+        secs: f32,
+    },
+}
+
+/// Two colours, red, green and blue, that something goes back and forth between.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pulse {
+    pub colors: [[f32; 3]; 2],
+    /// From one to the other.
+    pub secs: f32,
+}
+
 /// One `skilleffectset` row: a single `.efp` emission.
 #[derive(Debug, Clone)]
 pub struct SkillEmission {
@@ -96,42 +150,118 @@ pub struct SkillEmission {
     pub start_event: u32,
     /// `AT_ONE_FOLLOW`, `AT_LOOP`, `AT_MOV_1TAR`, ...
     pub act_type: String,
+    /// How many times a firework goes off, how many stand in one place or leave together
+    /// (`CreateCnt`, col 11).
+    pub times: u32,
+    /// It flies on from one of those whom the skill strikes to the next (`AT_MOV_SPLASH`).
+    pub goes_on: bool,
+    /// It leaves away from where it is to go, and turns round on its way (`MOV_HWAN`).
+    pub swings: bool,
     /// Path inside Particles.pk2, forward slashes, e.g. `system/system_hwan_keep.efp`.
     pub efp_path: String,
     /// Attach bone (`Bip01 Spine`); `None` = character root.
     pub start_bone: Option<String>,
+    pub hold: Hold,
     /// Offset relative to the attach bone, in SRO resource units.
     pub start_offset: Vec3,
-    /// Second effect object (`ObjName2`, col 23) — the impact `.efp` played at
-    /// the target: a projectile's (`AT_MOV_*`) explosion on arrival, or an
-    /// `AT_TARGET` row's secondary burst. `None` = only the primary object.
-    /// `particles://` path.
+    /// The turn that something on its caster has there (`Rotate`, col 24).
+    pub turn: Quat,
+    pub size: EffectSize,
+    /// Second effect object (`ObjName2`, col 23): what a flying object bursts
+    /// into where it lands. `particles://` path.
     pub impact_efp: Option<String>,
-    /// Offset for the impact object relative to the target (`TargetOffset`,
-    /// col 22), in SRO resource units.
+    /// Where at the target a flying object lands and a standing one stands
+    /// (`TargetOffset`, col 22), in SRO resource units.
     pub target_offset: Vec3,
-    /// `MOV_UPR` rows (col 14 `MovTypeSpeed`) fly a parabolic arc instead of
-    /// a straight line (Berserker Arrow, the base bow shot, catapults);
-    /// the value is col 15 `Param`'s first number = the arc's peak height in
-    /// SRO units (player bows 40-60, catapults 200+; a few rows author 0 —
-    /// the flight code substitutes a distance fraction). `None` = straight.
-    pub arc: Option<f32>,
-    /// Whether col 14 authored ANY projectile motion (`MOV_STRAIGHT`,
-    /// `MOV_UPR`, …, as opposed to `MOV_NONE`/empty) — `AT_TARGET` rows can
-    /// carry one too (Snow Storm's icicles fall from StartOffset to
-    /// TargetOffset as staggered mini-projectiles).
-    pub mov: bool,
+    /// That is from its top, not from its feet: `*` as its `TargetBone`, col 21.
+    pub over_target: bool,
+    /// That is from this bone of it, such as `Bip01 Head`.
+    pub target_bone: Option<String>,
+    /// How a flying object leaves the straight line to its target.
+    pub arc: Option<Arc>,
+    /// It flies to no target, but this way from its caster (`SpecKind`, col 16).
+    pub away: Option<Away>,
+    /// How the cut of a blow is rolled about the look of its caster (`SCT_RUT` in column 25).
+    pub cut: Option<Cut>,
     /// `MovTypeSpeed` arg 1: per-row emission stagger in ms (Snow Storm
     /// spreads 20 icicles over 0..900 ms).
     pub mov_delay_ms: u32,
-    /// `MovTypeSpeed` arg 2: authored projectile speed in units/s (0 when
-    /// unauthored).
-    pub mov_speed: f32,
+    /// `MovTypeSpeed` args 2 and 3: the speed of a flying object in units/s, somewhere
+    /// between the two. An object of `AT_TARGET` that has one falls from `StartOffset` to
+    /// `TargetOffset`.
+    pub speed: [f32; 2],
     /// Sound of the arrival of a projectile (col 27), a path inside Data.pk2.
     pub arrival_sound: Option<String>,
+    /// How it shakes the view where what it sends flying lands (`SCT_SHAKECAM_MOV0` to
+    /// `SCT_SHAKECAM_MOV3` in column 25).
+    pub arrival_shake: Option<Shake>,
     /// Its object is a model that moves by itself (`SCT_MOVER` in column 25): the
     /// falcon of an archer, in 3 rows.
     pub mover: bool,
+    /// Its object is an arrow, which has the trail and the power of the skill on it
+    /// (`SCT_ARROW` in column 25).
+    pub arrow: bool,
+    /// What [`Self::sends`] calls this one (`ID`, col 7). 0 = nothing.
+    pub id: u8,
+    /// It has no object of its own, but sends off what the caster holds since that row
+    /// (`Trade`, col 9). 0 = none.
+    pub sends: u8,
+    /// How long it takes to show and to go, in ms (`Fade`, col 12). Less than 0: it goes at
+    /// once.
+    pub fade: [i32; 2],
+}
+
+impl SkillEmission {
+    /// Its object is a model, not an effect.
+    pub fn is_model(&self) -> bool {
+        self.efp_path.ends_with(".bsr")
+    }
+
+    /// The seconds in which it comes into sight, and goes out of it.
+    pub fn fade_secs(&self) -> f32 {
+        self.fade[0].max(0) as f32 / 1000.0
+    }
+}
+
+/// The way of a flying object over the straight line to its target, which is half a sine
+/// (`MOV_UPR` in col 14, `Param` in col 15) [F OpenVSRO, e404152d5].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Arc {
+    /// How high it gets, as a part of the distance.
+    pub height: f32,
+    /// How far it leans from upright towards -x of its caster, in radians: somewhere between
+    /// the two.
+    pub lean: [f32; 2],
+}
+
+/// Where the shards of a skill fly that has no target for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Away {
+    /// How far off the look of its caster, in radians.
+    pub turned: f32,
+    /// How far, in units.
+    pub distance: f32,
+    /// After every so many units one more of them is left standing.
+    pub apart: f32,
+}
+
+/// How the cut of a blow lies.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cut {
+    Rolled(Quat),
+    /// By the weapon and its swing, as the ordinary blows have it.
+    ByWeapon,
+}
+
+/// A `skilleffectset` row that puts out what the caster holds (`Kill`, col 10). A row can do
+/// so and show nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillEnd {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    /// The [`SkillEmission::id`] of what it puts out.
+    pub id: u8,
 }
 
 /// The sound that a `skilleffectset` row begins with (col 26). A row can have
@@ -147,6 +277,25 @@ pub struct SkillSound {
     pub path: String,
 }
 
+/// How hard the view shakes, from `SCT_SHAKECAM0` to `SCT_SHAKECAM3`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shake {
+    Light,
+    Strong,
+    Stronger,
+    Strongest,
+}
+
+/// The shake that a `skilleffectset` row begins with (col 25). A row can have one and show
+/// nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillShake {
+    pub phase: EffectPhase,
+    /// As in [`SkillEmission::start_event`].
+    pub start_event: u32,
+    pub shake: Shake,
+}
+
 /// A skill with its animation binding and all its emissions.
 #[derive(Debug, Clone)]
 pub struct SkillEntry {
@@ -154,6 +303,10 @@ pub struct SkillEntry {
     pub emissions: Vec<SkillEmission>,
     /// No two of them are alike: a skill whose rows all name one sound makes it once.
     pub sounds: Vec<SkillSound>,
+    /// As long as it runs.
+    pub changes: Vec<BodyChange>,
+    pub shakes: Vec<SkillShake>,
+    pub ends: Vec<SkillEnd>,
 }
 
 /// Parsed skilleffect.txt. `skills` preserves file order for UI listings.
@@ -170,6 +323,8 @@ pub struct SkillEffectTable {
 pub struct CharacterEffects {
     /// The object of its rows in `effectsound.txt`.
     pub sound_class: String,
+    /// How many times as tall as a man it is.
+    pub height: f32,
     pub ride: Option<Ride>,
     /// The model it dies into, an asset path.
     pub death_model: Option<String>,
@@ -179,6 +334,15 @@ pub struct CharacterEffects {
     pub hit_height: f32,
     /// How far from its middle towards who strikes, in units.
     pub hit_reach: f32,
+    /// Its rows of what it gives off all the time, as if they were a skill.
+    pub keep: String,
+}
+
+impl CharacterEffects {
+    /// How far off its feet a hit out of the direction `from` shows.
+    pub fn hit_from(&self, from: Vec3) -> Vec3 {
+        from.normalize_or_zero() * self.hit_reach + Vec3::Y * self.hit_height
+    }
 }
 
 /// What a character comes riding on.
@@ -297,6 +461,36 @@ fn sound_path(value: &str) -> Option<String> {
     (!is_none(value)).then(|| format!("prim/snd/{file}"))
 }
 
+/// How a row shakes the view, if its script column has one of the four commands that begin
+/// with `command`.
+fn parse_shake(script: &str, command: &str) -> Option<Shake> {
+    Some(match script.strip_prefix(command)? {
+        "0" => Shake::Light,
+        "1" => Shake::Strong,
+        "2" => Shake::Stronger,
+        "3" => Shake::Strongest,
+        _ => return None,
+    })
+}
+
+/// `SCT_MAT,<red>,<green>,<blue>,<red>,<green>,<blue>,<ms>` or `SCT_CHAR_SCALE,<times>,<ms>`.
+fn parse_change(script: &str) -> Option<BodyChange> {
+    let (command, values) = script.split_once(',')?;
+    let values = values.split(',').map(|value| value.trim().parse());
+    let values: Vec<f32> = values.collect::<Result<_, _>>().ok()?;
+    Some(match (command, values.as_slice()) {
+        ("SCT_MAT", &[r, g, b, to_r, to_g, to_b, ms]) => BodyChange::Colors(Pulse {
+            colors: [[r, g, b], [to_r, to_g, to_b]],
+            secs: ms / 1000.0,
+        }),
+        ("SCT_CHAR_SCALE", &[times, ms]) => BodyChange::Grows {
+            times,
+            secs: ms / 1000.0,
+        },
+        _ => return None,
+    })
+}
+
 /// The asset path of a model column's file.
 fn model_path(value: &str) -> Option<String> {
     let file = value.trim().replace('\\', "/").to_lowercase();
@@ -311,6 +505,40 @@ fn parse_vec3(value: &str) -> Vec3 {
     }
 }
 
+/// Up to 360 the degrees of `value` turn x towards z, the next 360 turn y towards z, and all
+/// after them x towards y.
+fn parse_turn(value: &str) -> Quat {
+    let degrees: i32 = value.trim().parse().unwrap_or(0);
+    let past = |whole: i32| ((degrees - whole) as f32).to_radians();
+    match degrees {
+        ..=360 => Quat::from_rotation_y(-past(0)),
+        361..=720 => Quat::from_rotation_x(past(360)),
+        _ => Quat::from_rotation_z(past(720)),
+    }
+}
+
+/// `true,<degrees>,<distance>,<units apart>,...`, or `false`.
+fn parse_away(value: &str) -> Option<Away> {
+    let way = value.strip_prefix("true,")?;
+    let mut numbers = way.split(',').map(|part| part.trim().parse::<f32>());
+    let mut number = || numbers.next()?.ok();
+    Some(Away {
+        turned: number()?.to_radians(),
+        distance: number()?,
+        apart: number().filter(|&apart| apart > 0.0)?,
+    })
+}
+
+/// Up to a full turn it rolls from x to y, the degrees after that tip it from y to z.
+fn parse_cut(script: &str) -> Option<Cut> {
+    let degrees: f32 = script.strip_prefix("SCT_RUT,")?.trim().parse().ok()?;
+    Some(match degrees {
+        ..0.0 => Cut::ByWeapon,
+        0.0..360.0 => Cut::Rolled(Quat::from_rotation_z(degrees.to_radians())),
+        _ => Cut::Rolled(Quat::from_rotation_x((degrees - 360.0).to_radians())),
+    })
+}
+
 fn parse_phase(value: &str) -> EffectPhase {
     match value {
         "SHOT" => EffectPhase::Shot,
@@ -319,6 +547,25 @@ fn parse_phase(value: &str) -> EffectPhase {
         "READY" => EffectPhase::Ready,
         "WAIT" => EffectPhase::Wait,
         _ => EffectPhase::Other,
+    }
+}
+
+/// `Scale` (col 6) is for what a state shows, and for two of the kinds that are at the target of
+/// a cast. The rest of a cast goes by its caster. `SCT_EFFECT_SCALE` (col 25) comes on top.
+fn parse_size(phase: EffectPhase, act_type: &str, scale: &str, script: &str) -> EffectSize {
+    let times = script.strip_prefix("SCT_EFFECT_SCALE,");
+    let times = times.and_then(|times| times.trim().parse().ok());
+    let body = EffectSize::Body(times.unwrap_or(1.0));
+    let by_scale = match scale {
+        "CHAR_BASE" => EffectSize::Height,
+        "MOB_BASE" => body,
+        _ => EffectSize::Own,
+    };
+    match (phase, act_type) {
+        (_, "AT_TARGET_F" | "AT_DMG_POS") => by_scale,
+        (EffectPhase::Shot, "AT_TARGET") => EffectSize::Own,
+        (EffectPhase::Ready | EffectPhase::Wait | EffectPhase::Shot, _) => body,
+        _ => by_scale,
     }
 }
 
@@ -335,11 +582,13 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         };
         let effects = CharacterEffects {
             sound_class: row.sound_class.clone(),
+            height: row.size.map_or(1.0, |size| size / 2.0),
             ride: model_path(&row.ride).map(|model| Ride { model, typ }),
             death_model: model_path(&row.death_model),
             hit_efp: (!is_none(&efp)).then(|| format!("hiteffect/{efp}.efp")),
             hit_height: hit.y,
             hit_reach: -hit.z,
+            keep: format!("EFFECT_AM_{}", row.codename),
         };
         let names = row.codenames().into_iter();
         let characters = names.map(|name| (name, effects.clone()));
@@ -378,12 +627,20 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 defense_efp: efp_field(13),
                 arrow_tail: efp_field(20),
                 arrow_force: efp_field(21),
-                on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
+                on_ground: efp_field(23),
                 afterimage: parse_afterimage(&row),
                 hides_weapon: !matches!(field(&row, 5), "" | "0"),
+                turn: match field(&row, 10) {
+                    "after" => Some(Turn::First),
+                    "before" => Some(Turn::Last),
+                    _ => None,
+                },
             },
             emissions: Vec::new(),
             sounds: Vec::new(),
+            changes: Vec::new(),
+            shakes: Vec::new(),
+            ends: Vec::new(),
         });
     }
     for effectset in Table::<SkillEffectSetRow>::parse(content)?.rows() {
@@ -393,11 +650,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             orphaned += 1;
             continue;
         };
-        // corpus: 479 MOV_STRAIGHT / 116 MOV_UPR / 1 "MOV_MOV_UPR"
-        // typo among AT_MOV rows, hence contains() not equality
         let mov_parts: Vec<&str> = field(&row, 14).split(',').collect();
         let mov_type = mov_parts.first().map(|ty| ty.trim()).unwrap_or("");
-        let mov = mov_type.starts_with("MOV_") && mov_type != "MOV_NONE";
         let mov_num = |idx: usize| {
             mov_parts
                 .get(idx)
@@ -419,6 +673,25 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 skill.sounds.push(sound);
             }
         }
+        let script = field(&row, 25);
+        if phase == EffectPhase::ActL {
+            skill.changes.extend(parse_change(script));
+        }
+        if let Some(shake) = parse_shake(script, "SCT_SHAKECAM") {
+            skill.shakes.push(SkillShake {
+                phase,
+                start_event,
+                shake,
+            });
+        }
+        let id = |col: usize| field(&row, col).parse::<u8>().unwrap_or(0);
+        if id(10) != 0 {
+            skill.ends.push(SkillEnd {
+                phase,
+                start_event,
+                id: id(10),
+            });
+        }
         let obj_name = field(&row, 18);
         if is_none(obj_name) {
             continue;
@@ -430,31 +703,61 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             "\\"
         };
         let start_bone = field(&row, 19);
+        let hold = match start_bone.chars().next() {
+            Some('*') => Hold::OverHead,
+            Some('@') => Hold::Level,
+            Some('#') => Hold::Pinned,
+            _ => Hold::Along,
+        };
+        let start_bone = start_bone.trim_start_matches(['*', '@', '#']);
         let obj_name2 = field(&row, 23);
-        let arced = mov_type.contains("UPR");
-        let arc = arced.then(|| {
-            field(&row, 15)
-                .split(',')
-                .next()
-                .and_then(|h| h.trim().parse::<f32>().ok())
-                .unwrap_or(0.0)
+        let act_type = field(&row, 13);
+        // Such a one flies straight, and is neither heard nor felt where it lands.
+        let goes_on = act_type == "AT_MOV_SPLASH";
+        // Nor does such a one burst, and it is gone once it is there.
+        let swings = mov_type == "MOV_HWAN";
+        // The other types fly straight, also the one row with a `MOV_MOV_UPR`.
+        let arc = (mov_type == "MOV_UPR" && !goes_on).then(|| {
+            let [height, from, to] = parse_vec3(field(&row, 15)).to_array();
+            Arc {
+                height: height / 1000.0,
+                lean: [from.to_radians(), to.to_radians()],
+            }
         });
+        let target_bone = field(&row, 21);
+        let mut fade = field(&row, 12).split(',').map(|ms| ms.trim().parse());
+        let mut fade = || fade.next().and_then(Result::ok).unwrap_or(0);
         skill.emissions.push(SkillEmission {
             phase,
             start_event,
-            act_type: field(&row, 13).to_string(),
+            act_type: act_type.to_string(),
+            times: field(&row, 11).parse().unwrap_or(0),
+            goes_on,
+            swings,
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
+            hold,
             start_offset: parse_vec3(field(&row, 20)),
-            impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
+            turn: parse_turn(field(&row, 24)),
+            size: parse_size(phase, act_type, field(&row, 6), script),
+            impact_efp: (!swings && !is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
+            over_target: target_bone.starts_with('*'),
+            target_bone: (!is_none(target_bone) && !target_bone.starts_with('*'))
+                .then(|| target_bone.to_string()),
             arc,
-            mov,
+            away: parse_away(field(&row, 16)),
+            cut: parse_cut(script),
             mov_delay_ms,
-            mov_speed: mov_num(2),
-            arrival_sound: sound_path(field(&row, 27)),
-            mover: field(&row, 25) == "SCT_MOVER",
+            speed: [mov_num(2), mov_num(3)],
+            arrival_sound: sound_path(field(&row, 27)).filter(|_| !goes_on),
+            arrival_shake: parse_shake(script, "SCT_SHAKECAM_MOV").filter(|_| !goes_on),
+            mover: script == "SCT_MOVER",
+            arrow: script == "SCT_ARROW",
+            id: id(7),
+            sends: id(9),
+            fade: [fade(), if swings { -1 } else { fade() }],
         });
     }
     if orphaned > 0 {
@@ -638,13 +941,45 @@ mod tests {
         assert_eq!(too_long.unwrap().life_ms, 32);
     }
 
+    #[test]
+    fn a_row_shakes_the_view_when_it_begins_or_when_its_object_lands() {
+        let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A")], 27);
+        let of = |phase, file, script| {
+            let cells = [(1, "SKILL_TEST_A"), (2, phase), (18, file), (25, script)];
+            row(&cells, 28)
+        };
+        let content = [
+            "#section\tskillaniset2",
+            &aniset,
+            "#section\tskilleffectset",
+            &of("READY", "none", "SCT_SHAKECAM0"),
+            &of("SHOT", "rock.bsr", "SCT_SHAKECAM_MOV3"),
+            &of("SHOT", "bow.bsr", "SCT_ARROW"),
+        ];
+        let table = parse_skilleffect(&content.join("\n")).unwrap();
+        let skill = &table.skills[0];
+        let begins = SkillShake {
+            phase: EffectPhase::Ready,
+            start_event: 0,
+            shake: Shake::Light,
+        };
+        assert_eq!(skill.shakes, [begins]);
+        let [rock, bow] = [0, 1].map(|at| skill.emissions[at].arrival_shake);
+        assert_eq!((rock, bow), (Some(Shake::Strongest), None));
+    }
+
     /// A row can have a sound and show nothing, and what several rows name is one sound.
     #[test]
     fn a_skill_has_the_sounds_of_its_rows() {
         let hit = [(8, "0,14,-3.6"), (9, "hit_2_RedBlood")];
         let fall = [(5, "res\\mob\\Wolf_die.bsr")];
         let wolves = row(
-            &[&[(0, "WOLF_09~10"), (1, "DOG")][..], &fall, &hit].concat(),
+            &[
+                &[(0, "WOLF_09~10"), (1, "DOG"), (2, "1.5")][..],
+                &fall,
+                &hit,
+            ]
+            .concat(),
             16,
         );
         let aniset = row(&[(0, "1"), (2, "SKILL_TEST_A"), (3, "2")], 27);
@@ -673,11 +1008,13 @@ mod tests {
         let table = parse_skilleffect(&content.join("\n")).unwrap();
         let wolf = CharacterEffects {
             sound_class: "DOG".to_string(),
+            height: 0.75,
             ride: None,
             death_model: Some("data://res/mob/wolf_die.bsr".to_string()),
             hit_efp: Some("hiteffect/hit_2_redblood.efp".to_string()),
             hit_height: 14.0,
             hit_reach: 3.6,
+            keep: "EFFECT_AM_WOLF_09~10".to_string(),
         };
         assert_eq!(table.characters["WOLF_10"], wolf);
         let skill = &table.skills[0];
@@ -694,6 +1031,35 @@ mod tests {
         };
         let hit = emission.arrival_sound.as_deref();
         assert_eq!(hit, Some("prim/snd/hit.wav"));
+    }
+
+    /// A curse, a frozen body, a blessing, the blow of a boss, and what is at its target.
+    #[test]
+    fn a_row_says_what_the_size_of_its_effect_goes_by() {
+        use EffectPhase::{ActL, Shot};
+        let size = |phase, act, scale| parse_size(phase, act, scale, "SCT_EFFECT_SCALE,3.0");
+        let body = EffectSize::Body(3.0);
+        assert_eq!(size(ActL, "AT_LOOP", "CHAR_BASE"), EffectSize::Height);
+        assert_eq!(size(ActL, "AT_LOOP", "MOB_BASE"), body);
+        assert_eq!(size(ActL, "AT_LOOP", "none"), EffectSize::Own);
+        assert_eq!(size(Shot, "AT_ONE_FOLLOW", "none"), body);
+        assert_eq!(size(Shot, "AT_TARGET", "MOB_BASE"), EffectSize::Own);
+        assert_eq!(size(Shot, "AT_TARGET_F", "CHAR_BASE"), EffectSize::Height);
+    }
+
+    #[test]
+    fn a_state_can_colour_the_body_or_make_it_larger() {
+        let glow = BodyChange::Colors(Pulse {
+            colors: [[64.0, 16.0, 0.0], [140.0, 32.0, 0.0]],
+            secs: 1.0,
+        });
+        assert_eq!(parse_change("SCT_MAT,64,16,0,140,32,0,1000"), Some(glow));
+        let larger = BodyChange::Grows {
+            times: 1.1,
+            secs: 1.0,
+        };
+        assert_eq!(parse_change("SCT_CHAR_SCALE,1.1,1000"), Some(larger));
+        assert_eq!(parse_change("SCT_EFFECT_SCALE,3.0"), None);
     }
 
     #[test]
@@ -738,6 +1104,135 @@ mod tests {
         let falcon = &table.skills[0].emissions[0];
         assert!(falcon.mover);
         assert_eq!(falcon.efp_path, "res/npc/animal/blackhawk.bsr");
+    }
+
+    #[test]
+    fn the_degrees_of_a_row_say_which_way_its_effect_is_turned() {
+        let skill = "SKILL_CH_SWORD_CHAIN_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let turns = [
+            ("0", [1.0, 2.0, 3.0]),
+            ("90", [-3.0, 2.0, 1.0]),
+            ("360", [1.0, 2.0, 3.0]),
+            ("450", [1.0, -3.0, 2.0]),
+            ("810", [-2.0, 1.0, 3.0]),
+            ("990", [2.0, -1.0, 3.0]),
+        ];
+        for (degrees, expected) in turns {
+            let cut = [(1, skill), (2, "SHOT"), (18, "cut.efp"), (24, degrees)];
+            let cut = row(&cut, 28);
+            let content =
+                format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{cut}\n");
+            let table = parse_skilleffect(&content).unwrap();
+            let turned = table.skills[0].emissions[0].turn * Vec3::new(1.0, 2.0, 3.0);
+            let expected = Vec3::from(expected);
+            assert!(turned.abs_diff_eq(expected, 1e-5), "{degrees}: {turned}");
+        }
+    }
+
+    #[test]
+    fn the_sign_of_a_bone_is_not_a_part_of_its_name() {
+        let skill = "SKILL_EU_BARD_DANCEA_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let bones = [
+            ("*", "none"),
+            ("@Bip01", "*"),
+            ("#Bip01 Head", "Bip01"),
+            ("Bip01", "none"),
+            ("none", "none"),
+        ];
+        let effects = bones.map(|(start, target)| {
+            let effect = [
+                (1, skill),
+                (2, "ACT_L"),
+                (18, "a.efp"),
+                (19, start),
+                (21, target),
+            ];
+            row(&effect, 28)
+        });
+        let effects = effects.join("\n");
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{effects}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let read = table.skills[0].emissions.iter();
+        let read = read.map(|effect| {
+            (
+                effect.hold,
+                effect.start_bone.as_deref(),
+                effect.over_target,
+            )
+        });
+        let expected = [
+            (Hold::OverHead, None, false),
+            (Hold::Level, Some("Bip01"), true),
+            (Hold::Pinned, Some("Bip01 Head"), false),
+            (Hold::Along, Some("Bip01"), false),
+            (Hold::Along, None, false),
+        ];
+        assert_eq!(read.collect::<Vec<_>>(), expected);
+    }
+
+    /// An arrow is in the hand until the second row sends it off in a bow. The third shows
+    /// nothing, and puts out what has the number 4.
+    #[test]
+    fn a_row_says_how_what_is_held_goes_on() {
+        let skill = "SKILL_CH_BOW_CHAIN_A";
+        let aniset = row(&[(0, "1"), (2, skill)], 27);
+        let rows: [&[(usize, &str)]; 3] = [
+            &[
+                (2, "READY"),
+                (7, "3"),
+                (12, "200"),
+                (13, "AT_LOOP"),
+                (18, "arrow.bsr"),
+            ],
+            &[
+                (2, "SHOT"),
+                (3, "1"),
+                (9, "3"),
+                (12, "300,-1"),
+                (13, "AT_MOV_1TAR"),
+                (14, "MOV_UPR,0,300,400"),
+                (15, "500,-30,30"),
+                (18, "arrow.bsr"),
+            ],
+            &[(2, "SHOT"), (3, "2"), (10, "4"), (18, "none")],
+        ];
+        let rows = rows.map(|cells| row(&[&[(1, skill)][..], cells].concat(), 28));
+        let rows = rows.join("\n");
+        let content =
+            format!("#section\tskillaniset2\n{aniset}\n#section\tskilleffectset\n{rows}\n");
+        let table = parse_skilleffect(&content).unwrap();
+        let skill = &table.skills[0];
+        let read = skill.emissions.iter();
+        let read = read.map(|row| (row.id, row.sends, row.fade, row.speed, row.arc));
+        let bow = Arc {
+            height: 0.5,
+            lean: [-30.0_f32, 30.0].map(f32::to_radians),
+        };
+        let expected = [
+            (3, 0, [200, 0], [0.0, 0.0], None),
+            (0, 3, [300, -1], [300.0, 400.0], Some(bow)),
+        ];
+        assert_eq!(read.collect::<Vec<_>>(), expected);
+        let end = SkillEnd {
+            phase: EffectPhase::Shot,
+            start_event: 2,
+            id: 4,
+        };
+        assert_eq!(skill.ends, [end]);
+    }
+
+    #[test]
+    fn a_cut_is_rolled_a_full_turn_and_tipped_after_that() {
+        let rolled = |degrees| match parse_cut(&format!("SCT_RUT,{degrees}")) {
+            Some(Cut::Rolled(turn)) => (turn * Vec3::new(1.0, 2.0, 3.0)).round(),
+            other => panic!("{degrees}: {other:?}"),
+        };
+        let expected = [[1.0, 2.0, 3.0], [-2.0, 1.0, 3.0], [1.0, -3.0, 2.0]];
+        assert_eq!([0, 90, 450].map(rolled), expected.map(Vec3::from));
+        assert_eq!(parse_cut("SCT_RUT,-1"), Some(Cut::ByWeapon));
     }
 
     /// End-to-end check of the skill table load path against the real

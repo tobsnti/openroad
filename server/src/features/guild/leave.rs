@@ -27,7 +27,9 @@ pub(super) fn register(r: &mut Registrar) {
 fn leave(world: &mut World, session: SessionId, request: GuildLeaveRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let (number, place) = guild_of(world, uid).ok_or(Reason::NotHandled)?;
-    let outcome = if talk::near(world, uid, request.npc_unique_id).is_err() {
+    let outcome = if world.guild_in_war(number) {
+        Err(CANT_LEAVE_IN_SIEGE)
+    } else if talk::near(world, uid, request.npc_unique_id).is_err() {
         Err(WRONG_NPC)
     } else if guild(world, number).is_master(place) {
         return Err(Reason::NotHandled);
@@ -56,6 +58,7 @@ fn expel(world: &mut World, session: SessionId, request: GuildKickRequest) -> Re
         Err(PERMISSION_DENIED)
     } else {
         match target.ok_or(Reason::NotHandled)? {
+            _ if world.guild_in_war(number) => Err(CANT_EXPEL_IN_SIEGE),
             target if guild.is_holder(target) => Err(STORAGE_IN_USE),
             target if guild.elects(target) => Err(CANT_EXPEL_FROM_ELECTION),
             target if target == place => Err(CANT_EXPEL_ONESELF),

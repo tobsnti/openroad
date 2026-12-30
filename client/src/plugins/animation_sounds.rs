@@ -23,11 +23,10 @@
 //! where the character stands and turns with the camera ([`place_ear`]): the
 //! camera is about 70 units behind him, and an ear there hears his own steps
 //! as far away as everybody else's. The mixer only places a sound left or
-//! right; how loud it is comes from the mod palette's own DS3D parameters —
-//! `[3] = 10.0` / `[4] = 100.0`, constant across the corpus
-//! (`docs/re/formats/moddata-unhandled.md` §3) — as [`rolloff`]. An emitter
-//! without a `GlobalTransform` falls back to the old non-positional spawn
-//! rather than warning once per sound.
+//! right; how loud it is comes from the original's own curve, [`rolloff`]:
+//! the original works the level out itself, not DirectSound
+//! [F OpenVSRO, e404152d5]. An emitter without a `GlobalTransform` falls back
+//! to the old non-positional spawn rather than warning once per sound.
 //!
 //! Two deviations (ADR-0009), both deliberate:
 //!
@@ -39,19 +38,16 @@
 //!   anchors on the innermost track. Playing a mob's footstep from the mob is
 //!   what a player expects; honouring the per-entry flag needs the scanner to
 //!   retain the header first and is a follow-up, not a reason to stay flat.
-//! * **A sound fades out behind its max distance.** DirectSound's curve stops
-//!   falling at 100 units and leaves everything beyond it 20 dB down for good.
-//!   Ours goes on to nothing at [`SOUND_CULL_DISTANCE`], where we stop
-//!   spawning sounds, so none of them breaks off.
+//! * **The volume is a share of the level, it does not squeeze the curve.** In
+//!   the original the volume slider and a sound's own volume squeeze the range
+//!   above −30 dB [F OpenVSRO, e404152d5]. Here they apply as to every sound
+//!   of the client, in one place ([`audio_events::spawn_sound`]).
 
 use bevy::animation::graph::AnimationNodeIndex;
 use bevy::animation::{ActiveAnimation, AnimationPlayer};
 use bevy::app::{App, Plugin, PostUpdate, Startup, Update};
 use bevy::asset::AssetServer;
-use bevy::audio::{
-    AudioPlayer, AudioSinkPlayback, PlaybackSettings, SpatialAudioSink, SpatialListener,
-    SpatialScale, Volume,
-};
+use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, SpatialListener, SpatialScale, Volume};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::prelude::{
     Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message, MessageReader,
@@ -61,28 +57,26 @@ use bevy::transform::TransformSystems;
 
 use crate::commands::{AnimationLibrary, AnimationSounds};
 use crate::plugins::animation_culling::PausedAnimationGraph;
+use crate::plugins::audio_events::{self, Channel};
 use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
 
-/// DS3D minimum distance of every 3D sound entry in the mod palette: inside
-/// it the sound plays at full level. `[3] = 10.0`, constant over the whole
-/// corpus (`docs/re/formats/moddata-unhandled.md` §3).
-pub const SOUND_MIN_DISTANCE: f32 = 10.0;
+/// Up to this distance from the ear a sound plays at full level
+/// [F OpenVSRO, e404152d5].
+pub const SOUND_FULL_DISTANCE: f32 = 100.0;
 
-/// DS3D maximum distance, `[4] = 100.0`, equally constant: DirectSound's curve
-/// ends here, and ours begins to fade out.
-pub const SOUND_MAX_DISTANCE: f32 = 100.0;
+/// From this distance on a sound does not start [F OpenVSRO, e404152d5].
+pub const SOUND_CULL_DISTANCE: f32 = 300.0;
 
-/// Emitters this far from the ear spawn no sound at all, and [`rolloff`] is
-/// zero here. Spawning it anyway cost an entity, a decoder and a mixer voice
-/// per footstep of every distant crowd.
-pub const SOUND_CULL_DISTANCE: f32 = 2.0 * SOUND_MAX_DISTANCE;
+/// The level at [`SOUND_CULL_DISTANCE`], in decibels [F OpenVSRO, e404152d5].
+pub const SOUND_FLOOR_DB: f32 = -30.0;
 
 /// World units → mixer units. rodio plays a source at full level while its
 /// scaled distance is <= 1 and by the inverse square beyond, which cannot be
-/// configured. At this scale all we hear is within 1, so the mixer never takes
-/// a share of its own beside [`rolloff`].
+/// configured. At this scale, times the sound's [`SoundDistanceFactor`], all
+/// that starts is within 1, so the mixer takes no share of its own beside
+/// [`rolloff`].
 pub const SPATIAL_SCALE: f32 = 1.0 / SOUND_CULL_DISTANCE;
 
 /// Most animation sounds alive at once. A crowded town crosses dozens of
@@ -96,9 +90,20 @@ pub const MAX_ANIMATION_SOUNDS: usize = 32;
 
 /// A sound spawned by [`play_animation_sounds`], to count it against
 /// [`MAX_ANIMATION_SOUNDS`]. Holds its volume at the emitter, before the
-/// distance takes its share.
+/// distance takes its share, and its emitter's [`SoundDistanceFactor`].
 #[derive(Component)]
-pub struct AnimationSoundVoice(Volume);
+pub struct AnimationSoundVoice {
+    volume: Volume,
+    factor: f32,
+}
+
+/// Lets the sounds of an entity and of all below it carry farther (below 1)
+/// or less far: their distance from the ear counts this many times, for the
+/// level, for [`SOUND_CULL_DISTANCE`] and for who has the voices. Without one
+/// it is 1.0, which the original gives the sounds of the skills; it keeps such
+/// a factor for each sound [F OpenVSRO, e404152d5].
+#[derive(Component)]
+pub struct SoundDistanceFactor(pub f32);
 
 /// Distance between the ears, in world units. SRO world units are decimetres
 /// (`docs/formats/textdata-itemdata.md`: weapon range is in decimetres; a
@@ -107,13 +112,29 @@ pub struct AnimationSoundVoice(Volume);
 /// nothing about how loud a sound is.
 const EAR_GAP: f32 = 2.0;
 
-/// How much of a sound arrives over `distance` units: DirectSound's curve,
-/// full inside [`SOUND_MIN_DISTANCE`] and by the inverse of the distance from
-/// there on, faded out between [`SOUND_MAX_DISTANCE`] and
-/// [`SOUND_CULL_DISTANCE`].
+/// How much of a sound arrives over `distance` units, its
+/// [`SoundDistanceFactor`] already applied: full up to
+/// [`SOUND_FULL_DISTANCE`], then linear in decibels down to [`SOUND_FLOOR_DB`]
+/// at [`SOUND_CULL_DISTANCE`]. A playing sound that moves farther stays there.
 pub fn rolloff(distance: f32) -> f32 {
-    let fade = (SOUND_CULL_DISTANCE - distance) / (SOUND_CULL_DISTANCE - SOUND_MAX_DISTANCE);
-    SOUND_MIN_DISTANCE / distance.max(SOUND_MIN_DISTANCE) * fade.clamp(0.0, 1.0)
+    let span = SOUND_CULL_DISTANCE - SOUND_FULL_DISTANCE;
+    let share = ((distance - SOUND_FULL_DISTANCE) / span).clamp(0.0, 1.0);
+    Volume::Decibels(SOUND_FLOOR_DB * share).to_linear()
+}
+
+/// The [`SoundDistanceFactor`] of `entity` or of the nearest of its parents
+/// that has one, else 1.0.
+fn distance_factor(
+    mut entity: Entity,
+    carriers: &Query<(Option<&SoundDistanceFactor>, Option<&ChildOf>)>,
+) -> f32 {
+    loop {
+        match carriers.get(entity) {
+            Ok((Some(factor), _)) => return factor.0,
+            Ok((None, Some(parent))) => entity = parent.parent(),
+            _ => return 1.0,
+        }
+    }
 }
 
 fn spawn_ear(mut commands: Commands) {
@@ -156,8 +177,8 @@ fn follow_distance(
     )>,
 ) {
     for (emitter, voice, mut sink) in &mut voices {
-        let distance = emitter.translation().distance(ear.translation());
-        sink.set_volume(voice.0 * Volume::Linear(rolloff(distance)));
+        let distance = emitter.translation().distance(ear.translation()) * voice.factor;
+        sink.set_volume(voice.volume * Volume::Linear(rolloff(distance)));
     }
 }
 
@@ -212,6 +233,8 @@ struct Due<'a> {
     spatial: bool,
     path: &'a str,
     volume: f32,
+    /// Its emitter's [`SoundDistanceFactor`].
+    factor: f32,
 }
 
 /// Fires the tracks of the playing animation whose keytime the playhead
@@ -244,21 +267,19 @@ pub fn play_animation_sounds(
     >,
     mut made: MessageReader<WorldSound>,
     places: Query<&GlobalTransform>,
+    carriers: Query<(Option<&SoundDistanceFactor>, Option<&ChildOf>)>,
     listeners: Query<&GlobalTransform, With<SpatialListener>>,
     // only voices actually playing: a sound whose file failed to load never
     // gets a sink, and must not hold a voice forever
     voices: Query<
-        (Entity, &GlobalTransform),
-        (
-            With<AnimationSoundVoice>,
-            Or<(
-                With<bevy::audio::AudioSink>,
-                With<bevy::audio::SpatialAudioSink>,
-            )>,
-        ),
+        (Entity, &GlobalTransform, &AnimationSoundVoice),
+        Or<(
+            With<bevy::audio::AudioSink>,
+            With<bevy::audio::SpatialAudioSink>,
+        )>,
     >,
 ) {
-    let playback = options.audio.fx_playback();
+    let playback = audio_events::playback(&options.audio, Channel::Effect, 1.0);
     let listener = listeners.iter().next().map(GlobalTransform::translation);
     let distance = |emitter: Option<&GlobalTransform>| match (listener, emitter) {
         (Some(listener), Some(emitter)) => emitter.translation().distance(listener),
@@ -266,7 +287,10 @@ pub fn play_animation_sounds(
     };
     let mut by_distance: Vec<(f32, Sound)> = voices
         .iter()
-        .map(|(voice, emitter)| (distance(Some(emitter)), Sound::Playing(voice)))
+        .map(|(entity, emitter, voice)| {
+            let distance = distance(Some(emitter)) * voice.factor;
+            (distance, Sound::Playing(entity))
+        })
         .collect();
 
     for (entity, player, library, sounds, mut cursor, emitter_transform) in &mut wrappers {
@@ -293,21 +317,29 @@ pub fn play_animation_sounds(
         let Some(tracks) = sounds.0.get(&(entry.group.clone(), entry.anim_type)) else {
             continue;
         };
+        let mut crossed = tracks
+            .iter()
+            .filter(|track| sound_track_is_due(previous_ms, now_ms, track.key_time_ms))
+            .peekable();
+        // the parents are looked up only for a track that is due
+        if crossed.peek().is_none() {
+            continue;
+        }
         // too far to hear (the cursor above has still advanced)
-        let distance = distance(emitter_transform);
+        let factor = distance_factor(entity, &carriers);
+        let distance = distance(emitter_transform) * factor;
         if distance >= SOUND_CULL_DISTANCE {
             continue;
         }
-        for track in tracks {
-            if sound_track_is_due(previous_ms, now_ms, track.key_time_ms) {
-                let due = Due {
-                    emitter: entity,
-                    spatial: emitter_transform.is_some(),
-                    path: &track.path,
-                    volume: 1.0,
-                };
-                by_distance.push((distance, Sound::Due(due)));
-            }
+        for track in crossed {
+            let due = Due {
+                emitter: entity,
+                spatial: emitter_transform.is_some(),
+                path: &track.path,
+                volume: 1.0,
+                factor,
+            };
+            by_distance.push((distance, Sound::Due(due)));
         }
     }
 
@@ -316,13 +348,15 @@ pub fn play_animation_sounds(
         let Ok(place) = places.get(sound.emitter) else {
             continue;
         };
-        let distance = distance(Some(place));
+        let factor = distance_factor(sound.emitter, &carriers);
+        let distance = distance(Some(place)) * factor;
         if distance < SOUND_CULL_DISTANCE {
             let due = Due {
                 emitter: sound.emitter,
                 spatial: true,
                 path: &sound.path,
                 volume: sound.volume,
+                factor,
             };
             by_distance.push((distance, Sound::Due(due)));
         }
@@ -341,20 +375,26 @@ pub fn play_animation_sounds(
                 // sound entity needs its own `Transform` for propagation to give it a
                 // `GlobalTransform` at all, and rodio warns and plays from the origin
                 // when a spatial source has none.
-                let settings = PlaybackSettings {
-                    volume: volume * Volume::Linear(rolloff(distance)),
-                    spatial: due.spatial,
-                    spatial_scale: Some(SpatialScale::new(SPATIAL_SCALE)),
-                    ..playback
+                let source = asset_server.load(format!("data://{path}"));
+                let due_sound = audio_events::Sound {
+                    gain: due.volume * rolloff(distance),
+                    spatial: due
+                        .spatial
+                        .then_some(SpatialScale::new(SPATIAL_SCALE * due.factor)),
+                    ..audio_events::Sound::new(source, Channel::Effect)
                 };
-                commands.spawn((
-                    AudioPlayer::new(asset_server.load(format!("data://{path}"))),
-                    settings,
-                    Transform::default(),
-                    Name::new(format!("anim sound: {path}")),
-                    ChildOf(due.emitter),
-                    AnimationSoundVoice(volume),
-                ));
+                let started = audio_events::spawn_sound(&mut commands, &options.audio, due_sound);
+                if let Some(mut voice) = started {
+                    voice.insert((
+                        Transform::default(),
+                        Name::new(format!("anim sound: {path}")),
+                        ChildOf(due.emitter),
+                        AnimationSoundVoice {
+                            volume,
+                            factor: due.factor,
+                        },
+                    ));
+                }
             }
             _ => {}
         }
@@ -420,25 +460,14 @@ mod test {
         Volume::Linear(gain).to_decibels()
     }
 
-    /// The numbers are DirectSound's for the 10 and 100 units of every Sound
-    /// ModData entry (`docs/re/formats/moddata-unhandled.md` §3): −20 dB for
-    /// ten times the distance.
+    /// The original's curve [F OpenVSRO, e404152d5].
     #[test]
-    fn a_sound_is_full_beside_him_and_falls_like_directsound() {
+    fn a_sound_is_full_up_to_100_units_and_30_db_down_at_300() {
         assert_eq!(rolloff(0.0), 1.0);
-        assert_eq!(rolloff(SOUND_MIN_DISTANCE), 1.0);
-        assert!((decibels(rolloff(30.0)) + 9.54).abs() < 0.01);
-        assert!((decibels(rolloff(SOUND_MAX_DISTANCE)) + 20.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_sound_fades_out_before_we_stop_playing_it() {
-        for distance in 1..=250 {
-            let distance = distance as f32;
-            assert!(rolloff(distance) <= rolloff(distance - 1.0), "{distance}");
-        }
-        assert!(decibels(rolloff(SOUND_CULL_DISTANCE - 1.0)) < -60.0);
-        assert_eq!(rolloff(SOUND_CULL_DISTANCE), 0.0);
+        assert_eq!(rolloff(100.0), 1.0);
+        assert!((decibels(rolloff(200.0)) + 15.0).abs() < 0.01);
+        assert!((decibels(rolloff(300.0)) + 30.0).abs() < 0.01);
+        assert_eq!(rolloff(500.0), rolloff(300.0));
     }
 
     /// What rodio makes of a full sound at `emitter`: `[left, right]`.
@@ -472,7 +501,7 @@ mod test {
     fn the_mixer_leaves_the_loudness_to_the_rolloff() {
         let ear = Transform::from_xyz(3000.0, -40.0, -2000.0);
         let beside_him = mixed(ear, ear.translation);
-        for distance in [30.0, 100.0, 190.0] {
+        for distance in [30.0, 100.0, 290.0] {
             let ahead = mixed(ear, ear.translation + ear.forward() * distance);
             for (near, far) in beside_him.into_iter().zip(ahead) {
                 assert!((near - far).abs() < 0.01, "{distance}: {near} {far}");
@@ -584,7 +613,10 @@ mod test {
             .map(|i| {
                 let at = GlobalTransform::from_translation(Vec3::X * (20 + i) as f32);
                 let sink = AudioSink::new(rodio::Player::new().0);
-                let voice = AnimationSoundVoice(Volume::Linear(1.0));
+                let voice = AnimationSoundVoice {
+                    volume: Volume::Linear(1.0),
+                    factor: 1.0,
+                };
                 world.spawn((voice, sink, at)).id()
             })
             .collect();
@@ -597,5 +629,31 @@ mod test {
             .iter()
             .filter(|voice| app.world().get_entity(**voice).is_err());
         assert_eq!(stopped.collect::<Vec<_>>(), [playing.last().unwrap()]);
+    }
+
+    /// From 300 units on nothing starts; under a factor of 0.5 a sound at 590
+    /// units is as near as one at 295.
+    #[test]
+    fn nothing_starts_from_300_units_on_but_what_carries_farther() {
+        let mut app = app();
+        let world = app.world_mut();
+        let carrier = world.spawn(SoundDistanceFactor(0.5)).id();
+        let at = |x: f32| GlobalTransform::from_translation(Vec3::X * x);
+        let emitters = [
+            ("near", world.spawn(at(299.0)).id()),
+            ("far", world.spawn(at(300.0)).id()),
+            ("carried", world.spawn((at(590.0), ChildOf(carrier))).id()),
+        ];
+        for (path, emitter) in emitters {
+            world.write_message(WorldSound {
+                emitter,
+                path: path.to_string(),
+                volume: 1.0,
+            });
+        }
+        app.update();
+        let mut started = started(&mut app);
+        started.sort();
+        assert_eq!(started, ["anim sound: carried", "anim sound: near"]);
     }
 }

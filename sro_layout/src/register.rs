@@ -37,6 +37,12 @@ pub struct RegisterEntry {
     pub frame: Art,
     /// `UIIT_STT_EXCHANGE`
     pub title_key: Option<String>,
+    /// How the title is set: the block's raw values.
+    pub font_index: i32,
+    /// ARGB.
+    pub font_color: u32,
+    pub halign: i32,
+    pub valign: i32,
     pub style: i32,
 }
 
@@ -55,11 +61,36 @@ impl Register {
                     rect: node.rect,
                     frame: node.art.clone(),
                     title_key: node.text_key.clone(),
+                    font_index: node.font_index,
+                    font_color: node.font_color,
+                    halign: node.halign,
+                    valign: node.valign,
                     style: node.style,
                 })
             })
             .collect();
         Self { entries }
+    }
+
+    /// The block that gives a window its place, size, frame and title: the one
+    /// `name`d, else the only one of `class`. `Err(n)` when the class has `n`
+    /// blocks and none is named.
+    pub fn block(
+        &self,
+        class: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Option<&RegisterEntry>, usize> {
+        if let Some(name) = name {
+            return Ok(self.entries.iter().find(|entry| entry.name == name));
+        }
+        let of_class: Vec<_> = (self.entries.iter())
+            .filter(|entry| Some(entry.class.as_str()) == class)
+            .collect();
+        match of_class.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some(*one)),
+            _ => Err(of_class.len()),
+        }
     }
 }
 
@@ -82,7 +113,8 @@ pub struct ClassLayout {
     pub witness: String,
     /// Date of the data run that checked the row.
     pub checked: String,
-    /// Window layer (`popup`, `modal`, …); filled by the window service.
+    /// The layer the class's windows stand on: a constant of the client's
+    /// `hud::layer` by its name in lower case (`system`); none is `window`.
     pub layer: Option<String>,
     /// Slot 0-9 in `wndpos.dat`; filled by the window service.
     pub wndpos: Option<u8>,
@@ -140,8 +172,10 @@ mod test {
 
     fn block(name: &str, class: &str, rect: &str, ddj: &str, text: &str) -> String {
         format!(
-            "\t{name}:{class}\n\t{{\n\t\tDDJ=STRING,\"{ddj}\"\n\t\tID=INTEGER,\"26\"\n\
-             \t\tRect=RECT,\"{rect}\"\n\t\tStyle=INTEGER,\"4\"\n\t\tText=STRING,\"{text}\"\n\t}}\n"
+            "\t{name}:{class}\n\t{{\n\t\tDDJ=STRING,\"{ddj}\"\n\t\tFontColor=COLOR,\"255,10,20,30\"\n\
+             \t\tFontIndex=INTEGER,\"2\"\n\t\tHAlign=INTEGER,\"1\"\n\t\tID=INTEGER,\"26\"\n\
+             \t\tRect=RECT,\"{rect}\"\n\t\tStyle=INTEGER,\"4\"\n\t\tText=STRING,\"{text}\"\n\
+             \t\tVAlign=INTEGER,\"1\"\n\t}}\n"
         )
     }
 
@@ -179,6 +213,10 @@ mod test {
                     prefix: r"interface\\frame\\mframe_wnd_".into()
                 },
                 title_key: Some("UIIT_STT_EXCHANGE".into()),
+                font_index: 2,
+                font_color: 0xFF0A141E,
+                halign: 1,
+                valign: 1,
                 style: 4,
             }
         );
@@ -190,6 +228,55 @@ mod test {
             ),
             ("IFStall", Art::None, None)
         );
+    }
+
+    /// The block a window is framed by: the one it names, else its class's only
+    /// one. A class with several blocks and no name has none.
+    #[test]
+    fn a_window_finds_its_register_block() {
+        let frame = r"interface\\frame\\mframe_wnd_";
+        let text = format!(
+            "Interface Text\nSection = Create,\"0,0,0,0\",\"0\"\n{{\n{}{}{}}}\n",
+            block(
+                "GDR_STORAGEROOM",
+                "CIFStorageRoom",
+                "0,0,254,317",
+                frame,
+                "UIIT_STT_STORAGEROOM"
+            ),
+            block(
+                "GDR_GUILDSTORAGEROOM",
+                "CIFStorageRoom",
+                "0,0,254,317",
+                frame,
+                "UIIT_STT_GUILD_WAREHOUSE"
+            ),
+            block(
+                "GDR_EXCHANGE",
+                "CIFExchange",
+                "200,200,254,361",
+                frame,
+                "UIIT_STT_EXCHANGE"
+            ),
+        );
+        let doc = read_resinfo("ginterface.txt", text.as_bytes(), &Defines::default()).unwrap();
+        let register = Register::from_doc(&doc);
+        let found = |class: Option<&str>, name: Option<&str>| {
+            register
+                .block(class, name)
+                .map(|entry| entry.map(|entry| entry.name.as_str()))
+        };
+        let storage = Some("CIFStorageRoom");
+        assert_eq!(
+            found(storage, Some("GDR_GUILDSTORAGEROOM")),
+            Ok(Some("GDR_GUILDSTORAGEROOM"))
+        );
+        assert_eq!(found(Some("CIFExchange"), None), Ok(Some("GDR_EXCHANGE")));
+        assert_eq!(found(None, Some("GDR_EXCHANGE")), Ok(Some("GDR_EXCHANGE")));
+        assert_eq!(found(storage, None), Err(2));
+        assert_eq!(found(storage, Some("GDR_NO_SUCH")), Ok(None));
+        assert_eq!(found(Some("CNoSuchWindow"), None), Ok(None));
+        assert_eq!(found(None, None), Ok(None));
     }
 
     #[test]

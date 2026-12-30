@@ -13,6 +13,7 @@ use crate::assets::bmt::material::sheen_probe_textures;
 use crate::assets::bmt::sheen::{set_shine, ShineColor, SroSheenMaterial};
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::SroResource;
+use crate::assets::cpd::CpdAsset;
 use crate::assets::resinfo::item_rare::RareEffect;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::commands::outfit::{change_clothes, CostumeClips, Worn};
@@ -27,6 +28,45 @@ pub struct DynamicResourceLoaderPlugin;
 
 #[derive(Component)]
 pub struct UnloadedResource(pub Handle<SroResource>);
+
+/// A creature whose model is a `.cpd`: the first of its resources is the body, and the others
+/// are what that wears.
+#[derive(Component)]
+struct UnloadedCompound(Handle<CpdAsset>);
+
+/// Gives a creature the model at `path`, a `.bsr` or a `.cpd`.
+pub fn load_creature(creature: &mut EntityCommands, asset_server: &AssetServer, path: String) {
+    if path.ends_with(".cpd") {
+        creature.insert(UnloadedCompound(asset_server.load(path)));
+    } else {
+        creature.insert(UnloadedResource(asset_server.load(path)));
+    }
+}
+
+fn dress_compounds(
+    creatures: Query<(Entity, &UnloadedCompound)>,
+    compounds: Res<Assets<CpdAsset>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    for (creature, compound) in &creatures {
+        let Some(compound) = compounds.get(&compound.0) else {
+            continue;
+        };
+        let paths = compound.resources.iter();
+        let mut models = paths.map(|path| asset_server.load(format!("data://{}", path.display())));
+        let Some(body) = models.next() else {
+            continue;
+        };
+        commands
+            .entity(creature)
+            .try_remove::<UnloadedCompound>()
+            .try_insert(UnloadedResource(body));
+        for worn in models {
+            commands.spawn((PendingItemAttachment(worn), ChildOf(creature)));
+        }
+    }
+}
 
 /// Marks a resource spawned under a mirroring (negative-determinant) transform —
 /// every SRO resource (characters, world/map objects, ...) is, for the SRO -> Bevy
@@ -168,6 +208,7 @@ impl Plugin for DynamicResourceLoaderPlugin {
             .add_systems(
                 Update,
                 (
+                    dress_compounds,
                     spawn_resources_when_loaded,
                     (change_clothes, attach_pending_items).chain(),
                     apply_weapon_shine,
@@ -462,10 +503,9 @@ fn apply_rare_aura(
                     .unwrap_or(root);
                 // No hand-added markers or dampeners beyond this: the former
                 // time-scale / intensity / size dampeners compensated the old
-                // 8x-boosted additive pipeline, and the former per-aura leaf
-                // self-emission opt-in is now the engine-wide default
-                // (LeafEmitPolicy) — with the exe-faithful brightness math the
-                // authored efp + ItemRare.txt values are the ground truth.
+                // 8x-boosted additive pipeline — with the exe-faithful
+                // brightness math the authored efp + ItemRare.txt values are
+                // the ground truth.
                 bevy::log::debug!(
                     "rare aura: {} bone={:?} scale={}",
                     req.effect,
@@ -481,5 +521,37 @@ fn apply_rare_aura(
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+    use sro_formats::cpd::JMXVCPD;
+
+    use super::*;
+
+    #[test]
+    fn a_compound_is_its_first_resource_and_wears_the_others() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<SroResource>()
+            .init_asset::<CpdAsset>()
+            .add_systems(Update, dress_compounds);
+        let mut compounds = app.world_mut().resource_mut::<Assets<CpdAsset>>();
+        let compound = compounds.add(CpdAsset(JMXVCPD {
+            resources: vec!["body.bsr".into(), "armour.bsr".into(), "spear.bsr".into()],
+            ..default()
+        }));
+        let creature = app.world_mut().spawn(UnloadedCompound(compound)).id();
+        app.update();
+
+        let world = app.world();
+        let path = |model: &Handle<SroResource>| model.path().unwrap().to_string();
+        let body = &world.get::<UnloadedResource>(creature).unwrap().0;
+        assert_eq!(path(body), "data://body.bsr");
+        let worn = world.get::<Children>(creature).unwrap().iter();
+        let worn = worn.map(|part| path(&world.get::<PendingItemAttachment>(part).unwrap().0));
+        assert!(worn.eq(["data://armour.bsr", "data://spear.bsr"]));
     }
 }

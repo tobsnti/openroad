@@ -1,619 +1,366 @@
-//! Appearance-change window — `ginterface.txt:1031`
-//! `GDR_CHANGE_PLAYER_MODEL:CIFChangePlayerModel` id 54, `0,0,372,400`,
-//! tree `ifchangeplayermodel.txt` (25 blocks).
-//!
-//! Idea: this is the in-game **host** for the appearance panel the
-//! character-creation scene already builds — the original expresses the reuse
-//! by sharing the `UIO_NEWCHAR_*` string keys, because the resinfo grammar has
-//! no include or template mechanism
-//! (`docs/re/ui/change-player-model-window.md` §7). So the six controls are the
-//! same six controls: a sex header, three body sliders, a model preview,
-//! Confirm/Cancel.
-//!
-//! What is *shared in code* here is the value, not the layout, and that is a
-//! deliberate reading of the doc's build plan: the two hosts draw different
-//! art (creation uses `slider.ddj` on a 120x24 row, this window uses
-//! `msgbox_chshape_variety_bar.ddj` on the authored 148x28 band with
-//! `com_scroll_button` + `com_*_bigarrow` chrome), so lifting one host's nodes
-//! into the other would force one art family onto both. [`Appearance`] is the
-//! part that must not drift, and it is one type.
-//!
-//! The slider **range is not in the data** (doc §4, the same gap
-//! `autopotion-window.md` recorded), so a value is a normalised
-//! `0.0..=1.0` [`Unit`] rather than an invented 0..100 — the unknown then
-//! lives in exactly one place.
-//!
-//! No wire: which item opens this window and what Confirm sends are UNKNOWN
-//! (doc §9), so Confirm logs the chosen appearance and closes.
+//! The window in which the player gives the character other looks, the original's
+//! `CIFChangePlayerModel` `[F OpenVSRO, e404152d5: CIFChangePlayerModel]`. Using the item opens it,
+//! and what is chosen goes out with the item. The figure of the bag tries the looks on.
 
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::UiTargetCamera;
-use bevy::ui_widgets::{Activate, Button};
+use bevy::ui::{InteractionDisabled, Pressed, RelativeCursorPosition};
+use bevy::ui_widgets::Activate;
+use packets::agent::character_data::CharacterStats;
+use packets::agent::prelude::ItemUseRequest;
 
-use crate::assets::resinfo::interface_text::font_index_px;
-use crate::assets::FontAssets;
-use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::{box_ground, spawn_blacksquare};
-use crate::plugins::hud::layer;
-use crate::plugins::hud::modal_dialog::{
-    modal_plate_node, modal_scrim_node, plate_node, spawn_modal_frame,
+use crate::plugins::hud::inventory::paperdoll::{
+    Looks, PaperDollTarget, PaperDollYaw, TriedLooks, TurnsPaperDoll, RT_H, RT_W,
 };
-use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::textdata::Tables;
+use crate::plugins::hud::message_box::MessageBoxes;
+use crate::plugins::hud::modal_dialog::plate_node;
+use crate::plugins::hud::underbar::cast::{pack_type_id, ItemUses, UseItemRequest};
+use crate::plugins::net::character_info::CharacterInfo;
+use crate::plugins::net::inventory::Inventory;
+use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::Player;
+use crate::plugins::textdata::{ClientCharacterData, Tables};
+use crate::scenes::intro_v2::character_create::{figure_variants, Gender, Race};
 use crate::scenes::SceneState;
 
-/// `0,0,372,400` — only the size is used; the window is centred on the scrim
-/// because the authored origin is against the original's canvas, not ours.
-const PLATE: (f32, f32) = (372.0, 400.0);
+/// The type ids of the item.
+pub const OTHER_LOOKS: (u32, u32, u32, u32) = (3, 3, 13, 9);
 
-const ART: &str = "media://interface/";
-/// `msgbox_chshape_variety_bar.ddj`, 148x28, drawn 1:1.
-const SLIDER_BAR: &str = "media://interface/messagebox/msgbox_chshape_variety_bar.ddj";
-const THUMB_ART: &str = "media://interface/ifcommon/com_scroll_button.ddj";
-const PREV_ART: &str = "media://interface/ifcommon/com_left_bigarrow.ddj";
-const NEXT_ART: &str = "media://interface/ifcommon/com_right_bigarrow.ddj";
-const S_BUTTON: &str = "media://interface/ifcommon/com_s_button.ddj";
-/// The same rotate art the equipment window drives
-/// (`hud/inventory/ui.rs:162`), so the button extents are corroborated by a
-/// second tree rather than assumed here.
-const ROTATE_DIR: &str = "media://interface/equipment/equip_rotate_";
-/// The `int_window_` nine-slice kit; its pieces are 16x16, as the other HUD
-/// windows that draw this ring already state.
-const INT_WINDOW_DIR: &str = "media://interface/inventory/int_window_";
-const INT_WINDOW_PIECE: f32 = 16.0;
-/// The stand-in border for the untranscribed `opt_inner_box_` kit.
-const INNER_BOX_BORDER: Color = Color::srgb(0.35, 0.33, 0.28);
+const FILE: &str = "media://resinfo/ifchangeplayermodel.txt";
+const SECTION: &str = "Create";
+/// The buttons of a slider, from its corner.
+const SLIDER_SECTION: &str = "SliderBtn";
+/// As `ginterface.txt` has it.
+const SIZE: (f32, f32) = (372.0, 400.0);
+const TITLE: (&str, &str) = (
+    "UIIT_PAG_CHAR_SKIN_CHANGE",
+    "Changing the character's external shape.",
+);
 
-/// `:349` `_INFO_FRAME:CIFFrame` id 11 `13,40,344,313` on `int_window_`.
-const INFO_FRAME: (f32, f32, f32, f32) = (13.0, 40.0, 344.0, 313.0);
-/// `:330` `_INFO_INNERBOX:CIFSubFrame` id 12 `25,53,164,287` on
-/// `opt_inner_box_`, over `:406` BG1 and `:387` BG2, both `com_bg_tile_b`.
-const INNER_BOX: (f32, f32, f32, f32) = (25.0, 53.0, 164.0, 287.0);
-const BG1: (f32, f32, f32, f32) = (45.0, 81.0, 124.0, 247.0);
-const BG2: (f32, f32, f32, f32) = (189.0, 56.0, 14.0, 281.0);
-/// `:368` BG3, behind the footer.
-const BG3: (f32, f32, f32, f32) = (16.0, 353.0, 340.0, 31.0);
+// The controls of the file, by their `ID`.
+const CONFIRM: i32 = 17;
+const CANCEL: i32 = 18;
+/// The buttons of the sexes, in the order of [`Choice::models`].
+const SEXES: [i32; 2] = [31, 32];
+const SLIDERS: [(i32, Slider); 3] = [
+    (33, Slider::Figure),
+    (34, Slider::Height),
+    (35, Slider::Volume),
+];
+const TURN_LEFT: i32 = 41;
+const FROM_THE_FRONT: i32 = 42;
+const TURN_RIGHT: i32 = 43;
+const VIEW: i32 = 100;
+const DOWN: i32 = 71;
+const UP: i32 = 72;
+const THUMB: i32 = 73;
 
-/// Labels are `29,y,156,16`; the sex header's y is 92, the three body rows'
-/// are 164/218/272 — pitch **54 exactly, zero jitter** (doc §3.2). The stack
-/// is machine-regular, so it is generated from the pitch and pinned by a test
-/// against the three authored y values.
-const LABEL_X: f32 = 29.0;
-const LABEL_W: f32 = 156.0;
-const LABEL_H: f32 = 16.0;
-const SEX_LABEL_Y: f32 = 92.0;
-const ROW0_LABEL_Y: f32 = 164.0;
-const ROW_PITCH: f32 = 54.0;
-/// Constant label -> slider offset across all three rows.
-const LABEL_TO_SLIDER: f32 = 18.0;
-/// Slider band `33,y,148,28`.
-const SLIDER_X: f32 = 33.0;
-const SLIDER_W: f32 = 148.0;
-const SLIDER_H: f32 = 28.0;
+/// The width and the height of [`VIEW`].
+const VIEW_SIZE: (f32, f32) = (108.0, 245.0);
+const SLIDER_WIDTH: f32 = 148.0;
+const THUMB_WIDTH: f32 = 16.0;
+/// Where the thumb of a slider starts, and how far it goes.
+const THUMB_LEFT: f32 = 24.0;
+const THUMB_WAY: f32 = 84.0;
+/// The last step of the height and of the volume.
+const LAST_STEP: usize = 4;
 
-/// `com_s_button.ddj` is 44x20; the two sex buttons are authored at
-/// `60,113` / `113,113` with `0,0` extents, i.e. art-sized.
-const SEX_BTN: (f32, f32) = (44.0, 20.0);
-const MALE_XY: (f32, f32) = (60.0, 113.0);
-const FEMALE_XY: (f32, f32) = (113.0, 113.0);
-
-/// The preview column: a `com_blacksquare_` stretch, a `com_bg_tile_e` fill
-/// and the `DDJ=""` render target itself.
-const VIEW_SQUARE: (f32, f32, f32, f32) = (203.0, 54.0, 142.0, 285.0);
-const VIEW_BG: (f32, f32, f32, f32) = (207.0, 58.0, 134.0, 277.0);
-const VIEW: (f32, f32, f32, f32) = (220.0, 63.0, 108.0, 245.0);
-/// Rotate buttons at `240,314` / `267,314` / `282,314`, art-sized: the
-/// equipment window authors the same three arts at 28x16 / 16x16 / 28x16.
-const ROTATE_Y: f32 = 314.0;
-const ROTATE_LEFT: (f32, f32, f32, f32) = (240.0, ROTATE_Y, 28.0, 16.0);
-const ROTATE_RESET: (f32, f32, f32, f32) = (267.0, ROTATE_Y, 16.0, 16.0);
-const ROTATE_RIGHT: (f32, f32, f32, f32) = (282.0, ROTATE_Y, 28.0, 16.0);
-
-/// `:272` / `:253`, `com_button.ddj` 76x24, captioned `UIIS_CTL_CONFIRM` /
-/// `UIIS_CTL_CANCEL` — the `UIIS_` prefix is what the data uses here, mixed on
-/// purpose, and is deliberately not "corrected" to `UIIT_`.
-const CONFIRM_RECT: (f32, f32, f32, f32) = (106.0, 361.0, 76.0, 24.0);
-const CANCEL_RECT: (f32, f32, f32, f32) = (191.0, 361.0, 76.0, 24.0);
-
-/// The site-local `Section = SliderBtn` template (`:429,448,467`), all rects
-/// local to the 148x28 band: thumb `24,4` 16x16, prev `2,2` 24x24, next
-/// `125,2` 24x24 (the next arrow overhangs the band by 1 px — authored, kept).
-const THUMB: (f32, f32) = (16.0, 16.0);
-const THUMB_Y: f32 = 4.0;
-const PREV: (f32, f32, f32, f32) = (2.0, 2.0, 24.0, 24.0);
-const NEXT: (f32, f32, f32, f32) = (125.0, 2.0, 24.0, 24.0);
-/// One arrow click. The data carries no step (doc §4), so the step is ours:
-/// 1/16 of the range, which gives the same coarse feel as the original's
-/// index-based slider without inventing an index count.
-const STEP: f32 = 1.0 / 16.0;
-
-/// A normalised body-slider value. The original's range/step/defaults are
-/// **not in the data** (doc §4), so the unknown is confined to this newtype
-/// instead of being spread as an invented 0..100.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Unit(f32);
-
-impl Unit {
-    pub fn new(value: f32) -> Self {
-        Self(value.clamp(0.0, 1.0))
-    }
-    pub fn get(self) -> f32 {
-        self.0
-    }
-    fn stepped(self, direction: f32) -> Self {
-        Self::new(self.0 + direction * STEP)
-    }
-}
-
-impl Default for Unit {
-    /// Mid-range: no default is authored anywhere, and the midpoint is the
-    /// only choice that does not claim to know one.
-    fn default() -> Self {
-        Self(0.5)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Sex {
-    #[default]
-    Male,
-    Female,
-}
-
-/// The value both hosts of this panel edit. Layout is per host; this is not.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Appearance {
-    pub sex: Sex,
-    pub figure: Unit,
-    pub height: Unit,
-    pub volume: Unit,
-}
-
-/// The three body rows, in authored order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BodyRow {
+enum Slider {
     Figure,
     Height,
     Volume,
 }
 
-impl BodyRow {
-    const ALL: [BodyRow; 3] = [BodyRow::Figure, BodyRow::Height, BodyRow::Volume];
-
-    fn index(self) -> usize {
-        match self {
-            BodyRow::Figure => 0,
-            BodyRow::Height => 1,
-            BodyRow::Volume => 2,
-        }
-    }
-
-    /// `UIO_NEWCHAR_STT_*` — the same keys character creation resolves.
-    fn key(self) -> (&'static str, &'static str) {
-        match self {
-            BodyRow::Figure => ("UIO_NEWCHAR_STT_FIGURE", "Figure"),
-            BodyRow::Height => ("UIO_NEWCHAR_STT_HEIGHT", "Height"),
-            BodyRow::Volume => ("UIO_NEWCHAR_STT_VOLUME", "Volume"),
-        }
-    }
-
-    fn label_y(self) -> f32 {
-        ROW0_LABEL_Y + ROW_PITCH * self.index() as f32
-    }
-
-    fn slider_y(self) -> f32 {
-        self.label_y() + LABEL_TO_SLIDER
-    }
-
-    fn value(self, appearance: &Appearance) -> Unit {
-        match self {
-            BodyRow::Figure => appearance.figure,
-            BodyRow::Height => appearance.height,
-            BodyRow::Volume => appearance.volume,
-        }
-    }
-
-    fn set(self, appearance: &mut Appearance, value: Unit) {
-        match self {
-            BodyRow::Figure => appearance.figure = value,
-            BodyRow::Height => appearance.height = value,
-            BodyRow::Volume => appearance.volume = value,
-        }
-    }
-}
-
-/// Thumb travel inside the band.
-///
-/// Deviation (stated): the data authors the thumb at `24,4` and nothing else —
-/// no range, no step, no travel. The thumb therefore slides between the two
-/// arrows' inner edges (`PREV` right edge to `NEXT` left edge), which is the
-/// only travel the authored chrome actually leaves free.
-fn thumb_left(value: Unit) -> f32 {
-    let start = PREV.0 + PREV.2;
-    let end = NEXT.0;
-    start + value.get() * (end - start - THUMB.0)
-}
-
-/// Whether the window is up, and the appearance being edited.
+/// The item whose window is open, and what is chosen there.
 #[derive(Resource, Default)]
-pub struct AppearanceChangeState {
-    pub open: bool,
-    pub appearance: Appearance,
+struct AppearanceChange(Option<Choice>);
+
+struct Choice {
+    item: UseItemRequest,
+    /// The models to choose from: the men of the character's country, then the women.
+    models: [Vec<u32>; 2],
+    sex: usize,
+    figure: usize,
+    shape: BodyShape,
+}
+
+impl Choice {
+    /// At first the looks that the character has. `None` if its model is not one to choose.
+    fn new(item: UseItemRequest, own: &CharacterStats, rows: &ClientCharacterData) -> Option<Self> {
+        [Race::Chinese, Race::European].iter().find_map(|&race| {
+            let models = [Gender::Male, Gender::Female].map(|sex| {
+                let figures = figure_variants(rows, race, sex).into_iter();
+                figures.map(|(model, _)| model as u32).collect::<Vec<_>>()
+            });
+            let place = |sex: usize| models[sex].iter().position(|model| *model == own.ref_id);
+            let (sex, figure) = (0..2).find_map(|sex| Some((sex, place(sex)?)))?;
+            Some(Self {
+                item,
+                models,
+                sex,
+                figure,
+                shape: BodyShape(own.scale),
+            })
+        })
+    }
+
+    fn looks(&self) -> Looks {
+        Looks {
+            model: self.models[self.sex][self.figure],
+            shape: self.shape,
+        }
+    }
+
+    /// The place of a slider, and the last one that it has.
+    fn place(&self, slider: Slider) -> (usize, usize) {
+        let BodyShape(shape) = self.shape;
+        match slider {
+            Slider::Figure => (self.figure, self.models[self.sex].len() - 1),
+            Slider::Height => (usize::from(shape & 0x0F), LAST_STEP),
+            Slider::Volume => (usize::from(shape >> 4), LAST_STEP),
+        }
+    }
+
+    fn put(&mut self, slider: Slider, place: usize) {
+        let place = place.min(self.place(slider).1);
+        let shape = &mut self.shape.0;
+        match slider {
+            Slider::Figure => self.figure = place,
+            Slider::Height => *shape = (*shape & 0xF0) | place as u8,
+            Slider::Volume => *shape = (*shape & 0x0F) | ((place as u8) << 4),
+        }
+    }
+
+    /// The figure keeps its place as far as there is one.
+    fn choose_sex(&mut self, sex: usize) {
+        if !self.models[sex].is_empty() {
+            self.sex = sex;
+            self.put(Slider::Figure, self.figure);
+        }
+    }
 }
 
 #[derive(Component)]
-pub struct AppearanceChangeWindow;
+struct AppearanceWindow;
 
-/// A slider arrow: which row it drives, in which direction.
 #[derive(Component)]
-struct SliderStep(BodyRow, f32);
+struct ConfirmButton;
 
-/// A sex button.
 #[derive(Component)]
-struct SexButton(Sex);
+struct Thumb(Slider);
 
-/// A nine-slice ring from a `*_left_up`/`_mid_up`/... kit, laid out as a 3x3
-/// grid with an open centre — the same construction `hud/autopotion/ui.rs`
-/// uses for this kit, kept local because it takes this module's plate-local
-/// rects.
-fn spawn_ring(
-    parent: &mut ChildSpawnerCommands,
-    asset_server: &AssetServer,
-    dir: &str,
-    rect: (f32, f32, f32, f32),
-    s: f32,
-) {
-    let piece = INT_WINDOW_PIECE * s;
-    parent
-        .spawn((
-            Node {
-                display: Display::Grid,
-                grid_template_columns: vec![
-                    RepeatedGridTrack::px(1, piece),
-                    RepeatedGridTrack::flex(1, 1.0),
-                    RepeatedGridTrack::px(1, piece),
-                ],
-                grid_template_rows: vec![
-                    RepeatedGridTrack::px(1, piece),
-                    RepeatedGridTrack::flex(1, 1.0),
-                    RepeatedGridTrack::px(1, piece),
-                ],
-                ..plate_node(rect)
-            },
-            Pickable::IGNORE,
-        ))
-        .with_children(|grid| {
-            for name in [
-                Some("left_up"),
-                Some("mid_up"),
-                Some("right_up"),
-                Some("left_side"),
-                None,
-                Some("right_side"),
-                Some("left_down"),
-                Some("mid_down"),
-                Some("right_down"),
-            ] {
-                let mut cell = grid.spawn((
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                ));
-                if let Some(name) = name {
-                    cell.insert(ImageNode {
-                        image: asset_server.load::<Image>(format!("{dir}{name}.ddj")),
-                        image_mode: NodeImageMode::Stretch,
-                        ..default()
-                    });
-                }
-            }
-        });
-}
-
-/// Spawn/despawn the window to match [`AppearanceChangeState`].
-pub fn sync_appearance_change(
-    state: Res<AppearanceChangeState>,
+/// A window that is open stays with the item that opened it.
+fn open_by_use(
+    mut uses: MessageReader<UseItemRequest>,
     tables: Res<Tables>,
-    fonts: Res<FontAssets>,
-    asset_server: Res<AssetServer>,
-    cameras: Query<Entity, With<Camera2d>>,
-    open: Query<Entity, With<AppearanceChangeWindow>>,
-    mut commands: Commands,
+    players: Query<&CharacterInfo, With<Player>>,
+    mut change: ResMut<AppearanceChange>,
+    mut yaw: ResMut<PaperDollYaw>,
 ) {
-    let ui_strings = &tables.ui_strings;
-    if !state.is_changed() {
-        return;
+    for used in uses.read() {
+        let row = tables.item_data.get(&(used.ref_id as i32));
+        if change.0.is_some() || row.and_then(|row| row.type_ids()) != Some(OTHER_LOOKS) {
+            continue;
+        }
+        let Some(own) = players.single().ok().and_then(|info| info.stats) else {
+            continue;
+        };
+        change.0 = Choice::new(*used, &own, &tables.character_data);
+        if change.0.is_none() {
+            warn!("model {} is not one to choose", own.ref_id);
+        }
+        yaw.0 = 0.0;
     }
-    for entity in open.iter() {
-        commands.entity(entity).despawn();
-    }
-    if !state.open {
-        return;
-    }
-    let Some(camera) = cameras.iter().next() else {
-        return;
-    };
+}
 
-    let s = hud_scale();
-    let text_font = TextFont {
-        font: fonts.nine.clone().into(),
-        font_size: FontSize::Px(text_px(font_index_px(0), s)),
-        ..default()
+/// Have the window on the screen as long as it is open. While the file of its layout is loading
+/// it is tried again each frame.
+fn sync_window(
+    change: Res<AppearanceChange>,
+    drawn: Query<Entity, With<AppearanceWindow>>,
+    doll: Option<Res<PaperDollTarget>>,
+    mut boxes: MessageBoxes,
+) {
+    if change.0.is_none() {
+        for entity in &drawn {
+            boxes.commands.entity(entity).despawn();
+        }
+        return;
+    }
+    if !drawn.is_empty() {
+        return;
+    }
+    let mut needed = vec![CONFIRM, CANCEL, TURN_LEFT, FROM_THE_FRONT, TURN_RIGHT, VIEW];
+    needed.extend(SEXES);
+    needed.extend(SLIDERS.map(|(id, _)| id));
+    let Some(controls) = boxes.controls_in(FILE, SECTION, &needed) else {
+        return;
     };
-    let img = |rect: (f32, f32, f32, f32), path: String| {
-        (
-            plate_node(rect),
+    let Some(buttons) = boxes.controls_in(FILE, SLIDER_SECTION, &[DOWN, UP, THUMB]) else {
+        return;
+    };
+    let root = (
+        AppearanceWindow,
+        Name::from("Appearance Change"),
+        DespawnOnExit(SceneState::GameWorld),
+    );
+    let Some(opened) = boxes.open(root, SIZE, TITLE) else {
+        return;
+    };
+    let drawn = boxes.draw(&opened, 0.0, &controls, |_| true).by_id;
+    let (confirm, cancel) = (drawn[&CONFIRM], drawn[&CANCEL]);
+    let mut button = boxes.commands.entity(confirm);
+    button.insert(ConfirmButton).observe(on_confirm);
+    boxes.commands.entity(cancel).observe(on_cancel);
+    boxes.answers(&opened, confirm, cancel);
+
+    for (sex, id) in SEXES.iter().enumerate() {
+        let on_choose = move |_: On<Activate>, mut change: ResMut<AppearanceChange>| {
+            if let Some(choice) = &mut change.0 {
+                choice.choose_sex(sex);
+            }
+        };
+        boxes.commands.entity(drawn[id]).observe(on_choose);
+    }
+    for (id, slider) in SLIDERS {
+        let band = drawn[&id];
+        let parts = boxes.draw_on(band, &buttons, |_| true).by_id;
+        let commands = &mut boxes.commands;
+        commands
+            .entity(band)
+            .insert(RelativeCursorPosition::default());
+        commands.entity(parts[&THUMB]).insert(Thumb(slider));
+        for (id, by) in [(DOWN, -1), (UP, 1)] {
+            let on_step = move |_: On<Activate>, mut change: ResMut<AppearanceChange>| {
+                if let Some(choice) = &mut change.0 {
+                    let (place, _) = choice.place(slider);
+                    choice.put(slider, place.saturating_add_signed(by));
+                }
+            };
+            commands.entity(parts[&id]).observe(on_step);
+        }
+    }
+
+    let speed = TurnsPaperDoll::SPEED;
+    for (id, speed) in [(TURN_LEFT, -speed), (TURN_RIGHT, speed)] {
+        let mut arrow = boxes.commands.entity(drawn[&id]);
+        arrow.insert(TurnsPaperDoll(speed));
+    }
+    let mut middle = boxes.commands.entity(drawn[&FROM_THE_FRONT]);
+    middle.observe(|_: On<Activate>, mut yaw: ResMut<PaperDollYaw>| yaw.0 = 0.0);
+    if let Some(doll) = doll {
+        let (width, height) = VIEW_SIZE;
+        let shown = height * RT_W as f32 / RT_H as f32;
+        boxes.commands.spawn((
+            plate_node(((width - shown) / 2.0, 0.0, shown, height)),
             ImageNode {
-                image: asset_server.load(path),
+                image: doll.0.clone(),
                 image_mode: NodeImageMode::Stretch,
                 ..default()
             },
             Pickable::IGNORE,
-        )
-    };
-
-    // Captured out of the button loop so the root can point Enter and Escape at
-    // them.
-    let mut confirm_button = None;
-    let mut close_button = None;
-    let root = commands
-        .spawn((
-            AppearanceChangeWindow,
-            Name::from("Appearance Change"),
-            UiTargetCamera(camera),
-            layer::QUESTION,
-            modal_scrim_node(),
-        ))
-        .with_children(|scrim| {
-            scrim
-                .spawn((modal_plate_node(PLATE.0, PLATE.1, s),))
-                .with_children(|plate| {
-                    spawn_modal_frame(plate, &asset_server, PLATE.0, PLATE.1, s);
-
-                    // the inner frame, the control pane and its backgrounds
-                    spawn_ring(plate, &asset_server, INT_WINDOW_DIR, INFO_FRAME, s);
-                    // Deviation: the `opt_inner_box_` kit is drawn as a plain
-                    // bordered panel, not transcribed — the same call
-                    // `options_audio.rs` already made for the same kit, whose
-                    // eight piece extents nothing in our tree has measured.
-                    plate.spawn((
-                        Node {
-                            border: UiRect::all(Val::Px(1.0 * s)),
-                            ..plate_node(INNER_BOX)
-                        },
-                        BorderColor::all(INNER_BOX_BORDER),
-                        Pickable::IGNORE,
-                    ));
-                    for rect in [BG1, BG2, BG3] {
-                        plate.spawn(box_ground(&asset_server, rect, s));
-                    }
-
-                    // the preview column
-                    spawn_blacksquare(plate, &asset_server, VIEW_SQUARE, s);
-                    plate.spawn(img(
-                        VIEW_BG,
-                        format!("{ART}ifcommon/bg_tile/com_bg_tile_e.ddj"),
-                    ));
-                    // `DDJ=""`: a live render target in the original ([S], doc
-                    // §3.2). We have no model preview to hand here, so the
-                    // rect is reserved and left empty rather than filled with
-                    // art the data does not name.
-                    plate.spawn((plate_node(VIEW), Pickable::IGNORE));
-                    for (rect, stem) in [
-                        (ROTATE_LEFT, "left"),
-                        (ROTATE_RESET, "reset"),
-                        (ROTATE_RIGHT, "right"),
-                    ] {
-                        plate.spawn((
-                            Button,
-                            Hovered::default(),
-                            plate_node(rect),
-                            ImageNode {
-                                image: asset_server.load(format!("{ROTATE_DIR}{stem}_button.ddj")),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                        ));
-                    }
-
-                    // every label in the pane: the sex header plus the three
-                    // body rows, all `29,y,156,16`
-                    let mut labels = vec![(SEX_LABEL_Y, "UIO_NEWCHAR_STT_SEX", "Sex")];
-                    for row in BodyRow::ALL {
-                        let (key, fallback) = row.key();
-                        labels.push((row.label_y(), key, fallback));
-                    }
-                    for (y, key, fallback) in labels {
-                        plate.spawn((
-                            Text::new(ui_strings.get_or(key, fallback).to_string()),
-                            text_font.clone(),
-                            TextColor(Color::WHITE),
-                            plate_node((LABEL_X, y, LABEL_W, LABEL_H)),
-                            Pickable::IGNORE,
-                        ));
-                    }
-                    for (xy, sex, key, fallback) in [
-                        (MALE_XY, Sex::Male, "UIO_NEWCHAR_CTL_MALE", "Male"),
-                        (FEMALE_XY, Sex::Female, "UIO_NEWCHAR_CTL_FEMALE", "Female"),
-                    ] {
-                        let mut button = plate.spawn((
-                            SexButton(sex),
-                            Button,
-                            Hovered::default(),
-                            plate_node((xy.0, xy.1, SEX_BTN.0, SEX_BTN.1)),
-                            ImageNode {
-                                image: asset_server.load(S_BUTTON),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                        ));
-                        button.observe(on_sex_pick);
-                        button.with_children(|button| {
-                            button.spawn((
-                                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                text_font.clone(),
-                                TextColor(if state.appearance.sex == sex {
-                                    Color::WHITE
-                                } else {
-                                    Color::srgb(0.6, 0.6, 0.6)
-                                }),
-                                TextLayout::justify(Justify::Center),
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    align_self: AlignSelf::Center,
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        });
-                    }
-
-                    // the three body sliders
-                    for row in BodyRow::ALL {
-                        let y = row.slider_y();
-                        plate.spawn(img(
-                            (SLIDER_X, y, SLIDER_W, SLIDER_H),
-                            SLIDER_BAR.to_string(),
-                        ));
-                        for (rect, direction, art) in
-                            [(PREV, -1.0f32, PREV_ART), (NEXT, 1.0, NEXT_ART)]
-                        {
-                            plate
-                                .spawn((
-                                    SliderStep(row, direction),
-                                    Button,
-                                    Hovered::default(),
-                                    plate_node((SLIDER_X + rect.0, y + rect.1, rect.2, rect.3)),
-                                    ImageNode {
-                                        image: asset_server.load(art),
-                                        image_mode: NodeImageMode::Stretch,
-                                        ..default()
-                                    },
-                                ))
-                                .observe(on_slider_step);
-                        }
-                        plate.spawn(img(
-                            (
-                                SLIDER_X + thumb_left(row.value(&state.appearance)),
-                                y + THUMB_Y,
-                                THUMB.0,
-                                THUMB.1,
-                            ),
-                            THUMB_ART.to_string(),
-                        ));
-                    }
-
-                    // the footer
-                    for (rect, key, fallback, is_confirm) in [
-                        (CONFIRM_RECT, "UIIS_CTL_CONFIRM", "Confirm", true),
-                        (CANCEL_RECT, "UIIS_CTL_CANCEL", "Cancel", false),
-                    ] {
-                        let mut button = plate.spawn((
-                            Button,
-                            Hovered::default(),
-                            plate_node(rect),
-                            ImageNode {
-                                image: asset_server.load(format!("{ART}ifcommon/com_button.ddj")),
-                                image_mode: NodeImageMode::Stretch,
-                                ..default()
-                            },
-                        ));
-                        if is_confirm {
-                            button.observe(on_confirm);
-                            confirm_button = Some(button.id());
-                        } else {
-                            button.observe(on_cancel);
-                            close_button = Some(button.id());
-                        }
-                        button.with_children(|button| {
-                            button.spawn((
-                                Text::new(ui_strings.get_or(key, fallback).to_string()),
-                                text_font.clone(),
-                                TextColor(Color::WHITE),
-                                TextLayout::justify(Justify::Center),
-                                Node {
-                                    width: Val::Percent(100.0),
-                                    align_self: AlignSelf::Center,
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
-                        });
-                    }
-                });
-        })
-        .id();
-    if let Some((confirm_button, close_button)) = confirm_button.zip(close_button) {
-        commands
-            .entity(root)
-            .insert((HudDialog { confirm_button }, HudWindow { close_button }));
+            ChildOf(drawn[&VIEW]),
+        ));
     }
 }
 
-fn on_slider_step(
-    activate: On<Activate>,
-    steps: Query<&SliderStep>,
-    mut state: ResMut<AppearanceChangeState>,
+/// A thumb follows the pointer as long as it is held.
+fn drag_thumbs(
+    held: Query<(&Thumb, &ChildOf), With<Pressed>>,
+    bands: Query<&RelativeCursorPosition>,
+    mut change: ResMut<AppearanceChange>,
 ) {
-    let Ok(step) = steps.get(activate.entity) else {
-        return;
-    };
-    let value = step.0.value(&state.appearance).stepped(step.1);
-    step.0.set(&mut state.appearance, value);
-}
-
-fn on_sex_pick(
-    activate: On<Activate>,
-    buttons: Query<&SexButton>,
-    mut state: ResMut<AppearanceChangeState>,
-) {
-    if let Ok(button) = buttons.get(activate.entity) {
-        state.appearance.sex = button.0;
+    for (&Thumb(slider), on) in &held {
+        let pointer = bands.get(on.parent()).ok().and_then(|it| it.normalized);
+        let (Some(pointer), Some(choice)) = (pointer, &mut change.0) else {
+            continue;
+        };
+        let left = (pointer.x + 0.5) * SLIDER_WIDTH - THUMB_WIDTH / 2.0;
+        let (_, last) = choice.place(slider);
+        let place = (left - THUMB_LEFT) / THUMB_WAY * last as f32;
+        choice.put(slider, place.round().max(0.0) as usize);
     }
 }
 
-/// Confirm. **No packet**: which item opens this window and what it sends are
-/// UNKNOWN (doc §9), so the decision is logged and the window closes.
-fn on_confirm(_activate: On<Activate>, mut state: ResMut<AppearanceChangeState>) {
-    info!(
-        "appearance change confirmed: {:?} — no opcode wired yet",
-        state.appearance
-    );
-    state.open = false;
-}
-
-fn on_cancel(_activate: On<Activate>, mut state: ResMut<AppearanceChangeState>) {
-    state.open = false;
-}
-
-/// Close the window when the world scene ends.
-pub fn cleanup_appearance_change(
-    open: Query<Entity, With<AppearanceChangeWindow>>,
-    mut state: ResMut<AppearanceChangeState>,
+/// The thumbs stand where they are put, and the figure of the bag tries the looks on. Those that
+/// the character has cannot be confirmed.
+fn show_choice(
+    change: Res<AppearanceChange>,
+    players: Query<&CharacterInfo, With<Player>>,
+    mut tried: ResMut<TriedLooks>,
+    mut thumbs: Query<(&Thumb, &mut Node)>,
+    buttons: Query<(Entity, Has<InteractionDisabled>), With<ConfirmButton>>,
     mut commands: Commands,
 ) {
-    for entity in open.iter() {
-        commands.entity(entity).despawn();
+    let looks = change.0.as_ref().map(Choice::looks);
+    tried.set_if_neq(TriedLooks(looks));
+    let Some(choice) = &change.0 else {
+        return;
+    };
+    for (&Thumb(slider), mut node) in &mut thumbs {
+        let (place, last) = choice.place(slider);
+        let way = THUMB_WAY * place as f32 / last.max(1) as f32;
+        let left = plate_node((THUMB_LEFT + way, 0.0, 0.0, 0.0)).left;
+        if node.left != left {
+            node.left = left;
+        }
     }
-    state.open = false;
+    let own = players.single().ok().and_then(|info| info.stats);
+    let is_own = looks == own.as_ref().map(Looks::of);
+    for (button, is_off) in &buttons {
+        if is_own && !is_off {
+            commands.entity(button).insert(InteractionDisabled);
+        } else if !is_own && is_off {
+            commands.entity(button).remove::<InteractionDisabled>();
+        }
+    }
 }
 
-/// Self-registration (#558).
+fn on_confirm(
+    _: On<Activate>,
+    mut change: ResMut<AppearanceChange>,
+    bags: Query<&Inventory, With<Player>>,
+    mut uses: ItemUses,
+) {
+    let (Some(choice), Ok(bag)) = (&change.0, bags.single()) else {
+        return;
+    };
+    let Some(item) = choice.item.item(bag) else {
+        return;
+    };
+    let Looks { model, shape } = choice.looks();
+    let (t1, t2, t3, t4) = OTHER_LOOKS;
+    let request = ItemUseRequest::WithLooks {
+        slot: item.slot,
+        type_id: pack_type_id(t1, t2, t3, t4),
+        model,
+        scale: shape.0,
+    };
+    if uses.send(item.ref_id, request) {
+        change.0 = None;
+    }
+}
+
+fn on_cancel(_: On<Activate>, mut change: ResMut<AppearanceChange>) {
+    change.0 = None;
+}
+
+fn close(mut change: ResMut<AppearanceChange>, mut tried: ResMut<TriedLooks>) {
+    change.0 = None;
+    tried.0 = None;
+}
+
 pub struct AppearanceChangePlugin;
 
 impl Plugin for AppearanceChangePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AppearanceChangeState>()
-            .add_systems(OnExit(SceneState::GameWorld), cleanup_appearance_change)
+        app.init_resource::<AppearanceChange>()
+            .add_systems(OnExit(SceneState::GameWorld), close)
             .add_systems(
                 Update,
-                sync_appearance_change.run_if(
-                    in_state(SceneState::GameWorld).or_else(in_state(SceneState::UiTesting)),
-                ),
+                (open_by_use, sync_window, drag_thumbs, show_choice)
+                    .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
             );
     }
 }
@@ -621,86 +368,174 @@ impl Plugin for AppearanceChangePlugin {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::plugins::hud::modal_dialog::MODAL_BOTTOM;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::test_row;
+    use crate::net::connection::{AgentConnection, SilkroadConnection};
+    use crate::plugins::config::tests::example_config;
+    use crate::plugins::cos::ActiveCosList;
+    use crate::plugins::error_text::Refusal;
+    use crate::plugins::hud::item_waits::ItemWaits;
+    use crate::plugins::hud::message_box::testing::{box_app, control, sections_come_in};
+    use crate::plugins::hud::store::ui::testing::stack;
+    use crate::plugins::hud::system_message::model::SystemMessageLog;
+    use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
+    use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
-    /// #551-1. The label/slider stack is machine-regular in the data — labels
-    /// 164/218/272, sliders 182/236/290, pitch 54 with a constant 18 px
-    /// offset, zero jitter. It is generated from the pitch, so the generator
-    /// is pinned against the authored values (doc §3.2: inventing a "cleanup"
-    /// here would be the error, and so would generating the wrong stack).
-    #[test]
-    fn the_body_rows_reproduce_the_authored_stack() {
-        let labels: Vec<f32> = BodyRow::ALL.iter().map(|row| row.label_y()).collect();
-        let sliders: Vec<f32> = BodyRow::ALL.iter().map(|row| row.slider_y()).collect();
-        assert_eq!(labels, vec![164.0, 218.0, 272.0]);
-        assert_eq!(sliders, vec![182.0, 236.0, 290.0]);
-        // and the sex row is a header, not a fourth row (21 px, not 54)
-        assert_ne!(SEX_LABEL_Y + ROW_PITCH, ROW0_LABEL_Y);
-    }
+    const REF_ID: u32 = 3829;
 
-    /// #551-2. The shell and footer are the authored rects: `0,0,372,400` on
-    /// `msgbox2_window_`, Confirm `106,361` / Cancel `191,361` at
-    /// `com_button.ddj`'s 76x24, with the authored 9 px gap between them.
-    #[test]
-    fn the_shell_and_footer_are_the_authored_rects() {
-        assert_eq!(PLATE, (372.0, 400.0));
-        assert_eq!(CONFIRM_RECT, (106.0, 361.0, 76.0, 24.0));
-        assert_eq!(CANCEL_RECT, (191.0, 361.0, 76.0, 24.0));
-        assert_eq!(CANCEL_RECT.0 - (CONFIRM_RECT.0 + CONFIRM_RECT.2), 9.0);
-        // The footer sits 1 px INTO the plate's bottom inset — `361 + 24 =
-        // 385` against the art's client bottom edge `400 - 16 = 384`. That is
-        // authored, and it is the same shape as the slider's 1 px next-arrow
-        // overhang (§3.3): the classic generation does not inset content to
-        // its frame art (doc §3.1). Asserted as measured rather than
-        // "corrected" to 360.
-        for (_, y, _, h) in [CONFIRM_RECT, CANCEL_RECT] {
-            assert_eq!(y + h - (PLATE.1 - MODAL_BOTTOM), 1.0);
-            assert!(y + h <= PLATE.1, "but it stays inside the plate");
+    /// The last of three men has just used the item. There are two women.
+    fn opened() -> App {
+        let mut row = vec![String::from("0"); 161];
+        let (t1, t2, t3, t4) = OTHER_LOOKS;
+        for (column, id) in (9..).zip([t1, t2, t3, t4]) {
+            row[column] = id.to_string();
         }
+        let items = ItemData([(REF_ID as i32, test_row(row))].into());
+        let models = [
+            (1907, "CHAR_CH_MAN_A"),
+            (1908, "CHAR_CH_MAN_B"),
+            (1909, "CHAR_CH_MAN_C"),
+            (1920, "CHAR_CH_WOMAN_A"),
+            (1921, "CHAR_CH_WOMAN_B"),
+        ]
+        .map(|(model, code)| {
+            let mut row = vec![String::from("0"); 105];
+            row[2] = code.into();
+            (model, test_row(row))
+        });
+        let mut app = box_app();
+        app.insert_resource(Tables {
+            item_data: ClientItemData::from_data(items),
+            character_data: ClientCharacterData::from_table(CharacterData(models.into())),
+            ..default()
+        })
+        .insert_resource(example_config())
+        .init_resource::<ActiveCosList>()
+        .init_resource::<AppearanceChange>()
+        .init_resource::<ItemUseGate>()
+        .init_resource::<ItemWaits>()
+        .init_resource::<PaperDollYaw>()
+        .init_resource::<SystemMessageLog>()
+        .init_resource::<Time>()
+        .init_resource::<TriedLooks>()
+        .init_resource::<WorldOrigin>()
+        .add_message::<Refusal>()
+        .add_message::<UseItemRequest>()
+        .add_systems(
+            Update,
+            (
+                dispatch_item_use,
+                open_by_use,
+                sync_window,
+                drag_thumbs,
+                show_choice,
+            )
+                .chain(),
+        );
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let mut bag = Inventory {
+            slots: vec![None; 45],
+            ..default()
+        };
+        bag.slots[13] = Some(stack(REF_ID, 1));
+        let empty = bytes::Bytes::from_static(&[0; 60]);
+        let mut stats = CharacterStats::try_from(empty).unwrap();
+        (stats.ref_id, stats.scale) = (1909, 0x22);
+        let info = CharacterInfo {
+            stats: Some(stats),
+            ..default()
+        };
+        let world = app.world_mut();
+        world.spawn((connection, AgentConnection));
+        world.spawn((Player, info, bag));
+        world.write_message(UseItemRequest {
+            ref_id: REF_ID,
+            slot: None,
+            target_slot: None,
+        });
+        app.update();
+        let mut window = vec![CONFIRM, CANCEL, TURN_LEFT, FROM_THE_FRONT, TURN_RIGHT, VIEW];
+        window.extend(SEXES);
+        window.extend(SLIDERS.map(|(id, _)| id));
+        let sections = [(SECTION, window), (SLIDER_SECTION, vec![DOWN, UP, THUMB])];
+        sections_come_in(&mut app, FILE, sections);
+        app
     }
 
-    /// #551-3. The value is normalised because the range is NOT in the data
-    /// (doc §4). Clamping is the whole contract of the newtype: an out-of-range
-    /// value can never reach a host, and stepping saturates instead of wrapping.
-    #[test]
-    fn the_unit_clamps_and_saturates() {
-        assert_eq!(Unit::new(-1.0).get(), 0.0);
-        assert_eq!(Unit::new(2.0).get(), 1.0);
-        assert_eq!(Unit::default().get(), 0.5);
-        assert_eq!(Unit::new(1.0).stepped(1.0).get(), 1.0);
-        assert_eq!(Unit::new(0.0).stepped(-1.0).get(), 0.0);
-        assert_eq!(Unit::new(0.5).stepped(1.0).get(), 0.5 + STEP);
+    /// The button `id` of the slider that is the control `band`.
+    fn button_on(app: &mut App, band: i32, id: i32) -> Entity {
+        let world = app.world_mut();
+        let band = control(world, band).expect("a slider");
+        let name = Name::from(format!("CONTROL_{id}"));
+        let mut on_it = world.get::<Children>(band).expect("its buttons").iter();
+        let found = on_it.find(|button| world.get::<Name>(*button) == Some(&name));
+        found.expect("the button")
     }
 
-    /// #551-4. The thumb stays inside the band the authored chrome leaves
-    /// free — between the two arrows, never under one of them. That is the
-    /// stated deviation (the data authors one thumb position and no travel),
-    /// so both ends are asserted rather than eyeballed.
-    #[test]
-    fn the_thumb_travels_between_the_authored_arrows() {
-        let min = thumb_left(Unit::new(0.0));
-        let max = thumb_left(Unit::new(1.0));
-        assert_eq!(min, PREV.0 + PREV.2);
-        assert_eq!(max + THUMB.0, NEXT.0);
-        assert!(min < max, "the band has to leave the thumb room to move");
-        // the next arrow really does overhang the 148-wide band by 1 px
-        assert_eq!(NEXT.0 + NEXT.2 - SLIDER_W, 1.0);
+    /// Presses a button and gives what the server gets.
+    fn press(app: &mut App, entity: Entity) -> Vec<(u16, Vec<u8>)> {
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        let mut servers = app.world_mut().query::<&SilkroadConnection>();
+        let server = servers.single(app.world()).expect("one server");
+        server.queued()
     }
 
-    /// #551-5. This window binds the character-creation keys, which is the
-    /// finding the unit doc is built on: the panel is shared, only the host is
-    /// new. The footer, by contrast, uses the `UIIS_` prefix — mixed on
-    /// purpose in the data and not to be "corrected".
+    fn tried(app: &App) -> Option<Looks> {
+        app.world().resource::<TriedLooks>().0
+    }
+
+    /// The third man becomes the last of the two women.
     #[test]
-    fn the_captions_are_the_shared_newchar_keys() {
-        let keys: Vec<&str> = BodyRow::ALL.iter().map(|row| row.key().0).collect();
+    fn what_is_chosen_goes_out_with_the_item() {
+        let mut app = opened();
+        let confirm = control(app.world_mut(), CONFIRM).expect("a button");
+        let is_off = |app: &App| {
+            let button = app.world().entity(confirm);
+            button.contains::<InteractionDisabled>()
+        };
+        assert!(is_off(&app));
+
+        let women = control(app.world_mut(), SEXES[1]).expect("a button");
+        assert_eq!(press(&mut app, women), []);
+        let taller = button_on(&mut app, 34, UP);
+        assert_eq!(press(&mut app, taller), []);
+        let chosen = Looks {
+            model: 1921,
+            shape: BodyShape(0x23),
+        };
+        assert_eq!(tried(&app), Some(chosen));
+        assert!(!is_off(&app));
+
+        let request = b"\x0d\xec\x4e\x81\x07\0\0\x23".to_vec();
+        assert_eq!(press(&mut app, confirm), [(0x704C, request)]);
+        assert_eq!(control(app.world_mut(), CONFIRM), None);
+        assert_eq!(tried(&app), None);
+    }
+
+    #[test]
+    fn a_held_thumb_follows_the_pointer_as_far_as_its_way_goes() {
+        let mut app = opened();
+        let thumb = button_on(&mut app, 35, THUMB);
+        let band = control(app.world_mut(), 35).expect("a slider");
+        app.world_mut().entity_mut(thumb).insert(Pressed);
+        let places = [-0.9, 0.0, 0.9].map(|pointer| {
+            let mut band = app.world_mut().entity_mut(band);
+            band.insert(RelativeCursorPosition {
+                normalized: Some(Vec2::new(pointer, 0.0)),
+                ..default()
+            });
+            app.update();
+            let shape = tried(&app).expect("the window is open").shape;
+            (shape.0, app.world().get::<Node>(thumb).unwrap().left)
+        });
+        let expected = [(0x02, 24.0), (0x22, 66.0), (0x42, 108.0)];
+        let on_screen = |left: f32| plate_node((left, 0.0, 0.0, 0.0)).left;
         assert_eq!(
-            keys,
-            vec![
-                "UIO_NEWCHAR_STT_FIGURE",
-                "UIO_NEWCHAR_STT_HEIGHT",
-                "UIO_NEWCHAR_STT_VOLUME"
-            ]
+            places,
+            expected.map(|(shape, left)| (shape, on_screen(left)))
         );
     }
 }

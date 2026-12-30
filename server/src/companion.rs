@@ -11,12 +11,12 @@ use std::collections::BTreeMap;
 use packets::agent::character_data::EntityState;
 use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
 use packets::agent::ingame::{
-    EntityBarsUpdate, EntitySpeedUpdate, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, LIFE_STATE_ALIVE,
-    LIFE_STATE_DEAD, MOTION_STATE_RUN,
+    EntitySpeedUpdate, LIFE_STATE_ALIVE, LIFE_STATE_DEAD, MOTION_STATE_RUN,
 };
 use packets::agent::pet::{CosKind, PetActionResponse, PetStateUpdate, PET_ACTION_ITEM_PICKUP};
 use packets::Packet;
 
+use crate::boosts::Value;
 use crate::outfit::{job_of, job_state};
 use crate::refdata::MonsterRef;
 use crate::registrar::Registrar;
@@ -29,6 +29,7 @@ use crate::world::World;
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Companions>();
     r.timer(Stage::Movement, walk_on);
+    r.on_suit(tell_owner_job);
 }
 
 /// The companions in the world, by their unique ids.
@@ -59,7 +60,7 @@ pub(crate) struct Companion {
     pub ref_id: u32,
     pub kind: CosKind,
     pub data: MonsterRef,
-    /// Empty until its owner gives it one.
+    /// Empty until its owner gives it one. A mercenary has the name of its owner's guild.
     pub name: String,
     pub hp: u32,
     /// How full a growth pet is, of 10,000: with 0 it dies.
@@ -70,8 +71,8 @@ pub(crate) struct Companion {
     pub hurt_by: u32,
     pub position: Position,
     pub walk: Option<Walk>,
-    /// How fast it runs, in world units per second: it never walks [F OpenVSRO,
-    /// e404152d5].
+    /// How fast it is to run, in world units per second: it never walks [F OpenVSRO,
+    /// e404152d5]. A state may slow it.
     pub speed: f32,
     pub task: Task,
     /// The step up to which it stays where it is of itself: after a blow, and after it
@@ -100,6 +101,13 @@ impl World {
         self.companions().filter(own)
     }
 
+    /// Whether `uid` is a guild's mercenary, whom the monsters take for no foe [F OpenVSRO,
+    /// e404152d5: CGObjMob::IsEnemyDefault].
+    pub(crate) fn is_mercenary(&self, uid: u32) -> bool {
+        let companion = self.companion(uid);
+        companion.is_some_and(|companion| companion.kind == CosKind::Fellow)
+    }
+
     /// The character that `uid` is, or that the companion `uid` belongs to: what a
     /// companion does counts for it.
     pub(crate) fn master(&self, uid: u32) -> u32 {
@@ -110,7 +118,7 @@ impl World {
     /// cannot part with the item.
     pub(crate) fn is_out(&self, item: &Item) -> bool {
         let mut all = self.companions();
-        all.any(|(_, pet)| pet.kind != CosKind::Transport && pet.summoner == item.serial)
+        all.any(|(_, pet)| pet.kind.is_pet() && pet.summoner == item.serial)
     }
 
     /// `companion` comes up where it says it is, and whoever sees that place is
@@ -162,7 +170,7 @@ impl World {
             from,
             to,
             goal,
-            speed,
+            speed: self.boosts(uid).on(Value::Speed, speed),
             steps: 0,
             onward: false,
         };
@@ -177,13 +185,7 @@ impl World {
         companion.speed = speed;
         companion.walk = (!stuck).then_some(walk);
         if other_speed {
-            let speeds = EntitySpeedUpdate {
-                unique_id: uid,
-                walk_speed: companion.data.walk_speed,
-                run_speed: speed,
-            };
-            let observers = self.observers(uid);
-            self.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
+            self.update_companion_speed(uid);
         }
         if !stuck {
             self.tell_way(uid, goal);
@@ -221,55 +223,50 @@ impl World {
         self.tell_stop(uid);
     }
 
-    /// The owner of the companion `uid`, and nobody else, is told its HP after `source`
-    /// changed them (0x3057), and that no bad state is on it, but not its MP
-    /// [F OpenVSRO, 3fd41c714].
-    pub(crate) fn tell_companion_hp(&mut self, uid: u32, source: u16) {
-        let companion = self.companion(uid).expect("it was just hurt or healed");
-        let (owner, hp) = (companion.owner, companion.hp);
-        let bars = EntityBarsUpdate {
-            unique_id: uid,
-            source,
-            flag: BARS_FLAG_HP | BARS_FLAG_BAD_STATUS,
-            hp: Some(hp),
-            mp: None,
-            unknown16: None,
-            bad_status: Some(0),
-            bad_status_levels: Vec::new(),
-        };
-        if let Some(session) = self.session_of(owner) {
-            self.send(session, Packet::EntityBarsUpdate(bars));
+    /// The companion `uid` goes at the speed it is sent at, with what boosts or slows it, on
+    /// its way from where it is, and whoever sees it is told (0x30D0).
+    pub(crate) fn update_companion_speed(&mut self, uid: u32) {
+        let companion = self.companion(uid).expect("who has a speed is there");
+        let ground = &self.refdata().ground;
+        let at = ground.place(companion.walk, companion.position);
+        let speeds = speeds(self, uid, companion);
+        let speed = speeds.run_speed;
+        let companion = self.companion_mut(uid).expect("it was just there");
+        if let Some(walk) = companion.walk.as_mut().filter(|w| w.speed != speed) {
+            (walk.from, walk.speed, walk.steps) = (walk::in_world(at), speed, 0);
         }
-    }
-
-    /// The character `owner` put the suit of a job on, or took it off: whoever sees what
-    /// belongs to it is told (0x30CA), but not of its grab pet, which nobody can attack
-    /// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
-    /// said so.
-    pub(crate) fn tell_owner_job(&mut self, owner: u32) {
-        let job = job_state(job_of(self, owner));
-        let own = self.companions_of(owner);
-        let own = own.filter(|(_, companion)| companion.kind != CosKind::GrabPet);
-        for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
-            let state = PetStateUpdate {
-                unique_id: uid,
-                mask: 1,
-                state_bit0: Some(job),
-                state_bit1: None,
-            };
-            let observers = self.observers(uid);
-            self.broadcast(&observers, Packet::PetStateUpdate(state));
-        }
+        let observers = self.observers(uid);
+        self.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
     }
 
     /// The companion `uid` is at `place` at once. Whoever sees that place is shown
     /// it, or told where it stands (0xB023).
     pub(crate) fn bring_companion(&mut self, uid: u32, place: Position) {
         let companion = self.companion_mut(uid).expect("whoever brings one has it");
-        let from = sight::square(companion.position);
-        (companion.position, companion.walk) = (place, None);
-        sight::walkers_crossed(self, vec![(uid, from)]);
+        companion.walk = None;
+        sight::put(self, uid, place);
         self.tell_stop(uid);
+    }
+}
+
+/// The character `owner` put the suit of a job on, or took it off: whoever sees what
+/// belongs to it is told (0x30CA), but not of its grab pet, which nobody can attack
+/// [F OpenVSRO, e404152d5]. The original also says it right after the record that has
+/// said so.
+fn tell_owner_job(world: &mut World, owner: u32) {
+    let job = job_state(job_of(world, owner));
+    let own = world.companions_of(owner);
+    let own = own.map(|(uid, companion)| (uid, companion.kind));
+    let own = own.filter(|(_, kind)| *kind != CosKind::GrabPet && !kind.is_of_a_quest());
+    for uid in own.map(|(uid, _)| uid).collect::<Vec<_>>() {
+        let state = PetStateUpdate {
+            unique_id: uid,
+            mask: 1,
+            state_bit0: Some(job),
+            state_bit1: None,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::PetStateUpdate(state));
     }
 }
 
@@ -310,6 +307,16 @@ pub(crate) fn owned(
     }
 }
 
+/// How fast the companion `uid` walks and runs now.
+fn speeds(world: &World, uid: u32, companion: &Companion) -> EntitySpeedUpdate {
+    let boosts = world.boosts(uid);
+    EntitySpeedUpdate {
+        unique_id: uid,
+        walk_speed: boosts.on(Value::Speed, companion.data.walk_speed),
+        run_speed: boosts.on(Value::Speed, companion.speed),
+    }
+}
+
 /// The record of the companion `uid`: an NPC's without an offer, then its name, and
 /// its owner ([`owned`]). In the suit of a job an owner goes by its alias, and the name of
 /// its pet, which would give it away, is left out [F OpenVSRO, e404152d5].
@@ -326,7 +333,21 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         let open = job_of(world, companion.owner).is_none();
         *pet_name = open.then(|| companion.name.clone());
     }
-    SpawnedEntity {
+    if let SpawnKind::Cos {
+        kind: CosKind::Fellow,
+        owner_name,
+        owner_bytes,
+        ..
+    } = &mut kind
+    {
+        // A mercenary shows the guild of its owner, and the model of its owner, which its
+        // client dresses it in [F OpenVSRO, e404152d5: CGObjCOS_Mercenary::WriteToStream].
+        *owner_name = Some(companion.name.clone());
+        let model = owner.as_ref().map(|owner| owner.ref_id);
+        *owner_bytes = owner_bytes.map(|(job, murderer, _)| (job, murderer, model));
+    }
+    let speeds = speeds(world, uid, companion);
+    let mut shown = SpawnedEntity {
         ref_id: companion.ref_id,
         unique_id: uid,
         position: ground.place(companion.walk, companion.position).into(),
@@ -341,8 +362,8 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
             unk: 0,
             motion_state,
             body_state: 0,
-            walk_speed: companion.data.walk_speed,
-            run_speed: companion.speed,
+            walk_speed: speeds.walk_speed,
+            run_speed: speeds.run_speed,
             hwan_speed: 100.0,
             buffs: Vec::new(),
         }),
@@ -350,7 +371,9 @@ pub(crate) fn entity(uid: u32, companion: &Companion, world: &World) -> SpawnedE
         talk_options: Vec::new(),
         interaction: Some(Interaction::default()),
         kind,
-    }
+    };
+    world.complete_companion(uid, &mut shown);
+    shown
 }
 
 #[cfg(test)]

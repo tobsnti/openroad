@@ -3,16 +3,19 @@
 //! take something for it or pay for it; the original server has them in scripts.
 //! The texts name them: the line of the journal says how many, the description
 //! which monsters and NPCs, and a text of its own who gives it. NPCs and items may
-//! also go by the quest's code name. Which quests there are stands in
-//! `server/data/quests.tsv`, and where some of them send the character in
-//! `server/data/quest_visits.tsv`, with the names and numbers that the texts have
-//! wrong or do not say.
+//! also go by the quest's code name. Which quests there are, and what the texts have
+//! wrong or do not say, stands in lists of our own ([`LISTS`]).
 
 mod read;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use std::collections::BTreeSet;
+
+use packets::agent::job::Job;
+
+use crate::gameworld::Shrine;
+use crate::store::Position;
 
 pub(crate) use read::read;
 
@@ -30,24 +33,43 @@ pub const QUEST_FILES: [&str; 8] = [
     "textdata_object.txt",
 ];
 
-/// The quests that are given. Each asks for kills, for what monsters drop or for a
-/// way to other NPCs, pays in gold, experience, skill points and items, none of them
-/// to choose from, and follows only quests that are given, too: the user's files say
-/// so of every one.
-pub const LIST: &str = include_str!("../data/quests.tsv");
+/// The quests that are given; where some of them send the character, if their texts do
+/// not say all of it; the trials of some; who can take those that are not for everybody
+/// from ten levels below; the tools of some; and what others have the character catch. Each
+/// asks for kills, for what monsters drop or a tool gives, for a way to other NPCs, for a
+/// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
+/// and items, none of them to choose from, and follows only quests that are given, too: the
+/// user's files say so of every one.
+pub const LISTS: [&str; 6] = [
+    include_str!("../data/quests.tsv"),
+    include_str!("../data/quest_visits.tsv"),
+    include_str!("../data/quest_trials.tsv"),
+    include_str!("../data/quest_takers.tsv"),
+    include_str!("../data/quest_tools.tsv"),
+    include_str!("../data/quest_catches.tsv"),
+];
 
-/// Where some of them send the character, if their texts do not say all of it.
-pub const VISITS: &str = include_str!("../data/quest_visits.tsv");
+/// The quest that every herb dealer gives, for something that any monster can drop. It is not in
+/// the [`LISTS`], and it names no NPC and no monster.
+pub const HEARTS: &str = "QSP_ALL_POTION_1";
 
-/// A quest that asks for kills, for what monsters drop or for a way to other NPCs,
-/// and gives gold, experience, skill points and items.
-#[derive(Clone, Debug, PartialEq)]
+/// A quest that asks for kills, for what monsters drop or a tool gives, for a way to other
+/// NPCs, for a trial or for a monster alive, and gives gold, experience, skill points, points
+/// for a shrine and items.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quest {
     pub id: u32,
     /// Its code name, which the keys of its texts are made of.
     pub code: String,
-    /// The level it is given from.
+    /// The level that it is meant for.
     pub level: u8,
+    /// The level that a character needs to take it.
+    pub from: u8,
+    /// The country that a character has to be from to take it, if not from any: 0 for
+    /// China, 1 for Europe.
+    pub country: Option<u8>,
+    /// The suit that it has to wear, or must not wear, to take it, if that matters.
+    pub suit: Option<Suit>,
     /// How often a character can do it, 0 for as often as it likes.
     pub times: u8,
     /// Whether a character that gives it up cannot take it again.
@@ -60,14 +82,41 @@ pub struct Quest {
     /// character is sent to.
     pub payer: u32,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
-    pub texts: [Speech; 10],
+    pub texts: [Speech; 13],
     pub goals: Vec<Goal>,
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
     pub skill_points: u32,
+    /// The points it gives for a shrine, if it is a quest of the war of the jobs for them. It
+    /// keeps the character in its job until it is over [F OpenVSRO, e404152d5].
+    pub shrine_points: Option<(Shrine, u32)>,
+    /// The level that the berserk of the character gets, 0 where it keeps the one it has.
+    pub berserk_level: u8,
     /// The items it gives, by the slots of the bag they take.
     pub items: Vec<Stack>,
+    /// What the character gets one of, which it chooses.
+    pub choice: Vec<Stack>,
+}
+
+/// What a character has to wear to take a quest. Which of the guilds of the jobs it is in does not
+/// matter, and once it has the quest, neither does the suit [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Suit {
+    /// The suit of this job.
+    Of(Job),
+    /// Anything but the suit of this job.
+    NotOf(Job),
+}
+
+impl Suit {
+    /// Whether it is right for a character to wear the suit of the job `worn`, or none.
+    pub fn fits(self, worn: Option<Job>) -> bool {
+        match self {
+            Self::Of(job) => worn == Some(job),
+            Self::NotOf(job) => worn != Some(job),
+        }
+    }
 }
 
 /// An item and how many pieces of it are in a slot.
@@ -75,7 +124,8 @@ pub type Stack = (u32, u16);
 
 /// What an NPC says until it has said all, by the keys of the texts: its words, what the
 /// character answers, its next words and so on. With its last words the character can do
-/// what there is to do. Empty where there is no text.
+/// what there is to do. [`Text::Reward`] can end with an answer instead, for which a quest
+/// without a reward to show is paid at once. Empty where there is no text.
 pub type Speech = Vec<String>;
 
 /// What is said of a quest, in the order of [`Quest::texts`].
@@ -89,7 +139,8 @@ pub enum Text {
     Denied,
     /// That it is not done yet.
     Running,
-    /// That the bag is too full for what the NPC gives.
+    /// That the bag is too full for what the NPC gives: for its reward, and for what it hands
+    /// over with the quest unless [`Text::NoRoomParcel`] says that.
     NoRoom,
     /// That it is paid.
     Reward,
@@ -100,6 +151,14 @@ pub enum Text {
     /// That nobody can do it alone. Where this is said a hunt is only given to who is in a
     /// party that shares its EXP and its items, and what is no hunt is only paid then.
     Alone,
+    /// The same as [`Text::Running`] where nothing but kills or pieces are left. It is said
+    /// instead of it, where there is such a text.
+    RunningHunt,
+    /// The same where nothing but ways to NPCs are left.
+    RunningWay,
+    /// That the bag is too full for what the NPC hands over with the quest, where it has other
+    /// words for that than for the reward.
+    NoRoomParcel,
 }
 
 /// A line of a quest.
@@ -108,7 +167,8 @@ pub struct Goal {
     /// The key of its text in the journal.
     pub line: String,
     pub task: Task,
-    /// How many kills or pieces it takes. One visit is enough.
+    /// How many kills or pieces it takes, [`u32::MAX`] where one can always bring more. One
+    /// visit is enough, and so is one trial or one monster to catch.
     pub count: u32,
 }
 
@@ -125,7 +185,16 @@ pub enum Task {
         monsters: Vec<u32>,
         item: u32,
     },
+    /// Kills of characters in the shrines of Egypt that wear the suit of one of these jobs, from
+    /// this level on. The original has the region in its scripts, which we do not know.
+    Slay {
+        jobs: Vec<Job>,
+        level: u8,
+    },
     Visit(Visit),
+    Trial(Trial),
+    Tool(Tool),
+    Catch(Trap),
 }
 
 /// The way to an NPC that has something to say, takes something from the character or
@@ -149,11 +218,145 @@ pub struct Visit {
     pub told: Speech,
 }
 
+/// A fight in a world of its own, into which the NPC that gives the quest sends the
+/// character. It is passed when the foe is dead, or when the character lives when the
+/// time is up. A ghost has to be killed in Berserk. Its texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trial {
+    /// The code name of the world.
+    pub world: String,
+    /// How many milliseconds a copy of it is open.
+    pub open: u32,
+    /// What the character answers its NPC to go there.
+    pub enter: String,
+    /// What the player reads who comes in a job suit, and who comes with a transport, if the
+    /// character cannot.
+    pub suit: Option<String>,
+    pub cargo: Option<String>,
+    /// How many seconds the character is there before the foe comes up, and the scene that its
+    /// client plays meanwhile.
+    pub waits: u32,
+    pub scene: Option<String>,
+    pub foe: Foe,
+    /// Who comes to help the foe for the first half of the time, and how many seconds
+    /// after one the next comes, 0 if there is only one.
+    pub helper: Option<(Foe, u32)>,
+    /// How many seconds the character has to live from then on.
+    pub lasts: u32,
+    /// What the player reads when half of them are over.
+    pub half: String,
+    /// What the player reads when the character is dead, if that ends the trial.
+    pub lost: Option<String>,
+    /// If the foe is a ghost, what the player reads whose character killed it without being in
+    /// Berserk. Such a trial is not passed when the time is up, either.
+    pub calm: Option<String>,
+    /// What the NPC hands over for it, with the quest, and what this becomes when the trial is
+    /// passed.
+    pub takes: Vec<Stack>,
+    pub gives: Vec<Stack>,
+}
+
+/// What the NPC that gives a quest hands over with it for the character to use, and once more
+/// to who has none left.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Supply {
+    pub things: Vec<Stack>,
+    /// What the NPC says to hand it over once more. It does so only if it says anything.
+    pub again: Speech,
+    /// That the bag is too full for it.
+    pub full: Speech,
+    /// That the character had it today already. If the NPC does not say this, it hands it over
+    /// as often as it is asked.
+    pub tomorrow: Speech,
+}
+
+/// Pieces of an item that the character gets when it uses another one, the tool, one of
+/// which is gone then. The tool calls monsters that drop them, or gives one by chance. Its
+/// texts go by their keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tool {
+    pub item: u32,
+    /// The monsters that drop it, as long as there are pieces to get.
+    pub monsters: Vec<u32>,
+    /// What the NPC hands over where no monster drops it.
+    pub supply: Supply,
+    /// The places where it works, and how far from there it does. It works anywhere if
+    /// there are none.
+    pub places: Vec<(Position, f32)>,
+    /// The monsters it calls, and how many of each.
+    pub calls: Vec<(u32, u8)>,
+    /// What the line asks for.
+    pub piece: u32,
+    /// How many of 100 times there is a piece, and what there can be else.
+    pub chance: u8,
+    pub bad: Option<Bad>,
+    /// How many seconds the character works with it before that shows. A snare shows it when a
+    /// monster has stepped into it.
+    pub seconds: u8,
+    /// What the player reads at any other place, with all the pieces, without a free slot
+    /// in the bag, and when there is nothing.
+    pub elsewhere: Option<String>,
+    pub enough: Option<String>,
+    pub no_room: Option<String>,
+    pub failed: Option<String>,
+}
+
+/// What a tool gives that is not what the line asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bad {
+    pub item: u32,
+    /// How many of 100 times it does.
+    pub chance: u8,
+    /// What the player reads then.
+    pub told: Option<String>,
+}
+
+impl Tool {
+    /// Whether it is not gone when it is used: the NPC hands it over only once.
+    pub fn stays(&self) -> bool {
+        !self.supply.things.is_empty() && self.supply.again.is_empty()
+    }
+}
+
+/// A monster that the character throws traps at, until one holds it, and then leads to the
+/// NPC that pays. The traps are what its NPC hands over. Its texts go by their keys.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Trap {
+    pub supply: Supply,
+    pub monster: u32,
+    /// The model of what goes after the character from then on.
+    pub captive: u32,
+    /// How many minutes the character has to bring it to the NPC.
+    pub minutes: u32,
+    /// What the player reads when the monster gets away, when the character leads one already,
+    /// and when it is another monster.
+    pub escaped: String,
+    pub has_one: String,
+    pub other: String,
+    /// What the player reads when ten and five minutes are left, and when none is.
+    pub ten: String,
+    pub five: String,
+    pub over: String,
+    /// What the player reads when the captive dies, and when the character itself does.
+    pub died: String,
+    pub owner_died: String,
+}
+
+/// A monster that comes up for a quest, and where.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Foe {
+    pub model: u32,
+    pub place: Position,
+    /// How far from there it is at least and at most.
+    pub away: [f32; 2],
+}
+
 impl Goal {
-    /// What monsters drop for it.
+    /// What it asks for pieces of.
     pub fn item(&self) -> Option<u32> {
-        match self.task {
-            Task::Gather { item, .. } => Some(item),
+        match &self.task {
+            Task::Gather { item, .. } => Some(*item),
+            Task::Tool(tool) => Some(tool.piece),
             _ => None,
         }
     }
@@ -163,6 +366,48 @@ impl Goal {
             Task::Visit(visit) => Some(visit),
             _ => None,
         }
+    }
+
+    pub fn trial(&self) -> Option<&Trial> {
+        match &self.task {
+            Task::Trial(trial) => Some(trial),
+            _ => None,
+        }
+    }
+
+    pub fn tool(&self) -> Option<&Tool> {
+        match &self.task {
+            Task::Tool(tool) => Some(tool),
+            _ => None,
+        }
+    }
+
+    pub fn trap(&self) -> Option<&Trap> {
+        match &self.task {
+            Task::Catch(trap) => Some(trap),
+            _ => None,
+        }
+    }
+
+    /// What the NPC hands over for it.
+    pub fn supply(&self) -> Option<&Supply> {
+        match &self.task {
+            Task::Tool(tool) => Some(&tool.supply),
+            Task::Catch(trap) => Some(&trap.supply),
+            _ => None,
+        }
+    }
+
+    /// Whether the character gets `item` for this goal alone.
+    pub fn owns(&self, item: u32) -> bool {
+        let tool = self.tool();
+        let bad = tool.and_then(|tool| tool.bad.as_ref());
+        let own = [
+            tool.map(|tool| tool.item),
+            bad.map(|bad| bad.item),
+            self.item(),
+        ];
+        own.contains(&Some(item))
     }
 }
 
@@ -180,12 +425,33 @@ impl Quest {
     /// Whether it gives anything at all.
     pub fn pays(&self) -> bool {
         let value = [self.exp, self.skill_exp, self.skill_points];
-        self.gold > 0 || value.iter().any(|value| *value > 0) || !self.items.is_empty()
+        self.gold > 0 || value.iter().any(|value| *value > 0) || self.slots() > 0
+    }
+
+    /// How many slots of the bag it takes to be paid.
+    pub fn slots(&self) -> usize {
+        self.items.len() + usize::from(!self.choice.is_empty())
     }
 
     /// The NPCs that the character is sent to.
     pub fn visits(&self) -> impl Iterator<Item = &Visit> {
         self.goals.iter().filter_map(Goal::visit)
+    }
+
+    /// The tools that the character gets pieces with.
+    pub fn tools(&self) -> impl Iterator<Item = &Tool> {
+        self.goals.iter().filter_map(Goal::tool)
+    }
+
+    /// The traps for what the character has to catch.
+    pub fn traps(&self) -> impl Iterator<Item = &Trap> {
+        self.goals.iter().filter_map(Goal::trap)
+    }
+
+    /// Its trial, if it has one, and the number of the goal that this is.
+    pub fn trial(&self) -> Option<(u8, &Trial)> {
+        let mut goals = (1..).zip(&self.goals);
+        goals.find_map(|(number, goal)| Some((number, goal.trial()?)))
     }
 
     /// Whether the NPC `model` has to do with it.
@@ -194,18 +460,30 @@ impl Quest {
         [self.npc, self.payer].contains(&model) || visits.any(|visit| visit.npc == model)
     }
 
-    /// What its NPC hands over with it: whatever another one takes and none gives.
+    /// What the character has to have with it: what NPCs take, what goes with its trial,
+    /// its traps, and its tools that no monster drops.
+    fn needs(&self) -> impl Iterator<Item = &Stack> {
+        let taken = self.visits().flat_map(|visit| &visit.takes);
+        let trial = self.goals.iter().filter_map(Goal::trial);
+        let taken = taken.chain(trial.flat_map(|trial| &trial.takes));
+        let supplies = self.goals.iter().filter_map(Goal::supply);
+        taken.chain(supplies.flat_map(|supply| &supply.things))
+    }
+
+    /// What its NPC hands over with it: whatever the character needs and no other gives.
     pub fn parcel(&self) -> Vec<Stack> {
         let given = |item: u32| self.visits().any(|visit| held(&visit.gives, item));
-        let takes = self.visits().flat_map(|visit| &visit.takes);
-        takes.filter(|(item, _)| !given(*item)).copied().collect()
+        let needs = self.needs();
+        needs.filter(|(item, _)| !given(*item)).copied().collect()
     }
 
     /// Whether `item` is there for this quest alone, until it is over.
     pub fn owns(&self, item: u32) -> bool {
-        let gathered = self.goals.iter().any(|goal| goal.item() == Some(item));
-        let mut visits = self.visits();
-        gathered || visits.any(|visit| held(&visit.takes, item) || held(&visit.gives, item))
+        let gathered = self.goals.iter().any(|goal| goal.owns(item));
+        let given = self.visits().flat_map(|visit| &visit.gives);
+        let won = self.trial().into_iter().flat_map(|(_, trial)| &trial.gives);
+        let mut own = self.needs().chain(given).chain(won);
+        gathered || own.any(|(owned, _)| *owned == item)
     }
 }
 

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use packets::agent::barena::ArenaGame;
-use sro_textdata::gameworld::{setting, RefGameWorld, RefWorldNpc, WorldSetting};
+use sro_textdata::gameworld::{setting, RefGameWorld, RefGameWorldNpc, WorldSetting};
 use sro_textdata::nest::RefTactics;
 use sro_textdata::{LoadError, Table};
 
@@ -56,20 +56,22 @@ pub(crate) fn read(
 ) -> Result<HashMap<(ArenaGame, u8), Arena>, LoadError> {
     let worlds = Table::<RefGameWorld>::parse(worlds)?;
     let settings = Table::<WorldSetting>::parse(settings)?;
-    let npcs = Table::<RefWorldNpc>::parse(npcs)?;
+    let npcs = Table::<RefGameWorldNpc>::parse(npcs)?;
     let tactics = Table::<RefTactics>::parse(tactics)?;
-    let monsters = |row: &RefWorldNpc| {
-        let ref_id = monster(&row.codename)?;
+    let monsters = |row: &RefGameWorldNpc| {
+        let ref_id = monster(&row.name)?;
+        let [levels, points, count, delay, rarity, radius] = row.params;
+        let [levels, rarity] = [levels, rarity].map(|n| n as u8);
         Some(ArenaMonsters {
             ref_id,
-            rarity: row.rarity,
-            tactics: Tactics::alone(&tactics, ref_id, row.rarity),
+            rarity,
+            tactics: Tactics::alone(&tactics, ref_id, rarity),
             around: Position::at(row.region, row.x, row.y, row.z),
-            radius: row.radius,
-            levels: row.levels,
-            count: row.count,
-            delay: row.delay,
-            points: row.points,
+            radius: radius as f32,
+            levels,
+            count,
+            delay,
+            points,
         })
     };
     let arena = |name: String| {
@@ -77,7 +79,7 @@ pub(crate) fn read(
         let set = |key: &str| setting(&settings, &world.group, key);
         let gate = |side| gate(set(&format!("REF_TELEPORT_BATTLE_ARENA_{side}_GATE"))?);
         let reward = |end| set(&format!("BATTLE_ARENA_REWARD_{end}"))?.parse().ok();
-        let its = npcs.rows().iter().filter(|row| row.world == name);
+        let its = npcs.rows().iter().filter(|row| row.group == name);
         Some(Arena {
             world: world.id,
             gates: [gate("A")?, gate("B")?],

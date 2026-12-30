@@ -1,0 +1,22 @@
+# The monsters that quests in quests.tsv have the character catch alive. It throws a trap of its NPC
+# at one, which follows it then, and leads it to the NPC that pays for the quest.
+#
+# line: the line of the journal that asks for the monster.
+# traps: the item that is thrown, and after a = how many the NPC hands over with the quest.
+# monster: what the trap is for.
+# captive: what follows the character then.
+# minutes: how long it has to bring that to the NPC.
+# texts: what the player reads when the monster gets away, when the character leads one already, when
+#   the trap is not for what it is thrown at, with ten minutes left, with five, when the time is over,
+#   when the captive dies, and when the character does, by the numbers of the texts as in quests.tsv.
+# again: what the NPC says to hand the traps over once more to who has none left, as in quests.tsv.
+# full: what it says without a free slot in the bag.
+# tomorrow: what it says to who got them today, or - if it hands them over at any time.
+#
+# quest	line	traps	monster	captive	minutes	texts	again	full	tomorrow
+QNO_EU_EASTEU_5	1	ITEM_QNO_EU_EASTEU_5_01=50	MOB_EU_DOWB	MOB_QT_01_DOWB_COS	20	22,21,23,19,20,12,14,13	5>16>17	6	15
+QNO_EU_EASTEU_11_1	1	ITEM_QNO_EU_EASTEU_11_02=50	MOB_EU_LADON	MOB_QT_01_LADON_COS	20	19,18,20,16,17,9,11,10	5>12>13	6	14
+QNO_EU_EASTEU_17_1	1	ITEM_QNO_EU_EASTEU_17_1_01=50	MOB_EU_SIREN_CLON	MOB_QT_01_SIREN_CLON_COS	20	19,18,20,16,17,9,11,10	5>12>13	6	14
+QNO_RM_FLYSHIP1_3	1	ITEM_QNO_RM_FLYSHIP1_3_01=50	MOB_QT_01_ANTELOPE_CLON	MOB_QT_01_ANTELOPE_CLON_COS	50	16,13,18,14,15,10,12,17	5	6	-
+QNO_TQ_FINDTHIEF_2	1	ITEM_QNO_TQ_FINDTHIEF_2_01=50	MOB_QT_TQ_THIEF_01	MOB_QT_TQ_THIEF_01_COS	20	15,19,20,16,17,12,14,13	5>6>7	9	8
+QNO_TQ_BAEKRYOUNG_4	1	ITEM_QNO_TQ_BAEKRYEONG_4_01=50	MOB_TQ_SNAKEMAN_CLON	MOB_QT_TQ_SNAKEMAN_CLON_COS	20	12,17,18,19,20,13,15,14	5>6>7	9	8

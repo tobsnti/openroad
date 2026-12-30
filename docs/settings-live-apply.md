@@ -67,8 +67,9 @@ decision:
   cannot be added and quietly wired to nothing.
 - `no_plugin_build_derives_a_value_from_the_config` scans every
   `fn build(&self, app: &mut App)` in the crate for a `ClientConfig` read. The
-  only exceptions are the four places that decide **plugin registration**
-  (`net/plugin.rs`, `scenes/mod.rs`, `dev/mod.rs`, `environment/mod.rs`); Bevy
+  only exceptions are the places that decide **plugin registration**, listed
+  with their reason in the test's `ALLOWED` — today five: `map/mod.rs`,
+  `net/plugin.rs`, `scenes/mod.rs`, `dev/mod.rs` and `environment/mod.rs`. Bevy
   cannot add or remove a plugin after the `App` is built, so those are
   restart-only by construction. Each exception must still match a real file, or
   the test fails as stale.
@@ -78,7 +79,7 @@ decision:
 `ClientConfig` groups are `config.yaml` sections, so one of them can hold a
 field that decides plugin registration next to a field a system reads every
 frame. `network_settings` is exactly that: `enabled` gates `GatewayPlugin`
-(`net/plugin.rs:97`) and `packet_dump` / `outbound_encryption` decide an
+(in `NetworkPlugin::build`) and `packet_dump` / `outbound_encryption` decide an
 `init_resource` in `NetworkCorePlugin::build`, while `item_use_enabled` is read
 from `Res<ClientConfig>` in `dispatch_item_use` (`hud/underbar/cast.rs`) and
 `gateway_address` is read per connect attempt in `init_gateway_service`. A
@@ -90,11 +91,11 @@ The other two questions #730 asked, answered by measurement rather than by
 re-reading the note:
 
 - **`dev_tools` does not have a live half.** All three reads are registration
-  decisions (`main.rs:187`, `dev/mod.rs:120`, `environment/mod.rs:550-563`);
-  `dev_hotkeys_enabled` *looks* like a run condition but is a plain `fn` called
-  from `DevPlugin::build`. `dev_tools_is_read_only_at_registration` fails the
-  build the day one of those reads becomes a `run_if`, which is when the row
-  would need splitting.
+  decisions (`main` hands it to `add_client_plugins`, `DevPlugin::build`,
+  `EnvironmentPlugin::build`); `dev_tools_enabled` *looks* like a run condition
+  but is a plain `fn` called from `DevPlugin::build`.
+  `dev_tools_is_read_only_at_registration` fails the build the day one of those
+  reads becomes a `run_if`, which is when the row would need splitting.
 - **`fonts` is deliberately not live.** Every spawned `TextFont` holds its own
   cloned `Handle<Font>`, so following a change means walking every text entity
   and re-resolving its handle — mechanical, expensive, and for a boot-time knob

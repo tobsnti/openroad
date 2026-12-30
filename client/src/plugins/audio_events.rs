@@ -26,13 +26,21 @@
 //!   dead data, which is the less likely reading of the authoring intent.
 //!   ADR-0009: a deviation with a written rationale is legitimate; the defect
 //!   would be leaving it unmarked.
+//!
+//! [`spawn_sound`] is the one place where a sound of the client starts (the
+//! ratchet `audio_player` counts what is left): the other sources (a model's
+//! sound palette, the zone table, the weather) find their file themselves and
+//! hand it over with its [`Channel`].
 
-use bevy::audio::Volume;
+use bevy::audio::{PlaybackMode, SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::Rng;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
+use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
+use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
 use crate::plugins::net::entities::NetworkEntities;
@@ -113,6 +121,11 @@ const NEARLY_BROKEN: (&str, &str) = ("UI", "SND_EQDANGER");
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
 /// `UI / SND_POTION` -> `ui\itpotiondrink.wav` (80).
 const POTION: (&str, &str) = ("UI", "SND_POTION");
+/// `UI / SND_WARNING` -> `ui\Biff.wav` (80), described as a warning beep
+/// (`…/textdata/effectsound.txt:69`; `resinfo/effectsound.txt:64` agrees). That
+/// the game pane's "Warning Sound" row (`UIIT_STT_CAUTION_SOUND`) means this
+/// handle rests on the two names alone [U].
+const WARNING: (&str, &str) = ("UI", "SND_WARNING");
 /// `ITEM / SND_EQUIP` -> one row per equipment class (38 rows, `event1` is
 /// the class).
 const EQUIP: (&str, &str) = ("ITEM", "SND_EQUIP");
@@ -146,7 +159,13 @@ impl Plugin for AudioEventsPlugin {
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
                 play_potion_sound.run_if(resource_exists::<Messages<ItemUseResponse>>),
                 play_equip_sound.run_if(resource_exists::<Messages<EntityEquip>>),
+                // The warning reads the HUD's vitals instead, gated the same way.
+                play_caution_sound.run_if(resource_exists::<PlayerVitals>),
             ),
+        )
+        .add_systems(
+            PreUpdate,
+            follow_sound_pane.run_if(crate::plugins::settings::live::options_changed),
         );
     }
 }
@@ -184,22 +203,124 @@ pub fn pick_variant(rows: &[EffectSound], roll: f32) -> Option<&EffectSound> {
     rows.get(index)
 }
 
-/// Fold the row's own `volume` column into the FX channel's playback.
-///
-/// The row volume is a *scale*, never a replacement: `fx_playback()` is the
-/// user's setting and the table says how loud this particular sound sits
-/// inside it.
-pub fn playback_for(channel: PlaybackSettings, row: &EffectSound) -> PlaybackSettings {
-    PlaybackSettings {
-        volume: Volume::Linear(channel.volume.to_linear() * row.gain()),
-        ..channel
+/// Where a sound plays in the sound pane (ids 1001..=1006), and how it ends.
+/// Each variant is one rule `AudioOptions` already holds: a one-shot on a
+/// muted row does not start at all, a loop on a muted row starts paused, so
+/// turning the row back on resumes it (#647).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    /// A one-shot on the effects row: the UI, skills, blows, the weather.
+    Effect,
+    /// A one-shot on the environment row: a zone's ranged ambient.
+    Ambient,
+    /// A loop on the environment row: a zone's ambience bed.
+    AmbientBed,
+    /// A loop on the music row.
+    Music,
+}
+
+/// One sound for [`spawn_sound`].
+pub struct Sound {
+    pub source: Handle<AudioSource>,
+    pub channel: Channel,
+    /// A share of the channel's level, never a replacement for it: a table
+    /// row's volume column, a distance's rolloff. 1.0 is the file's own level.
+    pub gain: f32,
+    /// Heard from where its entity stands, at this scale from world units to
+    /// the ear's; `None` plays at the ear.
+    pub spatial: Option<SpatialScale>,
+}
+
+impl Sound {
+    /// `source` on `channel` at the file's own level, at the ear.
+    pub fn new(source: Handle<AudioSource>, channel: Channel) -> Self {
+        Self {
+            source,
+            channel,
+            gain: 1.0,
+            spatial: None,
+        }
+    }
+}
+
+/// The settings `channel` gives a sound at `gain` now, or `None` for a
+/// one-shot on a muted row, which is not worth a sink.
+pub fn playback(audio: &AudioOptions, channel: Channel, gain: f32) -> Option<PlaybackSettings> {
+    let row = match channel {
+        Channel::Effect => audio.fx_playback()?,
+        Channel::Ambient => audio.env_oneshot()?,
+        Channel::AmbientBed => audio.env_playback_settings(),
+        Channel::Music => audio.bgm_playback_settings(),
+    };
+    Some(PlaybackSettings {
+        volume: row.volume * Volume::Linear(gain),
+        ..row
+    })
+}
+
+/// A loop that [`spawn_sound`] started; [`follow_sound_pane`] keeps it at the
+/// sound pane's level.
+#[derive(Component)]
+struct Looping {
+    channel: Channel,
+    gain: f32,
+}
+
+/// The one place where a sound of the client starts (KONZEPT/06 §6.6.1). Where
+/// the file comes from stays with each source (`effectsound.txt`, a model's
+/// sound palette, the zone table), but channel and gain are applied here and
+/// nowhere else. Returns the sound's entity for the caller's own components,
+/// or `None` when nothing started.
+pub fn spawn_sound<'a>(
+    commands: &'a mut Commands,
+    audio: &AudioOptions,
+    sound: Sound,
+) -> Option<EntityCommands<'a>> {
+    let settings = PlaybackSettings {
+        spatial: sound.spatial.is_some(),
+        spatial_scale: sound.spatial,
+        ..playback(audio, sound.channel, sound.gain)?
+    };
+    // Every reason not to play returns silently on purpose, so without this
+    // line "nothing played" and "the wrong thing played" look identical in a
+    // live run: `RUST_LOG=client::plugins::audio_events=debug`.
+    debug!(
+        "audio: {:?} on {:?} at {:.3}",
+        sound.source.path(),
+        sound.channel,
+        settings.volume.to_linear()
+    );
+    let looped = matches!(settings.mode, PlaybackMode::Loop);
+    let mut entity = commands.spawn((AudioPlayer::new(sound.source), settings));
+    if looped {
+        entity.insert(Looping {
+            channel: sound.channel,
+            gain: sound.gain,
+        });
+    }
+    Some(entity)
+}
+
+/// Carries the live sliders and checkboxes onto every playing loop (#647,
+/// #772), by the same rule that started it.
+fn follow_sound_pane(options: Res<GameOptions>, mut loops: Query<(&mut AudioSink, &Looping)>) {
+    for (mut sink, looping) in &mut loops {
+        let Some(now) = playback(&options.audio, looping.channel, looping.gain) else {
+            continue;
+        };
+        sink.set_volume(now.volume);
+        if now.paused {
+            sink.pause();
+        } else {
+            sink.play();
+        }
     }
 }
 
 /// Play the sound the data registers at `address`, or nothing at all.
 ///
-/// `None` happens for three different reasons that all mean the same thing at
-/// this call site: FX is muted, the table has not loaded yet, or the handle
+/// Nothing happens for three different reasons that all mean the same thing
+/// at this call site: FX is muted, the table has not loaded yet, or the handle
 /// has no row (the 12 mute handles). None of them is an error.
 pub fn play(
     commands: &mut Commands,
@@ -208,30 +329,16 @@ pub fn play(
     audio: &AudioOptions,
     address: &SoundAddress,
 ) {
-    let Some(channel) = audio.fx_playback() else {
-        return;
-    };
     let rows = sounds.rows(address);
     let Some(row) = pick_variant(rows, rand::rng().random::<f32>()) else {
         return;
     };
-    let settings = playback_for(channel, row);
-    // Every one of the reasons above returns *silently* on purpose, so without
-    // this line "nothing played" and "the wrong thing played" look identical in
-    // a live run. One `debug!` at the single point where a playback is actually
-    // spawned makes the whole audio layer checkable with
-    // `RUST_LOG=client::plugins::audio_events=debug`.
-    debug!(
-        "audio: {}/{} -> {} at {:.3}",
-        address.object,
-        address.handle,
-        row.asset_path(),
-        settings.volume.to_linear()
-    );
-    commands.spawn((
-        AudioPlayer::new(asset_server.load(row.asset_path())),
-        settings,
-    ));
+    let source = asset_server.load(row.asset_path());
+    let sound = Sound {
+        gain: row.gain(),
+        ..Sound::new(source, Channel::Effect)
+    };
+    spawn_sound(commands, audio, sound);
 }
 
 /// The `(object, handle)` pair as an address.
@@ -402,6 +509,39 @@ fn play_potion_sound(
     );
 }
 
+/// Whether a gauge has just fallen to the warning: one beep per drop, HP and MP
+/// each on its own. Whether the original repeats it while the value stays low
+/// is [U].
+fn fell(was: [bool; 2], now: [bool; 2]) -> bool {
+    (now[0] && !was[0]) || (now[1] && !was[1])
+}
+
+/// `SND_WARNING` when HP or MP falls to the warning the overlays show
+/// ([`PlayerVitals::low`]), unless `hud.low_vitals_caution_sound` is off.
+fn play_caution_sound(
+    vitals: Res<PlayerVitals>,
+    config: Res<ClientConfig>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut was_low: Local<[bool; 2]>,
+    mut commands: Commands,
+) {
+    let low = vitals.low(config.hud.low_vitals_caution_percent);
+    let beep = fell(*was_low, low) && config.hud.low_vitals_caution_sound;
+    *was_low = low;
+    let Some(tables) = tables.filter(|_| beep) else {
+        return;
+    };
+    play(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(WARNING),
+    );
+}
+
 /// `event1` of the `ITEM / SND_EQUIP` rows for a weapon, from its `TypeID4`.
 ///
 /// **Ours, and the reason is written down**: the table keys its 38 equip rows
@@ -440,6 +580,18 @@ fn equip_event1(type_ids: (u32, u32, u32, u32)) -> Option<&'static str> {
     }
 }
 
+/// `event1` of the `ITEM / SND_EQUIP` row of a worn item: the class of a weapon, or for the suit of
+/// a job the piece of clothes that the table has it ring as: the trader's the shoes, the thief's
+/// the robe, the hunter's the gauntlet [V PK2, effectsound.txt].
+fn equip_kind(row: &ItemDataRow) -> Option<&'static str> {
+    match row.suit() {
+        Some(1) => Some("TRADER"),
+        Some(2) => Some("THIEF"),
+        Some(3) => Some("HUNTER"),
+        _ => equip_event1(row.type_ids()?),
+    }
+}
+
 /// `SND_EQUIP` on 0x3038, local
 /// character only — the packet is broadcast for every entity in sight.
 fn play_equip_sound(
@@ -462,11 +614,7 @@ fn play_equip_sound(
         if !is_local {
             continue;
         }
-        let Some(event1) = items
-            .get(&(msg.ref_id as i32))
-            .and_then(|row| row.type_ids())
-            .and_then(equip_event1)
-        else {
+        let Some(event1) = items.get(&(msg.ref_id as i32)).and_then(equip_kind) else {
             continue;
         };
         play(
@@ -483,6 +631,7 @@ fn play_equip_sound(
 mod test {
     use super::*;
     use crate::assets::textdata::effectsound::EffectSoundTable;
+    use bevy::ecs::system::RunSystemOnce;
 
     /// Rows copied verbatim from
     /// `Media.pk2:server_dep/silkroad/textdata/effectsound.txt`:
@@ -504,14 +653,20 @@ mod test {
         "\tUI\tSND_REPAIR\t-\t-\t-\t-\t0\tui\\\titRepair_c.wav\t80\trepair\t\r\n",
         "\tUI\tSND_ELIXIR_USE\t-\t-\t-\t-\t0\tui\\\tElixir_Use.wav\t50\telixir\t\r\n",
         "\tITEM\tSND_EQUIP\t-\tTSWORD\t-\t-\t0\tui\\\titPolearm.wav\t80\tequip\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tTRADER\t-\t-\t0\tui\\\titShoes.wav\t80\tsuit\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tTHIEF\t-\t-\t0\tui\\\titRobe.wav\t80\tsuit\t\r\n",
+        "\tITEM\tSND_EQUIP\t-\tHUNTER\t-\t-\t0\tui\\\titGauntlet.wav\t80\tsuit\t\r\n",
     );
 
     fn table() -> EffectSoundTable {
         EffectSoundTable::parse(ROWS).unwrap()
     }
 
-    fn channel(volume: f32) -> PlaybackSettings {
-        PlaybackSettings::DESPAWN.with_volume(Volume::Linear(volume))
+    fn fx_at(volume: u32) -> AudioOptions {
+        AudioOptions {
+            fx_volume: volume,
+            ..AudioOptions::default()
+        }
     }
 
     #[test]
@@ -521,7 +676,7 @@ mod test {
             .first(&SoundAddress::new("UI", "SND_ELIXIR_USE"))
             .expect("UI/SND_ELIXIR_USE");
         // row 50 inside a half-volume FX channel = 0.25, not 0.5
-        let folded = playback_for(channel(0.5), elixir);
+        let folded = playback(&fx_at(50), Channel::Effect, elixir.gain()).expect("FX is on");
         assert!((folded.volume.to_linear() - 0.25).abs() < 1e-6);
         // and the rest of the channel's settings survive the fold
         assert!(matches!(folded.mode, bevy::audio::PlaybackMode::Despawn));
@@ -533,8 +688,41 @@ mod test {
             path: String::from("prim/snd/ui/x.wav"),
             volume: None,
         };
-        let folded = playback_for(channel(0.75), &row);
+        let folded = playback(&fx_at(75), Channel::Effect, row.gain()).expect("FX is on");
         assert!((folded.volume.to_linear() - 0.75).abs() < 1e-6);
+    }
+
+    /// KONZEPT/06 §6.6.1, "Kanal stumm": a one-shot on a muted row does not
+    /// start, a loop on it starts paused and is followed, so unmuting resumes
+    /// it (#647).
+    #[test]
+    fn a_muted_row_starts_no_one_shot_and_a_paused_loop() {
+        let muted = AudioOptions {
+            fx_enabled: false,
+            env_enabled: false,
+            bgm_enabled: false,
+            ..AudioOptions::default()
+        };
+        let channels = [
+            Channel::Effect,
+            Channel::Ambient,
+            Channel::AmbientBed,
+            Channel::Music,
+        ];
+        let mut world = World::new();
+        world
+            .run_system_once(move |mut commands: Commands| {
+                for channel in channels {
+                    let sound = Sound::new(Handle::default(), channel);
+                    spawn_sound(&mut commands, &muted, sound);
+                }
+            })
+            .expect("the system runs");
+        let mut loops = world.query::<(&PlaybackSettings, &Looping)>();
+        let paused: Vec<bool> = loops.iter(&world).map(|(p, _)| p.paused).collect();
+        assert_eq!(paused, [true, true]);
+        let mut started = world.query::<&AudioPlayer>();
+        assert_eq!(started.iter(&world).count(), 2);
     }
 
     /// The two window handles have to be spelled exactly as the table spells
@@ -575,6 +763,15 @@ mod test {
         assert!(drunk(&used(0x08EC)));
         assert!(!drunk(&used(0x09EC)));
         assert!(!drunk(&ItemUseResponse::Error { code: 0x185B }));
+    }
+
+    /// One beep per drop of each gauge, none while it stays low or recovers.
+    #[test]
+    fn the_warning_beeps_once_per_drop_of_each_gauge() {
+        assert!(fell([false, false], [true, false]));
+        assert!(!fell([true, false], [true, false]));
+        assert!(fell([true, false], [true, true]));
+        assert!(!fell([true, true], [false, true]));
     }
 
     /// The click still sounds — and both variants can, which `first()` would
@@ -696,6 +893,40 @@ mod test {
         assert!(INTRO_FALLBACK_SOUNDS
             .iter()
             .any(|(_, handle, path)| *handle == "SND_ERROR" && *path == row.path));
+    }
+
+    /// The suit of a job rings as the piece of clothes that the table keys its job by, and a weapon
+    /// as before. The thief's suit rings the robe.
+    #[test]
+    fn a_suit_rings_as_the_table_keys_its_job() {
+        let row = |type_ids: [u32; 4]| {
+            let mut fields = vec![String::from("0"); 161];
+            for (column, id) in (9..).zip(type_ids) {
+                fields[column] = id.to_string();
+            }
+            crate::assets::textdata::test_row::<ItemDataRow>(fields)
+        };
+        let suits = [[3, 1, 7, 1], [3, 1, 7, 2], [3, 1, 7, 3], [3, 1, 6, 8]];
+        let kinds = suits.map(|type_ids| equip_kind(&row(type_ids)));
+        assert_eq!(
+            kinds,
+            [
+                Some("TRADER"),
+                Some("THIEF"),
+                Some("HUNTER"),
+                Some("TSWORD")
+            ]
+        );
+
+        let t = table();
+        let file = |kind: Option<&'static str>| {
+            let address = SoundAddress::new("ITEM", "SND_EQUIP").with_events([kind, None, None]);
+            t.first(&address).map(|row| row.path.clone())
+        };
+        let files = kinds.map(file);
+        let wanted = ["itshoes", "itrobe", "itgauntlet", "itpolearm"];
+        let wanted = wanted.map(|name| Some(format!("prim/snd/ui/{name}.wav")));
+        assert_eq!(files, wanted);
     }
 
     #[test]

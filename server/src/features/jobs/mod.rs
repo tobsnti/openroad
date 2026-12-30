@@ -2,16 +2,19 @@
 //! hunters at one of its masters, takes an alias there, wears the suit of its job,
 //! and leaves the guild again [F OpenVSRO, e404152d5]. What is refused, and in which
 //! order, is the original's. It rises in its job by what it learns there, and is paid for it.
+//! The guilds are at war for the shrines of Egypt ([`shrines`]).
 
 mod alias;
 mod den;
 mod earnings;
 mod experience;
 mod guild;
+mod log;
 mod ranking;
 mod reward;
 mod rival;
 mod safe_trade;
+mod shrines;
 mod suit;
 mod tables;
 #[cfg(test)]
@@ -52,6 +55,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.look(look);
     r.item_look(buyer);
     guild::register(r);
+    log::register(r);
     alias::register(r);
     ranking::register(r);
     reward::register(r);
@@ -59,6 +63,7 @@ pub(super) fn register(r: &mut Registrar) {
     den::register(r);
     suit::register(r);
     safe_trade::register(r);
+    shrines::register(r);
     experience::register(r);
 }
 

@@ -1,9 +1,11 @@
 pub mod blocking;
 pub mod combat;
+pub mod crest;
 pub mod friend;
 pub mod gp_history;
 pub mod guild;
 pub mod guild_points;
+pub mod guild_scroll;
 pub mod hostile;
 pub mod letter;
 pub mod letter_alarm;
@@ -12,10 +14,13 @@ pub mod letter_sub;
 pub mod mailbox;
 pub mod members;
 pub mod model;
+pub mod name_box;
+pub mod new_friend;
 pub mod new_master;
 pub mod nickname;
 pub mod notice_write;
 pub mod page;
+pub mod posts;
 pub mod relations;
 pub mod rights;
 pub mod ui;
@@ -32,15 +37,18 @@ pub struct CommunityPlugin;
 impl Plugin for CommunityPlugin {
     fn build(&self, app: &mut App) {
         use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
+        use crate::plugins::hud::inventory::model::on_item_consumed;
         use crate::scenes::SceneState;
 
         app.init_resource::<model::CommunityState>()
             .init_resource::<blocking::BlockingView>()
             .init_resource::<combat::CombatView>()
-            .init_resource::<friend::FriendSelection>()
+            .init_resource::<crest::CrestBox>()
+            .init_resource::<friend::FriendView>()
             .init_resource::<guild::GuildPane>()
             .init_resource::<hostile::HostileView>()
             .init_resource::<letter_guild::GuildLetter>()
+            .init_resource::<letter_sub::SendPause>()
             .init_resource::<mailbox::Letters>()
             .init_resource::<mailbox::PickedLetter>()
             .init_resource::<members::MembersView>()
@@ -49,6 +57,7 @@ impl Plugin for CommunityPlugin {
             .init_resource::<union::UnionView>()
             .init_resource::<new_master::MasterBox>()
             .init_resource::<war_box::WarBox>()
+            .add_message::<guild_scroll::GuildScroll>()
             .add_systems(OnEnter(SceneState::GameWorld), ui::spawn_community_window)
             .add_systems(
                 OnExit(SceneState::GameWorld),
@@ -90,7 +99,15 @@ impl Plugin for CommunityPlugin {
             )
             .add_systems(
                 Update,
-                (gp_history::show_history, war_prize::ask_to_fetch)
+                (
+                    crest::draw_crest_box,
+                    gp_history::show_history,
+                    guild_scroll::ask_first,
+                    guild_scroll::use_scrolls,
+                    guild_scroll::tell_used.before(on_item_consumed),
+                    new_friend::on_new_friend,
+                    war_prize::ask_to_fetch,
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(
@@ -112,6 +129,7 @@ impl Plugin for CommunityPlugin {
                 Update,
                 (
                     notice_write::apply_guild_notice_write,
+                    notice_write::count_notice,
                     notice_write::keep_enter_in_the_notice.before(confirm_focused_dialog_on_enter),
                 )
                     .run_if(
@@ -122,6 +140,7 @@ impl Plugin for CommunityPlugin {
                 Update,
                 (
                     letter_sub::apply_letter_sub_window,
+                    letter_sub::lock_send.after(letter_sub::apply_letter_sub_window),
                     // The dialogs in turn come before the chat.
                     letter_sub::handle_letter_enter.before(confirm_focused_dialog_on_enter),
                 )
@@ -152,6 +171,7 @@ impl Plugin for CommunityPlugin {
                     guild::update_guild_info,
                     guild::update_guild_notice,
                     hostile::update_hostile_guilds,
+                    letter::cover_letters,
                     letter::update_letter_list,
                     members::update_guild_members,
                     rights::update_guild_rights,

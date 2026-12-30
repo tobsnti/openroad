@@ -217,7 +217,7 @@ fn every_class_of_item_goes_into_the_record() {
         cos_ref_id: None,
         name: None,
         rent_seconds: None,
-        unk: None,
+        extras: None,
     };
     let stack = |assimilation_prob| ItemTypeData::Expendable {
         stack_count: 5,

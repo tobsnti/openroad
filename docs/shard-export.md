@@ -17,9 +17,10 @@ repository. A data manifest of the folder has to be written anew afterwards
 | File | Table | Row type (`sro_textdata::nest`) | Holds |
 |---|---|---|---|
 | `refnest.tsv` | `Tab_RefNest` | `RefNest` | where monsters and NPCs come from: place, radius, number, time to the next one |
-| `refhive.tsv` | `Tab_RefHive` | `RefHive` | nests that count together, such as the places of a unique monster |
+| `refhive.tsv` | `Tab_RefHive` | `RefHive` | nests that count together: the places of a unique monster, or a hunting ground whose monsters come back sooner for a crowd |
 | `reftactics.tsv` | `Tab_RefTactics` | `RefTactics` | which monster a nest makes, how far it sees and follows, whether it attacks first |
 | `refaiskill.tsv` | `Tab_RefAISkill` | `RefAiSkill` | skills a monster casts at a share of its HP or at an interval |
+| `refobjcharextraskill.tsv` | `_RefObjCharExtraSkill` | `RefObjCharExtraSkill` | more skills of a monster than `characterdata` has room for |
 | `refobjchar.tsv` | `_RefObjChar` | `RefObjChar` | how much a monster keeps off of each state that a hit brings |
 | `refobjcommon.tsv` | `_RefObjCommon` | `RefObjCommon` | which row of `refobjchar.tsv` a monster has |
 
@@ -29,7 +30,8 @@ The worlds of which there are copies, such as dungeons and arenas:
 |---|---|---|---|
 | `refgame_world.tsv` | `_RefGame_World` | `RefGameWorld` | how many copies of a world there may be, for how many characters each, and how long one is there |
 | `refinstance_world_start_pos.tsv` | `_RefInstance_World_Start_Pos` | `RefStartPos` | where characters come into one |
-| `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefWorldNpc` | which monsters the arenas have, for which levels, and what a team gets for killing one |
+| `refgameworldbindgameworldgroup.tsv` | `_RefGameWorldBindGameWorldGroup` | `RefWorldGroup` | which of them belong together: who was in one is kept out of the others for a while |
+| `refgameworldnpc.tsv` | `_RefGameWorldNPC` | `RefGameWorldNpc` | where something comes up in a world: the monsters of an arena, for which levels, and what a team gets for killing one, its flags, and the helpers of Haroeris and Seth |
 
 The weather:
 
@@ -84,8 +86,18 @@ With the drop tables, monsters drop items as the original's do
 and a plus drawn for each piece. Without them, there are only gold, whose
 amounts are in the client's `levelgold.txt` too, and the elixirs and return
 scrolls of unique monsters. The server does not read `refdropgold.tsv`: its
-amounts are those of `levelgold.txt`, and its chances are in the code. It does
-not read `refaiskill.tsv` yet.
+amounts are those of `levelgold.txt`, and its chances are in the code.
+
+With `refaiskill.tsv`, a monster casts its attacks, its buffs and its calls for
+helpers when their time has come (`server/src/features/monster/special.rs`).
+Without it, it draws them like its other attacks. The server does not cast two
+of the buffs yet: the aura of Nephthys, and the Sphinx's that throws damage back.
+
+Haroeris and Seth change their shapes at a share of their HP, and have other
+skills in each. With `refobjcharextraskill.tsv` Seth has those of his third
+shape and the call for his chest; without it he does nothing in the third. With
+`refgameworldnpc.tsv` their helpers and chests come up at their places; without
+it they come up around the caller.
 
 With the last two of the first table, a monster keeps its share off of each
 state that a hit brings (`server/src/features/combat/ailment.rs`). Without them
@@ -129,11 +141,18 @@ source:
   name, kind, group and numbers of copies and characters.
 - `refinstance_world_start_pos.tsv`: 55 rows, each for another world of which
   there are copies, and each in a region of `refregion.txt`.
+- `refgameworldbindgameworldgroup.tsv`: 22 rows, one for each world of the
+  Forgotten World, all in group 1. `groupworld_config_forclient.txt` knows
+  that group alone, with the text and the picture of the Forgotten World.
 - `reftactics.tsv`: 1,533 rows. The 15 tactics that OpenVSRO (e404152d5) knows
   by number as those of summoning monsters all belong to monsters of rarity 3
   (unique) or 8 in `characterdata`.
 - `refaiskill.tsv`: 198 rows. `skilldata` has every skill, and `characterdata`
   gives 192 of them to the monster in question.
+- `refobjcharextraskill.tsv`: 1 row, of Seth. It gives him 4 of the other 6.
+- `refgameworldnpc.tsv`: 340 rows, 7 of them for the helpers and the chests of
+  Haroeris and Seth, 294 for the monsters of the arenas and 39 for their
+  flagpoles, which the server does not read yet.
 - `refobjchar.tsv`: 14,405 rows, `refobjcommon.tsv`: 35,818. All but one of the
   13,685 models in `characterdata` have a row, each with the same HP and all
   but 19 with the same level.

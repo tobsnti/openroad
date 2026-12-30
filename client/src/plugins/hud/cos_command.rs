@@ -8,6 +8,12 @@
 //!
 //! The bar acts on one summon at a time: [`CosBarSubject`], switched by clicking a
 //! slot in the status stack.
+//!
+//! A cell can also be dragged to a quickslot ([`SlotAction::Companion`]). The slot keeps
+//! the cell's number and no summon: it does what that cell does for the summon the bar
+//! acts on, and shows the face the cell has for it, grayed where the summon lacks it
+//! [F OpenVSRO, e404152d5: CNIFUnderMenuBar::UseShortcutSlot,
+//! CIFSlotWithHelp::RefreshSlotIconFromPlayer].
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
@@ -17,27 +23,32 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::cos::pet::PetCommand;
 use crate::plugins::cos::{ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::cos::unsummon_confirm::CosUnsummonConfirm;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::underbar::ui::BAR_W as UNDERBAR_W;
+use crate::plugins::hud::underbar::carry::Carry;
+use crate::plugins::hud::underbar::model::{QuickSlots, SlotAction};
+use crate::plugins::hud::underbar::ui::{
+    refresh_underbar, UbSlotCell, UbSlotIcon, UbSpecialSlotCell, BAR_W as UNDERBAR_W,
+};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::options_input_tab::key_caption;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
-    text_field_focused, KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_INFO,
-    KEY_COS_RELEASE, KEY_COS_RIDE,
+    KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_INFO, KEY_COS_RELEASE, KEY_COS_RIDE,
 };
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 use packets::agent::pet::{AttackPetSettings, CosKind};
+use sro_textdata::media_path;
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 // --- Layout -------------------------------------------------------------------
 
@@ -118,15 +129,22 @@ struct Face {
 /// One command cell.
 #[derive(Clone, Copy)]
 struct CommandSlot {
+    /// What a quickslot keeps the cell by: 0 information, 1 ride, 2 attack, 3 follow, 4 recall,
+    /// 5 release, 6 stance [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand].
+    command: u8,
     action: CosBarButton,
     /// The option id of the key that does the same.
     key: u16,
     face: Face,
     /// The face while the summon is ridden, or while it is offensive.
     other: Option<Face>,
+    /// The art of the cell where its summon cannot do what it stands for [F OpenVSRO,
+    /// e404152d5: CIFCOSCommand::GetCommandIconPath].
+    disabled: &'static str,
 }
 
 const INFO: CommandSlot = CommandSlot {
+    command: 0,
     action: CosBarButton::Info,
     key: KEY_COS_INFO,
     face: Face {
@@ -135,9 +153,11 @@ const INFO: CommandSlot = CommandSlot {
         english: "Information  ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_coswindow_disable",
 };
 
 const MOUNT: CommandSlot = CommandSlot {
+    command: 1,
     action: CosBarButton::BoardToggle,
     key: KEY_COS_RIDE,
     face: Face {
@@ -150,13 +170,14 @@ const MOUNT: CommandSlot = CommandSlot {
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_DISMOUNT",
         english: "Dismount  ( %s )",
     }),
+    disabled: "cos_cmd_embark_disable",
 };
 
 /// A pet has the cell too, though nobody rides it.
 const NO_MOUNT: CommandSlot = CommandSlot {
     action: CosBarButton::Disabled,
     face: Face {
-        icon: "cos_cmd_embark_disable",
+        icon: MOUNT.disabled,
         ..MOUNT.face
     },
     other: None,
@@ -165,6 +186,7 @@ const NO_MOUNT: CommandSlot = CommandSlot {
 
 /// Calls a pet back into its item.
 const RECALL: CommandSlot = CommandSlot {
+    command: 4,
     action: CosBarButton::Unsummon,
     key: KEY_COS_RELEASE,
     face: Face {
@@ -173,19 +195,23 @@ const RECALL: CommandSlot = CommandSlot {
         english: "Termination ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_unsummon_disable",
 };
 
 /// Lets a summon go for good.
 const RELEASE: CommandSlot = CommandSlot {
+    command: 5,
     face: Face {
         icon: "cos_cmd_ai_destruction",
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_UNSUMMON",
         ..RECALL.face
     },
+    disabled: "cos_cmd_ai_destruction_disable",
     ..RECALL
 };
 
 const FOLLOW: CommandSlot = CommandSlot {
+    command: 3,
     action: CosBarButton::Follow,
     key: KEY_COS_FOLLOW,
     face: Face {
@@ -194,9 +220,11 @@ const FOLLOW: CommandSlot = CommandSlot {
         english: "Following  ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_follower_disable",
 };
 
 const ATTACK: CommandSlot = CommandSlot {
+    command: 2,
     action: CosBarButton::Attack,
     key: KEY_COS_ATTACK,
     face: Face {
@@ -205,10 +233,12 @@ const ATTACK: CommandSlot = CommandSlot {
         english: "Attack  ( %s )",
     },
     other: None,
+    disabled: "cos_cmd_skill_page_disable",
 };
 
 /// One cell for both modes. It shows the one the pet is in.
 const AI_MODE: CommandSlot = CommandSlot {
+    command: 6,
     action: CosBarButton::AiMode,
     key: KEY_COS_AI_TYPE,
     face: Face {
@@ -221,7 +251,35 @@ const AI_MODE: CommandSlot = CommandSlot {
         hint: "UIIT_STT_TOGGLE_CONTENTS_MENU_COS_AI_ATTACKER",
         english: "Offensive  ( %s )",
     }),
+    disabled: "cos_cmd_aggressive_disable",
 };
+
+impl CommandSlot {
+    /// What the cell shows while its summon is ridden, or offensive.
+    fn face_while(&self, mounted: bool, offensive: bool) -> Face {
+        let other = match self.action {
+            CosBarButton::BoardToggle => mounted,
+            CosBarButton::AiMode => offensive,
+            _ => false,
+        };
+        self.other.filter(|_| other).unwrap_or(self.face)
+    }
+
+    /// What it shows where the summon cannot do what it stands for.
+    fn grayed(&self) -> Face {
+        Face {
+            icon: self.disabled,
+            ..self.face
+        }
+    }
+
+    /// The hint of `face`, with the name of the key that does the same.
+    fn hint(&self, face: Face, options: &GameOptions, tables: &Tables) -> String {
+        let key = options.key_for(self.key).map(key_caption);
+        let text = tables.ui_strings.get_or(face.hint, face.english);
+        text.replace("%s", &key.unwrap_or_default())
+    }
+}
 
 /// The cells for a COS of `kind`, from the left.
 fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
@@ -230,11 +288,49 @@ fn slots_for(kind: CosKind) -> &'static [CommandSlot] {
         CosKind::GrabPet => &[INFO, NO_MOUNT, RECALL, FOLLOW],
         CosKind::GrowthPet => &[INFO, NO_MOUNT, RECALL, FOLLOW, ATTACK, AI_MODE],
         CosKind::Fellow => &[RELEASE],
+        // Its owner is not told of one (0x30C8), so it has no bar.
+        CosKind::Captured | CosKind::Follower | CosKind::Assaulter => &[],
     }
 }
 
+/// The cell a COS of `kind` has for the command `command`.
+fn cell_of(kind: CosKind, command: u8) -> Option<&'static CommandSlot> {
+    slots_for(kind).iter().find(|slot| slot.command == command)
+}
+
+/// The cell for `command` of whichever kind has it: the horse has those that a pet has not.
+fn any_cell(command: u8) -> Option<&'static CommandSlot> {
+    [CosKind::Vehicle, CosKind::GrowthPet]
+        .into_iter()
+        .find_map(|kind| cell_of(kind, command))
+}
+
+/// The art of a quickslot with the command `command`, when it is not known which summon is out.
+pub fn companion_art(command: u8) -> Option<String> {
+    any_cell(command).map(|slot| art_path(slot.face))
+}
+
+/// What a quickslot with `command` shows while the summon is `shown` (its kind, whether it is
+/// ridden, whether it is offensive): the face of the cell that the bar has for it, and the
+/// gray one where there is no summon or it has no such cell [F OpenVSRO, e404152d5:
+/// CIFSlotWithHelp::RefreshSlotIconFromPlayer]. Nothing for a number no cell has.
+fn slot_face(
+    command: u8,
+    shown: Option<(CosKind, bool, bool)>,
+) -> Option<(&'static CommandSlot, Face)> {
+    let own = shown.and_then(|(kind, mounted, offensive)| {
+        let slot = cell_of(kind, command)?;
+        Some((slot, slot.face_while(mounted, offensive)))
+    });
+    own.or_else(|| any_cell(command).map(|slot| (slot, slot.grayed())))
+}
+
+fn art_path(face: Face) -> String {
+    media_path(&format!("icon/action/{}.ddj", face.icon))
+}
+
 fn icon_art(asset_server: &AssetServer, face: Face) -> Handle<Image> {
-    asset_server.load(format!("media://icon/action/{}.ddj", face.icon))
+    asset_server.load(art_path(face))
 }
 
 // --- Components ---------------------------------------------------------------
@@ -262,6 +358,38 @@ pub fn bar_subject(
         .or_else(|| rider.0.and_then(|uid| list.get(uid)))
         .or_else(|| list.0.last())
         .cloned()
+}
+
+/// Whether the summon the bar shows is ridden, and whether it is offensive: what the faces of
+/// its cells follow.
+fn cell_state(
+    status: Option<&CosStatus>,
+    rider: &RiderState,
+    state: Option<&CosState>,
+) -> (bool, bool) {
+    let mounted = status.is_some_and(|status| rider.0 == Some(status.unique_id));
+    let cos = status.and_then(|status| state?.get(status.unique_id));
+    let offensive = cos.is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
+    (mounted, offensive)
+}
+
+/// The summon the bar acts on, for what only needs to know how its cells look.
+#[derive(SystemParam)]
+pub struct BarLook<'w> {
+    subject: Res<'w, CosBarSubject>,
+    list: Res<'w, ActiveCosList>,
+    rider: Res<'w, RiderState>,
+    state: Option<Res<'w, CosState>>,
+}
+
+impl BarLook<'_> {
+    /// The kind of that summon, whether it is ridden, whether it is offensive.
+    fn shown(&self) -> Option<(CosKind, bool, bool)> {
+        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let state = self.state.as_deref();
+        let (mounted, offensive) = cell_state(Some(&status), &self.rider, state);
+        Some((status.kind, mounted, offensive))
+    }
 }
 
 #[derive(Component, Clone, Default)]
@@ -420,7 +548,8 @@ fn spawn_cells(
                         },
                         abs((x + plate.icon_x, ICON_Y, ICON, ICON), s),
                     ))
-                    .observe(on_bar_button);
+                    .observe(on_bar_button)
+                    .observe(on_cell_drag);
                 x += plate.advance;
             }
         });
@@ -522,9 +651,11 @@ fn on_toggle(
     }
 }
 
-/// What a chat command tells the summon the bar shows.
+/// What is told the summon the bar shows from elsewhere: by a chat command, by its slot.
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CosOrder {
+    /// Open or shut its window.
+    Window,
     Ride,
     Attack,
     Follow,
@@ -543,6 +674,7 @@ impl CosOrder {
     fn cell(self, kind: CosKind, offensive: bool) -> Option<CosBarButton> {
         let pet = kind.is_pet();
         match self {
+            CosOrder::Window => Some(CosBarButton::Info),
             CosOrder::Ride => Some(CosBarButton::BoardToggle),
             CosOrder::Attack => Some(CosBarButton::Attack),
             CosOrder::Follow => Some(CosBarButton::Follow),
@@ -610,12 +742,48 @@ impl CosBar<'_, '_> {
             self.confirm.as_deref_mut(),
         );
     }
+
+    /// Does what the cell with the number `command` does, if the shown summon has one.
+    /// A horse has no cell for recalling, nor a pet for releasing: the number tells them
+    /// apart where the cells' action does not [F OpenVSRO, e404152d5:
+    /// CNIFUnderMenuBar::UseShortcutSlot].
+    fn press_command(&mut self, command: u8) {
+        let Some((status, _)) = self.shown() else {
+            return;
+        };
+        if let Some(slot) = cell_of(status.kind, command) {
+            self.press(slot.action);
+        }
+    }
 }
 
 fn on_bar_button(activate: On<Activate>, cells: Query<&CosBarCell>, mut bar: CosBar) {
     if let Ok(cell) = cells.get(activate.entity) {
         bar.press(cell.0.action);
     }
+}
+
+/// A cell dragged off the bar is carried to a quickslot, where it is the command for whichever
+/// summon is out [F OpenVSRO, e404152d5: CNIFUnderMenuBar::DefaultReject]. It stays while the
+/// pointer is on the cell, so that a click may move a little.
+fn on_cell_drag(
+    mut drag: On<PointerDrag>,
+    cells: Query<(&CosBarCell, &Hovered)>,
+    mut carry: Carry,
+) {
+    drag.propagate(false);
+    let Ok((cell, hovered)) = cells.get(drag.entity) else {
+        return;
+    };
+    if drag.button != PointerButton::Primary || hovered.get() || carry.holds_something() {
+        return;
+    }
+    let command = cell.0.command;
+    carry.lift(
+        SlotAction::Companion { command },
+        None,
+        drag.pointer.position,
+    );
 }
 
 /// Everything a cell needs to act.
@@ -723,31 +891,42 @@ fn dispatch(
     }
 }
 
-/// The keys that the cells' hints name.
-pub fn cos_command_hotkeys(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
-    chat: Option<Res<ChatState>>,
-    mut bar: CosBar,
-) {
-    // Never fire while the player is typing (e.g. the "/board" chat command).
-    if chat.is_some_and(|chat| chat.input_open) {
-        return;
+/// The keys that the cells' hints name, and the cell each one presses.
+const COS_KEYS: [(u16, CosBarButton); 6] = [
+    (KEY_COS_INFO, CosBarButton::Info),
+    (KEY_COS_RIDE, CosBarButton::BoardToggle),
+    (KEY_COS_RELEASE, CosBarButton::Unsummon),
+    // One key for both faces of the switch, as in vanilla: `dispatch`
+    // sends whichever mode the pet is not already in.
+    (KEY_COS_AI_TYPE, CosBarButton::AiMode),
+    (KEY_COS_ATTACK, CosBarButton::Attack),
+    (KEY_COS_FOLLOW, CosBarButton::Follow),
+];
+
+fn add_cos_keys(app: &mut App) -> &mut App {
+    for (option, _) in COS_KEYS {
+        app.add_key_action(KeyAction { option });
     }
-    for (id, action) in [
-        (KEY_COS_INFO, CosBarButton::Info),
-        (KEY_COS_RIDE, CosBarButton::BoardToggle),
-        (KEY_COS_RELEASE, CosBarButton::Unsummon),
-        // One key for both faces of the switch, as in vanilla: `dispatch`
-        // sends whichever mode the pet is not already in.
-        (KEY_COS_AI_TYPE, CosBarButton::AiMode),
-        (KEY_COS_ATTACK, CosBarButton::Attack),
-        (KEY_COS_FOLLOW, CosBarButton::Follow),
-    ] {
-        let key = options.key_for(id);
-        if key.is_some_and(|key| keys.just_pressed(key)) {
+    app
+}
+
+pub fn cos_command_hotkeys(mut presses: MessageReader<KeyActionPressed>, mut bar: CosBar) {
+    for press in presses.read() {
+        if let Some(&(_, action)) = COS_KEYS.iter().find(|(option, _)| press.option == *option) {
             bar.press(action);
         }
+    }
+}
+
+/// A quickslot that holds the command with this number was used. The slot is for the summon
+/// the bar acts on, as the bar's own cell is [F OpenVSRO, e404152d5:
+/// CNIFUnderMenuBar::UseShortcutSlot, CIFCOSManager::RelayToActiveCOSControl].
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompanionOrder(pub u8);
+
+pub fn on_companion_order(mut orders: MessageReader<CompanionOrder>, mut bar: CosBar) {
+    for CompanionOrder(command) in orders.read().copied() {
+        bar.press_command(command);
     }
 }
 
@@ -783,30 +962,17 @@ pub fn update_cos_command_bar(
     mut captions: Query<&mut Text, With<CosBarCaption>>,
 ) {
     let status = bar_subject(&subject, &list, &rider);
-    let mounted = status
-        .as_ref()
-        .is_some_and(|status| rider.0 == Some(status.unique_id));
-    let offensive = status
-        .as_ref()
-        .and_then(|status| state.as_deref().and_then(|s| s.get(status.unique_id)))
-        .is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
+    let (mounted, offensive) = cell_state(status.as_ref(), &rider, state.as_deref());
 
     let mut hint = String::new();
     for (CosBarCell(slot), hovered, mut icon) in &mut cells {
-        let is_other = match slot.action {
-            CosBarButton::BoardToggle => mounted,
-            CosBarButton::AiMode => offensive,
-            _ => false,
-        };
-        let face = slot.other.filter(|_| is_other).unwrap_or(slot.face);
+        let face = slot.face_while(mounted, offensive);
         let wanted = icon_art(&asset_server, face);
         if icon.image != wanted {
             icon.image = wanted;
         }
         if hovered.get() {
-            let key = options.key_for(slot.key).map(key_caption);
-            let hint_text = tables.ui_strings.get_or(face.hint, face.english);
-            hint = hint_text.replace("%s", &key.unwrap_or_default());
+            hint = slot.hint(face, &options, &tables);
         }
     }
 
@@ -832,6 +998,56 @@ pub fn update_cos_command_bar(
     }
 }
 
+/// The quickslots that hold a command show what the bar shows for it: the face of the cell for
+/// the summon the bar acts on, the gray one where there is none or it has no such cell, and the
+/// cell's hint [F OpenVSRO, e404152d5: CIFSlotWithHelp::RefreshSlotIconFromPlayer]. It runs
+/// each frame: the summon changes, is ridden or switches its mode, and none of that touches
+/// the slots.
+///
+/// After the refresh of the bar, which gives such a slot the art of its command before it is
+/// known which summon is out.
+pub fn show_companion_slots(
+    quickslots: Res<QuickSlots>,
+    look: BarLook,
+    (options, tables, asset_server): (Res<GameOptions>, Res<Tables>, Res<AssetServer>),
+    cells: Query<(Entity, &UbSlotCell, &Children, Option<&TooltipSource>)>,
+    special: Query<(Entity, &Children, Option<&TooltipSource>), With<UbSpecialSlotCell>>,
+    mut icons: Query<&mut ImageNode, With<UbSlotIcon>>,
+    mut commands: Commands,
+) {
+    let shown = look.shown();
+    let on_cells = cells
+        .iter()
+        .map(|(cell, column, children, tip)| (cell, quickslots.visible(column.0), children, tip));
+    let on_special = special
+        .iter()
+        .map(|(cell, children, tip)| (cell, quickslots.special, children, tip));
+    for (cell, action, children, tip) in on_cells.chain(on_special) {
+        let face = match action {
+            Some(SlotAction::Companion { command }) => slot_face(command, shown),
+            _ => None,
+        };
+        let Some((slot, face)) = face else {
+            if tip.is_some() {
+                commands.entity(cell).remove::<TooltipSource>();
+            }
+            continue;
+        };
+        let wanted = icon_art(&asset_server, face);
+        for child in children.iter() {
+            if let Ok(mut icon) = icons.get_mut(child) {
+                if icon.image != wanted {
+                    icon.image = wanted.clone();
+                }
+            }
+        }
+        let hint = TooltipSource(Tooltip::plain(slot.hint(face, &options, &tables)));
+        if tip != Some(&hint) {
+            commands.entity(cell).insert(hint);
+        }
+    }
+}
+
 /// Self-registration for the COS command bar (#558). The bar is a child of the
 /// status stack's anchor but its own widget, so it registers its own systems;
 /// it needs no spawn/cleanup pair because [`sync_cos_command_bar`] builds and
@@ -840,15 +1056,19 @@ pub struct CosCommandPlugin;
 
 impl Plugin for CosCommandPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CosBarSubject>()
+        add_cos_keys(app)
+            .init_resource::<CosBarSubject>()
             .add_message::<CosOrder>()
+            .add_message::<CompanionOrder>()
             .add_systems(
                 Update,
                 (
                     sync_cos_command_bar,
                     update_cos_command_bar,
-                    cos_command_hotkeys.run_if(not(text_field_focused)),
+                    cos_command_hotkeys,
                     on_cos_order,
+                    on_companion_order,
+                    show_companion_slots.after(refresh_underbar),
                 )
                     .run_if(crate::scenes::in_playable_world),
             );
@@ -1047,7 +1267,8 @@ mod tests {
     /// a summon of `kind` out and a monster selected.
     fn said(kind: CosKind, act: impl FnOnce(&mut World)) -> String {
         let mut app = App::new();
-        app.init_resource::<CosBarSubject>()
+        add_cos_keys(&mut app)
+            .init_resource::<CosBarSubject>()
             .init_resource::<RiderState>()
             .init_resource::<GameOptions>()
             .init_resource::<ButtonInput<KeyCode>>()
@@ -1056,8 +1277,12 @@ mod tests {
             .add_message::<CosCommand>()
             .add_message::<PetCommand>()
             .add_message::<CosOrder>()
+            .add_message::<CompanionOrder>()
             .insert_resource(ActiveCosList(vec![pet_status(kind)]))
-            .add_systems(Update, (cos_command_hotkeys, on_cos_order));
+            .add_systems(
+                Update,
+                (cos_command_hotkeys, on_cos_order, on_companion_order),
+            );
         let world = app.world_mut();
         let monster = world.spawn(NetworkId(909)).id();
         world.insert_resource(SelectedEntity(Some(monster)));
@@ -1103,6 +1328,7 @@ mod tests {
         use CosKind::{GrabPet, GrowthPet, Transport, Vehicle};
 
         for (order, kind, want) in [
+            (CosOrder::Window, GrowthPet, "open: Info"),
             (CosOrder::Ride, Vehicle, "Board(11)"),
             (CosOrder::Ride, GrowthPet, ""),
             (
@@ -1136,13 +1362,173 @@ mod tests {
         }
     }
 
+    /// A slot with a command does what the cell with its number does, for the summons that
+    /// have the cell: a horse is not called back, nor is a pet let go.
+    #[test]
+    fn a_slot_does_what_the_cell_of_its_command_does() {
+        use CosKind::{Fellow, GrabPet, GrowthPet, Transport, Vehicle};
+
+        for (command, kind, want) in [
+            (0, Vehicle, "open: Info"),
+            (0, Transport, "open: Inventory"),
+            (0, Fellow, ""),
+            (1, Vehicle, "Board(11)"),
+            (1, GrowthPet, ""),
+            (
+                2,
+                GrowthPet,
+                "Attack { unique_id: 11, target_unique_id: 909 }",
+            ),
+            (2, GrabPet, ""),
+            (3, GrabPet, "Follow(11)"),
+            (3, Vehicle, ""),
+            (4, GrabPet, "Unsummon(11)"),
+            (4, Vehicle, ""),
+            (5, Vehicle, "Unsummon(11)"),
+            (5, Transport, "asked: 11"),
+            (5, GrowthPet, ""),
+            (6, GrowthPet, "SetAiMode { unique_id: 11, offensive: true }"),
+            (6, Vehicle, ""),
+            (7, Vehicle, ""),
+        ] {
+            let tell = |world: &mut World| {
+                world.write_message(CompanionOrder(command));
+            };
+            assert_eq!(said(kind, tell), want, "{command} {kind:?}");
+        }
+    }
+
+    /// Every cell can be put on a slot, and a number no cell has cannot.
+    #[test]
+    fn a_slot_has_art_for_each_cell_and_none_for_a_number_without() {
+        for command in 0..=6 {
+            assert!(companion_art(command).is_some(), "{command}");
+        }
+        assert_eq!(companion_art(7), None);
+    }
+
+    /// A slot shows the cell of the summon that is out, in the face the cell has, and grays
+    /// what that summon lacks, or all of it when none is out.
+    #[test]
+    fn a_slot_shows_the_cell_of_the_summon_out_and_grays_what_it_lacks() {
+        use CosKind::{GrowthPet, Vehicle};
+
+        let icon = |command, shown| slot_face(command, shown).map(|(_, face)| face.icon);
+        let on_foot = Some((Vehicle, false, false));
+        let riding = Some((Vehicle, true, false));
+        let pet = |offensive| Some((GrowthPet, false, offensive));
+        assert_eq!(icon(1, on_foot), Some("cos_cmd_embark"));
+        assert_eq!(icon(1, riding), Some("cos_cmd_disembark"));
+        assert_eq!(icon(6, pet(false)), Some("cos_cmd_defensive"));
+        assert_eq!(icon(6, pet(true)), Some("cos_cmd_aggressive"));
+        // A pet has the cell for riding, though nobody rides it.
+        assert_eq!(icon(1, pet(false)), Some("cos_cmd_embark_disable"));
+        // A horse has no cell for attacking, and with none out no kind has a cell.
+        assert_eq!(icon(2, on_foot), Some("cos_cmd_skill_page_disable"));
+        assert_eq!(icon(0, None), Some("cos_cmd_coswindow_disable"));
+        assert_eq!(icon(6, None), Some("cos_cmd_aggressive_disable"));
+        assert_eq!(icon(7, on_foot), None);
+    }
+
+    /// A slot with a command follows the summon the bar acts on, in its face and its hint,
+    /// and has no hint once the command is gone from it.
+    #[test]
+    fn a_slot_with_a_command_follows_the_summon_that_is_out() {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let mut quickslots = QuickSlots::default();
+        quickslots.slots[0] = Some(SlotAction::Companion { command: 1 });
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<Image>()
+            .insert_resource(quickslots)
+            .init_resource::<CosBarSubject>()
+            .init_resource::<RiderState>()
+            .init_resource::<Tables>()
+            .init_resource::<GameOptions>()
+            .insert_resource(ActiveCosList(vec![horse()]))
+            .add_systems(Update, show_companion_slots);
+        let cell = app.world_mut().spawn(UbSlotCell(0)).id();
+        let icon = (UbSlotIcon, ImageNode::default(), ChildOf(cell));
+        let icon = app.world_mut().spawn(icon).id();
+
+        let server = app.world().resource::<AssetServer>().clone();
+        let shown = |app: &mut App| {
+            app.update();
+            let world = app.world();
+            let art = world.get::<ImageNode>(icon).unwrap().image.clone();
+            let hint = world.get::<TooltipSource>(cell).map(|hint| hint.0.clone());
+            (art, hint)
+        };
+        let want = |face: Face, hint: &str| (icon_art(&server, face), Some(Tooltip::plain(hint)));
+
+        assert_eq!(shown(&mut app), want(MOUNT.face, "Mount  ( Home )"));
+        app.insert_resource(RiderState(Some(horse().unique_id)));
+        let dismount = MOUNT.other.unwrap();
+        assert_eq!(shown(&mut app), want(dismount, "Dismount  ( Home )"));
+        app.world_mut().resource_mut::<ActiveCosList>().0.clear();
+        assert_eq!(shown(&mut app), want(MOUNT.grayed(), "Mount  ( Home )"));
+        app.world_mut().resource_mut::<QuickSlots>().slots[0] = None;
+        app.update();
+        assert!(app.world().get::<TooltipSource>(cell).is_none());
+    }
+
+    /// A cell dragged off the bar goes with the pointer as the command it has, once the pointer
+    /// has left it: until then it is a click that moved a little.
+    #[test]
+    fn a_cell_leaves_the_bar_with_the_pointer_as_its_command() {
+        use crate::plugins::hud::inventory::ui::DragGhost;
+        use crate::plugins::hud::underbar::carry::SlotDrag;
+        use bevy::camera::{ImageRenderTarget, NormalizedRenderTarget};
+        use bevy::picking::pointer::{Location, PointerId};
+
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::app::TaskPoolPlugin::default(),
+            bevy::asset::AssetPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .init_resource::<Tables>()
+        .init_resource::<SlotDrag>();
+        app.world_mut().spawn(Camera2d);
+        let cell = app
+            .world_mut()
+            .spawn(CosBarCell(&FOLLOW))
+            .observe(on_cell_drag)
+            .id();
+        let mut drag = |hovered| {
+            let target = ImageRenderTarget {
+                handle: Handle::default(),
+                scale_factor: 1.0,
+            };
+            let location = Location {
+                target: NormalizedRenderTarget::Image(target),
+                position: Vec2::ZERO,
+            };
+            app.world_mut().entity_mut(cell).insert(Hovered(hovered));
+            app.world_mut().trigger(PointerDrag {
+                entity: cell,
+                pointer: Pointer::new(PointerId::Mouse, location),
+                button: PointerButton::Primary,
+                distance: Vec2::X,
+                delta: Vec2::X,
+            });
+            app.world_mut().flush();
+            let mut ghosts = app.world_mut().query::<&DragGhost>();
+            let ghosts = ghosts.iter(app.world()).count();
+            (app.world().resource::<SlotDrag>().action, ghosts)
+        };
+        assert_eq!(drag(true), (None, 0), "still a click");
+        assert_eq!(drag(false), (Some(SlotAction::Companion { command: 3 }), 1));
+    }
+
     /// The hint names the key. Query disjointness is only proven at system init,
     /// too, and a miss is a first-frame panic in GameWorld.
     #[test]
     fn the_hint_tells_what_the_cell_does_and_its_key() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut app = App::new();
-        app.add_plugins(bevy::asset::AssetPlugin::default())
+        add_cos_keys(&mut app)
+            .add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
             .init_resource::<CosBarSubject>()
             .init_resource::<Tables>()

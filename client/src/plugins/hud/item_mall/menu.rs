@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::Activate;
 
+use super::about::Reading;
 use super::buy::Purchase;
 use super::draw::{is_one_of, Drawing};
 use super::model::{ItemMallState, Offer};
@@ -76,7 +77,7 @@ pub fn spawn_menu(
         };
         let mut control = commands.entity(*control);
         control.insert(button).observe(on_button);
-        if matches!(button, MenuButton::TryOn | MenuButton::About) {
+        if button == MenuButton::TryOn {
             control.insert(InteractionDisabled);
         }
     }
@@ -128,10 +129,7 @@ pub fn place_menu(
     }
     let reserve = menu.reserve.and_then(|words| texts.get_mut(words).ok());
     if let (Some(place), Some(mut words)) = (picked, reserve) {
-        words.0 = with.word(match state.reserved.contains(&place) {
-            true => "UIIT_STT_SILKMALL_DEL",
-            false => "UIIT_STT_SILKMALL_DO_ZZIM",
-        });
+        words.0 = with.word(state.reserve_key(place));
     }
     menu.offer = now;
 }
@@ -142,6 +140,7 @@ fn on_button(
     menus: Query<&Menu>,
     mut state: ResMut<ItemMallState>,
     mut purchase: ResMut<Purchase>,
+    mut reading: ResMut<Reading>,
 ) {
     let (Ok(button), Ok(menu)) = (buttons.get(press.entity), menus.single()) else {
         return;
@@ -151,15 +150,8 @@ fn on_button(
     };
     match button {
         MenuButton::Buy => purchase.0 = Some(offer.clone()),
-        MenuButton::Reserve => {
-            let reserved = &mut state.reserved;
-            match reserved.iter().position(|place| *place == offer.place) {
-                Some(at) => {
-                    reserved.remove(at);
-                }
-                None => reserved.push(offer.place),
-            }
-        }
-        MenuButton::TryOn | MenuButton::About => {}
+        MenuButton::About => reading.0 = Some(offer.clone()),
+        MenuButton::Reserve => state.reserve(offer.place),
+        MenuButton::TryOn => {}
     }
 }

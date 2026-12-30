@@ -33,9 +33,8 @@ pub(crate) fn register(r: &mut Registrar) {
     );
     r.foes(CharacterDied::FREE_BATTLE, foes);
     r.bars_attack(|world, by, target| {
-        let [own, other] = [by, target].map(|uid| worn(world, id(world, uid)));
-        let together = own.is_some() && own == other && !foes(world, by, target);
-        together.then_some(SAME_CAPE)
+        let together = foes(world, by, target) == Some(false);
+        (together && !world.foes(by, target)).then_some(SAME_CAPE)
     });
     r.bars_logout(|world, uid| {
         let caped = worn(world, id(world, uid)).is_some();
@@ -43,7 +42,7 @@ pub(crate) fn register(r: &mut Registrar) {
     });
 }
 
-/// Who wears the same cape is not attacked [F OpenVSRO, e404152d5].
+/// Who wears the same cape is not attacked, but for a stronger strife [F OpenVSRO, e404152d5].
 const SAME_CAPE: u16 = 0x3020;
 
 /// The capes the characters wear, by their ids in the store.
@@ -101,7 +100,8 @@ fn request(world: &mut World, session: SessionId, request: CapeRequest) -> Resul
     Ok(())
 }
 
-/// Whether the character `uid` neither walks, fights, casts, rides nor trades.
+/// Whether the character `uid` neither walks, fights, casts, rides nor trades, and is not in the
+/// war for a fortress.
 fn keeps_still(world: &World, uid: u32) -> bool {
     /// It trades or is at a stall, has one, or looks for one.
     const TRADES: [u8; 3] = [2, 4, 7];
@@ -110,6 +110,7 @@ fn keeps_still(world: &World, uid: u32) -> bool {
         && !fights(world, uid)
         && !casts(world, uid)
         && !world.rides(uid)
+        && !world.in_war(uid)
         && !TRADES.contains(&world.occupation(uid))
 }
 
@@ -146,13 +147,8 @@ fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
 
 /// Whoever wears a cape is an enemy of all in another one, and in yellow also of the
 /// others in yellow.
-fn foes(world: &World, a: u32, b: u32) -> bool {
-    let cape = |uid| {
-        let player = world.player(uid)?;
-        worn(world, player.character.id)
-    };
-    match (cape(a), cape(b)) {
-        (Some(a), Some(b)) => a != b || a == Cape::Yellow,
-        _ => false,
-    }
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
+    let cape = |uid| worn(world, world.player(uid)?.character.id);
+    let (a, b) = (cape(a)?, cape(b)?);
+    Some(a != b || a == Cape::Yellow)
 }

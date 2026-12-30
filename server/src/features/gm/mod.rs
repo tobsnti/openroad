@@ -123,8 +123,5 @@ fn carry_out(world: &mut World, uid: u32, command: GmCommand) -> Outcome {
 /// The character `name` with its unique id, if it is in the game. Capitals make
 /// no other name.
 fn named<'a>(world: &'a World, name: &str) -> Result<(u32, &'a Player), u16> {
-    let id = world.character_named(name).ok_or(gm_error::NOBODY)?;
-    let mut players = world.players();
-    let found = players.find(|(_, player)| player.character.id == id);
-    found.ok_or(gm_error::NOBODY)
+    world.player_named(name).ok_or(gm_error::NOBODY)
 }

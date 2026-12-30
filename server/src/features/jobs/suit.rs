@@ -1,10 +1,11 @@
 //! The suit of a job, which it takes a while to put on or off. To those who come to
 //! see its wearer, that is a trader, a thief or a hunter with an alias for a name.
-//! In a fight neither the suit comes off nor its wearer out of the game. With a transport
-//! out it stays on. Other modules may mind the change too ([`Registrar::bars_suit`]).
+//! In a fight, with a transport out and when it was only just put on it stays on. Other
+//! modules may mind the change too ([`Registrar::bars_suit`]).
 
-use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
-use packets::agent::ingame::LOGOUT_ERROR_IN_BATTLE;
+use std::collections::BTreeMap;
+
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::inventory::InventoryMoveRequest;
 use packets::agent::job::Job;
 use sro_textdata::itemdata::ItemDataRow;
@@ -12,14 +13,15 @@ use sro_textdata::itemdata::ItemDataRow;
 use super::{career, character, safe_trade};
 use crate::features::combat::api::fights;
 use crate::features::inventory::api::{exchange, finish_move, in_slot};
-use crate::outfit::{self, in_suit, SUIT_SLOT};
+use crate::outfit::{self, in_suit, wears_cape, SUIT_SLOT};
 use crate::registrar::Registrar;
-use crate::sight;
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::World;
 
 const NOTHING_THERE: u16 = 0x1809;
 const NOT_A_SUIT: u16 = 0x180E;
 const WEARS_ONE: u16 = 0x1846;
+const JUST_PUT_ON: u16 = 0x1847;
 const FIGHTS: u16 = 0x1848;
 const HAS_TRANSPORT: u16 = 0x185A;
 const OTHER_JOB: u16 = 0x189E;
@@ -30,28 +32,47 @@ const CANNOT_WEAR: u16 = 0x18A3;
 const RIDES: u16 = 0x18CA;
 
 pub(super) fn register(r: &mut Registrar) {
+    r.state::<StayOn>();
     r.worn_slot(SUIT_SLOT, change);
     r.look(look);
-    r.bars_logout(|world, uid| {
-        let in_suit = in_suit(character(world, uid));
-        (in_suit && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
-    });
+}
+
+/// For how long a suit stays on once it is, in seconds [F OpenVSRO, e404152d5].
+const STAYS_ON: u64 = 10;
+
+/// The step from which on a suit that was just put on comes off again, by the ids of
+/// the characters in the store: a teleport does not change it.
+#[derive(Default)]
+struct StayOn(BTreeMap<u32, u64>);
+
+/// The character `uid` has just put its suit on.
+fn stay_on(world: &mut World, uid: u32) {
+    let id = character(world, uid).id;
+    let now = world.steps();
+    let suits = &mut world.state_mut::<StayOn>().0;
+    suits.retain(|_, until| *until > now);
+    suits.insert(id, now + STAYS_ON * STEPS_PER_SECOND);
 }
 
 /// The character `uid` begins to put its suit on or to take it off, unless
 /// something is in its way. When its time is up, that is looked at again.
 fn change(world: &mut World, uid: u32, request: InventoryMoveRequest) -> Result<(), u16> {
     may_change(world, uid, &request)?;
-    outfit::begin(world, uid, outfit::SUIT, |world, uid| {
+    let goes_on = request.target == SUIT_SLOT;
+    outfit::begin(world, uid, outfit::SUIT, move |world, uid| {
         let may = may_change(world, uid, &request);
-        if may.is_ok() && request.target != SUIT_SLOT {
+        let changes = may.is_ok();
+        if changes && !goes_on {
             safe_trade::end(world, uid);
         }
-        let changes = may.is_ok();
         finish_move(world, uid, may.map(|()| request));
-        if changes {
-            world.tell_owner_job(uid);
+        if !changes {
+            return;
         }
+        if goes_on {
+            stay_on(world, uid);
+        }
+        world.changed_suit(uid);
     });
     Ok(())
 }
@@ -82,7 +103,16 @@ fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result
     } else {
         let fights = fights(world, uid).then_some(FIGHTS);
         let has_transport = world.cargo(uid).is_some().then_some(HAS_TRANSPORT);
-        unless(&[rides, fights, has_transport, others_mind, on_battlefield])?;
+        let until = world.state::<StayOn>().0.get(&c.id);
+        let stays_on = until.is_some_and(|until| *until > world.steps());
+        unless(&[
+            rides,
+            fights,
+            has_transport,
+            stays_on.then_some(JUST_PUT_ON),
+            others_mind,
+            on_battlefield,
+        ])?;
         false
     };
     exchange(world, uid, request)?;
@@ -93,16 +123,6 @@ fn may_change(world: &World, uid: u32, request: &InventoryMoveRequest) -> Result
 fn unless(obstacles: &[Option<u16>]) -> Result<(), u16> {
     let first = obstacles.iter().flatten().next();
     first.map_or(Ok(()), |code| Err(*code))
-}
-
-/// As the others are shown it.
-fn wears_cape(world: &World, uid: u32) -> bool {
-    let player = world.player(uid);
-    let player = player.expect("a character in the game has a player");
-    match sight::character(world, uid, player).kind {
-        SpawnKind::Player { bytes, .. } => bytes.pvp_cape != 0,
-        _ => false,
-    }
 }
 
 fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {

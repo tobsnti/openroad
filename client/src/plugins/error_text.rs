@@ -29,6 +29,8 @@ pub enum Refusal {
     SkillWithdrawal(u16),
     Stall(u16),
     Interaction(u16),
+    Fortress(u16),
+    FortressReturn(u16),
     Logout(u16),
     Guild(u16),
     Action(u16),
@@ -56,6 +58,8 @@ impl Refusal {
             Refusal::SkillWithdrawal(code) => (SKILL_WITHDRAWAL, code),
             Refusal::Stall(code) => (STALL, code),
             Refusal::Interaction(code) => (INTERACTION, code),
+            Refusal::Fortress(code) => (FORTRESS, code),
+            Refusal::FortressReturn(code) => (FORTRESS_RETURN, code),
             Refusal::Logout(code) => (LOGOUT, code),
             Refusal::Guild(code) => (GUILD, code),
             Refusal::Action(code) => (ACTION, code),
@@ -190,6 +194,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot add the selected item because the exchange window is full.",
     },
     ErrorRow {
+        code: 0x1823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_DEAL_FAIL_NON_ITEM",
+        fallback: "Trade cannot be carried out because there is no item to be traded.",
+    },
+    ErrorRow {
         code: 0x1826,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_TIMEOUT",
@@ -302,6 +312,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_SWAP_JOBITEM",
         fallback: "Have to unequip the previous job item before wearing a new job item.",
+    },
+    ErrorRow {
+        code: 0x1847,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_JOBCHANGE_COMPLETE",
+        fallback: "Cannot unequip job equipment for 10 seconds after wearing it.",
     },
     ErrorRow {
         code: 0x1848,
@@ -472,6 +488,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1885,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_TELEPOS",
+        fallback: "Cannot find the place where you selected as recall point.",
+    },
+    ErrorRow {
+        code: 0x1886,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_DIEDPOS",
+        fallback: "Cannot find the place where you died.",
+    },
+    ErrorRow {
         code: 0x1887,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_THE_DEAD_CAN_USE_RESURRECT_SCROLL",
@@ -488,6 +516,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_CHAR_DEAD",
         fallback: "Cannot the use selected item while dead.",
+    },
+    ErrorRow {
+        code: 0x1892,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CHAR_SKIN_ERR_ARMOR",
+        fallback: "To transgend your character, you must first unarm and empty your equipment and extended equipment slots(avatar slots).",
     },
     ErrorRow {
         code: 0x1894,
@@ -562,6 +596,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "At the moment there is no selling of bargain priced special goods.",
     },
     ErrorRow {
+        code: 0x18B0,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_QUEST_NOTCOMPLETE",
+        fallback: "Have not completed trade related quest.",
+    },
+    ErrorRow {
         code: 0x18B1,
         shown: Shown::Both,
         key: "UIIT_MSG_COSPETERR_CANT_MOVETO_SUMITEM",
@@ -598,16 +638,90 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The selected item is unusable.",
     },
     ErrorRow {
+        code: 0x18BB,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ITEM_RIGHT_LIMIT",
+        fallback: "You are not qualified to use the item.",
+    },
+    ErrorRow {
+        code: 0x18BC,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ITEM_RIGHT_LIMIT",
+        fallback: "You are not qualified to use the item.",
+    },
+    ErrorRow {
+        code: 0x18BD,
+        shown: Shown::Line,
+        key: "UIIT_MSG_UNION_NOT_ERROR",
+        fallback: "The command cannot be carried out because you are not under union state.",
+    },
+    ErrorRow {
+        code: 0x18BF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_REUSE_DELAY",
+        fallback: "Still have time to reuse the item.",
+    },
+    ErrorRow {
+        code: 0x18C1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_RECALL_ERROR",
+        fallback:
+            "Currently guild member recall will not work, or guild members are unable to return.",
+    },
+    ErrorRow {
+        code: 0x18C2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_RECALL_ERROR",
+        fallback:
+            "Currently guild member recall will not work, or guild members are unable to return.",
+    },
+    ErrorRow {
         code: 0x18C4,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_STORE_BUY_LIMIT",
         fallback: "You are not qualified to purchase the item.",
     },
     ErrorRow {
+        code: 0x18C5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_LACK_GP",
+        fallback: "Item cannot be purchased due to lack of guild points.",
+    },
+    ErrorRow {
+        code: 0x18C7,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_RECALL_LIMIT",
+        fallback: "Guild member recall scroll can only be used at towns.",
+    },
+    ErrorRow {
+        code: 0x18C9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_SAME_SUMMON_LIMIT",
+        fallback: "A different mercenary cannot be summoned at the moment because a guild mercenary has already been summoned.",
+    },
+    ErrorRow {
         code: 0x18CA,
         shown: Shown::Line,
         key: "UIIT_MSG_JOBITEM_WEAR_ERR_RIDE",
         fallback: "When using transport/movement methods you cannot equip/unequip job items.",
+    },
+    ErrorRow {
+        code: 0x18CB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_NOT_RIGHT",
+        fallback: "You do not have the authority to purchase or use.",
+    },
+    ErrorRow {
+        code: 0x18D1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_SPECIALTY_ERR_TRADESHOP",
+        fallback: "You cannot purchase bargain priced special goods because 10 minutes have not passed since the purchase of bargain priced special goods.",
+    },
+    ErrorRow {
+        code: 0x18D2,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_RACE_DIFFERENT",
+        fallback: "Only guild mercenaries the same race as guild master can be summoned.",
     },
     ErrorRow {
         code: 0x18D3,
@@ -622,10 +736,95 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Selected item cannot be purchased due to insufficient amount of honor points.",
     },
     ErrorRow {
+        code: 0x18D6,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18D7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18D8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
         code: 0x18DA,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+    ErrorRow {
+        code: 0x18E2,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_FORTPERIOD",
+        fallback: "The items can be used only during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18E3,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_ONLY_ATTGUILD",
+        fallback: "Defending guild is not allowed to use this item.",
+    },
+    ErrorRow {
+        code: 0x18E5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
+    },
+    ErrorRow {
+        code: 0x18E6,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x18E8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTBUILD",
+        fallback: "You are not allowed to install more structures.",
+    },
+    ErrorRow {
+        code: 0x18EB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
+        fallback:
+            "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18EF,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NUMLIMIT",
+        fallback: "You are not allowed to assign the guards and the obstacles exceeding the defined quota.",
+    },
+    ErrorRow {
+        code: 0x18F1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_ALREADY_BUILD",
+        fallback: "The structure has already been installed.",
+    },
+    ErrorRow {
+        code: 0x18F4,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
+        code: 0x18F5,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ITEM_USE_REVERSE_PORTAL_RETRUN_TO_INS",
+        fallback: "Unable to use that item at this area.",
+    },
+    ErrorRow {
+        code: 0x18FE,
+        shown: Shown::Line,
+        key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
+        fallback: "Limit is reached, unable to use it.",
     },
 ];
 
@@ -634,8 +833,9 @@ const NOT_TO_THE_ROC: &str =
     "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
 
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
-/// (0x703E) and their kin. The rows are the codes with a text that the original
-/// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
+/// the other side refuses. The rows are the codes with a text that the original
+/// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
 /// `0x1C0F`) have none in the original either.
 const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
@@ -705,6 +905,30 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
     },
     ErrorRow {
+        code: 0x1C1A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ENTRANCE_FORTRESS_FAIL_01",
+        fallback: "It is not allowed to enter the fortress wearing the uniform indicating your job.",
+    },
+    ErrorRow {
+        code: 0x1C1B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_04",
+        fallback: "There are too many people inside the fortress, so you can't enter. Retry later.",
+    },
+    ErrorRow {
+        code: 0x1C1C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ENTRANCE_FORTRESS_FAIL_02",
+        fallback: "The fortress-owning guild member or the guild members applied for the fortress war are only allowed to enter the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x1C1E,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_ETC_ERR_CANT_ENTER_5MINBEFORE",
+        fallback: "It is allowed to enter the fortress five minutes after temporarily occupying the fortress.",
+    },
+    ErrorRow {
         code: 0x1C20,
         shown: Shown::Both,
         key: "UIIT_MSG_NEWBIE_RETURN_LV20_OVER",
@@ -729,11 +953,247 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: NOT_TO_THE_ROC,
     },
     ErrorRow {
+        code: 0x1C25,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_OUT_OF_REQUIRED_NUMBER_FOR_TELEPORT",
+        fallback: "Max number is reached therefore unable to enter.",
+    },
+    ErrorRow {
+        code: 0x1C26,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_MENU_ERROR_UNIONMEMBER",
+        fallback: "Only members are able to use this.",
+    },
+    ErrorRow {
+        code: 0x1C2B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FLAGWAR_GAME_JOB_NOT_ENTER",
+        fallback: "Cannot enter while in Free PvP mode or wearing Job outfit.",
+    },
+    ErrorRow {
+        code: 0x1C2C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_01",
+        fallback: "Unable to move. Level requirement does not match.",
+    },
+    ErrorRow {
+        code: 0x1C2D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_04",
+        fallback: "Team ratio does not match. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_03",
+        fallback: "Character is not wearing Job suit. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_02",
+        fallback: "Has no right to move on.",
+    },
+    ErrorRow {
+        code: 0x1C30,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_RIDE",
+        fallback: "Unable to use teleport while using COS.",
+    },
+    ErrorRow {
         code: 0x1C31,
         shown: Shown::Line,
         key: "UIIT_MSG_INSTANCEDUNGEON_ERROR_MSG_02",
         fallback:
             "You are already inside of instance dungeon. Therefore unable to enter other dungeon.",
+    },
+    ErrorRow {
+        code: 0x1C32,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_GOD_LIMIT_TIME",
+        fallback: "Unable to enter instance dungeon, because re-entering time limit is not over.",
+    },
+];
+
+/// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
+/// the application for the war, of the tax, of the gates and of what is taken down; the codes of
+/// the other requests come with them.
+/// The original's server refuses a request that went to the wrong official with 0x283A, which
+/// the original's client has no text for [F OpenVSRO, e404152d5].
+const FORTRESS: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x0003,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVALID_TARGET",
+        fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x2806,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
+    },
+    ErrorRow {
+        code: 0x2807,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_ONLYGUILDMASTER_ACTION",
+        fallback: "The action is allowed to the chief of the guild only.",
+    },
+    ErrorRow {
+        code: 0x2808,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_01",
+        fallback: "Business relevant to tax is not allowed in this period.",
+    },
+    ErrorRow {
+        code: 0x280B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_NOTJOINGUILD",
+        fallback: "You haven't joined the guild.",
+    },
+    ErrorRow {
+        code: 0x280C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_TOOLESSGUILDLV",
+        fallback: "The guild level is insufficient.",
+    },
+    ErrorRow {
+        code: 0x280D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_TOOLESSGUILDMB",
+        fallback: "Number of the guild member is insufficient.",
+    },
+    ErrorRow {
+        code: 0x280F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
+        fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x2810,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_03",
+        fallback: "You have already applied for the fortress war.",
+    },
+    ErrorRow {
+        code: 0x2811,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_ALREADYPOSSESSFORT",
+        fallback: "The guild member owns a fortress.",
+    },
+    ErrorRow {
+        code: 0x2812,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_WRONGALLIANCE",
+        fallback: "Wrong alliance relation",
+    },
+    ErrorRow {
+        code: 0x2814,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_02",
+        fallback: "It is not the period for application for fortress war.",
+    },
+    ErrorRow {
+        code: 0x2815,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_02",
+        fallback: "Incorrect tax rate",
+    },
+    ErrorRow {
+        code: 0x2838,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_03",
+        fallback: "You are not allowed to change the tax rate to an identical rate.",
+    },
+    ErrorRow {
+        code: 0x2813,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_01",
+        fallback: "There is no data of application for fortress war.",
+    },
+    ErrorRow {
+        code: 0x2827,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x2828,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x283C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x2829,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_03",
+        fallback: "The structure is not available of targeting.",
+    },
+    ErrorRow {
+        code: 0x282A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_04",
+        fallback: "The behaviors are allowed to the fortress flags and the guards only.",
+    },
+    ErrorRow {
+        code: 0x282B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_05",
+        fallback: "The behaviors are allowed to the command post and the obstacles.",
+    },
+    ErrorRow {
+        code: 0x282C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+];
+
+/// Category 31 — the way back to the fortress that the guild holds, refused by 0xB05D. The
+/// refusal that a vSRO server gave to a probe, 1 [V capture, peer vSRO], has no text in the
+/// original either.
+const FORTRESS_RETURN: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x7C06,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_02",
+        fallback: "Cannot return to the fortress wearing the uniform indicating your job.",
+    },
+    ErrorRow {
+        code: 0x7C07,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_03",
+        fallback: "Cannot return to the fortress if there is no occupied fortress.",
+    },
+    ErrorRow {
+        code: 0x7C08,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_01",
+        fallback: "Cannot to return to the fortress yet.",
     },
 ];
 
@@ -866,6 +1326,48 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
         fallback: "Can only be used within music play area.",
+    },
+    ErrorRow {
+        code: 0x303C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CANT_ATTACK_ALLYGUILD",
+        fallback: "It is not allowed to attack the allied guild during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x303E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_DEFGUILD",
+        fallback: "It is allowed to attack the defending guild only.",
+    },
+    ErrorRow {
+        code: 0x303F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_ATTGUILD",
+        fallback: "It is allowed to attack the siege guild only.",
+    },
+    ErrorRow {
+        code: 0x3040,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTDESTROYGUARD",
+        fallback: "It is not allowed to attack the heart of the fortress since all of the guard towers forming the seal has not been destroyed.",
+    },
+    ErrorRow {
+        code: 0x3041,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ONLYPERIODFORT",
+        fallback: "It is not allowed to attack the fortress structures in any period other than the fortress war.",
+    },
+    ErrorRow {
+        code: 0x3042,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_WRONGTARGET",
+        fallback: "Invalid target",
+    },
+    ErrorRow {
+        code: 0x3046,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_DELAYTIME",
+        fallback: "It is not allowed to attack the heart of the fortress, since the seal of the heart is now being released.",
     },
 ];
 
@@ -1143,6 +1645,14 @@ const STALL: &[ErrorRow] = &[
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
     },
+    // The client's own refusal of a stall while the box of alchemy is open, which no server sends
+    // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].
+    ErrorRow {
+        code: 0x5416,
+        shown: Shown::Line,
+        key: "UIIT_MSG_REINFORCERR_CANNOT_OPEN_FLEAMARKET",
+        fallback: "Cannot open a shop while conducting alchemy.",
+    },
 ];
 
 /// Category 15 — a logout, or the end of its countdown, refused by 0xB005 or
@@ -1251,13 +1761,13 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Cannot promote the guild anymore",
     },
     ErrorRow {
-        code: 0x4C22,
+        code: GUILD_NO_NOTICE_TITLE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
         fallback: "The title has no entry.",
     },
     ErrorRow {
-        code: 0x4C23,
+        code: GUILD_NO_NOTICE_TEXT,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
         fallback: "The title has no entry.",
@@ -1378,6 +1888,14 @@ const GUILD: &[ErrorRow] = &[
         key: "UIIT_MSG_GUILD_ERROR_BREAK_WAR",
         fallback: "Cannot disband the guild during a war",
     },
+    // Who asks for the storage reads the name of the member instead (`hud::guild_storage`).
+    ErrorRow {
+        code: 0x4C48,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_INTERRUPT",
+        fallback:
+            "Guild member is using guild storage, so corresponding command cannot be carried out.",
+    },
     ErrorRow {
         code: 0x4C4A,
         shown: Shown::Both,
@@ -1391,16 +1909,145 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Max allowed number of union chatting privileges is full.",
     },
     ErrorRow {
+        code: 0x4C4C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_USE_ING",
+        fallback:
+            "At the moment corresponding guild member is using guild storage, so authority cannot be changed.",
+    },
+    ErrorRow {
         code: GUILD_NICKNAME_NOT_ALLOWED,
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_ERROR_NAME_GRANT_SPECIAL_LETTER",
         fallback: "The current name is invalid because it includes special or invalid letters",
     },
     ErrorRow {
+        code: GUILD_TOO_LOW_FOR_ABILITIES,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: GUILD_TWO_ABILITIES,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_OVER",
+        fallback: "Only 2 abilities can be added to a mercenary, so no more can be added.",
+    },
+    ErrorRow {
+        code: GUILD_HAS_THE_ABILITY,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_ABILITY_SELECT_ERROR",
+        fallback: "The ability has already been added. Choose another ability.",
+    },
+    ErrorRow {
+        code: 0x4C55,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_SOLDIER_LEAVE_MASTER_ERROR",
+        fallback: "When guild mercenary is summoned, guild master cannot pass its authority.",
+    },
+    ErrorRow {
+        code: 0x4C56,
+        shown: Shown::Both,
+        key: "UIIT_CTL_GUILD_JOIN_JOB_ERROR",
+        fallback: "Guild registration cannot be proceeded when job item is equipped.",
+    },
+    ErrorRow {
+        code: 0x4C57,
+        shown: Shown::Both,
+        key: "UIIT_CTL_GUILD_CREATE_JOB_ERROR",
+        fallback: "Guild creation cannot be proceeded when job item is equipped.",
+    },
+    ErrorRow {
+        code: 0x4C58,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_04",
+        fallback: "You are not allowed to change the position of the chief of the guild.",
+    },
+    ErrorRow {
+        code: 0x4C59,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_03",
+        fallback: "The concerned position has already been provided to other member of the guild.",
+    },
+    ErrorRow {
+        code: 0x4C5A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_02",
+        fallback: "No position is provided since you have already been provided with a position.",
+    },
+    ErrorRow {
+        code: 0x4C5B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
+    },
+    ErrorRow {
+        code: 0x4C5C,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_06",
+        fallback: "The guild member bears no position.",
+    },
+    ErrorRow {
+        code: 0x4C5D,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_01",
+        fallback: "No position is provided while you are participating in the fortress war.",
+    },
+    ErrorRow {
         code: 0x4C60,
         shown: Shown::Both,
         key: "UIIT_STT_ERR_COMMON_TOO_FAR",
         fallback: "The object is too far.",
+    },
+    // A guild with a part in the war for a fortress. The original has the text of 0x4C71 for all
+    // of them; three have one of their own in its data, which says what the matter is.
+    ErrorRow {
+        code: 0x4C70,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_DISSOLUTION_POSFORTGUILD_ERROR",
+        fallback: "A guild owning a fortress is not allowed to disassemble.",
+    },
+    ErrorRow {
+        code: 0x4C71,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C72,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C73,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C74,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ERROR_BREAK_SIEGE",
+        fallback: "Cannot disband the guild during siege warfare",
+    },
+    ErrorRow {
+        code: 0x4C75,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C76,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_ERROR_GUILD_EXIT_SIEGE",
+        fallback: "Cannot leave the alliance during the seige.",
+    },
+    ErrorRow {
+        code: 0x4C77,
+        shown: Shown::Both,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
     },
     ErrorRow {
         code: 0x5008,
@@ -1419,11 +2066,19 @@ pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
+pub const GUILD_NO_NOTICE_TITLE: u16 = 0x4C22;
+pub const GUILD_NO_NOTICE_TEXT: u16 = 0x4C23;
 /// The master that declares a war has not the gold it wants to lay down, which a
 /// box tells it in two lines (`net::guild::war`).
 pub const GUILD_NO_STAKE: u16 = 0x4C43;
+/// The notice of an academy has no title or no text.
+pub const ACADEMY_NO_NOTICE: u16 = 0x6817;
 /// A nickname has more than 12 letters, or some that no name may have.
 pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
+/// A guild below level 4 gives its mercenaries no abilities.
+pub const GUILD_TOO_LOW_FOR_ABILITIES: u16 = 0x4C52;
+pub const GUILD_TWO_ABILITIES: u16 = 0x4C53;
+pub const GUILD_HAS_THE_ABILITY: u16 = 0x4C54;
 
 /// Category 25 — an object action refused by a failed 0xB074. The original's
 /// client lets the player follow while a transport is out; the server refuses
@@ -1584,7 +2239,7 @@ const LETTER: &[ErrorRow] = &[
         fallback: "Failed to send the note",
     },
     ErrorRow {
-        code: 0x6414,
+        code: LETTER_BOX_FULL,
         shown: Shown::Notice,
         key: "UIIT_MSG_LETTERERR_FULLLETTERBOX",
         fallback: "You cannot receive a note anymore because your box is full.",
@@ -1594,6 +2249,8 @@ const LETTER: &[ErrorRow] = &[
 /// The category-20 code the write window raises: what the server says of a text
 /// that is too long.
 pub const LETTER_NOT_SENT: u16 = 0x6410;
+/// The category-20 code for a receiver whose letter box is full.
+pub const LETTER_BOX_FULL: u16 = 0x6414;
 
 /// A cape of the free battle refused, by 0xB516, or by the client with one of
 /// its codes. They are no category in the original: its handler of 0xB516 names
@@ -1666,6 +2323,30 @@ const NOTICE: &[ErrorRow] = &[
         key: "UIIT_MSG_SPECIALTY_ANNOUNCE_SELL_END",
         fallback: "Special trader shops with Bargain goods has ended.",
     },
+    ErrorRow {
+        code: 0x0C10,
+        shown: Shown::Both,
+        key: "UIIT_TQ_F4_TELEPORT_OPEN",
+        fallback: "Gate of Sarin Tribe has opened.",
+    },
+    ErrorRow {
+        code: 0x0C11,
+        shown: Shown::Both,
+        key: "UIIT_TQ_F4_TELEPORT_CLOSE",
+        fallback: "Gate of Sarin Tribe has closed.",
+    },
+    ErrorRow {
+        code: 0x0C12,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_APPEAR",
+        fallback: "Gate of Roc Ruler is now open.",
+    },
+    ErrorRow {
+        code: 0x0C13,
+        shown: Shown::Both,
+        key: "UIIT_MSG_QUEST_ROC_DISAPPEAR",
+        fallback: "Gate of Roc Ruler is now close.",
+    },
 ];
 
 /// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3, 0xB0E5
@@ -1731,6 +2412,12 @@ const JOB: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_JOBINFO_OLD_NOTEXIST",
         fallback: "There is no past job information.",
+    },
+    ErrorRow {
+        code: job_error::ON_QUEST,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_WITHD_ERR_QUEST",
+        fallback: "You are unble to withdraw from job guild during association quest.",
     },
 ];
 
@@ -1886,7 +2573,7 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Requested operation has failed.",
     },
     ErrorRow {
-        code: 0x6817,
+        code: ACADEMY_NO_NOTICE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_COMMON_NOTEXIST",
         fallback: "You have no notes.",
@@ -1940,10 +2627,40 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Forced graduation is possible from level 41.",
     },
     ErrorRow {
+        code: 0x6823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_JOB_DRESS",
+        fallback: "Registration is not possible during equipment and unequipment of job items.",
+    },
+    ErrorRow {
+        code: 0x6825,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_ALREADY_OPEN",
+        fallback: "Academy has already been established.",
+    },
+    ErrorRow {
+        code: 0x6826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_NOT_INFORMATION",
+        fallback: "No Academy information has been registered.",
+    },
+    ErrorRow {
         code: 0x6828,
         shown: Shown::Line,
         key: "UIIT_MSG_TC_ERROR_STUDENT_COUNT_OVER",
         fallback: "You have exceeded maximum number of Apprentice.",
+    },
+    ErrorRow {
+        code: 0x6829,
+        shown: Shown::Line,
+        key: "UIIT_STT_TC_BAN_MACHING_ERROR",
+        fallback: "To ban, you must first delete your matching registration.",
+    },
+    ErrorRow {
+        code: 0x682A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_TC_ERROR_INVITE_TYPE_DIFFERENT",
+        fallback: "Cannot join due to different recruitment type.",
     },
 ];
 

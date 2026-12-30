@@ -17,10 +17,36 @@ use crate::command::WindowId;
 pub trait WindowSpec: Send + Sync + 'static {
     const ID: WindowId;
     const LAYOUT: LayoutRef;
+    /// A layout file of our own (`or_login.txt`) whose section of the same name
+    /// places controls of the original's file ([`sro_layout::places`]).
+    const PLACES: Option<&'static str> = None;
+    /// The block of `ginterface.txt` that gives the window its frame, size and
+    /// title, by name (`GDR_GUILDSTORAGEROOM`). A class with one block needs
+    /// none; a class with several (`CIFStorageRoom`: the warehouse and the
+    /// guild's) has to name its own.
+    const REGISTER: Option<&'static str> = None;
+    /// What the window's place counts from.
+    const PLACE: WindowPlace = WindowPlace::Design;
     /// The feature's model; a window has no view type of its own.
     type Zustand: Resource;
     /// Pure: reads only `z`, writes only `b`.
     fn bind(z: &Self::Zustand, b: &mut Bind);
+}
+
+/// What a window's place counts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowPlace {
+    /// The original's design space, from its top left corner (the register's
+    /// place, else the section's, else its middle).
+    Design,
+    /// The middle of the screen: the place of the section is how far the
+    /// window stands from there. For the pre-game screens, which the original
+    /// places by program on whatever screen it has.
+    ScreenCenter,
+    /// The whole screen: the section is the original's screen (a loading
+    /// screen, `0,0,1600,1200`), scaled from our screen's middle until all of
+    /// it fits, with bars on the longer axis.
+    Contain,
 }
 
 /// Where a window's layout comes from.
@@ -28,6 +54,13 @@ pub trait WindowSpec: Send + Sync + 'static {
 pub enum LayoutRef {
     /// A row of `assets/ui/class_layouts.tsv` (`"CIFExchange"`).
     Class(&'static str),
+    /// A section of the file a row of `class_layouts.tsv` names, for a class
+    /// whose file holds several windows (`CPSTitle`, `pstitle.txt`: `Login`,
+    /// `Server`, …), where the row has no section.
+    ClassSection {
+        class: &'static str,
+        section: &'static str,
+    },
     /// A section of a layout file (`("or_login.txt", "Create")`).
     File {
         file: &'static str,

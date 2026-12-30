@@ -10,17 +10,18 @@
 use bevy::prelude::*;
 use packets::agent::ingame::FalconStrike;
 
-use super::cast::{model_shot_rotation, spawn_impact_effect, EFFECT_MID_HEIGHT, SRO_MIRROR};
+use super::cast::{spawn_impact_effect, EFFECT_MID_HEIGHT, SRO_MIRROR};
+use super::flight::facing;
 use super::status::ActiveBuffs;
-use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
+use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
 use crate::plugins::combat::{DamagePopup, Dying, Fallen, HitcountSet};
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
 use crate::plugins::hud::head::Head;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::player::{BodyAnim, Player};
 
-/// How far over the head of its master it sits.
+/// How far below the top of its master it sits.
 const SITS: f32 = 1.0;
 /// Where it strikes from: so far over the head of its target, and so far before it.
 const OVER: f32 = 9.0;
@@ -32,8 +33,6 @@ const TURNS: f32 = 5.0;
 const FAR: f32 = 500.0;
 /// The seconds from an order until it turns back.
 const STAYS: f32 = 5.0;
-/// The kind of the clip in which it strikes.
-const ANIM_TYPE_STRIKE: u32 = 2;
 
 /// A child of the body of its master.
 #[derive(Component)]
@@ -149,7 +148,7 @@ pub(super) fn fly(
         let animated = children.find(|child| bodies.contains(**child));
         let clips = animated.and_then(|child| bodies.get_mut(*child).ok());
         let strikes = clips.as_ref().is_some_and(|(anim, library)| {
-            let strike = clip(library, ANIM_TYPE_STRIKE).and_then(|clip| anim.animation(clip.node));
+            let strike = clip(library, Act::Strike).and_then(|clip| anim.animation(clip.node));
             strike.is_some_and(|strike| !strike.is_finished())
         });
 
@@ -166,17 +165,18 @@ pub(super) fn fly(
 
         let target = falcon.order.as_ref().map(|order| order.target);
         let target = target.and_then(|target| characters.get(target).ok());
-        let seat = master.over(SITS);
+        let seat = master.over(-SITS);
         let goal = target.as_ref().map_or(seat, |(target, ..)| {
             let over = target.over(OVER);
             over + (seat - over).with_y(0.0).normalize_or_zero() * BEFORE
         });
         let way = goal - falcon.at;
         let there = way.length() <= FLIES * secs || way.length() > FAR;
+        let ahead = |from: Vec3, to: Vec3| facing((to - from).with_y(0.0));
         let looks = match &target {
             None if there => master.feet.rotation(),
-            Some((target, ..)) if there => model_shot_rotation(goal, target.feet.translation()),
-            _ => model_shot_rotation(falcon.at, goal),
+            Some((target, ..)) if there => ahead(goal, target.feet.translation()),
+            _ => ahead(falcon.at, goal),
         };
         falcon.facing = falcon.facing.rotate_towards(looks, TURNS * secs);
         falcon.at = if there {
@@ -194,17 +194,13 @@ pub(super) fn fly(
         let order = falcon.order.as_mut().filter(|_| there);
         let mut blow = order.and_then(|order| order.blow.take());
         if let Some((mut anim, library)) = clips {
-            if let (Some(blow), Some(strike)) = (&mut blow, clip(library, ANIM_TYPE_STRIKE)) {
+            if let (Some(blow), Some(strike)) = (&mut blow, clip(library, Act::Strike)) {
                 let hit = strike.hit_events().first().copied().unwrap_or_default();
                 blow.delay = hit as f32 / 1000.0;
                 anim.switch_to(strike.node);
             } else if !strikes {
-                let kind = if there {
-                    ANIM_TYPE_STAND
-                } else {
-                    ANIM_TYPE_RUN
-                };
-                let next = clip(library, kind).map(|clip| clip.node);
+                let act = if there { Act::Stand } else { Act::Run };
+                let next = clip(library, act).map(|clip| clip.node);
                 if let Some(next) = next.filter(|next| !anim.is_playing_animation(*next)) {
                     anim.switch_to(next).repeat();
                 }
@@ -212,18 +208,23 @@ pub(super) fn fly(
         }
         if let (Some(blow), Some((target, ..))) = (blow, &target) {
             if let Some(impact) = &falcon.impact {
-                let (from, delay) = (falcon.at, blow.delay);
-                let to = target.feet.translation() + Vec3::Y * EFFECT_MID_HEIGHT;
-                spawn_impact_effect(&mut commands, &asset_server, impact, from, to, delay);
+                let (looks, delay) = (falcon.facing, blow.delay);
+                let at = target.feet.translation() + Vec3::Y * EFFECT_MID_HEIGHT;
+                spawn_impact_effect(&mut commands, &asset_server, impact, looks, at, delay);
             }
             popups.write(blow);
         }
     }
 }
 
-/// The clip of this `kind`.
-fn clip(library: &AnimationLibrary, kind: u32) -> Option<&AnimationLibraryEntry> {
-    library.entries.iter().find(|entry| entry.anim_type == kind)
+/// The clip in which it does `act`. A falcon brings clips of its own and has no weapon
+/// class to prefer.
+fn clip(library: &AnimationLibrary, act: Act) -> Option<&AnimationLibraryEntry> {
+    let input = AnimInput {
+        group: GroupSel::Any,
+        act,
+    };
+    resolve_clip(library, &input)
 }
 
 #[cfg(test)]
@@ -234,6 +235,7 @@ mod tests {
     use bevy::asset::AssetPlugin;
 
     use super::*;
+    use crate::assets::bsr::resource::ANIM_TYPE_ATTACKS;
     use crate::commands::{AnimEvent, ANIM_EVENT_HIT};
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::skills::status::BuffInstance;
@@ -278,7 +280,7 @@ mod tests {
         let falcon = world.spawn(falcon).id();
         let strike = AnimationLibraryEntry {
             group: "default".into(),
-            anim_type: ANIM_TYPE_STRIKE,
+            anim_type: ANIM_TYPE_ATTACKS[0],
             label: String::new(),
             node: AnimationNodeIndex::new(1),
             events: vec![AnimEvent {
@@ -317,7 +319,7 @@ mod tests {
     #[test]
     fn a_falcon_brings_its_blow() {
         let (mut app, falcon, monster) = hunt();
-        let seat = Vec3::Y * (crate::plugins::hud::head::MAN + SITS);
+        let seat = Vec3::Y * (crate::plugins::hud::head::MAN - SITS);
         assert!(run(&mut app, 1).is_empty());
         let at = |app: &App| app.world().get::<Falcon>(falcon).unwrap().at;
         assert_eq!(at(&app), seat);

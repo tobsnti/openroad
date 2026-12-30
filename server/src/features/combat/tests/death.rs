@@ -7,13 +7,14 @@ use packets::agent::ingame::{
     ObjectActionRequest, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
 };
 
-use crate::features::combat::api::{engage, kill, strike};
+use crate::features::combat::api::{engage, kill, play_scene, strike};
 use crate::features::testing::fight::lair;
 use crate::features::testing::{
-    character, frames, of, opcodes, record, send, shard, steps, teleport,
+    character, enter, frames, of, opcodes, record, send, shard, steps, teleport,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Jangan's gate (`teleportdata.txt:1`): the return point, arrival at
@@ -181,6 +182,34 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
 }
 
+/// Nobody strikes who looks on at a scene. Its client is told of the scene (0x3CA2), and whoever
+/// sees the character that it is untouchable, until the last scene is over. Witness:
+/// [F OpenVSRO, e404152d5: CGObjPC::EnterScriptMode].
+#[test]
+fn nobody_strikes_who_looks_on_at_a_scene() {
+    let (mut world, a, b, hero) = entered();
+    let states = |world: &mut World| {
+        let frames = frames(world, b).into_iter();
+        frames.filter(|f| f.0 == 0x30BF).collect::<Vec<_>>()
+    };
+    let body = |state| (0x30BF, of(hero, &[4, state]));
+    let scene = (0x3CA2, b"\x03\x00ROC\x01\x00\x00\x00".to_vec());
+
+    world.act(|world| {
+        assert!(play_scene(world, hero, "ROC", 1));
+        assert!(!play_scene(world, u32::MAX, "ROC", 1));
+    });
+    assert_eq!(frames(&mut world, a), [body(2), scene]);
+    assert_eq!(states(&mut world), [body(2)]);
+
+    steps(&mut world, 10);
+    world.act(|world| assert!(play_scene(world, hero, "ROC", 1)));
+    steps(&mut world, STEPS_PER_SECOND - 1);
+    assert!(states(&mut world).is_empty());
+    world.step();
+    assert_eq!(states(&mut world), [body(0)]);
+}
+
 /// The dead neither walk nor strike, and the risen do not strike while they are
 /// untouchable. A walk goes unanswered; a strike is refused with 0xB074 `03`,
 /// no action that runs or waits, and 0x4004.
@@ -242,11 +271,27 @@ fn the_death_window_raises_on_the_spot_up_to_level_10() {
 }
 
 /// A character that enters with HP 0 is alive, as in the original (atlas
-/// 8.12b) [V original server]: it has no death window, and it can die.
+/// 8.12b) [V original server]: it has no death window and 40 % of its 239 HP, and it can die.
 #[test]
 fn a_character_entering_with_no_hp_is_alive() {
     let (mut world, a, _, hero) = entered_with(0);
+    assert_eq!(world.player(hero).unwrap().character.hp, 95);
     send(&mut world, a, GetUpRequest { option: 1 });
     assert!(frames(&mut world, a).is_empty());
     assert!(kill(&mut world, hero));
+}
+
+/// Hero stood 50 units from the return point.
+#[test]
+fn who_leaves_dead_comes_back_alive_at_its_return_point() {
+    let (mut world, a, _, hero) = entered();
+    kill(&mut world, hero);
+    world.disconnect(a);
+    let (_, hero) = enter(&mut world, "Hero");
+    let c = &world.player(hero).unwrap().character;
+    assert_eq!(
+        (c.position.region, c.position.x, c.position.z),
+        (25000, 969.0, 1369.0)
+    );
+    assert_eq!((c.hp, c.mp), (95, 50));
 }

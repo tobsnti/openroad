@@ -31,7 +31,7 @@ use super::leap;
 use crate::boosts::{Boosts, Imbue, Value};
 use crate::refdata::{AttackSkill, Cast, MonsterRef, Passives, RefData};
 use crate::store::{Character, Position};
-use crate::values::{self, int_balance};
+use crate::values::{self, int_balance, str_balance};
 
 /// The original's draws are `rand()`, 0 to 32767.
 const RAND_MAX: u32 = 32767;
@@ -74,8 +74,9 @@ pub(crate) struct Hitter {
     pub ignore_block: f32,
     /// The chance that a hit on what is no character passes its defense ([`comes_up`]).
     pub pierces: i32,
-    /// It hits twice as hard and the hit is marked [F OpenVSRO, e404152d5].
-    pub berserk: bool,
+    /// By how much its berserk makes it hit harder, if it is in one ([`Value::BerserkDamage`]).
+    /// The hit is marked then [F OpenVSRO, e404152d5].
+    pub berserk: Option<f32>,
     /// The share of its damage that each hit has at the end ([`Value::Dealt`]).
     pub deals: f32,
     /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
@@ -106,6 +107,8 @@ pub(crate) struct Guard {
     pub walled: bool,
     /// Whether a hit may pass its defense ([`Hitter::pierces`]).
     pub pierceable: bool,
+    /// Any hit takes one HP off it ([`crate::registrar::Registrar::guest`]).
+    pub frail: bool,
 }
 
 impl Guard {
@@ -152,6 +155,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         falls: None,
         walled: false,
         pierceable: true,
+        frail: false,
     }
 }
 
@@ -181,7 +185,7 @@ pub(crate) fn hitter(
         (
             v.phy_base,
             boosts.on(Value::PhyDamage, 0.0),
-            balance(f32::from(stats.0), c.max_level),
+            str_balance(f32::from(stats.0), c.max_level),
         )
     };
     let growth = skill
@@ -201,7 +205,7 @@ pub(crate) fn hitter(
         critical: i32::from(chance),
         ignore_block: boosts.on(Value::IgnoreBlock, 0.0),
         pierces: boosts.on(Value::Pierce, 0.0) as i32,
-        berserk,
+        berserk: berserk.then(|| boosts.on(Value::BerserkDamage, 2.0)),
         deals: boosts.on(Value::Dealt, 1.0),
         class: 1.0,
         magical: skill.magical,
@@ -261,9 +265,14 @@ pub(crate) fn roll(
     if guard.walled {
         return (vec![NOTHING; usize::from(skill.hits)], 0);
     }
-    let berserk = if h.berserk { DamageValue::BERSERK } else { 0 };
-    if skill.harmless.is_some() {
-        let kind = DamageValue::KIND_NORMAL | DamageValue::STATES_ALONE | berserk;
+    let berserk = h.berserk.map_or(0, |_| DamageValue::BERSERK);
+    if skill.harmless {
+        let alone = if skill.states {
+            DamageValue::STATES_ALONE
+        } else {
+            0
+        };
+        let kind = DamageValue::KIND_NORMAL | alone | berserk;
         let value = DamageValue { kind, amount: 0 };
         let hit = SkillPartDamage {
             killing_blow: false,
@@ -298,7 +307,7 @@ pub(crate) fn roll(
         if let Some((h, guard)) = imbue {
             amount += hit(h, &met(guard), false, rng) * u32::from(skill.imbued) / 100;
         }
-        let amount = takes(amount);
+        let amount = takes(if guard.frail { 1 } else { amount });
         *hp = hp.saturating_sub(amount);
         dealt += amount;
         let kind = berserk
@@ -357,7 +366,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         critical: if skill.critical { monster.critical } else { 0 },
         ignore_block: 0.0,
         pierces: 0,
-        berserk: false,
+        berserk: None,
         deals: 1.0,
         class,
         magical: skill.magical,
@@ -392,6 +401,7 @@ pub(crate) fn guard(
         falls: None,
         walled: false,
         pierceable: false,
+        frail: false,
     }
 }
 
@@ -423,6 +433,9 @@ pub(crate) fn comes_up(counter: &mut i32, chance: i32, rng: &mut Rng) -> bool {
 /// What a blow of a fixed `power` deals: neither luck nor the level of who strikes counts
 /// [F OpenVSRO, e404152d5].
 pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
+    if guard.frail {
+        return 1;
+    }
     let hitter = Hitter {
         attack: (power, power),
         hit: 0.0,
@@ -434,7 +447,7 @@ pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
         critical: 0,
         ignore_block: 0.0,
         pierces: 0,
-        berserk: false,
+        berserk: None,
         deals: 1.0,
         class: 1.0,
         magical: false,
@@ -459,9 +472,7 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
     if critical {
         x *= 2.0;
     }
-    if h.berserk {
-        x *= 2.0;
-    }
+    x *= h.berserk.unwrap_or(1.0);
     x *= 1.0 + lead;
     x *= h.balance;
     // At or under a twentieth of the attack rolled, the hit is a draw
@@ -479,15 +490,6 @@ fn hit(h: &Hitter, guard: &Guard, critical: bool, rng: &mut Rng) -> u32 {
 /// A draw of 0 to 1.
 fn draw(rng: &mut Rng) -> f32 {
     rng.u32(..=RAND_MAX) as f32 / RAND_MAX as f32
-}
-
-/// The STR balance of a character with `strength` whose highest level is
-/// `max_level`: STR plus 16 plus 2 a level past the first, over 6/7 of 56 plus
-/// 7 a level past the first, 1.2 at most.
-fn balance(strength: f32, max_level: u8) -> f32 {
-    let past = f32::from(max_level) - 1.0;
-    let due = (past * 7.0 + 56.0) * (6.0 / 7.0);
-    ((strength + 16.0 + 2.0 * past) / due).clamp(0.0, 1.2)
 }
 
 #[cfg(test)]
@@ -586,13 +588,13 @@ mod tests {
             hit: f32::from(hit),
             aim: 0.0,
             level: levels.0,
-            balance: balance(f32::from(strength), levels.1),
+            balance: str_balance(f32::from(strength), levels.1),
             percent: f32::from(percent),
             bonus: f32::from(bonus),
             critical: if critical { 100 } else { 0 },
             ignore_block: 0.0,
             pierces: 0,
-            berserk: false,
+            berserk: None,
             deals: 1.0,
             class: 1.0,
             magical: false,
@@ -757,6 +759,7 @@ mod tests {
                     falls: None,
                     walled: false,
                     pierceable: false,
+                    frail: false,
                 };
                 let hits = (0..50_000).map(|_| hit(&h, &guard, false, &mut rng));
                 hits.collect()
@@ -1026,6 +1029,7 @@ mod tests {
             let guard = Guard {
                 defense,
                 pierceable,
+                frail: false,
                 ..guard
             };
             let (mut dice, mut rng) = (Dice::default(), Rng::with_seed(7));

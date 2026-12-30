@@ -19,7 +19,7 @@ use sro_textdata::drops::*;
 use sro_textdata::effectsound::EffectSoundRow;
 use sro_textdata::eventguide::HintRow;
 use sro_textdata::gameguide::GuideRow;
-use sro_textdata::gameworld::{EventZone, GameWorld, WorldSetting};
+use sro_textdata::gameworld::{EventZone, GameWorld, RefGameWorldNpc, Region, WorldSetting};
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::itemkinds::ItemKindRow;
 use sro_textdata::leveldata::Level;
@@ -30,7 +30,9 @@ use sro_textdata::mall::{Package, SalePeriod};
 use sro_textdata::mallmenu::{MallDivision, MallTab};
 use sro_textdata::masterydata::MasteryRow;
 use sro_textdata::messagetip::TipRow;
-use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCommon, RefTactics};
+use sro_textdata::nest::{
+    RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCharExtraSkill, RefObjCommon, RefTactics,
+};
 use sro_textdata::npcchat::NpcChatRow;
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optionalteleport::OptionalTeleport;
@@ -45,6 +47,7 @@ use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::skillgroup::SkillGroupRow;
+use sro_textdata::structeffect::StructEffectRow;
 use sro_textdata::teleport::{TeleportDataRow, TeleportLinkRow};
 use sro_textdata::teleportbuilding::GateBuildingRow;
 use sro_textdata::text::TextRow;
@@ -97,6 +100,7 @@ fn every_textdata_file_reads() {
         check::<NpcPos>,
         check::<Fortress>,
         check::<EventZone>,
+        check::<Region>,
         check::<GameWorld>,
         check::<WorldSetting>,
         check::<Level>,
@@ -150,10 +154,14 @@ fn every_textdata_file_reads() {
         check::<CharacterInfoRow>,
         check::<SkillAniSetRow>,
         check::<SkillEffectSetRow>,
+        check::<StructEffectRow>,
     ];
     if dir.join(RefNest::FILES[0]).exists() {
         tables.extend([check::<RefNest>, check::<RefHive>, check::<RefTactics>]);
         tables.push(check::<RefAiSkill>);
+    }
+    if dir.join(RefObjCharExtraSkill::FILES[0]).exists() {
+        tables.extend([check::<RefObjCharExtraSkill>, check::<RefGameWorldNpc>]);
     }
     if dir.join(RefObjChar::FILES[0]).exists() {
         tables.extend([check::<RefObjChar>, check::<RefObjCommon>]);

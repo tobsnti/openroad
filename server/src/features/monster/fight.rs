@@ -19,7 +19,7 @@ use std::f32::consts::TAU;
 use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
-use super::{characters_in, detour, raid, set_out, ASIDE};
+use super::{characters_in, detour, raid, set_out, special, ASIDE};
 use crate::features::combat::api as combat;
 use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
@@ -167,8 +167,11 @@ const TURNED: f32 = 0.996_194_7;
 
 /// The character or pet `by` took `damage` off monster `uid`. The hit that opens its
 /// fight counts more, and others join in ([`called`]), each half as much as the one
-/// before.
+/// before. A mercenary's hits stir nothing: it is no foe of a monster.
 fn hurt(world: &mut World, by: u32, uid: u32, damage: u32) {
+    if world.is_mercenary(by) {
+        return;
+    }
     let (threat, now) = (damage as f32, world.steps());
     if let Some(fight) = world.state_mut::<Fights>().of.get_mut(&uid) {
         if fight.target.uid == by {
@@ -304,6 +307,9 @@ pub(super) fn sees(
     if !looks || !tactics.aggressive || monster.hp == 0 || monster.new_until > now {
         return None;
     }
+    if world.in_match(uid) == Some(false) {
+        return None;
+    }
     let sight = tactics.sight + monster.data.radius;
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     // On its run home it only looks around once it has run as far as it sees.
@@ -323,18 +329,11 @@ pub(super) fn sees(
         let boosts = world.boosts(owner);
         boosts.unseen_by(monster.data.rarity, monster.data.level)
     };
-    let wanted =
-        |foe: u32| side.is_none_or(|side| preys(world, side, foe)) && !kept_off(world, uid, foe);
+    let wanted = |foe: u32| side.is_none_or(|side| preys(world, side, foe));
     let seen = gaps.filter(|(gap, foe)| *gap <= sight && wanted(*foe) && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
     (hunting < MOST || side.is_some()).then_some(foe)
-}
-
-/// Whether a match keeps the monster `uid` off the character or pet `foe` for now
-/// ([`World::bout`]).
-fn kept_off(world: &World, uid: u32, foe: u32) -> bool {
-    world.bout(uid, world.master(foe)) == Some(false)
 }
 
 /// Whether a robber on the side of `side` goes for the character or pet `foe` of itself
@@ -350,11 +349,25 @@ pub(super) fn nearer(world: &World, here: Position, foe: u32) -> u32 {
     let gap = |uid: u32| Some(distance(here, combat::stands(world, uid)?.0));
     let owner = world.master(foe);
     let pets = world.companions_of(owner).map(|(pet, _)| pet);
+    let pets = pets.filter(|pet| !world.is_mercenary(*pet));
     let all = std::iter::once(owner).chain(pets);
     let gaps = all.filter_map(|uid| Some((gap(uid)?, uid)));
     let nearest = gaps.min_by(|a, b| a.0.total_cmp(&b.0));
     let other = nearest.filter(|(near, _)| gap(foe).is_none_or(|gap| gap - near >= NEARER));
     other.map_or(foe, |(_, uid)| uid)
+}
+
+/// Whom monster `uid` fights.
+pub(super) fn foe(world: &World, uid: u32) -> Option<u32> {
+    let fight = world.state::<Fights>().of.get(&uid);
+    fight.map(|fight| fight.target.uid)
+}
+
+/// The monsters that fight whom monster `uid` fights, it among them.
+pub(super) fn squad(world: &World, uid: u32) -> Vec<u32> {
+    let fights = world.state::<Fights>();
+    let foe = fights.of.get(&uid).map(|fight| fight.target.uid);
+    foe.map_or_else(|| vec![uid], |foe| fights.hunting(foe).collect())
 }
 
 /// Monster `uid` goes for the character or pet `foe` of itself.
@@ -379,7 +392,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let (here, home) = (in_world(monster.position), in_world(monster.home));
     let leash = leash(here, home, monster.tactics);
     let target = combat::stands(world, fight.target.uid);
-    let target = target.filter(|_| !kept_off(world, uid, fight.target.uid));
+    let target = target.filter(|_| world.in_match(uid) != Some(false));
     let target = target.filter(|(at, _)| distance(monster.position, *at) <= leash);
     let target = target.filter(|(at, _)| gets_to(world, monster.position, *at));
     let Some((target, walks)) = target else {
@@ -394,7 +407,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let gap = span(here, there);
     let next = fight
         .next
-        .or_else(|| combat::choose(world, uid, gap - radii));
+        .or_else(|| special::choose(world, uid, gap - radii));
     let Some(skill) = next else {
         // A monster without an attack stands and takes it.
         return world.halt_monster(uid);
@@ -412,9 +425,14 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         fight.runs = gap < near(region, walks);
     }
     // On its way to its place, it goes on to it, unless the target walks.
-    if gap.trunc() <= reach && level && (walks || !moving) {
+    let reaches = gap.trunc() <= reach && level && (walks || !moving);
+    if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        combat::strike(world, uid, fight.target.uid, skill);
+        if skill.is_for_itself() || skill.helps {
+            special::cast(world, uid, &skill, None);
+        } else {
+            combat::strike(world, uid, fight.target.uid, skill);
+        }
         raid::struck(world, uid);
         fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;

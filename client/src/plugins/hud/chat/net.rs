@@ -23,24 +23,28 @@ use bevy::prelude::*;
 use packets::agent::chat::{
     ChatResponse, ChatRestriction, ChatUpdate, WhisperBlockAction, WhisperBlockResponse,
 };
-use packets::agent::ingame::NoticeUpdate;
 
-use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
-use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId};
+use crate::plugins::net::entities::{DisplayName, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 
 use super::blocked::{Unheard, WhisperBlocks};
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState};
+
+/// What an NPC says: the server sends the key of a text that the player's own files have
+/// [F OpenVSRO, e404152d5: CNetProcessIn::OnChatMessage].
+pub fn npc_speech<'a>(key: &'a str, tables: &'a Tables) -> &'a str {
+    tables.speech_text.get(key).unwrap_or(key)
+}
 
 /// Apply 0x3026: append incoming chat lines to the shared history.
 #[allow(clippy::too_many_arguments)]
 pub fn on_chat_update(
     mut reader: MessageReader<ChatUpdate>,
-    entities: Res<NetworkEntities>,
-    names: Query<&DisplayName>,
+    (entities, tables): (Res<NetworkEntities>, Res<Tables>),
+    (names, kinds): (Query<&DisplayName>, Query<&RemoteEntity>),
     player: Query<(&NetworkId, Option<&DisplayName>), With<Player>>,
     unheard: Unheard,
     mut history: ResMut<ChatHistory>,
@@ -79,22 +83,35 @@ pub fn on_chat_update(
         }
 
         let line = match msg {
-            ChatUpdate::All { sender_id, message }
-            | ChatUpdate::AllGm { sender_id, message }
-            | ChatUpdate::Npc { sender_id, message } => {
+            ChatUpdate::All { sender_id, message } | ChatUpdate::AllGm { sender_id, message } => {
                 // own proximity messages come back through the 0xB025 ack
                 if Some(*sender_id) == own_id {
                     continue;
                 }
                 let kind = match msg {
                     ChatUpdate::AllGm { .. } => ChatLineKind::AllGm,
-                    ChatUpdate::Npc { .. } => ChatLineKind::Npc,
                     _ => ChatLineKind::All,
                 };
                 ChatLine {
                     kind,
                     sender: Some(resolve(*sender_id)),
                     text: message.clone(),
+                }
+            }
+            ChatUpdate::Npc { sender_id, message } => {
+                // What a quest has a player say is a line like any other
+                // [F OpenVSRO, e404152d5: CNetProcessIn::OnChatMessage].
+                let speaker = entities.get(*sender_id);
+                let kind = speaker.and_then(|speaker| kinds.get(speaker).ok());
+                let is_player = own_id == Some(*sender_id) || kind == Some(&RemoteEntity::Player);
+                ChatLine {
+                    kind: if is_player {
+                        ChatLineKind::All
+                    } else {
+                        ChatLineKind::Npc
+                    },
+                    sender: Some(resolve(*sender_id)),
+                    text: npc_speech(message, &tables).to_owned(),
                 }
             }
             ChatUpdate::Notice { message } => {
@@ -295,87 +312,24 @@ fn block_result(msg: &WhisperBlockResponse) -> Option<(&'static str, &'static st
     })
 }
 
-/// The unique monsters that have sentences of their own: the key of the name,
-/// and what the keys of the sentences end with [F OpenVSRO, e404152d5].
-const OWN_SENTENCES: [(&str, &str); 5] = [
-    ("SN_MOB_CH_TIGERWOMAN", "TIGER_GIRL"),
-    ("SN_MOB_KK_ISYUTARU", "IYUTARU"),
-    ("SN_MOB_OA_URUCHI", "URRUCHI"),
-    ("SN_MOB_TK_BONELORD", "BONELORD"),
-    ("SN_MOB_RM_TAHOMET", "TAHOMET"),
-];
-
-/// The killer's name when the server does not know it [F OpenVSRO, e404152d5].
-const UNKNOWN_KILLER: &str = "???";
-
-/// Apply 0x300C: that a unique monster came up or was killed becomes a system
-/// message and a toast. The original's client shows it where it tells things of
-/// its own, id 35, not among the server's notices [F OpenVSRO, e404152d5].
-///
-/// A monster whose row is missing goes by its number. A code alone is told as a
-/// [`Refusal`]. The others carry no recorded field widths, so they are logged and
-/// ignored.
-pub fn on_notice_update(
-    mut reader: MessageReader<NoticeUpdate>,
-    tables: Res<Tables>,
-    mut log: ResMut<SystemMessageLog>,
-    mut toasts: MessageWriter<ShowToast>,
-    mut refusals: MessageWriter<Refusal>,
-) {
-    let ui_strings = &tables.ui_strings;
-    let char_data = &tables.character_data;
-    let names = &tables.text_names;
-    for msg in reader.read() {
-        let (ref_id, killer) = match msg {
-            NoticeUpdate::UniqueAppeared { ref_id } => (*ref_id, None),
-            NoticeUpdate::UniqueKilled { ref_id, player } => (*ref_id, Some(player.as_str())),
-            NoticeUpdate::Raw { code, tail } if tail.is_empty() => {
-                refusals.write(Refusal::Notice(*code));
-                continue;
-            }
-            other => {
-                debug!("notice: unhandled code {:#06x} ({other:?})", other.code());
-                continue;
-            }
-        };
-        let row = char_data.get(&(ref_id as i32));
-        let key = row.and_then(|row| row.name_key()).unwrap_or_default();
-        let name = names.name(key).map(str::to_string);
-        let name = name.unwrap_or_else(|| ref_id.to_string());
-        let text = unique_line(&ui_strings, key, &name, killer);
-        toasts.write(ShowToast::new(ToastKind::Warning, text.clone()));
-        log.tell(text);
-    }
-}
-
-/// What the original says of a unique monster (textuisystem L1073-1089): that
-/// it came up, or that `killer` killed it. `key` is the one of its `name`.
-fn unique_line(
-    ui_strings: &ClientUiStrings,
-    key: &str,
-    name: &str,
-    killer: Option<&str>,
-) -> String {
-    let (what, fallback) = match killer {
-        None => ("APPEAR", "[%s] has appeared."),
-        Some(UNKNOWN_KILLER) => ("DEAD", "[%s] has disappeared."),
-        Some(_) => ("ANYONE_DEAD", "[%s] has killed [%s]."),
-    };
-    let own = OWN_SENTENCES.iter().find(|(of, _)| *of == key);
-    let own = own.and_then(|(_, end)| ui_strings.get(&format!("UIIT_MSG_{what}_{end}")));
-    let any = format!("UIIT_MSG_{what}_UNIC");
-    let text = own.unwrap_or_else(|| ui_strings.get_or(&any, fallback));
-    let killer = killer.filter(|killer| *killer != UNKNOWN_KILLER);
-    let named = killer.into_iter().chain([name]);
-    named.fold(text.to_string(), |text, name| text.replacen("%s", name, 1))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::error_text::refusals_told;
     use crate::plugins::settings::options::GameOptions;
-    use bytes::Bytes;
+    use crate::plugins::textdata::ClientSpeechText;
+
+    fn chat_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<NetworkEntities>()
+            .init_resource::<Tables>()
+            .init_resource::<GameOptions>()
+            .init_resource::<ChatHistory>()
+            .init_resource::<ChatState>()
+            .add_message::<ChatUpdate>()
+            .add_message::<ShowToast>()
+            .add_systems(Update, on_chat_update);
+        app
+    }
 
     fn told(app: &App) -> Vec<&str> {
         let log = app.world().resource::<SystemMessageLog>();
@@ -442,14 +396,7 @@ mod tests {
     /// that of an NPC had it behind the name.
     #[test]
     fn a_speaker_out_of_sight_has_no_name() {
-        let mut app = App::new();
-        app.init_resource::<NetworkEntities>()
-            .init_resource::<GameOptions>()
-            .init_resource::<ChatHistory>()
-            .init_resource::<ChatState>()
-            .add_message::<ChatUpdate>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, on_chat_update);
+        let mut app = chat_app();
         app.world_mut().spawn((
             NetworkId(7),
             Name::new("Pingwu 7"),
@@ -469,6 +416,45 @@ mod tests {
         assert_eq!(senders, [Some("Pingwu"), Some("???")]);
     }
 
+    /// An NPC says the text of a key. A quest has a player say one too, and that is a line
+    /// like any other.
+    #[test]
+    fn an_npc_says_a_text_by_its_key() {
+        let mut app = chat_app();
+        app.insert_resource(Tables {
+            speech_text: ClientSpeechText::from_rows(&[("SN_TALK_HELP", "Help me!")]),
+            ..default()
+        });
+        let world = app.world_mut();
+        world.spawn((NetworkId(7), RemoteEntity::Npc, DisplayName("So-Ok".into())));
+        world.spawn((
+            NetworkId(8),
+            RemoteEntity::Player,
+            DisplayName("Devi".into()),
+        ));
+        world.spawn((Player, NetworkId(42), DisplayName("Ahri".into())));
+
+        for sender_id in [7, 8, 42] {
+            world.write_message(ChatUpdate::Npc {
+                sender_id,
+                message: "SN_TALK_HELP".into(),
+            });
+        }
+        app.update();
+
+        let history = app.world().resource::<ChatHistory>();
+        let heard: Vec<_> = history
+            .iter()
+            .map(|line| (line.kind, line.sender.as_deref(), line.text.as_str()))
+            .collect();
+        let expected = [
+            (ChatLineKind::Npc, Some("So-Ok"), "Help me!"),
+            (ChatLineKind::All, Some("Devi"), "Help me!"),
+            (ChatLineKind::All, Some("Ahri"), "Help me!"),
+        ];
+        assert_eq!(heard, expected);
+    }
+
     /// The defect: the sender saw their own party line twice — once from the
     /// 0xB025 ack that parks it, once from the server's own echo — while
     /// everybody else saw it once. The pair of assertions is what proves the
@@ -477,14 +463,7 @@ mod tests {
     fn our_own_named_line_is_dropped_and_everyone_elses_is_kept() {
         use crate::plugins::hud::chat::model::ChatLineKind;
 
-        let mut app = App::new();
-        app.init_resource::<NetworkEntities>()
-            .init_resource::<GameOptions>()
-            .init_resource::<ChatHistory>()
-            .init_resource::<ChatState>()
-            .add_message::<ChatUpdate>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, on_chat_update);
+        let mut app = chat_app();
         app.world_mut()
             .spawn((Player, NetworkId(42), DisplayName("Ahri".into())));
 
@@ -511,17 +490,11 @@ mod tests {
     /// answer its whisper.
     #[test]
     fn a_blocked_player_is_not_heard() {
-        let mut app = App::new();
-        app.init_resource::<NetworkEntities>()
-            .insert_resource(GameOptions {
-                blocked_names: vec!["Devi".into()],
-                ..default()
-            })
-            .init_resource::<ChatHistory>()
-            .init_resource::<ChatState>()
-            .add_message::<ChatUpdate>()
-            .add_message::<ShowToast>()
-            .add_systems(Update, on_chat_update);
+        let mut app = chat_app();
+        app.insert_resource(GameOptions {
+            blocked_names: vec!["Devi".into()],
+            ..default()
+        });
         let world = app.world_mut();
         world.spawn((NetworkId(7), DisplayName("Devi".into())));
         world.spawn((NetworkId(8), DisplayName("Pingwu".into())));
@@ -624,71 +597,5 @@ mod tests {
         ];
         assert_eq!(told(&app), read);
         assert_eq!(app.world().resource::<WhisperBlocks>().0, ["Devi"]);
-    }
-
-    /// The Tiger Girl and Demon Shaitan have sentences of their own, except that
-    /// there is none for a Shaitan of whom nobody knows the killer.
-    #[test]
-    fn a_unique_monster_is_told_of_in_the_words_of_the_original() {
-        let texts = ClientUiStrings::from_rows(&[
-            (
-                "UIIT_MSG_APPEAR_TIGER_GIRL",
-                "Tiger Girl has appeared on Tiger Mountain.",
-            ),
-            (
-                "UIIT_MSG_ANYONE_DEAD_TIGER_GIRL",
-                "[%s] killed Tiger girl from Tiger Mountain.",
-            ),
-            (
-                "UIIT_MSG_DEAD_TIGER_GIRL",
-                "Tiger Girl has disappeared from Tiger Mountain.",
-            ),
-        ]);
-        let tiger = ("SN_MOB_CH_TIGERWOMAN", "Tiger Girl");
-        let shaitan = ("SN_MOB_RM_TAHOMET", "Demon Shaitan");
-        let ivy = ("SN_MOB_AM_IVY", "Captain Ivy");
-        for ((key, name), killer, line) in [
-            (tiger, None, "Tiger Girl has appeared on Tiger Mountain."),
-            (
-                tiger,
-                Some("Hero"),
-                "[Hero] killed Tiger girl from Tiger Mountain.",
-            ),
-            (
-                tiger,
-                Some("???"),
-                "Tiger Girl has disappeared from Tiger Mountain.",
-            ),
-            (shaitan, Some("???"), "[Demon Shaitan] has disappeared."),
-            (ivy, None, "[Captain Ivy] has appeared."),
-            (ivy, Some("Hero"), "[Hero] has killed [Captain Ivy]."),
-        ] {
-            assert_eq!(unique_line(&texts, key, name, killer), line);
-        }
-    }
-
-    /// Of the two captured notices, the first is of a monster that is in no
-    /// table here, and what the second means is not known. The third is a code alone.
-    #[test]
-    fn a_unique_monster_without_a_row_goes_by_its_number() {
-        let mut app = App::new();
-        app.init_resource::<crate::plugins::textdata::Tables>()
-            .init_resource::<SystemMessageLog>()
-            .add_message::<NoticeUpdate>()
-            .add_message::<ShowToast>()
-            .add_message::<Refusal>()
-            .add_systems(Update, on_notice_update);
-        let known = &[0x05, 0x0c, 0x43, 0x95, 0, 0][..];
-        for body in [known, &[0x18, 0x0c, 2, 3], &[0x01, 0x0c]] {
-            let notice = NoticeUpdate::try_from(Bytes::from_static(body)).unwrap();
-            app.world_mut().write_message(notice);
-        }
-        app.update();
-
-        assert_eq!(told(&app), ["[38211] has appeared."]);
-        let mut toasts = app.world_mut().resource_mut::<Messages<ShowToast>>();
-        let shown: Vec<_> = toasts.drain().map(|toast| toast.kind).collect();
-        assert_eq!(shown, [ToastKind::Warning]);
-        assert_eq!(refusals_told(&mut app), [Refusal::Notice(0x0C01)]);
     }
 }

@@ -1,14 +1,24 @@
 //! A character plays a quest in-process.
 
 mod abandon;
+mod catch;
 mod gather;
 mod gifts;
+mod hearts;
+mod marks;
 mod party;
+mod shrine;
+mod slain;
+mod snare;
+mod tools;
+mod trade;
+mod trial;
 mod visits;
 
 use packets::agent::character_data::{
     ActiveQuest, QuestObjective, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, OBJECTIVE_OPEN,
 };
+use packets::agent::ingame::ServerTime;
 use packets::agent::prelude::{CharacterPointsUpdate, ReceiveExperience, TalkRequest};
 use packets::agent::quest::{
     QuestJournalUpdate, QuestNotice, QuestRewardOffer, QuestRewardRequest, TalkMenu,
@@ -17,21 +27,25 @@ use packets::agent::quest::{
 use packets::Packet;
 
 use super::journal::Journals;
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
-    character, enter, frames, loading, npc, on_store, own_record, send, shard, steps, wire,
+    self, character, enter, loading, npc, on_store, opcodes, own_record, send, shard, steps, wire,
 };
-use crate::quests::tests::{given, given_again, given_apart, given_with};
+use crate::outfit::SUIT_SLOT;
+use crate::quests::tests::{given, given_again, given_apart, given_to, given_with};
 use crate::refdata::{RefData, PARTY};
-use crate::store::{AccountId, Character};
+use crate::registrar::Registrar;
+use crate::store::{AccountId, Character, Item};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
-/// The soldier Iyang, who gives the hunt for weasels from level 3 on.
+/// The soldier Iyang, who gives the hunt for weasels. It is of level 3.
 const SOLDIER: u32 = 2033;
 
-/// Who gives the hunt for wolves from level 5 on.
+/// The trader Tina, who gives the hunt for wolves. It is of level 5.
 const HUNTRESS: u32 = 7500;
 
-/// Who asks for the molars of tigers from level 13 on.
+/// Who asks for the molars of tigers. It is a quest of level 13.
 const MERCHANT: u32 = 2010;
 
 /// The quests that are given, with the three that give them by the hero.
@@ -53,14 +67,27 @@ fn hero(level: u8) -> (World, SessionId, u32) {
 }
 
 fn hero_among(refdata: RefData, level: u8) -> (World, SessionId, u32) {
+    hero_with(refdata, level, |_| {})
+}
+
+/// The same, in a server that also has what `extra` registers.
+fn hero_with(refdata: RefData, level: u8, extra: fn(&mut Registrar)) -> (World, SessionId, u32) {
     let hero = Character {
         level,
         max_level: level,
         ..character("Hero", 350.0, 1419.0)
     };
-    let (world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (world, cast) = shard(refdata, extra, vec![hero]);
     let (session, uid) = cast[0];
     (world, session, uid)
+}
+
+/// What the client of `session` was sent since the last call, without the marks over the
+/// NPCs.
+fn frames(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
+    let mut sent = testing::frames(world, session);
+    sent.retain(|(opcode, _)| ![0x30D6, 0x30D7].contains(opcode));
+    sent
 }
 
 /// What the client of `session` is sent for `packet`, at once and a step later.
@@ -111,6 +138,12 @@ fn last_word(number: &str) -> (u16, Vec<u8>) {
     menu(&text, &["SN_TALK_COMMON_OK"])
 }
 
+/// The client shows the text `number` of the hunt over the world.
+fn notice(number: &str) -> (u16, Vec<u8>) {
+    let text = format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{number}");
+    wire(QuestNotice { text })
+}
+
 /// The NPC has nothing to talk about.
 fn nothing() -> (u16, Vec<u8>) {
     (0xB046, vec![2, 5, 0])
@@ -145,13 +178,50 @@ fn hunt() -> ActiveQuest {
     }
 }
 
+/// The quest of the merchant is of level 13.
 #[test]
-fn an_npc_offers_its_quest_from_the_level_on() {
-    let quests = menu("SN_NPC_CH_SOLDIER_EA1_QS", &["SN_QNO_CH_SOLDIER_EA1_1"]);
+fn an_npc_offers_its_quest_from_ten_levels_below_it_on() {
+    let quests = menu("SN_NPC_CH_SPECIAL_QS", &["SN_QNO_CH_SPECIAL_1"]);
     let offered = vec![(0xB046, vec![1, 2]), quests];
     for (level, answer) in [(2, vec![nothing()]), (3, offered)] {
         let (mut world, s, _) = hero(level);
-        assert_eq!(talk(&mut world, s), answer, "level {level}");
+        let answered = talk_to(&mut world, s, MERCHANT);
+        assert_eq!(answered, answer, "level {level}");
+    }
+}
+
+/// The list has another level or a country for some. The hero is a Chinese of level 5.
+#[test]
+fn a_quest_can_be_for_a_level_and_a_country() {
+    for (taker, gives) in [("5\t0\t-", true), ("6\t-\t-", false), ("5\t1\t-", false)] {
+        let (mut world, s, _) = hero_among(with_givers(given_to(taker)), 5);
+        let answered = talk(&mut world, s);
+        assert_eq!(answered != [nothing()], gives, "{taker}");
+    }
+}
+
+/// The list has the suit of a job for some, or one that they are not given in.
+#[test]
+fn a_quest_can_be_for_a_suit() {
+    let [trader, thief, _] = SUITS.map(Some);
+    for (taker, suit, gives) in [
+        ("trader", trader, true),
+        ("trader", thief, false),
+        ("trader", None, false),
+        ("!trader", trader, false),
+        ("!trader", thief, true),
+        ("!trader", None, true),
+    ] {
+        let mut refdata = with_givers(given_to(&format!("5\t-\t{taker}")));
+        add_suits(&mut refdata);
+        let (mut world, s, uid) = hero_among(refdata, 5);
+        let hero = &mut world.player_mut(uid).unwrap().character;
+        hero.equipment = suit
+            .map(|suit| Item::one(SUIT_SLOT, suit))
+            .into_iter()
+            .collect();
+        let answered = talk(&mut world, s);
+        assert_eq!(answered != [nothing()], gives, "{taker} {suit:?}");
     }
 }
 
@@ -172,6 +242,25 @@ fn a_character_takes_a_quest() {
 
     talk(&mut world, s);
     assert_eq!(choose(&mut world, s, 0), [last_word("04")]);
+}
+
+/// The hero has the hunt for weasels and as many others that the server knows nothing of.
+/// With 33 it can only turn down the next.
+#[test]
+fn a_full_journal_takes_no_quest() {
+    let accept = ("SN_TALK_COMMON_ACCEPT", vec![0x30D5, 0x30D4]);
+    let full = ("SN_TALK_COMMON_MAXQUEST", vec![0x30D4]);
+    for (others, (first, answer)) in [(31, accept), (32, full)] {
+        let (mut world, s, uid) = hunter();
+        let hero = world.player(uid).unwrap().character.id;
+        let journal = world.state_mut::<Journals>().0.get_mut(hero).unwrap();
+        let others = (1000..).take(others).map(|id| (id, [(1, 0)].into()));
+        journal.taken.extend(others);
+        talk_to(&mut world, s, HUNTRESS);
+        let offer = menu("SN_TALK_QNO_EU_CONS_5_01", &[first, "SN_TALK_COMMON_DENY"]);
+        assert_eq!(choose(&mut world, s, 0), [offer]);
+        assert_eq!(opcodes(&choose(&mut world, s, 0)), answer);
+    }
 }
 
 #[test]
@@ -265,6 +354,28 @@ fn line(quest: ActiveQuest) -> (u16, Vec<u8>) {
         ..Default::default()
     };
     change(quest.ref_id, 0x10, blocks)
+}
+
+/// The client shows that so many `minutes` are left for the hunt.
+fn time_left(minutes: u32) -> (u16, Vec<u8>) {
+    limit(minutes << 20)
+}
+
+/// The time for the hunt is `packed`, as the client reads it.
+fn limit(packed: u32) -> (u16, Vec<u8>) {
+    let blocks = ActiveQuest {
+        time_remain: Some(ServerTime { packed }),
+        ..Default::default()
+    };
+    change(5, 0x04, blocks)
+}
+
+/// What the client of `session` is told of its quests in the next `seconds`.
+fn told(world: &mut World, session: SessionId, seconds: u64) -> Vec<(u16, Vec<u8>)> {
+    steps(world, seconds * STEPS_PER_SECOND);
+    let mut told = frames(world, session);
+    told.retain(|(opcode, _)| [0x30D5, 0x30EC].contains(opcode));
+    told
 }
 
 /// The quest `id` is done, and the NPC to go to is `npc`.

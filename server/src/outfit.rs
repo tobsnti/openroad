@@ -24,6 +24,7 @@ use packets::Packet;
 
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
+use crate::sight;
 use crate::store::Character;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::walk::distance;
@@ -68,6 +69,16 @@ pub(crate) fn in_suit(character: &Character) -> bool {
     worn.any(|item| item.slot == SUIT_SLOT)
 }
 
+/// Whether the character `uid` is shown to the others in a cape.
+pub(crate) fn wears_cape(world: &World, uid: u32) -> bool {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    match sight::character(world, uid, player).kind {
+        SpawnKind::Player { bytes, .. } => bytes.pvp_cape != 0,
+        _ => false,
+    }
+}
+
 /// The job whose suit the character wears.
 pub(crate) fn worn_suit(refdata: &RefData, character: &Character) -> Option<Job> {
     let mut worn = character.equipment.iter();
@@ -110,7 +121,7 @@ pub(crate) fn partners(world: &World, uid: u32, job: Job) -> Vec<u32> {
 
 /// Whether `a` and `b` are on the two sides of the jobs: a thief is a foe of the traders
 /// and of the hunters, and nobody else of anybody [F OpenVSRO, e404152d5].
-fn opposed(a: Job, b: Job) -> bool {
+pub(crate) fn opposed(a: Job, b: Job) -> bool {
     (a == Job::Thief) != (b == Job::Thief)
 }
 

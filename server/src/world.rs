@@ -27,6 +27,7 @@ use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
+use crate::players::Players;
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
@@ -154,7 +155,8 @@ pub enum NotAdmitted {
 
 struct Session {
     phase: Phase,
-    outbox: Outbox,
+    /// What its client is sent next; none once that is gone or does not read any more.
+    outbox: Option<Outbox>,
     log: WireLog,
     /// The step the session connected in.
     since: u64,
@@ -179,7 +181,7 @@ pub struct World {
     /// its own character.
     shown: Shown,
     /// Characters by unique id, from the join on.
-    players: BTreeMap<u32, Player>,
+    players: Players,
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
@@ -229,7 +231,7 @@ impl World {
             refdata,
             sessions: BTreeMap::new(),
             shown: Shown::default(),
-            players: BTreeMap::new(),
+            players: Players::default(),
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
@@ -297,12 +299,31 @@ impl World {
             .collect();
         placed.sort_by_key(|(ref_id, _)| *ref_id);
         for (ref_id, position) in placed {
-            let uid = self.next_uid();
-            self.placed_in
-                .entry(sight::square(position))
-                .or_default()
-                .push(uid);
-            self.gates.insert(uid, Gate { ref_id, position });
+            self.add_gate(Gate {
+                ref_id,
+                position,
+                opened: None,
+            });
+        }
+    }
+
+    /// `gate` stands where it says it does, and whoever sees that place is shown it;
+    /// its unique id.
+    pub(crate) fn add_gate(&mut self, gate: Gate) -> u32 {
+        let position = gate.position;
+        let uid = self.place(sight::square(position));
+        self.gates.insert(uid, gate);
+        sight::came_up(self, uid, position);
+        uid
+    }
+
+    /// It is gone for everyone who saw it.
+    pub(crate) fn remove_gate(&mut self, uid: u32) {
+        if let Some(gate) = self.gates.remove(&uid) {
+            self.unplace(uid, sight::square(gate.position));
+        }
+        for session in self.observers(uid) {
+            self.hide(session, uid);
         }
     }
 
@@ -581,7 +602,7 @@ impl World {
         let id = SessionId(self.last_session);
         let session = Session {
             phase: Phase::Title,
-            outbox: Outbox::default(),
+            outbox: Some(Outbox::default()),
             log: WireLog::open("agent"),
             since: self.step,
             storage_sent: false,
@@ -591,11 +612,26 @@ impl World {
         id
     }
 
+    /// The client of `session` is gone. The session ends ([`World::disconnect`]), but not
+    /// yet if its character is in the game and a module keeps it there
+    /// ([`Registrar::on_hang_up`]).
+    pub fn hang_up(&mut self, session: SessionId) {
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.outbox = None;
+        }
+        if self.uid(session).is_ok_and(|uid| self.keep(uid)) {
+            self.settle();
+        } else {
+            self.disconnect(session);
+        }
+    }
+
     /// The session ends. The modules hear that its character leaves, it is
     /// written with what they did, whoever was shown it is told it left, and
     /// only then the account is free again.
     pub fn disconnect(&mut self, session: SessionId) {
-        self.cut_off(session);
+        self.sessions.remove(&session);
+        self.shown.forget(session);
         let gone: Vec<u32> = self
             .players
             .iter()
@@ -680,7 +716,7 @@ impl World {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
         };
-        if s.phase == Phase::Closed {
+        if s.phase == Phase::Closed || s.outbox.is_none() {
             return;
         }
         s.log.record(Dir::C2s, opcode, &body);
@@ -719,17 +755,14 @@ impl World {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
         };
+        let Some(outbox) = &mut s.outbox else {
+            return;
+        };
         s.log.record(Dir::S2c, opcode, &body);
-        if s.outbox.push(Frame { opcode, body }).is_err() {
-            self.cut_off(session);
+        if outbox.push(Frame { opcode, body }).is_err() {
+            s.outbox = None;
             self.events.push(Event::Overflowed(session));
         }
-    }
-
-    /// Nothing more is sent to `session`.
-    fn cut_off(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
-        self.shown.forget(session);
     }
 
     /// Shows the character `uid` to `session` with `spawn`, unless its client
@@ -838,7 +871,7 @@ impl World {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         let mut entered = Vec::new();
-        for (uid, player) in &mut self.players {
+        for (uid, player) in self.players.iter_mut() {
             let (walk, from) = (player.walk, player.character.position);
             if walk::advance(&mut player.walk, &mut player.character.position) {
                 stopped.push(*uid);
@@ -890,13 +923,26 @@ impl World {
         self.run_timers(Stage::Deadlines);
         self.saving.snapshot(self.step, &self.players);
         self.settle();
+        self.end_sessions();
+    }
+
+    /// The sessions without a client end whose character is not in the game any more: its
+    /// time there was up, or it went to a place that no client loads for it.
+    fn end_sessions(&mut self) {
+        let in_game = |s: &Session| matches!(s.phase, Phase::Game { .. });
+        let over = |s: &Session| s.outbox.is_none() && !in_game(s);
+        let sessions = self.sessions.iter().filter(|(_, s)| over(s));
+        let sessions: Vec<SessionId> = sessions.map(|(id, _)| *id).collect();
+        for session in sessions {
+            self.disconnect(session);
+        }
     }
 
     /// The frames `session` has to send, oldest first.
     pub fn take_frames(&mut self, session: SessionId) -> Vec<Frame> {
         self.sessions
             .get_mut(&session)
-            .map(|s| s.outbox.take())
+            .and_then(|s| Some(s.outbox.as_mut()?.take()))
             .unwrap_or_default()
     }
 
@@ -1020,6 +1066,18 @@ impl World {
         self.players.get(&uid)
     }
 
+    /// The character with the id `character` in the store, with its unique id, if it is in
+    /// the game.
+    pub(crate) fn player_of(&self, character: u32) -> Option<(u32, &Player)> {
+        let found = self.players.of(character);
+        found.filter(|(_, player)| self.uid(player.session).is_ok())
+    }
+
+    /// [`World::player_of`] the name `name`. Capitals make no other name.
+    pub(crate) fn player_named(&self, name: &str) -> Option<(u32, &Player)> {
+        self.player_of(self.character_named(name)?)
+    }
+
     /// The characters in `layer`, by unique id, those too whose clients still load it.
     pub(crate) fn characters_in(&self, layer: Layer) -> Vec<u32> {
         let all = self.players.iter();
@@ -1132,14 +1190,15 @@ impl World {
     }
 
     /// Whether `account` is in the world: from its login on until its session
-    /// has ended and its character is written. A session that was cut off or
-    /// has logged out still has its character here until then.
+    /// has ended and its character is written. A session that lost its client
+    /// or has logged out still has its character here until then.
     pub(crate) fn connected(&self, account: AccountId) -> bool {
         let loading = |s: &Session| s.phase == Phase::Loading(account);
         self.session_on(account).is_some() || self.sessions.values().any(loading)
     }
 
-    /// The session that is logged in to `account`. For the penalties.
+    /// The session that is logged in to `account`. For the penalties and the goods with the
+    /// merchant.
     pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
         self.saving.holder(account)
     }

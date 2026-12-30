@@ -212,14 +212,16 @@ mod test {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::ActiveCosList;
+    use crate::plugins::error_text::Refusal;
+    use crate::plugins::hud::item_waits::ItemWaits;
     use crate::plugins::hud::message_box::testing::{
         box_app, control, file_comes_in, text_on, type_into,
     };
-    use crate::plugins::hud::skill_window::model::SkillTreeRace;
     use crate::plugins::hud::store::ui::testing::stack;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     const REF_ID: u32 = 3851;
 
@@ -240,9 +242,11 @@ mod test {
         .init_resource::<ActiveCosList>()
         .init_resource::<GlobalChat>()
         .init_resource::<ItemUseGate>()
-        .init_resource::<SkillTreeRace>()
+        .init_resource::<ItemWaits>()
         .init_resource::<SystemMessageLog>()
         .init_resource::<Time>()
+        .init_resource::<WorldOrigin>()
+        .add_message::<Refusal>()
         .add_message::<UseItemRequest>()
         .add_systems(
             Update,

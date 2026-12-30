@@ -32,6 +32,9 @@
 //! - `SRO_PK2_PATH`: the folder of the user's `Data.pk2`, with the key in
 //!   `SRO_PK2_KEY` and `SRO_PK2_SALT` as for the client: the ground and the
 //!   walls of the regions in `refregion.txt`. Unset, the monsters know neither.
+//! - `OPENROAD_FORTRESS_PLAN`: a file that says when the wars for the fortresses are and when
+//!   guilds apply for them, as `server/data/fortress_plan.tsv` does, which holds unless it is
+//!   set; `off` for wars by the admin commands alone.
 //! - `BENCH_GATEWAY`, `BENCH_AGENT`: where to listen; the bench's ports
 //!   127.0.0.1:4011 and 4012 unless set.
 //! - `BENCH_AGENT_ADVERTISE`: the agent address the gateway tells clients
@@ -49,6 +52,9 @@
 //! - `BENCH_GOLD_DROP_PERMILLE`: 0 to 1000, the chance of the one pile of
 //!   gold a kill then drops (the contract's test knob); unset, a kill drops
 //!   gold as measured on the vSRO server.
+//! - `OPENROAD_FESTIVALS`: the festivals that begin and end by the calendar,
+//!   separated by commas (`festival` on the admin socket names them all); unset,
+//!   none does, as on the original.
 //! - `BENCH_GROUP_PART_BYTES`: 1 to 32767, the most record bytes one 0x3019
 //!   of a group carries, so that a small world sends a group over several
 //!   (the contract's test knob); unset, a group is split only past one frame.
@@ -79,7 +85,7 @@ use server::store::{
 };
 use server::transport::{Broken, MAX_BODY};
 use server::world::{Event, Phase, Reason, World};
-use server::Penalty;
+use server::{Held, Penalty, WarPlan};
 use sro_textdata::manifest;
 
 fn main() -> ExitCode {
@@ -181,6 +187,9 @@ fn run() -> Result<(), String> {
         step_times: step_times()?,
     };
     let mut world = World::seeded(store, refdata, world_seed()?);
+    if let Some(plan) = war_plan()? {
+        server::set_war_plan(&mut world, plan);
+    }
     if let Some(bytes) = group_part()? {
         world.limit_group_parts(bytes);
     }
@@ -205,6 +214,7 @@ fn run() -> Result<(), String> {
     )
     .map_err(|e| format!("the listeners: {e}"))?;
     eprintln!("gateway on {}, agent on {}", running.gateway, running.agent);
+    hold_festivals(&running)?;
 
     let admin = var("BENCH_ADMIN")?;
     // A socket file an earlier run left behind would make the bind fail.
@@ -220,6 +230,33 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Has the festivals that `OPENROAD_FESTIVALS` names, separated by commas, held on their days.
+fn hold_festivals(running: &Running) -> Result<(), String> {
+    let names = std::env::var("OPENROAD_FESTIVALS").unwrap_or_default();
+    let names = names.split(',').map(|name| name.trim().to_owned());
+    for name in names.filter(|name| !name.is_empty()) {
+        let held = name.clone();
+        let held = running.act(move |world| server::hold_festival(world, &held, Held::OnItsDays));
+        if held != Some(true) {
+            return Err(format!("OPENROAD_FESTIVALS: there is no festival `{name}`"));
+        }
+    }
+    Ok(())
+}
+
+/// When the wars for the fortresses are, as `OPENROAD_FORTRESS_PLAN` has it.
+fn war_plan() -> Result<Option<WarPlan>, String> {
+    let path = match std::env::var("OPENROAD_FORTRESS_PLAN") {
+        Ok(off) if off == "off" => return Ok(None),
+        Ok(path) => path,
+        Err(_) => return Ok(Some(WarPlan::default())),
+    };
+    let table = fs::read_to_string(&path).map_err(|e| e.to_string());
+    let plan = table.and_then(|table| table.parse());
+    let plan = plan.map_err(|e| format!("OPENROAD_FORTRESS_PLAN {path}: {e}"))?;
+    Ok(Some(plan))
 }
 
 /// What keeps the accounts, as `DATABASE_URL` has it. The log says which it is,
@@ -438,6 +475,34 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "it is open already, or there is no arena"}),
             }
         }
+        Some(what @ ("applications" | "taxes")) => {
+            let open = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
+                ["on"] => true,
+                ["off"] => false,
+                _ => return json!({"ok": false, "error": format!("usage: {what} <on|off>")}),
+            };
+            let take = match what {
+                "taxes" => server::take_taxes,
+                _ => server::take_applications,
+            };
+            match running.act(move |world| take(world, open)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already"}),
+            }
+        }
+        Some("apply") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(id)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: apply <fortress> <uid>"});
+            };
+            match running.act(move |world| server::apply_for_war(world, id, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => {
+                    json!({"ok": false, "error": "no such fortress, or no guild that has not applied"})
+                }
+            }
+        }
         Some("notice") => {
             let text = command["notice".len()..].trim().to_owned();
             if text.is_empty() {
@@ -446,14 +511,79 @@ fn answer(command: &str, running: &Running) -> Value {
             running.act(move |world| server::announce(world, text));
             json!({"ok": true})
         }
-        Some("snow") => {
-            let falls = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
-                ["on"] => true,
-                ["off"] => false,
-                _ => return json!({"ok": false, "error": "usage: snow <on|off>"}),
+        Some("say") => {
+            let mut args = command.split_whitespace().skip(1);
+            let ref_id = args.next().map(str::parse::<u32>);
+            let (Some(Ok(ref_id)), Some(key), None) = (ref_id, args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: say <character> <text key>"});
             };
-            running.act(move |world| server::snow(world, falls));
-            json!({"ok": true})
+            let key = key.to_owned();
+            match running.act(move |world| server::have_say(world, ref_id, &key)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such NPC or monster in the game"}),
+            }
+        }
+        Some("scene") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let name = args.next();
+            let seconds = args.next().map(str::parse::<u32>);
+            let (Some(Ok(uid)), Some(name), Some(Ok(seconds)), None) =
+                (uid, name, seconds, args.next())
+            else {
+                return json!({"ok": false, "error": "usage: scene <uid> <name> <seconds>"});
+            };
+            let name = name.to_owned();
+            match running.act(move |world| server::play_scene(world, uid, &name, seconds)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
+        Some("berserk") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let level = args.next().map(str::parse::<u8>);
+            let (Some(Ok(uid)), Some(Ok(level @ 0..=6)), None) = (uid, level, args.next()) else {
+                return json!({"ok": false, "error": "usage: berserk <uid> <level from 0 to 6>"});
+            };
+            match running.act(move |world| server::set_berserk_level(world, uid, level)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
+        Some("festival" | "snow") => {
+            let words = command.split_whitespace();
+            let words: Vec<_> = words.skip_while(|word| *word == "festival").collect();
+            let (name, held) = match words[..] {
+                [] => {
+                    let all = running.act(|world| server::festivals(world));
+                    let all = all.unwrap_or_default().into_iter();
+                    let all: Map<_, _> = all.map(|(name, on)| (name.into(), on.into())).collect();
+                    return json!({"ok": true, "festivals": all});
+                }
+                [name, "on"] => (name.to_owned(), Held::Now),
+                [name, "off"] => (name.to_owned(), Held::Never),
+                [name, "calendar"] => (name.to_owned(), Held::OnItsDays),
+                _ => {
+                    return json!({"ok": false, "error":
+                        "usage: festival [<name> <on|off|calendar>]"})
+                }
+            };
+            match running.act(move |world| server::hold_festival(world, &name, held)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such festival"}),
+            }
+        }
+        Some("mission") => {
+            let mut args = command.split_whitespace().skip(1).map(str::parse::<u32>);
+            let (Some(Ok(mission)), Some(Ok(uid)), None) = (args.next(), args.next(), args.next())
+            else {
+                return json!({"ok": false, "error": "usage: mission <number> <uid>"});
+            };
+            match running.act(move |world| server::fulfil_mission(world, mission, uid)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player or mission in the game"}),
+            }
         }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);

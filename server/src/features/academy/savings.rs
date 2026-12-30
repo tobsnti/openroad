@@ -15,7 +15,7 @@ use packets::agent::academy_savings::{
 use packets::Packet;
 
 use super::graduate::may_graduate;
-use super::roster::{academy, academy_mut, academy_of, in_the_game, player, Academies, Member};
+use super::roster::{academy, academy_mut, academy_of, player, Academies, Member};
 use crate::clock::unix_now;
 use crate::registrar::{KillBonus, Phases, Registrar};
 use crate::tick::Stage;
@@ -220,7 +220,7 @@ fn pass_on(world: &mut World, session: SessionId, _: AcademyPassRequest) -> Resu
     let Some(savings) = savings.filter(|savings| savings.age(unix_now()) >= AN_HOUR) else {
         return Ok(());
     };
-    let Some((leader_uid, _)) = in_the_game(world, leader) else {
+    let Some((leader_uid, _)) = world.player_of(leader) else {
         world.send(session, Packet::AcademyGifts(AcademyGifts::LeaderAway));
         return Ok(());
     };

@@ -3,6 +3,9 @@
 //! blow, of the power that lies on the weapon, or of the berserk. A skill that guards who
 //! is hit shows its own instead. With either comes what the body gives off: blood, or bits
 //! of stone, wood or ice.
+//!
+//! The hits the player has a part in always show. Of those of others the nearest do: how
+//! the original keeps a large fight cheap is not known.
 
 use std::cmp::Reverse;
 
@@ -10,8 +13,42 @@ use bevy::prelude::*;
 
 use super::hit_sounds::Fighter;
 use super::DamagePopup;
+use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::player::Player;
 use crate::plugins::skills::cast::spawn_impact_effect;
 use crate::plugins::textdata::Tables;
+
+/// So many hits of others show in a second. In a fight of hundreds ten times as many land,
+/// and the blood of each is a hundred particles.
+const MOST: f32 = 32.0;
+/// A hit so far from the player shows only if hardly any other does.
+const FAR: f32 = 1000.0;
+
+/// How many hits of others may show right now.
+pub(super) struct Room(f32);
+
+impl Default for Room {
+    fn default() -> Self {
+        Self(MOST)
+    }
+}
+
+impl Room {
+    fn grow(&mut self, seconds: f32) {
+        self.0 = (self.0 + MOST * seconds).min(MOST);
+    }
+
+    /// Whether a hit so far from the player shows. The farther it is, the more room it has
+    /// to leave for nearer ones.
+    fn takes(&mut self, distance: f32) -> bool {
+        let leaves = (MOST - 1.0) * (distance / FAR).min(1.0);
+        let takes = self.0 >= 1.0 + leaves;
+        if takes {
+            self.0 -= 1.0;
+        }
+        takes
+    }
+}
 
 /// `coming` are the hits that have yet to land, each with the seconds until then.
 #[allow(clippy::too_many_arguments)]
@@ -20,31 +57,49 @@ pub(super) fn show_hits(
     mut popups: MessageReader<DamagePopup>,
     fighters: Query<Fighter>,
     places: Query<&GlobalTransform>,
+    players: Query<(Entity, &GlobalTransform), With<Player>>,
+    selected: Res<SelectedEntity>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut coming: Local<Vec<(f32, DamagePopup)>>,
+    mut room: Local<Room>,
     mut commands: Commands,
 ) {
+    room.grow(time.delta_secs());
+    let player = players.single().ok();
     coming.extend(popups.read().map(|popup| (popup.delay, popup.clone())));
     coming.retain_mut(|(left, popup)| {
         *left -= time.delta_secs();
         if *left > 0.0 {
             return true;
         }
-        if let Some(shown) = shown(popup, &fighters, &places, &tables) {
+        let Some(shown) = shown(popup, &fighters, &places, &tables) else {
+            return false;
+        };
+        let shows = player.is_none_or(|(player, place)| {
+            has_part_in(popup, player, selected.0)
+                || room.takes(place.translation().distance(shown.at))
+        });
+        if shows {
             for efp in shown.efps {
-                spawn_impact_effect(&mut commands, &asset_server, efp, shown.from, shown.at, 0.0);
+                spawn_impact_effect(&mut commands, &asset_server, efp, shown.looks, shown.at, 0.0);
             }
         }
         false
     });
 }
 
-/// What a hit shows, turned as if it came `from` who strikes.
+/// Whether the player strikes, is hit, or has `selected` who is hit.
+fn has_part_in(popup: &DamagePopup, player: Entity, selected: Option<Entity>) -> bool {
+    let strikes = popup.blow.is_some_and(|blow| blow.attacker == player);
+    strikes || popup.anchor == player || selected == Some(popup.anchor)
+}
+
+/// What a hit shows, turned like who strikes.
 #[derive(Debug, PartialEq)]
 struct Shown<'a> {
     efps: Vec<&'a str>,
-    from: Vec3,
+    looks: Quat,
     at: Vec3,
 }
 
@@ -81,11 +136,11 @@ fn shown<'a>(
         efps.extend(body.hit_efp.as_deref());
     }
 
-    let from = places.get(blow.attacker).ok()?.translation();
+    let striker = places.get(blow.attacker).ok()?;
     let feet = places.get(popup.anchor).ok()?.translation();
-    let towards = (from - feet).normalize_or_zero();
-    let at = feet + towards * body.hit_reach + Vec3::Y * body.hit_height;
-    Some(Shown { efps, from, at })
+    let at = feet + body.hit_from(striker.translation() - feet);
+    let looks = striker.rotation();
+    Some(Shown { efps, looks, at })
 }
 
 #[cfg(test)]
@@ -195,28 +250,73 @@ mod tests {
         assert_eq!(shows(&mut world, blocked).0, ["wall.efp"]);
     }
 
-    #[test]
-    fn a_hit_shows_once_it_lands() {
+    /// A world that shows hits.
+    fn arena() -> App {
         let mut app = App::new();
-        let [player, golem] = fight(app.world_mut());
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
             .init_asset::<JMXVEFF>()
             .init_resource::<Time>()
+            .init_resource::<SelectedEntity>()
             .add_message::<DamagePopup>()
             .add_systems(Update, show_hits);
+        app
+    }
+
+    /// How many effects there are after so many seconds more.
+    fn effects_after(app: &mut App, seconds: f32) -> usize {
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs_f32(seconds));
+        app.update();
+        let mut effects = app.world_mut().query::<&DelayedEffect>();
+        effects.iter(app.world()).count()
+    }
+
+    #[test]
+    fn a_hit_shows_once_it_lands() {
+        let mut app = arena();
+        let [player, golem] = fight(app.world_mut());
         app.world_mut().write_message(DamagePopup {
             delay: 0.3,
             ..hit(player, SMASH, golem)
         });
-        let mut effects_after = |secs| {
-            let mut time = app.world_mut().resource_mut::<Time>();
-            time.advance_by(Duration::from_secs_f32(secs));
-            app.update();
-            let mut effects = app.world_mut().query::<&DelayedEffect>();
-            effects.iter(app.world()).count()
+        assert_eq!(effects_after(&mut app, 0.2), 0);
+        assert_eq!(effects_after(&mut app, 0.2), 2);
+        assert_eq!(effects_after(&mut app, 0.2), 2);
+    }
+
+    #[test]
+    fn the_hits_the_player_has_a_part_in_always_show() {
+        let mut app = arena();
+        let [player, golem] = fight(app.world_mut());
+        app.world_mut().entity_mut(player).insert(Player);
+        let other = app.world_mut().spawn(GlobalTransform::default()).id();
+        let new_effects = |app: &mut App, hits: Vec<DamagePopup>| {
+            let before = effects_after(app, 0.0);
+            app.world_mut().write_message_batch(hits);
+            effects_after(app, 0.0) - before
         };
-        assert_eq!(effects_after(0.2), 0);
-        assert_eq!(effects_after(0.2), 2);
-        assert_eq!(effects_after(0.2), 2);
+        // More than there is room for.
+        let others = new_effects(&mut app, vec![hit(other, SMASH, golem); 40]);
+        assert!((2..=2 * MOST as usize).contains(&others));
+        let of_another = vec![hit(other, SMASH, golem)];
+        assert_eq!(new_effects(&mut app, of_another.clone()), 0);
+        assert_eq!(new_effects(&mut app, vec![hit(player, SMASH, golem)]), 2);
+        assert_eq!(new_effects(&mut app, vec![hit(golem, SMASH, player)]), 2);
+        app.world_mut().resource_mut::<SelectedEntity>().0 = Some(golem);
+        assert_eq!(new_effects(&mut app, of_another), 2);
+    }
+
+    #[test]
+    fn of_the_hits_of_others_the_nearest_show() {
+        let (mut room, mut near, mut far) = (Room::default(), 0, 0);
+        // Ten seconds, in each of which 15 near hits land and 240 far ones.
+        for frame in 0..600 {
+            room.grow(1.0 / 60.0);
+            far += (0..4).filter(|_| room.takes(800.0)).count();
+            near += usize::from(frame % 4 == 0 && room.takes(100.0));
+        }
+        assert_eq!(near, 150);
+        // What the near ones leave, and a few more at the start.
+        assert!((170..180).contains(&far), "{far}");
     }
 }

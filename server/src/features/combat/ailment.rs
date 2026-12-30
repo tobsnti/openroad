@@ -1,9 +1,9 @@
-//! The states a hit brings ([`Ailment`]) onto a monster or a character on foot. Each
-//! landed hit draws for each state in the imbue's row, then for each in the
-//! attack's own; [`KINDS`] says what a state does. A monster keeps off its share
-//! of the strength by its row, a character by what it wears. A state runs until its
-//! strength is used up, and only a stronger one of its kind takes its place
-//! [F OpenVSRO, e404152d5].
+//! The states a hit brings ([`Ailment`]) onto whoever takes it: a monster, a companion, a
+//! character on foot, and in the saddle the mount. Each landed hit draws for each state in
+//! the imbue's row, then for each in the attack's own; [`KINDS`] says what a state does. A
+//! character keeps off its share of the strength by what it wears, and all others by their
+//! rows. A state runs until its strength is used up, and only a stronger one of its kind
+//! takes its place [F OpenVSRO, e404152d5].
 //!
 //! What a state takes off the values of a character is a part of its [`Boosts`], so
 //! whoever reckons with them has it already.
@@ -66,7 +66,7 @@ const MOTION_STUNNED: u8 = 9;
 struct Kind {
     key: &'static str,
     ailment: Ailment,
-    /// What a monster keeps off, in percent: of its strength, or of the chance of one with a
+    /// What a row keeps off, in percent: of its strength, or of the chance of one with a
     /// level.
     resist: fn(&RefObjChar) -> u32,
     runs: Runs,
@@ -237,7 +237,7 @@ fn burn(level: u32, absorption: f32) -> u32 {
 struct Ailments {
     /// Who suffers, by its uid.
     of: BTreeMap<u32, Sufferer>,
-    /// The step until which each character stands that was frozen.
+    /// The step until which each stands that was frozen, but for the monsters.
     still: BTreeMap<u32, u64>,
     /// The counters of the draws ([`comes_up`]) by who brings the states, and the state:
     /// one for all its skills [F OpenVSRO, e404152d5]. Who is stunned has one for its
@@ -267,31 +267,43 @@ struct Running {
     takes_at: u64,
 }
 
-/// Whether the row of `skill`, which deals no damage, has a state to bring and nothing that
-/// is not read, so that nobody pays for a skill that does less than its row says.
+/// Whether the row of `skill`, which deals no damage, brings a state or a threat and has
+/// nothing that is not read, so that nobody pays for a skill that does less than its row says.
 pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
-    let brings = |key| KINDS.iter().any(|kind| kind.key == key);
-    let read = |key| brings(key) || matches!(key, "tant" | "efr" | "getv" | "reqi");
+    let state = |key| KINDS.iter().any(|kind| kind.key == key);
+    let brings = |key| state(key) || matches!(key, "tant" | "tnt2");
+    let read = |key| brings(key) || matches!(key, "pwtt" | "efr" | "getv" | "reqi");
     let row = refdata.skill(skill);
     row.is_some_and(|row| {
         row.params().any(|(key, _)| brings(key)) && row.params().all(|(key, _)| read(key))
     })
 }
 
-/// `struck` hits of `by` landed on `uid`, with the states of `skill`. A mount and a companion
-/// get none.
-pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
-    let (there, resists) = match world.monster(uid) {
-        Some(monster) => (monster.hp > 0, monster.data.resists),
-        None => (
-            lives(world, uid) && !world.rides(uid),
-            RefObjChar::default(),
-        ),
+/// What `uid` takes of a hit with `skill`, in percent: more while it has a state of the mask
+/// in that skill's `'atca'` [F OpenVSRO, e404152d5].
+pub(super) fn taken(world: &World, uid: u32, skill: u32) -> u32 {
+    let row = world.refdata().skill(skill);
+    let Some(&[mask, more]) = row.and_then(|row| row.param("atca")) else {
+        return 100;
     };
+    let sufferer = world.state::<Ailments>().of.get(&uid);
+    let named = |r: &Running| i64::from(r.kind.ailment.bit()) & mask != 0;
+    if sufferer.is_some_and(|sufferer| sufferer.running.iter().any(named)) {
+        100 + more as u32
+    } else {
+        100
+    }
+}
+
+/// `struck` hits of `by` landed on `uid`, or on the mount under it, with the states of
+/// `skill`.
+pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u32) {
+    let uid = world.mover(uid);
     let names = |row: &SkillDataRow| KINDS.iter().any(|kind| row.param(kind.key).is_some());
-    if !there || !world.refdata().skill(skill).is_some_and(names) {
+    if !lives(world, uid) || !world.refdata().skill(skill).is_some_and(names) {
         return;
     }
+    let resists = target::creature(world, uid).map_or_else(RefObjChar::default, |c| c.resists);
     let now = world.steps();
     let boosts = world.boosts(uid);
     let level = |uid| u32::from(target::level(world, uid));
@@ -309,7 +321,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
-                let chance = boosts.weakened(chance * left / 100, kind.ailment);
+                let chance = boosts.rarer(chance, kind.ailment, at(2)) * left / 100;
                 (own, lasts_ms, chance, [at(3), at(4)])
             }
         };
@@ -353,7 +365,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             Effect::Freezes => {
                 let until = state.ends + THAW;
                 hold(world, uid, until);
-                if world.player(uid).is_some() {
+                if world.monster(uid).is_none() {
                     world.state_mut::<Ailments>().still.insert(uid, until);
                 }
             }
@@ -391,13 +403,15 @@ fn draws(world: &mut World, (by, of): (u32, &'static str), chance: i32, struck: 
     up
 }
 
-/// `uid` is gone and brings no more states.
+/// `uid` is gone or dead, and draws for no more states.
 pub(super) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Ailments>().counters.remove(&uid);
 }
 
-/// `struck` hits took HP off `uid`: if it is stunned, each may wake it.
+/// `struck` hits took HP off `uid`, or off the mount under it: if that is stunned, each may
+/// wake it.
 pub(super) fn rouse(world: &mut World, uid: u32, struck: u32) {
+    let uid = world.mover(uid);
     if !stunned(world, uid) || !draws(world, (uid, "wakes"), WAKES, struck) {
         return;
     }
@@ -460,9 +474,18 @@ pub(super) fn cure(world: &mut World, uid: u32, cure: &Cure) {
     }
 }
 
-/// Whether the character `uid` is in the game and lives.
+/// Whether `uid` is in the world and lives.
 fn lives(world: &World, uid: u32) -> bool {
-    world.player(uid).is_some_and(|player| !player.dead)
+    if let Some(player) = world.player(uid) {
+        return !player.dead;
+    }
+    let monster = world.monster(uid).map(|monster| monster.hp);
+    let companion = || world.companion(uid).map(|companion| companion.hp);
+    let mount = || world.ridden(uid).map(|(_, mount)| mount.hp);
+    monster
+        .or_else(companion)
+        .or_else(mount)
+        .is_some_and(|hp| hp > 0)
 }
 
 /// `uid` stops. A monster does nothing until the step `until`, and a character breaks off
@@ -471,15 +494,19 @@ pub(super) fn hold(world: &mut World, uid: u32, until: u64) {
     if let Some(monster) = world.monster_mut(uid) {
         monster.still_until = monster.still_until.max(until);
         world.halt_monster(uid);
-        return;
+    } else if world.companion(uid).is_some() {
+        world.halt_companion(uid);
+    } else if let Some((rider, _)) = world.ridden(uid) {
+        halt(world, rider);
+    } else {
+        break_off(world, uid);
+        buff::let_go(world, uid);
+        halt(world, uid);
     }
-    break_off(world, uid);
-    buff::let_go(world, uid);
-    halt(world, uid);
 }
 
 /// At what pace `uid` goes and acts.
-fn pace(world: &World, uid: u32) -> Pace {
+pub(crate) fn pace(world: &World, uid: u32) -> Pace {
     let slows = |r: &Running| match r.kind.effect {
         Effect::Slows(pace) => Some(pace),
         _ => None,
@@ -509,8 +536,10 @@ fn set_pace(world: &mut World, uid: u32) {
             run_speed,
         };
         world.broadcast(&observers, Packet::EntitySpeedUpdate(speeds));
+    } else if world.companion(uid).is_some() {
+        world.update_companion_speed(uid);
     } else {
-        update_speeds(world, uid);
+        update_speeds(world, world.rider(uid));
     }
     let acts = EntityHwanSpeedUpdate {
         unique_id: uid,
@@ -541,19 +570,19 @@ fn stunned(world: &World, uid: u32) -> bool {
     running(world, uid).any(|r| matches!(r.kind.effect, Effect::Stuns))
 }
 
-/// The motion of the character `uid` while it stands still: stunned, frozen or thawing.
+/// The motion of `uid`, which is no monster, while it stands still: stunned, frozen or thawing.
 fn motion(world: &World, uid: u32) -> Option<u8> {
     let thaws = world.state::<Ailments>().still.contains_key(&uid);
     let stunned = stunned(world, uid).then_some(MOTION_STUNNED);
     stunned.or(thaws.then_some(MOTION_FROZEN))
 }
 
-/// Whether the character `uid` stands still.
+/// Whether `uid`, which is no monster, stands still.
 pub(super) fn still(world: &World, uid: u32) -> bool {
     motion(world, uid).is_some()
 }
 
-/// How many steps the character `uid` needs for what takes `ms`.
+/// How many steps `uid` needs for what takes `ms`.
 pub(super) fn steps_of(world: &World, uid: u32, ms: u32) -> u64 {
     steps((ms as f32 * pace(world, uid).lasts) as u32)
 }
@@ -621,18 +650,19 @@ fn tell_board(world: &mut World, uid: u32) {
 }
 
 /// The states of all end or take HP. Those of a character end when it dies, and its client
-/// has an empty board from the death then; a dead monster is told of no more.
+/// has an empty board from the death then; of anybody else that is dead or gone no more is
+/// told.
 fn step(world: &mut World) {
     let now = world.steps();
     let ailments = world.state_mut::<Ailments>();
     ailments.still.retain(|_, until| *until > now);
     for uid in ailments.of.keys().copied().collect::<Vec<_>>() {
-        let monster = world.monster(uid).map(|m| m.hp > 0);
-        if monster == Some(false) || (monster.is_none() && world.player(uid).is_none()) {
+        let lives = lives(world, uid);
+        if !lives && world.player(uid).is_none() {
             world.state_mut::<Ailments>().of.remove(&uid);
+            forget(world, uid);
             continue;
         }
-        let lives = monster.is_some() || lives(world, uid);
         let of = &mut world.state_mut::<Ailments>().of;
         let running = &mut of.get_mut(&uid).expect("it suffers").running;
         let ends = |r: &mut Running| r.ends <= now || !lives;
@@ -678,15 +708,16 @@ fn take(world: &mut World, uid: u32, state: &Running) {
         Effect::Bleeds => |damage, _, _| damage,
         _ => return,
     };
+    // A mount that died of another one is gone.
+    if !lives(world, uid) {
+        return;
+    }
     let on_character = world.player(uid).is_some();
-    let absorption = match world.monster(uid) {
-        Some(monster) => monster.data.mag_absorption,
+    let absorption = match target::creature(world, uid) {
+        Some(creature) => creature.mag_absorption,
         None => values::now(world, uid).mag_absorption,
     };
     let hp = target::own_hp(world, uid);
-    if *hp == 0 {
-        return;
-    }
     let damage = takes(state.values[0], absorption, *hp);
     if damage == 0 {
         return;
@@ -702,10 +733,16 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     let told = told.into_iter().flatten();
     let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
     world.broadcast(&told, Packet::AilmentDamage(number));
-    if on_character {
+    if world.monster(uid).is_none() {
         blow::bled(world, uid, state.by, BARS_SOURCE_AILMENT);
     } else if counts {
-        lost(world, state.by, uid, damage, BARS_SOURCE_AILMENT);
+        lost(
+            world,
+            state.by,
+            uid,
+            &blow::Toll::plain(damage),
+            BARS_SOURCE_AILMENT,
+        );
     } else {
         tell_hp(world, uid, BARS_SOURCE_AILMENT);
     }

@@ -5,9 +5,9 @@
 //! empty containers for the follow-up work. Geometry is transcribed from the
 //! user's own resinfo: the shell is `GDR_COS_WND:CIFCOS`
 //! (`resinfo/ginterface.txt:1330`, id 120, `Rect="0,0,355,390"`,
-//! `DDJ="interface\frame\mframe_wnd_"`, `Text=""` — a blank-caption
-//! `mframe_wnd_` window, as `docs/re/ui/hud-game-window-chrome.md:62` lists
-//! it), so it rides on the shared `game_window` chrome. Inside it,
+//! `DDJ="interface\frame\mframe_wnd_"`, `Text=""`: its caption is the name of
+//! the summon, see [`sync_title`]), so it rides on the shared `game_window`
+//! chrome. Inside it,
 //! `GDR_COS_IFRAME:CIFFrame` (`resinfo/ifcos.txt`, `int_window_` art) and all
 //! three page controls share the single rect `12,66,331,314`; those window
 //! rects are rebased into the shell's content space by subtracting its content
@@ -27,6 +27,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::plugins::cos::spawn::pet_display_name;
 use crate::plugins::hud::cos::info;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::setup;
@@ -113,6 +114,10 @@ fn page_display(selected: CosPage, page: CosPage) -> Display {
 #[derive(Component)]
 pub struct CosWindowRoot;
 
+/// The caption of the window.
+#[derive(Component)]
+pub struct CosTitle;
+
 #[derive(Component)]
 pub struct CosTab(CosPage);
 
@@ -138,13 +143,12 @@ pub fn spawn_cos_window(
     };
     let s = hud_scale();
 
-    // vanilla's caption is empty (`Text=STRING,""`), so the title band stays blank
     let window = game_window::spawn_game_window(
         &mut commands,
         &asset_server,
         &fonts,
         camera,
-        "",
+        &pet_display_name(None, ui_strings),
         (CONTENT_W, CONTENT_H),
         (WINDOW_RIGHT, WINDOW_TOP),
         s,
@@ -157,6 +161,9 @@ pub fn spawn_cos_window(
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);
+    if let Some(title) = window.title {
+        commands.entity(title).insert(CosTitle);
+    }
 
     let (px, py, pw, ph) = page_rect();
     commands.entity(window.content).with_children(|content| {
@@ -322,6 +329,24 @@ pub fn follow_summon(
     *last = about;
 }
 
+/// The window bears the name of the summon that it is about
+/// [F OpenVSRO, e404152d5: CIFCOS::SetCosId].
+pub fn sync_title(
+    shown: ShownCos,
+    tables: Res<Tables>,
+    mut titles: Query<&mut Text, With<CosTitle>>,
+) {
+    if !shown.is_changed() {
+        return;
+    }
+    let Some(name) = shown.get().map(|cos| cos.shown_name(&tables)) else {
+        return;
+    };
+    for mut title in &mut titles {
+        title.0.clone_from(&name);
+    }
+}
+
 /// Mirror `CosWindowState` onto the shell, its tabs and its pages.
 pub fn apply_cos_visibility(
     state: Res<CosWindowState>,
@@ -351,10 +376,14 @@ pub fn apply_cos_visibility(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::names::TextdataNames;
+    use crate::assets::textdata::test_row;
     use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
     use crate::plugins::hud::cos::info::test::wolf;
     use crate::plugins::hud::cos::state::{Cos, CosState};
     use crate::plugins::hud::cos_command::CosBarSubject;
+    use crate::plugins::textdata::{ClientCharacterData, ClientTextNames};
     use packets::agent::pet::CosKind;
 
     /// The chrome's outer box must come out as vanilla's own shell rect
@@ -381,6 +410,51 @@ mod test {
             ),
             PAGE_RECT_WINDOW
         );
+    }
+
+    /// A pet goes by the name it was given, a horse by its species.
+    #[test]
+    fn the_window_bears_the_name_of_its_summon() {
+        let mut columns = vec![String::from("0"); 105];
+        columns[5] = String::from("SN_COS");
+        let rows = CharacterData([(1, test_row(columns))].into());
+        let names = [(String::from("SN_COS"), String::from("Red Horse"))];
+        let mut app = App::new();
+        app.init_resource::<CosBarSubject>()
+            .init_resource::<RiderState>()
+            .init_resource::<CosState>()
+            .init_resource::<ActiveCosList>()
+            .insert_resource(Tables {
+                character_data: ClientCharacterData::from_table(rows),
+                text_names: ClientTextNames::from_table(TextdataNames(names.into())),
+                ..default()
+            })
+            .add_systems(Update, sync_title);
+        let title = app.world_mut().spawn((CosTitle, Text::default())).id();
+        let mut titled = |kind: CosKind, name: &str| {
+            let mut cos = wolf(0, None, None);
+            cos.kind = kind;
+            cos.ref_obj_id = 1;
+            cos.body.name = Some(name.to_owned());
+            let status = CosStatus {
+                unique_id: cos.unique_id,
+                ref_id: 1,
+                kind,
+                name: None,
+                hp: 1,
+                hp_max: 1,
+                local_only: true,
+            };
+            let world = app.world_mut();
+            world.resource_mut::<ActiveCosList>().0 = vec![status];
+            world.resource_mut::<CosState>().cos = vec![cos];
+            app.update();
+            app.world().get::<Text>(title).unwrap().0.clone()
+        };
+
+        assert_eq!(titled(CosKind::GrowthPet, "Rex"), "Rex");
+        assert_eq!(titled(CosKind::GrabPet, ""), "No name");
+        assert_eq!(titled(CosKind::Vehicle, ""), "Red Horse");
     }
 
     /// A tab turns only to a page that the summon has. With another one the window

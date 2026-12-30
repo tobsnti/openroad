@@ -3,6 +3,48 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-29 · [#601](https://github.com/tobsnti/openroad/pull/601) Fortresses, a mall, and twice as many quests
+
+- **Fortress war:** on the operator's command the fight for the fortresses begins. Heart, towers and gates
+  stand in the world and can be broken. When the heart falls, the fortress goes to the guild that hurt it
+  most. Signing up, a timetable, taxes and upgrades are still missing.
+- **Quests:** 390 of them, up from 194: those in which you talk to people or bring them something came in, and
+  you can give a quest up. New players get hints, and everybody a tip a minute.
+- **Guilds:** two guilds declare war on each other, members vote for a new master when the old one stays
+  away, a scroll calls the guild to its master, and mercenaries fight along for a while.
+- **Academy:** members graduate, leaders keep what they saved up, the best academies stand on a list, and
+  honor buys things in a shop of its own.
+- **Item mall:** buy with the silk the operator grants, with a basket, a text about every item, and a list of
+  when the account got its silk.
+- **Murder:** who strikes the innocent gets a mark, and who kills them loses what the original takes.
+- **Skills and items:** take skills and masteries back. Scrolls bring you back to life, to the last place, or
+  more experience; pills lift curses; one item speaks to the whole server. Take alchemy material apart, and
+  give costumes magic values.
+- **Jobs and trade:** robbers and job fights teach the job. A scroll manages your consignments from afar.
+- **World:** a place can have several worlds and a copy for one party. Snow falls on command, rain makes rings
+  on the water.
+- **Fights:** blades leave a trail of light, hard blows shake the view, and who has just fought stays on
+  guard. Ctrl and a click attack a monster at once.
+- **Monsters:** those that share a model wear their own colours now. 164 kinds looked like another one.
+
+## 2026-12-29 · [#598](https://github.com/tobsnti/openroad/pull/598) Academies, the stall network, and blows that land
+
+- **Combat:** monsters and players strike the moment they attack, and hundreds of monsters that stood still
+  use their own moves. Every hit shows on the body that takes it: blood, stone, metal, sand.
+- **Skills:** some blows reach those who lie on the ground, some push back. A swordsman turns the shield into
+  attack, the curses of a warlock hit again and again, hits slow and bleed, monsters bring their states. A
+  falcon strikes whom its archer fights, and a bow needs arrows. The passive skills of the Europeans count.
+- **Academy:** found one, invite, see its members on the maps, write its notice, and look for members or a
+  leader on its board.
+- **Trade:** the stall network finds the goods of all stalls in a town and buys them from afar. Traders see
+  their stars and may drive in safety, a party shares what a sale brings. Thieves have a way into their den.
+- **Items:** the book of talismans. The merchant's blessing brings more gold for half an hour.
+- **Characters:** who stands moves now and then, players, monsters and townsfolk. Clothes change at once.
+- **Windows:** the window of a pet names its attack and defense. Who deletes a character in a guild is told
+  first what to leave. Escape and Enter do one thing at a time.
+- **Crowds:** a faster way to draw on a Mac. With 300 players it gave 57 pictures a second instead of 44 in
+  one measured view, and 27 instead of 18 in another. In a crowd the nearest players have a name.
+
 ## 2026-12-28 · [#592](https://github.com/tobsnti/openroad/pull/592) Fights you can hear, windows you can read
 
 - **Sound:** every skill has its sound, when it starts and when it lands. Hits, critical hits, blocks and

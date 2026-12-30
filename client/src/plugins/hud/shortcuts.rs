@@ -25,6 +25,7 @@ use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
 use super::system_message::model::SystemMessageLog;
 use super::toast::{ShowToast, ToastKind};
+use crate::core::keys::{FixedKey, FixedKeys, KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::camera::{sight_axes, CameraRig};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::net::entities::RemoteEntity;
@@ -37,32 +38,41 @@ use crate::plugins::settings::options::{GameOptions, SightMode};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
-fn pressed(options: &GameOptions, keys: &ButtonInput<KeyCode>, id: u16) -> bool {
-    options
-        .key_for(id)
-        .is_some_and(|key| keys.just_pressed(key))
+/// The KeyMap actions this module carries out.
+const KEYS: [u16; 8] = [
+    KEY_COMMUNITY,
+    KEY_HELP,
+    KEY_ACADEMY,
+    KEY_SIT_STAND,
+    KEY_AUTO_PICKUP,
+    KEY_REPLY_WHISPER,
+    KEY_TARGET_RECENT,
+    KEY_TARGET_SEE,
+];
+
+/// Whether `option` is among this frame's presses.
+fn pressed(presses: &mut MessageReader<KeyActionPressed>, option: u16) -> bool {
+    presses.read().any(|press| press.option == option)
 }
 
 /// Flip the window whose key went down. `map_unchanged` lends out each flag
 /// without marking its window changed, so the windows not pressed do not
-/// rebuild.
+/// rebuild. The community window opens on the guild's page.
 pub fn toggle_windows(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
-    chat: Res<ChatState>,
-    community: ResMut<CommunityState>,
+    mut presses: MessageReader<KeyActionPressed>,
+    mut community: ResMut<CommunityState>,
     guide: ResMut<GameGuideWindowState>,
     academy: ResMut<AcademyWindowState>,
 ) {
-    if chat.input_open {
-        return;
+    let presses: Vec<u16> = presses.read().map(|press| press.option).collect();
+    if presses.contains(&KEY_COMMUNITY) {
+        community.toggle_guild();
     }
     for (id, mut open) in [
-        (KEY_COMMUNITY, community.map_unchanged(|w| &mut w.open)),
         (KEY_HELP, guide.map_unchanged(|w| &mut w.open)),
         (KEY_ACADEMY, academy.map_unchanged(|w| &mut w.open)),
     ] {
-        if pressed(&options, &keys, id) {
+        if presses.contains(&id) {
             *open = !*open;
         }
     }
@@ -71,34 +81,28 @@ pub fn toggle_windows(
 /// Order what a slot of the action window does: sit or stand, or pick up the
 /// nearest item.
 pub fn order_actions(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
-    chat: Res<ChatState>,
+    mut presses: MessageReader<KeyActionPressed>,
     mut orders: MessageWriter<ActionOrder>,
 ) {
-    if chat.input_open {
-        return;
-    }
-    for (id, command) in [
-        (KEY_SIT_STAND, ACTION_COMMAND_SIT_STAND),
-        (KEY_AUTO_PICKUP, ACTION_COMMAND_AUTO_GET),
-    ] {
-        if pressed(&options, &keys, id) {
-            orders.write(ActionOrder(command));
-        }
+    for press in presses.read() {
+        let command = match press.option {
+            KEY_SIT_STAND => ACTION_COMMAND_SIT_STAND,
+            KEY_AUTO_PICKUP => ACTION_COMMAND_AUTO_GET,
+            _ => continue,
+        };
+        orders.write(ActionOrder(command));
     }
 }
 
 /// Address the chat input to the last whisper's sender, the partner `/Reply`
 /// answers. With nobody to answer it does nothing, as `/Reply` does.
 pub fn reply_whisper(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
+    mut presses: MessageReader<KeyActionPressed>,
     mut focus: ResMut<InputFocus>,
     mut chat: ResMut<ChatState>,
     mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
 ) {
-    if !pressed(&options, &keys, KEY_REPLY_WHISPER) || chat.input_open {
+    if !pressed(&mut presses, KEY_REPLY_WHISPER) {
         return;
     }
     if let Some(name) = chat.last_whisper_from.clone() {
@@ -109,8 +113,7 @@ pub fn reply_whisper(
 /// Select again what was selected before, if it is still there
 /// [F OpenVSRO, e404152d5].
 pub fn last_target(
-    keys: Res<ButtonInput<KeyCode>>,
-    options: Res<GameOptions>,
+    mut presses: MessageReader<KeyActionPressed>,
     there: Query<(), Or<(With<RemoteEntity>, With<Player>)>>,
     mut selected: ResMut<SelectedEntity>,
     mut now: Local<Option<Entity>>,
@@ -120,7 +123,7 @@ pub fn last_target(
         *before = *now;
     }
     *now = selected.0;
-    if !pressed(&options, &keys, KEY_TARGET_RECENT) {
+    if !pressed(&mut presses, KEY_TARGET_RECENT) {
         return;
     }
     if let Some(target) = before.filter(|target| there.contains(*target)) {
@@ -135,7 +138,7 @@ const TURN_SPEED: f32 = 8.0;
 /// Turn the camera to the target, the character in between [F OpenVSRO, e404152d5].
 #[allow(clippy::too_many_arguments)]
 pub fn see_target(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut presses: MessageReader<KeyActionPressed>,
     options: Res<GameOptions>,
     time: Res<Time>,
     selected: Res<SelectedEntity>,
@@ -144,7 +147,7 @@ pub fn see_target(
     mut rig: ResMut<CameraRig>,
     mut turning: Local<bool>,
 ) {
-    *turning |= pressed(&options, &keys, KEY_TARGET_SEE);
+    *turning |= pressed(&mut presses, KEY_TARGET_SEE);
     // Fixed behind the character it stays there.
     *turning &= sight_axes(options.camera.sight).yaw_is_free;
     let target = selected.0.and_then(|target| places.get(target).ok());
@@ -178,13 +181,13 @@ const SIGHTS_TOLD: [(&str, &str); 3] = [
 /// `F9` takes the next sight mode of the options window and says which
 /// [F OpenVSRO, e404152d5].
 pub fn next_sight(
-    keys: Res<ButtonInput<KeyCode>>,
+    keys: FixedKeys,
     tables: Res<Tables>,
     mut options: ResMut<GameOptions>,
     mut log: ResMut<SystemMessageLog>,
     mut toasts: MessageWriter<ShowToast>,
 ) {
-    if !keys.just_pressed(KeyCode::F9) {
+    if keys.pressed(FixedKey::NextSight).is_none() {
         return;
     }
     let sight = options.camera.sight;
@@ -201,6 +204,9 @@ pub struct ShortcutsPlugin;
 
 impl Plugin for ShortcutsPlugin {
     fn build(&self, app: &mut App) {
+        for option in KEYS {
+            app.add_key_action(KeyAction { option });
+        }
         app.add_systems(
             Update,
             (
@@ -343,12 +349,11 @@ mod tests {
     #[test]
     fn the_camera_turns_to_the_target_the_short_way() {
         let mut world = World::new();
-        let mut options = GameOptions::default();
-        assert!(options.bind_key(KEY_TARGET_SEE, KeyCode::KeyJ));
-        world.insert_resource(options);
-        let mut keys = ButtonInput::default();
-        keys.press(KeyCode::KeyJ);
-        world.insert_resource(keys);
+        world.init_resource::<GameOptions>();
+        world.init_resource::<Messages<KeyActionPressed>>();
+        world.write_message(KeyActionPressed {
+            option: KEY_TARGET_SEE,
+        });
         world.insert_resource(CameraRig {
             yaw: 3.0,
             ..default()
@@ -364,7 +369,6 @@ mod tests {
         let see_target = world.register_system(see_target);
         let mut yaw = || {
             world.run_system(see_target).unwrap();
-            world.resource_mut::<ButtonInput<KeyCode>>().clear();
             world.resource::<CameraRig>().yaw
         };
         for turned in [3.16, TAU - 3.0, TAU - 3.0] {

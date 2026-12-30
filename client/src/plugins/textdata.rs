@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use bevy::app::App;
 use bevy::log::{debug, error, info, warn};
-use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource};
+use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource, Vec3};
 
 use crate::assets::resinfo::item_rare::{parse_table as parse_rare_effects, RareEffect};
 use crate::assets::textdata::actionwnddata::{ActionCommand, ActionWndData};
@@ -30,11 +30,13 @@ use crate::assets::textdata::npcpos::NpcPositions;
 use crate::assets::textdata::optionalteleport::{OptionalTeleport, OptionalTeleportTable};
 use crate::assets::textdata::quest::QuestTable;
 use crate::assets::textdata::questreward::{
-    QuestRewardItem, QuestRewardItems, QuestRewardModes, QuestRewardValue, QuestRewardValues,
+    QuestRewardItem, QuestRewardItems, QuestRewardMode, QuestRewardModes, QuestRewardValue,
+    QuestRewardValues,
 };
 use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::siegefortressreward::FortressRewardTable;
+use crate::assets::textdata::siegeplaces::FortressPlaces;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -51,8 +53,9 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::siegefortress::Fortress;
+use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
+use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
 
 #[derive(Default)]
@@ -81,26 +84,9 @@ impl ClientCharacterData {
         self.0.as_ref()
     }
 
-    /// The `.bsr` model path for a row, following the `OrgObjCode` reference
-    /// when the row has no own model (`xxx`): summon clones/variants reuse
-    /// their base object's model (e.g. the water ghost slave renders the
-    /// water ghost model). Bounded chase guards against a reference cycle.
+    /// See [`CharacterData::model_path`].
     pub fn model_path(&self, row: &CharacterDataRow) -> Option<String> {
-        if let Some(path) = row.resource_path() {
-            return Some(path);
-        }
-        let Some(cd) = &self.0 else {
-            return None;
-        };
-        let mut base_code = row.org_obj_code()?.to_string();
-        for _ in 0..4 {
-            let base = cd.values().find(|r| r.code_name() == &base_code)?;
-            if let Some(path) = base.resource_path() {
-                return Some(path);
-            }
-            base_code = base.org_obj_code()?.to_string();
-        }
-        None
+        self.0.as_ref()?.model_path(row)
     }
 }
 
@@ -239,6 +225,7 @@ impl ClientSkillEffects {
     }
 
     /// A sheet with these emissions, each by its code name, its phase, its file and its bone.
+    /// Those that a character keeps, `EFFECT_AM_<codename>`, come with its row.
     #[cfg(test)]
     pub(crate) fn from_emissions(emissions: &[[&str; 4]]) -> Self {
         let row = |width: usize, cells: &[(usize, &str)]| {
@@ -248,7 +235,10 @@ impl ClientSkillEffects {
             }
             row.join("\t")
         };
-        let mut sheet = vec!["#section\tskillaniset2".to_string()];
+        let mut sheet = vec!["#section\tcharacterInfo".to_string()];
+        let keep = |[of, ..]: &[&str; 4]| Some(row(16, &[(0, of.strip_prefix("EFFECT_AM_")?)]));
+        sheet.extend(emissions.iter().filter_map(keep));
+        sheet.push("#section\tskillaniset2".to_string());
         sheet.extend(
             emissions
                 .iter()
@@ -322,7 +312,7 @@ impl ClientSkillGroups {
         self.0
             .as_ref()
             .and_then(|t| t.branch_for(mastery, basic_group))
-            .map(|branch| format!("media://{}", branch.icon))
+            .map(|branch| sro_textdata::media_path(&branch.icon))
     }
 }
 
@@ -962,6 +952,12 @@ impl ClientTeleport {
             .map(|building| building.codename.as_str())
     }
 
+    /// The fortress that the building belongs to, by its codename.
+    pub fn owner_fortress(&self, owner_ref: i32) -> Option<&str> {
+        let table = self.0.as_ref()?;
+        table.buildings.get(&owner_ref)?.fortress.as_deref()
+    }
+
     /// The whole table, for consumers that scan rows (the offline dungeon
     /// gates walk every owner-ref-0 circle gate).
     pub fn table(&self) -> Option<&TeleportTable> {
@@ -978,6 +974,13 @@ impl ClientTeleport {
 pub struct ClientSpeechText(Option<UiSystemText>);
 
 impl ClientSpeechText {
+    #[cfg(test)]
+    pub(crate) fn from_rows(rows: &[(&str, &str)]) -> Self {
+        let rows = rows.iter();
+        let rows = rows.map(|(key, text)| (key.to_string(), text.to_string()));
+        Self(Some(UiSystemText(rows.collect())))
+    }
+
     /// The text of an `SN_*` key: a name or a greeting
     /// (`textquest_speech&name.txt`), or what an NPC says about a quest
     /// (`textquest_queststring.txt`).
@@ -1023,35 +1026,10 @@ impl ClientNpcPos {
         Self(Some(table))
     }
 
-    /// The single NPC the data authors at this position — see
-    /// [`NpcPositions::ref_at`] for the tolerance and for why two candidates
-    /// resolve to nothing.
-    pub fn ref_at(&self, region: u16, x: f32, z: f32) -> Option<i32> {
-        self.0.as_ref().and_then(|table| table.ref_at(region, x, z))
+    /// The region of an NPC or a monster, and its place in it.
+    pub fn get(&self, ref_id: i32) -> Option<(u16, Vec3)> {
+        self.0.as_ref()?.get(ref_id)
     }
-}
-
-/// The display name the player's own data gives the NPC at this position, or
-/// `None` when no single NPC is authored there or a link of the chain is
-/// missing.
-///
-/// Idea: three tables of the player's own, and the only naming route that
-/// needs nothing spawned — `npcpos.txt` turns a position into a `ref_obj_id`,
-/// `characterdata_*.txt` turns that into the row's `SN_*` name key, and the
-/// `textdataname.txt` shards turn the key into the string. A quest mark points
-/// at an NPC the player has usually never been near, so the spawned-entity
-/// name the rest of the HUD uses is simply not there to ask.
-pub fn authored_npc_name(
-    positions: &ClientNpcPos,
-    characters: &ClientCharacterData,
-    names: &ClientTextNames,
-    region: u16,
-    x: f32,
-    z: f32,
-) -> Option<String> {
-    let ref_id = positions.ref_at(region, x, z)?;
-    let key = characters.get(&ref_id)?.name_key()?;
-    names.name(key).map(str::to_string)
 }
 
 /// Quest reward tables (`refqusetreward.txt` + `refquestrewarditems.txt`).
@@ -1059,21 +1037,24 @@ pub fn authored_npc_name(
 pub struct ClientQuestRewards(Option<(QuestRewardModes, QuestRewardValues, QuestRewardItems)>);
 
 impl ClientQuestRewards {
-    /// `true` when the quest's reward is a choose-one pick (`SelectionCnt`).
-    pub fn choose_one(&self, quest: u32) -> bool {
-        self.0
-            .as_ref()
-            .is_some_and(|(modes, _, _)| modes.choose_one(quest))
+    fn mode(&self, quest: u32) -> QuestRewardMode {
+        let modes = self.0.as_ref().map(|(modes, _, _)| modes.get(quest));
+        modes.unwrap_or_default()
     }
 
-    /// What the quest pays (`refqusetreward.txt` columns 10 to 13), `None` for
+    /// Whether the player gets one of the items, which it chooses, and not all.
+    pub fn choose_one(&self, quest: u32) -> bool {
+        self.mode(quest).choose_one
+    }
+
+    /// What the quest pays (`refqusetreward.txt` columns 10 to 14), `None` for
     /// an id the table does not carry.
     pub fn values(&self, quest: u32) -> Option<QuestRewardValue> {
         self.0.as_ref().and_then(|(_, values, _)| values.get(quest))
     }
 
-    /// The quest's reward rows: candidates in pick-one mode, all granted
-    /// otherwise.
+    /// All items of the quest, of both countries; [`Tables::quest_items`] has those of
+    /// a character.
     pub fn items(&self, quest: u32) -> &[QuestRewardItem] {
         match &self.0 {
             Some((_, _, items)) => items.items(quest),
@@ -1202,9 +1183,12 @@ pub struct Tables {
     pub added_models: AddedModels,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
+    pub battle_ranks: BattleRankTable,
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    pub fortress_flags: Table<FortressFlag>,
+    pub fortress_places: FortressPlaces,
     pub fortress_rewards: FortressRewardTable,
     pub fortresses: Table<Fortress>,
     pub game_guide: ClientGameGuide,
@@ -1234,6 +1218,7 @@ pub struct Tables {
     pub skill_effects: ClientSkillEffects,
     pub skill_groups: ClientSkillGroups,
     pub speech_text: ClientSpeechText,
+    pub struct_effects: StructEffects,
     pub teleport: ClientTeleport,
     pub text_names: ClientTextNames,
     pub tips: ClientTips,
@@ -1290,9 +1275,35 @@ fn sharded<K: Eq + Hash, V>(
 impl Tables {
     /// The fortress whose town the part of the world `part` of `regioncode.txt` is.
     pub fn fortress_of_town(&self, part: &str) -> Option<&Fortress> {
-        let codename = &self.fortress_rewards.of_town(part)?.codename;
+        self.fortress(&self.fortress_rewards.of_town(part)?.codename)
+    }
+
+    pub fn fortress(&self, codename: &str) -> Option<&Fortress> {
         let mut fortresses = self.fortresses.rows().iter();
-        fortresses.find(|row| row.codename == *codename)
+        fortresses.find(|row| row.codename == codename)
+    }
+
+    /// The fortress whose tax is on what this NPC or gate sells.
+    pub fn taxed_by(&self, ref_id: i32) -> Option<&Fortress> {
+        let npc = self.character_data.get(&ref_id);
+        let npc = npc.and_then(|row| row.fortress());
+        self.fortress(npc.or_else(|| self.teleport.owner_fortress(ref_id))?)
+    }
+
+    /// The items of a quest for a character of `country`, which gets them all or chooses one
+    /// of them. A quest with items for both countries shows it those of its own [F OpenVSRO,
+    /// e404152d5].
+    pub fn quest_items(&self, quest: u32, country: u32) -> Vec<QuestRewardItem> {
+        let all = self.quest_rewards.items(quest).iter();
+        if !self.quest_rewards.mode(quest).own_country {
+            return all.cloned().collect();
+        }
+        let is_own = |item: &QuestRewardItem| {
+            let id = self.item_index.id(&item.codename);
+            let row = id.and_then(|id| self.item_data.get(&id));
+            row.and_then(|row| row.country()) == Some(country)
+        };
+        all.filter(|item| is_own(item)).cloned().collect()
     }
 
     /// The models of a worn item: its own, and what it brings on top, such as wings.
@@ -1455,6 +1466,9 @@ impl Tables {
             speech.0.extend(quests.0);
             Ok(speech)
         });
+        let struct_effects = table("atstructeffect", || {
+            Ok(StructEffects::parse(&textdata("atstructeffect.txt")?)?)
+        });
         let teleport = table("teleportdata", || {
             Ok(TeleportTable::parse(
                 &textdata("teleportdata.txt")?,
@@ -1490,10 +1504,35 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let battle_ranks = table("siegefortressbattlerank", || {
+            Ok(BattleRankTable::parse(&textdata(
+                "siegefortressbattlerank.txt",
+            )?)?)
+        });
+        let fortress_flags = table("force_addobject", || {
+            Ok(Table::parse(&textdata("force_addobject.txt")?)?)
+        });
         let fortress_rewards = table("siegefortressreward", || {
             Ok(FortressRewardTable::parse(&textdata(
                 "siegefortressreward.txt",
             )?)?)
+        });
+        // The places of the structures that a player builds, with where the map has them.
+        let fortress_places = table("siegeplaces", || {
+            let known = fortresses
+                .as_ref()
+                .ok_or("siegefortress.txt did not read")?;
+            Ok(FortressPlaces::parse(
+                [
+                    &textdata("eventzonedata.txt")?,
+                    &textdata("gameworlddata.txt")?,
+                    &textdata("gameworldconfigdata.txt")?,
+                    &textdata("siegestructupgradedata.txt")?,
+                    &textdata("refregion.txt")?,
+                ],
+                &text(data, "navmesh/objectstring.ifo")?,
+                known,
+            )?)
         });
         // regioninfo names the zones and their sectors at the root of
         // Data.pk2; effectenvsnd keys its sounds off the same names (EP-22.1).
@@ -1524,9 +1563,12 @@ impl Tables {
             added_models: added_models.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
+            battle_ranks: battle_ranks.unwrap_or_default(),
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            fortress_flags: fortress_flags.unwrap_or_default(),
+            fortress_places: fortress_places.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),
             fortresses: fortresses.unwrap_or_default(),
             game_guide: ClientGameGuide {
@@ -1555,6 +1597,7 @@ impl Tables {
             skill_effects: ClientSkillEffects(skill_effects),
             skill_groups: ClientSkillGroups(skill_groups),
             speech_text: ClientSpeechText(speech_text),
+            struct_effects: struct_effects.unwrap_or_default(),
             teleport: ClientTeleport(teleport),
             text_names: ClientTextNames(text_names),
             tips: ClientTips(tips.unwrap_or_default()),
@@ -1914,56 +1957,43 @@ mod tests {
         assert_eq!(alchemy_fusion_allowed(&assign, &attr_stone, &sword), None);
     }
 
-    /// The naming chain a quest mark depends on, all three links fed with
-    /// literal rows from the player's own files: `npcpos.txt` row for ref 2003
-    /// (the target of the captured `0x30D6` at region 25000), its
-    /// `characterdata_5000.txt` codename/name-key columns, and the
-    /// `textdata_object.txt` string that key resolves to. The answer is the one
-    /// the data really holds, not a shape this test invented.
+    /// One weapon of each country from `QNO_CH_SHAMAN_1`, which has the player choose, and a
+    /// scroll of `QNO_EU_EASTEU_5`, which does so with items that are for both.
     #[test]
-    fn a_position_resolves_to_the_npc_name_its_own_tables_hold() {
-        let positions = ClientNpcPos(Some(
-            NpcPositions::parse("2003\t25000\t332.73001\t0.0\t1406.7\r\n").unwrap(),
-        ));
-        let mut row = vec![String::from("0"); 105];
-        row[2] = "NPC_CH_SMITH".to_string();
-        row[5] = "SN_NPC_CH_SMITH".to_string();
-        let characters = ClientCharacterData::from_table(CharacterData(
-            [(2003, crate::assets::textdata::test_row(row))]
-                .into_iter()
-                .collect(),
-        ));
-        let names = ClientTextNames(Some(TextdataNames(
-            [(
-                "SN_NPC_CH_SMITH".to_string(),
-                "Blacksmith Chulsan".to_string(),
-            )]
-            .into_iter()
-            .collect(),
-        )));
-
-        // the captured mark for this target carries the truncated (332, 1406)
-        assert_eq!(
-            authored_npc_name(&positions, &characters, &names, 25000, 332.0, 1406.0),
-            Some("Blacksmith Chulsan".to_string())
-        );
-        // nothing authored there: no name rather than a neighbour's
-        assert_eq!(
-            authored_npc_name(&positions, &characters, &names, 25000, 900.0, 900.0),
-            None
-        );
-        // and the chain is only as long as its links — a ref whose name key
-        // resolves to nothing must not fall back to the key or the codename
-        assert_eq!(
-            authored_npc_name(
-                &positions,
-                &characters,
-                &ClientTextNames::default(),
-                25000,
-                332.0,
-                1406.0
-            ),
-            None
-        );
+    fn a_quest_shows_a_character_the_items_of_its_own_country() {
+        let items = [
+            (9, "ITEM_CH_SWORD_02_B", "0"),
+            (9, "ITEM_EU_SWORD_02_B", "1"),
+            (167, "ITEM_QNO_EU_EASTEU_5_02", "3"),
+        ];
+        let listed =
+            items.map(|(quest, code, _)| format!("{quest}\tQNO\t0\t{code}\txxx\txxx\t0\t1\n"));
+        let modes = "9\tQNO_CH_SHAMAN_1\t1\t0\t1\t1\t1\t1\t0\t0\t0\t0\t0\t0\t0\txxx\t0\t0\t1\n\
+                     167\tQNO_EU_EASTEU_5\t1\t1\t1\t0\t0\t1\t0\t0\t0\t5100\t1800\t0\t0\txxx\t0\t0\t1\n";
+        let rows = (1..).zip(items).map(|(id, (_, _, country))| {
+            let mut row = vec![String::from("0"); 161];
+            row[14] = country.to_string();
+            (id, crate::assets::textdata::test_row(row))
+        });
+        let ids = (1..)
+            .zip(items)
+            .map(|(id, (_, code, _))| (code.to_string(), id));
+        let tables = Tables {
+            item_data: ClientItemData::from_data(ItemData(rows.collect())),
+            item_index: ClientItemIndex::from_pairs(ids),
+            quest_rewards: ClientQuestRewards(Some((
+                QuestRewardModes::parse(modes).unwrap(),
+                QuestRewardValues::default(),
+                QuestRewardItems::parse(&listed.concat()).unwrap(),
+            ))),
+            ..Default::default()
+        };
+        let seen = |quest, country| {
+            let items = tables.quest_items(quest, country).into_iter();
+            items.map(|item| item.codename).collect::<Vec<_>>()
+        };
+        assert_eq!(seen(9, 0), ["ITEM_CH_SWORD_02_B"]);
+        assert_eq!(seen(9, 1), ["ITEM_EU_SWORD_02_B"]);
+        assert_eq!(seen(167, 1), ["ITEM_QNO_EU_EASTEU_5_02"]);
     }
 }

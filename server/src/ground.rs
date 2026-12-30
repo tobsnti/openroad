@@ -8,7 +8,7 @@
 //! Where it knows no region, the world is flat and has no walls.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 #[cfg(test)]
 use std::io::Cursor;
 use std::ops::Range;
@@ -714,10 +714,12 @@ fn placed(point: Point, like: Position) -> Position {
     }
 }
 
-/// The place of `object`. What stands there faces as the map says [F OpenVSRO, e404152d5].
+/// The place of `object`. What stands there faces as the object does, but the map counts a turn
+/// from another side than a character's heading: a quarter further [F OpenVSRO, e404152d5].
 fn place_of(object: &NamedObject) -> Position {
     let [x, y, z] = object.position;
-    Position::at(object.region, x, y, z).facing((object.yaw / TAU * 65_536.0) as i32 as u16)
+    let turns = (object.yaw - FRAC_PI_2) / TAU;
+    Position::at(object.region, x, y, z).facing((turns * 65_536.0) as i32 as u16)
 }
 
 #[cfg(test)]
@@ -848,7 +850,7 @@ impl Ground {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f32::consts::FRAC_PI_4;
     use std::path::PathBuf;
 
     use sro_formats::bms::navmesh::NavEdge;
@@ -867,6 +869,22 @@ mod tests {
     fn walled() -> Ground {
         let wall = (Vec2::new(500.0, 0.0), Vec2::new(500.0, 1000.0));
         Ground::flat(REGION, 40.0, vec![wall])
+    }
+
+    /// A model faces down the z axis until it is turned. A character's heading counts from the
+    /// x axis.
+    #[test]
+    fn what_stands_at_a_named_place_faces_as_its_object_does() {
+        let turned = |yaw| NamedObject {
+            name: String::new(),
+            region: REGION,
+            number: 1,
+            position: [960.0, 0.0, 960.0],
+            yaw,
+        };
+        for (yaw, heading) in [(0.0, 0xC000), (FRAC_PI_2, 0), (-FRAC_PI_2, 0x8000)] {
+            assert_eq!(place_of(&turned(yaw)).heading, heading);
+        }
     }
 
     /// A way ends on the ground, but one through the wall stops just before it,

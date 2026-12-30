@@ -52,7 +52,9 @@ fn a_strike_at_many_does_not_look_at_the_whole_world() {
 /// `novice` with a skill of `params`, which is cast at a target or not, outside of
 /// the towns.
 fn versed(refdata: &mut RefData, params: &str, targeted: bool) -> Character {
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let row = format!("1 0 1 2 0 1000 0 0 1 {params}");
     Character {
         skills: vec![learn_one(refdata, &row, targeted)],
@@ -217,7 +219,9 @@ fn a_circle_ends_at_the_floor() {
     let there = |y: u32| format!("1933\t-32767\t10.0\t{y}.0\t0.0\r\n");
     let mut refdata = lair(&(there(0) + &there(140)), "0");
     let hero = versed(&mut refdata, "att 1 1 0 0 0 efr 1 1 200 5 35 24", false);
-    refdata.add_regions("-32767\t0\t0\tx\tx\t1\t1\t-1\n");
+    refdata
+        .add_regions("-32767\t0\t0\tx\tx\t1\t1\t-1\n")
+        .unwrap();
     let position = Position::at(0x8001, 0.0, 0.0, 0.0);
     let (mut world, s, ..) = against(refdata, Character { position, ..hero });
     send(&mut world, s, fight::cast(1));

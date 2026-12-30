@@ -19,6 +19,7 @@ use crate::features::testing::{
 };
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
+use crate::set_gm_level;
 use crate::store::Character;
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
@@ -42,7 +43,9 @@ pub(super) fn crowd(
     skills: &[u32],
     capes: &[u8],
 ) -> (World, Vec<(SessionId, u32)>) {
-    refdata.add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"));
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let extra = |r: &mut Registrar| {
         r.state::<Untouchable>();
         r.dimension("body", |world, uid| {
@@ -233,19 +236,20 @@ fn an_area_takes_in_foes_and_monsters() {
     assert_eq!(hit, [mangnyang, cast[1].1, cast[2].1]);
 }
 
-/// A heal is refused for a foe, but not for one of the party, and one that goes on to
-/// others leaves a foe out [F OpenVSRO, e404152d5].
+/// A heal is refused for a foe, and for who wears no cape by who wears one, but not for one of
+/// the party nor by a game master. One that goes on to others leaves a foe out
+/// [F OpenVSRO, e404152d5].
 #[test]
 fn a_heal_is_not_for_a_foe() {
+    type Before = fn(&mut World, &[(SessionId, u32)]);
     let one = "149 296 1 2 0 1000 3000 0 0 heal 100 0 0 0";
     let several = "8353 521 1 2 0 1000 3000 0 0 efr 1 6 300 2 50 7 eshp heal 100 0 0 0";
-    let healed = |line: &str, capes: &[u8], at: usize, party: bool| {
+    let as_they_are: Before = |_, _| {};
+    let healed = |line: &str, capes: &[u8], at: usize, before: Before| {
         let mut refdata = levels();
         let skill = learn_aid(&mut refdata, line, true);
         let (mut world, cast) = crowd(refdata, &[skill], capes);
-        if party {
-            found_party(&mut world, &cast, 1);
-        }
+        before(&mut world, &cast);
         for (_, uid) in &cast {
             world.player_mut(*uid).unwrap().character.hp = 50;
         }
@@ -256,11 +260,18 @@ fn a_heal_is_not_for_a_foe() {
             .collect::<Vec<_>>();
         (refused, hp)
     };
-    assert_eq!(
-        healed(one, &[RED, BLUE], 1, false),
-        (Some(0x3006), vec![50, 50])
-    );
-    assert_eq!(healed(one, &[RED, BLUE], 1, true), (None, vec![50, 150]));
-    let chain = healed(several, &[RED, BLUE, RED], 0, false);
+    for capes in [[RED, BLUE], [RED, 0]] {
+        let refused = (Some(0x3006), vec![50, 50]);
+        assert_eq!(healed(one, &capes, 1, as_they_are), refused);
+    }
+    let in_a_party: Before = |world, cast| found_party(world, cast, 1);
+    let by_a_gm: Before = |world, cast| {
+        world.act(|world| assert!(set_gm_level(world, cast[0].1, 1)));
+    };
+    for before in [in_a_party, by_a_gm] {
+        let done = (None, vec![50, 150]);
+        assert_eq!(healed(one, &[RED, BLUE], 1, before), done);
+    }
+    let chain = healed(several, &[RED, BLUE, RED], 0, as_they_are);
     assert_eq!(chain, (None, vec![150, 50, 100]));
 }

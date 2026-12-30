@@ -14,9 +14,11 @@ use packets::Packet;
 
 use crate::features::movement::api::{motion, Motion};
 use crate::features::travel::api::{self as travel, Destination};
+use crate::layer::Layer;
 use crate::outfit::worn_suit;
 use crate::registrar::{ItemUse, Phases, Registrar};
 use crate::store::{Item, BAG_START};
+use crate::waits;
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -42,6 +44,9 @@ const SCROLL_WORKS: u16 = 0x185D;
 /// The refusal of a return scroll for a murderer [F OpenVSRO, e404152d5].
 const MURDERER: u16 = 0x1875;
 
+/// The refusal of a return scroll in the war for a fortress [F OpenVSRO, e404152d5].
+const IN_A_WAR: u16 = 0x18EB;
+
 /// The refusal of a return scroll for who has a transport out. The one to the
 /// thieves' den takes it along [F OpenVSRO, e404152d5].
 const HAS_TRANSPORT: u16 = 0x185E;
@@ -49,6 +54,28 @@ const HAS_TRANSPORT: u16 = 0x185E;
 /// The refusal of the scroll to the thieves' den for who does not wear the suit
 /// of a thief [F OpenVSRO, e404152d5].
 const NO_THIEF: u16 = 0x186A;
+
+/// The refusal of the reverse return scroll in a copy of a world, which no scroll leads back
+/// from [F OpenVSRO, e404152d5].
+const IN_A_COPY: u16 = 0x18F5;
+
+/// The refusals of the reverse return scroll for who has no place that it last returned from,
+/// or none where it last died [F OpenVSRO, e404152d5].
+const NO_RETURN_PLACE: u16 = 0x1885;
+const NO_DEATH_PLACE: u16 = 0x1886;
+
+/// The refusal of the reverse return scroll for a place that the client names and the server
+/// does not know. The client names the map's own places by 7, which this server does not
+/// carry out [F OpenVSRO, e404152d5].
+const NO_SUCH_PLACE: u16 = 2;
+
+/// The TypeIDs of the reverse return scroll.
+const REVERSE: (u32, u32, u32, u32) = (3, 3, 3, 3);
+
+/// What the client names behind the reverse return scroll: the place where its reader last
+/// returned from, or where it last died [F OpenVSRO, e404152d5].
+const LAST_RETURN: u32 = 2;
+const LAST_DEATH: u32 = 3;
 
 /// The dead use no item but one, the scroll that raises them ([`RAISES`])
 /// [F OpenVSRO, e404152d5].
@@ -64,19 +91,22 @@ enum Use {
     Scroll(u64, Destination),
     /// What the module does with it that has its kind.
     Module(fn(&mut World, u32, u32)),
-    /// The same for an item that stays in the bag.
+    /// The same for an item that stays in the bag, which is given to the module.
     Stays(fn(&mut World, u32, Item), Item),
     /// The same for an item that is used on this: a slot, or a COS.
     On(fn(&mut World, u32, u32, u32), u32),
     /// The same for an item whose request the module is given.
-    With(fn(&mut World, u32, ItemUseRequest)),
+    With(fn(&mut World, u32, u32, ItemUseRequest)),
+    /// Nothing but what this one's client shows.
+    Thrown(u32),
 }
 
 /// 0x704C. An item in the bag that can be used loses one, unless it is of a kind
 /// that stays; anything else is refused with the client's code for it. A return scroll starts working before
 /// the answer, a potion heals after the effect, as at the vSRO server
-/// (`0x305c.log:13`, `0x3057.log:724`). The effect goes to every client that
-/// knows the user; the captures show only the user's own [U]. Behind it the
+/// (`0x305c.log:13`, `0x3057.log:724`). The effect is seen on the user, on the COS that
+/// the item is for [F OpenVSRO, e404152d5] or on whom it is thrown at, and goes to every client
+/// that knows that one; the captures show only the user's own [U]. Behind it the
 /// user is told that a used-up item is gone (`0xb034.log`, seven of seven,
 /// always kind 2) [V capture, peer vSRO].
 fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> Result<(), Reason> {
@@ -93,12 +123,15 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 type_id,
             };
             world.send(session, Packet::ItemUseResponse(used));
-            let effect = Packet::ItemUseEffect(ItemUseEffect {
-                unique_id: uid,
-                ref_id,
-            });
-            let observers = world.observers(uid);
+            let unique_id = match (usage, &request) {
+                (Use::Thrown(at), _) => at,
+                (Use::On(_, cos), ItemUseRequest::WithTarget { .. }) => cos,
+                _ => uid,
+            };
+            let effect = Packet::ItemUseEffect(ItemUseEffect { unique_id, ref_id });
+            let observers = world.observers(unique_id);
             world.broadcast(&observers, effect);
+            waits::begin_item(world, uid, ref_id);
             if remaining == 0 {
                 let gone = InventoryOperationResponse {
                     result: 1,
@@ -108,11 +141,11 @@ fn use_item(world: &mut World, session: SessionId, request: ItemUseRequest) -> R
                 world.send(session, Packet::InventoryOperationResponse(gone));
             }
             match usage {
-                Use::Scroll(..) => {}
+                Use::Scroll(..) | Use::Thrown(_) => {}
                 Use::Module(used) => used(world, uid, ref_id),
                 Use::Stays(used, item) => used(world, uid, item),
                 Use::On(used, on) => used(world, uid, ref_id, on),
-                Use::With(used) => used(world, uid, request),
+                Use::With(used) => used(world, uid, ref_id, request),
             }
         }
         Err(code) => world.send(
@@ -140,10 +173,36 @@ fn leads_to(world: &World, uid: u32, den: Option<&str>) -> Result<Destination, u
     }
 }
 
+/// Where the reverse return scroll leads that the character `uid` reads, by what its client
+/// names behind it (`named`): the place it kept where it last returned from, or where it last
+/// died. Unlike a plain return scroll, this one keeps no place for the way.
+fn leads_back(world: &World, uid: u32, named: Option<u32>) -> Result<Destination, u16> {
+    let player = world.player(uid).ok_or(NOT_IN_BAG)?;
+    let character = &player.character;
+    if character.position.layer != Layer::SHARED {
+        return Err(IN_A_COPY);
+    }
+    if world.cargo(uid).is_some() {
+        return Err(HAS_TRANSPORT);
+    }
+    match named {
+        Some(LAST_RETURN) => character
+            .returned_from
+            .map(Destination::Kept)
+            .ok_or(NO_RETURN_PLACE),
+        Some(LAST_DEATH) => character
+            .died_at
+            .map(Destination::Kept)
+            .ok_or(NO_DEATH_PLACE),
+        _ => Err(NO_SUCH_PLACE),
+    }
+}
+
 /// Takes one from the stack in the slot of `uid`'s bag that is asked for if its module lets it be
 /// used now, or if it is a return scroll that the character may read: the item's
 /// ref, what is left, the slot emptied at 0, and what it does; or the code of the
-/// refusal. An item that stays loses none.
+/// refusal. Whether it still waits is asked before all that its kind asks
+/// [F OpenVSRO, e404152d5]. An item that stays loses none.
 fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u16, Use), u16> {
     let slot = request.slot();
     let player = world.player(uid).ok_or(NOT_IN_BAG)?;
@@ -158,14 +217,18 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
     if player.dead && row.and_then(|row| row.type_ids()) != Some(RAISES) {
         return Err(DEAD);
     }
+    waits::may_use_item(world, uid, ref_id)?;
     let den = row.and_then(|row| row.den_gate());
+    let reverse = row.and_then(|row| row.type_ids()) == Some(REVERSE);
     let scroll = row
-        .filter(|row| row.is_return_scroll() || den.is_some())
+        .filter(|row| row.is_return_scroll() || den.is_some() || reverse)
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
         Some(_) if world.is_murderer(uid) => return Err(MURDERER),
+        Some(_) if world.in_war(uid) => return Err(IN_A_WAR),
+        Some(ms) if reverse => Use::Scroll(ms, leads_back(world, uid, request.target())?),
         Some(ms) => Use::Scroll(ms, leads_to(world, uid, den)?),
         None => match world.item_use(ref_id).ok_or(CANNOT_BE_USED)? {
             ItemUse::Up { may, used } => {
@@ -182,9 +245,14 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
                 Use::On(used, on)
             }
             ItemUse::With { may, used } => {
-                may(world, uid, request)?;
+                may(world, uid, ref_id, request)?;
                 Use::With(used)
             }
+            ItemUse::Thrown { at } => Use::Thrown(at(world, uid)?),
+            ItemUse::Tells { may, used } => match may(world, uid, ref_id)? {
+                true => Use::Module(used),
+                false => return Ok((ref_id, held.count, Use::Module(used))),
+            },
         },
     };
     let bag = &mut world.player_mut(uid).ok_or(NOT_IN_BAG)?.character.bag;

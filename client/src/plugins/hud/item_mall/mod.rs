@@ -1,7 +1,9 @@
 //! The item mall: what the user's own data sell for silk ([`model`]), the window that shows it
-//! ([`window`]), what the player can do with a good ([`menu`]), the buying of one ([`buy`]) and of
-//! all that is reserved ([`basket`]), and the list of the silk that came ([`history`]).
+//! ([`window`]), what the player can do with a good ([`menu`]), what it is ([`about`]), the buying of
+//! one ([`buy`]) and of all that is reserved ([`basket`]), and the list of the silk that came
+//! ([`history`]).
 
+pub mod about;
 pub mod basket;
 pub mod buy;
 mod draw;
@@ -25,6 +27,7 @@ impl Plugin for ItemMallPlugin {
             .init_resource::<buy::Purchase>()
             .init_resource::<basket::Basket>()
             .init_resource::<history::Inquiry>()
+            .init_resource::<about::Reading>()
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (
@@ -51,6 +54,7 @@ impl Plugin for ItemMallPlugin {
                     buy::on_bought,
                     (basket::on_answer, basket::ask).chain(),
                     (history::sync_window, history::write_list).chain(),
+                    about::show,
                 )
                     .run_if(shows),
             );
@@ -63,9 +67,11 @@ fn forget(
     mut purchase: ResMut<buy::Purchase>,
     mut basket: ResMut<basket::Basket>,
     mut inquiry: ResMut<history::Inquiry>,
+    mut reading: ResMut<about::Reading>,
 ) {
     *state = default();
     *purchase = default();
     *basket = default();
     *inquiry = default();
+    *reading = default();
 }

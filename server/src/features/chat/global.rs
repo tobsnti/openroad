@@ -15,7 +15,7 @@ pub(super) fn register(r: &mut Registrar) {
 /// empty line on, which its client never sends; here that costs no item.
 const NOT_SAID: u16 = 2;
 
-fn may_say(_: &World, _: u32, request: &ItemUseRequest) -> Result<(), u16> {
+fn may_say(_: &World, _: u32, _: u32, request: &ItemUseRequest) -> Result<(), u16> {
     match request {
         ItemUseRequest::WithName { name, .. } if !name.is_empty() => Ok(()),
         _ => Err(NOT_SAID),
@@ -24,7 +24,7 @@ fn may_say(_: &World, _: u32, request: &ItemUseRequest) -> Result<(), u16> {
 
 /// The line comes after the answer, for in the original it goes by another server first
 /// [F OpenVSRO, e404152d5].
-fn say(world: &mut World, uid: u32, request: ItemUseRequest) {
+fn say(world: &mut World, uid: u32, _: u32, request: ItemUseRequest) {
     let speaker = world.player(uid);
     let (Some(speaker), ItemUseRequest::WithName { name, .. }) = (speaker, request) else {
         return;

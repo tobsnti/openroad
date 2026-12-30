@@ -1,12 +1,14 @@
 //! The war for the fortress of Jangan, which the Reds hold.
 
+use packets::agent::cape::CapeRequest;
 use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
 use packets::agent::ingame::{
     ActionKind, CharacterDied, HitEffect, ObjectActionUpdate, SkillPartDamage,
 };
 use packets::agent::siege::LastName;
 
-use super::structures::{built, structure, GATE, HEART, INSIDE, TOWER};
+use super::applications::joins;
+use super::structures::{built, structure, GATE, HEART, INSIDE, OUTSIDE, TOWER};
 use super::*;
 use crate::features::siege::war::{begin, end};
 use crate::features::testing::fight::{attack, over, refused};
@@ -17,10 +19,10 @@ use crate::tick::STEPS_PER_SECOND;
 use crate::values;
 
 /// The teleporter in the fortress.
-const INNER_GATE: u32 = 49;
+pub(super) const INNER_GATE: u32 = 49;
 
 /// What the client of `session` was told of the fortresses since the last time, read.
-fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
+pub(super) fn heard(world: &mut World, session: SessionId) -> Vec<SiegeUpdate> {
     let frames = world.take_frames(session).into_iter();
     let frames = frames.filter(|f| f.opcode == 0x385F);
     let packets = frames.map(|f| Packet::deserialize(f.opcode, f.body).unwrap());
@@ -37,7 +39,7 @@ fn war() -> (World, [(SessionId, u32); 4]) {
     war_in(structures::fortress())
 }
 
-fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
+pub(super) fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
     let (mut world, [hero, kiro, zoe, nemo]) = siege_in(refdata);
     assert!(begin(&mut world, 60));
     steps(&mut world, 6 * STEPS_PER_SECOND);
@@ -87,7 +89,8 @@ fn everybody_hears_of_a_war_and_who_is_in_a_fortress_of_its_structures() {
     assert_eq!(places, whole);
     assert_eq!(heard(&mut world, kiro), [SiegeUpdate::WarBegins]);
     steps(&mut world, 60 * STEPS_PER_SECOND);
-    assert_eq!(heard(&mut world, hero).len(), 3, "twice of its structures");
+    let hears = heard(&mut world, hero).len();
+    assert_eq!(hears, 4, "twice of its structures, and who defends it");
     let ends_soon = SiegeUpdate::WarEndsInOneMinute;
     assert_eq!(heard(&mut world, kiro), [ends_soon]);
     steps(&mut world, 60 * STEPS_PER_SECOND);
@@ -208,7 +211,7 @@ fn a_fortress_falls_to_the_guild_that_did_the_most_to_its_heart() {
         assert_eq!(whole.hp, whole.data.max_hp);
     }
     let hero = (hero.0, arrive(&mut world, hero.0));
-    assert_eq!(region(&world, hero.0), REGION);
+    assert_eq!(region(&world, hero.0), OUTSIDE);
     assert_eq!(region(&world, zoe.0), INSIDE);
     let barred = |world: &World| [hero, zoe].map(|who| world.gate_barred(who.1, INNER_GATE));
     assert_eq!(barred(&world), [Some(0x1C1E), None]);
@@ -232,6 +235,23 @@ fn only_a_guild_goes_into_a_fortress_in_a_war_and_only_where_there_is_a_place() 
     let character = &mut world.player_mut(nemo).unwrap().character;
     character.equipment.push(Item::one(SUIT_SLOT, 1));
     assert_eq!(barred(&world, nemo), Some(0x1C1A));
+}
+
+/// Nemo is in Hero's guild, and Kiro wears the same cape as Hero, which spares him only in
+/// peace [F OpenVSRO, e404152d5].
+#[test]
+fn in_a_war_the_guild_says_who_is_attacked_and_no_cape() {
+    let (mut world, [(hero, _), (kiro, enemy), _, nemo]) = siege();
+    joins(&mut world, hero, nemo);
+    for session in [hero, kiro] {
+        send(&mut world, session, CapeRequest { cape: 1 });
+    }
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    let why = |world: &mut World, target| refused(world, hero, attack(target));
+    assert_eq!(why(&mut world, enemy), Some(0x3020));
+    begin(&mut world, 60);
+    assert_eq!(why(&mut world, nemo.1), Some(0x303C));
+    assert_eq!(why(&mut world, enemy), None);
 }
 
 /// Nemo is in the town.

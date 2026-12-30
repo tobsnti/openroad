@@ -183,6 +183,10 @@ pub struct SroResource {
 /// [`PrimitiveAnimationTypeData::typ`] for other well-known ids).
 pub const ANIM_TYPE_STAND: u32 = 0;
 
+/// Animation type id of the stance of who fights. Every weapon of a player has one, its own or
+/// that of the "default" group, and of the companions only a few.
+pub const ANIM_TYPE_READY: u32 = 6;
+
 /// Animation type id of the running (moving) animation.
 pub const ANIM_TYPE_RUN: u32 = 7;
 
@@ -229,6 +233,20 @@ pub const ANIM_TYPE_IDLE: [u32; 3] = [122, 61, 81];
 /// corpus's AniGroup tables (`docs/re/formats/anim-state-coverage.md` §2),
 /// so like WALK it is optional — groups without it keep standing.
 pub const ANIM_TYPE_STUN: u32 = 79;
+
+/// Animation type ids of sitting on the ground (`plugins::player::sit`): sitting down, the loop
+/// while it sits, getting up [F Silkroad-Reimagined, 0caa0d1ab]. 53 of the corpus's 57 player
+/// resources carry the three in "default" (`*_a_sitground`, `*_a_sitbreath`, `*_a_sitstand`),
+/// all but four `*_hwan_*` ones; see `docs/formats/bsr-jmxvres.md`.
+pub const ANIM_TYPE_SIT_DOWN: u32 = 13;
+/// See [`ANIM_TYPE_SIT_DOWN`]: the loop while it sits.
+pub const ANIM_TYPE_SIT: u32 = 14;
+/// See [`ANIM_TYPE_SIT_DOWN`]: getting up.
+pub const ANIM_TYPE_STAND_UP: u32 = 15;
+
+/// Animation type id of who keeps a stall [F OpenVSRO, e404152d5], in "default" of the same 53
+/// player resources (`*_vendor01`).
+pub const ANIM_TYPE_VENDOR: u32 = 80;
 
 /// Animation type ids of the two hit reactions (DAMAGE1/DAMAGE2, ×480/×267
 /// in the corpus) and the knockdown block (DOWN, DOWN_RM, DOWN_DAMAGE,

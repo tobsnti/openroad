@@ -7,10 +7,9 @@ use packets::agent::quest::{
 use super::gather::{hand_in, things};
 use super::talk::{matter_with, Matter};
 use super::visit::hand_over;
-use super::{journal, quest, text};
+use super::{hearts, journal, quest};
 use crate::features::inventory::api::tell_gold;
 use crate::features::progress::api::{gain, gain_skill_points};
-use crate::quests::Text;
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -20,27 +19,27 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// The client of the character `uid` shows what the quest `id` gives, which it
-/// knows itself.
-pub(super) fn show(world: &mut World, uid: u32, id: u32) {
-    let (Some(session), Some(quest)) = (world.session_of(uid), quest(world, id)) else {
+/// knows itself, and what its NPC says to that.
+pub(super) fn show(world: &mut World, uid: u32, id: u32, words: Option<String>) {
+    let Some(session) = world.session_of(uid) else {
         return;
     };
     let offer = QuestRewardOffer {
         quest: id,
         unused: 4,
-        text: text(quest, Text::Reward).unwrap_or_default(),
+        text: words.unwrap_or_default(),
     };
     world.send(session, offer.into());
 }
 
-/// Whether the bag of the character `uid` has a free slot for every one that the
-/// items of the quest `id` take. What it gathered for the quest is still in it
+/// Whether the bag of the character `uid` has as many free slots as what the quest
+/// `id` gives takes. What it gathered for the quest is still in it
 /// [F OpenVSRO, e404152d5].
 pub(super) fn has_room(world: &World, uid: u32, id: u32) -> bool {
     let (Some(player), Some(quest)) = (world.player(uid), quest(world, id)) else {
         return false;
     };
-    player.character.free_slots().count() >= quest.items.len()
+    player.character.free_slots().count() >= quest.slots()
 }
 
 /// The quest `id` of the character `uid` is over, without a reward to show.
@@ -60,7 +59,11 @@ pub(super) fn settle(world: &mut World, uid: u32, id: u32) {
 fn claim(world: &mut World, session: SessionId, request: QuestRewardRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let npc = talk::partner(world, uid).ok_or(Reason::NotHandled)?;
-    let answer = match pay(world, uid, npc, &request) {
+    let paid = match hearts::is_its(world, request.quest) {
+        true => hearts::trade(world, uid, npc),
+        false => pay(world, uid, npc, &request),
+    };
+    let answer = match paid {
         Ok(()) => QuestRewardResponse::Given,
         Err(code) => QuestRewardResponse::Refused { code },
     };
@@ -70,7 +73,7 @@ fn claim(world: &mut World, session: SessionId, request: QuestRewardRequest) -> 
 }
 
 // Why there is no reward, in the original's codes [F OpenVSRO, e404152d5].
-const NO_SUCH_QUEST: u8 = 1;
+pub(super) const NO_SUCH_QUEST: u8 = 1;
 const WRONG_CHOICE: u8 = 2;
 
 /// Pays the character `uid` for the quest it names, which is over with that. What
@@ -85,13 +88,19 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     if !has_room(world, uid, id) {
         return Err(NO_SUCH_QUEST);
     }
-    // None of the quests has items to choose from.
-    if !request.chosen.is_empty() {
-        return Err(WRONG_CHOICE);
+    let mut items = quest.items.clone();
+    match (&quest.choice[..], &request.chosen[..]) {
+        ([], []) => {}
+        (choice, [chosen]) => {
+            let mut choice = choice.iter();
+            let chosen = choice.find(|(item, _)| item == chosen);
+            items.push(*chosen.ok_or(WRONG_CHOICE)?);
+        }
+        _ => return Err(WRONG_CHOICE),
     }
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
-    let skill_points = quest.skill_points;
-    let items = quest.items.clone();
+    let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
+    let berserk_level = quest.berserk_level;
     let told = quest
         .visits()
         .filter(|way| way.npc == quest.payer)
@@ -111,6 +120,12 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     }
     if skill_points > 0 {
         gain_skill_points(world, uid, skill_points, 1);
+    }
+    if let Some((shrine, points)) = shrine_points {
+        world.gave_shrine_points(uid, shrine, points);
+    }
+    if berserk_level > 0 {
+        world.gave_berserk_level(uid, berserk_level);
     }
     journal::finish(world, uid, id);
     let over = QuestNotice {

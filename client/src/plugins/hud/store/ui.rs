@@ -49,6 +49,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
+use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
@@ -213,8 +214,20 @@ pub struct QuantityPrompt {
     /// ([`GoodsPrices::paid`]); its goods follow their price policy. The fee of a
     /// storage is for all of them together.
     pub prices: Vec<(ShopCurrency, u64)>,
+    /// The percent of the gold that goes on top for the town, or off.
+    pub tax: i16,
     pub max: u16,
     pub npc_id: u32,
+}
+
+/// What so many pieces come to at the `price` of one, with the tax of the town on gold alone. It is
+/// on the sum, as the server takes it, and not on each piece as in the original, where a cheap
+/// good seems to cost no tax.
+fn due((currency, price): (ShopCurrency, u64), pieces: u64, tax: i16) -> u64 {
+    match currency {
+        ShopCurrency::Gold => with_tax(price * pieces, tax),
+        _ => price * pieces,
+    }
 }
 
 /// What the modal's OK asks for, as the wire names it.
@@ -259,7 +272,7 @@ pub struct ModalAmountInput;
 /// The amount in a line of price, repainted as the number of pieces changes: what one of them
 /// costs.
 #[derive(Component)]
-pub struct ModalTotalText(u64);
+pub struct ModalTotalText((ShopCurrency, u64));
 
 #[derive(Component)]
 enum ModalButton {
@@ -980,7 +993,11 @@ fn on_close_button(
     out: NetOut,
     mut state: ResMut<StoreState>,
     mut dialog: ResMut<crate::plugins::hud::npc_dialog::model::NpcDialogState>,
+    mut sale: ResMut<super::closing::BargainSale>,
 ) {
+    if !sale.may_leave() {
+        return;
+    }
     if let Some(session) = state.session.take() {
         out.send(CloseTalkRequest {
             unique_id: session.npc_id,
@@ -1037,6 +1054,7 @@ pub fn track_store_hover(
     carry: Res<StoreCarry>,
     inv_state: Res<InventoryState>,
     tables: Res<Tables>,
+    tax: TownTax,
     mut hover: ResMut<StoreHover>,
 ) {
     let item_index = &tables.item_index;
@@ -1047,9 +1065,12 @@ pub fn track_store_hover(
     let good = goods.iter().find(|(_, hovered)| hovered.get());
     let good = good.and_then(|(cell, _)| {
         let good = good_at(state.session.as_ref()?, cell.cell)?;
+        let prices = good.prices().into_iter();
         Some(StoreHover::Good {
             ref_id: item_index.id(&good.item_codename)? as u32,
-            prices: good.prices(),
+            prices: prices
+                .map(|one| (one.0, due(one, 1, tax.percent())))
+                .collect(),
         })
     });
     let sold = sold.iter().find(|(_, hovered)| hovered.get());
@@ -1066,6 +1087,7 @@ fn on_good_press(
     cells: Query<&StoreSlotCell>,
     state: Res<StoreState>,
     tables: Res<Tables>,
+    tax: TownTax,
     cam_query: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<StoreCarry>,
     asset_server: Res<AssetServer>,
@@ -1115,6 +1137,7 @@ fn on_good_press(
         ref_id,
         name,
         prices: good.prices(),
+        tax: tax.percent(),
         max,
         npc_id: session.npc_id,
     };
@@ -1226,7 +1249,7 @@ pub fn sell_drop_on_store(
     store_roots: Query<&Hovered, With<StoreWindowRoot>>,
     inventories: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
-    prices: Res<GoodsPrices>,
+    (prices, tax): (Res<GoodsPrices>, TownTax),
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     (mut modal, mut sale): (ResMut<QuantityModal>, ResMut<SaleForGood>),
@@ -1260,6 +1283,10 @@ pub fn sell_drop_on_store(
         info!("store: ref {} cannot be sold to NPCs", item.ref_id);
         return;
     };
+    let prompt = QuantityPrompt {
+        tax: -tax.percent(),
+        ..prompt
+    };
     let is_rented = item.rent.rent_type != 0;
     let row = tables.item_data.get(&(item.ref_id as i32));
     if row.is_some_and(|row| row.can_be_bought_back()) && !is_rented {
@@ -1270,7 +1297,7 @@ pub fn sell_drop_on_store(
 }
 
 /// The prompt for an item at the price the NPC pays, which is also what it takes to give the item
-/// back. `None` for an item no NPC buys (quest/mall).
+/// back, free of the tax. `None` for an item no NPC buys (quest/mall).
 fn prompt_at_npc_price(
     trade: Trade,
     item: &InventoryItem,
@@ -1314,6 +1341,7 @@ fn prompt_for_gold(
         ref_id,
         name: name.unwrap_or("?").to_string(),
         prices: vec![(ShopCurrency::Gold, price)],
+        tax: 0,
         max: pieces(item),
         npc_id,
     })
@@ -1468,16 +1496,16 @@ pub fn sync_quantity_modal(
         UP | DOWN => !fixed,
         id => !PRICE_LINE.contains(&id),
     });
-    for (line, &(currency, price)) in prompt.prices.iter().enumerate() {
+    for (line, &one) in prompt.prices.iter().enumerate() {
         let down = PRICE_PITCH * line as f32;
         let drawn = boxes.draw(&question, down, &controls, |id| PRICE_LINE.contains(&id));
-        let words = price_words(currency).map(|words| words.map(|word| boxes.word(word)));
+        let words = price_words(one.0).map(|words| words.map(|word| boxes.word(word)));
         let [label, unit] = words.unwrap_or_default();
         boxes.write(&drawn, PRICE_LABEL, label);
         boxes.write(&drawn, PRICE_UNIT, unit);
         if let Some(&total) = drawn.text_by_id.get(&PRICE) {
-            let due = Text((price * priced).to_string());
-            let line = (ModalTotalText(price), due);
+            let due = Text(due(one, priced, prompt.tax).to_string());
+            let line = (ModalTotalText(one), due);
             boxes.commands.entity(total).insert(line);
         }
     }
@@ -1617,7 +1645,7 @@ pub fn sync_modal_amount(
         amount.0 = count;
     }
     for (piece, mut text) in &mut totals {
-        let due = (piece.0 * u64::from(count)).to_string();
+        let due = due(piece.0, count.into(), prompt.tax).to_string();
         if text.0 != due {
             text.0 = due;
         }
@@ -1885,6 +1913,7 @@ mod test {
                 ref_id: 4,
                 name: String::from("HP Recovery potion"),
                 prices: prices.to_vec(),
+                tax: 0,
                 max,
                 npc_id: 7,
             }),
@@ -1969,6 +1998,14 @@ mod test {
         let answers = world.get::<ChildOf>(ok).expect("on the plate").parent();
         let lower = abs_node((0.0, PRICE_PITCH, 0.0, 0.0), hud_scale()).top;
         assert_eq!(world.get::<Node>(answers).map(|node| node.top), Some(lower));
+    }
+
+    /// Of an arrow for 3 gold alone there would be no tax.
+    #[test]
+    fn a_tax_is_on_the_gold_for_all_pieces() {
+        let of_all = |currency| [0, 10, -10].map(|tax| due((currency, 3), 250, tax));
+        assert_eq!(of_all(ShopCurrency::Gold), [750, 825, 675]);
+        assert_eq!(of_all(ShopCurrency::Other), [750; 3]);
     }
 
     /// The fee is for the whole stack. The storage hears of it with the answer, once.

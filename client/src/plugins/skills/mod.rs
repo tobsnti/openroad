@@ -15,16 +15,26 @@ use crate::assets::bsr::resource::SroResource;
 use crate::plugins::net::inventory::{Inventory, WEAPON_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
+use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
 pub mod berserk;
+pub mod body;
 pub mod book;
 pub mod cast;
+mod catch;
 mod falcon;
+mod firework;
+pub mod flight;
 pub mod ground;
+pub mod hold;
 mod item_use;
+mod keep;
+mod show;
+mod size;
 pub mod sounds;
 pub mod status;
+pub mod tempo;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
 /// short-lived projectile finds them already resident instead of losing the
@@ -175,12 +185,19 @@ impl Plugin for SkillsPlugin {
             .add_message::<cast::SkillSwingStarted>()
             .add_message::<cast::LocalCastEnded>()
             .add_message::<cast::CancelSwing>()
+            .add_systems(OnExit(SceneState::GameWorld), cast::forget_cooldowns)
             // Both are scene-agnostic: they work up a table once it is there,
             // and the previews of `SCENE=ui_testing` show the skills too.
             .add_systems(Update, (preload_skill_models, book::index_skill_groups))
             .add_systems(
                 Update,
-                (ground::show_skill_objects, item_use::show_used_items)
+                (
+                    ground::show_skill_objects,
+                    item_use::show_used_items,
+                    // The despawn of the monster comes in the same frame.
+                    catch::show_catches.before_ignore_deferred(on_single_spawn),
+                    firework::go_off,
+                )
                     .run_if(in_state(SceneState::GameWorld)),
             )
             .add_systems(Update, sounds::play_delayed_sounds.run_if(in_skill_scenes))
@@ -225,9 +242,19 @@ impl Plugin for SkillsPlugin {
                     cast::resume_auto_attack,
                     cast::track_skill_swing_timing,
                     cast::advance_pending_swings,
-                    cast::spawn_cast_effects,
+                    // What a hand lets go of in the frame in which it gets it is gone from it.
+                    (
+                        show::spawn_cast_effects,
+                        show::share_out,
+                        flight::fly,
+                        hold::take,
+                        flight::launch,
+                        hold::drop_held,
+                        hold::let_go,
+                        flight::dress_arrows,
+                    )
+                        .chain(),
                     cast::resolve_oneshot_cast_lifetime,
-                    cast::move_skill_projectiles,
                     cast::apply_pending_hits,
                     status::apply_self_buffs,
                     status::enforce_incapacitation,
@@ -235,9 +262,10 @@ impl Plugin for SkillsPlugin {
                     status::expire_buffs,
                     (
                         status::sync_ailment_effects,
-                        status::pace_ailing_bodies,
-                        status::tint_ailing_bodies,
+                        (tempo::on_action_speed, tempo::pace_bodies).chain(),
+                        (body::tint_bodies, body::grow_bodies),
                         berserk::show_berserk,
+                        keep::show_kept,
                     ),
                 )
                     .run_if(in_skill_scenes),
@@ -246,7 +274,12 @@ impl Plugin for SkillsPlugin {
             // animated bone chain right before this frame's propagation.
             .add_systems(
                 PostUpdate,
-                cast::orient_aimed_bone_effects
+                (
+                    cast::orient_aimed_bone_effects,
+                    hold::hang_over_heads,
+                    hold::keep_off_bones,
+                    size::size_effects,
+                )
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),
             );

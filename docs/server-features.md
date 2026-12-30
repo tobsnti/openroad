@@ -194,6 +194,8 @@ all its timers, or the end of one session with what `on_leave` does.
   `world.log_item_of_guild(number, (uid, guild), &mut item)` or `world.log_gold_of_guild`. Where
   no number of the original is known, the module takes one that it gives to nothing and says so
   (`server/src/features/guild/storage.rs`).
+- A module with a log of its own keeps the lines of the running action as its state and hands
+  them out in `Persist::changed`, as the jobs do (`server/src/features/jobs/log.rs`).
 - A character's place, HP and MP are no reason to write. They go along with the next change
   that is, when the character leaves, and once a minute.
 - What a module keeps, such as a party, a countdown or an open question, ends with the process,
@@ -266,7 +268,11 @@ the character's unique id while `world.player(uid)` still has the character, and
 | `world.session_of(uid)` | The character | Its client |
 |---|---|---|
 | its session | teleports: it comes back under another unique id and keeps its `id` | gets what the function sends |
-| `None` | is gone: its session ended by a disconnect, a logout or an overflow | gets nothing any more |
+| `None` | is gone: its session has ended | gets nothing any more |
+
+Who loses its client in the game has its session for a while longer. It stands there like
+anybody else, and what is sent to it goes nowhere. The one module that says how long registers a
+function with `on_hang_up` and closes the session (`server/src/features/login/logout.rs`).
 
 What the function changes of the character is stored with it. A session can also end on
 the way into the game, so the function has to take a unique id it does not know. A party
@@ -298,6 +304,10 @@ delete whoever is in one (`server/src/features/guild/leave.rs`,
 A character need not be in the game to be found by its name: `World::character_named` gives its
 `id` until it is erased. The lobby goes by it, so that no name is given twice
 (`server/src/features/lobby/creation.rs`).
+
+One that is in the game is asked for with `World::player_of` by that `id`, and with
+`World::player_named` by its name. Both give its unique id with it. `World::players()` goes through
+everybody, so no request and no step does that to find one of them (`server/src/players.rs`).
 
 ## When a monster comes up, is hurt or killed, or a character dies
 
@@ -340,18 +350,22 @@ factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 of the EXP each of them has, for a feature that gives EXP to something of theirs, as
 `server/src/features/cos/growth.rs` does to a pet.
 
-Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`. Of
-several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
-do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and
-two guilds at war (`server/src/features/guild/war/fight.rs`). `cause` is what one dies of by the
-other, as 0x3011 calls it, and what `on_death` gets.
+Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`.
+Each module that has a strife says who is in it and who is whose enemy there: the war for a fortress
+(`server/src/features/siege/war.rs`), the capes (`server/src/features/capes/mod.rs`), the job suits,
+a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and two guilds at
+war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do not share the
+strife. Of all that two share only the strongest counts, in this order. Who is on one side in it is
+not attacked, and two whose own strongest strifes differ do not help each other outside of a party
+(`world.shuns(a, b)`), as one in a suit and one without. `cause` is what one dies of by the other,
+as 0x3011 calls it, and what `on_death` gets.
 Whether two enemies may fight where they stand is a matter of the regions of both:
 `world.refdata().is_battlefield(region)`. A module that spares an enemy all the same says so with
 `r.bars_attack(barred)`, which gives the code the attack is refused with, as the jobs do for a
 trader on a safe trade (`server/src/features/jobs/safe_trade.rs`).
 
 A module that keeps a character in the game says so with `r.bars_logout(barred)`, which gives the
-code its logout is refused with, as the capes and the job suits do in a fight. One that keeps it
+code its logout is refused with, as the capes do in a fight. One that keeps it
 from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that teleport point
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
 with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
@@ -369,8 +383,40 @@ state says that it is destroyed. The module that has the structures says so with
   it may. It is asked before every basic attack.
 - `struck` is called when a hit has taken HP of the structure, with how many.
 
-Nobody can strike one while there is no war. The admin command `war <minutes>` begins a war for all
-fortresses, and `war end` ends it before its time.
+Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
+fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
+free again.
+
+Nobody can strike one while there is no war. A war for all fortresses comes when its plan says
+(`server/data/fortress_plan.tsv`, every Saturday from 18:00 to 20:00 UTC, or the file that
+`OPENROAD_FORTRESS_PLAN` names), for the guilds that have applied for it (0x705E), which they can
+do at any time by that plan. The admin command `war <minutes>` begins a war at once, and
+`war end` ends it before its time. `applications <on|off>` lets guilds apply, and
+`apply <fortress> <uid>` has the guild of a character in the game apply whatever it lacks.
+
+The guild that holds a fortress has the taxes of its town (`siege/taxes.rs`). Its master sets them
+from -20 to 20 percent and takes out what came in, at the manager and after the war (Saturday from
+20:05 to Sunday 12:00 UTC by the plan, or `taxes <on|off>`). Whoever sells something for gold asks
+`World::tax` for what comes on top of a price and brings it in with `World::take_tax`. The module
+that has the fortresses answers with `r.fortress_tax(percent, income)`.
+
+Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
+it and its union by the gates in it, an attacker around the command post of its guild or else before
+the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
+The dead lie for 15 s, and after 180 s they come back by themselves
+(`server/src/features/combat/death.rs`).
+
+`part` is what a guild has to do with the war: it holds a fortress or has applied for one. As long
+as the war is on, such a guild takes nobody in, loses nobody, keeps its master and stays in its
+union or out of one. In peace too it is not disbanded (`server/src/features/guild/`).
+
+In the war nobody in a fortress uses a return scroll, logs out or changes its cape. Whose connection
+ends there is at its return point when it comes back. A member of the guild that holds a fortress
+goes back to it from anywhere, once in ten minutes (0x705D, `siege/portal.rs`).
+
+Who kills others in the war gets ranks by it (`siege/ranks.rs`), as `siegefortressbattlerank.txt` has
+them, and with each the buff of its skill (`r.earned_buffs(skills, earned)`). Its party around it
+shares its kills. The ranks and the numbers of all kills and deaths end with the war.
 
 ## What the operator can do
 
@@ -378,13 +424,59 @@ The operator of the server writes a line to the admin socket (`BENCH_ADMIN`):
 
 ```text
 notice <text>
-snow <on|off>
+say <character> <text key>
+festival [<name> <on|off|calendar>]
+mission <number> <uid>
+scene <uid> <name> <seconds>
+berserk <uid> <level>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
-`notice` is read by everyone in the game, as a game master's notice is. `snow` lets it snow
-everywhere until it is turned off or the server ends. `penalty` keeps an account from logging in,
-from trading or from speaking for a while:
+`notice` is read by everyone in the game, as a game master's notice is.
+
+`say` has every NPC and monster of that number in `characterdata` say a text of the players' own
+files. Whoever sees one reads it in the chat and over its head, such as the Tiger Girl's
+`say 1954 SN_TALK_QNO_RM_OLDWOMAN_6_17`.
+
+`festival` begins and ends what goes on only at some time of the year. Alone it names all festivals
+and says which of them go on.
+
+| Name | Days | What it does |
+|---|---|---|
+| `snow` | 24 December to 1 January | It snows everywhere. `snow on` is short for `festival snow on`. |
+| `winter` | 1 December to 29 February | Where it rains, it snows, but not around Alexandria. |
+| `fireworks` | 31 December and 1 January | One monster in ten leaves a firework, which its owner can light (right click). |
+| `snowmen` | 15 December to 12 January | A snowman comes up in place of every other champion. Any hit takes 1 of his 11 HP. He may leave a snowflake or a pine, and So-Ok has a gift for ten flakes and a pine. |
+| `halloween` | 20 October to 3 November | So does a ghost, who falls after 13 hits. He may leave a candy, and So-Ok has a gift for each. Most are bombs: whom one hits in a town has egg, paint, dust or a cobweb all over the screen for two seconds. |
+
+With `calendar` a festival begins and ends by itself on its days, which are those of UTC.
+`OPENROAD_FESTIVALS=snow,winter` does that from the start of the server. Without it no festival
+begins by itself, as in the original. A module adds one with `r.festival(..)`: a name, its days and
+what it does when it begins and when it ends (`server/src/features/sky/mod.rs`).
+
+While `snowmen` goes on, all players have four missions together. The client is told of them (0x34F2).
+It tells when one begins, is done or ends. A small window at the top right counts the snowmen, and a mark
+at the edge of the screen closes it and opens it again. More experience has a sign next to the buffs.
+
+| Number | What counts | How many it takes | What it brings |
+|---|---|---|---|
+| 30001 | gifts of So-Ok | 1, and 1 more for each player | half as much EXP and SP-EXP again for everybody, for 30 minutes |
+| 30002 | snowmen that fell | 10, and 10 more for each player | the same, along with that of 30001 |
+| 30003 | that 30002 was done | 2 | the White Knight |
+| 30004 | that 30003 was done | 3 | the Princess |
+
+The two come up near who did the last of it, for the level of that character, and attack nobody of
+themselves. Each goes when the next one comes, or with the festival. `mission` ends the wait: the
+mission `<number>` is done, as if the character `<uid>` had done the rest (`players` names them).
+
+`scene` has the client of a player play a scene: one of the files in `script/q_script` of the
+player's own Media, such as `roc_entrance`. Nobody strikes the character for so many seconds. A
+quest does the same with `combat::api::play_scene`.
+
+`berserk` gives the berserk of a player a level from 1 to 6, as the quests of the Hwan chain do, or
+takes it away with 0.
+
+`penalty` keeps an account from logging in, from trading or from speaking for a while:
 
 - It counts at once, and 0 minutes end it. Who may not log in is thrown out too, and the gateway
   tells its client the reason and the end (0xA102).
@@ -395,6 +487,78 @@ from trading or from speaking for a while:
 - `world.silenced(uid)` is for words that come along with something else. The stall opens with a
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
+
+## The sale of the special goods
+
+The goods 3-3-8-2, fifteen of them, are sold only in the periods of the day that
+`server/data/special_goods_sale.tsv` lists: each has a start in UTC and a length in seconds. A
+period is only announced for its first 30 minutes, and then the goods are on sale until it ends. Who
+bought some waits ten minutes from the end of its talk for more, and its client is told for how
+many seconds (0x320C), also as it comes into the game in the lock. Everybody in the game is told when
+a period begins, when the goods are on sale and when it is over (0x300C). Five of the traders ask for
+a quest to be done first, for every good they take or give (`server/src/features/npc/special.rs`).
+
+- The quest module says whether a quest is still to do: `r.quest_to_do(to_do)`, a function from the
+  character and the code name of the quest to a bool, true for a quest that the module gives and
+  the character did not finish. Of several modules one is enough. A quest that none gives holds
+  nobody up. None of the five is given yet, so these traders deal with everybody.
+- The lock is kept in memory. A restart of the server ends it.
+
+## The war for the shrines of Egypt
+
+`server/data/shrine_openings.tsv` lists the periods of the day in which the shrines open. They work
+like those of the sale above: 30 minutes of notice, then a shrine is open until the period ends.
+`server/src/timetable.rs` reads both tables. It is there for whatever else comes round every day.
+
+- Two shrines are open for one side of the job guilds: the traders and the hunters, or the thieves.
+  It is the side that earned more points for the shrine since it opened last. If both have as many,
+  the shrine is open for all. Then both begin with none again. The third shrine is always open for
+  all.
+- Everybody in the game is told when a shrine opens and for whom, and when it closes (0x300C).
+  Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
+  5 minutes before one opens.
+- A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
+  its own side, or with a sign on its screen (0x34E1). The sign is there in the hall and the
+  shrines, and wherever the character is as long as it has a quest that brings points.
+- The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
+  what opened in the meantime is decided at once.
+- A shrine open is two temples, or one: copies of the worlds `INS_TEMPLE_ANUB` and `_ISIS`, of
+  `INS_TEMPLE_HARO`, and of `INS_TEMPLE_SELK` and `_NEIT`, which are up for as long as it is open.
+  In the hall a gate (`INS_TEMPLE_TELEPORT`) stands for each, and one stands in each copy that
+  leads back. Where they stand and lead is in the settings of the worlds (`ENTER_GATE_*` and
+  `LEAVE_GATE_*` of `gameworldconfigdata.txt`, read in `server/src/gameworld.rs`). Who may go
+  through the gates into a temple is the side that the shrine is open for, as everybody may go
+  out, and another is refused with 0x1C2F. A server that starts in the middle of an opening puts
+  its temples up again. The monsters in them are those of the nests of their worlds, which the
+  server has only with `refgame_world.tsv` (`docs/shard-export.md`). It is all in
+  `server/src/features/jobs/shrines/worlds.rs`, with the gates built on `r.passage` (see above).
+- The way into the hall is the link of the user's data from a gate in the desert, one for the
+  traders and the hunters and one for the thieves, with its level of 105 and its ban on a
+  transport. On top, the hall asks for a job suit, the one of the gate's side, no mount and no
+  cape (0x1C2E, 0x1C30, 0x1C2B, 0x1C2F), and it takes nobody of a side that is 70 of each 100 of
+  those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
+  selects it how many of each side are there, in the two numbers that its client reads first
+  (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
+- Whoever comes into the hall is untouchable for 15 s, from the desert or back from a temple.
+- Whoever leaves the game in a temple comes back in the desert, by the gate of the side of its job.
+  In the hall that is so for who has no suit on. The original looks at it only when the character
+  comes back: if its temple is still open, it is in there again, and it is not in the hall if its
+  side is too many there.
+- In the temple of Haroeris stands its boss, `MOB_SD_HAROERIS`, once for each opening. When it
+  dies, a copy of `INS_TEMPLE_SETH` opens, with a gate to it in the temple of Haroeris
+  (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
+  gate tells whoever selects it how many are in the copy and how many may be, in the two numbers
+  that its client reads first. The copy ends with the opening, as the others do.
+- Thirty of the quests of the job guilds bring points for the shrine of Anubis or that of Haroeris.
+  What one earns goes to the side of the suit that its character wears: `credit` adds it to the
+  points of the shrine for the traders and the hunters, or for the thieves. The character is told
+  what it earned (0x304E, kind 16, which its client shows as a message). The others are not told,
+  as their clients ask for the points by themselves. The shrine of Selkis has none, as nobody
+  fights for it.
+- The quest module and the war hear of each other through the registrar only.
+  `r.on_shrine_points(credit)` gets the points of a quest that is paid,
+  `r.on_shrine_quest(show_sign)` is called when a character took such a quest or has it no more,
+  and `r.shrine_quest(has)` says whether it has one. Who has one cannot leave its guild (0x482E).
 
 ## Items for a quest or an event
 
@@ -432,6 +596,10 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
   character's head: in the suit of a job its alias. A list that names a character it does not
   want to give away takes this one, as that of a party does.
 
+A companion has such a record too, and `r.companion_look(look)` is asked of its unique id. So
+the potion of growth puts its skill among the buffs of the pet it works on. For a monster it is
+`r.monster_look(look)`, by which the buffs it has from its own kind are shown.
+
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
 keeps of every item. A module that keeps more of one, such as the companion behind a summoner,
@@ -446,10 +614,12 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 ### Its guild
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
-guild and `world.known_guild(number)` for what others know of one: its name, its master and its
-union (`Registrar::guilds`). The fortresses do, which keep the number of the guild that holds
-each (`server/src/features/siege/`). The admin command `fortress <id> <uid>` gives a fortress to
-the guild of a character in the game, and all clients are told (0x385F).
+guild and `world.known_guild(number)` for what others know of one: its name, its master, its
+union, its members and the crests of both (`Registrar::guilds`). The fortresses do, which keep the
+number of the guild that holds each (`server/src/features/siege/`). The post that a member has in
+the war for one is kept by the guild, and `world.set_siege_post(guild, character, post)` changes
+it. The admin command `fortress <id> <uid>` gives a fortress to the guild of a character in the
+game, and all clients are told (0x385F).
 
 ## What a character's own client is told of it
 
@@ -493,17 +663,21 @@ What else a character hears as it selects an NPC, and what comes of leaving it:
 ```rust
 r.greeting(greeting); // fn(&World, uid: u32, npc: u32) -> Vec<u8>
 r.on_talk_end(on_talk_end); // fn(&mut World, uid: u32, npc: u32)
+r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 ```
 
 - The bytes of all modules end the answer to the selection.
 - `on_talk_end` is called when a talk ends, or the time at a menu such as a store, and before
   the character hears of it. Who only selected the NPC did neither.
+- `on_npcs` is called when the client of a character was just shown an NPC, as it came into the
+  game or near to one (`server/src/features/quest/marks.rs`).
 
 ## Which quests there are
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop, or a visit to an NPC.
+A line of its journal is a `Task`: kills of monsters or of characters, pieces of what monsters drop
+or of what the use of an item gives, a visit to an NPC, or a trial.
 
 To give another quest that asks for one of these:
 
@@ -512,13 +686,17 @@ To give another quest that asks for one of these:
    monsters. If it names none, the quest sends to the other NPC that the description names, and that
    one pays for it. The items of the quest are then what the first one hands over for it.
 2. If it sends to several, or back, add a row for each visit to `server/data/quest_visits.tsv`: what
-   the NPC takes and gives, and the numbers of what it says.
+   the NPC takes and gives, and the numbers of what it says. If it sends into a world of its own,
+   add a row to `server/data/quest_trials.tsv`: who fights there, where and for how long. If the
+   character has to use an item for it, add a row to `server/data/quest_tools.tsv`: who has that
+   item, where it works and what comes of it.
 3. Run the test `the_users_quests_can_be_given` with the user's files (`OPENROAD_TEXTDATA_DIR`,
    `--ignored`). It fails if the texts leave something open, such as which monsters count, or if
    what they name is not in the world. It also fails if the quest follows one that is not in the
    list. The server does not start with such a quest, either.
 4. Read what the NPCs say in the user's files. The server goes by the number of these texts, so the
-   usual number of them in another order needs an entry.
+   usual number of them in another order needs an entry. A list has the usual ten texts, or thirteen
+   (see below).
 5. Fill the column of whatever the texts have wrong. The head of each file says how.
 6. Play the quest from its offer to its reward.
 
@@ -534,9 +712,81 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
+The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
+that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
+guilds instead of monsters, the quest is for kills of characters: a dead one counts by the suit it
+wears and by its level, in the shrines and in the hall in front of them, whatever job who killed it
+has (`slain` in `hunt.rs`). The regions are our choice, since the original has them in its scripts.
+All of them but the visits also bring points for a shrine (`shrine_points` of the `Quest`). What
+becomes of these is told above, with the war for the shrines.
+
+An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
+`server/data/quest_takers.tsv` has another level, a country that the character has to be from, or
+the job whose suit it has to wear. The guild that the character is in does not matter, and it may
+take the suit off once it has the quest. Nobody gets one who has 33 already (`MOST` in `journal.rs`).
+
+What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
+0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
+that is still too hard. `marks.rs` works the mark out from `matter`, one for each NPC, and sends what
+changed at the end of a step. Whatever changes what `matter` says of a character calls
+`marks::look_again`. The maps of the client show the NPCs that the journal names for the quest which
+the player has selected (`target_npcs` in `journal::record`).
+
 An NPC that a quest sends to has nothing to say without what it is to be brought (`visit.rs`). What
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
 can come back.
+
+A quest can send to an NPC and ask for kills besides. Four special traders give such a quest
+(`QNO_TRADE_*`): the trader hands over a box with it, a second NPC takes the box and gives a receipt,
+and the character kills 20 monsters. Then it goes back to the trader, who pays in transport animals
+and in nothing else. Only who wears the suit of a trader gets one, from the level that
+`quest_takers.tsv` names. A special trader sells his goods to who has done his quest
+(`features/npc/special.rs`). `NPC_AM_SPECIAL` has no such quest in the user's data, so he sells to
+everybody.
+
+An NPC says what is left of such a quest: one text while the visit and the kills are, another while
+only the kills are, and another while only the visit is (`Text::RunningHunt`, `Text::RunningWay`).
+Where the bag is too full for what the NPC hands over with the quest, he says `Text::NoRoomParcel`,
+and not the words for the reward (`Text::NoRoom`). These three texts come after the usual ten in the
+list of `quests.tsv`. A list of ten has none of them, and the NPC says the same as always.
+
+For a trial (`trial.rs`) the NPC sends the character into a copy of a world, where a strong monster
+comes up and others help it. The world has the code name of the quest with `INS_` before it. The
+clock starts when the client has loaded the copy. The trial is passed when the strong monster is
+dead, or when the character still lives when the time is up. Whoever dies there can ask the NPC
+again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
+given.
+
+If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character has to kill it in
+Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
+without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
+until the ghost comes up (0x3CA2), and nobody strikes the character meanwhile.
+
+A quest can give the berserk of the character a level (column 16 of its row in `refqusetreward.txt`).
+The quests know nothing of what that does: a module that wants to hear of it asks for it
+(`r.on_berserk_level`), as with the points for a shrine. `features/berserk/level.rs` keeps it, tells
+everyone who sees the character (0x30DF) and takes something off each hit on it while it is in
+berserk. Two of a party that shares its EXP and its items hit harder still while they are close to
+each other, both in berserk and both with a level (`features/berserk/united.rs`).
+
+Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
+with the quest, and that the character uses. It gives a piece, at once or after a time that the
+client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
+the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
+bag. The tool is gone when it is used, unless the NPC hands it over only once.
+
+A tool can be a snare (`snare.rs`): its skill names the monsters that it is for (`qest`). It lies
+where the character stood until one of these steps into it that fights nobody else. Only then it
+gives a piece, something else or nothing, and the monster is gone if it gave something (0x330F).
+The snare is gone in any case, and also when its time is up or the character is too far from it. It
+cannot lie in the reach of another one or near a monster.
+
+Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
+traps, and the character throws one at the monster that it has selected. The trap is gone then,
+whether it holds or not (0x30DC). A caught monster follows the character, which has some minutes to
+bring it to the NPC. When the time is up, or one of the two dies, it is gone, and the character can
+catch another. It does not come along to another place. Who has no traps left gets new ones, with
+some quests only once a day of the world.
 
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
@@ -544,8 +794,8 @@ is passed over. Some quests are only for such a party: their NPC says so (`Text:
 
 An NPC pays for a quest once each time it is done (`reward.rs`). Items take slots of
 their own in the bag. If it has too few free slots for all of them, the NPC says so and pays
-nothing, and the character can come back later. A quest that lets the character choose between
-items cannot be given yet.
+nothing, and the character can come back later. With some quests the character chooses one of the
+items, and gets nothing without a choice.
 
 A character can give up a quest (`abandon.rs`). What it did for it is forgotten, and what it has for
 it goes out of the bag.
@@ -578,10 +828,12 @@ where its rider is.
   without HP is gone. `movement::api::tell_mount_hp` tells the rider what is left.
 - `world.cargo(uid)` is the bag of a character's transport, ridden or not. Its `scale` says how
   much the trade goods in it count for that character, and `stage()` makes 0 to 5 of that.
+  `has_special_goods(refdata)` says whether goods of the special sale are among them.
 
 Who has trade goods on a transport is robbed (`server/src/features/monster/raid.rs`). Robbers
 are monsters with a side (`MonsterRef::side`), and `outfit::is_robbed_by` is the one rule for
-whom they go for and who may strike them.
+whom they go for and who may strike them. Special goods bring more of them, and no safe trade
+goes with them (`server/src/features/jobs/safe_trade.rs`).
 
 ## What runs beside a character
 
@@ -625,6 +877,12 @@ clients see it as they see a monster.
 - `Companion::summoner` is the serial number of the item that called it. As long as it is out,
   its owner cannot part with that item. So whoever takes an item from a character for good asks
   `world.is_out(&item)` first, as the exchange, the stall, the storage and the NPC do that buys.
+- The soldiers of a guild are companions of the kind `Fellow`
+  (`server/src/features/cos/mercenary.rs`). The master reads a scroll, and `r.mercenaries(allowed)`
+  is how its guild says how many may come (`server/src/features/guild/soldiers.rs`). They stay as
+  long as the scroll says, and no more may be called for 20 minutes after the call. Both outlast
+  a restart, in the table `cos_squads`. They strike the foe in their sight by the rules of the
+  pets, and `world.is_mercenary(uid)` is the one question by which a monster leaves them alone.
 
 ## The ground and its walls
 
@@ -696,13 +954,34 @@ these functions through `travel/api.rs`:
 - `open(world, id, lasts, lasts_empty)` opens the next free copy and gives its layer, or nothing
   if as many are open as there may be. Both times are in milliseconds. A dungeon has them in its
   row, `refdata().worlds[&id]`; an arena or a quest brings its own.
-- `has_room(world, layer)` says whether one more character may go in, and `way_in(world, layer)`
-  where it comes in.
+- `may_enter(world, uid, layer)` says whether the character may go in, or gives the code for its
+  client, and `way_in(world, layer)` where it comes in.
 - `close(world, layer)` ends a copy before its time is up.
 
 When its time is up, everybody in a copy goes back to where it was, and then the copy is gone with
 its monsters, its NPCs and what lies on its ground. A module that keeps something for each copy
 sets it up in `r.on_open(hook)` and drops it in `r.on_close(hook)`; both get the layer.
+
+Who may go in is in the world's data too (`entry` and `lock` in `server/src/gameworld.rs`), and
+`server/src/features/travel/entry.rs` holds everybody to it. Who came into a copy of a world with a
+`lock` waits for so long before it may go into another copy of the worlds of that group. Its
+client is told how long at every arrival (0x320C). The wait is stored, the copy is not: after a
+restart of the server nobody can go back into its old one.
+
+### A gate that a character opens
+
+`world.add_gate(gate)` sets up a gate anywhere, shows it to whoever sees that place, and gives its
+unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened` in
+`server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
+nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
+may be in a copy of a world.
+
+A gate that a module puts up for others, such as those of the shrines, has no `opened`. The module
+says where it leads and who gets through with `r.passage(passage)`, a function from the character
+and the gate to a `Passage`, or to `None` for a gate that is not its own. The `ways` are the places
+that the client is told of when it selects the gate, and it asks for one of them by its number.
+`barred` is the code that a character is refused with, if the module does not let it through. A
+copy of a world that a way leads into has its own say (`travel::api::may_enter`).
 
 ## Calling characters to a place
 
@@ -731,15 +1010,47 @@ r.item_use((3, 3, 1, 1), may, used);
   one companion.
 - An item that is used on another one, or on somebody, is registered with `r.item_on`. Both
   functions get the number that the client names, a slot or a unique id, whatever there is with
-  it: what makes the rent of a pet longer names the item that calls the pet, a potion for a pet
-  the pet itself.
+  it: what makes the rent of a pet longer names the item that calls the pet, as the potion of
+  growth does, and what heals a pet the pet itself.
 - An item for which the player also chooses or writes something is registered with
-  `r.item_with`. Both functions get the whole request then: the words for all players are in it
-  (`server/src/features/chat/global.rs`).
+  `r.item_with`. Both functions get the whole request then, behind the item's number: the words
+  for all players are in it (`server/src/features/chat/global.rs`), the picture of a crest
+  (`server/src/features/guild/crest.rs`), or the looks that the character gets
+  (`server/src/features/lobby/looks.rs`).
+- An item that is thrown at another character is registered with `r.thrown(ref_id, at)`, by its
+  own number and not by its kind: `at` gives the unique id of the one it hits, whose client shows
+  the rest (`server/src/features/hunt/bomb.rs`).
+- An item whose module has its own words for why it cannot be used now is registered with
+  `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
+  used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.
+- An item whose skill lays a snare (`RefData::snare`) is registered with `r.snares`, whose functions
+  are those of `r.item_tells`. It has the TypeIDs of some scrolls (3, 3, 13, 1), and goes before them.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
+- 0x305C names the one on whom the client shows the item at work: who uses it, the COS that it is
+  used on, or who is hit.
 - The dead use no item but the scroll that raises them (3, 3, 13, 6), which `combat` has
   (`server/src/features/combat/death.rs`): its `may` refuses the living.
+
+How long the character waits until it can use an item again is in one place,
+`server/src/waits.rs`. An item whose row says so (`COOLTIME`) needs nothing from its module:
+`use_item.rs` asks before `may` and begins the wait after the use. The row names a group, whose
+items wait together, or the item alone. A kind whose items hold each other up besides, as the
+potions do, asks in its `may` and begins in its `used`:
+
+```rust
+const HP: Waiting = Waiting::Kind((3, 3, 1, 1));
+waits::may_use(world, uid, HP)?;    // the refusal of an item that waits
+waits::begin(world, uid, HP, 1_100); // milliseconds
+```
+
+- A wait of less than five minutes ends with the visit of the character. A longer one is stored,
+  and the client is told what is left of it whenever the character comes into the world (0x3077).
+- Skills wait in the same place. A module that casts one goes through `server/src/casting.rs`:
+  `casting::refusal` before, `casting::cool` with the cast. A buff that goes on by itself, as that
+  of a scroll does after a teleport, does not wait anew.
+- A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
+  calls `waits::tell_penalty` when it begins and when the character comes into the world.
 
 ## A worn slot that is a module's
 
@@ -810,6 +1121,8 @@ outfit::begin(world, uid, outfit::CAPE, done)
   `outfit::worn_suit(refdata, character)` or `outfit::job_of(world, uid)` of which. On the wire
   that is `outfit::job_state(job)`. A cape and a suit exclude each other, and more is closed to
   who wears one.
+- A suit that was just put on does not come off for ten more seconds: 0x1847
+  (`server/src/features/jobs/suit.rs`).
 
 ## A chat channel
 
@@ -823,7 +1136,8 @@ r.channel(chat_type::PARTY, hearers); // fn(&World, uid: u32) -> Result<Vec<Sess
 
 - `uid` is the speaker. It hears its own line, so its session is one of the hearers.
 - A session that loads the world must not be one: the original client crashes on a chat
-  frame before its 0x3012. `world.players()` gives only characters in the game.
+  frame before its 0x3012. `world.players()` and `world.player_of(id)` give only characters in
+  the game.
 - An `Err` is the code the speaker is told where it may not speak (0xB025 `{2, code}`),
   such as 0x200A without a party.
 - The line itself is the chat's: it cuts what is longer than 128 characters.

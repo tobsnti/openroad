@@ -26,7 +26,8 @@ use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
 
 use packets::agent::character_data::{EntityState, ItemTypeData};
-use packets::agent::entity_spawn::{Interaction, SpawnKind, SpawnedEntity};
+use packets::agent::entity_spawn::{Interaction, Pass, SpawnKind, SpawnedEntity};
+use packets::agent::prelude::SelectEntityResponse;
 use sro_textdata::itemdata::ItemDataRow;
 use sro_textdata::teleport::TeleportTable;
 
@@ -44,10 +45,37 @@ pub struct Npc {
     pub position: Position,
 }
 
+/// A gate building, or the gate that a character opened with an item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gate {
     pub ref_id: u32,
     pub position: Position,
+    pub opened: Option<Opened>,
+}
+
+/// A gate that a character opened: only that one may go through.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opened {
+    /// The character's name.
+    pub by: String,
+    pub item: u32,
+    /// The item's seventh parameter, 1 with every Dimension Hole [V PK2]; what for is [U].
+    pub unknown: u8,
+    pub to: Position,
+}
+
+/// The service of a gate that leads to a place of its own: one that a character opened, or one
+/// that a module put up ([`crate::registrar::Registrar::passage`]).
+pub(crate) const PASSAGE: u8 = 0x1C;
+
+impl Gate {
+    /// What a click on it offers, ascending: the services of its building's teleport point
+    /// ([`services`]), and [`PASSAGE`] if a character opened it [F OpenVSRO, e404152d5].
+    pub(crate) fn services(&self, table: &TeleportTable) -> Vec<u8> {
+        let mut offered = services(table, self.ref_id);
+        offered.extend(self.opened.as_ref().map(|_| PASSAGE));
+        offered
+    }
 }
 
 /// For whom an item on the ground is kept, and how long.
@@ -154,8 +182,9 @@ const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"
 /// What an NPC of a town offers by its trade, which its code name has next: the
 /// smiths repair, the stables keep animals, the guilds are founded at the
 /// fourth, and the others are masters of the traders (0x14), the thieves and the
-/// hunters [F OpenVSRO, e404152d5].
-const TRADES: [(&str, &[u8]); 11] = [
+/// hunters, the officials with whom guilds apply for a fortress, or the managers who keep the
+/// taxes of one [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 13] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
     ("HORSE", &[STORE, STABLE]),
@@ -167,6 +196,8 @@ const TRADES: [(&str, &[u8]); 11] = [
     ("GENARAL_SW", &[0x16]),
     ("MINISTER", &[0x16]),
     ("HUNTER", &[0x16]),
+    ("FORTRESS_OFFICIAL", &[STORE, OFFICIAL]),
+    ("FORTRESS_MANAGER", &[MANAGER]),
 ];
 
 /// Who founds the guilds in Jangan. The general of this name in Donwhang does
@@ -184,13 +215,17 @@ const FENCE: &str = "NPC_TD_THIEF_BUY";
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of the one with robbed goods, of a guide and of the consignment.
+/// between the towns, of the one with robbed goods, of the manager and the official of a
+/// fortress, of the winch of a gate, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 pub(crate) const WAREHOUSE: u8 = 0x03;
 pub(crate) const STABLE: u8 = 0x0B;
 pub(crate) const TRADE: u8 = 0x0C;
 pub(crate) const ROBBED_GOODS: u8 = 0x0D;
+pub(crate) const MANAGER: u8 = 0x17;
+pub(crate) const OFFICIAL: u8 = 0x18;
+pub(crate) const WINCH: u8 = SelectEntityResponse::WINCH;
 const GUIDE: u8 = 0x1E;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
@@ -218,8 +253,8 @@ pub(crate) const HERB_DEALERS: [&str; 5] = [
 /// to a merchant of its own, Juel, who has neither a model nor a place in the
 /// user's data.
 ///
-/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the
-/// fortresses and the arena is left out.
+/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the arena and for
+/// the others who work in the fortresses is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
@@ -235,6 +270,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if name.contains("WAREHOUSE") {
         options.extend([STORE, WAREHOUSE, CONSIGNMENT]);
+    }
+    if name.starts_with("STRUCTURE_GATE_PULLEY") {
+        options.push(WINCH);
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
@@ -280,7 +318,7 @@ const MOUNTAIN_GATE_POINT: u32 = 160;
 /// client's lacks. It is 1 at every NPC teleporter and at every gate with a
 /// link but the Roc's mountain gate ([`MOUNTAIN_GATE_POINT`])
 /// [V Shard, _RefTeleport.BindInteractionMask].
-pub(crate) fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
+fn services(table: &TeleportTable, ref_id: u32) -> Vec<u8> {
     let Some(id) = point(table, ref_id) else {
         return Vec::new();
     };
@@ -340,12 +378,13 @@ pub(crate) fn npc_entity(uid: u32, npc: &Npc, refdata: &RefData) -> SpawnedEntit
     }
 }
 
-/// The 12 bytes after a building's position in its spawn record, all 20 of
-/// the Jangan gate's alike [V capture, peer vSRO]; their layout is [U].
-const RECORD_TAIL: [u8; 12] = [1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-
-/// The building as its record in a group spawn shows it.
+/// The gate as its record in a spawn shows it. All 20 records of the Jangan gate say that
+/// it stands there for everybody [V capture, peer vSRO].
 pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
+    let (unknown, pass, opened_with) = match &gate.opened {
+        Some(o) => (o.unknown, Pass::Character(o.by.clone()), o.item),
+        None => (0, Pass::EVERYBODY, 0),
+    };
     SpawnedEntity {
         ref_id: gate.ref_id,
         unique_id: uid,
@@ -357,7 +396,12 @@ pub(crate) fn gate_entity(uid: u32, gate: &Gate) -> SpawnedEntity {
         spawn_rarity: None,
         talk_options: Vec::new(),
         interaction: None,
-        kind: SpawnKind::Structure { tail: RECORD_TAIL },
+        kind: SpawnKind::Structure {
+            state: [1, 0],
+            unknown,
+            pass,
+            opened_with,
+        },
     }
 }
 

@@ -39,7 +39,7 @@ use packets::agent::character_data::{InventoryItem, ItemTypeData};
 
 use super::academy::AcademyWindowState;
 use super::community::letter_sub::LetterSubRoot;
-use super::community::model::{CommunityState, LetterSubWindow, Receivers};
+use super::community::model::{CommunityPage, CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
 use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
@@ -209,6 +209,8 @@ pub(crate) fn hud_app() -> App {
         .init_asset::<Image>()
         .init_asset::<Mesh>()
         .init_asset::<Font>()
+        // AudioPlugin
+        .init_asset::<AudioSource>()
         .init_asset::<TwoDtAsset>()
         .init_asset::<DofAsset>()
         .init_asset::<SroResource>()
@@ -294,9 +296,14 @@ pub(crate) fn plant_tree(app: &mut App, file: &str, controls: &[(&str, i32)]) {
         .expect("the handle is alive");
 }
 
-/// A click of the left button on `entity`, as picking reports it: a frame with
-/// the button down, then one with the click.
+/// A click of the left button on `entity`.
 pub(crate) fn click(app: &mut App, entity: Entity) {
+    click_with(app, entity, PointerButton::Primary);
+}
+
+/// A click of `button` on `entity`, as picking reports it: a frame with the button
+/// down, then one with the click.
+pub(crate) fn click_with(app: &mut App, entity: Entity, button: PointerButton) {
     use bevy::camera::NormalizedRenderTarget;
     use bevy::picking::events::{Pointer, PointerClick, PointerPress};
     use bevy::picking::pointer::Location;
@@ -313,7 +320,7 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
     app.world_mut().trigger(PointerPress {
         entity,
         pointer: pointer.clone(),
-        button: PointerButton::Primary,
+        button,
         hit: hit.clone(),
         count: 1,
     });
@@ -321,7 +328,7 @@ pub(crate) fn click(app: &mut App, entity: Entity) {
     app.world_mut().trigger(PointerClick {
         entity,
         pointer,
-        button: PointerButton::Primary,
+        button,
         hit,
         duration: std::time::Duration::ZERO,
         count: 1,
@@ -612,7 +619,6 @@ open_flag! {
     academy: super::academy::AcademyWindowState,
     action: super::action::ActionWindowState,
     alchemy: super::alchemy::model::AlchemyState,
-    appearance_change: super::appearance_change::AppearanceChangeState,
     auto_potion: super::autopotion::model::AutoPotionState,
     character_info: super::character_info::model::CharacterInfoState,
     collection: super::collection::CollectionWindowState,
@@ -706,6 +712,7 @@ fn letter() {
     open_and_close_over::<LetterSubRoot>("letter", |world, open| {
         let mut community = world.resource_mut::<CommunityState>();
         community.open = open;
+        community.page = CommunityPage::Letter;
         community.letter_sub = if open {
             LetterSubWindow::Write {
                 to: Receivers::One(String::new()),

@@ -14,7 +14,8 @@ use bevy::prelude::*;
 pub mod action_slot;
 mod afterimage;
 mod hit_effects;
-mod hit_sounds;
+mod hit_shakes;
+pub(crate) mod hit_sounds;
 mod leap;
 mod orbs;
 
@@ -34,6 +35,7 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{
     EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, VitalsSet,
 };
+use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
@@ -108,26 +110,24 @@ pub struct QueuedPopup {
     pub popup: DamagePopup,
 }
 
-/// Which hitcount art color-set a damage popup uses (pixel-verified:
-/// neutral = white, `_enemy` = red, `_player` = gray).
+/// Who deals out what a damage popup tells, and who takes it. `hud::hitcount`
+/// gives it its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitcountSet {
-    /// Damage dealt by the local player (neutral white digits).
+    /// Damage dealt by the local player.
     Dealt,
-    /// Damage the local player received (red `_enemy` digits — "from the
-    /// enemy", matching vanilla's red numbers when you get hit).
+    /// Damage the local player received.
     Received,
-    /// Damage between third parties (gray `_player` digits).
+    /// Damage between third parties.
     Other,
-    /// What an ailment took off a monster or a character (the neutral digits, tinted).
+    /// What an ailment took off a monster or a character.
     Ailment { on_monster: bool },
-    /// The part somebody takes of a hit on another: the red digits for the local
-    /// player's `own`, the gray ones for the rest.
+    /// The part somebody takes of a hit on another; the local player is `own`.
     Part { own: bool },
 }
 
 impl HitcountSet {
-    /// The digits of a hit by the local player or by another, on the local player or not.
+    /// Of a hit by the local player or by another, on the local player or not.
     pub(crate) fn of(by_local: bool, on_local: bool) -> Self {
         if by_local {
             HitcountSet::Dealt
@@ -410,6 +410,7 @@ impl Plugin for CombatPlugin {
                     expire_timed_effects,
                     face_attack_targets,
                     hit_sounds::sound_hits,
+                    hit_shakes::shake_at_hits,
                     hit_effects::show_hits,
                 )
                     .run_if(in_state(SceneState::GameWorld).or_else(in_state(SceneState::Skills))),
@@ -711,9 +712,9 @@ fn queue_damage_popups(
                 }
                 continue;
             }
-            // every other payload-less arm carries no popup (#547), nor does a hit that
-            // brings states alone: a 0 would say that it did nothing [assumed].
-            let value = hit.value().filter(|value| !value.is_states_alone());
+            // every other payload-less arm carries no popup (#547), nor does a hit that took
+            // nothing: the original draws no digit for a 0 [F OpenVSRO, e404152d5].
+            let value = hit.value().filter(|value| value.amount > 0);
             let Some(value) = value else { continue };
             let killing_blow = hit.killing_blow;
             total += value.amount;
@@ -1264,7 +1265,7 @@ fn on_character_died(
 
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
 /// actively path-following (walking rotation wins while moving). Ends when
-/// the victim despawns or dies.
+/// the victim despawns or one of the two dies.
 #[allow(clippy::too_many_arguments)]
 fn face_attack_targets(
     time: Res<Time>,
@@ -1281,7 +1282,7 @@ fn face_attack_targets(
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         };
-        if dead.contains(*target) {
+        if dead.contains(*target) || dead.contains(entity) {
             commands.entity(entity).remove::<FaceTarget>();
             continue;
         }
@@ -1328,6 +1329,13 @@ impl TimedEffect {
     /// lifetime once an effect's true duration is known).
     pub fn set_remaining(&mut self, secs: f32) {
         self.timer = Timer::from_seconds(secs.max(0.05), TimerMode::Once);
+    }
+
+    /// It goes in `secs` at the latest.
+    pub fn go_within(&mut self, secs: f32) {
+        if secs < self.timer.remaining_secs() {
+            self.set_remaining(secs);
+        }
     }
 }
 
@@ -1376,11 +1384,11 @@ fn expire_timed_effects(
     }
 }
 
-/// Despawn corpses once their linger runs out.
+/// Lets corpses fade once their linger runs out.
 fn finish_dying(time: Res<Time>, mut dying: Query<(Entity, &mut Dying)>, mut commands: Commands) {
     for (entity, mut dying) in dying.iter_mut() {
         if dying.timer.tick(time.delta()).just_finished() {
-            commands.entity(entity).despawn();
+            commands.run_system_cached_with(fade_away, entity);
         }
     }
 }

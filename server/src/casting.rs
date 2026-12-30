@@ -5,8 +5,6 @@
 //! original checks and takes at every cast is here, so neither needs the other
 //! for it.
 
-use std::collections::{BTreeMap, HashMap};
-
 use packets::agent::ingame::{
     EntityBarsUpdate, ObjectActionResponse, ObjectActionUpdate, BARS_FLAG_MP,
 };
@@ -16,22 +14,9 @@ use crate::ammo;
 use crate::boosts::Value;
 use crate::durability::is_broken;
 use crate::refdata::Cast;
-use crate::registrar::Registrar;
-use crate::tick::steps;
 use crate::values::{self, weapon, WEAPON_SLOT};
+use crate::waits;
 use crate::world::World;
-
-pub(crate) fn register(r: &mut Registrar) {
-    r.state::<Cooldowns>();
-    r.on_leave(|world, uid| {
-        world.state_mut::<Cooldowns>().0.remove(&uid);
-    });
-}
-
-/// The step from which each skill a character cast, or the skills of its
-/// group, may be cast again, by the character's uid.
-#[derive(Default)]
-struct Cooldowns(BTreeMap<u32, HashMap<Cooling, u64>>);
 
 /// Why a skill is refused (0xB070 `02 <code>`) [V original server].
 const NO_MP: u16 = 0x3004;
@@ -68,13 +53,11 @@ pub(crate) fn failed(queue_len: u8) -> Packet {
 
 /// Why `uid` may not cast `skill` now, if it may not, in the order the
 /// original checks [V original server]: the skill or its group cools down
-/// ([`Cooling`]), unless its Action_ReuseDelay is 0; or `uid` is [`unable`]
-/// to. In between the original checks the states that bar a cast; none of them
-/// exists here yet.
+/// ([`waits::skill_waits`]), unless its Action_ReuseDelay is 0; or `uid` is
+/// [`unable`] to. In between the original checks the states that bar a cast;
+/// none of them exists here yet.
 pub(crate) fn refusal(world: &World, uid: u32, skill: &Cast) -> Option<u16> {
-    let cooldowns = world.state::<Cooldowns>().0.get(&uid);
-    let cooling = cooldowns.and_then(|c| c.get(&Cooling::of(skill)));
-    if skill.reuse_ms > 0 && cooling.is_some_and(|&from| world.steps() < from) {
+    if skill.reuse_ms > 0 && waits::skill_waits(world, uid, skill) {
         return Some(COOLING);
     }
     unable(world, uid, skill)
@@ -154,25 +137,6 @@ fn cost(world: &World, uid: u32, skill: &Cast) -> u32 {
     (f64::from(mp) * (1.0 - f64::from(less) / 100.0)) as u32
 }
 
-/// What a cast cools down: the group of its skill, when it has one, or else
-/// the skill. A skill of a group is checked by the group's cooldown alone,
-/// which every cast of a skill of the group sets [V original server]. In the
-/// user's data SMASH A and D share group 2, and PIERCE A has 17.
-#[derive(PartialEq, Eq, Hash)]
-enum Cooling {
-    Group(u8),
-    Skill(u32),
-}
-
-impl Cooling {
-    fn of(skill: &Cast) -> Self {
-        match skill.group {
-            0 => Cooling::Skill(skill.skill),
-            group => Cooling::Group(group),
-        }
-    }
-}
-
 /// How long `skill` cools down from its 0xB070, in ms: its
 /// Action_ReuseDelay, and for a skill with an action at least its casting
 /// time and duration, which the original scales by the attack speed, 100
@@ -189,9 +153,7 @@ fn cooldown(skill: &Cast) -> u32 {
 
 /// `uid` casts `skill` now, and it starts to cool down ([`cooldown`]).
 pub(crate) fn cool(world: &mut World, uid: u32, skill: &Cast) {
-    let from = world.steps() + steps(cooldown(skill));
-    let cooldowns = world.state_mut::<Cooldowns>().0.entry(uid);
-    cooldowns.or_default().insert(Cooling::of(skill), from);
+    waits::begin_skill(world, uid, skill, cooldown(skill));
 }
 
 /// `uid` pays the MP of `skill` ([`cost`]) and what it shoots as it takes effect.

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
+use bevy::app::{PanicHandlerPlugin, PluginGroupBuilder};
 use bevy::prelude::*;
 
 use crate::plugins::dev::build_info::build_label;
@@ -37,6 +38,20 @@ pub fn install(dir: PathBuf) {
         }
         previous(info);
     }));
+}
+
+/// Leaves [`install`]'s hook the only one, so its place against Bevy's does
+/// not matter. Natively Bevy's `PanicHandlerPlugin` wraps the hook it finds
+/// and skips it on a thread that formatted a `BevyError` while panicking: the
+/// report would be missing. Without the plugin only its shorter output for
+/// that case goes. In the browser the plugin sets `console_error_panic_hook`,
+/// so it stays there.
+pub fn without_panic_handler(plugins: PluginGroupBuilder) -> PluginGroupBuilder {
+    if cfg!(target_arch = "wasm32") {
+        plugins
+    } else {
+        plugins.disable::<PanicHandlerPlugin>()
+    }
 }
 
 /// Keeps the scene for the hook.
@@ -100,6 +115,7 @@ fn write_report(dir: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::panic::AssertUnwindSafe;
+    use std::sync::Arc;
 
     use super::*;
 
@@ -116,11 +132,20 @@ mod tests {
 
     /// PLAN M3.10: a panic in a system leaves a report with the time, the
     /// build, the last scene and the panic. The hook is the process's, so
-    /// other tests that panic may add files too; this one looks for its own.
+    /// other tests that panic meanwhile add files too; this one looks for its
+    /// own, and puts the hook back that it found.
     #[test]
     fn a_panic_in_a_system_writes_a_report() {
+        // Bevy's PanicHandlerPlugin, which app_start's test builds alongside, wraps the hook it
+        // finds once per process, and on a thread that has formatted a `BevyError` while
+        // panicking it skips the hook it wrapped. Doing that wrap first leaves ours outside it,
+        // whichever of the two tests starts first (gate15, 29.12.2026: no report).
+        App::new().add_plugins(bevy::app::PanicHandlerPlugin);
         let dir = std::env::temp_dir().join(format!("openroad-crash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let found = Arc::new(std::panic::take_hook());
+        let previous = Arc::clone(&found);
+        std::panic::set_hook(Box::new(move |info| previous(info)));
         install(dir.clone());
         let mut app = App::new();
         app.add_plugins((bevy::state::app::StatesPlugin, CrashPlugin))
@@ -131,6 +156,7 @@ mod tests {
             });
         app.update();
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| app.update()));
+        std::panic::set_hook(Box::new(move |info| found(info)));
         assert!(result.is_err());
 
         let reports: Vec<String> = std::fs::read_dir(&dir)
@@ -151,7 +177,6 @@ mod tests {
         assert!(fields[4].contains("crash.rs"), "{report}");
         assert!(report.contains("backtrace:"), "{report}");
 
-        // another test that panics now may still write into it
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 }

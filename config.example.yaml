@@ -51,7 +51,8 @@ window_settings:
   # of bevy's MonitorSelection cannot be written in this file: config-rs 0.14
   # cannot build a newtype enum variant from YAML (see #539).
   monitor: Primary
-  # How finished frames reach the display - this is the VSync switch.
+  # How finished frames reach the display - this is the VSync switch, and it
+  # applies live.
   #
   #   immediate     present as soon as a frame is ready; may tear. The default,
   #                 and the only mode that reports a true throughput number,
@@ -63,10 +64,11 @@ window_settings:
   #   auto_vsync    fifo_relaxed if available, else fifo.
   #   auto_no_vsync immediate, else mailbox, else fifo.
   #
-  # NOTE: this is a request, not a guarantee. Bevy falls back silently when the
-  # surface does not support a mode - immediate degrades to fifo with no log
-  # line - so the only way to know which mode is live is behaviour: on a 75 Hz
-  # display, fifo caps the frame at 13.33 ms and immediate does not.
+  # NOTE: this is a request, not a guarantee. Bevy falls back when the surface
+  # does not support a mode - immediate degrades to fifo - and logs it as one
+  # info line ("PresentMode Immediate requested but not available"). The auto_*
+  # modes fall back without a line. Behaviour tells too: on a 75 Hz display,
+  # fifo caps the frame at 13.33 ms and immediate does not.
   present_mode: immediate
   # Swapchain depth: how many frames the GPU may have in flight before the
   # renderer must wait for one to finish presenting. Unset uses the driver
@@ -173,6 +175,9 @@ graphics:
   # default 2048) trades GPU memory for shadow crispness.
   shadows:
     # enabled: true
+    # The original's round shadow under the ten characters nearest to you,
+    # drawn while no shadow maps are (vanilla mode, or enabled false). Live.
+    # circle: true
     # cascades: 2
     distance: 120.0
     # map_size: 2048
@@ -243,6 +248,12 @@ graphics:
     # value of 100 is half-strength at ~6.7 degrees — a hot disc rather than a
     # glow, which is what made it look specular. Lower = broader.
     sun_scattering_exponent: 30.0
+  # Weather looks the original does not have. snow_cover: snow settles on flat
+  # ground and on roofs while it snows (the zone's snow or the winter event) and
+  # melts within a minute after it stops; false keeps both bare, as v1.188 does.
+  # Live.
+  weather:
+    snow_cover: true
   # How far the world is streamed, fogged and drawn, in world units (one region
   # is 1920). The defaults are the distances the client has always used, and
   # like the original they are fog-bound: the fog fades in from 3840 and is
@@ -352,11 +363,11 @@ graphics:
   # single-sampled; ultra uses 4 (Bevy's own default, and what this shipped
   # with before). The value applies to every camera drawing to the window at
   # once (they must agree — see `camera::apply_window_camera_msaa`); the
-  # offscreen portrait and paper-doll rigs are unaffected.
+  # offscreen portrait and paper-doll rigs are unaffected. Applies live.
   # msaa: 1
   # FXAA post pass on the window cameras: a full-screen pass (~1 ms at
   # 1920x1080 on an integrated GPU) and the only edge smoothing once msaa is 1.
-  # Applies to cameras spawned afterwards (the next scene).
+  # Applies live.
   # fxaa: true
   # Contrast-adaptive sharpening behind FXAA, 0.0 (off) to 1.0. The two cheap
   # quality levers above both pay in sharpness - fxaa blurs edges, a
@@ -366,7 +377,7 @@ graphics:
   # backend too. 0.6 is bevy's default; above 1.0 it would only add artifacts
   # and is clamped. The original client has no post-processing: this is a
   # deliberate readability improvement (ADR 0009), and 0.0 turns it off
-  # entirely. Applies to cameras spawned afterwards (the next scene).
+  # entirely. Applies live.
   # sharpening: 0.6
   # How much of each world texture's mip chain is uploaded: full | half |
   # quarter. half starts model textures and ground tiles one level down (half
@@ -392,6 +403,11 @@ graphics:
   # original's Lens Flare option). Cheap; hidden when terrain or a building
   # blocks the sun. Applies live.
   # lens_flare: true
+  # Fireworks over the town you stand in: new_year | always | off. new_year
+  # launches them from five minutes before to half an hour after midnight on
+  # New Year's Eve by the server's clock, always whenever you are in a town, off
+  # never: v1.188 only has the firework items a player fires. Applies live.
+  fireworks: new_year
   # Water shader tier: high | low.
   #
   # high (default) is the current look — a transmissive material with real
@@ -599,13 +615,6 @@ hud:
   # lives in its code and is unrecoverable — hence a knob, not a constant.
   # Lower is faster; 0 freezes on the first frame.
   icon_effect_frame_ms: 50.0
-  # FALLBACK length for the cast/delay gauge (return scrolls and other long
-  # actions), in seconds. Not normally used: an item's cast time comes from its
-  # own itemdata row (column 119, in milliseconds), so a 30s scroll fills over
-  # 30s and a 1s "high speed" scroll over 1s. This only covers a cast the client
-  # cannot attribute to an item. Kept at the shortest measured return, since a
-  # bar that finishes early and waits beats one still crawling when you teleport.
-  cast_gauge_seconds: 15.4
   # How long the quickslot arm ring (ub_slot_arrow.ddj, GDR_QS_INIDCTION) stays
   # on the last-used slot before fading out and disarming it. The ring is real
   # vanilla art but no resinfo control carries a dwell, so the original's timing
@@ -621,6 +630,11 @@ hud:
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
   # 25 lights them at a quarter HP/MP.
   low_vitals_caution_percent: 0
+  # Beep (effectsound.txt UI/SND_WARNING) when HP or MP falls to that
+  # percentage, once per drop. Its default 0 switches the whole warning off;
+  # this only turns off the sound, for whoever wants the overlays. The
+  # original's default is unknown.
+  low_vitals_caution_sound: true
   # uniform multiplier for every HUD surface. Ours, not the original's: vanilla
   # authors its rects in a 1:1 1024x768-era window space, which is unreadable on
   # a modern display. 1.0 gives the original's own pixel sizes.
@@ -631,10 +645,10 @@ hud:
     # packs both bars into one byte's nibbles, so the bars really do have 11
     # levels. On is strictly more information than the party wire carries.
     smooth_vitals: false
-    # Show each member's two mastery icons. The original shows masteries in
-    # NEITHER the roster nor the quick board (only in the match board's
-    # join-request dialog), so this is an addition — but the ids are on the
-    # wire already, so nothing is invented.
+    # Show each member's two mastery icons in the roster. The original's roster
+    # has none. Its quick board and the match board's join-request dialog do,
+    # and ours show them there whatever this says. The ids are on the wire
+    # already, so nothing is invented.
     show_masteries: true
     # Member portrait source. The original picks this in code and the candidate
     # art is all backdrops and status tints, so there is no original answer to
@@ -718,14 +732,14 @@ chat:
   # client has no idle fade (it ships a manual transparency slider), so this
   # is off by default and opt-in as non-original behaviour.
   idle_fade: false
-  # No per-channel colour table exists in the PK2 — the original's values are
-  # compiled into the client — so these are our own defaults, not vanilla.
+  # The defaults are the original's.
   colors:
-    normal: "FFFFFFFF"     # local/All chat (and NPC lines)
-    whisper: "FF00FFFF"
-    party: "FF00FF00"
+    normal: "FFFFFFFF"     # local/All chat
+    npc: "FFDBADF8"        # what an NPC or a monster says
+    whisper: "FF9FFFFE"
+    party: "FF9AFFD0"
     guild: "FFFFB541"
-    gm_notice: "FFFF00FF"  # GM chat, notices, client info lines
+    gm_notice: "FFFFAEC3"  # GM chat, notices, client info lines
     union: "FFC2F573"
     academy: "FF64C7FF"
     global: "FFFFFF00"

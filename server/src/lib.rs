@@ -36,6 +36,7 @@ mod outfit;
 pub mod persist;
 pub mod pg_store;
 pub mod placed;
+mod players;
 mod question;
 pub mod quests;
 pub mod refdata;
@@ -47,9 +48,11 @@ mod skill_object;
 pub mod store;
 mod talk;
 pub mod tick;
+mod timetable;
 pub mod transport;
 mod tsv;
 mod values;
+mod waits;
 pub mod walk;
 pub mod wirelog;
 pub mod world;
@@ -57,13 +60,18 @@ pub mod world;
 /// What the program needs of the features for its database, its admin commands
 /// and fixtures.
 pub use features::arena::open as open_arena;
-pub use features::chat::api::announce;
-pub use features::combat::api::kill;
+pub use features::berserk::api::set_level as set_berserk_level;
+pub use features::chat::api::{announce, have_say};
+pub use features::combat::api::{kill, play_scene};
+pub use features::festival::api::{festivals, hold as hold_festival, Held};
 pub use features::gm::api::set_level as set_gm_level;
+pub use features::hunt::api::fulfil as fulfil_mission;
 pub use features::mall::api::grant as grant_silk;
 pub use features::migrations;
 pub use features::penalty::api::{punish, Penalty};
 pub use features::progress::api::grant_exp;
-pub use features::siege::api::{begin as begin_war, end as end_war, give as give_fortress};
-pub use features::sky::api::snow;
+pub use features::siege::api::{
+    apply as apply_for_war, begin as begin_war, end as end_war, give as give_fortress,
+    set_plan as set_war_plan, take_applications, take_taxes, Plan as WarPlan,
+};
 pub use features::travel::api::start_teleport;

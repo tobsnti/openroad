@@ -11,6 +11,7 @@ use bevy::asset::Asset;
 use bevy::prelude::TypePath;
 use std::collections::HashMap;
 use std::ops::{Deref, RangeInclusive};
+use std::time::Duration;
 
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::consignment::consignment_terms::{Terms, COMMON};
@@ -98,8 +99,10 @@ pub struct ItemDataRow {
     can_repair: u8,
     /// 1 = even when it is broken.
     can_revive: u8,
+    /// 0 = nobody can use the item.
+    can_use: u8,
     /// RefObjCommon `Price`: the authored buy price the price-policy table mirrors.
-    #[row(skip = 2)]
+    #[row(skip = 1)]
     price: u64,
     /// Full repair cost (authored; the confirm dialog prorates it by lost
     /// durability — an estimate, the server's deduction is authoritative).
@@ -306,6 +309,17 @@ const ACCESSORY: &[WhiteValue] = &[
     white("NATTR_MAR", &[StatRange::MagAbsorb]),
 ];
 
+/// What cannot be used again for a while after an item was used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Waiting {
+    /// Every item with these type ids.
+    Kind((u32, u32, u32, u32)),
+    /// Every item of this group (`COOLTIME`).
+    Group(u8),
+    /// The item with this ref id alone.
+    Item(u32),
+}
+
 /// The highest a roll gets: it has five bits of the `variance` of an item, the
 /// first roll the lowest.
 pub const HIGHEST_ROLL: u8 = 31;
@@ -392,11 +406,7 @@ impl ItemDataRow {
     /// UI icon of the item as an asset path (`media://icon/...`), or `None`
     /// when the column is empty or a placeholder.
     pub fn icon_path(&self) -> Option<String> {
-        let path = authored(&self.icon_path)?;
-        Some(format!(
-            "media://icon/{}",
-            path.replace('\\', "/").to_lowercase()
-        ))
+        authored(&self.icon_path).map(|path| crate::media_path(&format!("icon/{path}")))
     }
 
     /// Key of the item's display name in the textdata name tables (`SN_*`).
@@ -558,6 +568,12 @@ impl ItemDataRow {
     /// 11,913 of the user's 12,061 items.
     pub fn can_pick(&self) -> bool {
         self.can_pick != 0
+    }
+
+    /// Whether the item can be used at all (col 24 `CanUse`): 695 of the user's 12,061
+    /// items, eight of the ten fireworks among them.
+    pub fn can_be_used(&self) -> bool {
+        self.can_use != 0
     }
 
     /// The rarity its record on the ground names (col 15 `Rarity`): 0 on 7,297
@@ -801,6 +817,22 @@ impl ItemDataRow {
         authored(self.param_pairs.get(2 * n.checked_sub(1)? + 1)?)
     }
 
+    /// What waits after a use of this item, and for how long; `None` for most items. One of the
+    /// params has the milliseconds, and the text beside it names the group,
+    /// `COOLTIME:0x000000F0`. In group 0 the item waits alone [F OpenVSRO, e404152d5].
+    pub fn reuse_delay(&self) -> Option<(Waiting, Duration)> {
+        (1..=20).find_map(|n| {
+            let group = self.param_desc(n)?.strip_prefix("COOLTIME:")?.trim();
+            let group = u32::from_str_radix(group.strip_prefix("0x")?, 16).ok()? as u8;
+            let millis = u64::try_from(self.param(n)?).ok()?;
+            let waiting = match group {
+                0 => Waiting::Item(self.id),
+                group => Waiting::Group(group),
+            };
+            Some((waiting, Duration::from_millis(millis))).filter(|_| millis > 0)
+        })
+    }
+
     /// A return scroll: TypeID 3/3/3/1 with `RESURRECT` beside `Param3`, the
     /// pattern the original GameServer checks [F aegiscore, 076c63663]. It
     /// takes its user to the return point `Param1` ms after use.
@@ -884,6 +916,25 @@ mod test {
             parse_row(fields).decay_time_ms()
         };
         assert_eq!((decay("180000"), decay("0")), (Some(180000), None));
+    }
+
+    /// The pairs of a pill (its group stands after a blank) and of a quest item, which has none.
+    #[test]
+    fn an_item_waits_with_its_group_or_alone() {
+        let of = |param: usize, millis: &str, beside: &str| {
+            let mut fields = zeros();
+            fields[1] = String::from("7");
+            let field = 118 + 2 * (param - 1);
+            fields[field] = String::from(millis);
+            fields[field + 1] = String::from(beside);
+            parse_row(fields).reuse_delay()
+        };
+        let pill = (Waiting::Group(0xC8), Duration::from_secs(20));
+        assert_eq!(of(4, "20000", "COOLTIME: 0x000000C8"), Some(pill));
+        let quest = (Waiting::Item(7), Duration::from_secs(5));
+        assert_eq!(of(1, "5000", "COOLTIME:0x00000000"), Some(quest));
+        assert_eq!(of(1, "0", "COOLTIME:0x000000F0"), None);
+        assert_eq!(of(1, "5000", "xxx"), None);
     }
 
     /// The first two pairs of `ITEM_EU_M_TRADE_THIEF_03`, for level 40 and thieves of level 3,

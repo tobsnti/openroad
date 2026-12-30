@@ -5,7 +5,7 @@
 //! shows is made anew when it changes. The first two rows are of those who help the leader, the
 //! other five of those who learn. The leader sees a button in each row, and everybody else one in
 //! the own [F OpenVSRO, e404152d5]. An apprentice that graduates says what it thinks of the academy
-//! ([`appraisal`]).
+//! ([`appraisal`]). Some of it the client does by itself ([`newcomers`]).
 //!
 //! The string table calls an academy `TC`, a training camp, and the files an apprenticeship.
 //!
@@ -14,8 +14,9 @@
 //! icon of the model.
 
 mod appraisal;
-mod circles;
+pub mod circles;
 pub mod matching;
+mod newcomers;
 pub mod points;
 pub mod questions;
 
@@ -31,10 +32,14 @@ use packets::agent::academy::{
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::notice_write::{GuildNoticeWrite, NoticeOf};
-use crate::plugins::hud::community::page::{spawn_tree, text_font, SelectedPlayer};
-use crate::plugins::hud::game_window::{abs_node, spawn_blacksquare, spawn_game_window, text_line};
+use crate::plugins::hud::community::page::{
+    spawn_long_text, spawn_tree, spawn_window_button, text_font, SelectedPlayer,
+};
+use crate::plugins::hud::game_window::{
+    abs_node, spawn_game_window, spawn_nine_slice, text_line, tiles,
+};
 use crate::plugins::hud::layout::{HudLayouts, LayoutEntities};
-use crate::plugins::hud::modal_dialog::BoxBuilder;
+use crate::plugins::hud::modal_dialog::{Area, BoxBuilder};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
@@ -46,9 +51,23 @@ const ROW_FILE: &str = "ifapprenticeshipslot.txt";
 
 /// As large as `GDR_APPRENTICESHIP_FRAMEL` is wide, and down to the lower edge of the buttons.
 const SIZE: (f32, f32) = (364.0, 363.0);
-/// Where the text of the notice opens [F OpenVSRO, e404152d5], and the text in it.
-const NOTICE: (f32, f32, f32, f32) = (0.0, 102.0, 364.0, 201.0);
-const NOTICE_TEXT: (f32, f32, f32, f32) = (12.0, 12.0, 340.0, 177.0);
+/// Where the text of the notice opens, and in there its grounds, the text with its bar and the
+/// button that closes it [F OpenVSRO, e404152d5: `CIFGuildNotifyContents`].
+const NOTICE: Area = (0.0, 102.0, 364.0, 201.0);
+const NOTICE_FRAME: &str = "media://interface/inventory/int_window_";
+const NOTICE_GROUNDS: [(Area, &str); 2] = [
+    (
+        (10.0, 8.0, 344.0, 180.0),
+        "media://interface/ifcommon/bg_tile/com_bg_tile_b.ddj",
+    ),
+    (
+        (10.0, 11.0, 332.0, 139.0),
+        "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj",
+    ),
+];
+const NOTICE_TEXT: Area = (23.0, 27.0, 293.0, 109.0);
+const NOTICE_BAR: Area = (326.0, 28.0, 16.0, 92.0);
+const NOTICE_CLOSE: (f32, f32) = (142.0, 168.0);
 /// The title in its strip [F OpenVSRO, e404152d5].
 const TITLE_AT: (f32, f32) = (80.0, 7.0);
 
@@ -434,16 +453,20 @@ fn update_academy_window(
             ));
     }
     if let Some(notice) = &view.notice {
-        let plate = (abs_node(NOTICE, s), BackgroundColor(Color::BLACK));
-        let plate = commands.spawn((plate, ChildOf(board))).id();
+        let plate = commands.spawn((abs_node(NOTICE, s), ChildOf(board))).id();
         commands.entity(plate).with_children(|plate| {
-            spawn_blacksquare(plate, &asset_server, (0.0, 0.0, NOTICE.2, NOTICE.3), s);
-            plate.spawn((
-                Text::new(notice.clone()),
-                text_font(&fonts, s),
-                abs_node(NOTICE_TEXT, s),
-                Pickable::IGNORE,
-            ));
+            let frame = (0.0, 0.0, NOTICE.2, NOTICE.3);
+            spawn_nine_slice(plate, &asset_server, NOTICE_FRAME, frame, 16.0, s);
+            for (rect, ddj) in NOTICE_GROUNDS {
+                plate.spawn(tiles(&asset_server, rect, s, ddj));
+            }
+            let font = text_font(&fonts, s);
+            let words = (Text::new(notice.clone()), font.clone());
+            spawn_long_text(plate, &asset_server, (NOTICE_TEXT, NOTICE_BAR), words, s);
+            let close = text(("UIIS_CTL_CONFIRM", "Confirm"));
+            spawn_window_button(plate, &asset_server, NOTICE_CLOSE, &close, &font, s)
+                .insert(AcademyButton::Notice)
+                .observe(on_academy_button);
         });
     }
     *shown = view;
@@ -530,6 +553,12 @@ impl Plugin for AcademyPlugin {
                 (
                     (apply_academy_window_visibility, update_academy_window).chain(),
                     circles::mark_circle,
+                    (
+                        newcomers::on_membership,
+                        newcomers::light_mark,
+                        newcomers::hint_at_window,
+                    )
+                        .chain(),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -623,7 +652,9 @@ mod tests {
         for open in [true, false] {
             press(&mut app, AcademyButton::Notice);
             let shown = texts(&mut app);
-            assert_eq!(shown.iter().any(|part| part == "Meet at the gate."), open);
+            for text in ["Meet at the gate.", "Confirm"] {
+                assert_eq!(shown.iter().any(|part| part == text), open, "{text}");
+            }
         }
     }
 

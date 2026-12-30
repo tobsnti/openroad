@@ -18,6 +18,7 @@ pub mod grab;
 pub mod pet;
 pub mod riding;
 pub mod spawn;
+mod stall;
 
 use bevy::prelude::*;
 
@@ -179,6 +180,7 @@ impl Plugin for CosPlugin {
                 )
                     .run_if(in_playable_world),
             )
+            .add_systems(Update, stall::sit_with_owner.run_if(in_playable_world))
             // Ground alignment tilts the mount, then the riders are slaved onto
             // the settled transform — same frame, in that order, and both after
             // everything that moves entities.
@@ -1215,6 +1217,24 @@ mod test {
         }
         assert!(app.world().get::<RiderOf>(player).is_some());
         assert_eq!(app.world().resource::<ActiveCosList>().0.len(), 1);
+    }
+
+    /// A guild's mercenaries all go by one request, which has no body.
+    ///
+    /// Witness: [F OpenVSRO, e404152d5: CIFCOSCommand::ExecuteCommand]
+    #[test]
+    fn a_mercenary_is_let_go_by_a_request_without_a_body() {
+        let (mut app, _horse, _player) = riding_app();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        let mut list = app.world_mut().resource_mut::<ActiveCosList>();
+        list.0[0].kind = CosKind::Fellow;
+        list.0[0].local_only = false;
+        app.world_mut()
+            .write_message(CosCommand::Unsummon(LOCAL_UID));
+        app.update();
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        assert_eq!(connection.queued(), [(0x725A, Vec::<u8>::new())]);
     }
 
     /// A movement would not do: the server takes it for a mount alone.

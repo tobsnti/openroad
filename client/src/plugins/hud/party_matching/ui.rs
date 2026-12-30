@@ -36,6 +36,7 @@ use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::party::{
@@ -62,6 +63,7 @@ use crate::plugins::hud::party_matching::model::{
 };
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::hud::underbar::model::PlayerProgress;
 use crate::plugins::net::party::{report_of, PartyRoster};
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
@@ -951,6 +953,7 @@ fn on_action_button(
     roster: Option<Res<PartyRoster>>,
     mut log: Option<ResMut<SystemMessageLog>>,
     tables: Option<Res<Tables>>,
+    progress: Option<Res<PlayerProgress>>,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
@@ -986,7 +989,14 @@ fn on_action_button(
                 prefill_whisper_input(&entry.master_name, &mut focus, &mut chat, &mut input);
             }
         }
-        MatchAction::AutoMatch => state.dialog = MatchDialog::Auto,
+        // Nothing happens for a player who may not search, as in the original.
+        MatchAction::AutoMatch => {
+            let in_party = roster.as_deref().is_some_and(PartyRoster::is_active);
+            let level = progress.map_or(0, |progress| progress.level);
+            if state.can_auto_match(in_party, level) {
+                state.dialog = MatchDialog::Auto;
+            }
+        }
         // A member of somebody else's party has no entry to put up
         // [F OpenVSRO, e404152d5: CIFPartyMatch::OnRegisterButton].
         MatchAction::Register => {
@@ -1142,6 +1152,27 @@ pub fn reload_match_list(
     });
 }
 
+/// While an auto search runs the buttons of the board rest, all but the one for a whisper
+/// [F OpenVSRO, e404152d5: CIFPartyMatch::SetButtonsDisabled].
+pub fn rest_buttons_during_search(
+    state: Res<PartyMatchState>,
+    buttons: Query<(Entity, &MatchAction, Has<InteractionDisabled>)>,
+    mut commands: Commands,
+) {
+    let searching = state.auto.is_active();
+    for (button, action, resting) in &buttons {
+        let rests = searching && *action != MatchAction::Whisper;
+        if rests == resting {
+            continue;
+        }
+        if rests {
+            commands.entity(button).try_insert(InteractionDisabled);
+        } else {
+            commands.entity(button).try_remove::<InteractionDisabled>();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -1152,6 +1183,7 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
     use crate::plugins::hud::party::ui::PartyWindowRequest;
+    use crate::plugins::hud::party_matching::auto::AutoQueue;
 
     /// The original reaches the Type icon and the member cap from the **same**
     /// test on the same bit. We keep them in two boxes — `mark_art` here and
@@ -1303,7 +1335,7 @@ mod tests {
         };
         assert_eq!(wait(9), (0, asked));
         assert_eq!(wait(1), (1, MatchDialog::None));
-        assert_eq!(wait(1), (1, MatchDialog::None));
+        assert_eq!(wait(1), (0, MatchDialog::None));
     }
 
     /// A malformed configured colour falls back instead of failing, and the
@@ -1501,5 +1533,74 @@ mod tests {
             Some(&bevy::text::TextEdit::Insert("$Alice ".into()))
         );
         assert_eq!(app.world().resource::<InputFocus>().get(), Some(input));
+    }
+
+    /// The Auto button opens its dialog for a player who may search, and does nothing for a
+    /// member of a party.
+    #[test]
+    fn the_auto_button_does_nothing_for_a_member_of_a_party() {
+        for (members, dialog) in [(0, MatchDialog::Auto), (1, MatchDialog::None)] {
+            let mut app = App::new();
+            app.init_resource::<InputFocus>()
+                .init_resource::<ChatState>()
+                .init_resource::<PartyMatchState>()
+                .insert_resource(PlayerProgress {
+                    level: 50,
+                    ..default()
+                })
+                .insert_resource(PartyRoster {
+                    members: vec![PartyMemberCore::default(); members],
+                    ..default()
+                });
+            let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+            state.entries.push(packets::agent::party::PartyMatchEntry {
+                number: 7,
+                registered_at: 0,
+                master_name: "Alice".into(),
+                race_type: 0,
+                member_count: 1,
+                setup: 0,
+                purpose: 0,
+                level_min: 1,
+                level_max: 140,
+                title: String::new(),
+            });
+            let button = app
+                .world_mut()
+                .spawn(MatchAction::AutoMatch)
+                .observe(on_action_button)
+                .id();
+            app.world_mut().trigger(Activate { entity: button });
+
+            assert_eq!(app.world().resource::<PartyMatchState>().dialog, dialog);
+        }
+    }
+
+    /// The buttons of the board rest while a search runs, the one for a whisper does not, and
+    /// they come back when it is over.
+    #[test]
+    fn the_buttons_rest_while_a_search_runs() {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .add_systems(Update, rest_buttons_during_search);
+        let join = app.world_mut().spawn(MatchAction::Join).id();
+        let whisper = app.world_mut().spawn(MatchAction::Whisper).id();
+        let resting = |app: &App, button: Entity| {
+            app.world().entity(button).contains::<InteractionDisabled>()
+        };
+
+        let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+        state.auto = AutoQueue::new(vec![1, 2]);
+        state.auto.next_entry();
+        app.update();
+        assert!(resting(&app, join));
+        assert!(!resting(&app, whisper));
+
+        app.world_mut()
+            .resource_mut::<PartyMatchState>()
+            .auto
+            .stop();
+        app.update();
+        assert!(!resting(&app, join));
     }
 }

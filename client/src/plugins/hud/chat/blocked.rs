@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use packets::agent::chat::{ChatUpdate, WhisperBlockAction, WhisperBlockRequest};
 
 use crate::net::out::NetOut;
+use crate::plugins::hud::npc_dialog::guild_name::may_be_a_name;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{DisplayName, NetworkEntities};
@@ -87,6 +88,14 @@ pub fn seed_whisper_blocks(
     }
 }
 
+/// Whether `name` has only letters that one may have. On this computer's list it may also be
+/// an alias, which goes with a `*` [F OpenVSRO, e404152d5: CNIFBlockWnd::AddPermanentName].
+fn may_be_blocked(list: BlockList, name: &str) -> bool {
+    let alias = name.strip_prefix('*').filter(|_| list == BlockList::Chat);
+    let letters = alias.unwrap_or(name);
+    !letters.is_empty() && may_be_a_name(letters)
+}
+
 /// The server answers for its list (`net::on_whisper_block_response`). About this
 /// computer's a system message says at once what came of it.
 pub fn on_block_order(
@@ -98,6 +107,14 @@ pub fn on_block_order(
 ) {
     for order in orders.read() {
         let BlockOrder { list, action, name } = order.clone();
+        if action == WhisperBlockAction::Block && !may_be_blocked(list, &name) {
+            let text = tables.ui_strings.get_or(
+                "UIO_MSG_ERROR_CHARACTER_WRONGSTRING",
+                "Invalid character name. \\nInvalid letter used.",
+            );
+            log.tell(text.replace("\\n", "\n"));
+            continue;
+        }
         if list == BlockList::Whispers {
             out.send(WhisperBlockRequest { action, name });
             continue;
@@ -151,10 +168,13 @@ mod test {
         assert_eq!(app.world().resource::<WhisperBlocks>().0, ["Devi"]);
     }
 
-    /// Only the list on the server needs a packet; the other changes on the spot.
+    /// Only the list on the server needs a packet; the other changes on the spot. Neither takes
+    /// a name with a wrong letter, and an alias stands only on this computer's.
     #[test]
     fn an_order_changes_its_list() {
         use WhisperBlockAction::{Block, Unblock};
+
+        const WRONG_LETTER: &str = "Invalid character name. \nInvalid letter used.";
 
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
@@ -170,6 +190,10 @@ mod test {
             (BlockList::Chat, Block, "Ahri"),
             (BlockList::Chat, Unblock, "Devi"),
             (BlockList::Whispers, Block, "Bex"),
+            (BlockList::Chat, Block, "*Shadow"),
+            (BlockList::Whispers, Block, "*Shadow"),
+            (BlockList::Chat, Block, "*"),
+            (BlockList::Chat, Block, "De vi"),
         ] {
             let name = name.to_string();
             let order = BlockOrder { list, action, name };
@@ -178,7 +202,7 @@ mod test {
         app.update();
 
         let options = app.world().resource::<GameOptions>();
-        assert_eq!(options.blocked_names, ["Ahri"]);
+        assert_eq!(options.blocked_names, ["Ahri", "*Shadow"]);
         let log = app.world().resource::<SystemMessageLog>();
         let told: Vec<_> = log.iter().map(|line| line.text.as_str()).collect();
         let expected = [
@@ -186,6 +210,10 @@ mod test {
             "Name already exists.",
             "Blocked message from [Ahri].",
             "Removed message block from [Devi].",
+            "Blocked message from [*Shadow].",
+            WRONG_LETTER,
+            WRONG_LETTER,
+            WRONG_LETTER,
         ];
         assert_eq!(told, expected);
         let request = [&[1, 3, 0][..], b"Bex"].concat();

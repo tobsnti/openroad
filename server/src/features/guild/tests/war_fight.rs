@@ -4,11 +4,12 @@ use packets::agent::guild_war::{GuildWarPrizeRequest, GuildWarRewardRequest, Gui
 
 use super::war::{at_war, news, peace, war, FREE};
 use super::*;
-use crate::features::testing::fight::{armed, attack};
+use crate::features::testing::fight::{armed, attack, refused};
 use crate::features::testing::transport::SUITS;
 use crate::features::testing::{item_log_of, steps};
 use crate::outfit::SUIT_SLOT;
 use crate::persist::rows::Value;
+use crate::registrar::Assault;
 use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
 
@@ -72,6 +73,19 @@ fn who_wears_a_suit_is_named_by_its_alias() {
     blow(&mut world, cast);
     let nameless = [text(""), text("")].concat();
     assert_eq!(told(&mut world, cast[0].0), [kill(1, 1, &nameless)]);
+}
+
+/// Before Rin comes into Hero's guild the two may strike each other, and do each other no good.
+/// Afterwards it is the other way round [F OpenVSRO, e404152d5].
+#[test]
+fn a_guild_at_war_keeps_together() {
+    let (mut world, [(hero, uid), _, (rin, other)], _) = at_war(FREE);
+    assert_eq!(world.assault(uid, other), Some(Assault::Aimed));
+    assert!(world.shuns(uid, other));
+    invite(&mut world, hero, other);
+    answer(&mut world, rin, &[1, 1]);
+    assert_eq!(refused(&mut world, hero, attack(other)), Some(0x3006));
+    assert!(!world.shuns(uid, other));
 }
 
 #[test]

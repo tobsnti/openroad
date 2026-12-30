@@ -9,9 +9,9 @@
 use bevy::prelude::*;
 
 use super::MovementAnims;
-use crate::assets::bsr::resource::ANIM_TYPE_STAND;
 use crate::commands::attach::WornBy;
 use crate::commands::AnimationLibrary;
+use crate::core::animation::{resolve_clip, Act, AnimInput, GroupSel};
 use crate::scenes::in_playable_world;
 
 pub(super) fn plugin(app: &mut App) {
@@ -38,16 +38,17 @@ fn beat(
 
 /// What a piece plays while its body plays a clip of the type `body`.
 fn clip_for(library: &AnimationLibrary, body: u32) -> Option<AnimationNodeIndex> {
-    let of = |kind| library.entries.iter().find(|clip| clip.anim_type == kind);
-    of(body)
-        .or_else(|| of(ANIM_TYPE_STAND))
-        .map(|clip| clip.node)
+    let follow = AnimInput {
+        group: GroupSel::Any,
+        act: Act::Follow(body),
+    };
+    resolve_clip(library, &follow).map(|clip| clip.node)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_WALK};
+    use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_WALK};
     use crate::commands::AnimationLibraryEntry;
 
     #[test]

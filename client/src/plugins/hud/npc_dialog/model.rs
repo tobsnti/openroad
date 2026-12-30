@@ -6,7 +6,7 @@
 //! captures (the reference server answers `02 0500` when too far and
 //! `02 0b1c` when it thinks a session is already open, while a stale session
 //! it never closed would otherwise lock the dialog shut). Only the storage of a
-//! guild and the consigned goods wait for the ack. Deselecting the NPC (Esc,
+//! guild, the consigned goods and the store of a trader wait for the ack. Deselecting the NPC (Esc,
 //! clicking another target) or walking away ends the session with a 0x704B close.
 //! The options for the store and the storages only emit messages like
 //! [`OpenStore`] — their windows consume them, keeping the dialog decoupled from
@@ -26,9 +26,13 @@ use packets::agent::quest::TalkMenu;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
-use crate::plugins::net::entities::NetworkId;
+use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::npc_dialog::taxes::NpcTax;
+use crate::plugins::hud::npc_dialog::winch::WinchGate;
+use crate::plugins::net::entities::{CharacterRef, NetworkId};
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
+use crate::plugins::textdata::Tables;
 
 /// Walking this far (render units) from the NPC ends the session, matching
 /// vanilla's auto-close.
@@ -47,6 +51,10 @@ pub const GUILD: u8 = 0x0F;
 pub const TRADE: u8 = 0x0C;
 /// The option of a trader who buys robbed goods too [F OpenVSRO, e404152d5].
 pub const ROBBED_GOODS: u8 = 0x0D;
+/// The option of the official of a fortress, who takes the applications for its war
+/// [F OpenVSRO, e404152d5].
+pub const FORTRESS_OFFICIAL: u8 = 0x18;
+pub const FORTRESS_MANAGER: u8 = 0x17;
 /// The option of a smith who gives costumes magic options [F OpenVSRO, e404152d5].
 pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
@@ -63,6 +71,8 @@ pub enum DialogPage {
     Menu(TalkMenu),
     /// How much gold a job guild owes the player.
     Reward(u32),
+    /// What the mercenaries of the player's guild are good at.
+    Mercenaries,
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -89,7 +99,7 @@ impl NpcDialogState {
     pub fn listed_offers(&self) -> &[u8] {
         match self {
             NpcDialogState::Open {
-                page: DialogPage::Options,
+                page: DialogPage::Options | DialogPage::Mercenaries,
                 offers,
                 ..
             } => offers,
@@ -99,9 +109,11 @@ impl NpcDialogState {
 }
 
 /// "Open this NPC's store window" — consumed by `hud::store`.
-#[derive(Message)]
+#[derive(Message, Debug, PartialEq)]
 pub struct OpenStore {
     pub npc: Entity,
+    /// Of a trader, whether it sells its bargain goods now, which it does only at times.
+    pub bargains: Option<bool>,
 }
 
 /// "Open this NPC's storage window" — consumed by `hud::storage`.
@@ -132,8 +144,13 @@ pub struct OpenGrant {
 
 /// The talk request went out — open the dialog immediately (its content is
 /// all client-side data; the server ack is informational).
-pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMut<NpcDialogState>) {
+pub fn on_talk_started(
+    mut started: MessageReader<TalkStarted>,
+    mut state: ResMut<NpcDialogState>,
+    mut tax: ResMut<NpcTax>,
+) {
     for msg in started.read() {
+        tax.set_if_neq(NpcTax(None));
         *state = NpcDialogState::Open {
             npc: msg.npc,
             page: DialogPage::Options,
@@ -145,16 +162,25 @@ pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMu
 /// 0xB045: the NPC of the dialog says what it offers this character.
 pub fn on_select_answer(
     mut answers: MessageReader<SelectEntityResponse>,
-    ids: Query<&NetworkId>,
+    npcs: Query<(&NetworkId, Option<&CharacterRef>)>,
+    tables: Res<Tables>,
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
+    (mut gate, mut tax): (ResMut<WinchGate>, ResMut<NpcTax>),
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
         if let NpcDialogState::Open { npc, offers, .. } = &mut open {
-            if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
+            let known = npcs.get(*npc).ok();
+            if let Some((_, model)) = known.filter(|(id, _)| id.0 == answer.unique_id) {
                 *offers = answer.talk_options().to_vec();
                 trade.safe_trades = answer.safe_trades();
+                gate.0 = answer.gate_state();
+                let fortress = model.and_then(|model| tables.taxed_by(model.0 as i32));
+                let percent = answer.npc_tax_percent();
+                let percent = percent.or_else(|| answer.gate_tax_percent());
+                let said = fortress.map(|fortress| fortress.id).zip(percent);
+                tax.set_if_neq(NpcTax(said));
             }
         }
         state.set_if_neq(open);
@@ -172,14 +198,17 @@ pub fn on_talk_menu(mut menus: MessageReader<TalkMenu>, mut state: ResMut<NpcDia
 
 /// 0xB046: whether the NPC agrees. The vSRO server answers `01 01` (the echoed option),
 /// `02 0500` (too far away) or `02 0b1c` (a talk is already open server-side)
-/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods and the
-/// magic options of costumes wait for it [F OpenVSRO, e404152d5].
+/// [V capture, peer vSRO]. Only the storage of the guild, the consigned goods, the magic
+/// options of costumes and the store of a trader wait for it. A trader says with it whether its
+/// bargain goods are on sale [F OpenVSRO, e404152d5].
 pub fn on_talk_response(
     mut acks: MessageReader<TalkResponse>,
     state: Res<NpcDialogState>,
     mut guild_storage: MessageWriter<OpenGuildStorage>,
     mut consignment: MessageWriter<OpenConsignment>,
     mut grant: MessageWriter<OpenGrant>,
+    mut store: MessageWriter<OpenStore>,
+    mut refusals: MessageWriter<Refusal>,
 ) {
     for ack in acks.read() {
         match ack {
@@ -195,11 +224,16 @@ pub fn on_talk_response(
                     (Some(npc), MAGIC_OPTION) => {
                         grant.write(OpenGrant { npc });
                     }
+                    (Some(npc), TRADE) => {
+                        let bargains = Some(*extra == Some(1));
+                        store.write(OpenStore { npc, bargains });
+                    }
                     _ => {}
                 }
             }
             TalkResponse::Failure(code) => {
                 debug!("npc talk: 0xB046 rejection (code {code:#06x})");
+                refusals.write(Refusal::Interaction(*code));
             }
             TalkResponse::Other(result) => {
                 warn!("npc talk: 0xB046 with result {result:#04x}, which the original reads as nothing more");
@@ -286,6 +320,8 @@ pub fn close_on_walk_away(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::siege::test::{jangan, NPC};
     use bytes::Bytes;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
@@ -299,6 +335,9 @@ mod test {
         );
         app.init_resource::<NpcDialogState>()
             .init_resource::<OwnTrade>()
+            .init_resource::<WinchGate>()
+            .init_resource::<NpcTax>()
+            .init_resource::<Tables>()
             .add_message::<TalkStarted>()
             .add_message::<SelectEntityResponse>()
             .add_message::<CloseTalkResponse>()
@@ -332,6 +371,25 @@ mod test {
         }
     }
 
+    /// Only an NPC with a fortress in its row says a tax.
+    #[test]
+    fn an_npc_says_the_tax_of_its_fortress() {
+        let mut app = app();
+        app.insert_resource(jangan());
+        let npc = app.world().resource::<NpcDialogState>().npc();
+        let npc = npc.expect("a dialog");
+        for (model, tax) in [(NPC, Some((1, -20))), (NPC + 1, None)] {
+            app.world_mut().entity_mut(npc).insert(CharacterRef(model));
+            app.world_mut().write_message(SelectEntityResponse {
+                result: 1,
+                unique_id: 7,
+                tail: Bytes::from_static(&[0, 1, 1, 0, 0xEC, 0xFF]),
+            });
+            app.update();
+            assert_eq!(app.world().resource::<NpcTax>().0, tax, "{model}");
+        }
+    }
+
     /// Asking for the talk closes the one before, so the answer to that close
     /// comes just before the menu.
     #[test]
@@ -351,7 +409,8 @@ mod test {
         assert_eq!(*state, NpcDialogState::Closed);
     }
 
-    /// The NPC agrees to every option, and three of them wait for that.
+    /// Four of its options wait for that. A trader says with it whether its bargain goods are on
+    /// sale. An NPC that does not agree says why.
     #[test]
     fn what_the_npc_keeps_opens_once_it_agrees() {
         let mut app = app();
@@ -359,13 +418,23 @@ mod test {
             .add_message::<OpenGuildStorage>()
             .add_message::<OpenConsignment>()
             .add_message::<OpenGrant>()
+            .add_message::<OpenStore>()
+            .add_message::<Refusal>()
             .add_systems(Update, on_talk_response);
         let npc = app.world().resource::<NpcDialogState>().npc().unwrap();
-        for talk_id in [TALK, GUILD, CONSIGNMENT, MAGIC_OPTION] {
-            let extra = None;
+        for (talk_id, extra) in [
+            (TALK, None),
+            (GUILD, None),
+            (CONSIGNMENT, None),
+            (MAGIC_OPTION, None),
+            (TRADE, Some(0)),
+            (TRADE, Some(1)),
+        ] {
             app.world_mut()
                 .write_message(TalkResponse::Success { talk_id, extra });
         }
+        let too_far = TalkResponse::Failure(0x1C07);
+        app.world_mut().write_message(too_far);
         app.update();
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGuildStorage>>();
         assert_eq!(
@@ -376,5 +445,9 @@ mod test {
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenConsignment { npc }]);
         let mut asked = app.world_mut().resource_mut::<Messages<OpenGrant>>();
         assert_eq!(asked.drain().collect::<Vec<_>>(), [OpenGrant { npc }]);
+        let mut asked = app.world_mut().resource_mut::<Messages<OpenStore>>();
+        let stores = [Some(false), Some(true)].map(|bargains| OpenStore { npc, bargains });
+        assert_eq!(asked.drain().collect::<Vec<_>>(), stores);
+        assert_eq!(refusals_told(&mut app), [Refusal::Interaction(0x1C07)]);
     }
 }

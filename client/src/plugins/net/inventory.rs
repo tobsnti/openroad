@@ -603,7 +603,7 @@ mod test {
                 cos_ref_id: Some(10369),
                 name: None,
                 rent_seconds,
-                unk: None,
+                extras: None,
             },
         };
         let mut inventory = Inventory {

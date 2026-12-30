@@ -6,10 +6,12 @@
 //! and kills, and that is `features/combat`, which the core may not name (ADR
 //! 0016).
 
+mod crowd;
 mod fight;
 mod life;
 mod raid;
 mod recovery;
+mod special;
 #[cfg(test)]
 mod tests;
 mod unique;
@@ -30,11 +32,13 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Awake>();
+    r.foe_of(fight::foe);
     r.timer(Stage::Ai, think);
     fight::register(r);
     life::register(r);
     raid::register(r);
     recovery::register(r);
+    special::register(r);
     unique::register(r);
 }
 
@@ -105,6 +109,7 @@ fn awake(world: &World) -> Awake {
     let monsters = near.flat_map(|region| world.placed_in_region(region));
     let monsters = monsters.copied().collect();
     let pets = world.companions();
+    let pets = pets.filter(|(uid, _)| !world.is_mercenary(*uid));
     characters.extend(pets.map(|(uid, pet)| (sight::square(pet.position), uid)));
     characters.sort_unstable();
     Awake {

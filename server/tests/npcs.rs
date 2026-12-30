@@ -12,12 +12,14 @@ use packets::agent::entity_spawn::{
     parse_group_spawn, parse_single_spawn, Interaction, SingleTail, SpawnKind, SpawnedEntity,
 };
 use packets::agent::ingame::CharacterPointsUpdate;
+use packets::agent::inventory::ITEM_USE_ERROR_QUEST;
 use packets::agent::prelude::{
     AgentLoginRequest, CharacterJoinRequest, CloseTalkRequest, InventoryOperationRequest,
     InventoryOperationResponse, InventoryOperationResult, ItemUseEffect, ItemUseRequest,
     ItemUseResponse, MovementRequest, MovementResponse, SelectEntityRequest, StoreBuyRequest,
     TalkRequest,
 };
+use packets::agent::quest::QuestNotice;
 use packets::agent::storage::{parse_storage_items, StorageDataRequest};
 use packets::region::{sector, REGION_SIZE};
 use packets::Packet;
@@ -749,6 +751,9 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         })
     };
     let refused = |code| Packet::ItemUseResponse(ItemUseResponse::Error { code });
+    let no_quest_for_it = QuestNotice {
+        text: "UIIT_MSG_QUEST_ERR_CANNOT_USE_ITEM".into(),
+    };
     let expected = vec![
         used(1),
         effect(),
@@ -756,7 +761,8 @@ fn a_potion_is_used_and_other_uses_are_refused() {
         refused(0x183E),
         refused(0x1809),
         refused(0x1806),
-        refused(0x183E),
+        Packet::QuestNotice(no_quest_for_it),
+        refused(ITEM_USE_ERROR_QUEST),
         used(0),
         effect(),
         Packet::InventoryOperationResponse(InventoryOperationResponse {
@@ -1055,7 +1061,7 @@ fn a_bought_pet_scroll_is_carried_through_a_teleport_and_a_new_login() {
         cos_ref_id: None,
         name: None,
         rent_seconds: None,
-        unk: None,
+        extras: None,
     };
     assert_eq!(carried, vec![(13, 7488, no_pet)]);
 

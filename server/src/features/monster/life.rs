@@ -4,15 +4,17 @@
 //! over, one at a time, until it is full. A dead one keeps its place until its
 //! body is gone; the delay of a full nest begins only then. Nests of a limited
 //! hive share its places: which of them the next monster comes from is drawn
-//! each time, so a unique monster comes back somewhere else. All of this is
-//! [F OpenVSRO, e404152d5]; 14 of 17 returns in the captures fit it.
+//! each time, so a unique monster comes back somewhere else. Others bring their
+//! monsters sooner for a [`crowd`]. All of this is [F OpenVSRO, e404152d5]; 14 of 17
+//! returns in the captures fit it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f32::consts::TAU;
 
 use fastrand::Rng;
 
-use super::{fight, unique};
+use super::crowd::{self, Crowd};
+use super::{fight, special, unique};
 use crate::features::combat::api as combat;
 use crate::layer::Layer;
 use crate::nest::{Nest, Tactics};
@@ -20,7 +22,7 @@ use crate::refdata::{MonsterRef, PARTY};
 use crate::registrar::Registrar;
 use crate::sight;
 use crate::store::Position;
-use crate::tick::{Stage, STEPS_PER_SECOND};
+use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::walk::{distance, in_region, in_world, Point};
 use crate::world::World;
 
@@ -30,7 +32,9 @@ pub(crate) fn register(r: &mut Registrar) {
     r.on_open(settle);
     r.on_close(clear);
     r.on_kill(|world, _, uid| fell(world, uid));
+    r.on_dismiss(clear_away);
     r.timer(Stage::World, tend);
+    r.timer(Stage::World, count_crowds);
 }
 
 #[derive(Default)]
@@ -53,6 +57,8 @@ struct Brood {
     due: BTreeMap<u64, Vec<(usize, u64)>>,
     /// The nests of each limited hive.
     hives: HashMap<u32, Vec<usize>>,
+    /// The players at the nests of each hive that is for them.
+    crowds: BTreeMap<u32, Crowd>,
     /// Those where a party killed since their last party monster.
     hunted: HashSet<usize>,
 }
@@ -99,6 +105,7 @@ fn settle(world: &mut World, layer: Layer) {
     let nests = world.refdata().nests_in(layer).to_vec();
     let empty = Brood {
         having: vec![0; nests.len()],
+        crowds: crowd::of(layer, &nests),
         ..Brood::default()
     };
     world.state_mut::<Nests>().broods.insert(layer, empty);
@@ -181,11 +188,7 @@ fn tend(world: &mut World) {
         due.extend(nests.map(|(at, waited)| ((*layer, at), waited)));
     }
     for uid in bodies {
-        let nest = nest_of(world, uid);
-        take_away(world, uid);
-        if let Some(at) = nest {
-            vacate(world, at);
-        }
+        clear_away(world, uid);
     }
     for (at, waited) in due {
         hatch(world, at, waited);
@@ -195,11 +198,21 @@ fn tend(world: &mut World) {
 /// Monster `uid` is no more, dead or alive, and who knows it is told (0x3016).
 pub(super) fn take_away(world: &mut World, uid: u32) {
     fight::end(world, uid);
+    special::forget(world, uid);
     combat::forget(world, uid);
     for session in world.observers(uid) {
         world.hide(session, uid);
     }
     world.remove_monster(uid);
+}
+
+/// Monster `uid` is no more, and its nest has a place again.
+fn clear_away(world: &mut World, uid: u32) {
+    let nest = nest_of(world, uid);
+    take_away(world, uid);
+    if let Some(at) = nest {
+        vacate(world, at);
+    }
 }
 
 /// Nest `at` has a place again, if more than its first monsters come up there.
@@ -231,7 +244,8 @@ fn hatch(world: &mut World, at: At, waited: u64) {
         let ground = &world.refdata().ground;
         let home = ground.nearest(nest.position);
         let Ok(height) = ground.way(home, in_world(up)) else {
-            wait_for(world, at, (waited / 2).max(STEPS_PER_SECOND));
+            let since = world.steps() + 1;
+            wait_for(world, at, since, (waited / 2).max(STEPS_PER_SECOND));
             return;
         };
         up.y = height;
@@ -239,8 +253,11 @@ fn hatch(world: &mut World, at: At, waited: u64) {
         *having += 1;
         let more = *having < nest.count;
         let party = party_comes(world, at);
-        let (data, tactics) = next(&nest, row, party, world.chance());
-        let uid = world.place_monster(nest.ref_id, up).expect("it has a row");
+        let (data, mut tactics) = next(&nest, row, party, world.chance());
+        let guest = guest(world, at.0, &data);
+        tactics.aggressive &= guest.is_none();
+        let (ref_id, data) = guest.unwrap_or((nest.ref_id, data));
+        let uid = world.place_monster(ref_id, up).expect("it has a row");
         let monster = world.monster_mut(uid).expect("it was just placed");
         (monster.home, monster.nest) = (home, Some(at.1));
         (monster.data, monster.hp, monster.tactics) = (data, data.max_hp, tactics);
@@ -267,29 +284,68 @@ fn draw(world: &mut World, layer: Layer, hive: u32) {
     }
 }
 
-/// The next monster of nest `at` is due after a time drawn from its delay and
-/// up to a second more, for the original looks once a second.
+/// The next monster of nest `at` is due after its delay.
 fn wait(world: &mut World, at: At) {
-    let (least, most) = nest(world, at).delay;
+    let steps = delay(world, at);
+    let since = world.steps() + 1;
+    wait_for(world, at, since, steps);
+}
+
+/// A time drawn from the delay of nest `at` and up to a second more, for the
+/// original looks once a second.
+fn delay(world: &mut World, (layer, at): At) -> u64 {
+    let nest = nest(world, (layer, at));
+    let (least, most) = nest.delay;
     let (least, most) = (u64::from(least), u64::from(most) + 1);
     let steps = least * STEPS_PER_SECOND..most * STEPS_PER_SECOND;
     let steps = world.chance().u64(steps);
-    wait_for(world, at, steps);
+    nest.crowd.map_or(steps, |hive| {
+        brood(world, layer).crowds[&hive.id].shorten(steps)
+    })
 }
 
-fn wait_for(world: &mut World, (layer, at): At, steps: u64) {
-    let due = world.steps() + 1 + steps;
+fn wait_for(world: &mut World, (layer, at): At, since: u64, steps: u64) {
+    let due = (since + steps).max(world.steps() + 1);
     let waiting = brood(world, layer).due.entry(due).or_default();
     waiting.push((at, steps));
 }
 
+/// Every half a minute the players at the nests of each crowd are counted. Where that
+/// changes the delays, the nests that wait draw theirs anew, from when they began to.
+fn count_crowds(world: &mut World) {
+    if !fires(world.steps(), crowd::EVERY) {
+        return;
+    }
+    let players = crowd::players(world);
+    let mut anew = vec![];
+    for (layer, brood) in &mut world.state_mut::<Nests>().broods {
+        for crowd in brood.crowds.values_mut() {
+            if !crowd.count(&players) {
+                continue;
+            }
+            for (due, waiting) in &mut brood.due {
+                let its = waiting.extract_if(.., |(at, _)| crowd.has(*at));
+                anew.extend(its.map(|(at, steps)| ((*layer, at), due - steps)));
+            }
+        }
+    }
+    for (at, since) in anew {
+        let steps = delay(world, at);
+        wait_for(world, at, since, steps);
+    }
+}
+
 /// Whether the next monster of nest `at` is to be a party monster. After a party
 /// killed there each has a chance of 50 in 101, until one was. A quest's own
-/// monsters never are [F OpenVSRO, e404152d5].
+/// monsters never are, nor those of a world that wants none [F OpenVSRO, e404152d5].
 fn party_comes(world: &mut World, (layer, at): At) -> bool {
     let of = nest(world, (layer, at)).ref_id;
-    let quest = world.refdata().is_quest_monster(of);
-    let hunted = !quest && brood(world, layer).hunted.contains(&at);
+    let refdata = world.refdata();
+    let never = refdata.is_quest_monster(of)
+        || refdata
+            .world_of(layer)
+            .is_some_and(|it| it.no_party_monsters);
+    let hunted = !never && brood(world, layer).hunted.contains(&at);
     let comes = hunted && world.chance().u32(..101) < 50;
     if comes {
         brood(world, layer).hunted.remove(&at);
@@ -319,9 +375,35 @@ fn next(nest: &Nest, row: MonsterRef, party: bool, chance: &mut Rng) -> (Monster
     (row.of_rarity(class | party), tactics)
 }
 
-/// Where a monster of `nest` comes up: in any direction, at 70 % in the outer
-/// third of the nest's spread, at 20 % in the middle one and at 10 % in the
-/// inner one. It faces anywhere, but a unique one as its nest does.
+/// Who comes up in `layer` in place of `champion`, if it is one and a module has a guest for it
+/// ([`crate::registrar::Registrar::guest`]). The guest is an ordinary monster that attacks nobody
+/// of itself, but one for a party if the champion was. The original has guests only in the worlds
+/// that anybody can come back to [F OpenVSRO, e404152d5].
+fn guest(world: &mut World, layer: Layer, champion: &MonsterRef) -> Option<(u32, MonsterRef)> {
+    if layer != Layer::SHARED || champion.rarity & 0xf != CHAMPION {
+        return None;
+    }
+    let registrar = world.registrar();
+    let guests = registrar.guests().iter();
+    let mut coming = guests.filter(|guest| (guest.comes)(world));
+    let guest = coming.next().filter(|_| world.chance().bool())?;
+    let row = world.refdata().monster(guest.ref_id)?;
+    Some((guest.ref_id, row.of_rarity(champion.rarity & 0xf0)))
+}
+
+/// How far from the middle of its place, which is `spread` wide, a monster comes up: at 70 %
+/// in the outer third, at 20 % in the middle one and at 10 % in the inner one.
+pub(super) fn away(spread: f32, chance: &mut Rng) -> f32 {
+    let third = match chance.u8(0..100) {
+        0..70 => 2.0,
+        70..90 => 1.0,
+        _ => 0.0,
+    };
+    spread * (third + chance.f32()) / 3.0
+}
+
+/// Where a monster of `nest` comes up: in any direction, [`away`] from the nest. It faces
+/// anywhere, but a unique one as its nest does.
 fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     let mut up = nest.position;
     if !unique {
@@ -330,12 +412,7 @@ fn place(nest: &Nest, unique: bool, chance: &mut Rng) -> Position {
     if nest.spread == 0.0 {
         return up;
     }
-    let third = match chance.u8(0..100) {
-        0..70 => 2.0,
-        70..90 => 1.0,
-        _ => 0.0,
-    };
-    let away = nest.spread * (third + chance.f32()) / 3.0;
+    let away = away(nest.spread, chance);
     let (sin, cos) = (chance.f32() * TAU).sin_cos();
     let there = in_world(up);
     let (region, at) = in_region(Point {
@@ -352,6 +429,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::features::testing::shard;
+    use crate::gameworld::GameWorld;
+    use crate::refdata::RefData;
 
     /// A nest at the western edge of its region.
     fn nest() -> Nest {
@@ -362,6 +442,7 @@ mod tests {
             spread: 600.0,
             delay: (8, 12),
             hive: None,
+            crowd: None,
             asleep: false,
             once: false,
             tactics: Tactics::default(),
@@ -445,5 +526,26 @@ mod tests {
         assert_eq!(come(101, 0, 29), [4, 0x11]);
         assert_eq!(come(101, 0, 30), [0x11, 0x14]);
         assert_eq!(come(101, 6, 60), [6]);
+    }
+
+    /// Where a party killed one comes up in the end, but in a world that wants none
+    /// never does [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_world_may_want_no_party_monsters() {
+        let copy = Layer::copy(63, 1);
+        for no_party_monsters in [true, false] {
+            let mut refdata = RefData::default();
+            let of = GameWorld {
+                no_party_monsters,
+                nests: vec![nest()],
+                ..GameWorld::default()
+            };
+            refdata.worlds.insert(63, of);
+            let (mut world, _) = shard(refdata, |_| {}, vec![]);
+            world.open(copy);
+            brood(&mut world, copy).hunted.insert(0);
+            let comes = (0..100).any(|_| party_comes(&mut world, (copy, 0)));
+            assert_eq!(comes, !no_party_monsters);
+        }
     }
 }

@@ -11,15 +11,14 @@ use bevy::prelude::*;
 
 use packets::agent::party::{PartyDistribution, PartyMemberCore, PartySetup};
 
+use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::system_message::lines;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::settings::keymap::KEY_PARTY;
-use crate::plugins::settings::options::GameOptions;
-use crate::plugins::textdata::{item_name, Tables};
+use crate::plugins::textdata::{item_name, ClientMasteryData, Tables};
 
 /// Rows the board draws: one pinned leader row plus seven slots. Eight is also
 /// the party's own maximum, confirmed three independent ways — the EXP-shared
@@ -38,18 +37,15 @@ pub struct PartyWindowState {
     pub context_member: Option<u32>,
 }
 
-/// The `KeyParty` shortcut toggles the window — unless the chat input is
-/// capturing keystrokes. Rebindable via the Key Map tab; `P` by default.
+/// The `KeyParty` shortcut, `P` unless the player rebound it.
+pub(crate) const PARTY_KEY: KeyAction = KeyAction { option: KEY_PARTY };
+
+/// The party shortcut toggles the window.
 pub fn toggle_party(
-    keys: Res<ButtonInput<KeyCode>>,
-    chat: Res<ChatState>,
-    options: Res<GameOptions>,
+    mut pressed: MessageReader<KeyActionPressed>,
     mut state: ResMut<PartyWindowState>,
 ) {
-    let Some(key) = options.key_for(KEY_PARTY) else {
-        return;
-    };
-    if keys.just_pressed(key) && !chat.input_open {
+    for _ in pressed.read().filter(|press| press.is(PARTY_KEY)) {
         state.open = !state.open;
     }
 }
@@ -213,6 +209,14 @@ pub fn quick_party_rows<'a>(
         next += 1;
     }
     rows
+}
+
+/// The icons of the two masteries of a member, none for one that he has not learned.
+pub fn mastery_icons(member: &PartyMemberCore, data: &ClientMasteryData) -> [Option<String>; 2] {
+    [member.mastery_primary, member.mastery_secondary].map(|id| {
+        let mastery = id.filter(|id| *id != 0).and_then(|id| data.get(id));
+        mastery.and_then(|mastery| mastery.icon.clone())
+    })
 }
 
 /// The HP and MP fractions to draw for one member, in 0..=1.

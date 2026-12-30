@@ -14,11 +14,12 @@ use packets::agent::barena::{
     ArenaGame, ArenaKind, ArenaNotice, ArenaOutcome, ArenaRank, ArenaSide, ArenaUpdate,
 };
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
+use packets::agent::ingame::CharacterDied;
 
 use super::teams::Teams;
 use super::{notify, reward, tell, uid_of};
 use crate::arena::{Arena, ArenaMonsters};
-use crate::features::combat::api::{rise_at, spared};
+use crate::features::combat::api::{rise_at, spare};
 use crate::features::party::api as party;
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
@@ -38,8 +39,9 @@ pub(super) fn register(r: &mut Registrar) {
             tick(world, layer);
         }
     });
-    r.bout(bout);
-    r.raises(raises);
+    r.foes(CharacterDied::FREE_BATTLE, foes);
+    r.matches(in_match, raises);
+    r.on_enter(comes_in);
     r.on_kill(monster_fell);
     r.on_death(|world, death| score(world, death.by, FOE));
     r.on_leave(leaves);
@@ -135,9 +137,18 @@ pub(super) fn begin(
             party::leave(world, uid);
         }
         let gate = gate(world, layer, side)?;
-        spared(world, uid, gate);
+        travel::start_teleport(world, uid, gate);
     }
     Some(())
+}
+
+/// Whoever comes into an arena is safe for a moment, as after a death.
+fn comes_in(world: &mut World, uid: u32) {
+    const TIME: u64 = 62 * STEPS_PER_SECOND / 10;
+    let player = world.player(uid).expect("it comes in");
+    if side(world, &player.character).is_some() {
+        spare(world, uid, TIME);
+    }
 }
 
 /// The arenas of the round of `kind` close. Who fell and did not come back stands up where it
@@ -286,23 +297,25 @@ fn inside(world: &World, layer: Layer, id: u32) -> Option<u32> {
     (at.layer == layer).then_some(uid)
 }
 
-/// In an arena, those of different teams are foes, and the monsters are of everybody, but
-/// only as long as they fight ([`Registrar::bout`]).
-fn bout(world: &World, a: u32, b: u32) -> Option<bool> {
+/// In an arena those of different teams are foes, as long as they fight. Nobody there is a foe
+/// or a friend of who is not ([`Registrar::foes`]).
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
     let matches = &world.state::<Matches>().0;
-    let arena = |uid| {
-        let monster = world.monster(uid).map(|monster| monster.position);
-        let at = monster.or_else(|| Some(world.player(uid)?.character.position))?;
-        Some(at.layer).filter(|layer| matches.contains_key(layer))
-    };
-    let [here, there] = [a, b].map(arena);
-    let its = &matches[&here.or(there)?];
-    // Who is no member is in no team, and a monster is not even that.
-    let side = |uid| {
-        let player = world.player(uid)?;
-        Some(its.members.get(&player.character.id))
-    };
-    Some(here == there && its.runs(world.steps()) && side(a) != side(b))
+    let [a, b] = [a, b].map(|uid| world.player(uid).map(|player| &player.character));
+    let (a, b) = a.zip(b)?;
+    let [here, there] = [a, b].map(|c| c.position.layer);
+    let its = matches.get(&here).or_else(|| matches.get(&there))?;
+    let is_other = side(world, a) != side(world, b);
+    Some(here == there && is_other && its.runs(world.steps()))
+}
+
+/// Whether the match goes on that the character or the monster `uid` is in
+/// ([`Registrar::matches`]).
+fn in_match(world: &World, uid: u32) -> Option<bool> {
+    let monster = world.monster(uid).map(|monster| monster.position);
+    let at = monster.or_else(|| Some(world.player(uid)?.character.position))?;
+    let its = world.state::<Matches>().0.get(&at.layer)?;
+    Some(its.runs(world.steps()))
 }
 
 /// The character `uid` got its team `points`, if they fight and it is in one.
@@ -373,13 +386,16 @@ fn monster_fell(world: &mut World, killer: u32, monster: u32) {
     score(world, killer, row.points);
 }
 
-/// Who falls in a match comes back a while after it asks for that ([`Registrar::raises`]), but
+/// Who fell in a match comes back a while after it asks for that ([`Registrar::matches`]), but
 /// near the end of the round it has to wait for that.
 fn raises(world: &mut World, uid: u32) -> bool {
     const TAKES: u64 = 10 * STEPS_PER_SECOND;
     const LAST: u64 = 25 * STEPS_PER_SECOND;
     let back = world.steps() + TAKES;
-    let c = &world.player(uid).expect("who falls is a player").character;
+    let fell = world.player(uid).filter(|player| player.dead);
+    let Some(c) = fell.map(|player| &player.character) else {
+        return false;
+    };
     let (id, layer, side) = (c.id, c.position.layer, side(world, c));
     let Some(its) = world.state_mut::<Matches>().0.get_mut(&layer) else {
         return false;

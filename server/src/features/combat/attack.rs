@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, HashMap};
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP,
+    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP,
     BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
     STATE_KIND_LIFE,
 };
@@ -61,7 +61,7 @@ use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::store::Position;
 use crate::tick::Stage;
-use crate::values::weapon;
+use crate::values::{weapon, weapon_threat};
 use crate::walk::{apart, distance, in_world, on_one_floor, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
@@ -396,9 +396,9 @@ fn queue(
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether the character `uid` can do nothing now: it is frozen, thaws, is stunned or was
-/// thrown.
-pub(super) fn held(world: &World, uid: u32) -> bool {
+/// Whether `uid`, which is no monster, can do nothing now: it is frozen, thaws, is stunned or
+/// was thrown.
+pub(crate) fn held(world: &World, uid: u32) -> bool {
     ailment::still(world, uid) || knockdown::thrown(world, uid).is_some()
 }
 
@@ -577,15 +577,15 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// Where the target of `uid`'s `attack` is, and what the two bodies add to a reach, if it is
 /// there, alive and one to be aimed at: one that `uid` may attack
 /// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
-/// shun ([`World::shuns`]) unless it wants one of the party, but `uid` only for a buff that
-/// goes on its caster. What raises the dead may be aimed at the living too, for nothing
-/// [F OpenVSRO, e404152d5].
+/// shun ([`World::shuns`], but a game master shuns nobody) unless it wants one of the party,
+/// but `uid` only for a buff that goes on its caster. What raises the dead may be aimed at the
+/// living too, for nothing [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
     };
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
-    let friend = !buff.party_only && !world.shuns(uid, target);
+    let friend = !buff.party_only && (world.is_gm(uid) || !world.shuns(uid, target));
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
     let able = character.hp > 0 || buff.revives.is_some();
@@ -654,7 +654,7 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
     let mut skill = match skill {
         Some(id) => {
             let skill = refdata.attack_skill(id, held, &boosts)?;
-            let whole = skill.harmless.is_none() || skill.leaps.is_some();
+            let whole = !skill.harmless || skill.leaps.is_some();
             let whole = whole || skill.curse.is_some();
             let whole = whole || ailment::only_brings(refdata, id);
             whole.then_some(skill)?
@@ -663,6 +663,9 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
     };
     let passives = skill.cast.passives;
     skill.reach += refdata.passive(&c.skills, passives.reach);
+    if skill.taunt.weapon > 0 {
+        skill.taunt.adds += weapon_threat(world, uid, skill.taunt.weapon);
+    }
     if let Some(curse) = &mut skill.curse {
         let longer = refdata.passive(&c.skills, passives.lasts) / 100.0;
         curse.lasts_ms += (curse.lasts_ms as f32 * longer) as u32;
@@ -815,9 +818,9 @@ fn complete(
     if skill.curse.is_some() {
         for (on, ..) in reached(world, uid, attack.target, skill, None) {
             buff::curse(world, uid, skill, on);
-            if let Some(threat) = skill.harmless.filter(|_| world.monster(on).is_some()) {
+            if skill.harmless && world.monster(on).is_some() {
                 stance::engage(world, uid);
-                threaten(world, uid, on, threat);
+                threaten(world, uid, on, skill.taunt.threat([0]));
             }
         }
     }
@@ -970,7 +973,7 @@ fn strike(
         let mut hp = *target::hp(world, target);
         let (hits, dealt) = batter::hits(force, skill.hits, &mut hp, world.chance());
         *target::hp(world, target) = hp;
-        let toll = Toll::new(dealt, &hits, shares);
+        let toll = Toll::new(dealt, &hits, shares, skill.taunt);
         return (wall::told(world.mover(target), hits, None), toll);
     }
     let mut parts = vec![own];
@@ -981,9 +984,10 @@ fn strike(
     if !jumped {
         parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
-    let taken = knockdown::taken(world, target, Some(skill.cast.skill)).unwrap_or(0);
+    let lying = knockdown::taken(world, target, Some(skill.cast.skill)).unwrap_or(0);
+    let ailing = ailment::taken(world, target, skill.cast.skill);
     for (_, guard) in &mut parts {
-        guard.taken *= taken as f32 / 100.0;
+        guard.taken *= (lying * ailing) as f32 / 10_000.0;
     }
     let mut shares = Shares::of(world, target, skill);
     let mut hp = *target::hp(world, target);
@@ -1001,7 +1005,7 @@ fn strike(
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     *target::hp(world, target) = hp;
-    let toll = Toll::new(dealt, &hits, shares);
+    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -1022,9 +1026,10 @@ fn strike(
 
 /// `source` changed the HP of `uid`, or a state came or went. Who has that monster
 /// selected is told its HP and its states (0x3057), as is that character itself, but
-/// that it has no state only when it changes [F OpenVSRO, e404152d5]. Who sees it is
-/// told the states when they changed, and both when it dies in one (2 of 2) [V capture,
-/// peer vSRO].
+/// that it has no state only when it changes [F OpenVSRO, e404152d5]. Of a companion its
+/// owner is told, and nobody else, and of a mount its rider, with MP 0 [F OpenVSRO,
+/// 3fd41c714]. Who sees it is told the states when they changed, and both when it dies in
+/// one (2 of 2) [V capture, peer vSRO].
 pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
     let hp = *target::own_hp(world, uid);
     let (mask, levels, changed) = ailment::news(world, uid);
@@ -1038,20 +1043,24 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
         source,
         flag,
         hp: (flag & BARS_FLAG_HP != 0).then_some(hp),
-        mp: None,
+        mp: (flag & BARS_FLAG_MP != 0).then_some(0),
         unknown16: None,
         bad_status: (flag & BARS_FLAG_BAD_STATUS != 0).then_some(mask),
         bad_status_levels: levels.clone(),
     };
-    let own = world.session_of(uid);
-    let both = if own.is_some() && mask == 0 && !changed {
+    let ridden = world.ridden(uid);
+    let sits = ridden.map_or(uid, |(rider, _)| rider);
+    let both = if world.player(uid).is_some() && mask == 0 && !changed {
         bars(BARS_FLAG_HP)
+    } else if ridden.is_some() {
+        bars(BARS_FLAG_HP | BARS_FLAG_MP | BARS_FLAG_BAD_STATUS)
     } else {
         bars(BARS_FLAG_HP | BARS_FLAG_BAD_STATUS)
     };
+    let own = world.session_of(world.master(sits));
     let told = own.map_or_else(|| world.selecting(uid), |own| vec![own]);
     world.broadcast(&told, Packet::EntityBarsUpdate(both.clone()));
-    let observers = world.observers(uid);
+    let observers = world.observers(sits);
     if changed {
         let states = bars(BARS_FLAG_BAD_STATUS);
         world.broadcast(&observers, Packet::EntityBarsUpdate(states));
@@ -1074,36 +1083,37 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
         world.stir(uid);
     }
     for (target, toll) in tolls {
-        if skill.harmless.is_some() {
+        if skill.harmless {
             // It tells the states, which else go with what a hit took.
-            tell_hp(world, target, BARS_SOURCE_DAMAGE);
+            let struck = world.mover(target);
+            tell_hp(world, struck, BARS_SOURCE_DAMAGE);
         }
         if world.monster(target).is_none() {
             blow::hurt(world, target, skill.cast.skill, toll, uid);
-        } else if let Some(threat) = skill.harmless {
-            threaten(world, uid, target, threat);
+        } else if skill.harmless {
+            threaten(world, uid, target, toll.threat);
         } else if toll.dealt > 0 {
-            lost(world, uid, target, toll.dealt, BARS_SOURCE_DAMAGE);
+            lost(world, uid, target, &toll, BARS_SOURCE_DAMAGE);
         }
     }
 }
 
-/// Monster `uid` lost `damage` by `source`, which counts for the character `by`,
-/// or whose companion that is, and threatens it as much, a burn too, unlike in the
+/// Monster `uid` lost what `toll` dealt by `source`, which counts for the character `by`,
+/// or whose companion that is, and is threatened with it, by a burn too, unlike in the
 /// original [F OpenVSRO, e404152d5]: who has the monster selected is told its HP
 /// ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the modules either
 /// way. A structure is threatened by nobody, and does not die: what becomes of it says
 /// [`World::structure_struck`].
-pub(super) fn lost(world: &mut World, by: u32, uid: u32, damage: u32, source: u16) {
+pub(super) fn lost(world: &mut World, by: u32, uid: u32, toll: &Toll, source: u16) {
     tell_hp(world, uid, source);
     let master = world.master(by);
     let monster = world.monster_mut(uid).expect("it is there to lose HP");
-    monster.hurt(master, damage);
+    monster.hurt(master, toll.dealt);
     if monster.structure.is_some() {
-        return world.structure_struck(master, uid, damage);
+        return world.structure_struck(master, uid, toll.dealt);
     }
     if monster.hp > 0 {
-        return threaten(world, by, uid, damage);
+        return threaten(world, by, uid, toll.threat);
     }
     monster.walk = None;
     let dead = EntityStateUpdate {
@@ -1137,6 +1147,12 @@ pub(crate) fn slay(world: &mut World, by: Option<u32>, uid: u32) -> bool {
         monster.hurt_by.clear();
     }
     let damage = monster.data.max_hp;
-    lost(world, by.unwrap_or(0), uid, damage, BARS_SOURCE_DAMAGE);
+    lost(
+        world,
+        by.unwrap_or(0),
+        uid,
+        &Toll::plain(damage),
+        BARS_SOURCE_DAMAGE,
+    );
     true
 }
