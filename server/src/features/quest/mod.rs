@@ -19,6 +19,7 @@ mod journal;
 mod marks;
 mod news;
 mod reward;
+mod snare;
 mod tables;
 mod talk;
 #[cfg(test)]
@@ -41,6 +42,7 @@ pub(crate) fn register(r: &mut Registrar) {
     journal::register(r);
     marks::register(r);
     reward::register(r);
+    snare::register(r);
     talk::register(r);
     tools::register(r);
     trial::register(r);

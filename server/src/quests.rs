@@ -275,10 +275,11 @@ pub struct Tool {
     pub calls: Vec<(u32, u8)>,
     /// What the line asks for.
     pub piece: u32,
-    /// How many of 100 times there is a piece, and what there is else.
+    /// How many of 100 times there is a piece, and what there can be else.
     pub chance: u8,
-    pub bad: Option<u32>,
-    /// How many seconds the character works with it before that shows.
+    pub bad: Option<Bad>,
+    /// How many seconds the character works with it before that shows. A snare shows it when a
+    /// monster has stepped into it.
     pub seconds: u8,
     /// What the player reads at any other place, with all the pieces, without a free slot
     /// in the bag, and when there is nothing.
@@ -286,6 +287,16 @@ pub struct Tool {
     pub enough: Option<String>,
     pub no_room: Option<String>,
     pub failed: Option<String>,
+}
+
+/// What a tool gives that is not what the line asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bad {
+    pub item: u32,
+    /// How many of 100 times it does.
+    pub chance: u8,
+    /// What the player reads then.
+    pub told: Option<String>,
 }
 
 impl Tool {
@@ -378,8 +389,13 @@ impl Goal {
     /// Whether the character gets `item` for this goal alone.
     pub fn owns(&self, item: u32) -> bool {
         let tool = self.tool();
-        let tool = tool.is_some_and(|tool| tool.item == item || tool.bad == Some(item));
-        tool || self.item() == Some(item)
+        let bad = tool.and_then(|tool| tool.bad.as_ref());
+        let own = [
+            tool.map(|tool| tool.item),
+            bad.map(|bad| bad.item),
+            self.item(),
+        ];
+        own.contains(&Some(item))
     }
 }
 

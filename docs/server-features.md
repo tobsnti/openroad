@@ -730,6 +730,12 @@ client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the
 the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
+A tool can be a snare (`snare.rs`): its skill names the monsters that it is for (`qest`). It lies
+where the character stood until one of these steps into it that fights nobody else. Only then it
+gives a piece, something else or nothing, and the monster is gone if it gave something (0x330F).
+The snare is gone in any case, and also when its time is up or the character is too far from it. It
+cannot lie in the reach of another one or near a monster.
+
 Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
 traps, and the character throws one at the monster that it has selected. The trap is gone then,
 whether it holds or not (0x30DC). A caught monster follows the character, which has some minutes to
@@ -972,6 +978,8 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item whose module has its own words for why it cannot be used now is registered with
   `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
   used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.
+- An item whose skill lays a snare (`RefData::snare`) is registered with `r.snares`, whose functions
+  are those of `r.item_tells`. It has the TypeIDs of some scrolls (3, 3, 13, 1), and goes before them.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - 0x305C names the one on whom the client shows the item at work: who uses it, the COS that it is

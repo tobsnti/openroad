@@ -144,6 +144,9 @@ pub struct Registrar {
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
     /// Whom an item of a single kind is thrown at. It goes before its TypeIDs.
     thrown: BTreeMap<u32, ThrownAt>,
+    /// The use of the items that lay a snare, whatever their TypeIDs are.
+    snares: Option<ItemUse>,
+    foe_of: Option<fn(&World, u32) -> Option<u32>>,
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
@@ -1121,6 +1124,25 @@ impl Registrar {
         self.add_item_use(kind, ItemUse::Tells { may, used });
     }
 
+    /// As [`Registrar::item_tells`], for the items whose skill lays a snare
+    /// ([`RefData::snare`](crate::refdata::RefData::snare)). It goes before their TypeIDs, which
+    /// they share with scrolls. One module has them.
+    pub fn snares(
+        &mut self,
+        may: fn(&mut World, uid: u32, ref_id: u32) -> Result<bool, u16>,
+        used: fn(&mut World, uid: u32, ref_id: u32),
+    ) {
+        let other = self.snares.replace(ItemUse::Tells { may, used });
+        assert!(other.is_none(), "two modules lay snares");
+    }
+
+    /// Whom a monster fights: `foe` gives the unique id of that one, if the monster with this
+    /// one fights. One module says so.
+    pub fn foe_of(&mut self, foe: fn(&World, monster: u32) -> Option<u32>) {
+        let other = self.foe_of.replace(foe);
+        assert!(other.is_none(), "two modules say whom a monster fights");
+    }
+
     fn add_item_use(&mut self, kind: (u32, u32, u32, u32), item_use: ItemUse) {
         let other = self.item_uses.insert(kind, item_use);
         assert!(other.is_none(), "two modules use the items {kind:?}");
@@ -1788,6 +1810,11 @@ impl World {
         })
     }
 
+    /// Whom the monster `uid` fights, if it does ([`Registrar::foe_of`]).
+    pub(crate) fn foe_of(&self, uid: u32) -> Option<u32> {
+        self.registrar().foe_of.and_then(|foe| foe(self, uid))
+    }
+
     /// Whether the character `uid` leads a captive of the model `captive`
     /// ([`Registrar::captives`]).
     pub(crate) fn leads(&self, uid: u32, captive: u32) -> bool {
@@ -1861,6 +1888,11 @@ impl World {
     pub(crate) fn item_use(&self, ref_id: u32) -> Option<ItemUse> {
         if let Some(at) = self.registrar().thrown.get(&ref_id) {
             return Some(ItemUse::Thrown { at: *at });
+        }
+        let refdata = self.refdata();
+        let skill = refdata.skill_of_item(ref_id);
+        if skill.is_some_and(|skill| refdata.snare(skill).is_some()) {
+            return self.registrar().snares;
         }
         let kind = self.refdata().item(ref_id)?.type_ids()?;
         self.registrar().item_uses.get(&kind).copied()

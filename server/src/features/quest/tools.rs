@@ -1,9 +1,9 @@
 //! The tools of quests: an item that the character uses to get what a quest asks for.
 //!
 //! Idea: a tool calls monsters that drop the pieces ([`super::gather`]), or gives one by
-//! chance, at once or when the character has worked with it for some seconds. Whatever it
-//! does meanwhile, even a teleport, does not matter: only the player stops the work
-//! [F OpenVSRO, e404152d5].
+//! chance: at once, when a monster has stepped into it ([`super::snare`]), or when the
+//! character has worked with it for some seconds. Whatever it does meanwhile, even a teleport,
+//! does not matter: only the player stops the work [F OpenVSRO, e404152d5].
 
 use std::collections::BTreeMap;
 
@@ -13,7 +13,7 @@ use packets::agent::quest::{
 };
 
 use super::foe::come_up;
-use super::{catch, journal};
+use super::{catch, journal, snare};
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
 use crate::quests::{Foe, Quest, Tool};
 use crate::registrar::{Phases, Registrar};
@@ -25,6 +25,7 @@ use crate::world::{Player, Reason, SessionId, World};
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Tools>();
     r.item_tells((3, 3, 9, 0), may, used);
+    r.snares(may, used);
     r.handle(stop, Phases::GAME);
     r.on_kill(|world, _, uid| forget(world, uid));
     r.on_dismiss(forget);
@@ -103,6 +104,7 @@ fn can(world: &World, uid: u32, item: u32) -> Result<&Tool, &str> {
     if tool.calls.is_empty() && character.free_slots().next().is_none() {
         return Err(tool.no_room.as_deref().unwrap_or(FULL));
     }
+    snare::fits(world, uid, item)?;
     Ok(tool)
 }
 
@@ -120,14 +122,18 @@ fn may(world: &mut World, uid: u32, item: u32) -> Result<bool, u16> {
     Err(ITEM_USE_ERROR_QUEST)
 }
 
-/// The character `uid` used the tool `item`, or begins to work with it.
+/// The character `uid` used the tool `item`, begins to work with it or lays it on the ground.
 fn used(world: &mut World, uid: u32, item: u32) {
+    if snare::lay(world, uid, item) {
+        return;
+    }
     let (Some((quest, tool)), Some(player)) = (needed(world, uid, item), world.player(uid)) else {
         return;
     };
     let (quest, seconds) = (quest.id, tool.seconds);
     if seconds == 0 {
-        return done(world, uid, item);
+        done(world, uid, item);
+        return;
     }
     let (character, session) = (player.character.id, player.session);
     let work = Work {
@@ -139,28 +145,53 @@ fn used(world: &mut World, uid: u32, item: u32) {
     world.send(session, QuestGatheringBegin { quest, seconds }.into());
 }
 
-/// What the character `uid` used the tool `item` for comes, if it still needs that.
-fn done(world: &mut World, uid: u32, item: u32) {
+/// A monster has stepped into what the character `uid` laid with the `skill` of a tool. Whether
+/// that gives it something.
+pub(super) fn sprung(world: &mut World, uid: u32, skill: u32) -> bool {
+    let refdata = world.refdata();
+    let tool = journal::open(world, uid).find_map(|(_, goal)| {
+        let item = goal.tool()?.item;
+        (refdata.skill_of_item(item) == Some(skill)).then_some(item)
+    });
+    tool.is_some_and(|item| done(world, uid, item))
+}
+
+/// What the character `uid` used the tool `item` for comes, if it still needs that. Whether it
+/// gets something.
+fn done(world: &mut World, uid: u32, item: u32) -> bool {
     let Some(tool) = needed(world, uid, item).map(|(_, tool)| tool.clone()) else {
-        return;
+        return false;
     };
     if !tool.calls.is_empty() {
-        return call(world, uid, &tool.calls);
+        call(world, uid, &tool.calls);
+        return false;
     }
-    let found = match world.chance().u8(..100) < tool.chance {
-        true => Some(tool.piece),
-        false => {
+    let Some(player) = world.player(uid) else {
+        return false;
+    };
+    let session = player.session;
+    if player.character.free_slots().next().is_none() {
+        tell(world, uid, tool.no_room.or(Some(FULL.to_owned())));
+        return false;
+    }
+    let dice = world.chance().u8(..100);
+    let bad = tool
+        .bad
+        .filter(|bad| dice < tool.chance.saturating_add(bad.chance));
+    let (found, told) = match bad {
+        _ if dice < tool.chance => (tool.piece, None),
+        Some(bad) => (bad.item, bad.told),
+        None => {
             tell(world, uid, tool.failed);
-            tool.bad
+            return false;
         }
     };
-    let Some((found, session)) = found.zip(world.session_of(uid)) else {
-        return;
+    let Ok(held) = stow(world, uid, Item::one(0, found), GIVEN) else {
+        return false;
     };
-    match stow(world, uid, Item::one(0, found), GIVEN) {
-        Ok(held) => tell_given(world, session, &held),
-        Err(_) => tell(world, uid, tool.no_room.or(Some(FULL.to_owned()))),
-    }
+    tell_given(world, session, &held);
+    tell(world, uid, told);
+    true
 }
 
 /// The monsters `models` come up around the character `uid`, so many of each.
