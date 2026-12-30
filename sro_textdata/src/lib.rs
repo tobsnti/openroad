@@ -36,6 +36,7 @@ pub mod nest;
 pub mod npcchat;
 pub mod npcpos;
 pub mod optionalteleport;
+pub mod optlevel;
 pub mod quest;
 pub mod questreward;
 pub mod quotation;
