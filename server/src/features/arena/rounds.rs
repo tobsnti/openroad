@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use packets::agent::barena::{ArenaGame, ArenaKind, ArenaNotice, ArenaUpdate};
+use packets::agent::barena::{ArenaGame, ArenaKind, ArenaNotice, ArenaOffer, ArenaUpdate};
 use packets::agent::job::Job;
 use packets::Packet;
 
@@ -56,6 +56,13 @@ struct Round {
     starts: u64,
     /// The first who registered in front.
     entries: Vec<Entry>,
+}
+
+impl Round {
+    /// Whether players may register at the step `now`.
+    fn is_open(&self, now: u64) -> bool {
+        now + SHUTS * STEPS_PER_SECOND < self.starts
+    }
 }
 
 pub(super) struct Entry {
@@ -133,9 +140,23 @@ pub fn hurry(world: &mut World, kind: ArenaKind) -> bool {
 
 /// Whether players may register for `game` in a round of `kind` now.
 pub(super) fn is_open(world: &World, kind: ArenaKind, game: ArenaGame) -> bool {
-    let shuts = world.steps() + SHUTS * STEPS_PER_SECOND;
     let round = world.state::<Rounds>().on.get(&kind);
-    round.is_some_and(|round| shuts < round.starts) && games(world).any(|its| its == game)
+    round.is_some_and(|round| round.is_open(world.steps())) && games(world).any(|its| its == game)
+}
+
+/// What the character with the `id` in the store can register for: of two rounds the one that
+/// shuts first. The original names the one that opened last, and none once either has shut.
+pub(super) fn offer(world: &World, id: u32) -> ArenaOffer {
+    if is_registered(world, id) {
+        return ArenaOffer::Registered;
+    }
+    let open = world.state::<Rounds>().on.iter();
+    let open = open.filter(|(_, round)| round.is_open(world.steps()));
+    let first = open.min_by_key(|(_, round)| round.starts);
+    first.map_or(ArenaOffer::None, |(kind, _)| ArenaOffer::Open {
+        kind: *kind,
+        games: bits(world),
+    })
 }
 
 pub(super) fn is_registered(world: &World, id: u32) -> bool {

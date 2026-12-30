@@ -25,6 +25,7 @@
 
 use std::io::Read;
 
+use crate::agent::barena::ArenaOffer;
 use crate::agent::cursor::{put_string, Cursor};
 use crate::agent::guild_war::GuildWarStartRequest;
 use crate::agent::job::Job;
@@ -1203,11 +1204,27 @@ impl SelectEntityResponse {
         Some(u16::from_le_bytes(*state))
     }
 
+    /// The option of the manager of the Battle Arena [F OpenVSRO, e404152d5].
+    pub const ARENA: u8 = 0x21;
+
+    /// What the manager of the arena says of its rounds, one byte behind its options
+    /// [F OpenVSRO, e404152d5]. `None` for any other NPC.
+    pub fn arena(&self) -> Option<ArenaOffer> {
+        let options = self.talk_options();
+        let behind = self.tail.get(3 + options.len()..)?;
+        let word = behind
+            .first_chunk()
+            .filter(|_| options.contains(&Self::ARENA))?;
+        Some(ArenaOffer::from_word(u16::from_le_bytes(*word)))
+    }
+
     /// The tax in percent of the fortress that the NPC belongs to, one byte behind its options
     /// [F OpenVSRO, e404152d5]. `None` for an NPC of no fortress.
     pub fn npc_tax_percent(&self) -> Option<i16> {
         let options = self.talk_options();
-        if self.tail.first() != Some(&0) || options.contains(&Self::WINCH) {
+        let others = [Self::WINCH, Self::ARENA];
+        let is_other = others.iter().any(|other| options.contains(other));
+        if self.tail.first() != Some(&0) || is_other {
             return None;
         }
         match self.tail.get(2 + options.len()..)? {
@@ -4615,6 +4632,7 @@ empty_packet!(GroupEntitySpawnEnd);
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::agent::barena::{ArenaGame, ArenaKind};
 
     /// 0xB046 in the original's shapes: a success echoes the option, and only
     /// option 0x0C carries a byte more; a refusal is a u16; any other result
@@ -4765,6 +4783,34 @@ mod test {
         assert_eq!(winch.gate_state(), Some(2));
         assert_eq!(answer(&[0, 1, 0x18, 0, 0, 0]).gate_state(), None);
         assert_eq!(answer(&[0, 1, 0x1F, 2]).gate_state(), None);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_manager_of_the_arena_says_what_one_can_register_for() {
+        let answer = |tail: &'static [u8]| SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(tail),
+        };
+        let kind = ArenaKind::Guild;
+        let games = ArenaGame::Score.bit() | ArenaGame::Flag.bit();
+        let offers = [
+            (
+                &[0, 1, 0x21, 0, 0x62, 0][..],
+                ArenaOffer::Open { kind, games },
+            ),
+            (&[0, 1, 0x21, 0, 4, 0], ArenaOffer::None),
+            (&[0, 1, 0x21, 0, 0, 0x80], ArenaOffer::Registered),
+        ];
+        for (tail, offer) in offers {
+            let answer = answer(tail);
+            assert_eq!(answer.arena(), Some(offer));
+            assert_eq!(answer.npc_tax_percent(), None);
+            assert_eq!(offer.word().to_le_bytes(), tail[4..]);
+        }
+        assert_eq!(answer(&[0, 1, 0x18, 0, 4, 0]).arena(), None);
+        assert_eq!(answer(&[0, 1, 0x21, 0]).arena(), None);
     }
 
     /// Witness: the answers of a vSRO server to a click on two NPCs, one of a town with a fortress

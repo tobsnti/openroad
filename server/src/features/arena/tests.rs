@@ -2,8 +2,8 @@
 //! fight: what is expected of one is the original's [F OpenVSRO, e404152d5].
 
 use packets::agent::barena::{
-    ArenaGame, ArenaKind, ArenaNotice, ArenaOutcome, ArenaRank, ArenaRegistration, ArenaRequest,
-    ArenaUpdate,
+    ArenaGame, ArenaKind, ArenaNotice, ArenaOffer, ArenaOutcome, ArenaRank, ArenaRegistration,
+    ArenaRequest, ArenaUpdate,
 };
 use packets::agent::guild::GuildCreateRequest;
 use packets::agent::ingame::{CharacterDied, GetUpRequest, ObjectActionRequest};
@@ -33,19 +33,23 @@ use crate::world::{SessionId, World};
 type Cast = Vec<(SessionId, u32)>;
 
 const GAME: ArenaGame = ArenaGame::Score;
+const GENERAL: u32 = 2021;
+const MANAGER: u32 = 24_642;
 /// The region of the arena.
 const PIT: u16 = 24_000;
 /// Between the two gates, which are 5 units apart.
 const BETWEEN: f32 = 102.5;
 
-/// An arena with one Mangnyang, for teams of eight at most, and a general who is there for
-/// guilds.
+/// An arena with one Mangnyang, for teams of eight at most, and in the town its manager and a
+/// general, who is there for guilds.
 fn refdata() -> RefData {
     let mut refdata = fight::arena("");
-    let general = npc_row(2021, "NPC_CH_GENARAL_SP");
+    let general = npc_row(GENERAL, "NPC_CH_GENARAL_SP");
     refdata.add_characters(&general).unwrap();
-    let there = "2021\t25000\t990.0\t0.0\t1419.0\r\n";
-    refdata.add_npcs(there).unwrap();
+    let manager = npc_row(MANAGER, "NPC_BATTLE_ARENA_MANAGER");
+    refdata.add_characters(&manager).unwrap();
+    let there = [GENERAL, MANAGER].map(|npc| format!("{npc}\t25000\t990.0\t0.0\t1419.0\r\n"));
+    refdata.add_npcs(&there.concat()).unwrap();
     add_suits(&mut refdata);
     let coin = [
         (1, "25834"),
@@ -202,6 +206,12 @@ fn kills(world: &mut World, session: SessionId, target: u32) {
     panic!("it lives");
 }
 
+/// The NPC of the model `ref_id`.
+fn npc(world: &World, ref_id: u32) -> u32 {
+    let (uid, _) = world.npcs().find(|(_, npc)| npc.ref_id == ref_id).unwrap();
+    uid
+}
+
 /// The monster of the arena, if it lives.
 fn monster(world: &World) -> Option<u32> {
     let (uid, _) = world.monsters().find(|(_, monster)| monster.hp > 0)?;
@@ -306,6 +316,41 @@ fn who_may_not_register_is_told_why() {
     assert_eq!(answer, ArenaNotice::Refused);
     assert!(hurry(&mut world, job));
     assert_eq!(ask(&mut world, ada, alone(job)), ArenaNotice::Shut);
+}
+
+/// Of two rounds at a time the one is named that shuts first, and who has registered hears that
+/// alone. Of any other NPC nobody hears of them.
+#[test]
+fn the_manager_says_what_one_can_register_for() {
+    let (mut world, cast) = town(1);
+    let session = cast[0].0;
+    let says = |world: &mut World, model: u32| {
+        frames(world, session);
+        let npc = npc(world, model);
+        select(world, session, npc);
+        let sent = world.take_frames(session).into_iter();
+        let read = sent.map(|frame| Packet::deserialize(frame.opcode, frame.body).unwrap());
+        let mut answers = read.filter_map(|packet| match packet {
+            Packet::SelectEntityResponse(answer) => Some(answer.arena()),
+            _ => None,
+        });
+        answers.next().expect("an answer")
+    };
+    let offer = |kind| {
+        let games = GAME.bit();
+        Some(ArenaOffer::Open { kind, games })
+    };
+    assert_eq!(says(&mut world, MANAGER), Some(ArenaOffer::None));
+    open(&mut world, ArenaKind::Job);
+    open(&mut world, ArenaKind::Random);
+    assert_eq!(says(&mut world, MANAGER), offer(ArenaKind::Random));
+    assert_eq!(says(&mut world, GENERAL), None);
+    seconds(&mut world, 300);
+    assert_eq!(says(&mut world, MANAGER), offer(ArenaKind::Job));
+    let suit = Item::one(SUIT_SLOT, SUITS[0]);
+    own(&mut world, cast[0].1).equipment.push(suit);
+    ask(&mut world, session, register(ArenaKind::Job, &[]));
+    assert_eq!(says(&mut world, MANAGER), Some(ArenaOffer::Registered));
 }
 
 /// Who came in is safe for a moment, and everybody until the fight begins. Nobody ever strikes
@@ -555,7 +600,7 @@ fn the_two_sides_of_the_jobs_meet() {
 
 /// The character of `session`, by the general, founds the guild `name`.
 fn founds(world: &mut World, session: SessionId, name: &str) {
-    let (npc_unique_id, _) = world.npcs().next().unwrap();
+    let npc_unique_id = npc(world, GENERAL);
     select(world, session, npc_unique_id);
     let name = name.to_owned();
     let request = GuildCreateRequest {

@@ -227,6 +227,8 @@ pub(crate) const MANAGER: u8 = 0x17;
 pub(crate) const OFFICIAL: u8 = 0x18;
 pub(crate) const WINCH: u8 = SelectEntityResponse::WINCH;
 const GUIDE: u8 = 0x1E;
+/// The manager of the Battle Arena.
+pub(crate) const ARENA: u8 = SelectEntityResponse::ARENA;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
@@ -253,8 +255,8 @@ pub(crate) const HERB_DEALERS: [&str; 5] = [
 /// to a merchant of its own, Juel, who has neither a model nor a place in the
 /// user's data.
 ///
-/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the arena and for
-/// the others who work in the fortresses is left out.
+/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the others who work
+/// in the fortresses is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
@@ -276,6 +278,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
+    }
+    if name.contains("NPC_BATTLE_ARENA_MANAGER") {
+        options.push(ARENA);
     }
     let mut quests = refdata.quests().iter();
     let has_a_quest = quests.any(|quest| quest.concerns(ref_id)) || HERB_DEALERS.contains(&name);

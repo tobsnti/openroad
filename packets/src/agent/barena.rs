@@ -54,6 +54,48 @@ impl ArenaGame {
     }
 }
 
+/// What the manager of the arena says of the rounds to who clicks on it, a u16 in 0xB045
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArenaOffer {
+    /// There is no round that one could register for.
+    #[default]
+    None,
+    /// The player is registered and can take that back.
+    Registered,
+    /// Players may register for one of the `games` ([`ArenaGame::bit`]) of a round.
+    Open { kind: ArenaKind, games: u16 },
+}
+
+impl ArenaOffer {
+    const REGISTERED: u16 = 0x8000;
+    const KINDS: [ArenaKind; 4] = [
+        ArenaKind::Random,
+        ArenaKind::Party,
+        ArenaKind::Guild,
+        ArenaKind::Job,
+    ];
+
+    pub fn word(self) -> u16 {
+        match self {
+            Self::None => Self::KINDS.len() as u16,
+            Self::Registered => Self::REGISTERED,
+            Self::Open { kind, games } => kind as u16 | games,
+        }
+    }
+
+    pub fn from_word(word: u16) -> Self {
+        if word & Self::REGISTERED != 0 {
+            return Self::Registered;
+        }
+        let kind = Self::KINDS.get(usize::from(word & 0x0F));
+        kind.map_or(Self::None, |kind| Self::Open {
+            kind: *kind,
+            games: word & 0xF0,
+        })
+    }
+}
+
 /// One of the two teams, by the gate it comes in at.
 #[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArenaSide {

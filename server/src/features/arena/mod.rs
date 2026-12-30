@@ -26,6 +26,7 @@ pub(crate) fn register(r: &mut Registrar) {
     rounds::register(r);
     game::register(r);
     r.handle(entry::request, Phases::GAME);
+    r.greeting(entry::greeting);
 }
 
 /// The unique id of the character with the `id` in the store, if it is in the game.

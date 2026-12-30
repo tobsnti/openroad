@@ -9,6 +9,7 @@ use crate::features::capes::api::is_caped;
 use crate::features::guild::api::is_at_war;
 use crate::features::party::api::leads;
 use crate::outfit::in_suit;
+use crate::placed::{options, ARENA};
 use crate::registrar::Group;
 use crate::world::{Phase, Reason, SessionId, World};
 
@@ -60,6 +61,18 @@ pub(super) fn request(
     };
     notify(world, uid, notice);
     Ok(())
+}
+
+/// What the character `uid` hears of the rounds as it selects the manager of the arena
+/// [F OpenVSRO, e404152d5].
+pub(super) fn greeting(world: &World, uid: u32, npc: u32) -> Vec<u8> {
+    let manager = world.npc(npc).filter(|npc| {
+        let options = options(world.refdata(), npc.ref_id);
+        options.contains(&ARENA)
+    });
+    let who = manager.and(world.player(uid));
+    let offer = who.map(|player| rounds::offer(world, player.character.id));
+    offer.map_or(vec![], |offer| offer.word().to_le_bytes().to_vec())
 }
 
 /// Whether the character `uid` may register for a round of `kind`, or why not. The order is
