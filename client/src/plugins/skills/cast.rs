@@ -33,6 +33,7 @@ use crate::plugins::error_text::{
 use crate::plugins::foes::Foes;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
+use crate::plugins::net::news::{News, NewsTeller};
 use crate::plugins::player::shapes::Turning;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
@@ -1092,7 +1093,7 @@ pub fn dispatch_casts(
         ResMut<QueuedPress>,
     ),
     mut swings: MessageWriter<SkillSwing>,
-    mut refusals: MessageWriter<Refusal>,
+    (mut refusals, mut news): (MessageWriter<Refusal>, NewsTeller),
     mut commands: Commands,
 ) {
     let skill_data = &tables.skill_data;
@@ -1151,10 +1152,13 @@ pub fn dispatch_casts(
                         continue;
                     }
                     // The server would let the player strike who did nothing. The
-                    // original asks for Alt first, and says nothing
-                    // [F OpenVSRO, e404152d5].
+                    // original asks for Alt first, and says something only of the
+                    // party [F OpenVSRO, e404152d5].
                     if row.targets_enemy() && !foes.contains(target) {
                         info!("skills: {} — target is no foe", row.code_name());
+                        if let Some(row) = foes.refusal(target, true) {
+                            news.tell(News(row, Vec::new()));
+                        }
                         continue;
                     }
                 } else if row.target_required() && (row.targets_enemy() || row.targets_ally()) {

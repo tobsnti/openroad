@@ -30,11 +30,11 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::camera::PlayerCamera;
-use crate::plugins::combat::{AttackOrder, Dying, Fallen, PickupOrder};
+use crate::plugins::combat::{Dying, Fallen, PickupOrder};
 use crate::plugins::config::selection::{HighlightColors, SelectionDecalColors};
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::{interacts_as_character, CosEntity, RiderOf};
-use crate::plugins::foes::Foes;
+use crate::plugins::foes::Strikes;
 use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -432,8 +432,7 @@ fn update_selection(
     kinds: Query<&RemoteEntity>,
     cos: Query<(), With<CosEntity>>,
     stalls: Query<(), With<StallOwner>>,
-    foes: Foes,
-    mut attacks: MessageWriter<AttackOrder>,
+    mut strikes: Strikes,
     mut pickups: MessageWriter<PickupOrder>,
     mut talks: MessageWriter<super::npcs::TalkOrder>,
 ) {
@@ -467,8 +466,8 @@ fn update_selection(
         if selects {
             selected.0 = Some(target);
         }
-        if (!selects || foes.at_once(target)) && foes.contains(target) {
-            attacks.write(AttackOrder(target));
+        if !selects || strikes.foes.at_once(target) {
+            strikes.strike(target);
         }
     }
 }
@@ -776,6 +775,7 @@ pub fn apply_selection_colors(
 mod tests {
     use super::*;
     use crate::plugins::capes::WornCape;
+    use crate::plugins::combat::AttackOrder;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::player::Player;
