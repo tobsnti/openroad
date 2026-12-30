@@ -218,7 +218,7 @@ fn a_tool_can_be_for_a_monster() {
     assert_eq!(uses(&mut world, s), refused(nobody));
 
     let beside = world.player(uid).unwrap().character.position;
-    let mut uses_on = |model, away| {
+    let mut uses_on = |model: u32, away: f32| {
         world.player_mut(uid).unwrap().character.position = beside;
         let beast = world.place_monster(model, beside).unwrap();
         sight::monster_returned(&mut world, beast);
