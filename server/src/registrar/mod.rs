@@ -1635,7 +1635,7 @@ impl World {
 
     /// Tells the modules that the character `uid` selected the NPC `npc`
     /// ([`Registrar::on_select`]).
-    pub(crate) fn selected(&mut self, uid: u32, npc: u32) {
+    pub(crate) fn npc_selected(&mut self, uid: u32, npc: u32) {
         for hook in &self.registrar().selects {
             hook(self, uid, npc);
         }

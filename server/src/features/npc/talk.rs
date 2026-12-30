@@ -85,7 +85,7 @@ fn select(
         tail: tail.freeze(),
     };
     world.send(session, Packet::SelectEntityResponse(answer));
-    world.selected(character, uid);
+    world.npc_selected(character, uid);
     Ok(())
 }
 
