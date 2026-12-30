@@ -8462,6 +8462,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "glam 0.33.12",
+ "libc",
  "packets",
  "postgres",
  "proptest",
