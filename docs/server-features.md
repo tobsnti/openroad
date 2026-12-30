@@ -1060,6 +1060,20 @@ waits::begin(world, uid, HP, 1_100); // milliseconds
 - A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
   calls `waits::tell_penalty` when it begins and when the character comes into the world.
 
+### A devil's spirit
+
+A devil's spirit (TypeIDs 3, 1, 14) sleeps until a click awakens it. Then its time runs, worn or
+not. The only thing that is kept is when that time is over, `Item::awake_until`, and all else is
+asked of it: `server/src/spirit.rs` says for how long a spirit is awake yet, and what the one that
+a character wears gives. So nothing has to be taken back in the second when it ends.
+
+- `RefData::gifts` has the blue values and the skills that an item gives for its plus. The values
+  come in with `r.boosts`. A skill that is lent is cast as a learned one, and its buff ends with
+  the spirit, for its row names that as gear (`'reqi'`).
+- `server/src/features/spirit` awakens a spirit, makes its time longer with another item, and
+  tells who wears one that is over (0x3078).
+- One that sleeps cannot be put on, and one that is awake is neither traded nor sold at a stall.
+
 ## A worn slot that is a module's
 
 Slots 0 to 12 of the inventory are worn, and `server/src/features/inventory/wearing.rs` says
