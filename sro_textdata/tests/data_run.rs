@@ -40,6 +40,7 @@ use sro_textdata::optionalteleport::OptionalTeleport;
 use sro_textdata::quest::{QuestContentsRow, QuestDataRow};
 use sro_textdata::questreward::{QuestRewardItemRow, QuestRewardRow};
 use sro_textdata::regiontitles::RegionCodeRow;
+use sro_textdata::setitem::{SetGift, SetRow};
 use sro_textdata::shops::{
     PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
     StoreTabGroupRow,
@@ -122,6 +123,8 @@ fn every_textdata_file_reads() {
         check::<PackagePriceRow>,
         check::<TextRow>,
         check::<VisualChangeRow>,
+        check::<SetRow>,
+        check::<SetGift>,
         check::<SkillChangeRow>,
         check::<NpcChatRow>,
         check::<OptionalTeleport>,

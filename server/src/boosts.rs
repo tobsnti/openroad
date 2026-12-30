@@ -246,6 +246,23 @@ const RESISTS: [(&str, Ailment); 7] = [
     ("zb", Ailment::Zombie),
 ];
 
+/// The blue value of a set that is against so many states at once, also against those that
+/// nothing brings here yet [F OpenVSRO, e404152d5].
+const RESISTS_ALL: (&str, [Ailment; 9]) = (
+    "rals",
+    [
+        Ailment::Freezing,
+        Ailment::Frostbite,
+        Ailment::ElectricShock,
+        Ailment::Burn,
+        Ailment::Poison,
+        Ailment::Zombie,
+        Ailment::Sleep,
+        Ailment::Fear,
+        Ailment::Disease,
+    ],
+);
+
 /// What a hit on the character may give back to who struck it (`'dmgr'`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Returns {
@@ -325,6 +342,12 @@ impl Boosts {
         }
         for (_, state) in RESISTS.into_iter().filter(|(tag, _)| row.is(tag)) {
             boosts.resists[state as usize].percent = u32::from(amount);
+        }
+        let (tag, states) = RESISTS_ALL;
+        if row.is(tag) {
+            for state in states {
+                boosts.resists[state as usize].percent = u32::from(amount);
+            }
         }
         if row.is(ABSORBS) {
             boosts.spared = [f32::from(amount); 2];

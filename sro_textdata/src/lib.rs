@@ -43,6 +43,7 @@ pub mod quest;
 pub mod questreward;
 pub mod quotation;
 pub mod regiontitles;
+pub mod setitem;
 pub mod shops;
 pub mod siegefortress;
 pub mod skillchange;

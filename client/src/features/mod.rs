@@ -10,6 +10,7 @@
 pub mod devil_spirit;
 pub mod exchange;
 mod honor_ranking;
+pub mod item_sets;
 pub mod missions;
 pub mod reverse_return;
 mod scene;
@@ -23,6 +24,7 @@ plugin_group! {
         devil_spirit:::DevilSpiritPlugin,
         exchange:::ExchangePlugin,
         honor_ranking:::HonorRankingPlugin,
+        item_sets:::ItemSetsPlugin,
         missions:::MissionsPlugin,
         reverse_return:::ReverseReturnPlugin,
         scene:::ScenePlugin,
