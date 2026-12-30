@@ -37,7 +37,7 @@ commit they show, the films are the files of two releases,
 
 | | |
 |---|---|
-| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow that stays on the ground and the roofs, shadows of the sun, feasts at Christmas, New Year and Halloween, the name of every area as you walk in, minimap and world map |
+| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow that stays on the ground, shadows of the sun, feasts at Christmas, New Year and Halloween, the name of every area as you walk in, minimap and world map |
 | **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
 | **Combat** | Weapons and nearly all Chinese skills, taunts that draw monsters off others, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, sounds when a skill starts and when it lands, for hits and for blocks, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |

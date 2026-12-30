@@ -19,8 +19,8 @@ in German.
 - **Feasts:** at Christmas it snows, snowmen come up in place of champions, and the whole server shares tasks
   that bring more experience and a White Knight. At New Year there are fireworks over the town, and monsters
   leave some. Halloween has ghosts, candy and bombs that cover the whole screen.
-- **Snow and light:** snow stays on the ground and on the roofs. The sun throws shadows, and its light and that
-  of the sky fall on everything the same way.
+- **Snow and light:** snow stays on the ground, and the sun throws shadows. Roofs and paving do not get the snow
+  and the light of the day yet.
 - **Items:** other looks for your character, more room in the storage, and a scroll that asks where it
   should bring you back to.
 - **Companions:** pets and mounts burn, freeze and bleed like players. The window of a pet has its name and
