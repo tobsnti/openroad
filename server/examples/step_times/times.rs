@@ -66,11 +66,13 @@ impl Times {
     }
 
     pub fn frames(&mut self) {
-        self.frames += self.lap();
+        let lap = self.lap();
+        self.frames += lap;
     }
 
     pub fn end(&mut self) {
-        self.rest += self.lap();
+        let lap = self.lap();
+        self.rest += lap;
         self.steps.push(self.last - self.began);
     }
 
