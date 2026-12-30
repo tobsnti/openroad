@@ -18,8 +18,9 @@ use bevy::window::PrimaryWindow;
 
 use packets::agent::character_data::{
     EquipmentData, InventoryItem, ItemTypeData, COS_STATE_DEAD, COS_STATE_NEVER_SUMMONED,
-    COS_STATE_SUMMONED,
+    COS_STATE_SUMMONED, COS_STATE_UNSUMMONED,
 };
+use packets::agent::pet::CosKind;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
@@ -67,11 +68,9 @@ const MAGIC_COLOR: Color = Color::srgb(0.5, 0.7, 1.0);
 /// state wash over artwork, this is a warning in a list of facts about the
 /// item. The two are independent — do not "keep them in step".
 const DEAD_PET_COLOR: Color = Color::srgb(0.95, 0.35, 0.35);
-/// The "Summoned" line on a COS scroll whose pet is out. Matches the slot's
-/// corner badge (`inventory::ui::PET_SUMMONED_BADGE`) — unlike the dead-pet
-/// pair above, these two *are* meant to be read as the same signal, so they
-/// share a colour deliberately.
-const SUMMONED_PET_COLOR: Color = Color::srgb(0.36, 0.9, 0.45);
+/// The heading of a block of lines in a hint, in the colour of the original
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendCosItemHelp].
+const HEADING_COLOR: Color = Color::srgb(0.937, 0.855, 0.643);
 /// A fact about the item that works **against** the player: a requirement this
 /// character does not meet, or a drawback among its magic options.
 ///
@@ -244,6 +243,7 @@ pub fn refresh_tooltip(
                 PetContext {
                     cos: &cos_state,
                     char_data: &char_data,
+                    player_level: profile.level,
                 },
             )
         }
@@ -408,14 +408,15 @@ fn mastery_lines(
         .collect()
 }
 
-/// What the COS arm needs to name a pet's level.
+/// What the COS arm needs to say of a pet: where its kind and its level come from, and the
+/// level of the player to judge the pet's by.
 ///
-/// A pair rather than two more parameters: `tooltip_lines` was already at six,
-/// and these two are only ever used together.
+/// Together rather than three more parameters: `tooltip_lines` was already at six.
 #[derive(Clone, Copy)]
 pub struct PetContext<'a> {
     pub cos: &'a CosState,
     pub char_data: &'a ClientCharacterData,
+    pub player_level: u32,
 }
 
 impl PetContext<'_> {
@@ -451,45 +452,115 @@ impl PetContext<'_> {
     }
 }
 
-/// What the item of a rented pet says of its time [F OpenVSRO, e404152d5], and nothing for
-/// a pet that is not rented.
-fn rent_lines(
+/// What the scroll of a pet says of the pet, as the original does
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendCosItemHelp]: an attack pet has a block of
+/// its own, a rented grab pet says how its rent stands, and a scroll that has called no pet yet
+/// says what its rent will be.
+fn pet_lines(
     row: &ItemDataRow,
     state: u8,
-    left: Option<u32>,
+    name: Option<&str>,
+    cos_ref_id: Option<u32>,
+    rent_seconds: Option<u32>,
+    pets: PetContext<'_>,
     ui_strings: &ClientUiStrings,
 ) -> Vec<(String, Color)> {
-    // The minutes that the first call rents it for; -1 for one that is not rented.
-    let Some(minutes) = row.param(1).filter(|minutes| *minutes >= 0) else {
-        return Vec::new();
+    // The minutes that the first call rents it for; -1 for a scroll that is not rented.
+    let rented = row.param(1).filter(|minutes| *minutes != -1);
+    let pet = cos_ref_id.and_then(|id| pets.char_data.get(&(id as i32)));
+    let Some(pet) = pet else {
+        return match rented {
+            Some(minutes) if state == COS_STATE_NEVER_SUMMONED => {
+                let day = ui_strings.get_or("PARAM_DAY", "Day");
+                let mut lines = rent_lines(state, None, ui_strings);
+                lines.extend(rent_block(
+                    format!("{}{day}", minutes / 60 / 24),
+                    ui_strings,
+                ));
+                lines
+            }
+            _ => Vec::new(),
+        };
     };
-    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_RENTTIME", "Rental period");
-    match (state, left) {
-        (COS_STATE_NEVER_SUMMONED, _) => {
-            let days = minutes / (24 * 60);
-            let day = ui_strings.get_or("PARAM_DAY", "Day");
+    match pet.cos_kind() {
+        Some(CosKind::GrowthPet) => {
+            let level = pets.level(cos_ref_id, state == COS_STATE_SUMMONED);
+            attack_pet_lines(state, name, level, pets.player_level, ui_strings)
+        }
+        Some(CosKind::GrabPet) if rented.is_some() => rent_lines(state, rent_seconds, ui_strings),
+        _ => Vec::new(),
+    }
+}
+
+/// The block of an attack pet: under its heading its name, its level (red above the level of
+/// the player) and whether it is dead.
+fn attack_pet_lines(
+    state: u8,
+    name: Option<&str>,
+    level: Option<u32>,
+    player_level: u32,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    let info = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETINFO", "Pet information");
+    let name = name
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| ui_strings.get_or("UIIT_STT_COSNEWUI_TITLE", "No name"));
+    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETNAME", "Pet name");
+    let mut lines = vec![
+        (info.to_string(), HEADING_COLOR),
+        (format!("{label} : {name}"), TEXT_COLOR),
+    ];
+    if let Some(level) = level {
+        let label = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETLEVEL", "Pet level");
+        let color = if player_level < level {
+            WARN_COLOR
+        } else {
+            TEXT_COLOR
+        };
+        lines.push((format!("{label} : {level}"), color));
+    }
+    let (word, color) = if state == COS_STATE_DEAD {
+        let dead = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_DEAD", "Dead");
+        (dead, DEAD_PET_COLOR)
+    } else {
+        let normal = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_NORMAL", "Normal");
+        (normal, TEXT_COLOR)
+    };
+    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE", "Pet condition");
+    lines.push((format!("{label} : {word}"), color));
+    lines
+}
+
+/// How the rent of a grab pet stands: not begun, over, or the time that is left under its
+/// heading. Nothing in any other state.
+fn rent_lines(state: u8, left: Option<u32>, ui_strings: &ClientUiStrings) -> Vec<(String, Color)> {
+    match state {
+        COS_STATE_NEVER_SUMMONED => {
             let begins = ui_strings.get_or(
                 "UIIT_STT_COSNEWUI_ITEM_BEFORESUM",
                 "Rental period is applied when first summoned.",
             );
-            vec![
-                (begins.to_string(), TEXT_COLOR),
-                (format!("{label}: {days}{day}"), TEXT_COLOR),
-            ]
+            vec![(begins.to_string(), TEXT_COLOR)]
         }
-        (COS_STATE_DEAD, _) => {
+        COS_STATE_DEAD => {
             let over = ui_strings.get_or(
                 "UIIT_STT_COSNEWUI_ITEM_EXPIRERENT",
                 "The pet's rental period has expired.",
             );
-            vec![(over.to_string(), DEAD_PET_COLOR)]
+            vec![(over.to_string(), TEXT_COLOR)]
         }
-        (_, Some(left)) => {
-            let time = rent_text(left, ui_strings);
-            vec![(format!("{label}: {time}"), TEXT_COLOR)]
-        }
+        COS_STATE_SUMMONED | COS_STATE_UNSUMMONED => match left {
+            Some(left) => rent_block(rent_text(left, ui_strings), ui_strings).into(),
+            None => Vec::new(),
+        },
         _ => Vec::new(),
     }
+}
+
+/// The heading of the rent and, under it, what it says.
+fn rent_block(under: String, ui_strings: &ClientUiStrings) -> [(String, Color); 2] {
+    let heading = ui_strings.get_or("UIIT_STT_COSNEWUI_RENTTIME", "Rental period");
+    [(heading.to_string(), HEADING_COLOR), (under, TEXT_COLOR)]
 }
 
 fn tooltip_lines(
@@ -570,50 +641,15 @@ fn tooltip_lines(
             cos_ref_id,
             rent_seconds,
             ..
-        } => {
-            // Absent for a never-summoned scroll — there is no pet to name yet.
-            if let Some(name) = name.as_deref().filter(|n| !n.is_empty()) {
-                lines.push((format!("Pet name: {name}"), TEXT_COLOR));
-            }
-            // The level, from the live roster or characterdata's growth stage
-            // (see `PetContext::level`). `UIIT_CTL_COSNEWUI_PETINFO_LEVEL` is
-            // the label the COS info page uses for the same field, so the two
-            // surfaces agree — and unlike the `_PETSTATE_SUMMON` key below, it
-            // is corpus-verified.
-            let summoned = item.data.cos_state() == Some(COS_STATE_SUMMONED);
-            if let Some(level) = pets.level(*cos_ref_id, summoned) {
-                let label = ui_strings.get_or("UIIT_CTL_COSNEWUI_PETINFO_LEVEL", "Level");
-                lines.push((format!("{label}: {level}"), TEXT_COLOR));
-            }
-            let rent = rent_lines(row, *state, *rent_seconds, ui_strings);
-            // A dead pet cannot be summoned until it is revived, and without
-            // saying so the only feedback is the server refusing the scroll.
-            // The word is vanilla's own tooltip string for this state.
-            if item.data.cos_is_dead() && rent.is_empty() {
-                lines.push((
-                    ui_strings
-                        .get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_DEAD", "Dead")
-                        .to_string(),
-                    DEAD_PET_COLOR,
-                ));
-            } else if summoned {
-                // The pet is out. Says in words what the slot's corner badge
-                // says in colour, so the state is readable without knowing what
-                // the pip means.
-                //
-                // The textdata key is inferred from the `_DEAD` sibling's
-                // naming and is NOT corpus-verified; `get_or` falls back to the
-                // English word if the archive has no such row, so a wrong guess
-                // costs a localisation, not a line.
-                lines.push((
-                    ui_strings
-                        .get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_SUMMON", "Summoned")
-                        .to_string(),
-                    SUMMONED_PET_COLOR,
-                ));
-            }
-            lines.extend(rent);
-        }
+        } => lines.extend(pet_lines(
+            row,
+            *state,
+            name.as_deref(),
+            *cos_ref_id,
+            *rent_seconds,
+            pets,
+            ui_strings,
+        )),
         ItemTypeData::TransformScroll { .. } | ItemTypeData::Unknown => {}
     }
 
@@ -867,6 +903,7 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::magicoption::MagicOptionData;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
@@ -909,23 +946,126 @@ mod test {
         CosState { cos }
     }
 
-    /// In turn: before its first call, away, when its time is up, and the flute of a wolf.
-    #[test]
-    fn the_item_of_a_rented_pet_tells_its_time() {
-        let told = |minutes: &str, state, left| {
-            let mut fields = vec![String::from("0"); 161];
-            fields[118] = minutes.into();
-            let row = crate::assets::textdata::test_row(fields);
-            let lines = rent_lines(&row, state, left, &ClientUiStrings::default());
-            lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+    /// The row of a scroll that rents its pet for `minutes`; -1 for one that does not.
+    fn scroll(minutes: &str) -> ItemDataRow {
+        let mut fields = vec![String::from("0"); 161];
+        fields[118] = minutes.into();
+        crate::assets::textdata::test_row(fields)
+    }
+
+    /// The characterdata of pets, each as (ref id, TypeID4, level).
+    fn pet_rows(pets: &[(i32, &str, &str)]) -> ClientCharacterData {
+        let rows = pets.iter().map(|&(ref_id, tid4, level)| {
+            let mut fields = vec![String::from("0"); 105];
+            for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, tid4), (57, level)] {
+                fields[column] = value.into();
+            }
+            (ref_id, crate::assets::textdata::test_row(fields))
+        });
+        ClientCharacterData::from_table(CharacterData(rows.collect()))
+    }
+
+    /// What the scroll `row`, with the pet `(state, name, ref id, rent left)` in it, says to a
+    /// player of level `player_level`.
+    fn pet_hint(
+        row: &ItemDataRow,
+        (state, name, ref_id, left): (u8, Option<&str>, Option<u32>, Option<u32>),
+        char_data: &ClientCharacterData,
+        player_level: u32,
+    ) -> Vec<(String, Color)> {
+        let cos = roster(vec![]);
+        let pets = PetContext {
+            cos: &cos,
+            char_data,
+            player_level,
         };
-        let begins = "Rental period is applied when first summoned.";
-        assert_eq!(told("40320", 1, None), [begins, "Rental period: 28Day"]);
-        let left = "Rental period: 1Day 1Hour 1Minute";
-        assert_eq!(told("40320", 3, Some(90_061)), [left]);
-        let over = "The pet's rental period has expired.";
-        assert_eq!(told("40320", 4, Some(0)), [over]);
-        assert!(told("-1", 4, None).is_empty());
+        let words = ClientUiStrings::default();
+        pet_lines(row, state, name, ref_id, left, pets, &words)
+    }
+
+    fn line(text: &str, color: Color) -> (String, Color) {
+        (text.to_string(), color)
+    }
+
+    /// In turn: out, put away and dead. Only a dead pet says so, and in red.
+    #[test]
+    fn an_attack_pet_is_normal_until_it_is_dead() {
+        let pets = pet_rows(&[(6106, "3", "1")]);
+        let condition = |state| {
+            let hint = pet_hint(
+                &scroll("-1"),
+                (state, Some("Rex"), Some(6106), None),
+                &pets,
+                50,
+            );
+            hint.last().cloned()
+        };
+        let normal = line("Pet condition : Normal", TEXT_COLOR);
+        let dead = line("Pet condition : Dead", DEAD_PET_COLOR);
+        let states = [COS_STATE_SUMMONED, COS_STATE_UNSUMMONED, COS_STATE_DEAD];
+        let told = states.map(condition);
+        assert_eq!(told, [Some(normal.clone()), Some(normal), Some(dead)]);
+    }
+
+    /// The block of an attack pet from the top: its level is red above the player's own, and
+    /// a pet without a name has the word for that.
+    #[test]
+    fn an_attack_pet_tells_its_name_and_a_level_that_is_red_above_the_players() {
+        let pets = pet_rows(&[(6107, "3", "2")]);
+        let hint = |name, player| {
+            let item = (COS_STATE_SUMMONED, name, Some(6107), None);
+            pet_hint(&scroll("-1"), item, &pets, player)
+        };
+        let lines = hint(Some("Rex"), 2);
+        let words: Vec<_> = lines.iter().map(|(text, _)| text.as_str()).collect();
+        let block = [
+            "Pet information",
+            "Pet name : Rex",
+            "Pet level : 2",
+            "Pet condition : Normal",
+        ];
+        assert_eq!(words, block);
+        assert_eq!(lines[0].1, HEADING_COLOR);
+        assert_eq!(hint(Some("Rex"), 1)[2].1, WARN_COLOR);
+        assert_eq!(hint(None, 2)[1].0, "Pet name : No name");
+    }
+
+    /// A rented grab pet says how its rent stands: not begun, running (out or away), over.
+    /// A grab pet that is not rented says nothing of it.
+    #[test]
+    fn a_rented_grab_pet_tells_how_its_rent_stands() {
+        let pets = pet_rows(&[(7493, "4", "1")]);
+        let told = |minutes, state, left| {
+            let item = (state, Some("Myowon"), Some(7493), left);
+            pet_hint(&scroll(minutes), item, &pets, 50)
+        };
+        let begins = line("Rental period is applied when first summoned.", TEXT_COLOR);
+        assert_eq!(told("40320", COS_STATE_NEVER_SUMMONED, None), [begins]);
+        let running = [
+            line("Rental period", HEADING_COLOR),
+            line("1Day 1Hour 1Minute", TEXT_COLOR),
+        ];
+        assert_eq!(told("40320", COS_STATE_SUMMONED, Some(90_061)), running);
+        assert_eq!(told("40320", COS_STATE_UNSUMMONED, Some(90_061)), running);
+        let over = line("The pet's rental period has expired.", TEXT_COLOR);
+        assert_eq!(told("40320", COS_STATE_DEAD, Some(0)), [over]);
+        assert!(told("-1", COS_STATE_UNSUMMONED, Some(90_061)).is_empty());
+    }
+
+    /// A scroll that has called no pet yet says when its rent begins, and for how many days.
+    #[test]
+    fn a_scroll_that_called_no_pet_yet_tells_the_days_of_its_rent() {
+        let nothing = (COS_STATE_NEVER_SUMMONED, None, None, None);
+        let none = ClientCharacterData::default();
+        let lines = pet_hint(&scroll("4320"), nothing, &none, 50);
+        let begins = line("Rental period is applied when first summoned.", TEXT_COLOR);
+        let days = [
+            begins,
+            line("Rental period", HEADING_COLOR),
+            line("3Day", TEXT_COLOR),
+        ];
+        assert_eq!(lines, days);
+        assert!(pet_hint(&scroll("-1"), nothing, &none, 50).is_empty());
     }
 
     /// Route 1: the slot's ref matches a pet on the roster, so the wire's own
@@ -937,6 +1077,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         assert_eq!(pets.level(Some(6138), true), Some(33));
     }
@@ -953,6 +1094,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         // 6134 is the level-29 row the slot was last told about.
         assert_eq!(pets.level(Some(6134), true), Some(33));
@@ -967,6 +1109,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         assert_eq!(pets.level(Some(6134), false), None);
     }
@@ -979,6 +1122,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         assert_eq!(pets.level(None, false), None);
     }
