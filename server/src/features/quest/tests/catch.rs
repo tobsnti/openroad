@@ -8,6 +8,7 @@ use crate::features::combat::api::kill as fall;
 use crate::features::testing::client::select;
 use crate::features::testing::teleport;
 use crate::quests::tests::{given_catch, TRAP};
+use crate::sight;
 
 const TRAPS: u32 = 3950;
 const POTION: u32 = 4;
@@ -27,7 +28,7 @@ fn trapper(trap: &str) -> (World, SessionId, u32) {
 fn throws(world: &mut World, session: SessionId, uid: u32, prey: u32) -> Vec<(u16, Vec<u8>)> {
     let beside = world.player(uid).unwrap().character.position;
     let prey = world.place_monster(prey, beside).unwrap();
-    steps(world, 1);
+    sight::monster_returned(world, prey);
     select(world, session, prey);
     uses(world, session)
 }

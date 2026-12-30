@@ -117,7 +117,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                yank a moved window); `RESOLUTION=` stays an env override that \
                outranks the configured size. `fps_limit` and \
                `unfocused_fps_limit` are live via \
-               frame_pacing::apply_frame_pacing",
+               frame_pacing::apply_frame_pacing, and `present_mode` (VSync) \
+               via config::window::apply_present_mode, kept out of the \
+               WindowIntent so a VSync change never re-asserts the size",
     },
     SettingsGroup {
         field: "gpu",
@@ -214,9 +216,10 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                updates the level live, but each texture keeps the level it \
                was loaded with, and the ground-tile arrays are built once). \
                Next \
-               camera spawn, i.e. the next scene: `msaa`, `fxaa`, \
-               `sharpening`, `depth_prepass`, `sky_reflections` \
-               (camera::apply_window_camera_msaa on Added<Camera>), \
+               camera spawn, i.e. the next scene: `depth_prepass`, \
+               `sky_reflections` (camera::apply_window_camera_msaa on \
+               Added<Camera>, which re-applies `msaa`, `fxaa` and \
+               `sharpening` on every change, so those three are live), \
                `tonemapping` and `shadows.filtering` (the spawn sites). \
                Every original quality row of the options window except \
                Bloom writes its key over the file: saved steps outrank \

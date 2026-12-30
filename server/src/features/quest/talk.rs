@@ -7,6 +7,7 @@
 
 use super::journal::{self, Journals};
 use super::{quest, reward, text, trial, turns, visit};
+use crate::outfit::worn_suit;
 use crate::quests::{Goal, Quest, Speech, Text};
 use crate::registrar::Registrar;
 use crate::talk::{self, Entry};
@@ -40,9 +41,9 @@ pub(super) enum Matter {
 }
 
 /// What the NPC with the model `npc` has to do with `quest` for the character `uid`, if
-/// anything. It gives a quest to who has the level for it and is of its country, and can do
-/// it again or for the first time, once those that come before are done. A trial needs its
-/// world, too. Without what it is to be brought it has nothing to say.
+/// anything. It gives a quest to who has the level for it, is of its country and wears its
+/// suit, and can do it again or for the first time, once those that come before are done. A
+/// trial needs its world, too. Without what it is to be brought it has nothing to say.
 pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option<Matter> {
     let character = &world.player(uid)?.character;
     let journal = world.state::<Journals>().0.get(character.id);
@@ -55,8 +56,10 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
         let lost = journal.is_some_and(|journal| journal.lost.contains(&quest.id));
         let country = world.refdata().country(character.ref_id);
         let fits = character.level >= quest.from && [None, country].contains(&quest.country);
+        let worn = worn_suit(world.refdata(), character);
+        let dressed = quest.suit.is_none_or(|suit| suit.fits(worn));
         let place = |(_, trial)| trial::place(world, trial).is_some();
-        let can = left && next && !lost && fits && quest.trial().is_none_or(place);
+        let can = left && next && !lost && fits && dressed && quest.trial().is_none_or(place);
         let offer = match alone && quest.is_hunt() {
             true => Matter::Alone,
             false => Matter::Offer {

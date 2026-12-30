@@ -29,6 +29,7 @@ use packets::agent::spawn_writer::{write_group_spawn, write_single_spawn};
 use packets::Packet;
 use sro_formats::nvm::REGION_SIZE;
 
+use crate::boosts::Value;
 use crate::layer::Layer;
 use crate::mount::Mount;
 use crate::store::Position;
@@ -496,6 +497,9 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
 /// alive, Hwan speed 100, no interaction [V capture, peer vSRO]. A transport's says whose
 /// it is, a horse's does not.
 fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntity {
+    let model = world.refdata().mount(mount.ref_id);
+    let model = model.expect("what is ridden has a mount's model");
+    let boosts = world.boosts(mount.uid);
     let kind = match world.refdata().companion(mount.ref_id) {
         Some((kind, _)) => companion::owned(world, kind, rider.unique_id, Some(rider)),
         None => SpawnKind::Cos {
@@ -527,6 +531,8 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
             life_state: LIFE_STATE_ALIVE,
             motion_state: std::mem::take(&mut state.motion_state),
             body_state,
+            walk_speed: boosts.on(Value::Speed, model.walk_speed),
+            run_speed: boosts.on(Value::Speed, model.run_speed),
             buffs: Vec::new(),
             ..*state
         }),

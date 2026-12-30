@@ -123,11 +123,11 @@ mod tests {
             points: ShrinePoints::default(),
             ..anubis
         };
-        let wire = [
+        const WIRE: &[u8] = &[
             0, 1, 12, 28, 0, 0, 12, 31, 20, 30, 0x2C, 1, 0, 0, 2, 0, 0, 0, // Anubis
             0, 12, 28, 0, 0, 12, 31, 20, 30, 0, 0, 0, 0, 0, 0, 0, 0, // Haroeris
         ];
-        both_ways(ShrineWarResponse::Stand { anubis, haroeris }, &wire);
+        both_ways(ShrineWarResponse::Stand { anubis, haroeris }, WIRE);
         let points = ShrinePointsResponse {
             anubis: anubis.points,
             haroeris: haroeris.points,

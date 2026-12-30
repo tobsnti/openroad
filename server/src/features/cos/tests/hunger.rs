@@ -50,9 +50,9 @@ fn food_fills_a_wolf() {
     let script = "
         A> 704C 0D EC48 {pet}
         A< B04C 01 0D 0800 EC48
-        A< 305C {A} 811D0000
+        A< 305C {pet} 811D0000
         A< 30C9 {pet} 04 AC0D
-        B< 305C {A} 811D0000
+        B< 305C {pet} 811D0000
     ";
     play(&mut scene, wolf, script);
 }

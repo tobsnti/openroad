@@ -9,10 +9,10 @@ use packets::agent::entity_spawn::STRUCTURE_OPEN;
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeResponse};
 
 use super::model::{end_talk, NpcDialogState};
+use crate::net::out::NetOut;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::FortressHolders;
-use crate::plugins::net::NetOut;
 
 const OPENS: (&str, &str) = ("SN_FORTRESS_STRUCTURE_OPERATE_OPEN", "Opens the gate.");
 const SHUTS: (&str, &str) = ("SN_FORTRESS_STRUCTURE_OPERATE_CLOSE", "Closed the gate.");
@@ -71,10 +71,8 @@ mod tests {
         own.fortress_position = post;
         let mut guild = record();
         guild.members = vec![own];
-        let roster = GuildRoster {
-            data: Some(guild),
-            ..default()
-        };
+        let mut roster = GuildRoster::default();
+        roster.data = Some(guild);
         let holders = FortressHolders::with(1, holder, "Master");
         let offered = line(&WinchGate(gate), (1, &holders), (&roster, "Master"));
         offered.map(|((_, label), ask, may)| (label, ask, may))
