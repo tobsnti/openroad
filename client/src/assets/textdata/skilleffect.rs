@@ -294,6 +294,13 @@ pub struct CharacterEffects {
     pub keep: String,
 }
 
+impl CharacterEffects {
+    /// How far off its feet a hit out of the direction `from` shows.
+    pub fn hit_from(&self, from: Vec3) -> Vec3 {
+        from.normalize_or_zero() * self.hit_reach + Vec3::Y * self.hit_height
+    }
+}
+
 /// What a character comes riding on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ride {

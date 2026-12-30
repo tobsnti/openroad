@@ -137,7 +137,7 @@ impl Cast<'_> {
         let way = feet(self.swing.owner).and_then(|caster| Ok(caster - feet(self.target)?));
         let target = bodies.fighters.get(self.target).ok();
         let body = target.and_then(|target| target.effects(self.tables));
-        let off = body.map(|body| body.met_from(way.unwrap_or_default()));
+        let off = body.map(|body| body.hit_from(way.unwrap_or_default()));
         self.beside_target(off.unwrap_or_default() * SRO_MIRROR)
     }
 
