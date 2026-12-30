@@ -1,0 +1,5440 @@
+{
+ "konto": {
+  "name": "test1",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Sword1",
+    "ref": 1907,
+    "level": 1,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 20,
+    "int": 20,
+    "statuspunkte": 0,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25256,
+     "x": 960,
+     "y": 20,
+     "z": 420
+    },
+    "meisterschaften": [
+     {
+      "id": 257,
+      "stufe": 1
+     },
+     {
+      "id": 273,
+      "stufe": 1
+     },
+     {
+      "id": 274,
+      "stufe": 1
+     }
+    ],
+    "faehigkeiten": [],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_SWORD_01_A"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_CH_SHIELD_01_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_HEAVY_01_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_HEAVY_01_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_HEAVY_01_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_HEAVY_01_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_HEAVY_01_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_HEAVY_01_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_01_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_01_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_01_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_01_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Blade1",
+    "ref": 1920,
+    "level": 1,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 20,
+    "int": 20,
+    "statuspunkte": 0,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25256,
+     "x": 960,
+     "y": 20,
+     "z": 420
+    },
+    "meisterschaften": [
+     {
+      "id": 257,
+      "stufe": 1
+     },
+     {
+      "id": 273,
+      "stufe": 1
+     },
+     {
+      "id": 274,
+      "stufe": 1
+     }
+    ],
+    "faehigkeiten": [],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_BLADE_01_A"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_CH_SHIELD_01_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_LIGHT_01_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_LIGHT_01_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_LIGHT_01_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_LIGHT_01_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_LIGHT_01_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_LIGHT_01_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_01_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_01_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_01_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_01_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Esword1",
+    "ref": 14875,
+    "level": 1,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 20,
+    "int": 20,
+    "statuspunkte": 0,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 27471,
+     "x": 1205,
+     "y": 80,
+     "z": 396
+    },
+    "meisterschaften": [
+     {
+      "id": 513,
+      "stufe": 1
+     },
+     {
+      "id": 514,
+      "stufe": 1
+     }
+    ],
+    "faehigkeiten": [],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_SWORD_01_A"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_EU_SHIELD_01_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_HEAVY_01_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_HEAVY_01_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_HEAVY_01_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_HEAVY_01_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_HEAVY_01_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_HEAVY_01_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_01_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_01_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_01_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_01_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Tsword1",
+    "ref": 14888,
+    "level": 1,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 20,
+    "int": 20,
+    "statuspunkte": 0,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 27471,
+     "x": 1205,
+     "y": 80,
+     "z": 396
+    },
+    "meisterschaften": [
+     {
+      "id": 513,
+      "stufe": 1
+     },
+     {
+      "id": 514,
+      "stufe": 1
+     }
+    ],
+    "faehigkeiten": [],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_TSWORD_01_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_LIGHT_01_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_LIGHT_01_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_LIGHT_01_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_LIGHT_01_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_LIGHT_01_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_LIGHT_01_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_01_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_01_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_01_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_01_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ },
+ "konto_20": {
+  "name": "test20",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Spear20",
+    "ref": 1908,
+    "level": 20,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 39,
+    "int": 39,
+    "statuspunkte": 57,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 258,
+      "stufe": 20
+     },
+     {
+      "id": 273,
+      "stufe": 20
+     },
+     {
+      "id": 274,
+      "stufe": 20
+     }
+    ],
+    "faehigkeiten": [
+     53,
+     707,
+     728,
+     762,
+     784,
+     934,
+     1107,
+     1130,
+     1150,
+     1164,
+     1235,
+     1252,
+     1271,
+     1277,
+     1309,
+     1359,
+     8092
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_SPEAR_03_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_LIGHT_03_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_LIGHT_03_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_LIGHT_02_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_LIGHT_03_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_LIGHT_03_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_LIGHT_03_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_03_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_03_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_03_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_03_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Glaive20",
+    "ref": 1921,
+    "level": 20,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 39,
+    "int": 39,
+    "statuspunkte": 57,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 258,
+      "stufe": 20
+     },
+     {
+      "id": 273,
+      "stufe": 20
+     },
+     {
+      "id": 274,
+      "stufe": 20
+     }
+    ],
+    "faehigkeiten": [
+     53,
+     707,
+     728,
+     762,
+     784,
+     934,
+     1107,
+     1130,
+     1150,
+     1164,
+     1235,
+     1252,
+     1271,
+     1277,
+     1309,
+     1359,
+     8092
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_TBLADE_03_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_CLOTHES_03_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_CLOTHES_03_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_CLOTHES_02_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_CLOTHES_03_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_CLOTHES_03_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_CLOTHES_03_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_03_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_03_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_03_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_03_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Axe20",
+    "ref": 14876,
+    "level": 20,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 39,
+    "int": 39,
+    "statuspunkte": 57,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 513,
+      "stufe": 20
+     },
+     {
+      "id": 514,
+      "stufe": 20
+     }
+    ],
+    "faehigkeiten": [
+     8423,
+     8452,
+     8527,
+     8604,
+     8632,
+     8650,
+     8675,
+     8701,
+     8741,
+     8859,
+     8885,
+     8910,
+     8938,
+     8963,
+     9058,
+     9080,
+     9106,
+     9128,
+     9150,
+     9178,
+     9245,
+     9251,
+     9945,
+     9958,
+     9979,
+     10009,
+     10033,
+     10049,
+     10084,
+     10114,
+     10153,
+     10169,
+     10212,
+     10242,
+     10285,
+     10394,
+     10499,
+     10529,
+     10553,
+     10569
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_AXE_03_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_LIGHT_03_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_LIGHT_03_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_LIGHT_02_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_LIGHT_03_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_LIGHT_03_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_LIGHT_03_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_03_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_03_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_03_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_03_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Warlock20",
+    "ref": 14889,
+    "level": 20,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 39,
+    "int": 39,
+    "statuspunkte": 57,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 516,
+      "stufe": 20
+     },
+     {
+      "id": 517,
+      "stufe": 20
+     }
+    ],
+    "faehigkeiten": [
+     10630,
+     10656,
+     10665,
+     10710,
+     10752,
+     10822,
+     10882,
+     10922,
+     10978,
+     11020,
+     11050,
+     11075,
+     11119,
+     11167,
+     11193,
+     11201,
+     11223,
+     11265,
+     11291,
+     11302,
+     11342,
+     11391,
+     11423,
+     11449,
+     11488,
+     30228
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_DARKSTAFF_03_B"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_EU_SHIELD_03_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_CLOTHES_03_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_CLOTHES_03_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_CLOTHES_02_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_CLOTHES_03_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_CLOTHES_03_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_CLOTHES_03_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_03_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_03_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_03_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_03_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ },
+ "konto_40": {
+  "name": "test40",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Bow40",
+    "ref": 1909,
+    "level": 40,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 59,
+    "int": 59,
+    "statuspunkte": 117,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 259,
+      "stufe": 40
+     },
+     {
+      "id": 273,
+      "stufe": 40
+     },
+     {
+      "id": 274,
+      "stufe": 40
+     }
+    ],
+    "faehigkeiten": [
+     952,
+     958,
+     976,
+     981,
+     1002,
+     1005,
+     1033,
+     1035,
+     1053,
+     1064,
+     1077,
+     1092,
+     1108,
+     1115,
+     1132,
+     1138,
+     1153,
+     1155,
+     1168,
+     1169,
+     1183,
+     1205,
+     1237,
+     1253,
+     1260,
+     1271,
+     1273,
+     1284,
+     1288,
+     1316,
+     1317,
+     1337,
+     1347,
+     1361,
+     7945,
+     8097
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_BOW_05_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_CLOTHES_05_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_CLOTHES_05_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_CLOTHES_05_BA_B"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_CLOTHES_05_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_CLOTHES_05_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_CLOTHES_05_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_05_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_05_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_05_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_05_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Sword40",
+    "ref": 1922,
+    "level": 40,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 59,
+    "int": 59,
+    "statuspunkte": 117,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 257,
+      "stufe": 40
+     },
+     {
+      "id": 273,
+      "stufe": 40
+     },
+     {
+      "id": 274,
+      "stufe": 40
+     }
+    ],
+    "faehigkeiten": [
+     298,
+     304,
+     322,
+     343,
+     375,
+     557,
+     560,
+     588,
+     590,
+     614,
+     647,
+     659,
+     692,
+     1108,
+     1115,
+     1132,
+     1138,
+     1153,
+     1155,
+     1168,
+     1169,
+     1183,
+     1205,
+     1237,
+     1253,
+     1260,
+     1271,
+     1273,
+     1284,
+     1288,
+     1316,
+     1317,
+     1337,
+     1347,
+     1361,
+     8097,
+     30578,
+     30579
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_SWORD_05_C"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_CH_SHIELD_05_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_HEAVY_05_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_HEAVY_05_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_HEAVY_05_BA_B"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_HEAVY_05_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_HEAVY_05_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_HEAVY_05_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_05_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_05_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_05_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_05_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Wizard40",
+    "ref": 14877,
+    "level": 40,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 59,
+    "int": 59,
+    "statuspunkte": 117,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 514,
+      "stufe": 40
+     },
+     {
+      "id": 515,
+      "stufe": 40
+     }
+    ],
+    "faehigkeiten": [
+     9357,
+     9367,
+     9375,
+     9385,
+     9394,
+     9404,
+     9414,
+     9423,
+     9442,
+     9451,
+     9464,
+     9486,
+     9492,
+     9504,
+     9527,
+     9570,
+     9595,
+     9615,
+     9655,
+     9679,
+     9691,
+     9707,
+     9716,
+     9724,
+     9739,
+     9753,
+     9781,
+     9837,
+     9851,
+     9872,
+     9923,
+     9947,
+     9953,
+     9961,
+     9984,
+     10014,
+     10035,
+     10054,
+     10074,
+     10089,
+     10119,
+     10155,
+     10174,
+     10194,
+     10217,
+     10247,
+     10290,
+     10399,
+     10486,
+     10504,
+     10534,
+     10555,
+     10574,
+     10619
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_TSTAFF_05_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_CLOTHES_05_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_CLOTHES_05_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_CLOTHES_05_BA_B"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_CLOTHES_05_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_CLOTHES_05_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_CLOTHES_05_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_05_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_05_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_05_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_05_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Xbow40",
+    "ref": 14890,
+    "level": 40,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 59,
+    "int": 59,
+    "statuspunkte": 117,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 515,
+      "stufe": 40
+     },
+     {
+      "id": 516,
+      "stufe": 40
+     }
+    ],
+    "faehigkeiten": [
+     9357,
+     9367,
+     9375,
+     9385,
+     9394,
+     9404,
+     9414,
+     9423,
+     9442,
+     9451,
+     9464,
+     9486,
+     9492,
+     9504,
+     9527,
+     9570,
+     9595,
+     9615,
+     9655,
+     9679,
+     9691,
+     9707,
+     9716,
+     9724,
+     9739,
+     9753,
+     9781,
+     9837,
+     9851,
+     9872,
+     9923,
+     10635,
+     10656,
+     10670,
+     10715,
+     10757,
+     10790,
+     10824,
+     10840,
+     10854,
+     10887,
+     10909,
+     10927,
+     10980,
+     10995,
+     11008,
+     11025,
+     11055,
+     11080,
+     11101,
+     11110,
+     11121,
+     11136,
+     11149
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_CROSSBOW_05_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_LIGHT_05_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_LIGHT_05_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_LIGHT_05_BA_B"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_LIGHT_05_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_LIGHT_05_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_LIGHT_05_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_05_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_05_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_05_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_05_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ },
+ "konto_60": {
+  "name": "test60",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Blade60",
+    "ref": 1910,
+    "level": 60,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 79,
+    "int": 79,
+    "statuspunkte": 177,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 257,
+      "stufe": 60
+     },
+     {
+      "id": 273,
+      "stufe": 60
+     },
+     {
+      "id": 274,
+      "stufe": 60
+     }
+    ],
+    "faehigkeiten": [
+     298,
+     306,
+     311,
+     322,
+     346,
+     378,
+     414,
+     446,
+     558,
+     567,
+     571,
+     588,
+     596,
+     597,
+     621,
+     630,
+     647,
+     654,
+     669,
+     675,
+     694,
+     1108,
+     1116,
+     1123,
+     1132,
+     1140,
+     1146,
+     1153,
+     1158,
+     1160,
+     1168,
+     1173,
+     1174,
+     1189,
+     1194,
+     1215,
+     1222,
+     1239,
+     1253,
+     1261,
+     1268,
+     1271,
+     1273,
+     1275,
+     1286,
+     1295,
+     1299,
+     1316,
+     1324,
+     1325,
+     1337,
+     1342,
+     1350,
+     1355,
+     1363,
+     8097,
+     30578,
+     30584,
+     30585
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_BLADE_07_C"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_CH_SHIELD_07_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_HEAVY_07_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_HEAVY_07_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_HEAVY_07_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_HEAVY_07_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_HEAVY_07_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_HEAVY_07_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_07_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_07_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_07_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_07_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Spear60",
+    "ref": 1923,
+    "level": 60,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 79,
+    "int": 79,
+    "statuspunkte": 177,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 258,
+      "stufe": 60
+     },
+     {
+      "id": 273,
+      "stufe": 60
+     },
+     {
+      "id": 274,
+      "stufe": 60
+     }
+    ],
+    "faehigkeiten": [
+     708,
+     716,
+     721,
+     735,
+     745,
+     749,
+     765,
+     773,
+     776,
+     789,
+     797,
+     798,
+     813,
+     821,
+     829,
+     851,
+     883,
+     925,
+     928,
+     938,
+     1108,
+     1116,
+     1123,
+     1132,
+     1140,
+     1146,
+     1153,
+     1158,
+     1160,
+     1168,
+     1173,
+     1174,
+     1189,
+     1194,
+     1215,
+     1222,
+     1239,
+     1253,
+     1261,
+     1268,
+     1271,
+     1273,
+     1275,
+     1286,
+     1295,
+     1299,
+     1316,
+     1324,
+     1325,
+     1337,
+     1342,
+     1350,
+     1355,
+     1363,
+     8097
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_SPEAR_07_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_LIGHT_07_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_LIGHT_07_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_LIGHT_07_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_LIGHT_07_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_LIGHT_07_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_LIGHT_07_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_07_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_07_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_07_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_07_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Dagger60",
+    "ref": 14878,
+    "level": 60,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 79,
+    "int": 79,
+    "statuspunkte": 177,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 515,
+      "stufe": 60
+     },
+     {
+      "id": 516,
+      "stufe": 60
+     }
+    ],
+    "faehigkeiten": [
+     9359,
+     9367,
+     9371,
+     9377,
+     9387,
+     9396,
+     9406,
+     9416,
+     9425,
+     9433,
+     9444,
+     9452,
+     9469,
+     9487,
+     9494,
+     9507,
+     9528,
+     9531,
+     9574,
+     9575,
+     9600,
+     9620,
+     9660,
+     9681,
+     9694,
+     9709,
+     9718,
+     9728,
+     9740,
+     9758,
+     9785,
+     9818,
+     9839,
+     9856,
+     9877,
+     9928,
+     10640,
+     10657,
+     10675,
+     10692,
+     10720,
+     10736,
+     10762,
+     10795,
+     10826,
+     10842,
+     10856,
+     10868,
+     10892,
+     10911,
+     10932,
+     10950,
+     10967,
+     10982,
+     10997,
+     11010,
+     11030,
+     11059,
+     11085,
+     11103,
+     11112,
+     11123,
+     11138,
+     11152,
+     30174
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_DAGGER_07_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_LIGHT_07_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_LIGHT_07_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_LIGHT_07_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_LIGHT_07_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_LIGHT_07_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_LIGHT_07_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_07_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_07_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_07_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_07_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Harp60",
+    "ref": 14891,
+    "level": 60,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 79,
+    "int": 79,
+    "statuspunkte": 177,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 517,
+      "stufe": 60
+     },
+     {
+      "id": 518,
+      "stufe": 60
+     }
+    ],
+    "faehigkeiten": [
+     11177,
+     11196,
+     11205,
+     11214,
+     11233,
+     11249,
+     11275,
+     11295,
+     11306,
+     11316,
+     11335,
+     11346,
+     11361,
+     11371,
+     11384,
+     11395,
+     11411,
+     11432,
+     11433,
+     11455,
+     11477,
+     11483,
+     11492,
+     11502,
+     11511,
+     11519,
+     11541,
+     11571,
+     11587,
+     11611,
+     11612,
+     11627,
+     11628,
+     11637,
+     11658,
+     11675,
+     11701,
+     11718,
+     11734,
+     11758,
+     11774,
+     11787,
+     11801,
+     11814,
+     11821,
+     11841,
+     11858,
+     11874,
+     11890,
+     11908,
+     11924,
+     11943,
+     11944,
+     11960,
+     11976,
+     11989,
+     30203,
+     30235
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_HARP_07_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_LIGHT_07_HA_B"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_LIGHT_07_SA_B"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_LIGHT_07_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_LIGHT_07_LA_B"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_LIGHT_07_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_LIGHT_07_FA_B"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_07_B"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_07_B"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_07_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_07_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ },
+ "konto_80": {
+  "name": "test80",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Glaive80",
+    "ref": 1911,
+    "level": 80,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 99,
+    "int": 99,
+    "statuspunkte": 237,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 258,
+      "stufe": 80
+     },
+     {
+      "id": 273,
+      "stufe": 80
+     },
+     {
+      "id": 274,
+      "stufe": 80
+     }
+    ],
+    "faehigkeiten": [
+     708,
+     716,
+     724,
+     735,
+     746,
+     755,
+     765,
+     773,
+     781,
+     789,
+     797,
+     805,
+     813,
+     821,
+     829,
+     853,
+     885,
+     925,
+     933,
+     940,
+     1108,
+     1116,
+     1124,
+     1132,
+     1140,
+     1148,
+     1153,
+     1158,
+     1163,
+     1168,
+     1173,
+     1178,
+     1189,
+     1200,
+     1217,
+     1232,
+     1241,
+     1253,
+     1261,
+     1269,
+     1271,
+     1273,
+     1275,
+     1286,
+     1297,
+     1306,
+     1316,
+     1324,
+     1332,
+     1337,
+     1342,
+     1350,
+     1358,
+     1365,
+     3167,
+     3173,
+     3209,
+     3357,
+     3371,
+     3385,
+     3399,
+     3408,
+     3415,
+     7532,
+     7572,
+     7590,
+     7629,
+     7792,
+     7988,
+     8002,
+     8035,
+     8097,
+     8137,
+     8157,
+     8192
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_TBLADE_09_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_LIGHT_09_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_LIGHT_09_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_LIGHT_08_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_LIGHT_09_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_LIGHT_09_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_LIGHT_09_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_09_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_09_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_09_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_09_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Bow80",
+    "ref": 1924,
+    "level": 80,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 99,
+    "int": 99,
+    "statuspunkte": 237,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 259,
+      "stufe": 80
+     },
+     {
+      "id": 273,
+      "stufe": 80
+     },
+     {
+      "id": 274,
+      "stufe": 80
+     }
+    ],
+    "faehigkeiten": [
+     952,
+     960,
+     968,
+     976,
+     984,
+     1003,
+     1014,
+     1022,
+     1033,
+     1041,
+     1049,
+     1053,
+     1057,
+     1065,
+     1073,
+     1081,
+     1089,
+     1096,
+     1108,
+     1116,
+     1124,
+     1132,
+     1140,
+     1148,
+     1153,
+     1158,
+     1163,
+     1168,
+     1173,
+     1178,
+     1189,
+     1200,
+     1217,
+     1232,
+     1241,
+     1253,
+     1261,
+     1269,
+     1271,
+     1273,
+     1275,
+     1286,
+     1297,
+     1306,
+     1316,
+     1324,
+     1332,
+     1337,
+     1342,
+     1350,
+     1358,
+     1365,
+     3108,
+     3340,
+     3346,
+     3357,
+     3371,
+     3385,
+     3399,
+     3408,
+     3415,
+     7825,
+     7867,
+     7886,
+     7925,
+     7947,
+     7953,
+     7955,
+     7988,
+     8002,
+     8035,
+     8097,
+     8137,
+     8157,
+     8192,
+     29679
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_BOW_09_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_CLOTHES_09_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_CLOTHES_09_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_CLOTHES_08_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_CLOTHES_09_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_CLOTHES_09_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_CLOTHES_09_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_09_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_09_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_09_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_09_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Cleric80",
+    "ref": 14879,
+    "level": 80,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 99,
+    "int": 99,
+    "statuspunkte": 237,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 518,
+      "stufe": 80
+     },
+     {
+      "id": 513,
+      "stufe": 80
+     }
+    ],
+    "faehigkeiten": [
+     8433,
+     8444,
+     8462,
+     8474,
+     8491,
+     8508,
+     8519,
+     8530,
+     8540,
+     8553,
+     8567,
+     8578,
+     8619,
+     8642,
+     8656,
+     8666,
+     8690,
+     8710,
+     8716,
+     8752,
+     8767,
+     8812,
+     8822,
+     8874,
+     8891,
+     8901,
+     8925,
+     8953,
+     8974,
+     8989,
+     9034,
+     9035,
+     9068,
+     9095,
+     9112,
+     9122,
+     9138,
+     9165,
+     9187,
+     9205,
+     9248,
+     9262,
+     9277,
+     9322,
+     9332,
+     11546,
+     11576,
+     11592,
+     11611,
+     11615,
+     11627,
+     11630,
+     11639,
+     11645,
+     11661,
+     11679,
+     11687,
+     11702,
+     11704,
+     11719,
+     11721,
+     11737,
+     11745,
+     11761,
+     11776,
+     11777,
+     11790,
+     11804,
+     11816,
+     11823,
+     11844,
+     11862,
+     11877,
+     11893,
+     11894,
+     11910,
+     11915,
+     11926,
+     11931,
+     11943,
+     11947,
+     11961,
+     11963,
+     11978,
+     11979,
+     11992,
+     21220
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_STAFF_09_B"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_EU_SHIELD_09_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_LIGHT_09_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_LIGHT_09_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_LIGHT_08_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_LIGHT_09_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_LIGHT_09_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_LIGHT_09_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_09_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_09_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_09_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_09_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Esword80",
+    "ref": 14892,
+    "level": 80,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 99,
+    "int": 99,
+    "statuspunkte": 237,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 513,
+      "stufe": 80
+     },
+     {
+      "id": 514,
+      "stufe": 80
+     }
+    ],
+    "faehigkeiten": [
+     8433,
+     8444,
+     8462,
+     8474,
+     8491,
+     8508,
+     8519,
+     8530,
+     8540,
+     8553,
+     8567,
+     8578,
+     8619,
+     8642,
+     8656,
+     8666,
+     8690,
+     8710,
+     8716,
+     8752,
+     8767,
+     8812,
+     8822,
+     8874,
+     8891,
+     8901,
+     8925,
+     8953,
+     8974,
+     8989,
+     9034,
+     9035,
+     9068,
+     9095,
+     9112,
+     9122,
+     9138,
+     9165,
+     9187,
+     9205,
+     9248,
+     9262,
+     9277,
+     9322,
+     9332,
+     9949,
+     9955,
+     9965,
+     9967,
+     9994,
+     10017,
+     10023,
+     10039,
+     10044,
+     10062,
+     10063,
+     10076,
+     10077,
+     10099,
+     10122,
+     10128,
+     10159,
+     10164,
+     10182,
+     10183,
+     10198,
+     10203,
+     10227,
+     10257,
+     10273,
+     10296,
+     10299,
+     10407,
+     10474,
+     10489,
+     10490,
+     10514,
+     10537,
+     10543,
+     10559,
+     10564,
+     10582,
+     10597,
+     10621,
+     10622,
+     21220
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_SWORD_09_B"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_EU_SHIELD_09_B"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_CLOTHES_09_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_CLOTHES_09_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_CLOTHES_08_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_CLOTHES_09_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_CLOTHES_09_AA_B"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_CLOTHES_09_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_09_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_09_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_09_B"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_09_B"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ },
+ "konto_100": {
+  "name": "test100",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Sword100",
+    "ref": 1912,
+    "level": 100,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 119,
+    "int": 119,
+    "statuspunkte": 297,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 257,
+      "stufe": 100
+     },
+     {
+      "id": 273,
+      "stufe": 100
+     },
+     {
+      "id": 274,
+      "stufe": 100
+     }
+    ],
+    "faehigkeiten": [
+     298,
+     306,
+     314,
+     322,
+     346,
+     378,
+     418,
+     461,
+     558,
+     569,
+     580,
+     588,
+     596,
+     604,
+     621,
+     638,
+     647,
+     655,
+     672,
+     689,
+     697,
+     1108,
+     1116,
+     1124,
+     1132,
+     1140,
+     1148,
+     1153,
+     1158,
+     1163,
+     1168,
+     1173,
+     1178,
+     1189,
+     1200,
+     1217,
+     1234,
+     1242,
+     1253,
+     1261,
+     1269,
+     1271,
+     1273,
+     1275,
+     1286,
+     1297,
+     1308,
+     1316,
+     1324,
+     1332,
+     1337,
+     1342,
+     1350,
+     1358,
+     1366,
+     3136,
+     3149,
+     3362,
+     3376,
+     3389,
+     3404,
+     3409,
+     3415,
+     7137,
+     7193,
+     7382,
+     7401,
+     7440,
+     7466,
+     7503,
+     7992,
+     8005,
+     8017,
+     8040,
+     8074,
+     8097,
+     8139,
+     8162,
+     8177,
+     8195,
+     8196,
+     30578,
+     30584,
+     30590,
+     30594
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_SWORD_10_C"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_CH_SHIELD_10_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_CLOTHES_10_HA_C"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_CLOTHES_10_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_CLOTHES_10_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_CLOTHES_10_LA_C"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_CLOTHES_10_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_CLOTHES_10_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_10_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_10_C"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_10_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_10_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Blade100",
+    "ref": 1925,
+    "level": 100,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 119,
+    "int": 119,
+    "statuspunkte": 297,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 257,
+      "stufe": 100
+     },
+     {
+      "id": 273,
+      "stufe": 100
+     },
+     {
+      "id": 274,
+      "stufe": 100
+     }
+    ],
+    "faehigkeiten": [
+     298,
+     306,
+     314,
+     322,
+     346,
+     378,
+     418,
+     461,
+     558,
+     569,
+     580,
+     588,
+     596,
+     604,
+     621,
+     638,
+     647,
+     655,
+     672,
+     689,
+     697,
+     1108,
+     1116,
+     1124,
+     1132,
+     1140,
+     1148,
+     1153,
+     1158,
+     1163,
+     1168,
+     1173,
+     1178,
+     1189,
+     1200,
+     1217,
+     1234,
+     1242,
+     1253,
+     1261,
+     1269,
+     1271,
+     1273,
+     1275,
+     1286,
+     1297,
+     1308,
+     1316,
+     1324,
+     1332,
+     1337,
+     1342,
+     1350,
+     1358,
+     1366,
+     3136,
+     3149,
+     3362,
+     3376,
+     3389,
+     3404,
+     3409,
+     3415,
+     7137,
+     7193,
+     7382,
+     7401,
+     7440,
+     7466,
+     7503,
+     7992,
+     8005,
+     8017,
+     8040,
+     8074,
+     8097,
+     8139,
+     8162,
+     8177,
+     8195,
+     8196,
+     30578,
+     30584,
+     30590,
+     30594
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_BLADE_10_C"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_CH_SHIELD_10_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_HEAVY_10_HA_C"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_HEAVY_10_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_HEAVY_10_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_HEAVY_10_LA_C"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_HEAVY_10_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_HEAVY_10_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_10_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_10_C"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_10_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_10_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Tsword100",
+    "ref": 14880,
+    "level": 100,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 119,
+    "int": 119,
+    "statuspunkte": 297,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 513,
+      "stufe": 100
+     },
+     {
+      "id": 514,
+      "stufe": 100
+     }
+    ],
+    "faehigkeiten": [
+     8437,
+     8447,
+     8465,
+     8476,
+     8496,
+     8512,
+     8522,
+     8531,
+     8543,
+     8557,
+     8571,
+     8581,
+     8595,
+     8624,
+     8645,
+     8658,
+     8668,
+     8695,
+     8710,
+     8721,
+     8752,
+     8772,
+     8812,
+     8827,
+     8879,
+     8893,
+     8903,
+     8930,
+     8958,
+     8974,
+     8994,
+     9034,
+     9040,
+     9072,
+     9100,
+     9114,
+     9124,
+     9142,
+     9170,
+     9187,
+     9210,
+     9249,
+     9262,
+     9282,
+     9322,
+     9337,
+     9951,
+     9956,
+     9965,
+     9970,
+     9999,
+     10017,
+     10028,
+     10041,
+     10046,
+     10062,
+     10068,
+     10076,
+     10078,
+     10104,
+     10122,
+     10133,
+     10161,
+     10166,
+     10182,
+     10188,
+     10200,
+     10205,
+     10232,
+     10262,
+     10278,
+     10296,
+     10304,
+     10407,
+     10479,
+     10489,
+     10492,
+     10519,
+     10537,
+     10548,
+     10561,
+     10566,
+     10582,
+     10602,
+     10621,
+     10623,
+     21224
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_TSWORD_10_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_CLOTHES_10_HA_C"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_CLOTHES_10_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_CLOTHES_10_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_CLOTHES_10_LA_C"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_CLOTHES_10_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_CLOTHES_10_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_10_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_10_C"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_10_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_10_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Axe100",
+    "ref": 14893,
+    "level": 100,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 119,
+    "int": 119,
+    "statuspunkte": 297,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 513,
+      "stufe": 100
+     },
+     {
+      "id": 514,
+      "stufe": 100
+     }
+    ],
+    "faehigkeiten": [
+     8437,
+     8447,
+     8465,
+     8476,
+     8496,
+     8512,
+     8522,
+     8531,
+     8543,
+     8557,
+     8571,
+     8581,
+     8595,
+     8624,
+     8645,
+     8658,
+     8668,
+     8695,
+     8710,
+     8721,
+     8752,
+     8772,
+     8812,
+     8827,
+     8879,
+     8893,
+     8903,
+     8930,
+     8958,
+     8974,
+     8994,
+     9034,
+     9040,
+     9072,
+     9100,
+     9114,
+     9124,
+     9142,
+     9170,
+     9187,
+     9210,
+     9249,
+     9262,
+     9282,
+     9322,
+     9337,
+     9951,
+     9956,
+     9965,
+     9970,
+     9999,
+     10017,
+     10028,
+     10041,
+     10046,
+     10062,
+     10068,
+     10076,
+     10078,
+     10104,
+     10122,
+     10133,
+     10161,
+     10166,
+     10182,
+     10188,
+     10200,
+     10205,
+     10232,
+     10262,
+     10278,
+     10296,
+     10304,
+     10407,
+     10479,
+     10489,
+     10492,
+     10519,
+     10537,
+     10548,
+     10561,
+     10566,
+     10582,
+     10602,
+     10621,
+     10623,
+     21224
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_AXE_10_C"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_HEAVY_10_HA_C"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_HEAVY_10_SA_C"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_HEAVY_10_BA_C"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_HEAVY_10_LA_C"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_HEAVY_10_AA_C"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_HEAVY_10_FA_C"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_10_C"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_10_C"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_10_C"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_10_C"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ },
+ "konto_110": {
+  "name": "test110",
+  "passwort": "openroad",
+  "charaktere": [
+   {
+    "name": "Spear110",
+    "ref": 1913,
+    "level": 110,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 129,
+    "int": 129,
+    "statuspunkte": 327,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 258,
+      "stufe": 110
+     },
+     {
+      "id": 273,
+      "stufe": 110
+     },
+     {
+      "id": 274,
+      "stufe": 110
+     }
+    ],
+    "faehigkeiten": [
+     708,
+     716,
+     724,
+     735,
+     746,
+     757,
+     765,
+     773,
+     781,
+     789,
+     797,
+     805,
+     813,
+     821,
+     829,
+     853,
+     885,
+     925,
+     933,
+     941,
+     1108,
+     1116,
+     1124,
+     1132,
+     1140,
+     1148,
+     1153,
+     1158,
+     1163,
+     1168,
+     1173,
+     1178,
+     1189,
+     1200,
+     1217,
+     1234,
+     1242,
+     1253,
+     1261,
+     1269,
+     1271,
+     1273,
+     1275,
+     1286,
+     1297,
+     1308,
+     1316,
+     1324,
+     1332,
+     1337,
+     1342,
+     1350,
+     1358,
+     1366,
+     3167,
+     3176,
+     3214,
+     3362,
+     3376,
+     3389,
+     3404,
+     3409,
+     3415,
+     7536,
+     7575,
+     7595,
+     7634,
+     7666,
+     7797,
+     7992,
+     8005,
+     8017,
+     8040,
+     8074,
+     8097,
+     8139,
+     8162,
+     8177,
+     8195,
+     8196
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_SPEAR_11_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_M_HEAVY_11_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_M_HEAVY_11_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_M_HEAVY_11_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_M_HEAVY_11_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_M_HEAVY_11_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_M_HEAVY_11_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_11_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_11_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_11_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_11_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Glaive110",
+    "ref": 1926,
+    "level": 110,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 129,
+    "int": 129,
+    "statuspunkte": 327,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 2094,
+    "steht": {
+     "region": 25000,
+     "x": 969,
+     "y": 0,
+     "z": 1369
+    },
+    "meisterschaften": [
+     {
+      "id": 258,
+      "stufe": 110
+     },
+     {
+      "id": 273,
+      "stufe": 110
+     },
+     {
+      "id": 274,
+      "stufe": 110
+     }
+    ],
+    "faehigkeiten": [
+     708,
+     716,
+     724,
+     735,
+     746,
+     757,
+     765,
+     773,
+     781,
+     789,
+     797,
+     805,
+     813,
+     821,
+     829,
+     853,
+     885,
+     925,
+     933,
+     941,
+     1108,
+     1116,
+     1124,
+     1132,
+     1140,
+     1148,
+     1153,
+     1158,
+     1163,
+     1168,
+     1173,
+     1178,
+     1189,
+     1200,
+     1217,
+     1234,
+     1242,
+     1253,
+     1261,
+     1269,
+     1271,
+     1273,
+     1275,
+     1286,
+     1297,
+     1308,
+     1316,
+     1324,
+     1332,
+     1337,
+     1342,
+     1350,
+     1358,
+     1366,
+     3167,
+     3176,
+     3214,
+     3362,
+     3376,
+     3389,
+     3404,
+     3409,
+     3415,
+     7536,
+     7575,
+     7595,
+     7634,
+     7666,
+     7797,
+     7992,
+     8005,
+     8017,
+     8040,
+     8074,
+     8097,
+     8139,
+     8162,
+     8177,
+     8195,
+     8196
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_CH_TBLADE_11_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_CH_W_LIGHT_11_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_CH_W_LIGHT_11_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_CH_W_LIGHT_11_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_CH_W_LIGHT_11_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_CH_W_LIGHT_11_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_CH_W_LIGHT_11_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_CH_EARRING_11_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_CH_NECKLACE_11_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_CH_RING_11_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_CH_RING_11_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Warlock110",
+    "ref": 14881,
+    "level": 110,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 129,
+    "int": 129,
+    "statuspunkte": 327,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 516,
+      "stufe": 110
+     },
+     {
+      "id": 517,
+      "stufe": 110
+     }
+    ],
+    "faehigkeiten": [
+     10652,
+     10659,
+     10687,
+     10705,
+     10733,
+     10748,
+     10774,
+     10787,
+     10807,
+     10818,
+     10831,
+     10837,
+     10847,
+     10852,
+     10861,
+     10865,
+     10873,
+     10876,
+     10904,
+     10916,
+     10944,
+     10963,
+     10972,
+     10976,
+     10987,
+     10992,
+     11002,
+     11006,
+     11011,
+     11015,
+     11042,
+     11072,
+     11086,
+     11097,
+     11108,
+     11117,
+     11128,
+     11133,
+     11143,
+     11147,
+     11154,
+     11160,
+     11189,
+     11199,
+     11210,
+     11217,
+     11245,
+     11261,
+     11284,
+     11295,
+     11300,
+     11311,
+     11321,
+     11337,
+     11340,
+     11351,
+     11356,
+     11363,
+     11366,
+     11376,
+     11380,
+     11387,
+     11389,
+     11400,
+     11432,
+     11445,
+     11464,
+     11472,
+     11480,
+     11486,
+     11492,
+     11497,
+     11503,
+     11507,
+     11513,
+     11516,
+     11522,
+     11524,
+     30186,
+     30193,
+     30197,
+     30215,
+     30224,
+     30243,
+     30249
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_DARKSTAFF_11_A"
+     },
+     {
+      "platz": 7,
+      "codename": "ITEM_EU_SHIELD_11_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_M_CLOTHES_11_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_M_CLOTHES_11_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_M_CLOTHES_11_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_M_CLOTHES_11_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_M_CLOTHES_11_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_M_CLOTHES_11_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_11_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_11_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_11_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_11_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   },
+   {
+    "name": "Wizard110",
+    "ref": 14894,
+    "level": 110,
+    "exp": 0,
+    "gold": 100000000,
+    "sp": 100000,
+    "str": 129,
+    "int": 129,
+    "statuspunkte": 327,
+    "hp": 1000000,
+    "mp": 1000000,
+    "rueckkehrpunkt": 19554,
+    "steht": {
+     "region": 26959,
+     "x": 950,
+     "y": 84,
+     "z": 1070
+    },
+    "meisterschaften": [
+     {
+      "id": 514,
+      "stufe": 110
+     },
+     {
+      "id": 515,
+      "stufe": 110
+     }
+    ],
+    "faehigkeiten": [
+     9364,
+     9369,
+     9373,
+     9378,
+     9382,
+     9388,
+     9392,
+     9397,
+     9400,
+     9407,
+     9411,
+     9417,
+     9421,
+     9428,
+     9430,
+     9437,
+     9438,
+     9444,
+     9449,
+     9453,
+     9454,
+     9481,
+     9489,
+     9499,
+     9516,
+     9528,
+     9544,
+     9574,
+     9587,
+     9601,
+     9612,
+     9623,
+     9631,
+     9672,
+     9686,
+     9703,
+     9714,
+     9721,
+     9736,
+     9742,
+     9770,
+     9785,
+     9830,
+     9844,
+     9868,
+     9880,
+     9897,
+     9940,
+     9951,
+     9956,
+     9965,
+     9972,
+     10001,
+     10017,
+     10030,
+     10042,
+     10047,
+     10062,
+     10070,
+     10076,
+     10078,
+     10106,
+     10122,
+     10135,
+     10162,
+     10167,
+     10182,
+     10190,
+     10201,
+     10206,
+     10234,
+     10264,
+     10280,
+     10296,
+     10307,
+     10407,
+     10481,
+     10489,
+     10493,
+     10521,
+     10537,
+     10550,
+     10562,
+     10567,
+     10582,
+     10604,
+     10621,
+     10623
+    ],
+    "ausruestung": [
+     {
+      "platz": 6,
+      "codename": "ITEM_EU_TSTAFF_11_A"
+     },
+     {
+      "platz": 0,
+      "codename": "ITEM_EU_W_LIGHT_11_HA_A"
+     },
+     {
+      "platz": 2,
+      "codename": "ITEM_EU_W_LIGHT_11_SA_A"
+     },
+     {
+      "platz": 1,
+      "codename": "ITEM_EU_W_LIGHT_11_BA_A"
+     },
+     {
+      "platz": 4,
+      "codename": "ITEM_EU_W_LIGHT_11_LA_A"
+     },
+     {
+      "platz": 3,
+      "codename": "ITEM_EU_W_LIGHT_11_AA_A"
+     },
+     {
+      "platz": 5,
+      "codename": "ITEM_EU_W_LIGHT_11_FA_A"
+     },
+     {
+      "platz": 9,
+      "codename": "ITEM_EU_EARRING_11_A"
+     },
+     {
+      "platz": 10,
+      "codename": "ITEM_EU_NECKLACE_11_A"
+     },
+     {
+      "platz": 11,
+      "codename": "ITEM_EU_RING_11_A"
+     },
+     {
+      "platz": 12,
+      "codename": "ITEM_EU_RING_11_A"
+     }
+    ],
+    "tasche": [
+     {
+      "fach": 0,
+      "ref": 4,
+      "anzahl": 100
+     },
+     {
+      "fach": 1,
+      "ref": 5,
+      "anzahl": 100
+     },
+     {
+      "fach": 2,
+      "ref": 6,
+      "anzahl": 100
+     },
+     {
+      "fach": 3,
+      "ref": 7,
+      "anzahl": 100
+     },
+     {
+      "fach": 4,
+      "ref": 8,
+      "anzahl": 100
+     },
+     {
+      "fach": 5,
+      "ref": 11,
+      "anzahl": 100
+     },
+     {
+      "fach": 6,
+      "ref": 12,
+      "anzahl": 100
+     },
+     {
+      "fach": 7,
+      "ref": 13,
+      "anzahl": 100
+     },
+     {
+      "fach": 8,
+      "ref": 14,
+      "anzahl": 100
+     },
+     {
+      "fach": 9,
+      "ref": 15,
+      "anzahl": 100
+     },
+     {
+      "fach": 10,
+      "ref": 61,
+      "anzahl": 50
+     }
+    ]
+   }
+  ]
+ }
+}
