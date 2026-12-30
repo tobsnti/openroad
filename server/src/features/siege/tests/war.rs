@@ -102,6 +102,20 @@ fn everybody_hears_of_a_war_and_who_is_in_a_fortress_of_its_structures() {
     assert!(!end(&mut world), "it is over");
 }
 
+#[test]
+fn who_comes_into_a_fortress_hears_how_its_structures_are() {
+    let (mut world, [hero, ..]) = siege();
+    heard(&mut world, hero.0);
+    goes_in(&mut world, hero);
+    let told = heard(&mut world, hero.0);
+    let [SiegeUpdate::Fortresses { .. }, SiegeUpdate::Structures { structures, .. }] = &told[..]
+    else {
+        panic!("in peace nobody defends it: {told:?}");
+    };
+    let places: Vec<_> = structures.iter().map(|s| s.place).collect();
+    assert_eq!(places, [84, 85, 88, 127]);
+}
+
 /// Five seconds after it began. Kiro's guild does not hold the fortress, and Nemo has none.
 #[test]
 fn a_war_puts_out_whoever_does_not_defend_the_fortress() {
