@@ -9,8 +9,9 @@
 //! new found alpha, and at the end only an alpha that is still the fade's is
 //! put back. RGB it never touches.
 //!
-//! [`FadeOut`] fades any UI root out and despawns it; the windows fade in and
-//! out on the same walk (`crate::windows`).
+//! [`FadeOut`] fades any UI root out and despawns it, [`FadeTo`] fades one in
+//! or out and keeps it; the windows fade in and out on the same walk
+//! (`crate::windows`).
 
 use bevy::color::Alpha as _;
 use bevy::ecs::system::SystemParam;
@@ -33,15 +34,37 @@ impl Default for Left {
     }
 }
 
-/// Runs [`FadeOut`]; the window service brings its own fades.
+/// Fades a UI root in or out over `secs` and keeps it: hidden at the end of the
+/// way out, shown again on the way in. Turned around in the middle, it runs
+/// back from where it stands. For roots that come and go often, as in a pool.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+#[require(Shown, Visibility)]
+pub struct FadeTo {
+    pub shown: bool,
+    pub secs: f32,
+}
+
+/// How much of a [`FadeTo`] root is shown, from 0 to 1.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+struct Shown(f32);
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// Runs [`FadeOut`] and [`FadeTo`]; the window service brings its own fades.
 pub struct FadePlugin;
 
 impl Plugin for FadePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            fade_out
-                .run_if(any_with_component::<FadeOut>)
+            (
+                fade_out.run_if(any_with_component::<FadeOut>),
+                fade_to.run_if(any_with_component::<FadeTo>),
+            )
                 .before(bevy::ui::UiSystems::Prepare),
         );
     }
@@ -66,6 +89,39 @@ fn fade_out(
             commands.entity(root).despawn();
         } else {
             subtrees.lay(root, Some(amount(left.0)), &mut commands);
+        }
+    }
+}
+
+fn fade_to(
+    time: Res<Time>,
+    mut roots: Query<(Entity, &FadeTo, &mut Shown, &mut Visibility)>,
+    mut subtrees: Subtrees,
+    mut commands: Commands,
+) {
+    for (root, fade, mut shown, mut visibility) in &mut roots {
+        let goal = if fade.shown { 1.0 } else { 0.0 };
+        if shown.0 == goal {
+            continue;
+        }
+        let step = time.delta_secs() / fade.secs;
+        shown.0 = (shown.0 + step.copysign(goal - shown.0)).clamp(0.0, 1.0);
+        if fade.shown && *visibility == Visibility::Hidden {
+            *visibility = Visibility::Inherited;
+        }
+        let past = if fade.shown {
+            shown.0 >= goal
+        } else {
+            shown.0 <= goal
+        };
+        if past {
+            shown.0 = goal;
+            subtrees.lay(root, None, &mut commands);
+            if !fade.shown {
+                *visibility = Visibility::Hidden;
+            }
+        } else {
+            subtrees.lay(root, Some(amount(shown.0)), &mut commands);
         }
     }
 }
@@ -216,5 +272,46 @@ mod tests {
         pass(&mut app, 0.5);
         assert!(app.world().get_entity(root).is_err());
         assert!(app.world().get_entity(text).is_err());
+    }
+
+    /// The way out ends hidden with the colours given back, the way in shows
+    /// the root again, and turned around halfway it runs back from there.
+    #[test]
+    fn a_root_faded_to_hidden_stays() {
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(FadePlugin);
+        let root = app
+            .world_mut()
+            .spawn((
+                Node::default(),
+                BackgroundColor(Color::WHITE),
+                FadeTo {
+                    shown: false,
+                    secs: 0.5,
+                },
+            ))
+            .id();
+        let pass = |app: &mut App, secs: f32| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            app.update();
+        };
+        let alpha = |app: &App| app.world().get::<BackgroundColor>(root).unwrap().0.alpha();
+        let visibility = |app: &App| *app.world().get::<Visibility>(root).unwrap();
+
+        pass(&mut app, 0.25);
+        let half = alpha(&app);
+        assert!(0.0 < half && half < 1.0, "{half}");
+        pass(&mut app, 0.5);
+        assert_eq!(visibility(&app), Visibility::Hidden);
+        assert_eq!(alpha(&app), 1.0);
+
+        app.world_mut().get_mut::<FadeTo>(root).unwrap().shown = true;
+        pass(&mut app, 0.25);
+        assert_eq!(visibility(&app), Visibility::Inherited);
+        assert_eq!(alpha(&app), half);
+        app.world_mut().get_mut::<FadeTo>(root).unwrap().shown = false;
+        pass(&mut app, 0.125);
+        assert!(alpha(&app) < half, "runs back from halfway");
     }
 }
