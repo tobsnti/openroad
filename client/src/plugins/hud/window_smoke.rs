@@ -1,6 +1,7 @@
 //! Headless smoke test: every HUD window opens and closes without a panic.
 //!
-//! `make ci` never starts the app, so two crash classes reach a player
+//! `make ci` starts the app headless, but without game data and without a
+//! login, so no HUD window opens there and two crash classes reach a player
 //! unseen: a system taking a resource nobody registered (Bevy's parameter
 //! validation panics the schedule) and a spawn whose bundle carries one
 //! component twice (H-6, "Bundle … has duplicate components"). Both fire only
@@ -97,6 +98,7 @@ use crate::plugins::skills::cast::{CastRequest, SkillCooldowns};
 use crate::plugins::skills::status::{ActiveBuffs, BuffInstance};
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::{Tables, TextdataPlugin};
+use crate::plugins::ui_v2::choice_confirm::{ChoiceConfirmState, ChoiceConfirmed};
 use crate::plugins::world_origin::WorldOrigin;
 use crate::scenes::SceneState;
 
@@ -259,6 +261,8 @@ pub(crate) fn hud_app() -> App {
         .add_message::<PetCommand>()
         // UiV2Plugin
         .add_plugins(ButtonPlugin)
+        .init_resource::<ChoiceConfirmState>()
+        .add_message::<ChoiceConfirmed>()
         // Both run headless already (the netcheck harness and the tables'
         // empty defaults), so they come in whole rather than copied out.
         .add_plugins((NetworkCorePlugin, TextdataPlugin, HudPlugin))

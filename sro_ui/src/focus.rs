@@ -57,6 +57,7 @@ use bevy::text::EditableText;
 use bevy::ui::ComputedStackIndex;
 use bevy::ui_widgets::Activate;
 
+use crate::fade::FadeOut;
 use crate::windows::WindowClosing;
 
 /// Marks a window root that Escape may close, and names the control it uses.
@@ -214,10 +215,13 @@ fn clear_enter_consumed(mut consumed: ResMut<EnterConsumed>) {
 }
 
 /// Escape closes the focused window, if one is open; one that fades out is
-/// closed already.
+/// closed already, a window or a popup (`crate::windows::popup_closes`).
 pub fn close_focused_window_on_esc(
     keys: FocusKeys,
-    windows: Query<(&HudWindow, &ComputedStackIndex, &Node, &Visibility), Without<WindowClosing>>,
+    windows: Query<
+        (&HudWindow, &ComputedStackIndex, &Node, &Visibility),
+        (Without<WindowClosing>, Without<FadeOut>),
+    >,
     mut consumed: ResMut<EscConsumed>,
     mut commands: Commands,
 ) {
@@ -239,14 +243,17 @@ pub fn close_focused_window_on_esc(
     });
 }
 
-/// Enter confirms the focused dialog, if one is open.
+/// Enter confirms the focused dialog, if one is open and not fading out.
 ///
 /// Claiming [`EnterConsumed`] is what keeps the press from also reaching
 /// the chat box and opening the chat box underneath the
 /// dialog the player just dismissed.
 pub fn confirm_focused_dialog_on_enter(
     keys: FocusKeys,
-    dialogs: Query<(&HudDialog, &ComputedStackIndex, &Node, &Visibility), Without<WindowClosing>>,
+    dialogs: Query<
+        (&HudDialog, &ComputedStackIndex, &Node, &Visibility),
+        (Without<WindowClosing>, Without<FadeOut>),
+    >,
     mut consumed: ResMut<EnterConsumed>,
     mut commands: Commands,
 ) {

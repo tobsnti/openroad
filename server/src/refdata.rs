@@ -31,7 +31,7 @@ use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
-use sro_textdata::siegefortress::{BattleRankTable, Fortress};
+use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress};
 use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
@@ -245,6 +245,8 @@ pub struct Passives {
     pub mp: Option<&'static str>,
     /// What each hit adds to its attack if it comes out of stealth.
     pub ambush: Option<&'static str>,
+    /// How much more it deals for sure ([`AttackSkill::sure`]).
+    pub sure: Option<&'static str>,
 }
 
 /// What a passive skill adds to the values of who learned it, as long as they wear what it
@@ -272,8 +274,20 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
-    /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
+    /// Whether it has no `'att'`: all that its hits deal is sure then, and none of them is
+    /// critical or blocked [F OpenVSRO, e404152d5].
+    pub bare: bool,
+    /// Whether its hits deal nothing at all. What an aura deals comes later
+    /// ([`RefData::pulse`]).
     pub harmless: bool,
+    /// What each hit deals besides, whatever the defenses of whom it is on: this much, less
+    /// for who is of a higher level (`'pdmg'`), or this percent of their most HP (`'pdm2'`)
+    /// [F OpenVSRO, e404152d5].
+    pub sure: u32,
+    pub of_most_hp: u32,
+    /// What percent of what its hits take who strikes gets as HP and as MP, but no more than
+    /// whom they are on had of it (`'dmgt'`) [F OpenVSRO, e404152d5].
+    pub drains: [u32; 2],
     /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
     pub calls: bool,
     /// Whether it is a [`Buff`] for the monster that casts it, or for its [`Buff::squad`]. It
@@ -316,9 +330,8 @@ pub struct AttackSkill {
     pub weight: u32,
     /// Whether it is cast at a target. One that is not hits around its caster.
     pub targeted: bool,
-    /// How far it brings its caster at once, if it is cast at a place on the ground
-    /// (`'tele'`, second) [F OpenVSRO, e404152d5].
-    pub leaps: Option<f32>,
+    /// How it brings its caster to another place, if it does.
+    pub leaps: Option<Leap>,
     /// Where it hits others than its target.
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
@@ -330,6 +343,24 @@ impl AttackSkill {
     pub fn is_for_itself(&self) -> bool {
         self.calls || self.turns.is_some()
     }
+}
+
+/// How a skill brings its caster to another place at once, `far` units off at the most
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leap {
+    pub far: f32,
+    pub kind: LeapKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeapKind {
+    /// Along the ground to a place on it, as everyone sees (`'tele'`).
+    Run,
+    /// To a place on the ground, where it is seen at once (`'tel2'`).
+    Teleport,
+    /// Along the ground up to its target, which it hits (`'tel3'`).
+    Charge,
 }
 
 /// How much more an attack threatens a monster than its hits deal, by its `'tant'` or
@@ -409,9 +440,9 @@ pub struct Heal {
 /// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cure {
-    /// The points of its strength that a state loses, in the order of the `Param1..5` of a
+    /// The points of its strength that a state loses, in the order of the `Param1..6` of a
     /// pill: a skill has the same against each (`'curt'`).
-    pub points: [u32; 5],
+    pub points: [u32; 6],
     /// The bits of the states with a level that it ends (`'curl'`), by this chance in
     /// percent, which is divided by how many levels they are above its own.
     pub ends: u32,
@@ -522,6 +553,8 @@ pub struct Buff {
     pub places: [u8; 4],
     pub wall: Option<Wall>,
     pub falcon: Option<Falcon>,
+    /// Every how many ms it strikes the enemies around who has it ([`RefData::pulse`]).
+    pub pulse_ms: Option<u32>,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
@@ -654,6 +687,7 @@ pub struct RefData {
     quotations: BTreeMap<(u32, u32), ItemQuotation>,
     fortresses: Table<Fortress>,
     battle_ranks: BattleRankTable,
+    forge_wares: Table<ForgeWare>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
     /// What each structure there is built up to, by its model.
@@ -704,6 +738,7 @@ impl Default for RefData {
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
             battle_ranks: BattleRankTable::default(),
+            forge_wares: Table::default(),
             siege_places: Vec::new(),
             siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
@@ -729,7 +764,7 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `siegefortressbattlerank.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `siegefortressbattlerank.txt`, `siegefortressitemforge.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
@@ -772,6 +807,9 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "siegefortressbattlerank.txt" {
                 data.add_battle_ranks(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "siegefortressitemforge.txt" {
+                data.add_forge_wares(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
@@ -1300,6 +1338,18 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
+    /// What the aura `id` strikes the enemies around who has it with, if it does: again and
+    /// again while it runs ([`Buff::pulse_ms`]).
+    pub fn pulse(&self, id: u32) -> Option<AttackSkill> {
+        let (_, area) = pulse(self.skill(id)?)?;
+        let skill = self.attack_skill(id, None, &Boosts::default())?;
+        Some(AttackSkill {
+            harmless: false,
+            area: Some(area),
+            ..skill
+        })
+    }
+
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
     /// rarity, casts in a fight: its own skills that are attacks, that are for itself
     /// ([`AttackSkill::is_for_itself`]) or that help it, in the order of its row, but for
@@ -1363,6 +1413,7 @@ impl RefData {
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
+        let pulse = pulse(row);
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
@@ -1373,12 +1424,19 @@ impl RefData {
             "dtt" | "dttp" | "bbuf" => true,
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
+            "pdmg" => pulse.is_some(),
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
         let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
         let kind = if lies { 3 } else { 1 + i64::from(aura) };
-        let area = area(row, kind);
+        let area = area(row, kind).map(|area| match aura {
+            true => Area {
+                most: usize::MAX,
+                ..area
+            },
+            false => area,
+        });
         let whole = |n: i64| u32::try_from(n).ok();
         let reveals = row.veil("dttp");
         let near = |a: Area| match a.shape {
@@ -1393,7 +1451,7 @@ impl RefData {
         // The area of what sees is how far its client shows the hidden.
         let sees = row.veil("dtt");
         let none = row.param("efr").is_none() || sees.is_some();
-        let near = none || squad || area.is_some_and(near);
+        let near = none || squad || pulse.is_some() || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
@@ -1406,7 +1464,7 @@ impl RefData {
         };
         let cures = match (row.param("curt"), row.param("curl")) {
             (Some(&[63, points, ..]), Some(&[ends, percent, level, ..])) => Some(Cure {
-                points: [whole(points)?; 5],
+                points: [whole(points)?; 6],
                 ends: whole(ends)?,
                 percent: whole(percent)?,
                 level: whole(level)?,
@@ -1545,6 +1603,7 @@ impl RefData {
             places,
             wall,
             falcon,
+            pulse_ms: pulse.map(|(every_ms, _)| every_ms),
             curse: None,
             boosts: Boosts::of(row),
         })
@@ -1863,6 +1922,18 @@ impl RefData {
         &self.battle_ranks
     }
 
+    /// The rows of `siegefortressitemforge.txt`.
+    pub fn add_forge_wares(&mut self, table: &str) -> Result<(), LoadError> {
+        self.forge_wares = Table::parse(table)?;
+        Ok(())
+    }
+
+    /// What the smith or the trainer of the fortress makes of this item.
+    pub fn forge_ware(&self, fortress_id: u32, item: u32) -> Option<&ForgeWare> {
+        let mut wares = self.forge_wares.rows().iter();
+        wares.find(|ware| (ware.fortress_id, ware.item) == (fortress_id, item))
+    }
+
     /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in
     /// that order. The rows of the fortresses, of the structures and of the regions come before
     /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
@@ -2093,17 +2164,26 @@ fn passives(row: &SkillDataRow) -> Passives {
         lasts: named(&["DTDR"]),
         mp: named(&["WIMD", "BDMD", "HLMD"]),
         ambush: named(&["DGAA"]),
+        sure: named(&["SAAA"]),
     }
 }
 
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    let leaps = row.param_arg("tele", 1).map(|far| far as f32);
+    let leaps = leap(row);
+    let first = |key| u32::try_from(row.param_after(key).unwrap_or(0)).ok();
+    let (sure, of_most_hp) = (first("pdmg")?, first("pdm2")?);
+    let drains = |n| u32::try_from(row.param_arg("dmgt", n).unwrap_or(0)).unwrap_or(0);
+    let bare = row.param("att").is_none();
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        harmless: row.param("att").is_none(),
+        bare,
+        harmless: bare && (sure + of_most_hp == 0 || pulse(row).is_some()),
+        sure,
+        of_most_hp,
+        drains: [0, 1].map(drains),
         calls: row.helpers().next().is_some(),
         helps: false,
         shape: match row.ai_type() {
@@ -2126,10 +2206,22 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
-        targeted: row.target_required() && leaps.is_none(),
+        targeted: row.target_required() && leaps.is_none_or(|leap| leap.kind == LeapKind::Charge),
         leaps,
         area: area(row, 1),
         curse: curse(row),
+    })
+}
+
+fn leap(row: &SkillDataRow) -> Option<Leap> {
+    let kinds = [
+        ("tele", LeapKind::Run),
+        ("tel2", LeapKind::Teleport),
+        ("tel3", LeapKind::Charge),
+    ];
+    kinds.into_iter().find_map(|(key, kind)| {
+        let far = row.param_arg(key, 1)? as f32;
+        Some(Leap { far, kind })
     })
 }
 
@@ -2141,6 +2233,14 @@ fn taunt(row: &SkillDataRow) -> Taunt {
         adds: arg(key, 0),
         weapon: arg("pwtt", 0),
     }
+}
+
+/// Every how many ms an aura strikes and where, if it does: it has `'pdmg'` and an `'efr'` of
+/// kind 2.
+fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
+    let every_ms = u32::try_from(row.param_after("puls")?).ok()?;
+    let area = area(row, 2).filter(|_| row.carries("pdmg"))?;
+    Some((every_ms, area))
 }
 
 fn curse(row: &SkillDataRow) -> Option<Curse> {
@@ -2169,7 +2269,7 @@ pub(crate) struct Snare {
 }
 
 /// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an
-/// aura, whose number the original does not read) or 3 (what it leaves on the ground),
+/// aura, whose number counts only if it strikes) or 3 (what it leaves on the ground),
 /// with its shape, its radius, how many it hits with the target, 0 for any number, and
 /// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
@@ -2188,11 +2288,7 @@ pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;
-    let most = if most == 0 || kind == 2 {
-        usize::MAX
-    } else {
-        most
-    };
+    let most = if most == 0 { usize::MAX } else { most };
     Some(Area {
         shape,
         radius: radius as f32,

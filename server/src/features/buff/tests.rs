@@ -18,7 +18,7 @@ use crate::features::testing::fight::{
     against, arena, armed, attack, cancel, cast, lair, learn, over, MANGNYANG,
 };
 use crate::features::testing::{
-    character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
+    arrive, character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
 };
 use crate::features::travel::api::start_teleport;
 use crate::store::{Character, Item};
@@ -802,9 +802,7 @@ fn a_teleport_ends_the_buffs_untold() {
     let here = world.player(hero).unwrap().character.position;
     assert!(start_teleport(&mut world, hero, here));
     assert_eq!(removals(&mut world, a, 200), []);
-    world.receive(a, 0x34B6, Bytes::new());
-    world.receive(a, 0x3012, Bytes::new());
-    let hero = world.uid(a).unwrap();
+    let hero = arrive(&mut world, a);
     assert_eq!(world.player(hero).unwrap().run_speed, run);
     frames(&mut world, a);
     send(&mut world, a, cast(124));

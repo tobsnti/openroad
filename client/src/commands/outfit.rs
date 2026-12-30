@@ -1,5 +1,5 @@
-//! What is seen of the pieces a character wears: a costume lies over the armour, and a cape or
-//! the suit of a job over the costume.
+//! What is seen of the pieces a character wears: a costume lies over the armour, the look of a
+//! devil over both, and a cape or the suit of a job over all of them.
 //!
 //! The original has this in `charactervisualchange.txt`. A row names the places of the body
 //! that a piece takes (`Slot`) and its turn (`Priority`: suits 10, capes 60, costumes from
@@ -34,6 +34,10 @@ pub enum Worn {
     /// Wings and the like.
     Attachment,
     Flag,
+    /// The look of a devil, which a skill gives its wearer from head to foot. Its turn is that of
+    /// a cape, and of these two the original shows the one that was there first. Here it is always
+    /// the cape.
+    Devil,
     /// A cape of the free battle, or a suit that leaves the armour in sight, as a trader's.
     Cape,
     /// A suit from head to foot, as a thief's.
@@ -61,9 +65,25 @@ impl Worn {
     fn hides(self, other: Self) -> bool {
         match self {
             Self::Suit => other != Self::Suit && !other.is_never_covered(),
+            Self::Devil => {
+                let looks = [
+                    Self::Helmet,
+                    Self::Hat,
+                    Self::Dress,
+                    Self::Attachment,
+                    Self::Flag,
+                ];
+                looks.contains(&other) || matches!(other, Self::Armour(_))
+            }
             Self::Cape => {
-                let costumes = [Self::Hat, Self::Dress, Self::Attachment, Self::Flag];
-                costumes.contains(&other)
+                let looks = [
+                    Self::Hat,
+                    Self::Dress,
+                    Self::Attachment,
+                    Self::Flag,
+                    Self::Devil,
+                ];
+                looks.contains(&other)
             }
             Self::Hat => other == Self::Helmet,
             Self::Dress => matches!(other, Self::Armour(_)),
@@ -316,6 +336,8 @@ mod tests {
         );
         assert_eq!(seen(&[Shield, Helmet, MAIL, Hat]), [Shield, MAIL, Hat]);
         assert_eq!(seen(&[Dress, Attachment, Flag]), [Dress, Attachment]);
+        assert_eq!(seen(&[Shield, Helmet, MAIL, Hat, Devil]), [Shield, Devil]);
+        assert_eq!(seen(&[MAIL, Devil, Cape]), [MAIL, Cape]);
         assert_eq!(
             seen(&[Helmet, MAIL, Hat, Dress, Cape]),
             [Helmet, MAIL, Cape]

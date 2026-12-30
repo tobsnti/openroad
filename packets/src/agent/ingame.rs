@@ -2124,15 +2124,50 @@ pub struct DamageContent {
     pub entities: Vec<PerEntityDamage>,
 }
 
-/// What kind of action a 0xB070 update describes (wire byte 0 / 1 / 8).
+/// What kind of action a 0xB070 update describes. On the wire that is a byte of bits, and what
+/// each of them brings follows in this order: 1 damage, 8 and 2 a place [F OpenVSRO, e404152d5].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActionKind {
     /// Self-casts / buffs — no damage payload observed.
     None,
     /// A swing/cast that dealt damage; `None` damage = swing without payload.
     Attack { damage: Option<DamageContent> },
-    /// Who casts it is at another place at once [F OpenVSRO, e404152d5].
-    Teleport { to: HitPosition },
+    /// Who casts it comes to another place: it `runs` there (8), faster than anyone walks, or is
+    /// there at once (2). Before that it may have hit (1) [F OpenVSRO, e404152d5].
+    Leap {
+        to: HitPosition,
+        runs: bool,
+        damage: Option<DamageContent>,
+    },
+}
+
+impl ActionKind {
+    /// What it dealt, if it says so.
+    pub fn damage(&self) -> Option<&DamageContent> {
+        match self {
+            Self::Attack { damage } | Self::Leap { damage, .. } => damage.as_ref(),
+            Self::None => None,
+        }
+    }
+
+    fn parse(r: &mut Reader, len: usize) -> Option<Self> {
+        let bits = r.u8().ok()?;
+        let damage = if bits & 1 != 0 && r.pos < len {
+            Some(ObjectActionUpdate::parse_damage(r)?)
+        } else {
+            None
+        };
+        Some(match bits {
+            0 => Self::None,
+            1 => Self::Attack { damage },
+            2 | 3 | 8 | 9 => Self::Leap {
+                to: ObjectActionUpdate::parse_place(r)?,
+                runs: bits & 8 != 0,
+                damage,
+            },
+            _ => return None,
+        })
+    }
 }
 
 /// 0xB070 — server → client: one action instance executes (a basic-attack
@@ -2181,21 +2216,7 @@ impl ObjectActionUpdate {
         let source = r.u32().ok()?;
         let instance = r.u32().ok()?;
         let target = r.u32().ok()?;
-        let kind = match r.u8().ok()? {
-            0 => ActionKind::None,
-            1 => {
-                let damage = if r.pos == value.len() {
-                    None
-                } else {
-                    Some(Self::parse_damage(&mut r)?)
-                };
-                ActionKind::Attack { damage }
-            }
-            8 => ActionKind::Teleport {
-                to: Self::parse_place(&mut r)?,
-            },
-            _ => return None,
-        };
+        let kind = ActionKind::parse(&mut r, value.len())?;
         (r.pos == value.len()).then_some(ObjectActionUpdate::Success {
             unknown,
             skill_id,
@@ -2315,8 +2336,12 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
 fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
     match kind {
         ActionKind::None => buf.put_u8(0),
-        ActionKind::Teleport { to } => {
-            buf.put_u8(8);
+        ActionKind::Leap { to, runs, damage } => {
+            let place = if *runs { 8 } else { 2 };
+            buf.put_u8(place | u8::from(damage.is_some()));
+            if let Some(damage) = damage {
+                write_damage(buf, damage);
+            }
             to.serialize_to(buf);
         }
         ActionKind::Attack { damage } => {
@@ -2437,21 +2462,7 @@ impl TryFrom<Bytes> for SkillEnd {
             }
             let instance = r.u32().ok()?;
             let target = r.u32().ok()?;
-            let kind = match r.u8().ok()? {
-                0 => ActionKind::None,
-                1 => {
-                    let damage = if r.pos == value.len() {
-                        None
-                    } else {
-                        Some(ObjectActionUpdate::parse_damage(&mut r)?)
-                    };
-                    ActionKind::Attack { damage }
-                }
-                8 => ActionKind::Teleport {
-                    to: ObjectActionUpdate::parse_place(&mut r)?,
-                },
-                _ => return None,
-            };
+            let kind = ActionKind::parse(&mut r, value.len())?;
             Some(SkillEnd::Success {
                 instance,
                 target,
@@ -5478,20 +5489,40 @@ mod test {
         );
         assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
 
-        let brought = ObjectActionUpdate::Success {
-            unknown: 0x3002,
-            skill_id: 8136,
-            source: 1,
-            instance: 7,
-            target: 0,
-            kind: ActionKind::Teleport { to: there },
+        let nothing = SkillPartDamage {
+            killing_blow: false,
+            effect: HitEffect::NoPayload {
+                arm: HIT_ARM_AVOIDED,
+            },
         };
-        let wire: Bytes = brought.clone().into();
-        let head = [
-            1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
-        ];
-        assert_eq!(wire[..], [&head[..], &place].concat());
-        assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        let hits = DamageContent {
+            instance_count: 1,
+            entities: vec![PerEntityDamage {
+                target: 5,
+                hits: vec![nothing],
+            }],
+        };
+        for (runs, damage, bits) in [
+            (true, None, &[8][..]),
+            (false, None, &[2]),
+            (true, Some(hits), &[9, 1, 1, 5, 0, 0, 0, 2]),
+        ] {
+            let to = there;
+            let brought = ObjectActionUpdate::Success {
+                unknown: 0x3002,
+                skill_id: 8136,
+                source: 1,
+                instance: 7,
+                target: 0,
+                kind: ActionKind::Leap { to, runs, damage },
+            };
+            let wire: Bytes = brought.clone().into();
+            let head = [
+                1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+            ];
+            assert_eq!(wire[..], [&head[..], bits, &place].concat());
+            assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        }
     }
 
     /// #547 — arms 4 and 5 are 23-byte records; the old `flag & 0x08` test

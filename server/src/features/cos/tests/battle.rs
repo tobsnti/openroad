@@ -6,9 +6,10 @@ use packets::agent::pet::PetActionRequest;
 
 use super::pets::{call, stored, with_pets, FLUTE};
 use crate::companion::Task;
-use crate::features::testing::fight::{add_robbers, lair, MANGNYANG, THIEF};
+use crate::features::testing::fight::{add_robbers, attack, lair, lair_with, MANGNYANG, THIEF};
 use crate::features::testing::transport::add_transport;
 use crate::features::testing::{character, frames, opcodes, row, send, shard, steps, REGION};
+use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
 
@@ -18,7 +19,11 @@ pub(super) const SPARED: u64 = 180;
 /// Hero at x `x` with his wolf, which came up 20 units east of him, Ada, who sees both,
 /// and the Mangnyang at x 979. There are the suits of the jobs.
 pub(super) fn scene(x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
-    let mut refdata = with_pets(lair(MANGNYANG, "0"));
+    scene_in(lair(MANGNYANG, "0"), x)
+}
+
+fn scene_in(lair: RefData, x: f32) -> (World, [(SessionId, u32); 2], u32, u32) {
+    let mut refdata = with_pets(lair);
     add_robbers(&mut refdata);
     add_transport(&mut refdata, "99");
     refdata
@@ -160,6 +165,24 @@ fn a_monster_strikes_the_wolf_that_struck_it() {
     world.companion_mut(wolf).unwrap().hp = 100;
     steps(&mut world, 120);
     assert_eq!(world.companion(wolf).unwrap().hp, 105);
+}
+
+/// The area of a blow at Hero takes in his wolf, and Ada, who is out of it, stays whole.
+#[test]
+fn an_area_takes_in_the_wolf_with_its_owner() {
+    let circle = lair_with(MANGNYANG, "0", "6645362 1 2 15 8 0 24");
+    let (mut world, [(hero, uid), (_, ada)], wolf, mob) = scene_in(circle, 969.0);
+    world.monster_mut(mob).unwrap().hp = 10_000;
+    steps(&mut world, SPARED);
+    let hp = |world: &World| [uid, ada].map(|uid| world.player(uid).unwrap().character.hp);
+    let full = hp(&world);
+    send(&mut world, hero, attack(mob));
+    while hp(&world) == full {
+        assert_eq!(world.companion(wolf).unwrap().hp, 360);
+        world.step();
+    }
+    assert!(world.companion(wolf).unwrap().hp < 360);
+    assert_eq!(hp(&world)[1], full[1]);
 }
 
 /// Its body lies there for 5 s, and until something wakes it, it cannot be called.

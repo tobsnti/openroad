@@ -116,11 +116,12 @@ fn enter(
 }
 
 /// The frames `session` was sent, but for the entering character's own values
-/// (0x303D), its friends (0x3305) and its silk (0x3153), which are not about sight.
+/// (0x303D), its friends (0x3305), its silk (0x3153) and who is untouchable (0x30BF),
+/// which are not about sight.
 fn opcodes(world: &mut World, session: SessionId) -> Vec<(u16, Bytes)> {
     let frames = world.take_frames(session).into_iter();
     frames
-        .filter(|f| ![0x303D, 0x3305, 0x3153].contains(&f.opcode))
+        .filter(|f| ![0x303D, 0x3305, 0x3153, 0x30BF].contains(&f.opcode))
         .map(|f| (f.opcode, f.body))
         .collect()
 }

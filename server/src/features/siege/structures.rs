@@ -185,7 +185,6 @@ pub(super) fn build(world: &mut World, place: &SiegePlace, guild: u32) {
 pub(super) fn build_up(world: &mut World, place: &SiegePlace, model: u32) {
     let built = whole(world, model, 0);
     put(world, place, built);
-    tell(world, place.fortress_id);
 }
 
 /// The structure `uid` is whole again, and a gate shut.
@@ -327,6 +326,12 @@ pub(super) fn renew(world: &mut World, fortress: u32) {
 
 /// Everybody in the fortress is told how its structures are.
 pub(super) fn tell(world: &mut World, fortress: u32) {
+    let list = list(world, fortress);
+    tell_those_in(world, fortress, list);
+}
+
+/// How the structures of the fortress are.
+pub(super) fn list(world: &World, fortress: u32) -> SiegeUpdate {
     let structures = of(world, fortress).map(|(_, monster, structure)| {
         let guild = world.known_guild(structure.guild);
         StructureStatus {
@@ -337,9 +342,8 @@ pub(super) fn tell(world: &mut World, fortress: u32) {
             guild: guild.map(|guild| guild.name.to_owned()),
         }
     });
-    let list = SiegeUpdate::Structures {
+    SiegeUpdate::Structures {
         fortress_id: fortress,
         structures: structures.collect(),
-    };
-    tell_those_in(world, fortress, list);
+    }
 }

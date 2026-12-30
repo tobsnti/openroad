@@ -20,6 +20,7 @@ mod tests;
 
 use std::any::{type_name, Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
+use std::panic::Location;
 
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
@@ -47,7 +48,7 @@ use crate::persist::{Migrations, Persist};
 use crate::refdata::RefData;
 use crate::store::{AccountId, Character, Item, Position, Store};
 use crate::talk::Entry;
-use crate::tick::Stage;
+use crate::tick::{Part, Stage};
 use crate::world::{reason_of, Reason, SessionId, World};
 
 /// A body a handler can take: it can be read strictly ([`decode_exact_as`]).
@@ -61,7 +62,8 @@ impl<P: Clone + TryFrom<Bytes> + Into<Bytes> + 'static> Body for P {}
 pub struct Registrar {
     /// By opcode, and by sub-kind where the modules share the opcode.
     handlers: BTreeMap<(u16, Option<u8>), Box<Run>>,
-    timers: Vec<(Stage, Timer)>,
+    /// Each with where it was registered, which names it to whoever measures them.
+    timers: Vec<(Stage, &'static Location<'static>, Timer)>,
     starts: Vec<fn(&mut World)>,
     opens: Vec<fn(&mut World, Layer)>,
     closes: Vec<fn(&mut World, Layer)>,
@@ -512,8 +514,9 @@ impl Registrar {
 
     /// Calls `timer` on every step, at `stage`. No order is promised between
     /// the timers of one stage.
+    #[track_caller]
     pub fn timer(&mut self, stage: Stage, timer: fn(&mut World)) {
-        self.timers.push((stage, timer));
+        self.timers.push((stage, Location::caller(), timer));
     }
 
     /// A dimension of a character's state that `server/data/msgfilter.tsv` has
@@ -2075,10 +2078,11 @@ impl World {
         }
     }
 
-    pub(crate) fn run_timers(&mut self, stage: Stage) {
+    pub(crate) fn run_timers(&mut self, stage: Stage, mut done: impl FnMut(Part)) {
         let registrar = self.registrar();
-        for (_, timer) in registrar.timers.iter().filter(|(at, _)| *at == stage) {
+        for &(_, place, timer) in registrar.timers.iter().filter(|(at, ..)| *at == stage) {
             timer(self);
+            done(Part::Timer(stage, place));
         }
     }
 

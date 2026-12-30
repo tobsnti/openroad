@@ -8462,6 +8462,7 @@ dependencies = [
  "bytes",
  "fastrand",
  "glam 0.33.12",
+ "libc",
  "packets",
  "postgres",
  "proptest",
@@ -8472,6 +8473,7 @@ dependencies = [
  "sro_nav",
  "sro_net",
  "sro_textdata",
+ "tokio",
  "toml 1.1.8+spec-1.1.0",
 ]
 

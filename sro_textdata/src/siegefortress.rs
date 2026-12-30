@@ -99,6 +99,18 @@ impl BattleRankTable {
     }
 }
 
+/// One row of `siegefortressitemforge.txt`: what the smith or the trainer of a fortress makes, and
+/// what one piece costs the guild that holds it.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["siegefortressitemforge.txt"], columns = 6, service)]
+pub struct ForgeWare {
+    pub fortress_id: u32,
+    pub item: u32,
+    pub gold: u32,
+    pub guild_points: u32,
+    pub minutes: u32,
+}
+
 /// A row of `siegefortressreward.txt`; the file's own header names the
 /// columns (`FortressCodeName DependentCityRegionCodeName RGx RGy PosX PosY`).
 #[derive(Debug, Clone, PartialEq, Eq, Row)]

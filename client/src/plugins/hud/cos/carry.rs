@@ -318,7 +318,7 @@ mod tests {
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::cos::{ActiveCosList, RiderState};
+    use crate::plugins::cos::ActiveCosList;
     use crate::plugins::hud::cos::info::test::wolf;
     use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::storage::model::StorageHoveredItem;
@@ -368,7 +368,6 @@ mod tests {
         world.init_resource::<CosBagPage>();
         world.init_resource::<CosBarSubject>();
         world.init_resource::<ActiveCosList>();
-        world.init_resource::<RiderState>();
         world.init_resource::<InventoryState>();
         world.init_resource::<ButtonInput<KeyCode>>();
         world.init_resource::<Messages<Refusal>>();

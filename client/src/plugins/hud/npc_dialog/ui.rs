@@ -42,10 +42,11 @@ use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_MANAGER,
-    FORTRESS_OFFICIAL, GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_AIDE,
+    FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD, MAGIC_OPTION,
+    ROBBED_GOODS, TALK, TRADE,
 };
-use crate::plugins::hud::npc_dialog::taxes::{with_tax, PlayerPlace, TownTax, MANAGEMENT};
+use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -63,6 +64,7 @@ use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::textdata::Tables;
 
 /// Both of vanilla's frames, as authored. The `mframe_wnd_` shell
@@ -108,6 +110,12 @@ const SAFE_TRADES: (&str, &str) = (
     "UIIT_MSG_SAFETRADE_PROGRESS_NUMBER",
     "Safe Trade Attempts [%d]/[%d]",
 );
+/// The line of the aide of a fortress that asks for its structures.
+pub const STRUCTURES: (&str, &str) = ("SN_FORTRESS_BATTLEAIDE_STRUCTURE", "Structure management");
+/// The line of its smith, who makes wares for the war.
+pub const PRODUCTION: (&str, &str) = ("SN_FORTRESS_SMITH_PRODUCT", "Item production");
+/// The line of its trainer, who raises beasts of burden.
+pub const TRAINING: (&str, &str) = ("UIIT_STT_FORT_ETC_TRAINING", "Training");
 /// The line of the official of a fortress that asks for its applications.
 const FORTRESS_APPLICATION: (&str, &str) = (
     "SN_FORTRESS_OFFICIAL_WARAPPLY",
@@ -445,13 +453,37 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Application);
                             lines.push((ui(key, fallback), action, true));
                         }
-                        let managed = place.fortress(&tables.fortress_places);
-                        let managed = managed.filter(|_| offers.contains(&FORTRESS_MANAGER));
+                        // The manager of a fortress speaks for the one that it stands in, as its
+                        // own row names none [F OpenVSRO, e404152d5].
+                        let fortress = place.fortress();
+                        let managed = fortress.filter(|_| offers.contains(&FORTRESS_MANAGER));
                         let kin = managed.filter(|id| holders.is_held_by_kin(*id, &roster));
                         if let Some(fortress_id) = kin {
                             let (key, fallback) = MANAGEMENT;
                             let action = DialogAction::Siege(SiegeAsk::TaxChest { fortress_id });
                             lines.push((ui(key, fallback), action, true));
+                        }
+                        // The union of the guild that holds the fortress does not see these.
+                        let post = |id| holders.post(id, &roster, &vitals.name);
+                        if let Some(fortress_id) = fortress.filter(|id| post(*id).is_some()) {
+                            let own = [
+                                (
+                                    FORTRESS_AIDE,
+                                    STRUCTURES,
+                                    SiegeAsk::BuildTimes { fortress_id },
+                                ),
+                                (FORTRESS_SMITH, PRODUCTION, SiegeAsk::Forge { fortress_id }),
+                                (
+                                    FORTRESS_TRAINER,
+                                    TRAINING,
+                                    SiegeAsk::Training { fortress_id },
+                                ),
+                            ];
+                            for (option, (key, fallback), ask) in own {
+                                if offers.contains(&option) {
+                                    lines.push((ui(key, fallback), DialogAction::Siege(ask), true));
+                                }
+                            }
                         }
                         let moved = row.and_then(|npc| tables.fortress_places.of_winch(npc));
                         let member = (&*roster, &*vitals.name);
@@ -1049,12 +1081,9 @@ mod test {
         assert_eq!(connection.queued(), [(0x705E, vec![7, 0, 0, 0, 6])]);
     }
 
-    /// The guild that holds the fortress in which the manager stands gets to its taxes.
-    ///
-    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0 and
-    /// the fortress.
-    #[test]
-    fn the_manager_of_a_fortress_is_asked_for_its_taxes() {
+    /// The lines of an NPC with this option in the fortress of Jangan, while others hold it and
+    /// while the player's guild does, and what the first of the latter sends.
+    fn asked_in_a_fortress(option: u8) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
         let mut app = hud_app();
         let (connection, _peer) = SilkroadConnection::loopback();
         let at = Vec3::new(-168.5, 0.0, 98.5) * REGION_SIZE;
@@ -1068,18 +1097,56 @@ mod test {
         world.insert_resource(SelectedEntity(Some(npc)));
         let mut offered = |holder: &str| {
             app.insert_resource(FortressHolders::with(1, holder, "Master"));
-            let (page, offers) = (DialogPage::Options, vec![FORTRESS_MANAGER]);
+            let (page, offers) = (DialogPage::Options, vec![option]);
             app.insert_resource(NpcDialogState::Open { npc, page, offers });
             app.update();
             lines(&mut app)
         };
-        assert_eq!(offered("Others").1, ["1. End conversation."]);
-        let (options, texts) = offered(&record().name);
-        assert_eq!(texts, ["1. Tax management", "2. End conversation."]);
-
+        let (_, to_others) = offered("Others");
+        let (options, to_own) = offered(&record().name);
         app.world_mut().trigger(Activate { entity: options[0] });
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
-        let asked = (0x705E_u16, vec![7_u8, 0, 0, 0, 0, 1, 0, 0, 0]);
-        assert_eq!(connection.queued(), [asked]);
+        ([to_others, to_own], connection.queued())
+    }
+
+    /// The guild that holds the fortress in which the manager stands gets to its taxes.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0 and
+    /// the fortress.
+    #[test]
+    fn the_manager_of_a_fortress_is_asked_for_its_taxes() {
+        let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER);
+        assert_eq!(to_others, ["1. End conversation."]);
+        assert_eq!(to_own, ["1. Tax management", "2. End conversation."]);
+        assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 0, 1, 0, 0, 0])]);
+    }
+
+    /// The guild that holds the fortress in which the aide stands gets to its structures.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 24 and
+    /// the fortress.
+    #[test]
+    fn the_aide_of_a_fortress_is_asked_for_its_structures() {
+        let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_AIDE);
+        assert_eq!(to_others, ["1. End conversation."]);
+        assert_eq!(to_own, ["1. Structure management", "2. End conversation."]);
+        assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 24, 1, 0, 0, 0])]);
+    }
+
+    /// So do its smith and its trainer, for what they make.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 13 or
+    /// 17 and the fortress.
+    #[test]
+    fn the_smith_and_the_trainer_of_a_fortress_are_asked_for_what_they_make() {
+        for (option, line, kind) in [
+            (FORTRESS_SMITH, "1. Item production", 13),
+            (FORTRESS_TRAINER, "1. Training", 17),
+        ] {
+            let ([to_others, to_own], asked) = asked_in_a_fortress(option);
+            assert_eq!(to_others, ["1. End conversation."]);
+            assert_eq!(to_own, [line, "2. End conversation."]);
+            assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
+        }
     }
 }

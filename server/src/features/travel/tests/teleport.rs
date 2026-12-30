@@ -54,7 +54,8 @@ impl ItemClassResolver for NoItems {
 /// the region, and nothing else until
 /// it reset: a walk in between is not answered. After 0x34B6 comes the
 /// record at the destination under a new uid, after 0x3012 the values, the
-/// warehouse there and the list of friends; the old uid is gone.
+/// warehouse there, that Hero is untouchable (0x30BF) and the list of friends;
+/// the old uid is gone.
 #[test]
 fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
     let (mut world, cast) = world(vec![hero()]);
@@ -104,7 +105,7 @@ fn a_teleport_reloads_the_character_at_the_destination_under_a_new_uid() {
 
     world.receive(s, 0x3012, Bytes::new());
     let seen = frames(&mut world, s);
-    let entered = [0x303D, 0x3017, 0x3019, 0x3018, 0x3305, 0x3153];
+    let entered = [0x303D, 0x3017, 0x3019, 0x3018, 0x30BF, 0x3305, 0x3153];
     assert_eq!(opcodes(&seen), entered);
     assert_eq!(seen[1].1[0], 1);
     assert_eq!(seen[2].1[4..8], npc(&world, 2013).to_le_bytes());
@@ -179,7 +180,8 @@ fn an_attacker_that_teleports_arrives_at_its_destination() {
 
 /// Bystander stands next to Hero. When Hero teleports within the region, the
 /// Bystander's client is told Hero's old uid is gone (0x3016), and after
-/// Hero's 0x3012 it is shown Hero under the new uid (0x3015).
+/// Hero's 0x3012 it is shown Hero under the new uid (0x3015), untouchable
+/// (0x30BF).
 #[test]
 fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
     let cast = vec![hero(), character("Bystander", 979.0, 1419.0)];
@@ -199,7 +201,7 @@ fn a_bystander_sees_the_old_uid_go_and_the_new_one_come() {
         panic!("Hero is in the game again");
     };
     let shown = frames(&mut world, b);
-    assert_eq!(opcodes(&shown), [0x3015]);
+    assert_eq!(opcodes(&shown), [0x3015, 0x30BF]);
     let characters = CharacterData::parse_shard(&model_row(1907, [1, 1, 0], [16, 50])).unwrap();
     let tables = SpawnTables {
         characters: Some(&characters),

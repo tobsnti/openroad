@@ -229,7 +229,12 @@ impl MagicOptionRow {
         }
         matches!(
             c,
-            "MATTR_DUR" | "MATTR_DUR_SET" | "MATTR_DEC_MAXDUR" | "MATTR_HR"
+            "MATTR_DUR"
+                | "MATTR_DUR_SET"
+                | "MATTR_DEC_MAXDUR"
+                | "MATTR_HR"
+                | "MATTR_NASRUN_HPNA"
+                | "MATTR_NASRUN_MPNA"
         ) || c.contains("_ER")
             || c.contains("BLOCKRATE")
     }
@@ -282,6 +287,8 @@ pub fn mattr_display(codename: &str) -> String {
         "MATTR_ER" | "MATTR_ER_SET" | "MATTR_AVATAR_ER" => "Parry Rate",
         "MATTR_HP" | "MATTR_HP_SET" | "MATTR_AVATAR_HP" => "HP",
         "MATTR_MP" | "MATTR_MP_SET" | "MATTR_AVATAR_MP" => "MP",
+        "MATTR_NASRUN_HPNA" => "Max HP",
+        "MATTR_NASRUN_MPNA" => "Max MP",
         "MATTR_AVATAR_DRUA" => "Damage",
         "MATTR_AVATAR_DARA" => "Damage Absorption",
         "MATTR_AVATAR_MDIA"
@@ -532,6 +539,6 @@ mod test {
 
     #[test]
     fn unknown_code_falls_back_to_title_case() {
-        assert_eq!(mattr_display("MATTR_NASRUN_HPNA"), "Nasrun Hpna");
+        assert_eq!(mattr_display("MATTR_NASRUN_UMDU"), "Nasrun Umdu");
     }
 }

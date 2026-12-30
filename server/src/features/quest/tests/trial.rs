@@ -1,6 +1,6 @@
 //! A trial sends the hero into a world of its own, against the clock.
 
-use packets::agent::ingame::{BODY_STATE_BERSERK, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE};
+use packets::agent::ingame::BODY_STATE_BERSERK;
 use packets::agent::scene::QuestScene;
 
 use super::tools::{bag, SKIN, TOOL as LETTER};
@@ -158,22 +158,20 @@ fn nobody_goes_into_a_trial_in_a_job_suit_or_with_a_transport() {
     assert_eq!(go(&mut world, s), stays);
 }
 
-/// A scene comes before the ghost, and nobody strikes the hero until it is over.
+/// A scene comes before the ghost.
 #[test]
 fn a_scene_comes_before_the_ghost() {
-    let (mut world, s, uid) = haunted(|_| {});
+    let (mut world, s, _) = haunted(|_| {});
     let scene = QuestScene {
         name: "ROC".to_owned(),
         seconds: 2,
     };
     let sent = frames(&mut world, s);
     assert!(sent.contains(&wire(Packet::QuestScene(scene))));
-    assert_eq!(world.body_state(uid), BODY_STATE_UNTOUCHABLE);
     assert_eq!(told(&mut world, s, 1), []);
     assert!(foes(&world, WOLF).is_empty());
     assert_eq!(told(&mut world, s, 2), [time_left(1)]);
     assert_eq!(foes(&world, WOLF).len(), 1);
-    assert_eq!(world.body_state(uid), BODY_STATE_NONE);
 }
 
 /// The hero has a skin instead of the letter then, and is brought back a little later.

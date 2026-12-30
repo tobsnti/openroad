@@ -247,6 +247,17 @@ pub struct StructureCosts {
     pub level: u32,
 }
 
+impl StructureCosts {
+    /// The gold to mend a structure with `hp` left of `most`. Each HP that is missing has the
+    /// same price, at least 1, and ruins count as 1 HP [F OpenVSRO, e404152d5].
+    pub fn to_repair(&self, hp: u32, most: u32) -> u64 {
+        let each = (self.repair / most.max(1)).max(1);
+        let missing = most.saturating_sub(hp.max(1));
+        let again = self.revive.filter(|_| hp == 0).unwrap_or(0);
+        u64::from(again) + u64::from(each) * u64::from(missing)
+    }
+}
+
 impl CharacterDataRow {
     /// The path of the model, a `.bsr` or a `.cpd`.
     ///

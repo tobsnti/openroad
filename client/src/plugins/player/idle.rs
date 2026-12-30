@@ -87,11 +87,15 @@ fn play_idle_moves(
         if !clock.due(stands, time.delta_secs()) {
             continue;
         }
-        let group = anims.group.clone();
+        let (weapon, costume) = (anims.group.clone(), anims.costume.clone());
+        let resource = sro_resources.get(&spawned.0);
         let find = |typ| {
+            let (group, set) = (weapon.as_deref(), costume.as_ref());
+            let set = set.map(|clips| clips.0.as_str());
+            let group = resource.map_or(group, |resource| resource.group_for(set, group, typ));
             let found = resolve_or_add_clip(
                 typ,
-                group.as_deref(),
+                group,
                 false,
                 entity,
                 &spawned.0,

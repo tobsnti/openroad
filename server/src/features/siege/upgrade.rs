@@ -157,16 +157,14 @@ pub(super) fn repair(
     let (hp, whole) = (stands.hp, stands.data.max_hp);
     let costs = world.refdata().structure_costs(stands.ref_id);
     let costs = costs.ok_or(NOT_THERE)?;
-    let again = match hp {
-        0 => costs.revive.ok_or(STAYS_IN_RUINS)?,
-        _ => 0,
-    };
+    if hp == 0 && costs.revive.is_none() {
+        return Err(STAYS_IN_RUINS);
+    }
     let missing = whole.saturating_sub(hp.max(1));
     if missing == 0 {
         return Err(NOTHING_TO_REPAIR);
     }
-    let each = (costs.repair / whole).max(1);
-    let price = u64::from(missing) * u64::from(each) + u64::from(again);
+    let price = costs.to_repair(hp, whole);
     let gold = world.player(uid).ok_or(NOT_THERE)?.character.gold;
     if price > gold || missing > MOST_REPAIRED {
         return Err(NOT_ENOUGH_TO_REPAIR);
@@ -216,7 +214,7 @@ pub(super) fn aided(world: &World, uid: u32, npc: u32) -> Result<u32, u16> {
     holder.ok_or(NO_RIGHT)
 }
 
-fn pay(world: &mut World, uid: u32, gold: u64) {
+pub(super) fn pay(world: &mut World, uid: u32, gold: u64) {
     if let Some(player) = world.player_mut(uid) {
         player.character.gold -= gold;
         tell_gold(world, uid, 0);

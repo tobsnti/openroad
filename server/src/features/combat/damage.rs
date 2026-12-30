@@ -79,6 +79,8 @@ pub(crate) struct Hitter {
     pub berserk: Option<f32>,
     /// The share of its damage that each hit has at the end ([`Value::Dealt`]).
     pub deals: f32,
+    /// What each hit deals besides ([`AttackSkill::sure`]).
+    pub sure: f32,
     /// What a monster's class makes of the amount in the end ([`monster_hitter`]),
     /// 1 for a character, 0 for a part that is not dealt.
     pub class: f32,
@@ -101,6 +103,8 @@ pub(crate) struct Guard {
     pub taken: f32,
     /// And the one it has at the end ([`Value::Suffered`]).
     pub suffers: f32,
+    /// How much of its most HP each hit takes besides ([`AttackSkill::of_most_hp`]).
+    pub loses: f32,
     /// How the hit may throw it ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
     /// What it may give back of the hit ([`super::target::returns`]).
@@ -154,6 +158,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         ignore_critical: 0.0,
         taken: 1.0,
         suffers: 1.0,
+        loses: share(monster.max_hp, skill),
         falls: None,
         returns: None,
         walled: false,
@@ -212,6 +217,7 @@ pub(crate) fn hitter(
         pierces: boosts.on(Value::Pierce, 0.0) as i32,
         berserk: berserk.then(|| boosts.on(Value::BerserkDamage, 2.0)),
         deals: boosts.on(Value::Dealt, 1.0),
+        sure: skill.sure as f32 + passive(skill.cast.passives.sure),
         class: 1.0,
         magical: skill.magical,
     }
@@ -287,6 +293,7 @@ pub(crate) fn roll(
         };
         return (vec![hit; usize::from(skill.hits)], 0, Vec::new());
     }
+    let sure = sure(h, guard);
     let (mut hits, mut back) = (Vec::new(), Vec::new());
     let (mut dealt, mut fell) = (0, false);
     for _ in 0..skill.hits {
@@ -299,9 +306,11 @@ pub(crate) fn roll(
         let chance = if guard.pierceable { h.pierces } else { 0 };
         let pierces = comes_up(dice.pierces.get_or_insert(chance), chance, rng);
         let met = |guard: &Guard| if pierces { guard.pierced() } else { *guard };
-        // With 'att' the original never skips the draw of a block [V original server].
+        // With 'att' the original never skips the draw of a block [V original server], and
+        // without it there is none [F OpenVSRO, e404152d5].
         let block = lowered(guard.block, h.ignore_block);
-        if block > 0 && comes_up(dice.block.get_or_insert(block), block, rng) {
+        let blocks = block > 0 && !skill.bare;
+        if blocks && comes_up(dice.block.get_or_insert(block), block, rng) {
             hits.push(SkillPartDamage {
                 effect: HitEffect::NoPayload {
                     arm: HIT_ARM_AVOIDED,
@@ -310,10 +319,13 @@ pub(crate) fn roll(
             });
             continue;
         }
-        let own = hit(h, &met(guard), critical, rng);
+        let own = match skill.bare {
+            true => 0,
+            false => hit(h, &met(guard), critical, rng),
+        };
         let imbued = imbue.map_or(0, |(h, guard)| hit(h, &met(guard), false, rng));
         back.extend(returned(h, guard, [own, imbued], rng));
-        let amount = own + imbued * u32::from(skill.imbued) / 100;
+        let amount = own + imbued * u32::from(skill.imbued) / 100 + sure;
         let amount = takes(if guard.frail { 1 } else { amount });
         *hp = hp.saturating_sub(amount);
         dealt += amount;
@@ -360,6 +372,19 @@ fn returned(h: &Hitter, guard: &Guard, [own, imbued]: [u32; 2], rng: &mut Rng) -
     Some(shares.sum()).filter(|back| *back > 0)
 }
 
+/// How much of `most_hp` each hit of `skill` takes ([`AttackSkill::of_most_hp`]).
+fn share(most_hp: u32, skill: &AttackSkill) -> f32 {
+    (f64::from(most_hp) * f64::from(skill.of_most_hp) / 100.0) as f32
+}
+
+/// What each hit of `h` deals whatever `guard` has against it: each level that it is above
+/// who strikes takes 2.5 % off [`Hitter::sure`], down to a tenth [F OpenVSRO, e404152d5].
+fn sure(h: &Hitter, guard: &Guard) -> u32 {
+    let above = f32::from(guard.level.saturating_sub(h.level));
+    let fixed = h.sure * (1.0 - 0.025 * above).max(0.1);
+    ((fixed.trunc() + guard.loses.trunc()) * h.class) as u32
+}
+
 /// What `monster` brings to a hit with `skill`. It has no attack of its own,
 /// only the skill's, and no STR to balance. Its class multiplies what a giant
 /// (4), a titan (5), an elite (6) and a strong one (7) deal in the end, and the
@@ -390,6 +415,7 @@ pub(crate) fn monster_hitter(monster: &MonsterRef, skill: &AttackSkill) -> Hitte
         pierces: 0,
         berserk: None,
         deals: 1.0,
+        sure: skill.sure as f32,
         class,
         magical: skill.magical,
     }
@@ -420,6 +446,7 @@ pub(crate) fn guard(
         ignore_critical: boosts.on(Value::IgnoreCritical, 0.0),
         taken: boosts.taken(skill.magical),
         suffers: boosts.on(Value::Suffered, 1.0),
+        loses: share(values::maxima(c, boosts).0, skill),
         falls: None,
         returns: None,
         walled: false,
@@ -472,6 +499,7 @@ pub(super) fn fixed(power: f32, guard: &Guard, rng: &mut Rng) -> u32 {
         pierces: 0,
         berserk: None,
         deals: 1.0,
+        sure: 0.0,
         class: 1.0,
         magical: false,
     };
@@ -619,6 +647,7 @@ mod tests {
             pierces: 0,
             berserk: None,
             deals: 1.0,
+            sure: 0.0,
             class: 1.0,
             magical: false,
         };
@@ -779,6 +808,7 @@ mod tests {
                     ignore_critical: 0.0,
                     taken: 1.0,
                     suffers: 1.0,
+                    loses: 0.0,
                     falls: None,
                     returns: None,
                     walled: false,
@@ -1042,6 +1072,26 @@ mod tests {
         assert_eq!(back(100, 1.5, false, [150, 0]), Some(20));
         assert_eq!(back(100, 1.0, false, [4, 0]), None);
         assert_eq!(back(0, 1.0, false, [100, 10]), None);
+    }
+
+    /// What is sure takes 2.5 percent less off for each level that who it is on is above who
+    /// deals it, but a tenth at the least, and their share of their most HP whole
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn what_is_sure_goes_by_the_levels_alone() {
+        let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
+        let (sure, level) = (100.0, 10);
+        let h = Hitter { sure, level, ..h };
+        let takes = |level| {
+            let loses = 7.0;
+            let guard = Guard {
+                level,
+                loses,
+                ..guard
+            };
+            super::sure(&h, &guard)
+        };
+        assert_eq!([5, 10, 20, 80].map(takes), [107, 107, 82, 17]);
     }
 
     /// The shares of who hits and who is hit count last, even after the least that a hit deals

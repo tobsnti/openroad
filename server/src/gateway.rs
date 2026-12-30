@@ -9,9 +9,9 @@
 //!
 //! The gateway asks the shard behind it ([`Shard`]) to check a password, to
 //! admit an account and to count who is online. In-process that is the world
-//! itself. In the server it is a handle that checks the password on the
-//! gateway connection's thread and asks the simulation thread for the rest, so
-//! argon2, tens of milliseconds by design, never runs in a world step.
+//! itself. In the server it is a handle that asks the simulation thread and
+//! the storage thread and checks the password on neither, so argon2, tens of
+//! milliseconds by design, never runs in a world step.
 
 use std::net::Ipv4Addr;
 
@@ -46,6 +46,10 @@ const ALREADY_CONNECTED: u8 = 3;
 /// The account may not log in, and the kind of it that says why and until when.
 const BLOCKED: u8 = 2;
 const BANNED: u8 = 1;
+
+/// The login, the one request whose answer has to wait: for the store, for the
+/// hash of the password and for the world.
+pub const LOGIN: u16 = 0x6102;
 
 /// What the gateway needs from the shard behind it.
 pub trait Shard {

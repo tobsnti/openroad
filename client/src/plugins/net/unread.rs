@@ -5,9 +5,8 @@
 //! opcode without a decoder, which `dispatch_packet` already reports, so a run
 //! looks clean while the server's data goes nowhere. [`DECODED_UNREAD`] names
 //! those types, and the receive loop says so once per opcode. A test keeps the
-//! list true in both directions, as `NOT_YET_WIRED` does for keys: every
-//! server-to-client type that no client code reads is on it, and a type that
-//! gains a reader has to come off.
+//! list true in both directions: every server-to-client type that no client code
+//! reads is on it, and a type that gains a reader has to come off.
 
 use std::collections::HashSet;
 

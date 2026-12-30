@@ -5,14 +5,14 @@
 //! active summon, each built from the `resinfo/ifcosstatus.txt` prototype:
 //! `am_window.ddj` frame, a 32×32 icon at (6,7), the 36×4 `am_hp.ddj` gauge at
 //! (4,47), the 36×4 `am_hgp.ddj` hunger gauge at (4,56) — pets only — and the
-//! `cos_outline_2.ddj` selection overlay at (-11,-11). Because the manager has
-//! no authored rect, the stack's anchor is OURS: directly left of the minimap
-//! window (whose rect is authored at 892,6 on the 1024-wide canvas). Clicking a
-//! slot selects the COS (the 0x7045 send piggybacks on `SelectedEntity`'s
-//! change detection), or sells a transport to the stable whose store is open;
-//! the right button chooses it and opens its window.
-//! The command bar under the stack is a separate widget — see
-//! `super::cos_command`.
+//! `cos_outline_2.ddj` overlay at (-11,-11) around the one the command bar acts
+//! on. Because the manager has no authored rect, the stack's anchor is OURS:
+//! directly left of the minimap window (whose rect is authored at 892,6 on the
+//! 1024-wide canvas). Clicking a slot selects the COS (the 0x7045 send
+//! piggybacks on `SelectedEntity`'s change detection), or sells a transport to
+//! the stable whose store is open; the right button chooses it and opens its
+//! window. The command bar under the stack is a separate widget — see
+//! `super::cos_command` — and which summon it acts on is chosen here.
 //!
 //! Note the HGP gauge's authored y of 56 sits **below** the 44×56 frame art, so
 //! a pet slot occupies 60px of layout while its frame stays 56. The slot root
@@ -20,6 +20,7 @@
 //! child, not (as it was) an `ImageNode` doing double duty as the layout box.
 
 use bevy::ecs::system::SystemParam;
+use bevy::input::common_conditions::input_just_pressed;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -27,16 +28,18 @@ use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::pet::CosKind;
 
+use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::cos::{ActiveCosList, CosStatus};
-use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::hud::cos::state::CosState;
-use crate::plugins::hud::cos_command::{CosBarSubject, CosOrder};
+use crate::plugins::hud::cos_command::{bar_subject, CosBarSubject, CosOrder};
 use crate::plugins::hud::game_window::scaled;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::store::stable::OpenStable;
-use crate::plugins::net::entities::{EntityVitals, NetworkEntities};
+use crate::plugins::net::entities::{EntityVitals, NetworkEntities, NetworkId};
+use crate::plugins::settings::keymap::KEY_COS_SELECTION;
 use crate::plugins::textdata::Tables;
 
 // --- Layout ------------------------------------------------------------------
@@ -136,6 +139,7 @@ pub fn cleanup_cos_status(
 #[derive(SystemParam)]
 struct Choice<'w> {
     index: Res<'w, NetworkEntities>,
+    list: Res<'w, ActiveCosList>,
     selected: ResMut<'w, SelectedEntity>,
     subject: ResMut<'w, CosBarSubject>,
 }
@@ -145,7 +149,56 @@ impl Choice<'_> {
     /// bar to it, as the cells are those of its kind.
     fn choose(&mut self, uid: u32) {
         self.selected.0 = self.index.get(uid);
-        self.subject.0 = Some(uid);
+        self.subject.0 = self.list.get(uid).map(|cos| cos.kind);
+    }
+}
+
+/// Turns the command bar to the summon that was just called, and once one is gone to the
+/// oldest that is left, whichever it showed before [F OpenVSRO, e404152d5].
+fn follow_summons(
+    list: Res<ActiveCosList>,
+    mut before: Local<Vec<CosKind>>,
+    mut subject: ResMut<CosBarSubject>,
+) {
+    let out: Vec<_> = shown(&list).iter().map(|cos| cos.kind).collect();
+    if *before == out {
+        return;
+    }
+    let called = out.iter().rev().find(|kind| !before.contains(kind));
+    subject.0 = called.or(out.first()).copied();
+    *before = out;
+}
+
+/// A click on a summon of the player's own turns the command bar to it
+/// [F OpenVSRO, e404152d5].
+fn choose_clicked(
+    hovered: Res<HoveredEntity>,
+    ids: Query<&NetworkId>,
+    list: Res<ActiveCosList>,
+    mut subject: ResMut<CosBarSubject>,
+) {
+    let clicked = hovered.0.and_then(|who| ids.get(who).ok());
+    if let Some(cos) = clicked.and_then(|id| list.get(id.0)) {
+        subject.0 = Some(cos.kind);
+    }
+}
+
+const NEXT_SUMMON: KeyAction = KeyAction {
+    option: KEY_COS_SELECTION,
+};
+
+/// W turns the command bar to the next summon, and from the last to the first
+/// [F OpenVSRO, e404152d5].
+fn choose_next(
+    mut pressed: MessageReader<KeyActionPressed>,
+    list: Res<ActiveCosList>,
+    mut subject: ResMut<CosBarSubject>,
+) {
+    for _ in pressed.read().filter(|press| press.is(NEXT_SUMMON)) {
+        let out = shown(&list);
+        let at = out.iter().position(|cos| Some(cos.kind) == subject.0);
+        let next = at.and_then(|at| out.get(at + 1)).or(out.first());
+        subject.0 = next.map(|cos| cos.kind);
     }
 }
 
@@ -361,14 +414,14 @@ pub fn sync_cos_status_slots(
 // --- Per-frame refresh ----------------------------------------------------------
 
 /// HP fills from live [`EntityVitals`] (fallback: the 0x30C8 seed in the
-/// status entry), HGP from [`CosState`], and outline visibility from the
-/// selection.
+/// status entry), HGP from [`CosState`], and the outline around the one that the command bar
+/// acts on [F OpenVSRO, e404152d5].
 #[allow(clippy::type_complexity)]
 pub fn update_cos_status(
     list: Res<ActiveCosList>,
     cos_state: Res<CosState>,
     index: Res<NetworkEntities>,
-    selected: Res<SelectedEntity>,
+    subject: Res<CosBarSubject>,
     vitals: Query<&EntityVitals>,
     mut fills: Query<(&CosSlotHpFill, &mut Glide), Without<CosSlotHgpFill>>,
     mut hunger: Query<(&CosSlotHgpFill, &mut Glide, &mut Visibility), Without<CosSlotOutline>>,
@@ -411,11 +464,9 @@ pub fn update_cos_status(
             *visibility = wanted;
         }
     }
+    let active = bar_subject(&subject, &list).map(|cos| cos.unique_id);
     for (outline, mut visibility) in outlines.iter_mut() {
-        let is_selected = selected
-            .0
-            .is_some_and(|entity| index.get(outline.0) == Some(entity));
-        let wanted = if is_selected {
+        let wanted = if active == Some(outline.0) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -436,13 +487,22 @@ impl Plugin for CosStatusPlugin {
     fn build(&self, app: &mut App) {
         use crate::scenes::SceneState;
 
-        app.add_systems(OnEnter(SceneState::GameWorld), spawn_cos_status)
+        app.add_key_action(NEXT_SUMMON)
+            .add_systems(OnEnter(SceneState::GameWorld), spawn_cos_status)
             .add_systems(OnExit(SceneState::GameWorld), cleanup_cos_status)
             .add_systems(OnEnter(SceneState::WorldSandbox), spawn_cos_status)
             .add_systems(OnExit(SceneState::WorldSandbox), cleanup_cos_status)
             .add_systems(
                 Update,
-                (sync_cos_status_slots, update_cos_status).run_if(crate::scenes::in_playable_world),
+                (
+                    follow_summons,
+                    choose_clicked.run_if(input_just_pressed(MouseButton::Left)),
+                    choose_next,
+                    sync_cos_status_slots,
+                    update_cos_status,
+                )
+                    .chain()
+                    .run_if(crate::scenes::in_playable_world),
             );
     }
 }
@@ -450,7 +510,7 @@ impl Plugin for CosStatusPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::cos::{CosStatus, RiderState};
+    use crate::plugins::cos::CosStatus;
     use crate::plugins::hud::cos::state::HGP_FULL;
     use crate::plugins::hud::gauge::{arrive, GaugePlugin};
     use crate::plugins::hud::window_smoke::click_with;
@@ -465,10 +525,10 @@ mod tests {
             .init_resource::<Time>()
             .init_resource::<ActiveCosList>()
             .init_resource::<CosState>()
-            .init_resource::<RiderState>()
+            .init_resource::<CosBarSubject>()
             .init_resource::<NetworkEntities>()
             .init_resource::<SelectedEntity>()
-            .add_systems(Update, (sync_cos_status_slots, update_cos_status));
+            .add_systems(Update, (sync_cos_status_slots, update_cos_status).chain());
         app.world_mut().spawn((CosStatusRoot, Node::default()));
         app.world_mut().resource_mut::<ActiveCosList>().0 = summons;
         app
@@ -547,8 +607,7 @@ mod tests {
             summon(7, 2137, CosKind::Vehicle),
             summon(8, 6106, CosKind::GrowthPet),
         ]);
-        app.init_resource::<CosBarSubject>()
-            .add_message::<CosOrder>();
+        app.add_message::<CosOrder>();
         app.update();
         let mut slots = app.world_mut().query::<(Entity, &CosSlot)>();
         let mut slots = slots.iter(app.world());
@@ -557,9 +616,71 @@ mod tests {
         click_with(&mut app, wolf, PointerButton::Primary);
         assert!(app.world().resource::<Messages<CosOrder>>().is_empty());
         click_with(&mut app, wolf, PointerButton::Secondary);
-        assert_eq!(app.world().resource::<CosBarSubject>().0, Some(8));
+        let subject = app.world().resource::<CosBarSubject>().0;
+        assert_eq!(subject, Some(CosKind::GrowthPet));
         let mut orders = app.world_mut().resource_mut::<Messages<CosOrder>>();
         assert_eq!(orders.drain().collect::<Vec<_>>(), [CosOrder::Window]);
+    }
+
+    /// The bar goes to a summon that is called or clicked, W takes it from picture to picture,
+    /// and once one is gone the oldest has it. The frame is around the one that has it.
+    #[test]
+    fn the_frame_goes_to_the_summon_that_is_called_clicked_or_next() {
+        let [horse, wolf, first, second] = [
+            summon(7, 2137, CosKind::Vehicle),
+            summon(8, 6106, CosKind::GrowthPet),
+            summon(9, 9524, CosKind::Fellow),
+            summon(10, 9524, CosKind::Fellow),
+        ];
+        let mut app = app_with(Vec::new());
+        let choosing = (follow_summons, choose_clicked, choose_next).chain();
+        app.init_resource::<HoveredEntity>()
+            .add_message::<KeyActionPressed>()
+            .add_systems(Update, choosing.before(sync_cos_status_slots));
+        let framed = |app: &mut App| {
+            app.update();
+            let mut frames = app.world_mut().query::<(&CosSlotOutline, &Visibility)>();
+            let framed = frames.iter(app.world());
+            let framed = framed.filter(|(_, seen)| **seen == Visibility::Inherited);
+            framed.map(|(frame, _)| frame.0).collect::<Vec<_>>()
+        };
+        let out = |app: &mut App, summons: &[&CosStatus]| {
+            let summons = summons.iter().copied().cloned().collect();
+            app.world_mut().resource_mut::<ActiveCosList>().0 = summons;
+            framed(app)
+        };
+        let next = |app: &mut App| {
+            app.world_mut().write_message(KeyActionPressed {
+                option: KEY_COS_SELECTION,
+            });
+            framed(app)
+        };
+        let click = |app: &mut App, uid| {
+            let body = app.world_mut().spawn(NetworkId(uid)).id();
+            app.insert_resource(HoveredEntity(Some(body)));
+            let framed = framed(app);
+            app.insert_resource(HoveredEntity(None));
+            framed
+        };
+
+        assert_eq!(out(&mut app, &[&horse]), [7]);
+        assert_eq!(next(&mut app), [7], "there is no other");
+        assert_eq!(out(&mut app, &[&horse, &wolf]), [8]);
+        assert_eq!(next(&mut app), [7], "after the last comes the first");
+        assert_eq!(next(&mut app), [8]);
+        assert_eq!(click(&mut app, 7), [7]);
+        assert_eq!(click(&mut app, 99), [7], "somebody else's");
+        assert_eq!(out(&mut app, &[&horse, &wolf, &first]), [9]);
+        assert_eq!(click(&mut app, 8), [8]);
+        let all = [&horse, &wolf, &first, &second];
+        assert_eq!(
+            out(&mut app, &all),
+            [8],
+            "the second mercenary has no picture"
+        );
+        assert_eq!(click(&mut app, 10), [9]);
+        assert_eq!(out(&mut app, &[&horse, &first, &second]), [7]);
+        assert!(out(&mut app, &[]).is_empty());
     }
 
     /// The outline extent is the art's own size, which is what the authored

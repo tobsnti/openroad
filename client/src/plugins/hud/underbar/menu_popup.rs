@@ -37,6 +37,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::windows::{popup_closes, popup_opens};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -267,7 +268,7 @@ pub fn toggle_menu_popup(
     commands: &mut Commands,
 ) {
     if let Some(open) = open {
-        commands.entity(open).despawn();
+        close(commands, open);
         return;
     }
     commands.entity(bar).with_children(|bar| {
@@ -288,6 +289,7 @@ fn spawn_menu_popup(
         Name::from("Under-bar Menu Popup"),
         abs_node(FRAME_RECT, s),
     ))
+    .queue(popup_opens)
     .with_children(|popup| {
         // the 8-piece ring: all pieces 20x20, no centre piece exists. Mids and
         // sides stretch and overlap their neighbours by 1 unit, like the
@@ -495,8 +497,14 @@ fn on_row_activate(
     }
     // the popup closes behind the row it opened
     for popup in popups.iter() {
-        commands.entity(popup).despawn();
+        close(&mut commands, popup);
     }
+}
+
+/// It fades out and is no popup any more, so it can open again meanwhile.
+fn close(commands: &mut Commands, popup: Entity) {
+    let mut popup = commands.entity(popup);
+    popup.remove::<MenuPopupRoot>().queue(popup_closes);
 }
 
 /// Flip a window's open flag. Returns `true` so a row arm is one line: every

@@ -57,7 +57,7 @@ impl OutfitChange {
 /// that it can put on a cape whenever it likes.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct CapeCut {
-    man: bool,
+    pub man: bool,
 }
 
 impl CapeCut {

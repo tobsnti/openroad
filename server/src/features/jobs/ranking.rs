@@ -82,7 +82,5 @@ type Named<'a> = (&'a Career, JobProgress);
 fn named(world: &World, job: Job) -> Vec<Named<'_>> {
     let careers = world.state::<Careers>().0.iter().map(|(_, career)| career);
     let named = careers.filter(|career| career.job == Some(job) && !career.alias.is_empty());
-    named
-        .map(|career| (career, career.clone().shown().1))
-        .collect()
+    named.map(|career| (career, career.shown().1)).collect()
 }

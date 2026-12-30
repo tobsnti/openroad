@@ -102,7 +102,7 @@ impl Unwanted<'_, '_> {
         }
         match self.sides.of(who) {
             Some(Side::Friend) => self.hidden.friends,
-            Some(Side::Defender | Side::Attacker) => self.hidden.foes,
+            Some(Side::Rival | Side::Enemy) => self.hidden.foes,
             None => false,
         }
     }
