@@ -2134,7 +2134,7 @@ fn attack_adds(row: &SkillDataRow) -> (f32, f32) {
 /// The group a skill cools down with: the highest byte of Action_Overlap
 /// [V original server]. The lower bytes are set in 1587 of the 30,661 rows
 /// of the user's skilldata, so the column is no group by itself.
-fn cooldown_group(row: &SkillDataRow) -> u8 {
+pub(crate) fn cooldown_group(row: &SkillDataRow) -> u8 {
     row.action_overlap().to_be_bytes()[0]
 }
 

@@ -1027,6 +1027,9 @@ waits::begin(world, uid, HP, 1_100); // milliseconds
 
 - A wait of less than five minutes ends with the visit of the character. A longer one is stored,
   and the client is told what is left of it whenever the character comes into the world (0x3077).
+- Skills wait in the same place. A module that casts one goes through `server/src/casting.rs`:
+  `casting::refusal` before, `casting::cool` with the cast. A buff that goes on by itself, as that
+  of a scroll does after a teleport, does not wait anew.
 - A wait that the client shows as a penalty (0x320C) stays with the module whose it is, which
   calls `waits::tell_penalty` when it begins and when the character comes into the world.
 

@@ -251,6 +251,12 @@ impl SkillCooldowns {
     }
 }
 
+/// The next character has cooldowns of its own: the server tells of those that
+/// outlive a visit ([`apply_cooldown_replay`]).
+pub fn forget_cooldowns(mut cooldowns: ResMut<SkillCooldowns>) {
+    cooldowns.0.clear();
+}
+
 /// How early a press may land before its skill's cooldown ends and still be
 /// honoured instead of dropped.
 ///
