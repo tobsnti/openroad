@@ -1,54 +1,66 @@
-//! What a skill sends from one character to another [F OpenVSRO, e404152d5].
+//! What a skill lets go of: it stands where it was put, or it flies [F OpenVSRO, e404152d5].
 
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_PI_2, PI};
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::cast::{spawn_impact_effect, SRO_MIRROR};
+use super::cast::{spawn_impact_effect, AimedBoneEffect, OneShotCastEffect, SRO_MIRROR};
+use super::hold::{HeldFor, OverHead};
 use super::sounds::sound_in;
 use crate::assets::efp::JMXVEFF;
-use crate::assets::textdata::skilleffect::SkillEmission;
+use crate::assets::textdata::skilleffect::{Away, Cut, SkillEmission};
+use crate::commands::{SkeletonBinding, SpawnedFromResource};
 use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::TimedEffect;
-use crate::plugins::effects::components::{EffectInstance, EndingEffect};
+use crate::plugins::effects::components::{EffectFade, EffectInstance, EndingEffect};
 use crate::plugins::effects::spawn::{effect_oneshot_secs, DelayedEffect};
 
-/// A place on a character: its bone, else its feet, and so far off that in the directions of
-/// its body.
+/// A place on a character or beside it.
 #[derive(Clone, Copy)]
 pub struct Place {
-    pub body: Entity,
-    pub bone: Option<Entity>,
+    /// Its model, or a bone of it.
+    pub on: Entity,
+    /// So far off that, in the directions of the original.
     pub offset: Vec3,
+    /// The model whose directions and size the offset has, if not those of the world.
+    pub of: Option<Entity>,
 }
 
 impl Place {
     fn now(&self, places: &Query<&GlobalTransform>) -> Option<Vec3> {
-        let body = places.get(self.body).ok()?;
-        let on = places.get(self.bone.unwrap_or(self.body)).ok()?;
-        Some(on.translation() + body.affine().transform_vector3(self.offset))
+        let mut offset = self.offset * SRO_MIRROR;
+        if let Some(body) = self.of {
+            let (size, rotation, _) = places.get(body).ok()?.to_scale_rotation_translation();
+            offset = rotation * (offset * size.abs());
+        }
+        Some(places.get(self.on).ok()?.translation() + offset)
     }
 }
 
-/// Where a flying object goes.
+/// Where an object goes when it leaves its caster.
 #[derive(Clone, Copy)]
 pub enum Goal {
+    /// It stands where it begins.
+    Stays,
     To(Place),
-    /// So far from the feet of its caster, and so many radians off where he looks.
-    Away {
-        turned: f32,
-        distance: f32,
-    },
+    /// It falls there, with its nose down.
+    Down(Place),
+    Away(Away),
 }
 
-/// An object of a skill that is to fly. Until then it is with its caster, and in sight only
-/// if he held it before.
+/// An object of a skill that is to leave its caster. Until then it is with him, and in sight
+/// only if he held it before.
 #[derive(Component)]
 pub struct Shot {
-    pub row: SkillEmission,
     pub wait: Timer,
+    /// The model of who sends it.
+    pub caster: Entity,
     pub from: Place,
-    pub to: Goal,
+    pub goal: Goal,
+    pub row: SkillEmission,
+    /// What the row puts on it as it leaves.
+    pub arrow: Option<Arrow>,
     pub shakes_view: bool,
 }
 
@@ -80,41 +92,59 @@ fn between([from, to]: [f32; 2]) -> f32 {
     from + (to - from) * rand::random::<f32>()
 }
 
-impl Flight {
-    /// And how the object is turned as it starts: a model along its way, an effect as its
-    /// caster.
-    fn of(shot: &Shot, places: &Query<&GlobalTransform>) -> Option<(Flight, Quat)> {
-        let caster = places.get(shot.from.body).ok()?;
-        let from = shot.from.now(places)?;
-        let looks = caster.rotation();
-        let (looks, to) = match shot.to {
-            Goal::To(place) => (looks, place.now(places)?),
-            Goal::Away { turned, distance } => {
-                let looks = looks * Quat::from_rotation_y(turned);
-                (looks, caster.translation() + looks * Vec3::NEG_Z * distance)
-            }
-        };
-        let mut lean = 0.0;
-        let bow = shot.row.arc.map_or(Vec3::ZERO, |arc| {
-            lean = between(arc.lean);
-            let height = (to - from).xz().length() * arc.height;
-            looks * (Vec3::new(-lean.sin(), lean.cos(), 0.0) * SRO_MIRROR) * height
-        });
-        let is_model = shot.row.efp_path.ends_with(".bsr");
-        let flight = Flight {
-            row: shot.row.clone(),
-            caster: shot.from.body,
-            shakes_view: shot.shakes_view,
-            from,
-            to,
-            speed: between(shot.row.speed),
-            flown: 0.0,
-            bow,
-            turns: is_model && lean != 0.0,
-        };
-        Some((flight, if is_model { facing(to - from) } else { looks }))
+impl Shot {
+    fn is_model(&self) -> bool {
+        self.row.efp_path.ends_with(".bsr")
     }
 
+    /// Where it begins, how it is turned there, and its way if it has one. `None` if who it
+    /// begins at or goes to has gone.
+    fn leaves(&self, places: &Query<&GlobalTransform>) -> Option<(Transform, Option<Flight>)> {
+        let caster = places.get(self.caster).ok()?;
+        let from = self.from.now(places)?;
+        let mut looks = caster.rotation();
+        let to = match self.goal {
+            Goal::Stays => None,
+            Goal::To(place) | Goal::Down(place) => Some(place.now(places)?),
+            Goal::Away(Away { turned, distance }) => {
+                looks *= Quat::from_rotation_y(turned);
+                Some(caster.translation() + looks * Vec3::NEG_Z * distance)
+            }
+        };
+        let way = to.map_or(Vec3::ZERO, |to| to - from);
+        let rotation = match (self.goal, self.row.cut) {
+            _ if self.is_model() => facing(way),
+            (Goal::Down(_), _) => Quat::from_rotation_x(-FRAC_PI_2),
+            (_, Some(Cut::Rolled(cut))) => {
+                looks * Quat::from_xyzw(cut.x, -cut.y, -cut.z, cut.w)
+            }
+            _ => looks,
+        };
+        let flight = to.map(|to| {
+            let mut lean = 0.0;
+            let bow = self.row.arc.map_or(Vec3::ZERO, |arc| {
+                lean = between(arc.lean);
+                let height = way.xz().length() * arc.height;
+                looks * (Vec3::new(-lean.sin(), lean.cos(), 0.0) * SRO_MIRROR) * height
+            });
+            Flight {
+                row: self.row.clone(),
+                caster: self.caster,
+                shakes_view: self.shakes_view,
+                from,
+                to,
+                speed: between(self.row.speed),
+                flown: 0.0,
+                bow,
+                turns: self.is_model() && lean != 0.0,
+            }
+        });
+        let place = Transform::from_translation(from).with_rotation(rotation);
+        Some((place.with_scale(SRO_MIRROR), flight))
+    }
+}
+
+impl Flight {
     /// Where it is, `None` once it is there.
     fn at(&self) -> Option<Vec3> {
         let way = self.to - self.from;
@@ -124,41 +154,41 @@ impl Flight {
     }
 }
 
-/// Sends off what is due, from where it is then to where its target is then.
+/// Lets go of what is due, from where it is then to where its target is then.
 pub(super) fn launch(
     time: Res<Time>,
     places: Query<&GlobalTransform>,
-    mut shots: Query<(Entity, &mut Shot, Has<DelayedEffect>)>,
+    mut shots: Query<(Entity, &mut Shot)>,
     mut commands: Commands,
 ) {
-    for (object, mut shot, _) in &mut shots {
+    for (object, mut shot) in &mut shots {
         if !shot.wait.tick(time.delta()).is_finished() {
             continue;
         }
         let mut object = commands.entity(object);
-        let Some((flight, rotation)) = Flight::of(&shot, &places) else {
+        let Some((place, flight)) = shot.leaves(&places) else {
             object.despawn();
             continue;
         };
-        let place = Transform::from_translation(flight.from)
-            .with_rotation(rotation)
-            .with_scale(SRO_MIRROR);
-        object.remove::<(ChildOf, Shot, TimedEffect)>().insert((
-            place,
-            flight,
-            Visibility::Visible,
-        ));
+        object.remove::<(ChildOf, Shot)>();
+        object.insert((place, Visibility::Visible));
+        if let Some(arrow) = shot.arrow.take() {
+            object.insert(arrow);
+        }
+        if let Some(flight) = flight {
+            object.remove::<(HeldFor, OverHead, AimedBoneEffect)>();
+            object.remove::<(TimedEffect, OneShotCastEffect)>();
+            object.insert(flight);
+        }
     }
 }
 
-/// Moves what flies. Where it lands it bursts, sounds and shakes the view, and stays until
-/// what glows on it has ended.
+/// Moves what flies. Where it lands it bursts, sounds and shakes the view.
 pub(super) fn fly(
     time: Res<Time>,
     mut flights: Query<(Entity, &mut Flight, &mut Transform)>,
-    children: Query<&Children>,
-    glowing: Query<&EffectInstance>,
-    effects: Res<Assets<JMXVEFF>>,
+    places: Query<&GlobalTransform>,
+    ends: Ends,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
@@ -173,30 +203,94 @@ pub(super) fn fly(
         }
         place.translation = flight.to;
         let row = &flight.row;
-        if let Some(sound) = &row.arrival_sound {
-            sound_in(0.0, flight.caster, sound, &mut commands);
-        }
-        if let Some(shake) = row.arrival_shake.filter(|_| flight.shakes_view) {
-            shake_in(0.0, flight.caster, shake, &mut commands);
+        // Heard at who sent it.
+        if places.contains(flight.caster) {
+            if let Some(sound) = &row.arrival_sound {
+                sound_in(0.0, flight.caster, sound, &mut commands);
+            }
+            if let Some(shake) = row.arrival_shake.filter(|_| flight.shakes_view) {
+                shake_in(0.0, flight.caster, shake, &mut commands);
+            }
         }
         if let Some(burst) = &row.impact_efp {
-            let [from, to] = [flight.from, flight.to];
-            spawn_impact_effect(&mut commands, &asset_server, burst, from, to, 0.0);
+            let looks = places.get(flight.caster).map(GlobalTransform::rotation);
+            let looks = looks.unwrap_or(place.rotation);
+            spawn_impact_effect(&mut commands, &asset_server, burst, looks, flight.to, 0.0);
         }
+        commands.entity(object).remove::<Flight>();
+        ends.end(object, row.fade[1], &mut commands);
+    }
+}
+
+/// How an object of a skill ends.
+#[derive(SystemParam)]
+pub(super) struct Ends<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    glowing: Query<'w, 's, &'static EffectInstance>,
+    effects: Res<'w, Assets<JMXVEFF>>,
+}
+
+impl Ends<'_, '_> {
+    /// What glows on `object` plays out, and goes with it when the last of it is gone. If
+    /// `fade` is more than 0 it fades in so many milliseconds instead, and below 0 it goes at
+    /// once.
+    pub(super) fn end(&self, object: Entity, fade: i32, commands: &mut Commands) {
+        let on_it = self.children.iter_descendants(object);
+        let glows = std::iter::once(object).chain(on_it);
+        let glows = glows.filter_map(|on_it| Some((on_it, self.glowing.get(on_it).ok()?)));
         let mut rest = 0.0_f32;
-        let on_it = children.iter_descendants(object);
-        for on_it in std::iter::once(object).chain(on_it) {
-            let Ok(glow) = glowing.get(on_it) else {
-                continue;
-            };
-            rest = rest.max(effects.get(&glow.handle).map_or(0.0, effect_oneshot_secs));
-            commands.entity(on_it).insert(EndingEffect);
+        for (glow, effect) in glows.filter(|_| fade >= 0) {
+            let mut glow = commands.entity(glow);
+            if fade > 0 {
+                rest = fade as f32 / 1000.0;
+                glow.insert(EffectFade::out(rest));
+            } else {
+                let effect = self.effects.get(&effect.handle);
+                rest = rest.max(effect.map_or(0.0, effect_oneshot_secs));
+                glow.insert(EndingEffect);
+            }
         }
         let mut object = commands.entity(object);
-        if rest > 0.0 && row.fade[1] >= 0 {
-            object.remove::<Flight>().insert(TimedEffect::new(rest));
+        if rest > 0.0 {
+            object.insert(TimedEffect::new(rest));
         } else {
             object.despawn();
         }
+    }
+}
+
+/// The trail and the power of its skill, which an arrow gets once its model is there.
+#[derive(Component, Clone)]
+pub struct Arrow {
+    pub tail: Option<String>,
+    pub force: Option<String>,
+    /// The seconds that the trail takes to show.
+    pub fades_in: f32,
+}
+
+pub(super) fn dress_arrows(
+    arrows: Query<(Entity, &Arrow, Option<&SkeletonBinding>), With<SpawnedFromResource>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    for (model, arrow, skeleton) in &arrows {
+        let tip = skeleton.and_then(|skeleton| skeleton.bones.get("Bone01"));
+        for (efp, fades_in) in [(&arrow.tail, arrow.fades_in), (&arrow.force, 0.0)] {
+            let Some(efp) = efp else { continue };
+            let mut glow = commands.spawn((
+                Name::new(format!("arrow effect: {efp}")),
+                DelayedEffect {
+                    handle: asset_server.load(format!("particles://{efp}")),
+                    timer: Timer::default(),
+                },
+                Transform::default(),
+                Visibility::Inherited,
+                ChildOf(tip.copied().unwrap_or(model)),
+            ));
+            if fades_in > 0.0 {
+                glow.insert(EffectFade::r#in(fades_in));
+            }
+        }
+        commands.entity(model).remove::<Arrow>();
     }
 }
