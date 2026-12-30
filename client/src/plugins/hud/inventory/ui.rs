@@ -41,6 +41,7 @@ use crate::core::keys::{FixedKey, FixedKeys};
 use crate::net::out::NetOut;
 use crate::plugins::cursor::Carried;
 use crate::plugins::hud::collection;
+use crate::plugins::hud::cooldown::clock;
 use crate::plugins::hud::cos::carry::CosBag;
 use crate::plugins::hud::exchange::carry::Offer;
 use crate::plugins::hud::flipbook::Flipbook;
@@ -672,10 +673,11 @@ fn spawn_inventory_panel(
                 .observe(on_slot_press)
                 .observe(on_slot_release)
                 .with_children(|cell| {
-                    // glow behind, icon on top, count and badge above that
-                    // icon, then its animated edge on top, then the count
+                    // icon, then its animated edge on top, then the clock of
+                    // its wait, then the count
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
+                    cell.spawn(clock(asset_server));
                     cell.spawn(SlotMark::default());
                     cell.spawn(StackCount::default());
                 });

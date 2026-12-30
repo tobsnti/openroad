@@ -21,6 +21,7 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::community::model::CommunityState;
+use crate::plugins::hud::cooldown::{clock, Countdown};
 use crate::plugins::hud::cos_command::companion_art;
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
@@ -316,7 +317,7 @@ fn spawn_bar_content(
     ))
     .observe(on_slot_press)
     .observe(on_slot_release)
-    .with_children(|cell| spawn_slot_icon(cell, fonts, asset_server));
+    .with_children(|cell| spawn_slot_icon(cell, asset_server));
     for (column, x) in SLOT_XS.iter().enumerate() {
         bar.spawn((
             UbSlotCell(column as u8),
@@ -327,7 +328,7 @@ fn spawn_bar_content(
         .observe(on_slot_click)
         .observe(on_slot_drag)
         .observe(on_slot_release)
-        .with_children(|cell| spawn_slot_icon(cell, fonts, asset_server));
+        .with_children(|cell| spawn_slot_icon(cell, asset_server));
     }
 
     // key badges over the slots' bottom-right corners
@@ -417,11 +418,7 @@ fn clip_node(rect: (f32, f32, f32, f32), s: f32) -> Node {
     }
 }
 
-fn spawn_slot_icon(
-    cell: &mut ChildSpawnerCommands,
-    fonts: &FontAssets,
-    asset_server: &AssetServer,
-) {
+fn spawn_slot_icon(cell: &mut ChildSpawnerCommands, asset_server: &AssetServer) {
     cell.spawn((
         UbSlotIcon,
         over_slot(),
@@ -433,33 +430,8 @@ fn spawn_slot_icon(
         Visibility::Hidden,
         Pickable::IGNORE,
     ));
-    // cooldown countdown, centered over the icon (see hud/cooldown.rs)
-    cell.spawn((
-        crate::plugins::hud::cooldown::CooldownOverlay,
-        Node {
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            ..over_slot()
-        },
-        // the original's clock sweep; the frame is picked per-frame in
-        // hud/cooldown.rs
-        crate::plugins::hud::cooldown::wedge_image(&asset_server),
-        Visibility::Hidden,
-        Pickable::IGNORE,
-    ))
-    .with_children(|overlay| {
-        overlay.spawn((
-            crate::plugins::hud::cooldown::CooldownText,
-            Text::new(""),
-            TextFont {
-                font: fonts.nine.clone().into(),
-                font_size: FontSize::Px(text_px(TEXT_FONT_SIZE, hud_scale())),
-                ..default()
-            },
-            TextColor(Color::WHITE),
-            Pickable::IGNORE,
-        ));
-    });
+    cell.spawn(clock(asset_server))
+        .with_child(Countdown::default());
     cell.spawn(SlotMark::default());
     cell.spawn(StackCount::default());
 }
