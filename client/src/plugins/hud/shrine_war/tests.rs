@@ -28,6 +28,7 @@ use crate::plugins::error_text::refusals_told;
 use crate::plugins::hud::focus::HudWindow;
 use crate::plugins::hud::npc_dialog::model::{DialogPage, NpcDialogState};
 use crate::plugins::hud::npc_dialog::ui::{DialogLine, NpcSpeechScroll};
+use crate::plugins::hud::system_message::model::SystemMessageLine;
 use crate::plugins::hud::window_smoke::{hud_app, reached};
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
 use crate::plugins::textdata::{
@@ -530,6 +531,37 @@ fn the_menu_of_another_npc_has_not() {
     let npc = spawn_npc(&mut app);
     talk_to(&mut app, npc, "NPC_CH_DOCTOR");
     assert_eq!(talk_lines(&mut app).1, ["1. End conversation."]);
+}
+
+/// Every credit of a quest of the war is a line in the words of the data. No other kind of the
+/// packet is.
+#[test]
+fn the_player_reads_what_a_quest_of_the_war_earned() {
+    let (mut app, _server) = game();
+    let words = [(
+        "UIIT_STT_EGYPT_AP_POINT_RECOVER_RESULT",
+        "%d points of the war",
+    )];
+    app.world_mut().resource_mut::<Tables>().ui_strings = ClientUiStrings::from_rows(&words);
+    let before = app.world().resource::<SystemMessageLog>().len();
+    for update in [
+        CharacterPointsUpdate::Kind16 { value: 25 },
+        CharacterPointsUpdate::Other { kind: 17 },
+        CharacterPointsUpdate::Kind16 { value: 40 },
+    ] {
+        app.world_mut().write_message(update);
+    }
+    app.update();
+    let log = app.world().resource::<SystemMessageLog>();
+    let told: Vec<_> = log.iter().skip(before).cloned().collect();
+    let line = |text: &str| SystemMessageLine {
+        class: None,
+        text: text.to_string(),
+    };
+    assert_eq!(
+        told,
+        [line("25 points of the war"), line("40 points of the war")]
+    );
 }
 
 /// From thirty players on, the gates of the desert tell how they are split: the share of the

@@ -271,6 +271,10 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                environment::options::apply_shadow_detail_option carries it \
                into the Sun on every change, in PBR mode only, which is what \
                lets the Video pane's Shadow Detail row drop its restart note. \
+               `shadows.circle` is live in every mode: \
+               shadow_circle::place_circles reads it each frame, so the row's \
+               Nothing and Circle steps (circle off and on) need no PBR, and \
+               its Detail step is `enabled` on top. \
                `water.reflection` is the same arrangement one tier down: \
                water.quality picks the tier once, at terrain setup \
                (map::setup_terrain_mesh), while inside the high tier \

@@ -77,6 +77,15 @@ pub fn skill_points_changed(change: i64, ui: &ClientUiStrings) -> String {
     format_template(template, &[&change.unsigned_abs().to_string()])
 }
 
+/// The points that a quest of the war for the shrines earned. The line has no class.
+pub fn war_points_gained(points: u32, ui: &ClientUiStrings) -> String {
+    let template = ui.get_or(
+        "UIIT_STT_EGYPT_AP_POINT_RECOVER_RESULT",
+        "[%d]of AP points gained.",
+    );
+    format_template(template, &[&points.to_string()])
+}
+
 fn acquired(template: &str, args: &[&str]) -> SystemMessageLine {
     SystemMessageLine {
         class: Some(SystemMessageClass::Acquisition),
