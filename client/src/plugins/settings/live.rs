@@ -231,7 +231,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                `objects.animate` and `view.character_distance` are live \
                (environment::lens_flare, effects::apply_effect_quality, \
                animation_culling, map::view_range::cull_distant_characters); \
-               so is `fireworks` (environment::fireworks reads it each frame). \
+               so are `fireworks` and `weather.snow_cover` \
+               (environment::fireworks and environment::snow_cover::settle \
+               read them each frame). \
                `animation_lod` is live too (animation_lod reads it each \
                frame); `gpu_only_culling` reaches regions loaded afterwards \
                (gpu_culling). \

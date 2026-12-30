@@ -56,7 +56,8 @@ pub(super) fn show_used_items(
             continue;
         };
         if matches!(item.type_ids(), Some((3, 3, 6, _))) {
-            firework::light(item, place, &asset_server, &mut commands);
+            let carrier = firework::light(item.code_name(), place, &mut commands);
+            firework::show_model(item, carrier, &asset_server, &mut commands);
             continue;
         }
         let body = children.and_then(|of| of.iter().find(|child| skeletons.contains(*child)));
