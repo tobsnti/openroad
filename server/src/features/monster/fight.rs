@@ -20,7 +20,6 @@ use packets::agent::job::Job;
 use packets::region::is_dungeon;
 
 use super::{characters_in, detour, raid, set_out, special, ASIDE};
-use crate::features::buff::api as buff;
 use crate::features::combat::api as combat;
 use crate::monster::{rest, Monster};
 use crate::nest::Tactics;
@@ -445,7 +444,6 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let reaches = gap.trunc() <= reach && level && (walks || !moving);
     if skill.is_for_itself() || reaches {
         world.halt_monster(uid);
-        buff::acts(world, uid);
         if skill.is_for_itself() || skill.helps {
             special::cast(world, uid, &skill, None);
         } else {

@@ -38,6 +38,7 @@ mod tests;
 mod transport;
 
 use packets::agent::ingame::EmoteUpdate;
+use packets::agent::ingame::{BODY_STATE_INVISIBLE, BODY_STATE_STEALTH};
 use packets::agent::pet::{PetActionRequest, EMOTE_CHARM};
 use packets::Packet;
 
@@ -115,6 +116,14 @@ fn beside(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
 /// The same, if an item called it: a pet, and no transport or mercenary.
 fn own(world: &World, uid: u32, pet: u32) -> Option<&Companion> {
     beside(world, uid, pet).filter(|pet| pet.kind.is_pet())
+}
+
+/// Whether the character `uid` hides by a skill.
+fn hides(world: &World, uid: u32) -> bool {
+    matches!(
+        world.body_state(uid),
+        BODY_STATE_STEALTH | BODY_STATE_INVISIBLE
+    )
 }
 
 /// The code of the first of `refusals` that applies.

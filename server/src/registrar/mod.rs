@@ -69,6 +69,8 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     stirs: Vec<Hook>,
+    deeds: Vec<Hook>,
+    talks: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
@@ -664,6 +666,17 @@ impl Registrar {
     /// [F OpenVSRO, e404152d5].
     pub fn on_stir(&mut self, hook: fn(&mut World, uid: u32)) {
         self.stirs.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that strikes or casts, or sends its pet
+    /// to [F OpenVSRO, e404152d5].
+    pub fn on_deed(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.deeds.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose client asks to talk to an NPC.
+    pub fn on_talk(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.talks.push(hook);
     }
 
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
@@ -1405,6 +1418,22 @@ impl World {
     /// ([`Registrar::on_stir`]).
     pub(crate) fn stir(&mut self, uid: u32) {
         for hook in &self.registrar().stirs {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` strikes or casts, or sends its pet to
+    /// ([`Registrar::on_deed`]).
+    pub(crate) fn deed(&mut self, uid: u32) {
+        for hook in &self.registrar().deeds {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` asks to talk to an NPC
+    /// ([`Registrar::on_talk`]).
+    pub(crate) fn talk(&mut self, uid: u32) {
+        for hook in &self.registrar().talks {
             hook(self, uid);
         }
     }

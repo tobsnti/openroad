@@ -13,7 +13,6 @@ use packets::Packet;
 use super::follow::{away, run, LOOK_STEPS, TOO_FAR};
 use super::{captive, growth, mercenary, own, pets, transport};
 use crate::companion::Task;
-use crate::features::buff::api as buff;
 use crate::features::combat::api as combat;
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
@@ -51,7 +50,7 @@ pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
         return pets::tell(world, uid, Packet::PetActionResponse(refused));
     }
     world.companion_mut(pet).expect("just seen").task = Task::Fights(target);
-    buff::acts(world, uid);
+    world.deed(uid);
 }
 
 /// Who lost its last HP dies, and a body that lay there long enough goes.

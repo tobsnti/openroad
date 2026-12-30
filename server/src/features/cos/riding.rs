@@ -14,8 +14,7 @@ use packets::agent::prelude::MovementRequest;
 use packets::region::is_dungeon;
 use packets::Packet;
 
-use super::{beside, first_of, transport};
-use crate::features::buff::api as buff;
+use super::{beside, first_of, hides, transport};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{dismount, face, go, motion, mount, Motion};
 use crate::mount::Mount;
@@ -139,7 +138,7 @@ fn may_get_on(world: &World, uid: u32, named: u32) -> Result<(), u16> {
             worn_suit(world.refdata(), character) == Some(Job::Hunter),
             NOT_FOR_HUNTERS,
         ),
-        (buff::hides(world, uid), HIDES),
+        (hides(world, uid), HIDES),
         (!on_foot.is_some_and(|cos| is_near(cos.position)), TOO_FAR),
     ])
 }

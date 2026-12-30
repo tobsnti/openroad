@@ -5,8 +5,9 @@
 //! at them who does not see them [F OpenVSRO, e404152d5].
 
 use packets::agent::ingame::{
-    CloseTalkResponse, EntityStateUpdate, BODY_STATE_BERSERK, BODY_STATE_GM_INVISIBLE,
-    BODY_STATE_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH, STATE_KIND_BODY,
+    CloseTalkResponse, EntityStateUpdate, SelectEntityRequest, BODY_STATE_BERSERK,
+    BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BODY_STATE_NONE, BODY_STATE_STEALTH,
+    STATE_KIND_BODY,
 };
 use packets::Packet;
 use sro_textdata::skilldata::Veil;
@@ -18,6 +19,12 @@ use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.dimension("body", body);
+    r.on_deed(|world, uid| end(world, uid, |b| b.buff.ends_by_acts));
+    r.on_talk(|world, uid| end(world, uid, |b| b.buff.hides.is_some()));
+    r.bars_request::<SelectEntityRequest>(|world, uid, request| {
+        let seen = request.unique_id;
+        (seen != uid && !finds(world, uid, seen)).then(Vec::new)
+    });
     r.monster_look(|world, uid, shown| {
         if let Some(state) = &mut shown.state {
             state.body_state = body(world, uid);
@@ -68,11 +75,6 @@ pub(crate) fn finds(world: &World, seer: u32, seen: u32) -> bool {
     sees(world, seer, seen) || world.comrades(seer).contains(&seen)
 }
 
-/// Whether `uid` is hidden, from whomever.
-pub(crate) fn hides(world: &World, uid: u32) -> bool {
-    veil(world, uid).is_some()
-}
-
 /// `uid` hides now: who sees it is told, and who has it selected has it no longer, told as if
 /// that had closed a menu (0xB04B) [F OpenVSRO, e404152d5].
 pub(super) fn begins(world: &mut World, uid: u32) {
@@ -94,14 +96,4 @@ pub(super) fn tell(world: &mut World, uid: u32) {
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityStateUpdate(state));
-}
-
-/// `uid` strikes or casts, or sends its pet to, which ends what [`Buff::ends_by_acts`].
-pub(crate) fn acts(world: &mut World, uid: u32) {
-    end(world, uid, |b| b.buff.ends_by_acts);
-}
-
-/// `uid` hides no longer.
-pub(crate) fn unveil(world: &mut World, uid: u32) {
-    end(world, uid, |b| b.buff.hides.is_some());
 }

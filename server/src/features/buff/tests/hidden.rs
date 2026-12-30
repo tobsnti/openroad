@@ -5,7 +5,7 @@ use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{SelectEntityRequest, BODY_STATE_NONE, BODY_STATE_STEALTH};
 use sro_textdata::skilldata::Veil;
 
-use crate::features::buff::api::{struck, unveil};
+use crate::features::buff::api::struck;
 use crate::features::buff::cast::running;
 use crate::features::combat::api::{barred, engage, stands};
 use crate::features::testing::fight::{arena, cast, hide, learn_one, HIDING, MANGNYANG};
@@ -128,7 +128,7 @@ fn a_hit_or_an_act_ends_the_hiding() {
             send(world, a, cast(9384));
             steps(world, 5);
         },
-        |world, _, hero| unveil(world, hero),
+        |world, _, hero| world.talk(hero),
     ];
     for end in ends {
         let (mut world, [(a, hero), _]) = two(&[HIDING, DETECT]);

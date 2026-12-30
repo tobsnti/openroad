@@ -182,7 +182,7 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     music::begins(world, uid, buff);
-    hidden::acts(world, uid);
+    world.deed(uid);
     casting::cool(world, uid, &buff.cast);
     announce(world, uid, buff, target)
 }

@@ -699,7 +699,7 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
 /// chain's next step without one under that of the step before
 /// [F OpenVSRO, e404152d5].
 fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
-    buff::acts(world, uid);
+    world.deed(uid);
     let now = world.steps();
     let instance = world.next_action();
     let chained = attack.imbue.filter(|_| attack.skill.is_some());
