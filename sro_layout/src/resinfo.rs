@@ -260,7 +260,8 @@ pub fn parse_sections(lines: &[String]) -> Vec<Section> {
 
     for (index, line) in lines.iter().enumerate() {
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+        // `//` starts a comment line of our own layout files (`or_*.txt`)
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
             continue;
         }
         // 1-based, and the caller strips the "Interface Text" header line

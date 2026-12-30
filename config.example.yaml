@@ -610,11 +610,11 @@ hud:
   hide_statup_when_empty: true
   # Milliseconds per frame of the animated item-icon overlays — the sweep on
   # Seal-grade and Nasrun items, and the summoned-COS marker
-  # (icon/item/etc/icon_edge_*.ddj). The sheets are real art and their grids are
-  # measured, but NO resinfo control references them, so the original's cadence
-  # lives in its code and is unrecoverable — hence a knob, not a constant.
-  # Lower is faster; 0 freezes on the first frame.
-  icon_effect_frame_ms: 50.0
+  # (icon/item/etc/icon_edge_*.ddj). Left out, each runs at the Speed of its
+  # control in assets/ui/layout/or_slot.txt: NO resinfo control references
+  # these sheets, so the original's cadence lives in its code and is
+  # unrecoverable. Lower is faster; 0 freezes on the first frame.
+  # icon_effect_frame_ms: 50.0
   # How long the quickslot arm ring (ub_slot_arrow.ddj, GDR_QS_INIDCTION) stays
   # on the last-used slot before fading out and disarming it. The ring is real
   # vanilla art but no resinfo control carries a dwell, so the original's timing

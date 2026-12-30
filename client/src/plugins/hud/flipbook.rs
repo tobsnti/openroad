@@ -1,6 +1,5 @@
 //! The resinfo grammar's sprite-sheet animation lives in [`sro_ui::flipbook`].
-//! The windows here that draw a sheet themselves (the low-vitals warnings, the
-//! slot and alchemy glows, the inventory's icon effect) describe it with its
-//! [`Flipbook`].
+//! The windows here that draw a sheet themselves read it from a layout file of
+//! ours as a [`Sheet`], or still describe it in code with a [`Flipbook`].
 
-pub use sro_ui::flipbook::Flipbook;
+pub use sro_ui::flipbook::{Flipbook, Sheet};
