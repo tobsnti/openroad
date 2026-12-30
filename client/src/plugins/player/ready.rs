@@ -11,7 +11,7 @@ use crate::assets::ban::BanAsset;
 use crate::assets::bsk::BskAsset;
 use crate::assets::bsr::resource::{SroResource, ANIM_TYPE_READY};
 use crate::commands::{AnimationLibrary, SpawnedFromResource};
-use crate::plugins::combat::{AttackSwingStarted, DamagePopup};
+use crate::plugins::combat::DamagePopup;
 use crate::plugins::cos::CosEntity;
 use crate::plugins::map::objects::SharedClips;
 use crate::plugins::net::entities::RemoteEntity;
@@ -39,7 +39,6 @@ pub(super) fn plugin(app: &mut App) {
 /// A skill with a loop to wait in before it goes off makes no one ready.
 fn get_ready(
     time: Res<Time>,
-    mut blows: MessageReader<AttackSwingStarted>,
     mut skills: MessageReader<SkillSwingStarted>,
     mut popups: MessageReader<DamagePopup>,
     mut hits: Local<Vec<(Entity, f32)>>,
@@ -51,10 +50,9 @@ fn get_ready(
         let figure = figures.get(who);
         figure.is_ok_and(|(own, kind)| own || kind == Some(&RemoteEntity::Player))
     };
-    let blows = blows.read().map(|blow| blow.owner);
     let skills = skills.read().filter(|skill| !skill.waits);
-    let strikers = blows
-        .chain(skills.map(|skill| skill.owner))
+    let strikers = skills
+        .map(|skill| skill.owner)
         .filter(|&who| is_player(who) || companions.contains(who));
 
     let popups = popups.read().filter(|popup| is_player(popup.anchor));
@@ -151,7 +149,6 @@ mod tests {
             .init_resource::<Assets<SroResource>>()
             .init_resource::<Assets<BskAsset>>()
             .init_resource::<Assets<BanAsset>>()
-            .add_message::<AttackSwingStarted>()
             .add_message::<SkillSwingStarted>()
             .add_message::<DamagePopup>()
             .add_message::<EmoteUpdate>()
@@ -174,12 +171,25 @@ mod tests {
         app.update();
     }
 
-    fn strikes(app: &mut App, owner: Entity) {
-        app.world_mut().write_message(AttackSwingStarted {
+    fn uses_a_skill(app: &mut App, owner: Entity, waits: bool) {
+        app.world_mut().write_message(SkillSwingStarted {
             owner,
             wrapper: owner,
-            skill: None,
+            skill_id: None,
+            codename: String::new(),
+            charge_secs: 0.0,
+            hit_times: Vec::new(),
+            duration_secs: 0.0,
+            waits,
+            target: None,
+            flying_speed: None,
+            instance: None,
+            flight_secs: 0.0,
         });
+    }
+
+    fn strikes(app: &mut App, owner: Entity) {
+        uses_a_skill(app, owner, false);
     }
 
     fn is_ready(app: &mut App, who: Entity) -> bool {
@@ -309,20 +319,7 @@ mod tests {
         let mut app = app();
         let owner = app.world_mut().spawn(Player).id();
         for waits in [true, false] {
-            app.world_mut().write_message(SkillSwingStarted {
-                owner,
-                wrapper: owner,
-                skill_id: None,
-                codename: String::new(),
-                charge_secs: 0.0,
-                hit_times: Vec::new(),
-                duration_secs: 0.0,
-                waits,
-                target: None,
-                flying_speed: None,
-                instance: None,
-                flight_secs: 0.0,
-            });
+            uses_a_skill(&mut app, owner, waits);
             assert_eq!(is_ready(&mut app, owner), !waits);
         }
     }

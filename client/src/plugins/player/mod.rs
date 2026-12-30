@@ -3015,6 +3015,7 @@ fn revive_player_animation(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::plugins::skills::cast::OnlineSwingSpec;
 
     /// A weapon swap must invalidate the clip set. Before this the set was
     /// built once and never compared against the stance the character wanted,

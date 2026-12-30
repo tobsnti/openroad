@@ -23,7 +23,6 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
 use super::hit_sounds::Fighter;
-use super::AttackSwingStarted;
 use crate::assets::efp::format::EeResource;
 use crate::assets::textdata::skilleffect::Afterimage;
 use crate::commands::attach::WornBy;
@@ -72,8 +71,7 @@ fn follow_blades(
     time: Res<Time>,
     enabled: Res<EffectsEnabled>,
     tables: Res<Tables>,
-    mut blows: MessageReader<AttackSwingStarted>,
-    mut casts: MessageReader<SkillSwingStarted>,
+    mut swings: MessageReader<SkillSwingStarted>,
     fighters: Query<Fighter>,
     clips: Query<Ref<OneShotAttack>, Without<KnockedDown>>,
     blades: Query<(Entity, &SkeletonBinding, Option<&WornBy>)>,
@@ -81,16 +79,10 @@ fn follow_blades(
     shown: Query<&InheritedVisibility>,
     mut streaks: ResMut<Streaks>,
 ) {
-    let blows = blows.read().map(|blow| {
-        let skill = blow.skill.and_then(|skill| tables.skill_data.look(skill));
-        (blow.owner, blow.wrapper, skill.unwrap_or_default())
-    });
-    let casts = casts
-        .read()
-        .map(|cast| (cast.owner, cast.wrapper, cast.codename.as_str()));
     let row = |skill: &str| Some(&tables.skill_effects.get(skill)?.aniset);
-    for (owner, body, skill) in blows.chain(casts) {
-        let (Ok(fighter), Ok(clip)) = (fighters.get(owner), clips.get(body)) else {
+    for swing in swings.read() {
+        let (body, skill) = (swing.wrapper, swing.codename.as_str());
+        let (Ok(fighter), Ok(clip)) = (fighters.get(swing.owner), clips.get(body)) else {
             continue;
         };
         // A power has no clip of its own: who calls one in a dance dances on.
@@ -112,7 +104,7 @@ fn follow_blades(
             let [Some(&grip), Some(&tip)] = BONES.map(|bone| skeleton.bones.get(bone)) else {
                 continue;
             };
-            // The echo of a predicted blow only tells what it is.
+            // A power called in the middle of a blow only colours the rest of it.
             let same = streaks
                 .0
                 .remove(&piece)
@@ -262,19 +254,11 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::assets::textdata::skilldata::SkillData;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
-    use crate::plugins::combat::hit_sounds::tests::{line, runs, SMASH};
-    use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects};
-
-    const THROW: u32 = 4;
+    use crate::plugins::combat::hit_sounds::tests::{line, runs};
+    use crate::plugins::textdata::ClientSkillEffects;
 
     fn tables() -> Tables {
-        let skill = |id, code, group| line(118, &[(1, id), (3, code), (5, group)]);
-        let skills = [
-            skill("3", "SMASH_A_01", "SMASH_A"),
-            skill("4", "THROW_A_01", "THROW_A"),
-        ];
         let streak = |name, priority, hides, texture| {
             let cells = [(0, "1"), (2, name), (3, priority), (5, hides)];
             let look = [(15, "100"), (16, "200,255,255,255"), (18, texture)];
@@ -287,9 +271,6 @@ mod tests {
             streak("POWER_A", "2", "0", "Power.ddj"),
         ];
         Tables {
-            skill_data: ClientSkillData::from_data(
-                SkillData::parse_shard(&skills.join("\n")).unwrap(),
-            ),
             skill_effects: ClientSkillEffects::from_table(
                 parse_skilleffect(&effects.join("\n")).unwrap(),
             ),
@@ -321,7 +302,6 @@ mod tests {
             .init_resource::<EffectsEnabled>()
             .init_resource::<EffectAdditiveIntensity>()
             .init_resource::<EffectLdrAdditive>()
-            .add_message::<AttackSwingStarted>()
             .add_message::<SkillSwingStarted>()
             .insert_resource(tables());
             let world = app.world_mut();
@@ -350,11 +330,20 @@ mod tests {
             body.insert(OneShotAttack(priority));
         }
 
-        fn blow(&mut self, skill: Option<u32>) {
-            self.app.world_mut().write_message(AttackSwingStarted {
+        fn swing(&mut self, skill: &str) {
+            self.app.world_mut().write_message(SkillSwingStarted {
                 owner: self.who,
                 wrapper: self.body,
-                skill,
+                skill_id: None,
+                codename: skill.to_owned(),
+                charge_secs: 0.0,
+                hit_times: Vec::new(),
+                duration_secs: 0.0,
+                waits: false,
+                target: None,
+                flying_speed: None,
+                instance: None,
+                flight_secs: 0.0,
             });
         }
 
@@ -384,7 +373,7 @@ mod tests {
     fn a_streak_follows_a_blow_and_runs_out_after_it() {
         let mut fight = Fight::new();
         fight.clip(ClipPriority::Action);
-        fight.blow(Some(SMASH));
+        fight.swing("SMASH_A");
         fight.frame(0.0);
         fight.frame(10.0);
         assert_eq!(fight.seen(), ["textures/smash.ddj"]);
@@ -398,28 +387,29 @@ mod tests {
         assert!(fight.seen().is_empty());
 
         // What begins no clip of its own leaves none in a dance.
-        fight.blow(Some(SMASH));
+        fight.swing("SMASH_A");
         fight.frame(40.0);
         fight.frame(50.0);
         assert!(fight.seen().is_empty());
     }
 
     #[test]
-    fn a_power_colours_a_blow_that_has_no_name_yet() {
+    fn a_power_colours_the_blows_and_the_rest_of_one_that_runs() {
         let mut fight = Fight::new();
         fight.clip(ClipPriority::Action);
-        fight.blow(Some(SMASH));
+        fight.swing("SMASH_A");
         fight.frame(0.0);
+        fight.swing("POWER_A");
+        fight.frame(10.0);
+        assert_eq!(fight.seen(), ["textures/power.ddj"]);
 
         let who = fight.who;
         let world = fight.app.world_mut();
         world.entity_mut(who).insert(runs("POWER_A"));
         fight.clip(ClipPriority::Action);
-        fight.blow(None);
-        fight.frame(10.0);
-        // The echo of the server names it, and the streak goes on.
-        fight.blow(Some(SMASH));
+        fight.swing("SMASH_A");
         fight.frame(20.0);
+        fight.frame(30.0);
         assert_eq!(fight.seen(), ["textures/power.ddj"]);
     }
 
@@ -427,7 +417,7 @@ mod tests {
     fn a_blade_out_of_sight_leaves_no_streak() {
         let mut fight = Fight::new();
         fight.clip(ClipPriority::Action);
-        fight.blow(Some(THROW));
+        fight.swing("THROW_A");
         fight.frame(0.0);
         fight.frame(10.0);
         assert!(fight.seen().is_empty());
@@ -436,7 +426,7 @@ mod tests {
         let world = fight.app.world_mut();
         world.entity_mut(blade).insert(InheritedVisibility::HIDDEN);
         fight.clip(ClipPriority::Action);
-        fight.blow(Some(SMASH));
+        fight.swing("SMASH_A");
         fight.frame(20.0);
         fight.frame(30.0);
         assert!(fight.seen().is_empty());
@@ -446,7 +436,7 @@ mod tests {
         world.entity_mut(blade).insert(InheritedVisibility::VISIBLE);
         world.insert_resource(EffectsEnabled(false));
         fight.clip(ClipPriority::Action);
-        fight.blow(Some(SMASH));
+        fight.swing("SMASH_A");
         fight.frame(40.0);
         fight.frame(50.0);
         assert!(fight.seen().is_empty());
