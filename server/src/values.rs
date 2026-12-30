@@ -35,6 +35,7 @@ use crate::blue;
 use crate::boosts::{Boosts, Value};
 use crate::durability::is_broken;
 use crate::refdata::RefData;
+use crate::sets;
 use crate::store::{Character, Item};
 use crate::world::World;
 
@@ -339,13 +340,14 @@ pub(crate) fn shield_defense(world: &World, uid: u32) -> f32 {
 /// not modelled [S].
 fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
     let mut worn = Worn::default();
+    let plus = sets::plus(equipment, refdata);
     for item in equipment {
         let row = i32::try_from(item.ref_id)
             .ok()
             .and_then(|id| refdata.items().get(&id));
         let Some(row) = row else { continue };
         let broken = is_broken(item, refdata);
-        let value = |stat| match row.stat_value(stat, item.variance, item.plus) {
+        let value = |stat| match row.stat_value(stat, item.variance, plus(item)) {
             Some(value) if !broken => value,
             _ => 0.0,
         };
@@ -501,6 +503,17 @@ mod tests {
         let mut broken = set(1);
         broken[3].wear = 1;
         assert_eq!(pays(&broken), 100);
+    }
+
+    /// The plus that a set adds makes its pieces better.
+    #[test]
+    fn a_set_raises_the_defense_of_its_pieces() {
+        let refdata = sets::tests::refdata();
+        let defense = |pieces| {
+            let equipment = vec![Item::one(0, sets::tests::HELMET); pieces];
+            worn(&equipment, &refdata).phy_defense
+        };
+        assert_eq!([1, 2, 6].map(defense), [200.0, 420.0, 1320.0]);
     }
 
     /// A weapon row: HR, PAtk, MAtk, PAStr and MAInt, each the least and the

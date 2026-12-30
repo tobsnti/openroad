@@ -30,6 +30,7 @@ use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
+use sro_textdata::setitem::{SetItem, SetItems};
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::{BattleRankTable, Fortress};
 use sro_textdata::skilldata::{SkillData, SkillDataRow};
@@ -690,6 +691,7 @@ pub struct RefData {
     teleports: TeleportTable,
     collection_book: CollectionBookTable,
     opt_levels: OptLevelTable,
+    sets: SetItems,
     /// What the monsters stand on; the program reads it ([`Ground::read`]).
     pub ground: Ground,
     quests: Vec<Quest>,
@@ -737,6 +739,7 @@ impl Default for RefData {
             teleports: TeleportTable::default(),
             collection_book: CollectionBookTable::default(),
             opt_levels: OptLevelTable::default(),
+            sets: SetItems::default(),
             ground: Ground::default(),
             quests: Vec::new(),
             switches: Switches::default(),
@@ -753,7 +756,8 @@ impl RefData {
     /// ([`MALL_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the two of the collection book
     /// ([`COLLECTION_FILES`]), the three of what items give for their plus
-    /// ([`OptLevelTable`]), the eight of the quests ([`QUEST_FILES`]), the three
+    /// ([`OptLevelTable`]), the two of the sets of items ([`SetItems`]), the eight of the quests
+    /// ([`QUEST_FILES`]), the three
     /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the
     /// nests ([`NEST_FILES`]), of the worlds with copies ([`gameworld::read`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
@@ -766,6 +770,7 @@ impl RefData {
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut opt_levels: [String; 3] = Default::default();
+        let mut sets: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
         let mut siege: [String; 4] = Default::default();
         let mut exported = HashMap::new();
@@ -820,6 +825,8 @@ impl RefData {
                 collection_book[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = OptLevelTable::FILES.iter().position(|file| *file == name) {
                 opt_levels[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = SetItems::FILES.iter().position(|file| *file == name) {
+                sets[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = QUEST_FILES.iter().position(|file| *file == name) {
                 quests[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = SIEGE_FILES.iter().position(|file| *file == name) {
@@ -837,6 +844,8 @@ impl RefData {
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_opt_levels(opt_levels.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_sets(sets.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_quests(quests::LISTS, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
@@ -894,6 +903,16 @@ impl RefData {
     /// What `item` gives for its plus.
     pub(crate) fn gifts(&self, item: &Item) -> Option<&Gifts> {
         self.opt_levels.of(item.ref_id, item.plus)
+    }
+
+    /// The sets of items, from the two tables of [`SetItems::FILES`] in that order.
+    pub fn add_sets(&mut self, tables: [&str; 2]) -> Result<(), LoadError> {
+        self.sets = SetItems::parse(tables)?;
+        Ok(())
+    }
+
+    pub(crate) fn set(&self, id: u32) -> Option<&SetItem> {
+        self.sets.get(id)
     }
 
     /// Where the talisman `ref_id` goes in the collection book: the number of its

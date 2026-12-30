@@ -31,9 +31,10 @@ pub struct SetGift {
     pub amount: u16,
 }
 
+/// A set, and the group of what it gives from two pieces on up to eleven, 0 for nothing.
 #[derive(Clone, Debug, PartialEq, Row)]
 #[row(files = ["refsetitemgroup.txt"], columns = 18, service)]
-struct SetRow {
+pub struct SetRow {
     id: u32,
     #[row(skip = 2)]
     name: String,

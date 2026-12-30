@@ -234,6 +234,23 @@ const RESISTS: [(&str, Ailment); 7] = [
     ("zb", Ailment::Zombie),
 ];
 
+/// The blue value of a set that is against so many states at once, also against those that
+/// nothing brings here yet [F OpenVSRO, e404152d5].
+const RESISTS_ALL: (&str, [Ailment; 9]) = (
+    "rals",
+    [
+        Ailment::Freezing,
+        Ailment::Frostbite,
+        Ailment::ElectricShock,
+        Ailment::Burn,
+        Ailment::Poison,
+        Ailment::Zombie,
+        Ailment::Sleep,
+        Ailment::Fear,
+        Ailment::Disease,
+    ],
+);
+
 /// Physical and magical hits: their bit in the first argument of `'br'` and
 /// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
 /// far attacks, are both set in all rows of the user's skilldata that a buff can
@@ -296,6 +313,12 @@ impl Boosts {
         }
         for (_, state) in RESISTS.into_iter().filter(|(tag, _)| row.is(tag)) {
             boosts.resists[state as usize].percent = u32::from(amount);
+        }
+        let (tag, states) = RESISTS_ALL;
+        if row.is(tag) {
+            for state in states {
+                boosts.resists[state as usize].percent = u32::from(amount);
+            }
         }
         if row.is(ABSORBS) {
             boosts.spared = [f32::from(amount); 2];

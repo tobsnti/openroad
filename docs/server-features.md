@@ -1085,6 +1085,17 @@ a character wears gives. So nothing has to be taken back in the second when it e
   tells who wears one that is over (0x3078).
 - One that sleeps cannot be put on, and one that is awake is neither traded nor sold at a stall.
 
+### The sets of items
+
+Who wears several pieces of a set gets more out of them. Nothing of that is kept:
+`server/src/sets.rs` counts the worn pieces of each set whenever the values of a character are
+asked for.
+
+- `RefData::set` has what a set gives from how many pieces on (`sro_textdata::setitem`). Those of
+  degree 11 raise the plus with which their own pieces count, and from four on those of armor
+  are against nine states too. The sets of weapons, of shields and of the Roc give nothing.
+- `makeitem 25445 1` to `makeitem 25450 1` make such a set of armor.
+
 ## A worn slot that is a module's
 
 Slots 0 to 12 of the inventory are worn, and `server/src/features/inventory/wearing.rs` says
