@@ -58,7 +58,9 @@ position, a size, a colour or a cut-out: those come from the layout alone. A
 window that needs one is missing a building block.
 
 `LayoutRef::File { file, section }` names a layout file directly, for our own
-layout files.
+layout files. `LayoutRef::ClassSection { class, section }` takes the file of a
+class's row and names the section, for a file that holds several windows
+(`CPSTitle`, `pstitle.txt`: `Login`, `Server`, …).
 
 Input comes back as one message, `UiCommand { ui, art }`. `ui` names the window,
 the control by its NAME, and a cell or row when there is one; `art` is a click,
@@ -86,9 +88,11 @@ An unregistered name is not opened and logs a warning. A layout file that is
 missing from the player's data is reported once, and the window is dropped.
 
 The root of a built window carries `WindowRoot(id)`. The client gives it its
-place in the order of the open windows. Escape and Enter (`HudWindow`,
-`HudDialog`) and a remembered position (`PersistedWindow`) are opted into per
-window, as for every other window.
+place in the order of the open windows. The window's first close button
+(`CIFCloseButton`) closes it, and Escape presses that button while the window
+is the foremost one (`sro_ui::focus::HudWindow`); the window writes no code for
+either. Enter (`HudDialog`) and a remembered position (`PersistedWindow`) are
+opted into per window, as for every other window.
 
 ## Where a window stands
 
@@ -105,6 +109,26 @@ original's design space, which almost all `.2dt` records lie in. The size is
 the section's; a side it leaves at `0` (all 476 sections of the original do) is
 the register's. A window that remembers its position starts where the player
 left it; the client keeps that position, not the window service.
+
+Some controls the original's program places itself, and its data leaves them
+at `0,0`. A layout file of our own gives their place by name, with
+`const PLACES: Option<&str> = Some("or_login.txt")`. In the section of that
+file that has the window's section name, a block with nothing but `Rect` is a
+placement: the control of that NAME in the original's file, at our rect
+(`sro_layout::places::place_window`). The control comes from another section of
+the original's file when the window's own lacks it, and lies behind the
+section's own controls; the login takes its window art, Connect, Exit and the
+logo from `pstitle.txt`'s `Title`. Every other block is a control of our own,
+and the section's rect is the window's. A placement whose NAME the original's
+file does not have is named in a warning. So our file copies nothing and holds
+only what is ours.
+
+`const PLACE: WindowPlace` says what a window's place counts from. `Design`,
+the default, is the design space above. `ScreenCenter` counts from the middle
+of the screen: the place is how far the window's middle stands from there
+(`or_login.txt`: `0,102`, the login's middle 102 below the screen's). It is for
+the pre-game screens, which the original places by program on whatever screen
+it has.
 
 ## Frame, title and layer
 
@@ -139,6 +163,7 @@ its resinfo class (`CIF…`).
 |---|---|---|
 | Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. A click is `Activate`, and so a `UiCommand` click. |
 | Check box | `CIFCheckBox` | A `Checkbox`. The `_on` image next to the data's `_off` image shows while the window sets `Checked`; the widget keeps no state of its own. It has the buttons' state images too; a click is `ValueChange<bool>`, a `UiCommand` toggle. |
+| Edit | `CIFEdit` | One line the player types. The control's text child is a `TextInput` with `EditableText` (one line, no line breaks), filled with the text of its key; it takes the keys and the pointer. What is typed raises no `UiCommand`: the window reads it from that child (the login's `GDR_EDIT_ID` and `GDR_EDIT_PASS`). |
 | Radio group | `CIFRadioButton` | A `RadioGroup`. The block stands for the whole group; the window adds the options as `RadioButton` children. |
 | Gauge | `CIFGauge` | No input. With `Style=0` and an image: the track, a crop that the fill drives, and the art at the track's size, which the crop cuts and never squeezes. The window sets `Gauge(share)`, 0 to 1, full by default; a `0×0` rect takes the image's size. |
 
@@ -197,6 +222,7 @@ window service's windows too, not through `UiSound`.
 |---|---|
 | `sro_ui::bind` | A window's `bind` on an empty, a full and a broken state. `missing_keys` finds every key the layout does not have. |
 | `sro_ui::command` | A control's NAME becomes its `UiRef`; a sequence of widget events becomes the same sequence of commands; a window reads only its own. |
+| `sro_layout::places` | Our section's rect is the window's; a placement brings the original's control of its name in at our rect, from another section too and behind the section's own; a full block is ours; a name the original lacks is reported. |
 | `sro_ui::windows` | Open, toggle and close; the place rule; a class finds its file and section. |
 | `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left. |
 | `sro_ui::sound` | A layout's button, activated, asks for the button family's row, and that row is in a small table of the two button rows. |
