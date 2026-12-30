@@ -307,12 +307,18 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
 /// rag.
 pub(crate) const KNIFE: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\tMOB_CH_GYO_CLON+MOB_CH_GYO\t\
     25000 350 0 1419 100/25001 1 2 3 40\t-\tITEM_QNO_CH_SOLDIER_EA1_1_02\t70\t\
-    ITEM_QNO_EU_SPECIAL_1_01\t10\t8,9,10,11\t-\t-";
+    ITEM_QNO_EU_SPECIAL_1_01\t10\t8,9,0,11,10\t-\t-\t-";
 
 /// Another, which the soldier hands over, and once more to who has none left. It calls two
 /// wolves that have a skin.
 pub(crate) const HORN: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t-\tMOB_EU_BARUSWOLF_CLON=2\t\
-    ITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t0,9,0,0\t12\t13";
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t100\t-\t0\t0,9,0,0,0\t12\t13\t-";
+
+/// One more, a snare: the soldier hands three over, and once more on another day. What steps
+/// into it gives a skin 2 of 100 times and a rag 28 times.
+pub(crate) const NET: &str = "ITEM_QNO_CH_SOLDIER_EA1_1_01=3\t-\t-\t-\t\
+    ITEM_QNO_CH_SOLDIER_EA1_1_02\t2\tITEM_QNO_EU_SPECIAL_1_01=28\t0\t0,9,10,11,8\t\
+    12\t13\t14";
 
 /// The three where the soldier wants two skins, which the hero gets with the `tool`.
 pub(crate) fn given_tool(tool: &str) -> RefData {
@@ -322,7 +328,7 @@ pub(crate) fn given_tool(tool: &str) -> RefData {
 fn with_tool(tool: &str) -> Result<RefData, String> {
     let mut tables = tables();
     tables[4] = tables[4].replace("Hunt 14 Weasel (%d)", "Collect 2 skins (%d)");
-    tables[5] += &talk(WEASELS, 7..=13);
+    tables[5] += &talk(WEASELS, 7..=14);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let tools = format!("{WEASELS}\t1\t{tool}\n");
     listed([&list, "", "", "", &tools, ""], tables)
@@ -1119,11 +1125,15 @@ fn the_list_says_what_a_tool_does() {
         calls: vec![],
         piece: 3951,
         chance: 70,
-        bad: Some(3952),
+        bad: Some(Bad {
+            item: 3952,
+            chance: 30,
+            told: text(10),
+        }),
         seconds: 10,
         elsewhere: text(8),
         enough: text(9),
-        failed: text(10),
+        failed: None,
         no_room: text(11),
     };
     let horn = Tool {
@@ -1140,16 +1150,33 @@ fn the_list_says_what_a_tool_does() {
         bad: None,
         seconds: 0,
         elsewhere: None,
-        failed: None,
         no_room: None,
         ..knife.clone()
     };
-    for (row, tool) in [(KNIFE, knife), (HORN, horn)] {
+    let net = Tool {
+        supply: Supply {
+            things: vec![(3950, 3)],
+            tomorrow: speech(WEASELS, &[14]),
+            ..horn.supply.clone()
+        },
+        calls: vec![],
+        chance: 2,
+        bad: Some(Bad {
+            item: 3952,
+            chance: 28,
+            told: text(8),
+        }),
+        failed: text(10),
+        no_room: text(11),
+        ..horn.clone()
+    };
+    for (row, tool) in [(KNIFE, knife), (HORN, horn), (NET, net)] {
         let data = given_tool(row);
         let quest = &data.quests()[0];
         assert_eq!(quest.parcel(), tool.supply.things);
-        let of_it = [Some(tool.item), Some(tool.piece), tool.bad];
-        assert!(of_it.into_iter().flatten().all(|item| quest.owns(item)));
+        let bad = tool.bad.iter().map(|bad| bad.item);
+        let mut of_it = [tool.item, tool.piece].into_iter().chain(bad);
+        assert!(of_it.all(|item| quest.owns(item)));
         let goal = &quest.goals[0];
         assert_eq!((goal.count, goal.item()), (2, Some(3951)));
         assert_eq!(goal.tool(), Some(&tool));
@@ -1159,8 +1186,9 @@ fn the_list_says_what_a_tool_does() {
         ("+MOB_CH_GYO\t", "+MOB_CH_NOBODY\t"),
         ("3 40", "3"),
         ("\t70\t", "\t-\t"),
-        ("8,9,10,11", "8,9,10"),
-        ("8,9,10,11", "8,9,10,14"),
+        ("8,9,0,11,10", "8,9,0,11"),
+        ("8,9,0,11,10", "8,9,0,11,15"),
+        ("SPECIAL_1_01", "SPECIAL_1_01=x"),
         ("\t-\t-", "\t12\t-"),
     ] {
         assert!(KNIFE.contains(said), "{said}");

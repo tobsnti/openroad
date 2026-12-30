@@ -12,7 +12,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
+    Bad, Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit,
+    HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -67,7 +68,7 @@ pub(crate) fn read(
         tables.takers.insert(quest, taker);
     }
     for line in tsv::lines(tools) {
-        let [quest, tool @ ..] = tsv::columns::<13>(line);
+        let [quest, tool @ ..] = tsv::columns::<14>(line);
         tables.tools.entry(quest).or_default().push(tool);
     }
     for line in tsv::lines(catches) {
@@ -151,7 +152,7 @@ struct Tables<'a> {
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
     trials: BTreeMap<&'a str, [&'a str; 12]>,
     takers: BTreeMap<&'a str, [&'a str; 3]>,
-    tools: BTreeMap<&'a str, Vec<[&'a str; 12]>>,
+    tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
 }
 
@@ -392,7 +393,7 @@ impl Tables<'_> {
     fn tools(&self, code: &str) -> Result<BTreeMap<u8, Tool>, String> {
         let rows = self.tools.get(code).into_iter().flatten();
         let tools = rows.map(|row| {
-            let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, again, full] =
+            let [line, item, monsters, places, calls, piece, chance, bad, seconds, texts, says @ ..] =
                 *row;
             let (name, _) = item.split_once('=').unwrap_or((item, "1"));
             let given = match listed(monsters) {
@@ -411,19 +412,27 @@ impl Tables<'_> {
             });
             let calls: Result<_, String> = calls.collect();
             let texts: Vec<&str> = texts.split(',').collect();
-            let texts: Result<[&str; 4], _> = texts.try_into();
+            let texts: Result<[&str; 5], _> = texts.try_into();
             let texts = texts.map_err(|texts| format!("{} texts of a tool", texts.len()))?;
             let text = |said: &str| (said != "0").then(|| self.key(code, said)).transpose();
-            let [elsewhere, enough, failed, no_room] = texts.map(text);
+            let [elsewhere, enough, failed, no_room, told] = texts.map(text);
+            let chance = whole(chance)?;
+            let (told, rest) = (told?, 100_u8.saturating_sub(chance));
+            let bad = listed(bad).map(|bad| {
+                let (code, share) = bad.split_once('=').unwrap_or((bad, ""));
+                let chance = if share.is_empty() { rest } else { whole(share)? };
+                let item = self.item(code)?;
+                Ok::<_, String>(Bad { item, chance, told })
+            });
             let tool = Tool {
                 item: self.item(name)?,
                 monsters: monsters?.concat(),
-                supply: self.supply(code, given, [again, full, "-"])?,
+                supply: self.supply(code, given, says)?,
                 places: places.collect::<Result<_, _>>()?,
                 calls: calls?,
                 piece: self.item(piece)?,
-                chance: whole(chance)?,
-                bad: listed(bad).map(|bad| self.item(bad)).transpose()?,
+                chance,
+                bad: bad.transpose()?,
                 seconds: whole(seconds)?,
                 elsewhere: elsewhere?,
                 enough: enough?,

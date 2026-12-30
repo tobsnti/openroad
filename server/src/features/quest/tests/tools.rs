@@ -12,13 +12,13 @@ use crate::quests::tests::{given_tool, HORN, KNIFE};
 use crate::store::{Item, BAG_START};
 use crate::walk::distance;
 
-const TOOL: u32 = 3950;
-const SKIN: u32 = 3951;
-const RAG: u32 = 3952;
+pub(super) const TOOL: u32 = 3950;
+pub(super) const SKIN: u32 = 3951;
+pub(super) const RAG: u32 = 3952;
 const POTION: u32 = 4;
 
 /// The wolves come when the hero uses the horn.
-const WOLF: u32 = 5854;
+pub(super) const WOLF: u32 = 5854;
 
 /// The knife that gives a skin so many times out of a hundred.
 fn knife(chance: u8) -> String {
@@ -112,8 +112,8 @@ fn a_work_can_give_something_else() {
     let (mut world, s, uid) = skinner(&knife(0), &[(TOOL, 1)]);
     uses(&mut world, s);
     let news = told(&mut world, s, 11);
-    assert_eq!(news[0], notice("10"));
-    assert_eq!(opcodes(&news), [0x30EC, 0xB034]);
+    assert_eq!(opcodes(&news), [0xB034, 0x30EC]);
+    assert_eq!(news[1], notice("10"));
     assert_eq!(bag(&world, uid), [(RAG, 1)]);
 }
 
@@ -240,7 +240,7 @@ fn an_npc_hands_over_its_tool_once_more() {
 /// The hero has to kill the wolves before it calls others.
 #[test]
 fn a_tool_that_there_is_once_is_not_used_up() {
-    let once = HORN.replace("\t12\t13", "\t-\t-");
+    let once = HORN.replace("\t12\t13\t", "\t-\t-\t");
     let (mut world, s, uid) = skinner(&once, &[(TOOL, 1)]);
     uses(&mut world, s);
     assert_eq!(bag(&world, uid), [(TOOL, 1)]);
