@@ -52,18 +52,14 @@ pub(super) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 
 /// Whether `seer`, a character, a companion or a monster, sees `seen` well enough to aim at
 /// it: unless that is hidden from it. What is on the hidden may show it to all, and what is
-/// on the seer lets that one see; some monsters see all [F OpenVSRO, e404152d5].
+/// on the seer lets that one see [F OpenVSRO, e404152d5].
 pub(crate) fn sees(world: &World, seer: u32, seen: u32) -> bool {
     let Some(veil) = veil(world, seen) else {
         return true;
     };
     let shown = on(world, seen).filter_map(|b| b.buff.reveals);
     let mut through = shown.chain(on(world, seer).filter_map(|b| b.buff.sees));
-    let by_nature = || {
-        let monster = world.monster(seer);
-        monster.is_some_and(|monster| monster.tactics.sees_hidden)
-    };
-    through.any(|through| through.covers(veil)) || by_nature()
+    through.any(|through| through.covers(veil))
 }
 
 /// Whether the character `seer` finds the character `seen`, to select it or to help it: it

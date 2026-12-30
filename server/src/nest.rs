@@ -52,10 +52,6 @@ pub struct Nest {
     pub champions: Option<(u32, Tactics)>,
 }
 
-/// The bit of `AdditionOptionFlag` of those that see the hidden, 15 rows [F OpenVSRO,
-/// e404152d5].
-const SEES_HIDDEN: u32 = 0x200;
-
 /// How the monsters of a nest behave.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tactics {
@@ -70,8 +66,6 @@ pub struct Tactics {
     pub sight: f32,
     /// Whether it attacks of itself who comes in sight.
     pub aggressive: bool,
-    /// Whether it sees the hidden.
-    pub sees_hidden: bool,
     /// Whether it goes after its target however far that gets, unless its second one is in
     /// its reach.
     pub relentless: bool,
@@ -91,7 +85,6 @@ impl Tactics {
             chase: row.pursuit_range as f32,
             sight: row.sight as f32,
             aggressive: matches!(row.aggression, 0 | 3),
-            sees_hidden: row.options & SEES_HIDDEN != 0,
             relentless: matches!(row.id, 33 | 63 | 113),
         }
     }
@@ -159,7 +152,6 @@ impl Default for Tactics {
             chase: 500.0,
             sight: 0.0,
             aggressive: false,
-            sees_hidden: false,
             relentless: false,
         }
     }

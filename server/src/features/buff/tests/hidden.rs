@@ -5,7 +5,7 @@ use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{SelectEntityRequest, BODY_STATE_NONE, BODY_STATE_STEALTH};
 use sro_textdata::skilldata::Veil;
 
-use crate::features::buff::api::{sees, struck, unveil};
+use crate::features::buff::api::{struck, unveil};
 use crate::features::buff::cast::running;
 use crate::features::combat::api::{barred, engage, stands};
 use crate::features::testing::fight::{arena, cast, hide, learn_one, HIDING, MANGNYANG};
@@ -86,16 +86,6 @@ fn a_search_shows_the_hidden_to_all() {
     assert!(stands(&world, mob, hero).is_some());
     let on = [hero, mob, foe].map(|uid| running(&world, uid).len());
     assert_eq!(on, [2, 1, 0]);
-}
-
-#[test]
-fn some_monsters_see_the_hidden_by_nature() {
-    let (mut world, [(a, hero), _]) = two(&[HIDING]);
-    let mob = world.monsters().next().unwrap().0;
-    hide(&mut world, a);
-    assert!(!sees(&world, mob, hero));
-    world.monster_mut(mob).unwrap().tactics.sees_hidden = true;
-    assert!(sees(&world, mob, hero));
 }
 
 /// Of the same kind and of its level at least [F OpenVSRO, e404152d5].
