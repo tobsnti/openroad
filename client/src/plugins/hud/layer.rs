@@ -46,8 +46,10 @@ pub const NOTICE: GlobalZIndex = above(QUESTION);
 pub const TOOLTIP: GlobalZIndex = above(NOTICE);
 /// What hangs at the pointer.
 pub const DRAGGED: GlobalZIndex = above(TOOLTIP);
+/// What a bomb leaves on the screen. It covers everything of the game.
+pub const SPLAT: GlobalZIndex = above(DRAGGED);
 /// What belongs to the program and not to the game: menu, options, leaving.
-pub const SYSTEM: GlobalZIndex = above(DRAGGED);
+pub const SYSTEM: GlobalZIndex = above(SPLAT);
 /// The one tooltip (`sro_ui::tooltip`). A help bubble lies over every window it
 /// describes, the system windows too.
 pub const HELP: GlobalZIndex = above(SYSTEM);
@@ -57,3 +59,29 @@ pub const DISCONNECTED: GlobalZIndex = above(HELP);
 pub const FADE: GlobalZIndex = above(DISCONNECTED);
 /// A loading screen covers everything.
 pub const LOADING: GlobalZIndex = above(FADE);
+
+/// The layer a data file names: a constant of this module by its name in lower
+/// case (`system`). A new layer takes a line here.
+pub fn named(name: &str) -> Option<GlobalZIndex> {
+    Some(match name {
+        "debug" => DEBUG,
+        "lightning" => LIGHTNING,
+        "nameplate" => NAMEPLATE,
+        "message" => MESSAGE,
+        "damage" => DAMAGE,
+        "standing" => STANDING,
+        "standing_popup" => STANDING_POPUP,
+        "window" => WINDOW,
+        "menu" => MENU,
+        "question" => QUESTION,
+        "notice" => NOTICE,
+        "tooltip" => TOOLTIP,
+        "dragged" => DRAGGED,
+        "system" => SYSTEM,
+        "help" => HELP,
+        "disconnected" => DISCONNECTED,
+        "fade" => FADE,
+        "loading" => LOADING,
+        _ => return None,
+    })
+}

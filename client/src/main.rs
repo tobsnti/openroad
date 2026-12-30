@@ -293,6 +293,8 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
         .add_plugins(plugins::frame_pacing::FramePacingPlugin)
         // `graphics.gpu_light_clustering`
         .add_plugins(plugins::light_clustering::LightClusteringPlugin)
+        // `graphics.shadows.circle`
+        .add_plugins(plugins::shadow_circle::ShadowCirclePlugin)
         // 3d raycast picking for the character selection previews and world
         // entity selection. Strictly opt-in via markers (`Pickable` on meshes,
         // `MeshPickingCamera` on the camera), and only the marked meshes are
@@ -472,9 +474,10 @@ fn main() {
     assets::m::block_splat_material::TILE_ANISOTROPY
         .store(anisotropy, std::sync::atomic::Ordering::Relaxed);
     // `performance`: task pool size and pipelined rendering
-    let mut engine = DefaultPlugins.build().set(bevy::app::TaskPoolPlugin {
-        task_pool_options: config.performance.task_pool_options(),
-    });
+    let mut engine =
+        crash::without_panic_handler(DefaultPlugins.build()).set(bevy::app::TaskPoolPlugin {
+            task_pool_options: config.performance.task_pool_options(),
+        });
     if config.performance.pipelined_rendering
         == plugins::config::performance::PipelinedRendering::Off
     {

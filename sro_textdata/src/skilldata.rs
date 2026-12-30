@@ -436,6 +436,33 @@ impl SkillDataRow {
         fourcc(tag).is_some_and(|tag| self.params.contains(&tag))
     }
 
+    /// Whether a hit of it can leave one of the [`STATES`] on its target.
+    pub fn leaves_states(&self) -> bool {
+        let state = |key| STATES.iter().any(|(state, ..)| *state == key);
+        self.params().any(|(key, _)| state(key))
+    }
+
+    /// The helpers a monster calls with it (`'ssou'`, up to nine groups): of which model and
+    /// class, and how many at least and at most [F OpenVSRO, e404152d5]. The groups of 55
+    /// robbers and hunters say at most none: those are left out.
+    pub fn helpers(&self) -> impl Iterator<Item = (u32, u8, u32, u32)> + '_ {
+        let groups = self.param("ssou").unwrap_or_default().chunks_exact(4);
+        groups.take(9).filter_map(|group| {
+            let [model, class, least, most] = group else {
+                return None;
+            };
+            let number = |value: &i64| u32::try_from(*value).ok();
+            let model = number(model).filter(|model| *model != 0)?;
+            let most = number(most).filter(|most| *most != 0)?;
+            Some((model, (*class & 0xF) as u8, number(least)?, most))
+        })
+    }
+
+    /// The shape that a monster has from this skill on (`'msch'`), see [`shape`].
+    pub fn turns_into(&self) -> Option<u8> {
+        self.param_after("msch").and_then(shape)
+    }
+
     /// What this passive skill sets the value `name` to (`'setv'`): the skills it changes
     /// name that in their `'getv'` [F OpenVSRO, e404152d5].
     pub fn sets(&self, name: &str) -> Option<i64> {
@@ -600,6 +627,16 @@ impl SkillDataRow {
             }
         }
         lines
+    }
+}
+
+/// Which of the shapes of a monster `number` stands for, in a skill (`'msch'`) and in a spawn:
+/// 1 for the second and 2 for the third [F OpenVSRO, e404152d5].
+pub fn shape(number: i64) -> Option<u8> {
+    match number {
+        5 => Some(1),
+        6 => Some(2),
+        _ => None,
     }
 }
 

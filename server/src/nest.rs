@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use sro_textdata::nest::{RefHive, RefNest, RefTactics};
+use sro_textdata::nest::{RefAiSkill, RefHive, RefNest, RefTactics};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::{LoadError, Table};
 
@@ -20,7 +20,12 @@ use crate::store::Position;
 
 /// The files that say more of the rows of `npcpos.txt`, in the order
 /// [`crate::refdata::RefData::add_nests`] takes them.
-pub(crate) const NEST_FILES: [&str; 3] = ["refnest.tsv", "refhive.tsv", "reftactics.tsv"];
+pub(crate) const NEST_FILES: [&str; 4] = [
+    "refnest.tsv",
+    "refhive.tsv",
+    "reftactics.tsv",
+    "refaiskill.tsv",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Nest {
@@ -48,6 +53,9 @@ pub struct Nest {
 /// How the monsters of a nest behave.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tactics {
+    /// The number of its row, by which it has skills of its own ([`OwnCast`]); 0 without one.
+    pub id: u32,
+    pub calls: Calls,
     /// How far a calm one strays from its place before it runs home.
     pub home_radius: f32,
     /// How far its target gets away before it lets go of it.
@@ -65,12 +73,63 @@ impl Tactics {
     fn of(row: &RefTactics, nest: &RefNest) -> Tactics {
         let homing = if row.homing == 1 { 1.5 } else { 1.0 };
         Tactics {
+            id: row.id,
+            calls: Calls::of(row.id),
             home_radius: nest.radius as f32 * homing,
             chase: row.pursuit_range as f32,
             sight: row.sight as f32,
             aggressive: matches!(row.aggression, 0 | 3),
         }
     }
+}
+
+/// When a monster casts the skills that call helpers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Calls {
+    /// It draws them like its attacks.
+    ByLot,
+    /// Whenever it lost a tenth of its HP: the one for the fifth of its HP that it is in.
+    ByStage,
+    /// The same with two rows of them, one of which it draws.
+    ByStageOfTwo,
+    /// It draws them like its attacks, each that reaches as likely as the others.
+    Evenly,
+}
+
+impl Calls {
+    /// The original has these uniques in its code [F OpenVSRO, e404152d5]: Tiger Girl,
+    /// Uruchi, Cerberus, Captain Ivy and the six of the Temple; Isyutaru, Lord Yarkan and
+    /// Demon Shaitan; Haroeris and Seth.
+    fn of(tactics: u32) -> Calls {
+        match tactics {
+            33 | 63 | 229 | 26_600 | 32_900 | 33_000 | 33_100 | 33_200 | 33_300 | 33_500 => {
+                Calls::ByStage
+            }
+            113 | 154 | 185 => Calls::ByStageOfTwo,
+            38_670 | 38_690 => Calls::Evenly,
+            _ => Calls::ByLot,
+        }
+    }
+
+    /// Whether what it lost of its HP brings it to call.
+    pub fn is_by_stage(self) -> bool {
+        matches!(self, Calls::ByStage | Calls::ByStageOfTwo)
+    }
+}
+
+/// A skill that the monsters of a tactics do not draw, but cast when its time has come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OwnCast {
+    pub skill: u32,
+    pub when: When,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum When {
+    /// Once, as soon as it has at most so many percent of its HP.
+    Below(u32),
+    /// Every so many ms of its fights.
+    Every(u32),
 }
 
 impl Default for Tactics {
@@ -80,6 +139,8 @@ impl Default for Tactics {
     /// vSRO]; 500 is the chase of 11,557 of the 12,110 nests [V Shard].
     fn default() -> Self {
         Tactics {
+            id: 0,
+            calls: Calls::ByLot,
             home_radius: 250.0,
             chase: 500.0,
             sight: 0.0,
@@ -115,14 +176,16 @@ impl Nest {
 
 /// What the texts of [`NEST_FILES`] say.
 pub(crate) struct Tables {
+    casts: Vec<RefAiSkill>,
     nests: Vec<RefNest>,
     hives: Table<RefHive>,
     tactics: Table<RefTactics>,
 }
 
 impl Tables {
-    pub(crate) fn parse([nests, hives, tactics]: [&str; 3]) -> Result<Tables, LoadError> {
+    pub(crate) fn parse([nests, hives, tactics, casts]: [&str; 4]) -> Result<Tables, LoadError> {
         Ok(Tables {
+            casts: Table::parse(casts)?.into_rows(),
             nests: Table::parse(nests)?.into_rows(),
             hives: Table::parse(hives)?,
             tactics: Table::parse(tactics)?,
@@ -160,6 +223,27 @@ impl Tables {
                 nest.hive = Some((nest.ref_id, 1));
             }
         }
+    }
+
+    /// The skills that the monsters of each tactics cast when their time has come, in the
+    /// order of the rows; `number` finds a skill by its code name.
+    pub(crate) fn own_casts(
+        &self,
+        number: impl Fn(&str) -> Option<u32>,
+    ) -> HashMap<u32, Vec<OwnCast>> {
+        let mut casts = HashMap::<u32, Vec<OwnCast>>::new();
+        for row in &self.casts {
+            let when = match row.condition {
+                0 => When::Below(row.value),
+                1 => When::Every(row.value),
+                _ => continue,
+            };
+            if let Some(skill) = number(&row.skill) {
+                let of = casts.entry(row.tactics).or_default();
+                of.push(OwnCast { skill, when });
+            }
+        }
+        casts
     }
 
     /// The nests of every world by its id.
@@ -212,6 +296,21 @@ mod tests {
         row.join("\t") + "\n"
     }
 
+    /// A tactics casts what its rows say, in their order, but for what skilldata does not name.
+    #[test]
+    fn a_tactics_casts_what_its_rows_say() {
+        let mut data = arena("");
+        let casts = "1\tSKILL_CH_SWORD_BASE_01\t0\t70\t0\n1\tMSKILL_NONE\t0\t40\t0\n\
+                     1\tSKILL_CH_SWORD_BASE_01\t1\t120000\t0\n";
+        data.add_nests(["", "", "", casts]).unwrap();
+        let both = [When::Below(70), When::Every(120_000)];
+        assert_eq!(
+            data.own_casts(1),
+            both.map(|when| OwnCast { skill: 2, when })
+        );
+        assert!(data.own_casts(2).is_empty());
+    }
+
     /// Two rows of `npcpos.txt` and the nest of the first: 15 monsters within
     /// 500 units, the next one after 8 to 12 s, at most 130 with those of its
     /// hive. They stray 400 units, see 100, follow for 300 and attack of
@@ -228,14 +327,17 @@ mod tests {
                      37\t2\t9\t25000\t100\t0\t100\t0\t400\t500\t10\t8\t12\t15\t0\t1\t0\n";
         let hives = "2\t0\t130\t0\t0\t0\t0\t1\t1\tname\n";
         let tactics = tactics("1", "100", "0", "3") + &tactics("3", "150", "1", "0");
-        data.add_nests([nests, hives, &tactics]).unwrap();
+        data.add_nests([nests, hives, &tactics, ""]).unwrap();
         let own = Tactics {
+            id: 1,
             home_radius: 400.0,
             chase: 300.0,
             sight: 100.0,
             aggressive: true,
+            ..Tactics::default()
         };
         let theirs = Tactics {
+            id: 3,
             home_radius: 600.0,
             sight: 150.0,
             ..own
@@ -275,7 +377,8 @@ mod tests {
         let hive = |id, count, world| format!("{id}\t0\t{count}\t0\t0\t0\t0\t{world}\t1\tname\n");
         let hives = hive(5, 0, 63) + &hive(6, 10, 63) + &hive(7, 0, 64);
         let tactics = tactics("1", "100", "0", "0");
-        data.add_nests([&nests.concat(), &hives, &tactics]).unwrap();
+        data.add_nests([&nests.concat(), &hives, &tactics, ""])
+            .unwrap();
         let here = data.nests_in(Layer::copy(63, 1)).iter();
         let here: Vec<_> = here.map(|n| (n.asleep, n.once, n.hive)).collect();
         let limited = (false, false, Some((6, 10)));
@@ -289,7 +392,7 @@ mod tests {
     fn the_nests_of_a_unique_monster_have_one_together() {
         let at = |id| format!("{id}\t25000\t979.0\t0.0\t1419.0\r\n");
         let mut data = arena(&[1954, 1954, 1933].map(at).concat());
-        data.add_nests([""; 3]).unwrap();
+        data.add_nests([""; 4]).unwrap();
         let nests = data.nests.iter().map(|nest| (nest.delay, nest.hive));
         let unique = ((10_800, 21_600), Some((1954, 1)));
         assert!(nests.eq([unique, unique, ((8, 12), None)]));

@@ -1,7 +1,9 @@
 //! The quest journal window (`KeyQuest`, `Q` by default). State and the pure
-//! view functions are in [`model`], the window in [`ui`].
+//! view functions are in [`model`], the window in [`ui`]. [`signs`] are over the
+//! NPCs of the quests.
 
 pub mod model;
+mod signs;
 pub mod ui;
 
 use bevy::prelude::*;
@@ -16,6 +18,7 @@ impl Plugin for QuestWindowPlugin {
         use crate::scenes::SceneState;
 
         app.add_key_action(model::QUEST_KEY);
+        app.add_plugins(signs::QuestSignsPlugin);
 
         app.init_resource::<model::QuestWindowState>()
             .init_resource::<model::QuestJournal>()

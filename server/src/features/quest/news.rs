@@ -2,12 +2,13 @@
 
 use packets::agent::character_data::{
     ActiveQuest, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, QUEST_HAS_NPCS, QUEST_HAS_OBJECTIVES,
-    QUEST_HAS_STATE,
+    QUEST_HAS_STATE, QUEST_HAS_TIME,
 };
+use packets::agent::ingame::ServerTime;
 use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE};
 use packets::Packet;
 
-use super::journal::{record, DONE};
+use super::journal::{often, record, DONE};
 use super::text;
 use crate::quests::{Quest, Text};
 
@@ -26,18 +27,7 @@ pub(super) fn news(quest: &Quest, times: u32, before: &[u32], after: &[u32]) -> 
     }
     let turned = before.state != after.state;
     let done = after.state == Some(DONE);
-    let change = |quest_type: u8, blocks: ActiveQuest| {
-        Packet::QuestJournalUpdate(QuestJournalUpdate {
-            kind: QUEST_UPDATE_CHANGE,
-            quest_id: quest.id,
-            quest: Some(ActiveQuest {
-                ref_id: quest.id,
-                achievements: after.achievements,
-                quest_type,
-                ..blocks
-            }),
-        })
-    };
+    let change = |quest_type, blocks| change(quest, times, quest_type, blocks);
     // The client forgets the NPCs of a quest with every change that does not name them
     // [F OpenVSRO, e404152d5].
     let (ways, target_npcs) = match done {
@@ -73,4 +63,30 @@ pub(super) fn news(quest: &Quest, times: u32, before: &[u32], after: &[u32]) -> 
         news.push(change(QUEST_HAS_STATE | QUEST_HAS_NPCS, state));
     }
     news
+}
+
+/// What the client is told when the character, which finished `quest` `times` before, has
+/// `minutes` left for it, less than an hour, or has no such limit any more.
+pub(super) fn time_left(quest: &Quest, times: u32, minutes: Option<u32>) -> Packet {
+    let packed = minutes.map_or(u32::MAX, |minutes| minutes << 20);
+    let time = ActiveQuest {
+        time_remain: Some(ServerTime { packed }),
+        ..Default::default()
+    };
+    change(quest, times, QUEST_HAS_TIME, time)
+}
+
+/// The `blocks` of the type `quest_type` changed for `quest`, which the character finished
+/// `times` before.
+fn change(quest: &Quest, times: u32, quest_type: u8, blocks: ActiveQuest) -> Packet {
+    Packet::QuestJournalUpdate(QuestJournalUpdate {
+        kind: QUEST_UPDATE_CHANGE,
+        quest_id: quest.id,
+        quest: Some(ActiveQuest {
+            ref_id: quest.id,
+            achievements: often(quest, times),
+            quest_type,
+            ..blocks
+        }),
+    })
 }

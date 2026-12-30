@@ -109,11 +109,19 @@ pub fn format_restriction(template: &str, seconds: u32) -> String {
 }
 
 impl ChatLine {
-    /// The line as it is drawn: `sender:text`, or `sender(marker):text`.
+    /// The line as it is drawn: `sender:text`, or `sender(marker):text`. The text of a line to the
+    /// union closes the bracket itself, behind the guild (`unheard::Listeners::sign`).
     pub fn display_with(&self, strings: &ClientUiStrings) -> String {
         let sender = self.sender.as_deref().unwrap_or_default();
+        let close = match self.kind {
+            ChatLineKind::Union => "",
+            _ => "):",
+        };
         match self.kind.marker() {
-            Some((key, text)) => format!("{sender}({}):{}", strings.get_or(key, text), self.text),
+            Some((key, text)) => {
+                let marker = strings.get_or(key, text);
+                format!("{sender}({marker}{close}{}", self.text)
+            }
             None if self.sender.is_some() => format!("{sender}:{}", self.text),
             None => self.text.clone(),
         }
@@ -266,7 +274,11 @@ mod tests {
         let strings = ClientUiStrings::from_rows(&[("UIIT_CHATERR_WHISPER_TO_MESSAGE", "AN")]);
         let drawn = |kind| line(kind).display_with(&strings);
         assert_eq!(drawn(ChatLineKind::WhisperTo), "Meng(AN):hi");
-        assert_eq!(drawn(ChatLineKind::Union), "Meng(Union):hi");
+        let signed = ChatLine {
+            text: "-Wanderers): hi".into(),
+            ..line(ChatLineKind::Union)
+        };
+        assert_eq!(signed.display_with(&strings), "Meng(Union-Wanderers): hi");
         assert_eq!(drawn(ChatLineKind::All), "Meng:hi");
         let notice = ChatLine {
             sender: None,

@@ -258,7 +258,8 @@ mod test {
              0\t1\t9\t0\t0\t0\t0\t2\t0\t0{plain}\n\
              1\t9\t162\t0\t0\t0\t0\t4\t23973\t0\t5\t23973\t0\t1\t80\t102\t6\t0\t0\t0\t0\t0\n"
         );
-        let buildings = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\n";
+        let buildings =
+            "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\t4\t1\t0\t0\t0\n";
         let table = TeleportTable::parse(data, &links, buildings).unwrap();
         let gate = table.buildings.get(&2094).unwrap();
         assert_eq!(gate.codename, "STORE_CH_GATE");

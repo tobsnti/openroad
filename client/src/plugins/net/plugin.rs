@@ -722,14 +722,14 @@ mod tests {
     /// keeps the system on this thread, where the capture is.
     #[test]
     fn a_decoded_packet_nothing_reads_warns_once_then_drops_to_debug() {
-        // 0x3200 EntityHwanSpeedUpdate is a u32 and an f32, so any eight bytes decode.
+        // 0x2113 XTrapIdentification keeps its body whole, so any eight bytes decode.
         assert!(
-            DECODED_UNREAD.contains(&(0x3200, "EntityHwanSpeedUpdate")),
-            "0x3200 has a reader now; take another listed opcode here"
+            DECODED_UNREAD.contains(&(0x2113, "XTrapIdentification")),
+            "0x2113 has a reader now; take another listed opcode here"
         );
         let (mut connection, _peer) = SilkroadConnection::loopback();
         for _ in 0..2 {
-            connection.read_buf.extend(wire_frame(0x3200, &[0; 8]));
+            connection.read_buf.extend(wire_frame(0x2113, &[0; 8]));
         }
         let mut app = App::new();
         app.add_message::<Packet>();
@@ -746,7 +746,7 @@ mod tests {
         assert_eq!(unread.len(), 2, "{lines:?}");
         assert!(unread[0].contains("WARN"), "{lines:?}");
         assert!(
-            unread[0].contains("0x3200 EntityHwanSpeedUpdate (8 bytes)"),
+            unread[0].contains("0x2113 XTrapIdentification (8 bytes)"),
             "{lines:?}"
         );
         assert!(unread[1].contains("DEBUG"), "{lines:?}");

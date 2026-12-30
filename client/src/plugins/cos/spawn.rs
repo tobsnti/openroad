@@ -5,7 +5,7 @@
 
 use bevy::prelude::*;
 
-use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::dynamic_resource_loader::{load_creature, MirroredResource};
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityVitals, NeedsGroundSnap, NetworkId, RemoteEntity,
@@ -131,7 +131,7 @@ pub fn spawn_cos_entity(
     // Growth-ladder rows reuse their base model via OrgObjCode (same chase as
     // monsters' summon clones).
     if let Some(path) = char_data.model_path(row) {
-        cmd.insert(UnloadedResource(asset_server.load(path)));
+        load_creature(&mut cmd, asset_server, path);
         cmd.insert(crate::commands::MaterialSet(row.material_set()));
     }
     Some(cmd.id())

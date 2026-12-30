@@ -5,8 +5,8 @@
 //! (0x70F9), give it points (0x7258), raise its level (0x70FA), look up what the
 //! points went for (0x7501), share a storage ([`storage`]), talk to the members,
 //! write them all one letter ([`letters`]), call them to the master ([`recall`]),
-//! bring guilds together in a union ([`union`]) and fight others ([`war`]). What the scrolls
-//! of its mercenaries ask of it, it answers ([`soldiers`]).
+//! bring guilds together in a union ([`union`]), give both a crest ([`crest`]) and fight
+//! others ([`war`]). What the scrolls of its mercenaries ask of it, it answers ([`soldiers`]).
 //!
 //! Idea: a guild is the list of its members, and each is kept as the record the
 //! wire has of it (0x3101) ([`roster`]). It names a member by the character's
@@ -15,6 +15,7 @@
 //! The guilds and the penalties outlive the server ([`tables`]).
 
 mod codes;
+mod crest;
 mod election;
 mod found;
 mod history;
@@ -57,6 +58,7 @@ pub(crate) fn register(r: &mut Registrar) {
     history::register(r);
     recall::register(r);
     soldiers::register(r);
+    crest::register(r);
     storage::register(r);
     union::register(r);
     war::register(r);

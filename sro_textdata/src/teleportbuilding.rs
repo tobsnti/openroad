@@ -15,6 +15,9 @@ pub struct GateBuilding {
     pub codename: String,
     /// `SN_NPC_*_GATE` display key.
     pub name_key: String,
+    /// The fourth type id (col 12): 2 for the one gate in a fortress by which its holder comes
+    /// back into it in the war [F OpenVSRO, e404152d5].
+    pub kind: u8,
     /// Where the building stands (cols 41 and 43-45): the region as the
     /// client's u16 id, which the file writes signed (a dungeon's has bit 15
     /// set), and the point in it. `None` on a row without a region (0, as
@@ -39,8 +42,10 @@ pub struct GateBuildingRow {
     codename: String,
     #[row(skip = 2)]
     name_key: String,
+    #[row(skip = 6)]
+    kind: u8,
     /// Signed in the file: a dungeon region has bit 15 set.
-    #[row(skip = 35)]
+    #[row(skip = 28)]
     region: Option<i16>,
     #[row(skip = 1)]
     x: Option<f32>,
@@ -65,6 +70,7 @@ pub fn buildings(table: Table<GateBuildingRow>) -> HashMap<i32, GateBuilding> {
             let building = GateBuilding {
                 codename: row.codename,
                 name_key: row.name_key,
+                kind: row.kind,
                 place,
                 fortress: row
                     .fortress
@@ -98,11 +104,12 @@ mod test {
 
     #[test]
     fn reads_a_gate_building_and_skips_a_disabled_row() {
-        let rows = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\n\
-                    0\t2095\tSTORE_OFF\t????\txxx\tSN_OFF\txxx\t0\n";
+        let rows = "1\t2094\tSTORE_CH_GATE\t????\txxx\tSN_NPC_CH_GATE\txxx\t0\t4\t1\t0\t0\t0\n\
+             0\t2095\tSTORE_OFF\t????\txxx\tSN_OFF\txxx\t0\t4\t1\t0\t0\t0\n";
         let gate = GateBuilding {
             codename: "STORE_CH_GATE".to_owned(),
             name_key: "SN_NPC_CH_GATE".to_owned(),
+            kind: 0,
             place: None,
             fortress: None,
         };

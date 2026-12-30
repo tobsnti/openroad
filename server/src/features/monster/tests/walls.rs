@@ -81,7 +81,7 @@ fn a_monster_on_its_way_is_told_on_the_ground() {
     };
     set_out(&mut world, mob, there, true);
     over(&mut world, cast[0].0, 40);
-    let shown = entity(mob, world.monster(mob).unwrap(), &world.refdata().ground);
+    let shown = entity(mob, world.monster(mob).unwrap(), &world);
     let (y, z) = (shown.position.y, shown.position.z);
     assert!((1425.0..1435.0).contains(&z), "{z}");
     assert!((y - height(z)).abs() < 0.01, "{y} at {z}");

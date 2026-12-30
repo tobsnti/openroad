@@ -24,6 +24,7 @@ use packets::Packet;
 
 use crate::refdata::RefData;
 use crate::registrar::Registrar;
+use crate::sight;
 use crate::store::Character;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::walk::distance;
@@ -66,6 +67,16 @@ pub(crate) const SUIT_SLOT: u8 = 8;
 pub(crate) fn in_suit(character: &Character) -> bool {
     let mut worn = character.equipment.iter();
     worn.any(|item| item.slot == SUIT_SLOT)
+}
+
+/// Whether the character `uid` is shown to the others in a cape.
+pub(crate) fn wears_cape(world: &World, uid: u32) -> bool {
+    let player = world.player(uid);
+    let player = player.expect("a character in the game has a player");
+    match sight::character(world, uid, player).kind {
+        SpawnKind::Player { bytes, .. } => bytes.pvp_cape != 0,
+        _ => false,
+    }
 }
 
 /// The job whose suit the character wears.

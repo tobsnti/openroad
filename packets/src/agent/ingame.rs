@@ -2562,8 +2562,8 @@ pub const NOTICE_ROC_RAGES: u16 = 0x0C14;
 pub const NOTICE_ROC_LEAVES: u16 = 0x0C15;
 /// `0x0C16` — a text of the user's data.
 pub const NOTICE_TEXT: u16 = 0x0C16;
-/// `0x0C17` — a shrine of the war of the job guilds closes.
-pub const NOTICE_SHRINE_CLOSES: u16 = 0x0C17;
+/// `0x0C17` — a shrine of the war of the job guilds opens soon.
+pub const NOTICE_SHRINE_SOON: u16 = 0x0C17;
 /// `0x0C18` — it opens for one side of the jobs.
 pub const NOTICE_SHRINE_OPENS: u16 = 0x0C18;
 /// `0x0C19` — whom it is open for now, which the original shows without a word.
@@ -2593,8 +2593,8 @@ pub enum NoticeUpdate {
     RocLeaves { minutes: u8 },
     /// [`NOTICE_TEXT`]
     Text { key: String },
-    /// [`NOTICE_SHRINE_CLOSES`] — in how many minutes nobody gets in any more.
-    ShrineCloses { shrine: u8, minutes: u8 },
+    /// [`NOTICE_SHRINE_SOON`] — in how many minutes it opens.
+    ShrineSoon { shrine: u8, minutes: u8 },
     /// [`NOTICE_SHRINE_OPENS`] — the first two shrines have `times`, the third has none
     /// (`18 0c 02 03`, packet_dump/0x300c.log).
     ShrineOpens {
@@ -2616,7 +2616,7 @@ pub enum NoticeUpdate {
 
 /// Since when a shrine counts for its side and when it opens, each by month, day, hour and
 /// minute.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq)]
 pub struct ShrineTimes {
     pub since: [u8; 4],
     pub opens: [u8; 4],
@@ -2631,7 +2631,7 @@ impl NoticeUpdate {
             NoticeUpdate::RocRages { .. } => NOTICE_ROC_RAGES,
             NoticeUpdate::RocLeaves { .. } => NOTICE_ROC_LEAVES,
             NoticeUpdate::Text { .. } => NOTICE_TEXT,
-            NoticeUpdate::ShrineCloses { .. } => NOTICE_SHRINE_CLOSES,
+            NoticeUpdate::ShrineSoon { .. } => NOTICE_SHRINE_SOON,
             NoticeUpdate::ShrineOpens { .. } => NOTICE_SHRINE_OPENS,
             NoticeUpdate::ShrineSide { .. } => NOTICE_SHRINE_SIDE,
             NoticeUpdate::WorldEnds { .. } => NOTICE_WORLD_ENDS,
@@ -2652,7 +2652,7 @@ impl NoticeUpdate {
             NOTICE_ROC_RAGES => NoticeUpdate::RocRages { minutes: c.u8()? },
             NOTICE_ROC_LEAVES => NoticeUpdate::RocLeaves { minutes: c.u8()? },
             NOTICE_TEXT => NoticeUpdate::Text { key: c.string()? },
-            NOTICE_SHRINE_CLOSES => NoticeUpdate::ShrineCloses {
+            NOTICE_SHRINE_SOON => NoticeUpdate::ShrineSoon {
                 shrine: c.u8()?,
                 minutes: c.u8()?,
             },
@@ -2715,7 +2715,7 @@ impl From<NoticeUpdate> for Bytes {
             | NoticeUpdate::RocLeaves { minutes }
             | NoticeUpdate::WorldEnds { minutes } => buf.put_u8(minutes),
             NoticeUpdate::Text { key } => put_string(&mut buf, &key),
-            NoticeUpdate::ShrineCloses { shrine, minutes } => {
+            NoticeUpdate::ShrineSoon { shrine, minutes } => {
                 buf.extend_from_slice(&[shrine, minutes]);
             }
             NoticeUpdate::ShrineOpens {
@@ -2997,8 +2997,9 @@ pub const TALK_OPTION_WITH_EXTRA: u8 = 0x0C;
 /// 0xB046 — server → client answer to [`TalkRequest`], read as the original
 /// reads it [V original handler]: result 1 is followed by the talk option and,
 /// for option 0x0C only, one byte more; result 2 by a u16 code; any other
-/// result by nothing. The dialog itself is not in this answer. What the extra
-/// byte means is [U].
+/// result by nothing. The dialog itself is not in this answer. The extra byte
+/// is 1 while the special goods (3-3-8-2) are on sale, else 0: the original
+/// server sends its flag of that sale [F OpenVSRO, e404152d5].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum TalkResponse {
     Success { talk_id: u8, extra: Option<u8> },
@@ -3517,8 +3518,8 @@ pub enum BuffRemainTime {
         /// that shows it must say so.
         remaining_play_ms: u32,
     },
-    /// The same refresh for a named entity. [U] — no body of this sub-type has
-    /// been seen; the field order is the one the client's handler reads.
+    /// The same for a buff on a pet, which its owner alone is told: as the potion of growth
+    /// starts, and as the pet comes up with one [F OpenVSRO, e404152d5]. No capture shows it.
     Entity {
         unique_id: u32,
         buff_instance_id: u32,
@@ -7139,7 +7140,7 @@ mod test {
             ),
             (
                 &[0x17, 0x0C, 1, 5],
-                NoticeUpdate::ShrineCloses {
+                NoticeUpdate::ShrineSoon {
                     shrine: 1,
                     minutes: 5,
                 },

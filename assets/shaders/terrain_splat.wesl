@@ -148,8 +148,11 @@ var lightmap_tex: texture_2d<f32>;
 //            Was an extra sun-shadow darkening that had been dead (always 0)
 //            since vanilla stopped casting the Sun's shadow maps; the slot was
 //            kept for the next parameter rather than reworking this layout.
+//   [3]    = snow cover (`TerrainSnowCover`, written apart from the rest):
+//            .x = how much snow has settled, 0 = bare ground (the original) .. 1;
+//            .y = the ground tile it is drawn with; .zw unused.
 @group(constants::MATERIAL_BIND_GROUP) @binding(6)
-var<uniform> terrain_params: array<vec4<f32>, 3>;
+var<uniform> terrain_params: array<vec4<f32>, 4>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7)
 var tile_array_1: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8)
@@ -270,6 +273,23 @@ fn fragment(
     let slope = slope_projection(in.world_normal, height, dheight);
 
     var color = sample_splat(region_x, region_z, dground_dx, dground_dy, slope);
+    // Snow cover (`environment::snow_cover`): flat ground blends towards the snow tile; the
+    // cover thins with the slope and is gone where `SLOPE_START` calls the ground steep, so a
+    // cliff keeps its rock. Before the lightmap, so the snow keeps the baked shadows. The tile
+    // repeats like the common splat code 16.
+    let snow = terrain_params[3].x;
+    if snow > 0.0 {
+        let up = abs(normalize(in.world_normal)).y;
+        let cover = snow * saturate((up - SLOPE_START) / (1.0 - SLOPE_START));
+        let scale = 1.0 / (BLOCK_SIZE * get_splat_scale(16u));
+        let white = sample_tile(
+            u32(terrain_params[3].y),
+            ground * scale,
+            dground_dx * scale,
+            dground_dy * scale,
+        );
+        color = vec4(mix(color.rgb, white.rgb, cover), color.a);
+    }
     // Modulate the ground albedo by the baked lightmap before lighting: shadowed ground stays dark
     // under any dynamic sun/ambient, adding SRO's static baked shadows as an albedo/occlusion layer.
     // [2].z is lightmap_enabled as a hard 0.0/1.0 (never fractional — see
@@ -296,12 +316,9 @@ fn fragment(
     // Lighting model A/B (`terrain_params[1].x`, uniform across the draw). Both the mobile
     // port and (probably) the original render ground as albedo × baked lightmap with no
     // dynamic response at all, so both variants stay selectable for the playtest
-    // (docs/rendering-mobile-shader-comparison.md, gap #6). A third one existed here
-    // ("flat baked": base_color × ambient tint × exposure, no N·L) and was removed — it
-    // scaled the whole ground by the ambient term alone, which in `render_mode: pbr` is
-    // 30x smaller than in vanilla (`pbr_ambient_brightness` 100 vs `ambient_brightness`
-    // 3000) and additionally arrives without the lightmap, so the ground went black
-    // (ferdoran/openroad#5).
+    // (docs/rendering-mobile-shader-comparison.md, gap #6). A third one ("flat baked":
+    // base_color × ambient tint × exposure, no N·L) turned the ground black in
+    // `render_mode: pbr` (ferdoran/openroad#5) and was removed.
     // Fog is unaffected: it lives in main_pass_post_lighting_processing below.
     let lighting_mode = terrain_params[1].x;
     var out: FragmentOutput;
