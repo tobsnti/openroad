@@ -414,20 +414,20 @@ pub fn show_window(
         overflow: Overflow::clip(),
         ..abs_node((0.0, 0.0, map.logical_w, map.logical_h), scale)
     };
-    let (width, height) = (
-        map.tex_w * map.logical_w / map.used_w,
-        map.tex_h * map.logical_h / map.used_h,
-    );
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0 * map.tex_w / map.used_w),
+        height: Val::Percent(100.0 * map.tex_h / map.used_h),
+        ..default()
+    };
     let picture = ImageNode {
         image: asset_server.load(media_path(&map.texture)),
         image_mode: NodeImageMode::Stretch,
         ..default()
     };
-    commands.spawn((ground.clone(), ChildOf(view))).with_child((
-        abs_node((0.0, 0.0, width, height), scale),
-        picture,
-        Pickable::IGNORE,
-    ));
+    commands
+        .spawn((ground.clone(), ChildOf(view)))
+        .with_child((whole, picture, Pickable::IGNORE));
     commands.spawn((Signs, ground, Pickable::IGNORE, ChildOf(view)));
 }
 
