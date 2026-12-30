@@ -12,10 +12,10 @@ use packets::Packet;
 use super::{gate, special, trade};
 use crate::monster::{self, Monster};
 use crate::outfit::{job_of, job_state};
-use crate::placed::{self, options};
+use crate::placed;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
-use crate::talk::{self, near, NOT_TALKING, UNKNOWN};
+use crate::talk::{self, near, options_for, NOT_TALKING, UNKNOWN};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -104,7 +104,7 @@ fn selected_player(world: &World, uid: u32) -> SelectEntityResponse {
 /// What the NPC `npc`, of the model `ref_id`, offers the character `uid`: a talk
 /// only if there is something to talk about [F OpenVSRO, e404152d5].
 fn offered(world: &World, uid: u32, npc: u32, ref_id: u32) -> Vec<u8> {
-    let mut options = options(world.refdata(), ref_id);
+    let mut options = options_for(world, uid, ref_id);
     if world.topics(uid, npc).is_empty() {
         options.retain(|option| *option != placed::TALK);
     }

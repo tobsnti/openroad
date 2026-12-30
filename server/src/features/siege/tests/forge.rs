@@ -7,6 +7,7 @@ use packets::agent::siege_request::{
 };
 
 use super::applications::{answered, asks, crowd_in, joins, refused};
+use super::helpers::all_hired;
 use super::structures::{fortress, INSIDE};
 use super::*;
 use crate::features::siege::forge::{Maker, Orders};
@@ -47,6 +48,7 @@ fn reds() -> (World, [(SessionId, u32); 3]) {
     founds(&mut world, hero.0, "Reds");
     joins(&mut world, hero.0, kiro);
     assert!(give(&mut world, 1, hero.1));
+    all_hired(&mut world);
     let cast = [hero, kiro, zoe].map(|who| (who.0, goes_in(&mut world, who)));
     let character = &mut world.player_mut(cast[0].1).unwrap().character;
     (character.gold, character.skill_points) = (100, 40);

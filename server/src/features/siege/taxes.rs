@@ -10,7 +10,7 @@ use std::ops::RangeInclusive;
 use packets::agent::siege_request::SiegeDone;
 
 use super::applications::row;
-use super::{calendar, holder, kin, leads};
+use super::{calendar, helpers, holder, kin, leads};
 use crate::features::inventory::api::tell_gold;
 use crate::persist::Kept;
 use crate::placed::MANAGER;
@@ -31,7 +31,7 @@ const SAME_RATE: u16 = 0x2838;
 
 pub(super) fn register(r: &mut Registrar) {
     r.persist::<Taxes>("siege_taxes", &[include_str!("migrations/0003_taxes.sql")]);
-    r.fortress_tax(percent, income);
+    r.fortress_npcs(percent, income, helpers::serves);
 }
 
 /// By the fortresses' ids. One that has no tax and no gold may have no entry. Who takes a
@@ -135,8 +135,9 @@ fn in_time(world: &World, fortress_id: u32) -> Result<Tax, u16> {
     Ok(of(world, fortress_id))
 }
 
-/// The taxes are the business of the master of the guild that holds the fortress.
-fn may(world: &World, uid: u32, fortress_id: u32) -> Result<(), u16> {
+/// The taxes, and who works in the fortress, are the business of the master of the guild that holds
+/// it.
+pub(super) fn may(world: &World, uid: u32, fortress_id: u32) -> Result<(), u16> {
     let holder = holder(world, fortress_id);
     let own = world.guild_of(uid).filter(|own| holder == Some(*own));
     let guild = own.and_then(|own| world.known_guild(own));

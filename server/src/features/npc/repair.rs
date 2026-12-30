@@ -8,16 +8,15 @@ use super::character;
 use super::talk::NOT_OFFERED;
 use crate::durability::{most, repairable, set_wear};
 use crate::features::inventory::api::tell_gold;
-use crate::placed::options;
 use crate::registrar::{Phases, Registrar};
-use crate::talk::near;
+use crate::talk::{near, options_for};
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.handle(repair, Phases::GAME);
 }
 
-/// The talk option of an NPC that repairs ([`options`]).
+/// The talk option of an NPC that repairs ([`crate::placed::options`]).
 const REPAIR_OPTION: u8 = 0x04;
 
 // The original's codes for what is not repaired.
@@ -58,7 +57,7 @@ fn repair(world: &mut World, session: SessionId, request: ItemRepairRequest) -> 
 /// refusal. It need not be selected.
 fn serves(world: &World, uid: u32, npc: u32) -> Result<(), u16> {
     let ref_id = near(world, uid, npc)?.ref_id;
-    if !options(world.refdata(), ref_id).contains(&REPAIR_OPTION) {
+    if !options_for(world, uid, ref_id).contains(&REPAIR_OPTION) {
         return Err(NOT_OFFERED);
     }
     match character(world, uid).gold {

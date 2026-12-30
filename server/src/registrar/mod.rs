@@ -141,7 +141,7 @@ pub struct Registrar {
     guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
-    fortress_tax: Option<(TaxPercent, TaxIncome)>,
+    fortress_npcs: Option<(TaxPercent, TaxIncome, Serves)>,
     captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -191,6 +191,7 @@ type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WarPartOf = fn(&World, u32) -> Option<WarPart>;
 type TaxPercent = fn(&World, u32, Option<u32>) -> i16;
 type TaxIncome = fn(&mut World, u32, u64);
+type Serves = fn(&World, u32, u8) -> bool;
 type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
 type LeadsOne = fn(&World, u32, u32) -> bool;
 type PartWith = fn(&mut World, u32, u32);
@@ -1083,12 +1084,14 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the war");
     }
 
-    /// The taxes of the fortresses, for whoever sells something in their towns. `percent` says
-    /// what a fortress puts on top of the prices for the guild with this number, or for who has
-    /// none, and `income` is called with the gold that came in. One module says so.
-    pub fn fortress_tax(&mut self, percent: TaxPercent, income: TaxIncome) {
-        let other = self.fortress_tax.replace((percent, income));
-        assert!(other.is_none(), "two modules have the taxes");
+    /// What the fortresses have to say to the NPCs in them and in their towns. `percent` says what
+    /// a fortress puts on top of the prices for the guild with this number, or for who has none,
+    /// `income` is called with the gold that came in, and `serves` says whether an NPC with this
+    /// option ([`crate::placed::options`]) does anything for the character with this unique id
+    /// where that stands. One module says so.
+    pub fn fortress_npcs(&mut self, percent: TaxPercent, income: TaxIncome, serves: Serves) {
+        let other = self.fortress_npcs.replace((percent, income, serves));
+        assert!(other.is_none(), "two modules have the NPCs");
     }
 
     /// What a quest has a character catch, and what it leads then. All three get the unique id of
@@ -1907,12 +1910,14 @@ impl World {
 
     /// What the fortress of the NPC or gate building `ref_id` puts on top of the prices there, in
     /// percent, for the character `uid`; without one, what the fortress has set for everybody
-    /// ([`Registrar::fortress_tax`]).
+    /// ([`Registrar::fortress_npcs`]).
     pub(crate) fn tax_percent(&self, ref_id: u32, uid: Option<u32>) -> i16 {
         let fortress = self.refdata().fortress_of(ref_id);
-        let taxes = fortress.zip(self.registrar().fortress_tax);
+        let taxes = fortress.zip(self.registrar().fortress_npcs);
         let guild = uid.and_then(|uid| self.guild_of(uid));
-        taxes.map_or(0, |(fortress, (percent, _))| percent(self, fortress, guild))
+        taxes.map_or(0, |(fortress, (percent, ..))| {
+            percent(self, fortress, guild)
+        })
     }
 
     /// The tax on `gold` that passes between the character `uid` and the NPC or gate building
@@ -1925,11 +1930,18 @@ impl World {
     /// A character has paid the `tax` at the NPC or gate building `ref_id`. The fortress gets it,
     /// and pays nothing for a better price [F OpenVSRO, e404152d5].
     pub(crate) fn take_tax(&mut self, ref_id: u32, tax: i64) {
-        let taxes = self.registrar().fortress_tax;
+        let taxes = self.registrar().fortress_npcs;
         let fortress = self.refdata().fortress_of(ref_id);
-        if let (Some((_, income)), Some(fortress), true) = (taxes, fortress, tax > 0) {
+        if let (Some((_, income, _)), Some(fortress), true) = (taxes, fortress, tax > 0) {
             income(self, fortress, tax.unsigned_abs());
         }
+    }
+
+    /// Whether an NPC with this option does anything for the character `uid`
+    /// ([`Registrar::fortress_npcs`]).
+    pub(crate) fn serves(&self, uid: u32, option: u8) -> bool {
+        let fortresses = self.registrar().fortress_npcs;
+        fortresses.is_none_or(|(_, _, serves)| serves(self, uid, option))
     }
 
     /// Whether the guild with this number is in the war for a fortress now.
