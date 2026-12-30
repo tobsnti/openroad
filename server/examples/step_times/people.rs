@@ -3,7 +3,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use server::persist::rows::{Change, Row, Rows, Table, Value};
-use server::persist::tables;
+use server::persist::tables::{self, Counters};
 use server::refdata::RefData;
 use server::store::{AccountId, Character, Item, Position, Storage, Store, BAG_START};
 
@@ -34,15 +34,26 @@ const STACK: u16 = 50;
 
 /// The characters, each the only one of the account that has its id. What the world writes is
 /// dropped, and nobody's password is hashed, which alone takes tens of milliseconds.
-pub struct People(Mutex<Vec<Character>>);
+pub struct People {
+    characters: Mutex<Vec<Character>>,
+    /// The last serial number of a thing of theirs, after which the world goes on.
+    counters: Counters,
+}
 
 impl People {
-    pub fn new(characters: Vec<Character>) -> People {
-        People(Mutex::new(characters))
+    pub fn new(mut characters: Vec<Character>) -> People {
+        let mut counters = Counters::default();
+        for c in &mut characters {
+            counters.number(c.equipment.iter_mut().chain(&mut c.bag));
+        }
+        People {
+            characters: Mutex::new(characters),
+            counters,
+        }
     }
 
     pub fn all(&self) -> MutexGuard<'_, Vec<Character>> {
-        self.0.lock().expect("one thread")
+        self.characters.lock().expect("one thread")
     }
 }
 
@@ -50,20 +61,21 @@ impl Store for People {
     fn read(&self, table: &'static Table, _: &[(&'static str, Value)]) -> Result<Vec<Row>, String> {
         let people = self.all();
         let ids = people.iter().map(|c| c.id);
-        Ok(match table.name {
+        let mut rows = Rows::default();
+        match table.name {
+            "guilds" => return Ok(ids.filter(|id| leads(*id)).map(guild).collect()),
+            "guild_members" => return Ok(ids.map(member).collect()),
+            "counters" => self.counters.add_rows(&mut rows),
             "characters" => {
-                let mut rows = Rows::default();
                 for c in people.iter() {
                     tables::add_character(&mut rows, AccountId(c.id), c);
                 }
-                let rows = Rows::default().changes_to(rows).into_iter();
-                let rows = rows.filter(|change| change.table.name == table.name);
-                rows.filter_map(|change| change.after).collect()
             }
-            "guilds" => ids.filter(|id| leads(*id)).map(guild).collect(),
-            "guild_members" => ids.map(member).collect(),
-            _ => Vec::new(),
-        })
+            _ => {}
+        }
+        let rows = Rows::default().changes_to(rows).into_iter();
+        let rows = rows.filter(|change| change.table.name == table.name);
+        Ok(rows.filter_map(|change| change.after).collect())
     }
 
     fn write(&self, _: &[Change]) -> Result<(), String> {
