@@ -21,9 +21,10 @@ use crate::arena::{Arena, ArenaMonsters};
 use crate::features::combat::api::{rise_at, spared};
 use crate::features::party::api as party;
 use crate::features::travel::api as travel;
+use crate::layer::Layer;
 use crate::registrar::Registrar;
 use crate::sight;
-use crate::store::{Character, Layer, Position};
+use crate::store::{Character, Position};
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::World;
 
