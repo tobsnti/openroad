@@ -27,6 +27,7 @@ use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
+use crate::players::Players;
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
@@ -180,9 +181,7 @@ pub struct World {
     /// its own character.
     shown: Shown,
     /// Characters by unique id, from the join on.
-    players: BTreeMap<u32, Player>,
-    /// Their unique ids by the character's id in the store.
-    uids: BTreeMap<u32, u32>,
+    players: Players,
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
@@ -232,8 +231,7 @@ impl World {
             refdata,
             sessions: BTreeMap::new(),
             shown: Shown::default(),
-            players: BTreeMap::new(),
-            uids: BTreeMap::new(),
+            players: Players::default(),
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
@@ -646,7 +644,7 @@ impl World {
         }
         self.settle();
         for uid in gone {
-            self.remove_player(uid);
+            self.players.remove(&uid);
             for observer in self.observers(uid) {
                 self.hide(observer, uid);
             }
@@ -873,7 +871,7 @@ impl World {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         let mut entered = Vec::new();
-        for (uid, player) in &mut self.players {
+        for (uid, player) in self.players.iter_mut() {
             let (walk, from) = (player.walk, player.character.position);
             if walk::advance(&mut player.walk, &mut player.character.position) {
                 stopped.push(*uid);
@@ -1071,7 +1069,7 @@ impl World {
     /// The unique id of the character with the id `character` in the store, if it is in the
     /// game.
     pub(crate) fn uid_of(&self, character: u32) -> Option<u32> {
-        let uid = *self.uids.get(&character)?;
+        let uid = self.players.uid_of(character)?;
         self.session_of(uid).map(|_| uid)
     }
 
@@ -1173,14 +1171,11 @@ impl World {
 
     pub(crate) fn add_player(&mut self, uid: u32, player: Player) {
         self.saving.touch(uid);
-        self.uids.insert(player.character.id, uid);
         self.players.insert(uid, player);
     }
 
     pub(crate) fn remove_player(&mut self, uid: u32) -> Option<Player> {
-        let player = self.players.remove(&uid)?;
-        self.uids.remove(&player.character.id);
-        Some(player)
+        self.players.remove(&uid)
     }
 
     /// The ids `session`'s client was shown and still knows.

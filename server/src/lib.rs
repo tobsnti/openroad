@@ -35,6 +35,7 @@ mod outfit;
 pub mod persist;
 pub mod pg_store;
 pub mod placed;
+mod players;
 mod question;
 pub mod quests;
 pub mod refdata;
