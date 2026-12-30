@@ -82,6 +82,11 @@ pub struct MessageBox {
     size: (f32, f32),
 }
 
+/// On the root of every box. A box sounds when it is shown and when it goes, as a window does
+/// (`audio_events`).
+#[derive(Component)]
+pub struct MessageBoxRoot;
+
 impl MessageBoxes<'_, '_> {
     /// The controls of a `section` that has those the code works with: `needed`, by their `ID`.
     /// `None` also while the file is loading, so a box that is not drawn yet is tried again.
@@ -133,6 +138,7 @@ impl MessageBoxes<'_, '_> {
                 root,
                 modal_scrim_node(),
                 layer::QUESTION,
+                MessageBoxRoot,
                 UiTargetCamera(camera),
             ))
             .queue(popup_opens)
