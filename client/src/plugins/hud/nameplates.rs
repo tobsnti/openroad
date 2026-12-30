@@ -20,7 +20,8 @@
 //! are switched off [F OpenVSRO, e404152d5]. A beginner has a sprout left of its name
 //! ([`NameFlags`]), and who wears the suit of a job has the mark of it right of the name
 //! ([`WornSuit`]) and no guild over it. The own plate says the alias of the job then, in
-//! place of the name [F OpenVSRO, e404152d5].
+//! place of the name [F OpenVSRO, e404152d5]. Without a suit, a character with a level of the
+//! berserk has its title before the name ([`BerserkLevel`]).
 
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;
@@ -43,9 +44,10 @@ use crate::plugins::hud::head::{Head, Rides};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
 use crate::plugins::murder::Marked;
+use crate::plugins::net::berserk::BerserkLevel;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{
-    DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
+    CharacterRef, DisplayName, DropRarity, RemoteEntity, SealDrop, UniqueMonster,
 };
 use crate::plugins::net::guild::crest::{CrestPictures, Crests};
 use crate::plugins::net::guild::GuildRoster;
@@ -54,6 +56,7 @@ use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
 use crate::plugins::settings::options::GameOptions;
+use crate::plugins::textdata::Tables;
 use packets::agent::job::Job;
 use packets::agent::murder::Mark;
 use packets::agent::spawn_reader::GuildTag;
@@ -153,6 +156,10 @@ const CREST_LEFT: [f32; 2] = [-20.0, -36.0];
 /// The mark of a job is 16x16 as well, and begins 4 px right of the name
 /// [F OpenVSRO, e404152d5].
 const JOB_MARK_GAP: f32 = 4.0;
+/// The colour of a title, and how far after its last blank the name begins
+/// [F OpenVSRO, e404152d5].
+const TITLE_COLOR: Color = Color::srgb_u8(255, 230, 91);
+const TITLE_GAP: f32 = 2.0;
 
 /// The picture of the mark of a job [V PK2, interface\ifcommon\com_job_merchant.ddj].
 fn job_mark_ddj(job: Job) -> &'static str {
@@ -185,6 +192,7 @@ pub struct Nameplate {
     above: [Entity; 2],
     /// Left of the guild, its crest and that of its union.
     crests: [Entity; 2],
+    title: Entity,
     sprout: Entity,
     job_mark: Entity,
 }
@@ -202,6 +210,10 @@ pub struct NameplateCrest;
 /// name.
 #[derive(Component)]
 pub struct NameplateSubLines;
+
+/// The title of a character on a plate, which has no room without one.
+#[derive(Component)]
+pub struct NameplateTitle;
 
 /// The sprout of a beginner on a plate, hidden for everybody else.
 #[derive(Component)]
@@ -231,6 +243,7 @@ struct Label {
     /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`].
     above: Vec<(String, Color)>,
     crests: Crests,
+    title: String,
     beginner: bool,
     job: Option<Job>,
 }
@@ -261,6 +274,7 @@ pub struct NameplateInput<'w, 's> {
     config: Res<'w, crate::plugins::config::ClientConfig>,
     time: Res<'w, Time>,
     roster: Res<'w, GuildRoster>,
+    tables: Res<'w, Tables>,
     foes: Foes<'w, 's>,
 }
 
@@ -278,6 +292,16 @@ pub struct NameplateLines<'w, 's> {
             With<NameplateAbove>,
             Without<Nameplate>,
             Without<NameplateSubLines>,
+        ),
+    >,
+    titles: Query<
+        'w,
+        's,
+        (&'static mut Text, &'static mut Node),
+        (
+            With<NameplateTitle>,
+            Without<Nameplate>,
+            Without<NameplateAbove>,
         ),
     >,
     sprouts: Query<
@@ -357,6 +381,23 @@ impl NameplateLines<'_, '_> {
                 image.image = picture.clone();
             }
             visibility.set_if_neq(Visibility::Inherited);
+        }
+    }
+
+    fn show_title(&mut self, text: Entity, title: String) {
+        let Ok((mut text, mut node)) = self.titles.get_mut(text) else {
+            return;
+        };
+        let display = if title.is_empty() {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        if text.0 != title {
+            text.0 = title;
         }
     }
 
@@ -536,6 +577,21 @@ pub fn spawn_nameplate_pool(
             .add_child(above[0])
             .add_children(&crests)
             .id();
+        let title = (
+            NameplateTitle,
+            Text::default(),
+            font.clone(),
+            TextColor(TITLE_COLOR),
+            layout,
+            shadow,
+            Node {
+                display: Display::None,
+                margin: UiRect::right(px(TITLE_GAP)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        );
+        let title = commands.spawn(title).id();
         let sprout = (
             NameplateSprout,
             ImageNode::new(asset_server.load(SPROUT_DDJ)),
@@ -568,6 +624,7 @@ pub fn spawn_nameplate_pool(
                     anchor,
                     above,
                     crests,
+                    title,
                     sprout,
                     job_mark,
                 },
@@ -583,7 +640,7 @@ pub fn spawn_nameplate_pool(
             .id();
         let name = commands
             .spawn((Node::default(), Pickable::IGNORE))
-            .add_children(&[name, sprout, job_mark])
+            .add_children(&[title, name, sprout, job_mark])
             .id();
         commands
             .spawn((
@@ -635,6 +692,7 @@ pub fn update_nameplates(
         Has<SealDrop>,
         Option<&NameFlags>,
         Option<&WornSuit>,
+        (Option<&BerserkLevel>, Option<&CharacterRef>),
     )>,
     local: Query<
         (
@@ -646,6 +704,7 @@ pub fn update_nameplates(
             Option<&NameFlags>,
             Option<&WornSuit>,
             Option<&CharacterInfo>,
+            Option<&BerserkLevel>,
         ),
         With<Player>,
     >,
@@ -767,6 +826,11 @@ pub fn update_nameplates(
         })
     };
 
+    let title_of = |level: Option<&BerserkLevel>, model: Option<u32>| {
+        let title = level.zip(model);
+        let title = title.and_then(|(level, model)| input.tables.berserk_title(level.0, model));
+        title.map_or(String::new(), |title| format!("{title} "))
+    };
     let is_beginner = |flags: Option<&NameFlags>| flags.is_some_and(|flags| flags.beginner());
     let mut labels: Vec<Label> = Vec::new();
     for (
@@ -783,6 +847,7 @@ pub fn update_nameplates(
         seal,
         flags,
         suit,
+        (level, model),
     ) in remotes.iter()
     {
         if Some(entity) == ridden {
@@ -792,6 +857,7 @@ pub fn update_nameplates(
         let suit = suit.filter(|_| matches!(kind, RemoteEntity::Player));
         let shows_name = plate_toggle(*kind).is_none_or(|id| toggle_on(&options, id));
         let guild = guild.filter(|_| suit.is_none());
+        let level = level.filter(|_| shows_name && suit.is_none());
         let above = lines_above(guild, stall);
         if !shows_name && above.is_empty() {
             continue;
@@ -827,12 +893,13 @@ pub fn update_nameplates(
             below,
             above,
             crests: crests_of(guild, crests),
+            title: title_of(level, model.map(|model| model.0)),
             beginner: shows_name && is_beginner(flags),
             job: suit.filter(|_| shows_name).map(|suit| suit.0),
         });
     }
     // our own character's plate (never a hover target)
-    if let Ok((entity, head, name, stall, marked, flags, suit, info)) = local.single() {
+    if let Ok((entity, head, name, stall, marked, flags, suit, info, level)) = local.single() {
         let guild = input.roster.tag(&name.0).filter(|_| suit.is_none());
         let above = lines_above(guild.as_ref(), stall);
         let alias = info
@@ -845,6 +912,8 @@ pub fn update_nameplates(
             (true, Some(_), Some(alias)) => alias.to_owned(),
             (true, ..) => name.0.clone(),
         };
+        let level = level.filter(|_| shows_name && suit.is_none());
+        let stats = info.and_then(|info| info.stats);
         let world = rides.label(&head, NAME_GAP);
         let at = project(world).filter(|_| !(name.is_empty() && above.is_empty()));
         if let Some(at) = at {
@@ -859,6 +928,7 @@ pub fn update_nameplates(
                 below: String::new(),
                 above,
                 crests: crests_of(guild.as_ref(), None),
+                title: title_of(level, stats.map(|stats| stats.ref_id)),
                 beginner: shows_name && is_beginner(flags),
                 job: suit.filter(|_| shows_name).map(|suit| suit.0),
             });
@@ -895,6 +965,7 @@ pub fn update_nameplates(
             lines.show_below(slot, String::new(), Color::WHITE);
             lines.show_above(plate.above, Vec::new());
             lines.show_crests(plate.crests, Crests::default());
+            lines.show_title(plate.title, String::new());
             lines.show_sprout(plate.sprout, false);
             lines.show_job_mark(plate.job_mark, None);
             continue;
@@ -945,6 +1016,7 @@ pub fn update_nameplates(
         lines.show_below(slot, label.below, label.color);
         lines.show_above(plate.above, label.above);
         lines.show_crests(plate.crests, label.crests);
+        lines.show_title(plate.title, label.title);
         lines.show_sprout(plate.sprout, label.beginner);
         lines.show_job_mark(plate.job_mark, label.job);
     }
@@ -989,17 +1061,21 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::math::proj;
     use bevy::time::TimeUpdateStrategy;
-    use packets::agent::character_data::JobInfo;
+    use packets::agent::character_data::{CharacterStats, JobInfo};
     use packets::agent::guild_union::UnionData;
     use packets::agent::prelude::NAME_FLAG_BEGINNER;
+    use sro_textdata::Table;
 
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::test_row;
     use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::guild::crest::tests::picture_of;
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::net::guild::war::War;
+    use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
 
     /// The HUD with a camera that looks along -z, 50 ms a frame.
     fn app() -> App {
@@ -1261,6 +1337,72 @@ mod tests {
         options.gameplay.toggles.insert(OPT_OWN_NAME, false);
         app.update();
         assert!(sprouts(&mut app).is_empty());
+    }
+
+    /// The names on screen that have a title.
+    fn titles(app: &mut App) -> Vec<(String, String)> {
+        let shown = names(app).into_iter();
+        let world = app.world();
+        let titled = shown.filter_map(|(name, slot)| {
+            let title = world.get::<Nameplate>(slot).expect("a plate").title;
+            let (text, node) = world
+                .entity(title)
+                .get_components::<(&Text, &Node)>()
+                .ok()?;
+            (node.display != Display::None).then(|| (text.0.clone(), name))
+        });
+        titled.collect()
+    }
+
+    #[test]
+    fn a_title_goes_by_the_level_and_the_country_and_a_suit_hides_it() {
+        let mut app = app();
+        let body = |country: &str| {
+            let mut row = vec![String::from("0"); 105];
+            row[14] = country.to_owned();
+            test_row(row)
+        };
+        let bodies = [(1907, body("0")), (14875, body("1"))];
+        app.insert_resource(Tables {
+            character_data: ClientCharacterData::from_table(CharacterData(bodies.into())),
+            berserk_titles: Table::parse("0\txxx\txxx\n1\tCH\tEU").unwrap(),
+            ui_strings: ClientUiStrings::from_rows(&[("CH", "Captain"), ("EU", "Knight")]),
+            ..default()
+        });
+        let others = [
+            ("captain", 1907, 1),
+            ("knight", 14875, 1),
+            ("novice", 1907, 0),
+        ];
+        let [captain, ..] = others.map(|(name, model, level)| {
+            let who = stand(&mut app, name, 100);
+            let berserk = (CharacterRef(model), BerserkLevel(level));
+            app.world_mut().entity_mut(who).insert(berserk).id()
+        });
+        let empty = bytes::Bytes::from_static(&[0; 60]);
+        let mut stats = CharacterStats::try_from(empty).unwrap();
+        stats.ref_id = 14875;
+        let info = CharacterInfo {
+            stats: Some(stats),
+            ..default()
+        };
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 150.0);
+        let own = (Player, DisplayName("own".into()), at, info, BerserkLevel(1));
+        app.world_mut().spawn(own);
+        app.update();
+        let titled = |title: &str, name: &str| (title.to_owned(), name.to_owned());
+        let mut expected = vec![
+            titled("Captain ", "captain"),
+            titled("Knight ", "knight"),
+            titled("Knight ", "own"),
+        ];
+        assert_eq!(titles(&mut app), expected);
+
+        let suit = WornSuit(Job::Thief);
+        app.world_mut().entity_mut(captain).insert(suit);
+        app.update();
+        expected.remove(0);
+        assert_eq!(titles(&mut app), expected);
     }
 
     #[test]
