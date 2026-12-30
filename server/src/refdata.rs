@@ -588,8 +588,7 @@ pub struct Link {
     pub most: u32,
 }
 
-/// The countries of the player models ([`RefData::country`]).
-pub(crate) const CHINA: u8 = 0;
+/// The country of the European player models ([`RefData::country`]).
 pub(crate) const EUROPE: u8 = 1;
 
 pub struct RefData {
@@ -986,7 +985,7 @@ impl RefData {
         name.is_some_and(|name| name.contains("_QT_"))
     }
 
-    /// The country of characterdata row `ref_id`: [`CHINA`] or [`EUROPE`].
+    /// The country of characterdata row `ref_id`: 0 China or [`EUROPE`].
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
     }

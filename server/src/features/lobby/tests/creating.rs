@@ -6,7 +6,6 @@ use super::*;
 use crate::features::lobby::creation::{self, outfit, ORIGINS};
 use crate::features::testing::{enter, join, teleport};
 use crate::ground::Ground;
-use crate::refdata::CHINA;
 use crate::store::{AccountId, Character, Item};
 use crate::walk::distance;
 
@@ -294,7 +293,7 @@ fn the_client_offers_nothing_that_is_refused() {
         let name = data.code_name(model).expect("a Chinese model");
         let sex = if name.contains("_WOMAN_") { "W" } else { "M" };
         let new = Character::new("Bela", model, 0x22, at);
-        assert_eq!(data.country(model), Some(CHINA), "{name}");
+        assert_eq!(data.country(model), Some(0), "{name}");
         for armour in ["HEAVY", "LIGHT", "CLOTHES"] {
             let part = |part| item(&format!("ITEM_CH_{sex}_{armour}_01_{part}_A_DEF"));
             for weapon in ["SWORD", "BLADE", "SPEAR", "TBLADE", "BOW"] {
