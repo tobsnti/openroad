@@ -60,7 +60,7 @@ pub(crate) fn read(
         tables.visits.entry(quest).or_default().push(visit);
     }
     for line in tsv::lines(trials) {
-        let [quest, trial @ ..] = tsv::columns::<17>(line);
+        let [quest, trial @ ..] = tsv::columns::<18>(line);
         tables.trials.insert(quest, trial);
     }
     for line in tsv::lines(takers) {
@@ -150,7 +150,7 @@ struct Tables<'a> {
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
-    trials: BTreeMap<&'a str, [&'a str; 16]>,
+    trials: BTreeMap<&'a str, [&'a str; 17]>,
     takers: BTreeMap<&'a str, [&'a str; 3]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
@@ -350,7 +350,7 @@ impl Tables<'_> {
             return Ok(None);
         };
         let [line, open, enter, suit, cargo, waits, scene, foe, rest @ ..] = *row;
-        let [helper, every, lasts, half, lost, calm, takes, gives] = rest;
+        let [helper, every, lasts, half, lost, calm, takes, gives, stands] = rest;
         let line: u8 = line.parse().map_err(|_| format!("the line {line}"))?;
         let time = |column: &str| {
             let time: Result<u32, _> = column.parse();

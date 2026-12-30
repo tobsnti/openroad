@@ -254,6 +254,9 @@ pub struct Trial {
     /// passed.
     pub takes: Vec<Stack>,
     pub gives: Vec<Stack>,
+    /// For how many milliseconds the foe or a helper stands still in a snare that the NPC handed
+    /// over, 0 if it hands over none.
+    pub stands: u32,
 }
 
 /// What the NPC that gives a quest hands over with it for the character to use, and once more
