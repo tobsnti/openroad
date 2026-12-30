@@ -10,6 +10,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Button, SelectAllOnFocus, TextInput};
 use sro_layout::tree::{LayoutDoc, LayoutNode, LayoutWindow};
 use sro_ui::build::spawn_window;
+use sro_ui::windows::popup_opens;
 
 use crate::assets::resinfo::interface_text::layout::{MissingRect, WindowResinfo};
 use crate::assets::resinfo::interface_text::{Element, Value};
@@ -107,7 +108,8 @@ impl MessageBoxes<'_, '_> {
         })
     }
 
-    /// An empty box of this size in the middle of the screen, over all that is open.
+    /// An empty box of this size in the middle of the screen, over all that is open. It fades in
+    /// as a window does, unless it is built hidden.
     pub fn open(
         &mut self,
         root: impl Bundle,
@@ -133,6 +135,7 @@ impl MessageBoxes<'_, '_> {
                 layer::QUESTION,
                 UiTargetCamera(camera),
             ))
+            .queue(popup_opens)
             .id();
         let asset_server = &self.asset_server;
         let plate = self

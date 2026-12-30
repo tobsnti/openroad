@@ -13,7 +13,7 @@
 use bevy::prelude::*;
 
 use super::WindowStack;
-use crate::fade::{amount, Subtrees};
+use crate::fade::{amount, FadeOut, FadeTo, Subtrees};
 
 /// Whether windows fade; off is the original's behaviour.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -55,27 +55,57 @@ pub(super) fn open(commands: &mut Commands, root: Entity) {
     commands.entity(root).insert(Fading { shown: 0.0 });
 }
 
+/// The last child of a closing root, above its own controls: a node without
+/// `Pickable` blocks what lies under it.
+fn cover(root: Entity) -> impl Bundle {
+    let node = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    (node, ZIndex(i32::MAX), ChildOf(root))
+}
+
 /// A window starts closing where it is: shown, or halfway in.
 pub(super) fn close(commands: &mut Commands, root: Entity) {
-    // the last child, above the window's own controls: a node without
-    // `Pickable` blocks what lies under it
-    let cover = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            ZIndex(i32::MAX),
-            ChildOf(root),
-        ))
-        .id();
+    let cover = commands.spawn(cover(root)).id();
     commands
         .entity(root)
         .insert(WindowClosing { cover })
         .entry::<Fading>()
         .or_insert(Fading { shown: 1.0 });
+}
+
+/// A popup the window service does not build (a menu, a question box) fades in
+/// as a window does, for `commands.entity(root).queue(popup_opens)`. One built
+/// hidden is shown later by its owner and does not fade.
+pub fn popup_opens(mut root: EntityWorldMut) {
+    if fades(&root) {
+        root.insert(FadeTo::appear(OPEN_SECS));
+    }
+}
+
+/// And fades out as a window does, under a cover, past Escape and Enter
+/// (`crate::focus`); without fades it goes at once.
+pub fn popup_closes(mut root: EntityWorldMut) {
+    if !fades(&root) {
+        root.despawn();
+        return;
+    }
+    let id = root.id();
+    root.insert(FadeOut { secs: CLOSE_SECS })
+        .world_scope(|world| {
+            world.spawn(cover(id));
+        });
+}
+
+fn fades(root: &EntityWorldMut) -> bool {
+    let on = root
+        .world()
+        .get_resource::<WindowFades>()
+        .is_some_and(|f| f.0);
+    on && root.get::<Visibility>() != Some(&Visibility::Hidden)
 }
 
 /// A closing window opened again turns round.

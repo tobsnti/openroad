@@ -6,11 +6,14 @@ pub(crate) struct SceneSettings {
     pub char_select_location: String,
     pub startup: String,
     /// The loading picture fades out into the world (`game_scene::lift`)
-    /// instead of going in one frame.
+    /// instead of going in one frame, and the names over the heads fade in
+    /// and out (`hud::nameplates`).
     ///
     /// **Stated deviation (ADR 0009):** the original deletes its loading
-    /// screen at once [F OpenVSRO, e404152d5: CPSMission::UpdateLoadingProgress];
-    /// `false` gives that back.
+    /// screen at once [F OpenVSRO, e404152d5: CPSMission::UpdateLoadingProgress]
+    /// and draws a name whole or not at all
+    /// [F OpenVSRO, e404152d5: CICharactor::DrawNameLabels]; `false` gives
+    /// both back.
     #[serde(default = "default_true")]
     pub soft_transitions: bool,
 }
