@@ -39,7 +39,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 389
+grenze = 380
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -55,7 +55,7 @@ regex = 'Val::Px\('
 # (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 398
+grenze = 395
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -77,10 +77,25 @@ name = "bsn_fensterbau"
 gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bbsn!'
-grenze = 31
+grenze = 27
 ziel = 0
 herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }
+
+# The yes/no questions on `MsgBoxSimple` that draw a box of their own instead of asking
+# plugins/hud/yes_no.rs. Left at the target: the alarm (one button) and the progress box of
+# the trade goods, which ask nothing.
+[[ratsche]]
+name = "msgbox_simple"
+gruppe = "ui"
+glob = "client/src/**/*.rs"
+regex = '"MsgBoxSimple"'
+ohne = ["client/src/plugins/hud/yes_no.rs"]
+bis_testmodul = true
+grenze = 9
+ziel = 2
+herkunft = "9 in 7 files on 01e2f5901 (fork/stamm/zug17); KONZEPT/06 6.6.1"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "const SECTION: &str = \"MsgBoxSimple\";" }
 
 [[ratsche]]
 name = "get_sender_ausserhalb_netzkern"
@@ -313,7 +328,7 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 315
+grenze = 297
 ziel = 0
 herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }

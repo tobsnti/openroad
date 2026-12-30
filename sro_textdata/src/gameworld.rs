@@ -51,10 +51,11 @@ pub struct EventZone {
 pub struct StructureUpgrade {
     /// The structure, by its code name.
     pub object: String,
-    /// What it is again when it is destroyed.
+    /// What it is at first, and again when another guild has taken the fortress.
     pub first: String,
-    /// What it becomes when a player builds it up, `xxx` for nothing.
-    pub next: String,
+    /// What it can become when a player builds it up, `xxx` for nothing. Only the towers of the
+    /// first step have more than one to choose from.
+    pub next: [String; 4],
 }
 
 /// One row of `gameworlddata.txt`.

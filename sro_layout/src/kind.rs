@@ -29,6 +29,7 @@ pub enum Kind {
 
 /// Class name -> building block.
 pub const CLASS_KIND: &[(&str, Kind)] = &[
+    ("CIFEInputChatBox", Kind::Edit),
     ("CIFButton", Kind::Button),
     ("CIFCloseButton", Kind::Close),
     ("CIFDropDownButton", Kind::DropDown),

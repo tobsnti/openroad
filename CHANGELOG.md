@@ -3,6 +3,36 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-30 · [#606](https://github.com/tobsnti/openroad/pull/606) Fortresses on a timetable, crests, snow that stays, and feasts of the year
+
+- **Fortress war:** the master of a guild signs it up at the official of the fortress, to attack or to defend, and
+  the war comes when its plan says so. Guilds put up command posts and barricades where they want them, the
+  master gives posts to members, who falls comes back on the own side after a countdown, and a guild returns to
+  its own fortress from anywhere.
+- **Crests:** a guild and a union have a picture of their own, beside the name, on the world map and on the
+  flags at the gates of a fortress. The mercenaries of a guild fight, and are still there after a restart.
+- **Quests:** 411 of them. A sign over the head of an NPC and on the maps says who has something for you. Some
+  send you into a fight in a world of your own, some give you a thing to use, and some have you catch a
+  monster and lead it to an NPC. Hearts of monsters earn skill points.
+- **Jobs:** the shrines of the job guilds open for war by a timetable, traders buy special goods for a while, and
+  who loses the connection in a job stands there a little longer.
+- **Feasts:** at Christmas it snows, snowmen come up in place of champions, and the whole server shares tasks
+  that bring more experience and a White Knight. At New Year there are fireworks over the town, and monsters
+  leave some. Halloween has ghosts, candy and bombs that cover the whole screen.
+- **Snow and light:** snow stays on the ground, and the sun throws shadows. Roofs and paving do not get the snow
+  and the light of the day yet.
+- **Items:** other looks for your character, more room in the storage, and a scroll that asks where it
+  should bring you back to.
+- **Companions:** pets and mounts burn, freeze and bleed like players. The window of a pet has its name and
+  numbers on its bars, its commands go onto the quick bar, and a potion makes it learn twice as fast.
+- **Fights:** a warrior taunts monsters away from others, and uniques such as Tiger Girl call their helpers.
+  Seth and Haroeris turn into stronger shapes as they lose health, each with attacks of its own.
+  Blows run as fast as the character strikes, monsters wear the model of their own line, and everybody fades
+  into view and out of it.
+- **Windows:** the help book lies on its sheet of paper. New are a bar for scrolls, gathering and the call of the
+  guild, bars over the heads of those you watch, small icons for what party members wear, a master volume, and
+  the choice of when the game warns of low HP and MP.
+
 ## 2026-12-29 · [#601](https://github.com/tobsnti/openroad/pull/601) Fortresses, a mall, and twice as many quests
 
 - **Fortress war:** on the operator's command the fight for the fortresses begins. Heart, towers and gates

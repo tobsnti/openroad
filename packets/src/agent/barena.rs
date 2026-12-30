@@ -151,7 +151,7 @@ pub enum ArenaUpdate {
     /// The teams come into the arena.
     #[sro_packet(value = 4)]
     Gathers { kind: ArenaKind, game: ArenaGame },
-    /// The round is over, and everybody has left the arena.
+    /// The round is over, and everybody leaves the arena.
     #[sro_packet(value = 5)]
     Ends { kind: ArenaKind },
     /// The fight begins and takes this long.

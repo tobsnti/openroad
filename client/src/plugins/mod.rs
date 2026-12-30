@@ -23,6 +23,7 @@ pub mod late_meshes;
 pub mod light_clustering;
 pub mod map;
 pub mod murder;
+pub mod music_fade;
 pub mod nav;
 pub mod options_audio;
 pub mod options_beginner_mark;

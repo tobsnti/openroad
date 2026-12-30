@@ -286,6 +286,7 @@ mod tests {
             wrapper: seth,
             skill_id: Some(LAST),
             codename: "LAST".to_string(),
+            anim_type: None,
             charge_secs: 0.5,
             hit_times: vec![],
             duration_secs: 1.0,

@@ -10,8 +10,10 @@
 //! online, from the egui panel offline.
 
 use bevy::prelude::*;
+use std::collections::HashMap;
 
 use crate::assets::bsr::resource::SroResource;
+use crate::assets::textdata::skilldata::SkillData;
 use crate::plugins::net::inventory::{Inventory, WEAPON_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -23,6 +25,7 @@ pub mod body;
 pub mod book;
 pub mod cast;
 mod catch;
+mod cut;
 mod falcon;
 mod firework;
 pub mod flight;
@@ -80,9 +83,9 @@ impl Default for LocalCombat {
 }
 
 /// What the local player is wielding, derived from the equipped weapon's
-/// itemdata row. Both fields are `None` when the hands are empty, when
-/// itemdata has not loaded yet, or before the inventory arrives at all —
-/// every consumer falls back to its own default there.
+/// itemdata row. All fields are `None` when itemdata has not loaded yet, or
+/// before the inventory arrives at all, and all but the blow when the hands
+/// are empty — every consumer falls back to its own default there.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
 pub struct EquippedWeapon {
     /// Weapon class (item tid4), for skilldata's cast-weapon requirement
@@ -91,6 +94,8 @@ pub struct EquippedWeapon {
     /// Attack reach in **world units** (itemdata col 94). Steers the local
     /// approach only; the server owns the real range check.
     pub reach: Option<f32>,
+    /// The skill that an ordinary blow with it is, or with the bare hands.
+    pub blow: Option<u32>,
 }
 
 impl EquippedWeapon {
@@ -135,9 +140,14 @@ impl EquippedWeapon {
 fn track_equipped_weapon(
     players: Query<&Inventory, With<Player>>,
     tables: Res<Tables>,
+    mut blows: Local<HashMap<u8, i32>>,
     mut equipped: ResMut<EquippedWeapon>,
 ) {
     let item_data = &tables.item_data;
+    if blows.is_empty() {
+        let skills = tables.skill_data.data();
+        *blows = skills.map(SkillData::basic_attacks).unwrap_or_default();
+    }
     let Ok(inventory) = players.single() else {
         return;
     };
@@ -148,11 +158,13 @@ fn track_equipped_weapon(
         .get(WEAPON_SLOT)
         .and_then(|item| item_data.get(&(item.ref_id as i32)))
         .filter(|row| matches!(row.type_ids(), Some((3, 1, 6, _))));
+    let class = weapon
+        .and_then(|row| row.type_ids())
+        .map(|(_, _, _, tid4)| tid4 as u8);
     equipped.set_if_neq(EquippedWeapon {
-        class: weapon
-            .and_then(|row| row.type_ids())
-            .map(|(_, _, _, tid4)| tid4 as u8),
+        class,
         reach: weapon.and_then(|row| row.attack_reach()),
+        blow: blows.get(&class.unwrap_or(1)).map(|&skill| skill as u32),
     });
 }
 
@@ -292,9 +304,8 @@ mod tests {
     use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::plugins::combat::ATTACK_GAP_STOP;
     use crate::plugins::net::inventory::EQUIP_SLOT_COUNT;
-    use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::textdata::{ClientItemData, ClientSkillData};
     use packets::agent::character_data::{InventoryItem, ItemTypeData, RentInfo};
-    use std::collections::HashMap;
 
     const BOW_REF: i32 = 3800;
     const POTION_REF: i32 = 10;
@@ -356,6 +367,7 @@ mod tests {
         let bow = EquippedWeapon {
             class: Some(6),
             reach: Some(180.0),
+            ..default()
         };
         assert_eq!(bow.engagement_reach(Some(200.0)), 200.0, "authored wins");
         assert_eq!(bow.engagement_reach(None), 180.0, "else the weapon");
@@ -375,14 +387,17 @@ mod tests {
         let sword = EquippedWeapon {
             class: Some(2),
             reach: Some(6.0),
+            ..default()
         };
         let dagger = EquippedWeapon {
             class: Some(13),
             reach: Some(3.0),
+            ..default()
         };
         let spear = EquippedWeapon {
             class: Some(4),
             reach: Some(18.0),
+            ..default()
         };
 
         assert_eq!(sword.engagement_reach(None), ATTACK_GAP_STOP);
@@ -401,6 +416,7 @@ mod tests {
             EquippedWeapon {
                 class: Some(6),
                 reach: Some(180.0),
+                ..default()
             }
         );
     }
@@ -411,6 +427,26 @@ mod tests {
         app.update();
 
         assert_eq!(equipped(&app), EquippedWeapon::default());
+    }
+
+    /// Who puts the bow down punches.
+    #[test]
+    fn the_blow_goes_with_the_weapon() {
+        let basic = |id: i32, weapon: &str| {
+            let mut row = vec![String::from("0"); 119];
+            for (column, cell) in [(3, "SKILL_A"), (7, "1"), (8, "2"), (50, weapon)] {
+                row[column] = cell.into();
+            }
+            row[57] = "255".into(); // not in the skill window
+            (id, crate::assets::textdata::test_row(row))
+        };
+        for (weapon, blow) in [(Some(BOW_REF), 70), (None, 1)] {
+            let mut app = app_wearing(wearing(weapon), item_data());
+            app.world_mut().resource_mut::<Tables>().skill_data =
+                ClientSkillData::from_rows([basic(1, "1"), basic(70, "6")]);
+            app.update();
+            assert_eq!(equipped(&app).blow, Some(blow));
+        }
     }
 
     /// A non-weapon in the weapon slot means empty hands, never a reach of

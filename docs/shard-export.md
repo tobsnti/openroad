@@ -146,7 +146,8 @@ source:
   that group alone, with the text and the picture of the Forgotten World.
 - `reftactics.tsv`: 1,533 rows. The 15 tactics that OpenVSRO (e404152d5) knows
   by number as those of summoning monsters all belong to monsters of rarity 3
-  (unique) or 8 in `characterdata`.
+  (unique) or 8 in `characterdata`. It knows 33, 63 and 113 by number too:
+  Tiger Girl, Uruchi and Isyutaru, who go after a target however far it runs.
 - `refaiskill.tsv`: 198 rows. `skilldata` has every skill, and `characterdata`
   gives 192 of them to the monster in question.
 - `refobjcharextraskill.tsv`: 1 row, of Seth. It gives him 4 of the other 6.

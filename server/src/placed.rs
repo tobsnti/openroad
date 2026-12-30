@@ -182,9 +182,9 @@ const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"
 /// What an NPC of a town offers by its trade, which its code name has next: the
 /// smiths repair, the stables keep animals, the guilds are founded at the
 /// fourth, and the others are masters of the traders (0x14), the thieves and the
-/// hunters, the officials with whom guilds apply for a fortress, or the managers who keep the
-/// taxes of one [F OpenVSRO, e404152d5].
-const TRADES: [(&str, &[u8]); 13] = [
+/// hunters, the officials with whom guilds apply for a fortress, the managers who keep the
+/// taxes of one, or the aides who see to its structures [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 14] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
     ("HORSE", &[STORE, STABLE]),
@@ -198,6 +198,7 @@ const TRADES: [(&str, &[u8]); 13] = [
     ("HUNTER", &[0x16]),
     ("FORTRESS_OFFICIAL", &[STORE, OFFICIAL]),
     ("FORTRESS_MANAGER", &[MANAGER]),
+    ("FORTRESS_BATTLEAIDE", &[STORE, WAR_AIDE]),
 ];
 
 /// Who founds the guilds in Jangan. The general of this name in Donwhang does
@@ -215,8 +216,8 @@ const FENCE: &str = "NPC_TD_THIEF_BUY";
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of the one with robbed goods, of the manager and the official of a
-/// fortress, of the winch of a gate, of a guide and of the consignment.
+/// between the towns, of the one with robbed goods, of the manager, the official and the war aide
+/// of a fortress, of the winch of a gate, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 pub(crate) const WAREHOUSE: u8 = 0x03;
@@ -225,6 +226,7 @@ pub(crate) const TRADE: u8 = 0x0C;
 pub(crate) const ROBBED_GOODS: u8 = 0x0D;
 pub(crate) const MANAGER: u8 = 0x17;
 pub(crate) const OFFICIAL: u8 = 0x18;
+pub(crate) const WAR_AIDE: u8 = 0x19;
 pub(crate) const WINCH: u8 = SelectEntityResponse::WINCH;
 const GUIDE: u8 = 0x1E;
 /// The manager of the Battle Arena.

@@ -10,6 +10,7 @@ use packets::agent::ingame::{CharacterDied, GetUpRequest, ObjectActionRequest};
 use packets::agent::party::PartySetup;
 use packets::Packet;
 
+use super::entry::may_come;
 use super::rounds::{hurry, open, Rounds};
 use crate::arena::{Arena, ArenaMonsters};
 use crate::features::combat::api::slay;
