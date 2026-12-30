@@ -588,6 +588,9 @@ pub struct Link {
     pub most: u32,
 }
 
+/// The country of the European player models ([`RefData::country`]).
+pub(crate) const EUROPE: u8 = 1;
+
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
@@ -985,7 +988,7 @@ impl RefData {
         name.is_some_and(|name| name.contains("_QT_"))
     }
 
-    /// The country of characterdata row `ref_id`: 0 China, 1 Europe.
+    /// The country of characterdata row `ref_id`: 0 China or [`EUROPE`].
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
     }
@@ -1045,7 +1048,7 @@ impl RefData {
         for region in Table::<Region>::parse(table)?.rows() {
             let id = region.id;
             self.regions.push(id);
-            if EUROPE.contains(&region.land.as_str()) {
+            if EUROPEAN_LANDS.contains(&region.land.as_str()) {
                 self.european.insert(id);
             }
             if region.battlefield {
@@ -1936,7 +1939,7 @@ impl RefData {
 }
 
 /// The lands of `refregion.txt` that are Europe or lie behind it [F OpenVSRO, e404152d5].
-const EUROPE: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
+const EUROPEAN_LANDS: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley"];
 
 /// What the server takes of `row`, a monster's, a mount's or a companion's; `None` for a row
 /// without HP.
