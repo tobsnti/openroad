@@ -29,7 +29,7 @@ const EARLY: u8 = 10;
 /// the other lists say of them. A quest whose texts leave something open is an error, like
 /// a row that does not read.
 pub(crate) fn read(
-    [list, visits, trials, takers, tools, catches]: [&str; 6],
+    [list, visits, trials, takers, tools, catches, drops]: [&str; 7],
     tables: [&str; 8],
     characters: &CharacterData,
     items: &ItemData,
@@ -50,6 +50,7 @@ pub(crate) fn read(
         takers: BTreeMap::new(),
         tools: BTreeMap::new(),
         catches: BTreeMap::new(),
+        drops: BTreeMap::new(),
     };
     for table in texts {
         let texts = TextdataNames::parse(table).map_err(failed)?;
@@ -74,6 +75,10 @@ pub(crate) fn read(
     for line in tsv::lines(catches) {
         let [quest, catch @ ..] = tsv::columns::<10>(line);
         tables.catches.entry(quest).or_default().push(catch);
+    }
+    for line in tsv::lines(drops) {
+        let [quest, drops] = tsv::columns(line);
+        tables.drops.insert(quest, drops);
     }
     let entries: BTreeMap<&str, Entry> = tsv::lines(list).map(entry).collect();
     let mut given = Vec::new();
@@ -154,6 +159,7 @@ struct Tables<'a> {
     takers: BTreeMap<&'a str, [&'a str; 3]>,
     tools: BTreeMap<&'a str, Vec<[&'a str; 13]>>,
     catches: BTreeMap<&'a str, Vec<[&'a str; 9]>>,
+    drops: BTreeMap<&'a str, &'a str>,
 }
 
 impl Tables<'_> {
@@ -218,6 +224,7 @@ impl Tables<'_> {
             payer,
             texts,
             goals: self.goals(row, &after, entry.monsters, tasks)?,
+            drops: self.drops(code)?,
             after,
             gold: reward.gold,
             exp: exp(reward.exp)?,
@@ -407,6 +414,13 @@ impl Tables<'_> {
             };
             let monsters = parts(monsters, '+').map(|code| self.monster(code));
             let monsters: Result<Vec<_>, String> = monsters.collect();
+            let on = places.split_once(' ').filter(|(on, _)| on.starts_with("MOB_"));
+            let places = if on.is_some() { "-" } else { places };
+            let on = on.map(|(on, reach)| {
+                let on = on.split('+').map(|code| self.monster(code));
+                let on: Result<Vec<_>, String> = on.collect();
+                Ok::<_, String>((on?.concat(), whole(reach)?))
+            });
             let places = parts(places, '/').map(|column| {
                 let place = place(column).map(|(place, [reach])| (place, reach));
                 place.ok_or_else(|| format!("no place is {column}"))
@@ -416,11 +430,14 @@ impl Tables<'_> {
                 Ok((self.monster(code)?[0], whole(count)?))
             });
             let calls: Result<_, String> = calls.collect();
-            let texts: Vec<&str> = texts.split(',').collect();
-            let texts: Result<[&str; 5], _> = texts.try_into();
+            let mut texts: Vec<&str> = texts.split(',').collect();
+            if texts.len() == 5 {
+                texts.push("0");
+            }
+            let texts: Result<[&str; 6], _> = texts.try_into();
             let texts = texts.map_err(|texts| format!("{} texts of a tool", texts.len()))?;
             let text = |said: &str| (said != "0").then(|| self.key(code, said)).transpose();
-            let [elsewhere, enough, failed, no_room, told] = texts.map(text);
+            let [elsewhere, enough, failed, no_room, told, found] = texts.map(text);
             let chance = whole(chance)?;
             let (told, rest) = (told?, 100_u8.saturating_sub(chance));
             let bad = listed(bad).map(|bad| {
@@ -434,6 +451,7 @@ impl Tables<'_> {
                 monsters: monsters?.concat(),
                 supply: self.supply(code, given, says)?,
                 places: places.collect::<Result<_, _>>()?,
+                on: on.transpose()?,
                 calls: calls?,
                 piece: self.item(piece)?,
                 chance,
@@ -443,6 +461,7 @@ impl Tables<'_> {
                 enough: enough?,
                 no_room: no_room?,
                 failed: failed?,
+                found: found?,
             };
             Ok((whole(line)?, tool))
         });
@@ -808,6 +827,22 @@ impl Tables<'_> {
     fn text(&self, key: Option<&str>) -> Result<&str, String> {
         let text = key.and_then(|key| self.texts.get(key));
         text.ok_or_else(|| format!("no text for {}", key.unwrap_or("xxx")))
+    }
+
+    /// How many of 100 of its monsters drop what the quest `code` asks for, where that is known.
+    fn drops(&self, code: &str) -> Result<Vec<(u32, u8)>, String> {
+        let listed = self.drops.get(code).copied().unwrap_or("-");
+        let mut drops = Vec::new();
+        for drop in parts(listed, '+') {
+            let (code, chance) = drop.split_once('=').ok_or("a drop has no chance")?;
+            let chance = whole(chance)?;
+            drops.extend(
+                self.monster(code)?
+                    .into_iter()
+                    .map(|monster| (monster, chance)),
+            );
+        }
+        Ok(drops)
     }
 
     /// The monster with the code name `code`.

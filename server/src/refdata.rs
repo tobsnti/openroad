@@ -853,7 +853,7 @@ impl RefData {
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]), and so does where
     /// they stand ([`RefData::add_npcs`]).
-    pub fn add_quests(&mut self, lists: [&str; 6], tables: [&str; 8]) -> Result<(), String> {
+    pub fn add_quests(&mut self, lists: [&str; 7], tables: [&str; 8]) -> Result<(), String> {
         let nests = &self.nests;
         self.quests = quests::read(lists, tables, &self.characters, &self.items, nests)?;
         Ok(())

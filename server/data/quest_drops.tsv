@@ -1,0 +1,19 @@
+# How many of 100 monsters drop what the quests in quests.tsv ask for, or the tool for it. Only
+# those of the original server whose number is known are here. For the others it is our own choice
+# (server/src/features/quest/gather.rs).
+#
+# drops: the monsters, with a + between them, and after a = how many of 100 of each do.
+#
+# quest	drops
+QNO_CH_SHAMAN_1	MOB_CH_YEOHA=70+MOB_CH_YEOHA_CLON=70
+QNO_WC_ARMOR_1	MOB_OA_REDSCORPION=40+MOB_OA_REDSCORPION_CLON=20
+QNO_WC_WAREHOUSE_W_2	MOB_WC_EARTHKING=50+MOB_WC_EARTHKING_CLON=50
+QNO_WC_WAREHOUSE_W_3	MOB_WC_EARTHKING=50+MOB_WC_EARTHKING_CLON=50
+QNO_TQ_STONEBOARD_2	MOB_TQ_ROYALSOLDIER=1
+QNO_CH_HWAN_2_3	MOB_RM_GOAT=100+MOB_RM_GOAT_CLON=100
+QNO_CH_HWAN_2_4	MOB_KK_ISHADE=100+MOB_KK_ISHADE_CLON=100
+QNO_EU_EASTEU_4	MOB_EU_KYKLOPES_CLON2=25
+QNO_EU_ADVENTURER_1	MOB_AM_ARCHER_CLON=50
+QNO_CA_THIEF_5	MOB_CA_PERYTON=10
+QNO_EU_HWAN_2_3	MOB_RM_GOAT=100+MOB_RM_GOAT_CLON=100
+QNO_EU_HWAN_2_4	MOB_KK_ISHADE=100+MOB_KK_ISHADE_CLON=100

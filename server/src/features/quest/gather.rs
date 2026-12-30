@@ -7,7 +7,7 @@ use packets::agent::inventory::InventoryOperationResult;
 use super::journal::{changed, open};
 use super::{quest, turns};
 use crate::features::inventory::api::{answer, TAKEN};
-use crate::quests::{Goal, Task};
+use crate::quests::{Goal, Quest, Task};
 use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::world::World;
@@ -18,22 +18,30 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_items(count);
 }
 
-/// How many of 100 monsters drop a piece or a tool. This is our own choice: the
-/// original's number is not known [U].
+/// How many of 100 monsters drop a piece or a tool where the original's number is not known.
+/// This is our own choice [U].
 const CHANCE: u8 = 50;
 
-/// What the monsters of the model `monster` drop for the `goal`, if they do, and how many
-/// of 100. Those that a tool calls have what there is with it.
-fn dropped(goal: &Goal, monster: u32) -> Option<(u32, u8)> {
+/// What the monsters of the model `monster` drop for the `goal`, if they do. Those that a tool
+/// calls have what there is with it, so many of 100 times.
+fn dropped(goal: &Goal, monster: u32) -> Option<(u32, Option<u8>)> {
     match &goal.task {
-        Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, CHANCE)),
-        Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, CHANCE)),
+        Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, None)),
+        Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, None)),
         Task::Tool(tool) => {
             let called = tool.calls.iter().any(|(called, _)| *called == monster);
-            called.then_some((tool.piece, tool.chance))
+            called.then_some((tool.piece, Some(tool.chance)))
         }
         _ => None,
     }
+}
+
+/// How many of 100 monsters of the model `monster` drop something for the `quest`.
+fn chance(quest: &Quest, monster: u32) -> u8 {
+    let mut known = quest.drops.iter();
+    known
+        .find(|(model, _)| *model == monster)
+        .map_or(CHANCE, |(_, chance)| *chance)
 }
 
 /// What `monster`, which the character `killer` killed, drops for quests: for each
@@ -49,7 +57,10 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
         let uid = hunters[0];
         let goals = open(world, uid).filter(|(open, _)| open.id == quest);
         let mut items: Vec<_> = goals
-            .filter_map(|(_, goal)| dropped(goal, monster))
+            .filter_map(|(quest, goal)| {
+                let (item, called) = dropped(goal, monster)?;
+                Some((item, called.unwrap_or_else(|| chance(quest, monster))))
+            })
             .collect();
         items.retain(|(_, chance)| world.chance().u8(..100) < *chance);
         if !items.is_empty() {

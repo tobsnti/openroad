@@ -39,14 +39,15 @@ pub const QUEST_FILES: [&str; 8] = [
 /// asks for kills, for what monsters drop or a tool gives, for a way to other NPCs, for a
 /// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
 /// and items, none of them to choose from, and follows only quests that are given, too: the
-/// user's files say so of every one.
-pub const LISTS: [&str; 6] = [
+/// user's files say so of every one. The last list says how often monsters drop something.
+pub const LISTS: [&str; 7] = [
     include_str!("../data/quests.tsv"),
     include_str!("../data/quest_visits.tsv"),
     include_str!("../data/quest_trials.tsv"),
     include_str!("../data/quest_takers.tsv"),
     include_str!("../data/quest_tools.tsv"),
     include_str!("../data/quest_catches.tsv"),
+    include_str!("../data/quest_drops.tsv"),
 ];
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
@@ -84,6 +85,8 @@ pub struct Quest {
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
     pub texts: [Speech; 13],
     pub goals: Vec<Goal>,
+    /// How many of 100 of these monsters drop what it asks for, where that is known.
+    pub drops: Vec<(u32, u8)>,
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
@@ -286,6 +289,9 @@ pub struct Tool {
     /// The places where it works, and how far from there it does. It works anywhere if
     /// there are none.
     pub places: Vec<(Position, f32)>,
+    /// The monsters that it works on, and how far from one the character may be, which has
+    /// selected it.
+    pub on: Option<(Vec<u32>, f32)>,
     /// The monsters it calls, and how many of each.
     pub calls: Vec<(u32, u8)>,
     /// What the line asks for.
@@ -296,12 +302,14 @@ pub struct Tool {
     /// How many seconds the character works with it before that shows. A snare shows it when a
     /// monster has stepped into it.
     pub seconds: u8,
-    /// What the player reads at any other place, with all the pieces, without a free slot
-    /// in the bag, and when there is nothing.
+    /// What the player reads at any other place or with any other monster, with all the
+    /// pieces, without a free slot in the bag, when there is nothing, and when it gets the
+    /// tool.
     pub elsewhere: Option<String>,
     pub enough: Option<String>,
     pub no_room: Option<String>,
     pub failed: Option<String>,
+    pub found: Option<String>,
 }
 
 /// What a tool gives that is not what the line asks for.
