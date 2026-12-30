@@ -22,7 +22,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 
 ## Scene file
 Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three things may stand in it, alone or together:
-- **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes).
+- **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
   - `[[fight.side]]`: `prefix` of the account names, and any of these:
@@ -34,6 +34,8 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three thing
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
+
+`swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json` makes one for N bots: the accounts `schwarm001`, … (as many digits as N has, three at least) with the characters `Bot001`, …, laid over the `konto` and `charakter` of the template. Without `--vorlage` that is the bench's (`server/tests/bench.rs`): `test`/`test` with a character of model 1907 at level 10 on Jangan's square. The bots stand in the squares of the server's sight (320 units a side), `--per-square` to a square, the squares in a block around the template's character; the same numbers give the same file. Two to a square is a town spread out (scene `verteilt`); as many to a square as there are bots is a crowd in which everyone sees everyone (scene `menge`).
 
 ## Probe
 A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:
