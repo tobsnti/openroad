@@ -158,7 +158,8 @@ fn a_pet_stands_at_a_wall_until_there_is_a_way() {
     assert!(stands && (1468.0..1469.0).contains(&z), "it is at {z}");
 }
 
-/// From the next region it runs, though its owner does not see it there.
+/// From the next region it runs, though its owner does not see it there. From farther off it
+/// comes into his sight (4), where one that he calls is put into the world (1).
 #[test]
 fn a_pet_two_regions_off_is_with_its_owner_at_once() {
     let (mut world, [(hero, uid), _], wolf) = pair();
@@ -169,11 +170,14 @@ fn a_pet_two_regions_off_is_with_its_owner_at_once() {
         world.bring_companion(wolf, Position { region, ..place });
         assert_eq!(opcodes(&frames(&mut world, hero)), [0x3016]);
         steps(&mut world, 3);
-        let told = opcodes(&frames(&mut world, hero));
-        (told, world.companion(wolf).unwrap().position == place)
+        let told = frames(&mut world, hero);
+        let shown = told.iter().find(|(opcode, _)| *opcode == 0x3015);
+        let how = shown.map(|(_, record)| record[record.len() - 1]);
+        let is_there = world.companion(wolf).unwrap().position == place;
+        (opcodes(&told), how, is_there)
     };
-    assert_eq!(from(2), (vec![0x3015, 0xB023], true));
-    assert_eq!(from(1), (vec![], false));
+    assert_eq!(from(2), (vec![0x3015, 0xB023], Some(4), true));
+    assert_eq!(from(1), (vec![], None, false));
 }
 
 /// It comes from beyond 60 units, and for its owner alone.
