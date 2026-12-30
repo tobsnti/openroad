@@ -85,6 +85,7 @@ fn a_european_starts_in_europe_with_its_own_masteries() {
     assert!([0x6B4F, 0x694D].contains(&at.region), "{at:?}");
     let masteries: Vec<_> = (513..=518).map(|id| (id, 0)).collect();
     assert_eq!(bela.masteries, masteries);
+    assert_eq!(bela.return_point, 19554);
 }
 
 #[test]
@@ -239,6 +240,7 @@ fn a_later_server_has_the_character() {
     let bela = world.characters(s).nth(1).unwrap().clone();
     let masteries = [257, 258, 259, 273, 274, 275, 276].map(|id| (id, 0));
     assert_eq!(bela.masteries, masteries);
+    assert_eq!(bela.return_point, 2094);
 
     let mut later = later(&mut world);
     let s = choosing(&mut later, "Hero");

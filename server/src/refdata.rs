@@ -14,7 +14,7 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{
-    hp_factor, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
+    hp_factor, parse_usable_ids, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
 };
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
@@ -806,6 +806,7 @@ impl RefData {
         let mut quests: [String; 8] = Default::default();
         let mut siege: [String; 4] = Default::default();
         let mut exported = HashMap::new();
+        let mut creatable = String::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -819,6 +820,8 @@ impl RefData {
             } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
                 data.add_items(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
+            } else if name == "usableresobjiddata.txt" {
+                creatable = decode_textdata(&std::fs::read(&path)?);
             } else if name == "npcpos.txt" {
                 data.add_npcs(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -870,6 +873,9 @@ impl RefData {
                 exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
         }
+        // The European models that the creation list names but the shards lack.
+        data.characters
+            .fill_european_players(&parse_usable_ids(&creatable));
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_mall([&shops[0], &shops[1], &mall[0], &mall[1]])
@@ -2777,6 +2783,16 @@ mod tests {
         let data = RefData::load(Path::new(&dir)).unwrap();
         let speeds = data.character(1907).map(|c| (c.walk_speed, c.run_speed));
         assert_eq!(speeds, Some((16.0, 50.0)));
+    }
+
+    /// All 26 European models are there, whether or not the shards carry them.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_users_european_models_are_all_there() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let data = RefData::load(Path::new(&dir)).unwrap();
+        let european = (14875..=14900).filter(|id| data.country(*id) == Some(EUROPE));
+        assert_eq!(european.count(), 26);
     }
 
     /// What killing the bench's monsters gives, as the user's data says:

@@ -89,6 +89,10 @@ fn log_startup_config(config: Res<ClientConfig>) {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Resource, Deserialize)]
 pub struct ClientConfig {
     pub network_settings: NetworkSettings,
@@ -144,6 +148,12 @@ pub struct ClientConfig {
     /// Combat presentation (knockdown dwell).
     #[serde(default)]
     pub combat: combat::CombatSettings,
+    /// Fill the European player rows (ids 14875..=14900) that the data's
+    /// `usableresobjiddata.txt` announces but its `characterdata` lacks, from the Chinese
+    /// row of the same sex. A PK2 that has the rows is not touched. Off: Europe stays
+    /// greyed out on such a PK2. Restart-only: the tables are read once, at loading.
+    #[serde(default = "default_true")]
+    pub fill_european_players: bool,
     /// Task pool size and pipelined rendering (`performance.rs`).
     #[serde(default)]
     pub performance: performance::PerformanceSettings,

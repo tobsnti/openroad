@@ -46,6 +46,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0002_safe_trade.sql"),
         include_str!("migrations/0003_earnings.sql"),
         include_str!("migrations/0004_reward.sql"),
+        include_str!("migrations/0005_origin.sql"),
     ];
     r.persist::<Careers>("jobs", steps);
     r.on_erase(|world, character| {
@@ -76,6 +77,9 @@ struct Career {
     job: Option<Job>,
     /// Empty until it takes one.
     alias: String,
+    /// The country of the character when it took the alias, as the lists show it
+    /// ([`crate::refdata::RefData::country`]).
+    origin: u8,
     /// Until when it may join no guild, in seconds since 1970.
     barred_until: u64,
     /// How far it came in each job, in the order of [`Job::ALL`]: level 0 in one

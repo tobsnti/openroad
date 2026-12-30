@@ -31,6 +31,9 @@ pub(super) struct Origin {
     masteries: &'static [u32],
     /// What comes with a weapon for one hand.
     pub shield: &'static str,
+    /// The gate building of its start town, which a return scroll takes it to
+    /// (`teleportbuilding.txt`: Jangan 2094, Constantinople 19554) [V PK2].
+    pub gate: u32,
 }
 
 /// China and Europe, by their numbers. Eight of ten first entries of Chinese characters stood
@@ -45,6 +48,7 @@ pub(super) const ORIGINS: [Origin; 2] = [
         ],
         masteries: &[257, 258, 259, 273, 274, 275, 276],
         shield: "ITEM_CH_SHIELD_01_A_DEF",
+        gate: 2094,
     },
     Origin {
         starts: [
@@ -54,6 +58,7 @@ pub(super) const ORIGINS: [Origin; 2] = [
         ],
         masteries: &[513, 514, 515, 516, 517, 518],
         shield: "ITEM_EU_SHIELD_01_A_DEF",
+        gate: 19554,
     },
 ];
 
@@ -108,6 +113,7 @@ pub(super) fn create(
         Some(Item::new(OFF_HAND_SLOT, ref_id, count))
     });
     character.equipment.extend(off_hand);
+    character.return_point = origin.gate;
     character.masteries = origin.masteries.iter().map(|id| (*id, 0)).collect();
     world.add_character(session, character);
     Ok(())
