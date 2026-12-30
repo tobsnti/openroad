@@ -185,7 +185,6 @@ pub(super) fn build(world: &mut World, place: &SiegePlace, guild: u32) {
 pub(super) fn build_up(world: &mut World, place: &SiegePlace, model: u32) {
     let built = whole(world, model, 0);
     put(world, place, built);
-    tell(world, place.fortress_id);
 }
 
 /// The structure `uid` is whole again, and a gate shut.

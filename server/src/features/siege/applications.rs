@@ -13,7 +13,9 @@ use packets::agent::siege_request::{
 use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
-use super::{calendar, holder, holds, kin, leads, taxes, tell_everybody, upgrade, winch};
+use super::{
+    calendar, holder, holds, kin, leads, structures, taxes, tell_everybody, upgrade, winch,
+};
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
 use crate::persist::Kept;
@@ -150,7 +152,13 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
         } => {
             let there = [fortress_id, place];
             let built = upgrade::build_up(world, uid, npc, there, choice);
+            let is_new = built.is_ok();
             answer(world, session, 11, built);
+            // The answer names no structure: the client tells the player of the one that it
+            // knows there, so the new one comes after it.
+            if is_new {
+                structures::tell(world, fortress_id);
+            }
         }
         SiegeAsk::Repair { fortress_id, place } => {
             let repaired = upgrade::repair(world, uid, npc, fortress_id, place);
