@@ -14,6 +14,7 @@ use bevy::ui_widgets::Activate;
 use crate::assets::resinfo::interface_text::{Element, Value};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
 use crate::plugins::hud::modal_dialog::{text_size, MODAL_BOTTOM, MODAL_SIDE};
+use crate::plugins::hud::system_message::model::format_template;
 use crate::scenes::SceneState;
 
 /// `(key, shipped English)` of a row of words.
@@ -38,6 +39,8 @@ pub enum Asker {
     SaleForGood,
     /// [`super::store::closing`]: leaving the store that sells its bargain goods.
     LeavingSale,
+    /// `features::arena`: registering for a round.
+    Arena,
 }
 
 /// The player's answer to the question of `asker`.
@@ -58,13 +61,20 @@ pub struct YesNo {
 struct Question {
     asker: Asker,
     rows: &'static [UiText],
+    /// What the words name, in the order of their `%s`.
+    names: Vec<String>,
 }
 
 impl YesNo {
     /// Ask the question in `rows`, a line of the box for each; the answer goes to `asker`.
     pub fn ask(&mut self, asker: Asker, rows: &'static [UiText]) {
+        self.ask_about(asker, rows, Vec::new());
+    }
+
+    /// The same for words that name something: `names` go where they have a `%s`.
+    pub fn ask_about(&mut self, asker: Asker, rows: &'static [UiText], names: Vec<String>) {
         *self = Self {
-            asked: Some(Question { asker, rows }),
+            asked: Some(Question { asker, rows, names }),
             lines: None,
         };
     }
@@ -191,7 +201,8 @@ fn draw(question: Res<YesNo>, drawn: Query<Entity, With<YesNoBox>>, mut boxes: M
     };
     let drawn = boxes.draw(&on, 0.0, &controls, |id| SHOWN.contains(&id));
     let words: Vec<String> = asked.rows.iter().map(|&row| boxes.word(row)).collect();
-    boxes.write(&drawn, WORDS, words.join("\n"));
+    let names: Vec<&str> = asked.names.iter().map(String::as_str).collect();
+    boxes.write(&drawn, WORDS, format_template(&words.join("\n"), &names));
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {
         let line = text_size();
         let look = (TextLayout::justify(Justify::Center), LineHeight::Px(line));
