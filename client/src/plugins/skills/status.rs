@@ -216,8 +216,8 @@ pub(crate) fn spawn_buff_auras(
     spawn_buff_phase(entry, runs, wrapper, skeletons, asset_server, commands)
 }
 
-/// One phase of [`spawn_buff_auras`], and what it spawned.
-fn spawn_buff_phase(
+/// One phase of a buff, and what it spawned. Only loops last.
+pub(super) fn spawn_buff_phase(
     entry: &SkillEntry,
     phase: EffectPhase,
     wrapper: Entity,
@@ -241,7 +241,7 @@ fn spawn_buff_phase(
             continue;
         }
         let mut spawned = spawn_emission(emission, wrapper, skeletons, asset_server, commands);
-        if phase == EffectPhase::ActS {
+        if phase != EffectPhase::ActL {
             spawned.insert((TimedEffect::new(6.0), OneShotEffect));
         }
         effects.push(spawned.id());

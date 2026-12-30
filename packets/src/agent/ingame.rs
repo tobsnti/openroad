@@ -3865,8 +3865,7 @@ impl HwanActionResponse {
 /// The handler [V original handler] reads a `u32` and a `u8`, then resolves
 /// the `u32` through the object registry
 /// before applying the byte — so the `u32` is a unique id and the `u8` is the
-/// level. What the level drives visually (the hwan aura tier) is not modelled
-/// on our side yet.
+/// level.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct HwanLevelUpdate {
     pub unique_id: u32,
@@ -3904,6 +3903,11 @@ impl EntityStateUpdate {
     /// The entity just died (life state → dead).
     pub fn is_death(&self) -> bool {
         self.kind == STATE_KIND_LIFE && self.value == LIFE_STATE_DEAD
+    }
+
+    /// It is in berserk united with a member of its party ([`Self::unk_u8_00`]).
+    pub fn is_united(&self) -> bool {
+        self.unk_u8_00 == Some(1)
     }
 
     /// The entity just revived (life state → alive) — the local player's

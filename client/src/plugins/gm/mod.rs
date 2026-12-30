@@ -27,6 +27,7 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::berserk::United;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{BodyState, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
@@ -545,7 +546,8 @@ fn body_state_from_updates(
         if let Some(state) = msg.body_state_value().filter(|_| character) {
             // `try_insert`: the entity came from the network and can despawn
             // between the message and the command applying.
-            commands.entity(entity).try_insert(BodyState(state));
+            let state = (BodyState(state), United(msg.is_united()));
+            commands.entity(entity).try_insert(state);
         }
         false
     });
@@ -1059,13 +1061,15 @@ mod test {
                 unique_id,
                 kind: STATE_KIND_BODY,
                 value: BODY_STATE_BERSERK,
-                unk_u8_00: Some(0),
+                unk_u8_00: Some(u8::from(unique_id == 2)),
             });
         }
         app.update();
         let states = [own, other, monster].map(|who| app.world().get::<BodyState>(who));
         let berserk = BodyState(BODY_STATE_BERSERK);
         assert_eq!(states, [Some(&berserk), Some(&berserk), None]);
+        let united = [own, other].map(|who| app.world().get::<United>(who));
+        assert_eq!(united, [Some(&United(false)), Some(&United(true))]);
     }
 
     /// The original's words for the rarity; without one it is the model's own
