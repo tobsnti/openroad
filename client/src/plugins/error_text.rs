@@ -314,6 +314,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Have to unequip the previous job item before wearing a new job item.",
     },
     ErrorRow {
+        code: 0x1847,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_JOBCHANGE_COMPLETE",
+        fallback: "Cannot unequip job equipment for 10 seconds after wearing it.",
+    },
+    ErrorRow {
         code: 0x1848,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_DETACH_JOBITEM_IN_BATTLESTATE",
