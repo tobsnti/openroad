@@ -37,6 +37,7 @@ use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::siegefortressreward::FortressRewardTable;
 use crate::assets::textdata::siegeplaces::FortressPlaces;
+use crate::assets::textdata::skillchange::Changes;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -45,7 +46,7 @@ use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
 use crate::assets::textdata::tradescale::TradeScale;
 use crate::assets::textdata::uisystem::UiSystemText;
-use crate::assets::textdata::visualchange::{AddedModels, Changes};
+use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};

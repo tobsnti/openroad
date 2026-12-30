@@ -4,7 +4,8 @@ Location: `Media.pk2/server_dep/silkroad/textdata/charactervisualchange.txt`, on
 UTF-16LE, tab-separated, 283 rows. Its first line names the 21 columns. The table says
 which of the pieces a character wears appear on its body.
 
-Parser: `sro_textdata/src/visualchange.rs`, for the models that items bring on top of their own.
+Parser: `sro_textdata/src/visualchange.rs`, for the models that items bring on top of their own,
+and `sro_textdata/src/skillchange.rs`, for what a skill makes of a character.
 `client/src/commands/outfit.rs` holds what follows from the table for armour, suits, capes and
 costumes, `client/src/plugins/capes.rs` the models of the capes.
 
@@ -36,6 +37,7 @@ is left out, except for the places its own group shares
 | trader's, hunter's, event suit | 3-1-7-1, -3, -4 | `0x0700` | 10 |
 | thief's suit, whole suits | 3-1-7-2, -6, -7 | `0x073F` | 10 |
 | cape of the free battle | by skill, `SYSTEM_FREEPVP_*` | `0x0500`, shares `0x0200` | 60 |
+| devil: body, shoulders, head | by skill, `SKILL_MALL_NASRUN_*` | `0x073A`, `0x0204`, `0x0A01`, each shares `0x0200` | 60 |
 | costume: hat | 3-1-13-1 | `0x0A01`, shares `0x0200` | 70 |
 | costume: dress | 3-1-13-2 | `0x023E`, shares `0x0200` | 70 |
 | costume: attachment | 3-1-13-3 | `0x0500`, shares `0x0200` | 90 |
@@ -66,6 +68,20 @@ some of which have them in their own model. In all 55 playable bodies this set h
 type 7, so who wears wings flies instead of running. The wings have an animation of their own for
 the types 0 and 7.
 
-The sets `avatar_nasrun1` to `avatar_nasrun3` belong to skills (condition 3).
+## What a skill makes of a character
 
-Not in the client yet: the models of transformed characters, and the sets of the skills.
+The 85 rows with condition 3 name a skill in `StrPram1`: 10 are the capes of the free battle, the
+others belong to 26 skills of the devil's spirits and their like (`SKILL_*_NASRUN_*`, `_AMALRUN_*`
+and `_ELECTUS_*`), up to three to each. As long as such a skill is on a character, it wears the models
+of the rows in place of its clothes and moves with their set, `avatar_nasrun1` to `avatar_nasrun3`:
+types 0, 1, 7 and 61, and 40, 91 and 191 for the skill itself. The row of the body has two more
+columns, which only count where the body appears
+`[F OpenVSRO, e404152d5: Condition_SkillCodeName]`:
+
+- `StrPram2` is the row of `skilleffect.txt` that is seen meanwhile.
+- `Pram2` says what the character stirs up `[F OpenVSRO, e404152d5: CICUser::OnPendingStateEntered]`:
+  1 nothing, 2 at a run `EFFECT_NASRUN_NASRUN_RUN_01`, 3 that and at a walk
+  `EFFECT_NASRUN_NASRUN_RUN_02`.
+
+What the character holds is out of sight while it moves with one of these sets, and comes back for a
+blow of the weapon `[F OpenVSRO, e404152d5: CICharactor::ApplyActionFlagRule]`.

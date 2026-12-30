@@ -45,6 +45,7 @@ pub mod quotation;
 pub mod regiontitles;
 pub mod shops;
 pub mod siegefortress;
+pub mod skillchange;
 pub mod skilldata;
 pub mod skilleffect;
 pub mod skillgroup;
