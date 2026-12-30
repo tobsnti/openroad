@@ -212,6 +212,11 @@ pub fn refresh_tooltip(
     let empty_inventory = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty_inventory);
     let profile = wearer.profile();
+    let pets = PetContext {
+        cos: &cos_state,
+        char_data: &char_data,
+        player_level: profile.level,
+    };
     let criteria = |row: Option<&ItemDataRow>| {
         row.map(|row| equip_criteria(row, profile, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
@@ -241,16 +246,13 @@ pub fn refresh_tooltip(
                 &ui_strings,
                 &magic_options,
                 criteria(row),
-                PetContext {
-                    cos: &cos_state,
-                    char_data: &char_data,
-                    player_level: profile.level,
-                },
+                pets,
             )
         }
         (None, StoreHover::Good { ref_id, prices }, _) => {
             let row = item_data.get(&(*ref_id as i32));
-            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings);
+            let mut lines =
+                catalog_tooltip_lines(*ref_id, row, &names, criteria(row), pets, &ui_strings);
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
@@ -260,7 +262,7 @@ pub fn refresh_tooltip(
         }
         (None, _, PointedGood::Kind(ref_id)) => {
             let row = item_data.get(&(*ref_id as i32));
-            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings)
+            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), pets, &ui_strings)
         }
         (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
@@ -788,6 +790,7 @@ fn catalog_tooltip_lines(
     row: Option<&ItemDataRow>,
     names: &ClientTextNames,
     criteria: EquipCriteria,
+    pets: PetContext<'_>,
     ui_strings: &ClientUiStrings,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
@@ -823,6 +826,7 @@ fn catalog_tooltip_lines(
 
     let before_stats = lines.len();
     white_lines(&mut lines, row, (0, 0), None, ui_strings);
+    lines.extend(mount_scroll_lines(row, pets, ui_strings));
     if lines.len() > before_stats {
         lines.insert(before_stats, (String::new(), TEXT_COLOR));
     }
@@ -1262,6 +1266,26 @@ mod test {
         let told = monster_line(1910, pets, &names, &words);
         assert_eq!(told, Some(line("Monster : Tiger Woman", TEXT_COLOR)));
         assert_eq!(monster_line(7, pets, &names, &words), None);
+    }
+
+    /// A horse for sale tells what it is and how fast, as the scroll of it does in the bag.
+    #[test]
+    fn a_horse_for_sale_tells_its_hp_and_its_pace() {
+        let (mut app, root) = tooltip_app(None);
+        let scroll = animal_scroll("COS_C_HORSE1", "xxx");
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(
+            crate::assets::textdata::itemdata::ItemData([(107, scroll)].into()),
+        );
+        tables.character_data = animal_rows(&[(2137, "COS_C_HORSE1", "1", "983", "90", "0")]);
+        *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+            ref_id: 107,
+            prices: Vec::new(),
+        };
+        app.update();
+        let kind = color_of(&app, root, "Summon item: Vehicle");
+        let pace = color_of(&app, root, "Moving speed 9 m");
+        assert_eq!([kind, pace], [HEADING_COLOR, TEXT_COLOR]);
     }
 
     /// Route 1: the slot's ref matches a pet on the roster, so the wire's own
