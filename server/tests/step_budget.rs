@@ -156,12 +156,16 @@ fn enter(world: &mut World, store: &MemoryStore, n: usize) -> (SessionId, u64) {
 
 impl Load {
     /// A world with `characters` in the game and no monsters yet. A login takes
-    /// tens of milliseconds, so a test logs them in once.
+    /// tens of milliseconds, so a test logs them in once. They came all in the same step,
+    /// and here the one is over in which nobody is untouchable any more.
     fn new(characters: usize, regions: Vec<u16>, east: u16) -> Self {
-        Self::later(0, refdata(), characters, regions, east)
+        let mut load = Self::later(0, refdata(), characters, regions, east);
+        (0..200).for_each(|_| load.world.step());
+        load
     }
 
-    /// The same with the nests of `refdata`, which had `age` steps to fill up.
+    /// Characters who have just come, in a world with the nests of `refdata`, which had
+    /// `age` steps to fill up.
     fn later(
         age: usize,
         refdata: RefData,

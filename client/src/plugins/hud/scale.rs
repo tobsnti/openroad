@@ -28,10 +28,13 @@
 
 use bevy::prelude::*;
 pub use sro_ui::node::text_px;
+use sro_ui::windows::WindowLook;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use crate::assets::FontAssets;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::settings::live::config_changed;
+use crate::scenes::SceneState;
 
 /// The factor the whole HUD was authored against, and the default of
 /// `config.hud.hud_scale`. Not from the original's data — see the module doc.
@@ -73,8 +76,22 @@ impl Plugin for HudScalePlugin {
     fn build(&self, app: &mut App) {
         // PreUpdate, so a fresh value is in place before any window spawned
         // this frame reads it.
-        app.add_systems(PreUpdate, apply_hud_scale.run_if(config_changed));
+        app.add_systems(PreUpdate, apply_hud_scale.run_if(config_changed))
+            .add_systems(OnEnter(SceneState::GameWorld), windows_take_the_hud_scale)
+            .add_systems(OnEnter(SceneState::UiTesting), windows_take_the_hud_scale);
     }
+}
+
+/// The windows the window service builds in the world take this scale; the
+/// intro builds its own at 1 (`scenes::intro_v2`), with the same font.
+fn windows_take_the_hud_scale(fonts: Res<FontAssets>, mut commands: Commands) {
+    commands.insert_resource(WindowLook {
+        font: TextFont {
+            font: fonts.nine.clone().into(),
+            ..default()
+        },
+        scale: hud_scale(),
+    });
 }
 
 #[cfg(test)]

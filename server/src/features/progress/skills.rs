@@ -9,7 +9,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 use sro_textdata::skilldata::SkillDataRow;
 
-use crate::refdata::RefData;
+use crate::refdata::{RefData, EUROPE};
 use crate::registrar::{Phases, Registrar};
 use crate::store::Character;
 use crate::values;
@@ -38,15 +38,19 @@ const NO_SUCH_SKILL: u16 = 0x3409;
 const SP_SHORT_FOR_SKILL: u16 = 0x340A;
 const LEARNED_ALREADY: u16 = 0x340C;
 
-/// Who may learn a skill (skilldata column 47): the user's player models are
-/// all Chinese (26 of 26, country 0), and a skill of both races is 3.
-const CHINESE: u8 = 0;
+/// What a skill of both races says where the others say the country of whom they are for
+/// (skilldata column 47).
 const BOTH_RACES: u8 = 3;
 
-/// The most all masteries of a Chinese character may add up to
-/// [V original server]. The user's data has only Chinese player models (26 of
-/// 26, country 0), so the European cap (240, and twice the level) is not here.
-const MASTERY_TOTAL: u32 = 330;
+/// The most all masteries of a character of `country` may add up to at `level`
+/// [V original server].
+fn mastery_total(country: Option<u8>, level: u8) -> u32 {
+    if country == Some(EUROPE) {
+        240.min(2 * u32::from(level))
+    } else {
+        330
+    }
+}
 
 /// 0x70A2: one more level for a mastery of the character's. It must not pass
 /// the character's level nor the total, and it costs leveldata column 2 of the
@@ -73,9 +77,10 @@ fn raise_mastery(
         .character;
     let id = request.mastery_id;
     let total: u32 = c.masteries.iter().map(|(_, level)| u32::from(*level)).sum();
+    let most = mastery_total(world.refdata().country(c.ref_id), c.level);
     let raised = match c.masteries.iter().find(|(m, _)| *m == id) {
         None => Err(NO_SUCH_MASTERY),
-        Some(_) if total + 1 > MASTERY_TOTAL => Err(ABOVE_THE_TOTAL),
+        Some(_) if total >= most => Err(ABOVE_THE_TOTAL),
         Some((_, level)) if *level >= c.level => Err(ABOVE_THE_LEVEL),
         Some((_, level)) => match world.refdata().levels().mastery_sp_cost(*level) {
             Some(cost) if cost <= c.skill_points => Ok((level + 1, cost)),
@@ -190,7 +195,7 @@ fn check(c: &Character, row: &SkillDataRow, refdata: &RefData) -> Result<(u32, O
     if u32::from(c.intellect) < intellect {
         return Err(INT_SHORT);
     }
-    if ![CHINESE, BOTH_RACES].contains(&row.race()) {
+    if row.race() != BOTH_RACES && Some(row.race()) != refdata.country(c.ref_id) {
         return Err(OTHER_RACE);
     }
     let rung = known(row.group_id());

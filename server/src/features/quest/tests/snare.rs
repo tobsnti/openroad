@@ -174,8 +174,8 @@ fn a_snare_does_not_lie_everywhere() {
     assert_eq!((bag(&world, uid), nets(&world).len()), (vec![(TOOL, 2)], 1));
 }
 
-/// Its time is up after a minute. It also goes when the hero is too far from it or on its way
-/// to another place.
+/// Its time is up after a minute. It also goes when the hero is too far from it, on its way
+/// to another place, or dead.
 #[test]
 fn a_snare_does_not_lie_forever() {
     let (mut world, (s, uid), _) = trapper(100, 0);
@@ -192,9 +192,15 @@ fn a_snare_does_not_lie_forever() {
         assert_eq!(nets(&world).len(), left);
     }
 
-    uses(&mut world, s);
-    assert_eq!(nets(&world).len(), 1);
-    depart(&mut world, uid);
-    seen(&mut world, s);
-    assert_eq!(nets(&world), []);
+    let ends: [fn(&mut World, u32); 2] = [depart, |world, uid| {
+        world.player_mut(uid).unwrap().dead = true;
+    }];
+    for end in ends {
+        let (mut world, (s, uid), _) = trapper(100, 0);
+        uses(&mut world, s);
+        assert_eq!(nets(&world).len(), 1);
+        end(&mut world, uid);
+        seen(&mut world, s);
+        assert_eq!(nets(&world), []);
+    }
 }

@@ -19,10 +19,11 @@
 
 use bevy::prelude::*;
 
-use packets::agent::character_data::{ItemTypeData, COS_STATE_DEAD};
+use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_DEAD};
 use packets::agent::pet::CosKind;
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::features::devil_spirit::{is_spirit, MORE_TIME};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -75,25 +76,34 @@ const NOT_NOW: (&str, &str) = (
     "UIIT_MSG_COSPETERR_CANT_USEITEM",
     "The item cannot be used at the moment.",
 );
+const NOT_WHILE_WORN: (&str, &str) = (
+    "UIIT_MSG_NASRUN_WEAR_EXTENSION_ITEM_NOT_USE",
+    "You cannot use this while you are wearing it.",
+);
 
-/// Why the armed item is not for what lies in `target_slot`, if it is not: each is for the
-/// summon scroll of a pet of its kind [F OpenVSRO, e404152d5: CGInterface::SendUseItemPacket].
+/// Why the armed item is not for what lies in `target_slot`, if it is not: one is for a devil's
+/// spirit, and each of the others for the summon scroll of a pet of its kind
+/// [F OpenVSRO, e404152d5: CGInterface::SendUseItemPacket].
 fn refusal(
     armed: &ArmedItem,
     target_slot: u8,
     inventory: &Inventory,
     tables: &Tables,
 ) -> Option<(&'static str, &'static str)> {
-    let target = inventory.get(target_slot).map(|item| &item.data);
+    let target = inventory.get(target_slot);
+    let row = tables.item_data.get(&(armed.ref_id as i32));
+    if row.and_then(|row| row.type_ids()) == Some(MORE_TIME) {
+        let is_for_it = target.is_some_and(|item| is_spirit(item.ref_id, tables));
+        return (!is_for_it).then_some(WRONG_OBJECT);
+    }
     let Some(ItemTypeData::CosPet {
         state, cos_ref_id, ..
-    }) = target
+    }) = target.map(|item| &item.data)
     else {
         return Some(WRONG_OBJECT);
     };
     let pet = cos_ref_id.and_then(|id| tables.character_data.get(&(id as i32)));
     let pet = pet.and_then(|row| row.cos_kind());
-    let row = tables.item_data.get(&(armed.ref_id as i32));
     // Which pets what works for a time is for: bit 1 growth pets, bit 2 grab pets.
     let takes = |bit| {
         let kinds = row.and_then(|row| row.param(6));
@@ -157,6 +167,28 @@ pub fn take_armed_click(
             name_of(target_slot)
         ),
     });
+    true
+}
+
+/// The same for a click on a slot of the avatar, on which lies `worn`: nothing is used on that.
+pub fn refuse_armed_click(
+    worn: Option<&InventoryItem>,
+    pending: &mut PendingItemUse,
+    tables: &Tables,
+    log: &mut SystemMessageLog,
+) -> bool {
+    let Some(armed) = pending.0.take() else {
+        return false;
+    };
+    let row = tables.item_data.get(&(armed.ref_id as i32));
+    let gives_time = row.and_then(|row| row.type_ids()) == Some(MORE_TIME);
+    let on_spirit = worn.is_some_and(|item| is_spirit(item.ref_id, tables));
+    let (key, english) = if gives_time && on_spirit {
+        NOT_WHILE_WORN
+    } else {
+        WRONG_OBJECT
+    };
+    log.tell(tables.ui_strings.get_or(key, english));
     true
 }
 
@@ -356,6 +388,9 @@ mod test {
     const EXTENSION: u32 = 8985;
     /// ITEM_MALL_PET_GROWTH_POTION.
     const GROWTH_POTION: u32 = 22712;
+    /// ITEM_MALL_NASRUN_EXTENSION.
+    const LONGER_AWAKE: u32 = 24415;
+    const SPIRIT: u32 = 24406;
     const WOLF: u32 = 6106;
     const PIG: u32 = 2137;
 
@@ -373,6 +408,8 @@ mod test {
             (GRASS, fields(161, ["3", "3", "1", "6"])),
             (EXTENSION, fields(161, ["3", "3", "13", "12"])),
             (GROWTH_POTION, potion),
+            (LONGER_AWAKE, fields(161, ["3", "3", "13", "16"])),
+            (SPIRIT, fields(161, ["3", "1", "14", "1"])),
         ];
         let items = items.map(|(id, row)| (id as i32, test_row(row)));
         let pets = [(WOLF, "3"), (PIG, "4")];
@@ -426,5 +463,45 @@ mod test {
         assert_eq!(refused(GROWTH_POTION, unused), None);
         assert_eq!(refused(GROWTH_POTION, pig), Some(WRONG_OBJECT));
         assert_eq!(refused(GROWTH_POTION, None), Some(WRONG_OBJECT));
+        assert_eq!(refused(LONGER_AWAKE, wolf), Some(WRONG_OBJECT));
+    }
+
+    /// What makes the time of a devil's spirit longer is for one in the bag.
+    #[test]
+    fn a_spirit_gets_more_time_in_the_bag_only() {
+        let tables = tables();
+        let lying = |ref_id| InventoryItem {
+            slot: 14,
+            rent: RentInfo::default(),
+            ref_id,
+            data: ItemTypeData::Unknown,
+        };
+        let armed = |ref_id| ArmedItem {
+            source_slot: 13,
+            ref_id,
+        };
+        let mut inventory = Inventory {
+            slots: vec![None; 45],
+            ..default()
+        };
+        inventory.slots[14] = Some(lying(SPIRIT));
+        let in_bag = |ref_id| refusal(&armed(ref_id), 14, &inventory, &tables);
+        assert_eq!(in_bag(LONGER_AWAKE), None);
+        assert_eq!(in_bag(EXTENSION), Some(WRONG_OBJECT));
+
+        for (ref_id, worn, (_, says)) in [
+            (LONGER_AWAKE, Some(SPIRIT), NOT_WHILE_WORN),
+            (LONGER_AWAKE, None, WRONG_OBJECT),
+            (EXTENSION, Some(SPIRIT), WRONG_OBJECT),
+        ] {
+            let mut pending = PendingItemUse(Some(armed(ref_id)));
+            let mut log = SystemMessageLog::default();
+            let worn = worn.map(lying);
+            let mut click = || refuse_armed_click(worn.as_ref(), &mut pending, &tables, &mut log);
+            assert!(click());
+            assert!(!click(), "nothing is armed any more");
+            let said = log.iter().map(|line| line.text.as_str());
+            assert_eq!(said.collect::<Vec<_>>(), [says]);
+        }
     }
 }

@@ -23,7 +23,7 @@ use packets::agent::prelude::{
 };
 use packets::identity::Service;
 
-use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::devil_spirit::DEVIL_SPIRIT;
 use crate::features::reverse_return::REVERSE_RETURN;
 use crate::features::storage_room::MORE_ROOM;
 use crate::net::out::NetOut;
@@ -257,7 +257,7 @@ pub fn dispatch_item_use(
         if is_used_here(row.code_name())
             || matches!(
                 type_ids,
-                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM
+                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM | DEVIL_SPIRIT
             )
         {
             continue;
@@ -379,7 +379,7 @@ mod tests {
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     use super::*;
-    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::CosStatus;

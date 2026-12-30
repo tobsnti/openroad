@@ -414,6 +414,9 @@ pub const KEY_AUTO_PICKUP: u16 = 3015;
 pub const KEY_REPLY_WHISPER: u16 = 3023;
 /// Opens the academy panel (`hud::academy`).
 pub const KEY_ACADEMY: u16 = 3033;
+/// Turn the friends and the foes in the war for a fortress off and on (`unseen`).
+pub const KEY_HIDE_FRIENDS: u16 = 3034;
+pub const KEY_HIDE_ENEMIES: u16 = 3035;
 
 /// Win32 VK code ↔ [`KeyCode`]. One table, both directions, so they cannot drift.
 ///

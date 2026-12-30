@@ -12,11 +12,12 @@ use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
 /// The master's post, and no one else's.
-const COMMANDER: u8 = 0x01;
+pub(super) const COMMANDER: u8 = 0x01;
 const DEPUTY: u8 = 0x02;
 /// The administrators of the war, of the production and of the training. Only a guild that
 /// holds a fortress has them.
-const ADMINISTRATORS: [u8; 3] = [0x04, 0x08, 0x10];
+const ADMINISTRATORS: [u8; 3] = [OF_THE_WAR, 0x08, 0x10];
+pub(super) const OF_THE_WAR: u8 = 0x04;
 const ENGINEER: u8 = 0x20;
 
 /// Ours for what is no post. The original gives a member any number that it is sent.

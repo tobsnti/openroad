@@ -31,6 +31,7 @@ use packets::agent::prelude::{
     LIFE_STATE_DEAD, MOTION_STATE_SIT, MOTION_STATE_WALK,
 };
 use packets::Packet;
+use sro_ui::fade::FadeOut;
 
 use crate::commands::SpawnedFromResource;
 use packets::agent::character_data::{parse_character_info, EntityMovement, ItemClass};
@@ -46,6 +47,7 @@ use crate::plugins::camera::{
 };
 use crate::plugins::capes::{wear, CapeCut, OutfitChange};
 use crate::plugins::combat::{ActiveAttack, Dying, EntityDied, Fallen, Slain};
+use crate::plugins::config::ClientConfig;
 use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
@@ -63,6 +65,7 @@ use crate::plugins::map::objects::ComingModels;
 use crate::plugins::map::terrain::{RegionUnloading, Terrain, TerrainLoadState};
 use crate::plugins::murder;
 use crate::plugins::nav::NavLocation;
+use crate::plugins::net::berserk::{BerserkLevel, United};
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
     BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Loot, MonsterRarity,
@@ -70,6 +73,7 @@ use crate::plugins::net::entities::{
     UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
+use crate::plugins::net::guild::GuildNumber;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
@@ -507,7 +511,6 @@ fn spawn_overlay(
                 overflow: bevy::ui::Overflow::clip(),
                 ..default()
             },
-            BackgroundColor(Color::BLACK),
             layer::LOADING,
             // no `Pickable::IGNORE`: a click must not reach a world nobody sees
             UiTargetCamera(camera),
@@ -527,6 +530,12 @@ fn spawn_overlay(
 /// (the standalone `SCENE=game` dev path) from trapping the player behind the
 /// overlay forever. Reaching it is a defect, so the dismissal says so.
 const MAX_WAIT_SECS: f32 = 30.0;
+
+/// How long the overlay fades out with `scenes.soft_transitions`: the time the
+/// original's own dialogs take to fade
+/// [F OpenVSRO, e404152d5: CPSCharacterSelect::SetRenameDialogVisible]. Its
+/// loading screen does not fade at all ([`lift`]).
+const FADE_SECS: f32 = 0.5;
 
 /// How far around the player every model stands before the overlay goes, in
 /// world units. **Ours**: what fills the screen at first. The rest comes in the
@@ -566,6 +575,7 @@ const SURROUNDINGS: f32 = 600.0;
 fn dismiss_loading_overlay_when_ready(
     mut commands: Commands,
     time: Res<Time>,
+    config: Res<ClientConfig>,
     local: Res<LocalPlayer>,
     agent: Query<(), With<AgentConnection>>,
     mut overlay: Query<(Entity, &mut GameLoadingOverlay)>,
@@ -644,7 +654,7 @@ fn dismiss_loading_overlay_when_ready(
             node.width = Val::Percent(100.0 * state.progress);
         }
         if ready {
-            commands.entity(entity).despawn();
+            lift(&mut commands, entity, config.scenes.soft_transitions);
         } else if state.elapsed > MAX_WAIT_SECS {
             warn!(
                 "loading overlay dismissed by the {MAX_WAIT_SECS}s safety net: \
@@ -652,8 +662,24 @@ fn dismiss_loading_overlay_when_ready(
                  terrain={done}/{total} models coming={coming:?}",
                 local.region
             );
-            commands.entity(entity).despawn();
+            lift(&mut commands, entity, config.scenes.soft_transitions);
         }
+    }
+}
+
+/// Takes the overlay away. The original deletes its loading screen in one
+/// frame [F OpenVSRO, e404152d5: CPSMission::UpdateLoadingProgress]; `soft`
+/// fades it out over [`FADE_SECS`] instead. It stops being the overlay at
+/// once either way: clicks reach the world under the fade, and the next
+/// teleport puts up an overlay of its own.
+fn lift(commands: &mut Commands, overlay: Entity, soft: bool) {
+    let mut overlay = commands.entity(overlay);
+    if soft {
+        overlay
+            .remove::<GameLoadingOverlay>()
+            .insert((FadeOut { secs: FADE_SECS }, Pickable::IGNORE));
+    } else {
+        overlay.despawn();
     }
 }
 
@@ -1288,6 +1314,8 @@ fn apply_pending_character_data(
             CharacterInfo::from(&parsed),
             Inventory::from_character(&parsed),
             NameFlags(parsed.stats.map_or(0, |stats| stats.name_flags)),
+            BerserkLevel(parsed.stats.map_or(0, |stats| stats.berserk_level)),
+            United(false),
             speed,
         ));
         let cape = parsed.stats.map_or(0, |stats| stats.free_pvp);
@@ -1758,10 +1786,13 @@ fn spawn_remote_entity(
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
                 let crests = Crests::of_record(*guild_after_name, guild_tail);
-                parent_cmd.insert((guild, crests));
+                parent_cmd.insert((guild, GuildNumber(*guild_after_name), crests));
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
-            parent_cmd.insert(NameFlags(bytes.name_flags));
+            parent_cmd.insert((
+                NameFlags(bytes.name_flags),
+                BerserkLevel(bytes.berserk_level),
+            ));
             // it was changing its cape when it came into view
             if bytes.outfit_seconds > 0 {
                 parent_cmd.insert(OutfitChange::new(bytes.outfit_seconds, None));
@@ -2193,7 +2224,7 @@ mod test {
 
     /// Boots just enough of an app to hold a real world-entry overlay: the
     /// asset pools the chrome's `load()` calls need, a `Camera2d` for
-    /// `UiTargetCamera`, and the two resources the dismissal reads.
+    /// `UiTargetCamera`, and the resources the dismissal reads.
     fn overlay_app() -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -2202,7 +2233,8 @@ mod test {
         ))
         .init_asset::<Image>()
         .init_resource::<Time>()
-        .init_resource::<LocalPlayer>();
+        .init_resource::<LocalPlayer>()
+        .insert_resource(crate::plugins::config::tests::example_config());
         app.world_mut().spawn(Camera2d);
         app.world_mut()
             .run_system_once(spawn_game_loading_overlay)
@@ -2324,6 +2356,33 @@ mod test {
         app.world_mut().despawn(house);
         run_one_frame(&mut app, Duration::from_millis(16));
         assert!(!overlay_is_up(&mut app), "the overlay waits for nothing");
+    }
+
+    /// With `scenes.soft_transitions` the lifted overlay fades out and lets
+    /// clicks through meanwhile; without, it goes in the same frame.
+    #[test]
+    fn a_lifted_overlay_fades_out_or_goes_at_once() {
+        for soft in [true, false] {
+            let mut app = overlay_app();
+            app.world_mut()
+                .resource_mut::<ClientConfig>()
+                .scenes
+                .soft_transitions = soft;
+            satisfy_player_and_stream(&mut app);
+            spawn_finished_regions(&mut app, 4);
+            let mut overlays = app
+                .world_mut()
+                .query_filtered::<Entity, With<GameLoadingOverlay>>();
+            let root = overlays.iter(app.world()).next().expect("no overlay");
+
+            run_one_frame(&mut app, Duration::from_millis(16));
+            assert!(!overlay_is_up(&mut app), "soft={soft}");
+            assert_eq!(app.world().get_entity(root).is_ok(), soft);
+            assert_eq!(app.world().get::<FadeOut>(root).is_some(), soft);
+            if soft {
+                assert_eq!(app.world().get::<Pickable>(root), Some(&Pickable::IGNORE));
+            }
+        }
     }
 
     /// Right after a teleport the regions left behind are still there, all of

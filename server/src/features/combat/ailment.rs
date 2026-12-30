@@ -480,7 +480,7 @@ pub(super) fn cure(world: &mut World, uid: u32, cure: &Cure) {
 }
 
 /// Whether `uid` is in the world and lives.
-fn lives(world: &World, uid: u32) -> bool {
+pub(super) fn lives(world: &World, uid: u32) -> bool {
     if let Some(player) = world.player(uid) {
         return !player.dead;
     }

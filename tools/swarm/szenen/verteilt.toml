@@ -1,0 +1,21 @@
+# A town spread out: every bot strolls about its own place (`own_place`), where `swarm welt` put it, two to a square of the
+# server's sight; for the measured runs with many bots. Beat and weights are those of `hof`; within 300 units of its place a
+# bot crosses into the squares beside its own now and then, as walking players do. The centre (Jangan's square, as in
+# `platz`) only counts for a bot without a place.
+name = "verteilt"
+region = 25000
+x = 969
+y = 0
+z = 1419
+own_place = true
+radius = 300
+beat_ms = 2500
+say = ["Hello", "Anyone here?", "Selling potions", "Looking for a party", "LOL"]
+emotes = [1, 2, 3, 4]
+
+[weights]
+stand = 4
+walk = 8
+sit = 1
+say = 1
+emote = 1

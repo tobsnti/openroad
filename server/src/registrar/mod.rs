@@ -141,7 +141,7 @@ pub struct Registrar {
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
-    guilds: Option<(GuildOf, KnownGuildOf, SetPost)>,
+    guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
     fortress_tax: Option<(TaxPercent, TaxIncome)>,
@@ -186,6 +186,7 @@ type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
 type SetPost = fn(&mut World, u32, u32, u8);
+type SpendPoints = fn(&mut World, u32, u32, u32, u8);
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
@@ -235,6 +236,7 @@ pub struct Guest {
 pub struct KnownGuild<'a> {
     pub name: &'a str,
     pub level: u8,
+    pub points: u32,
     pub master: &'a str,
     /// The revision of its crest, 0 without one.
     pub crest: u32,
@@ -1060,10 +1062,17 @@ impl Registrar {
     /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
     /// a character, given by its id in the store, is in, and `known` what others know of the
     /// guild with a number, or `None` if it is no more. `set_post` gives the member with a
-    /// character id a post in the war for a fortress, or 0, and tells the guild. One module
-    /// says so.
-    pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf, set_post: SetPost) {
-        let other = self.guilds.replace((of, known, set_post));
+    /// character id a post in the war for a fortress, or 0, and tells the guild. `spend` takes
+    /// points of the guild that the character `uid` spends, tells the guild and notes it in its
+    /// history. One module says so.
+    pub fn guilds(
+        &mut self,
+        of: GuildOf,
+        known: KnownGuildOf,
+        set_post: SetPost,
+        spend: SpendPoints,
+    ) {
+        let other = self.guilds.replace((of, known, set_post, spend));
         assert!(other.is_none(), "two modules have the guilds");
     }
 
@@ -1828,15 +1837,24 @@ impl World {
 
     /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn known_guild(&self, number: u32) -> Option<KnownGuild<'_>> {
-        let (_, known, _) = self.registrar().guilds?;
+        let (_, known, ..) = self.registrar().guilds?;
         known(self, number)
     }
 
     /// The member `character` of the guild `number` has the `post` in the war for a fortress
     /// from now on, none if 0 ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn set_siege_post(&mut self, number: u32, character: u32, post: u8) {
-        if let Some((.., set_post)) = self.registrar().guilds {
+        if let Some((_, _, set_post, _)) = self.registrar().guilds {
             set_post(self, number, character, post);
+        }
+    }
+
+    /// The guild `number` has `points` less, which it has, as the character `uid` spent them on
+    /// `reason` (`packets::agent::guild_leadership::GuildGpHistoryEntry::reason`)
+    /// ([`Registrar::guilds`]). For the fortresses.
+    pub(crate) fn spend_guild_points(&mut self, number: u32, uid: u32, points: u32, reason: u8) {
+        if let Some((.., spend)) = self.registrar().guilds {
+            spend(self, number, uid, points, reason);
         }
     }
 

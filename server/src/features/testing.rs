@@ -17,6 +17,7 @@ use packets::agent::pet::COS_HGP_FULL;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, LobbyCharacter};
 use packets::Packet;
 
+use super::combat::api::unspare;
 use super::travel::api::start_teleport;
 use crate::companion::{Companion, Task};
 use crate::persist::ask_account;
@@ -33,6 +34,9 @@ pub(crate) const REGION: u16 = 25000;
 /// The model of the characters, a player's (type ids 1/1).
 pub(crate) const MODEL: u32 = 1907;
 
+/// A European's, of which the user's characterdata has none.
+pub(crate) const EUROPEAN: u32 = 14717;
+
 /// A table row: `values` at their columns, 0 elsewhere.
 pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
     let mut row = vec!["0"; width];
@@ -44,10 +48,12 @@ pub(crate) fn row(width: usize, values: &[(usize, &str)]) -> String {
 
 /// The characterdata row of model `id`: its type ids behind the first, and its
 /// walk and run speeds. One that is knocked down lies for 3 s, as in the user's rows.
+/// Only [`EUROPEAN`] is from Europe.
 pub(crate) fn model_row(id: u32, tid: [u32; 3], speeds: [u32; 2]) -> String {
     let mut row = vec![0; 105];
     row[1] = id;
     row[9..12].copy_from_slice(&tid);
+    row[14] = u32::from(id == EUROPEAN);
     row[46..48].copy_from_slice(&speeds);
     row[81..83].copy_from_slice(&[3, 3000]);
     let row: Vec<String> = row.iter().map(u32::to_string).collect();
@@ -189,21 +195,29 @@ pub(crate) fn on_store(
     mut refdata: RefData,
     extra: impl FnOnce(&mut Registrar),
 ) -> World {
-    refdata
-        .add_characters(&model_row(MODEL, [1, 1, 0], [16, 50]))
-        .unwrap();
+    for id in [MODEL, EUROPEAN] {
+        let model = model_row(id, [1, 1, 0], [16, 50]);
+        refdata.add_characters(&model).unwrap();
+    }
     let mut registrar = Registrar::default();
     super::register(&mut registrar);
     extra(&mut registrar);
     World::with(registrar, store, refdata, 1)
 }
 
-/// The character `name` comes into the game; its session and its unique id.
+/// The character `name` comes into the game; its session and its unique id. Whoever sees it was
+/// told that it is untouchable, but it is not: the test is about something else.
 pub(crate) fn enter(world: &mut World, name: &str) -> (SessionId, u32) {
     let session = loading(world, name);
+    (session, loaded(world, session))
+}
+
+/// The client of `session` has loaded the world, as in [`enter`]; its character's unique id.
+fn loaded(world: &mut World, session: SessionId) -> u32 {
     world.receive(session, 0x3012, Bytes::new());
     let uid = world.uid(session).expect("the character is in the game");
-    (session, uid)
+    unspare(world, uid);
+    uid
 }
 
 /// [`enter`] up to where the client loads the world: it was sent the
@@ -296,11 +310,10 @@ pub(crate) fn depart(world: &mut World, uid: u32) {
 }
 
 /// The client of `session` loads the place its character teleports to, and the
-/// character comes back; its new unique id.
+/// character comes back, as in [`enter`]; its new unique id.
 pub(crate) fn arrive(world: &mut World, session: SessionId) -> u32 {
     world.receive(session, 0x34B6, Bytes::new());
-    world.receive(session, 0x3012, Bytes::new());
-    world.uid(session).expect("the character came back")
+    loaded(world, session)
 }
 
 /// `packet` from the client of `session`.

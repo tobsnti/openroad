@@ -45,7 +45,7 @@ fn a_game_master_comes_invisible() {
         assert_eq!(world.body_state(other), 0);
         teleport(&mut world, hero, 969.0, 1419.0)
     };
-    assert_eq!(states(&mut world, hero), []);
+    assert_eq!(states(&mut world, hero), [body(other, 2)]);
     assert_eq!(world.body_state(other), 0);
 }
 

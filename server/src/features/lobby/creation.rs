@@ -23,28 +23,47 @@ const NAME_LENGTH: u16 = 0x40C;
 const NAME_NOT_ALLOWED: u16 = 0x40D;
 const NAME_TAKEN: u16 = 0x410;
 
-pub(super) const CHINA: u8 = 0;
+/// What the country of its model gives a new character [F OpenVSRO, e404152d5].
+pub(super) struct Origin {
+    /// The places around one of which it stands, by chance.
+    starts: [(u16, [f32; 3]); 3],
+    /// All at level 0.
+    masteries: &'static [u32],
+    /// What comes with a weapon for one hand.
+    pub shield: &'static str,
+}
 
-/// Where a Chinese character starts, around one of three places by chance [F
-/// OpenVSRO, e404152d5]. Eight of ten first entries stood within 24 units of
-/// one of them, on these heights and facing anywhere [V capture, peer vSRO].
-const STARTS: [(u16, [f32; 3]); 3] = [
-    (0x62A8, [960.0, 20.0, 420.0]),
-    (0x62A8, [958.0, 40.0, 1087.0]),
-    (0x61A8, [951.0, 0.0, 170.0]),
+/// China and Europe, by their numbers. Eight of ten first entries of Chinese characters stood
+/// within 24 units of a place, on these heights and facing anywhere, with these masteries
+/// [V capture, peer vSRO].
+pub(super) const ORIGINS: [Origin; 2] = [
+    Origin {
+        starts: [
+            (0x62A8, [960.0, 20.0, 420.0]),
+            (0x62A8, [958.0, 40.0, 1087.0]),
+            (0x61A8, [951.0, 0.0, 170.0]),
+        ],
+        masteries: &[257, 258, 259, 273, 274, 275, 276],
+        shield: "ITEM_CH_SHIELD_01_A_DEF",
+    },
+    Origin {
+        starts: [
+            (0x6B4F, [1205.0, 80.0, 396.0]),
+            (0x694D, [1466.0, 79.0, 1488.0]),
+            (0x694D, [1466.0, 79.0, 1488.0]),
+        ],
+        masteries: &[513, 514, 515, 516, 517, 518],
+        shield: "ITEM_EU_SHIELD_01_A_DEF",
+    },
 ];
-
-/// The Chinese masteries, all at level 0 at first [V capture, peer vSRO].
-const MASTERIES: [u32; 7] = [257, 258, 259, 273, 274, 275, 276];
 
 /// Where the chosen chest, legs, boots and weapon go.
 const SLOTS: [u8; 4] = [1, 4, 5, WEAPON_SLOT];
 const OFF_HAND_SLOT: u8 = 7;
 
-/// What comes with a weapon for one hand, and what with a bow [F OpenVSRO,
-/// e404152d5].
-pub(super) const SHIELD: (&str, u16) = ("ITEM_CH_SHIELD_01_A_DEF", 1);
+/// What comes with a bow and with a crossbow [F OpenVSRO, e404152d5].
 pub(super) const ARROWS: (&str, u16) = ("ITEM_ETC_AMMO_ARROW_01_DEF", 250);
+pub(super) const BOLTS: (&str, u16) = ("ITEM_ETC_AMMO_BOLT_01_DEF", 250);
 
 /// Whether a new character can be called `name`. Capitals make no other name here,
 /// so that nobody passes for somebody else.
@@ -69,31 +88,34 @@ pub(super) fn create(
     if world.characters(session).count() >= MOST {
         return Err(TOO_MANY);
     }
-    let start = start(world);
     let refdata = world.refdata();
     let model = refdata.character(wish.ref_obj_id);
-    if model.is_none() || refdata.country(wish.ref_obj_id) != Some(CHINA) || !shaped(wish.scale) {
+    let country = refdata.country(wish.ref_obj_id).map(usize::from);
+    let origin = country.and_then(|country| ORIGINS.get(country));
+    let Some(origin) = origin.filter(|_| model.is_some() && shaped(wish.scale)) else {
         return Err(NOT_TO_START_WITH);
-    }
+    };
+    let start = start(world, origin);
+    let refdata = world.refdata();
     let mut character = Character::new(&wish.name, wish.ref_obj_id, wish.scale, start);
     let chosen = [wish.chest, wish.pants, wish.boots, wish.weapon];
     character.equipment = outfit(&character, refdata, chosen).ok_or(NOT_TO_START_WITH)?;
     let weapon = row(refdata, wish.weapon).ok_or(NO_WEAPON)?;
     check_name(world, &wish.name)?;
 
-    let off_hand = other_hand(weapon).and_then(|(code, count)| {
+    let off_hand = other_hand(weapon, origin).and_then(|(code, count)| {
         let ref_id = refdata.item_named(code)?;
         Some(Item::new(OFF_HAND_SLOT, ref_id, count))
     });
     character.equipment.extend(off_hand);
-    character.masteries = MASTERIES.map(|id| (id, 0)).to_vec();
+    character.masteries = origin.masteries.iter().map(|id| (*id, 0)).collect();
     world.add_character(session, character);
     Ok(())
 }
 
-fn start(world: &mut World) -> Position {
+fn start(world: &mut World, origin: &Origin) -> Position {
     let chance = world.chance();
-    let (region, [x, y, z]) = STARTS[chance.usize(..STARTS.len())];
+    let (region, [x, y, z]) = origin.starts[chance.usize(..origin.starts.len())];
     let place = Position::at(region, x, y, z).facing(chance.u16(..));
     travel::around(world, place)
 }
@@ -130,11 +152,13 @@ pub(super) fn outfit(c: &Character, refdata: &RefData, chosen: [u32; 4]) -> Opti
     (kinds.len() <= 1).then_some(worn)
 }
 
-fn other_hand(weapon: &ItemDataRow) -> Option<(&'static str, u16)> {
+fn other_hand(weapon: &ItemDataRow, origin: &Origin) -> Option<(&'static str, u16)> {
     const BOW: (u32, u32, u32, u32) = (3, 1, 6, 6);
+    const CROSSBOW: (u32, u32, u32, u32) = (3, 1, 6, 12);
     match weapon.type_ids() {
         Some(BOW) => Some(ARROWS),
-        _ => (!weapon.is_two_handed()).then_some(SHIELD),
+        Some(CROSSBOW) => Some(BOLTS),
+        _ => (!weapon.is_two_handed()).then_some((origin.shield, 1)),
     }
 }
 
