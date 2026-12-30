@@ -104,7 +104,7 @@ impl Plugin for InventoryPlugin {
                         // The next stack comes behind the last arrow of the one before.
                         model::predict_ammo_consumption
                             .before(model::on_inventory_operation_response),
-                        model::run_rents.run_if(on_timer(Duration::from_secs(1))),
+                        model::run_times.run_if(on_timer(Duration::from_secs(1))),
                         paperdoll::turn_paperdoll,
                         wear::flash_repaired,
                         split::sync_split_modal,

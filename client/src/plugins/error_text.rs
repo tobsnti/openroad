@@ -488,6 +488,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "This purchase cannot complete due to insufficient silks.",
     },
     ErrorRow {
+        code: 0x1882,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_MUTATE_EQUIPED_ITEM",
+        fallback: "It is unusable on the equipped item.",
+    },
+    ErrorRow {
         code: 0x1885,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_FIND_LAST_TELEPOS",
@@ -821,12 +827,37 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to use that item at this area.",
     },
     ErrorRow {
+        code: 0x18F8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_NASRUN_EXTENSION_ITEM_USE_AFTER_AWAKE",
+        fallback: "You can wear devil's spirit, after awaken.",
+    },
+    ErrorRow {
+        code: 0x18F9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_NASRUN_NOT_AWAKE_WEAR_ERROR",
+        fallback: "If Devil's spirit's awaken period is passed or not awaken, you can not wear it.",
+    },
+    ErrorRow {
+        code: 0x18FA,
+        shown: Shown::Both,
+        key: SPIRIT_IS_AWAKE.0,
+        fallback: SPIRIT_IS_AWAKE.1,
+    },
+    ErrorRow {
         code: 0x18FE,
         shown: Shown::Line,
         key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
         fallback: "Limit is reached, unable to use it.",
     },
 ];
+
+/// A devil's spirit that is awake goes neither into a trade nor into a stall.
+const SPIRIT_IS_AWAKE: (&str, &str) = (
+    "UIIT_CTL_NASRUN_NOT_TRADE",
+    "You can't trade Devil's Spirit during awaken period. Try again when the awaken period is \
+     finished.",
+);
 
 /// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
 const NOT_TO_THE_ROC: &str =
@@ -1644,6 +1675,12 @@ const STALL: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
+    },
+    ErrorRow {
+        code: 0x3C55,
+        shown: Shown::Both,
+        key: SPIRIT_IS_AWAKE.0,
+        fallback: SPIRIT_IS_AWAKE.1,
     },
     // The client's own refusal of a stall while the box of alchemy is open, which no server sends
     // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].

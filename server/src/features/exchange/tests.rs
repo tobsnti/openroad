@@ -5,6 +5,7 @@
 use bytes::Bytes;
 
 use super::state::Trades;
+use crate::clock::unix_now;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{arena, armed, attack};
 use crate::features::testing::scene::{
@@ -271,6 +272,8 @@ fn an_offer_takes_only_what_the_original_takes() {
     scene.character_mut(A).bag[3] = item(16, TRADE_GOOD, 1);
     scene.character_mut(B).inventory_size = 67;
     pet_is_out(&mut scene.world, scene.who[A].1, 17);
+    // As a devil's spirit is once it was awakened.
+    scene.character_mut(A).bag[5].awake_until = unix_now() + 3600;
     scene.play(ASK);
     scene.play(
         "
@@ -282,6 +285,8 @@ fn an_offer_takes_only_what_the_original_takes() {
         A< B034 02 3a18
         A> 7034 04 11
         A< B034 02 b618
+        A> 7034 04 12
+        A< B034 02 fa18
         A> 7034 05 00
         A< B034 02 2418
         A> 7034 04 29

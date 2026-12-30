@@ -58,6 +58,10 @@ use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::news::{News, NewsTeller};
 use crate::scenes::SceneState;
 
+/// The number of the guild whose [`GuildTag`] a player in sight has.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuildNumber(pub u32);
+
 /// The local player's guild, as the server last pushed it.
 #[derive(Resource, Default, Debug)]
 pub struct GuildRoster {
@@ -509,7 +513,8 @@ pub fn on_entity_guild(
 ) {
     for player in left.read() {
         if let Some(entity) = entities.get(player.entity_id) {
-            commands.entity(entity).try_remove::<(GuildTag, Crests)>();
+            let mut entity = commands.entity(entity);
+            entity.try_remove::<(GuildTag, GuildNumber, Crests)>();
         }
     }
     for player in joined.read() {
@@ -522,7 +527,8 @@ pub fn on_entity_guild(
                 guild: worn(player.guild_id, player.crest),
                 union: worn(player.union_id, player.union_crest),
             };
-            commands.entity(entity).try_insert((tag, crests));
+            let number = GuildNumber(player.guild_id);
+            commands.entity(entity).try_insert((tag, number, crests));
         }
     }
 }
@@ -704,11 +710,14 @@ mod tests {
         let tag = app.world().get::<GuildTag>(player);
         let shown = tag.map(|tag| (tag.name.as_str(), tag.granted_nick.as_str()));
         assert_eq!(shown, Some(("Wanderers", "Smith")));
+        let number = |app: &App| app.world().get::<GuildNumber>(player).map(|guild| guild.0);
+        assert_eq!(number(&app), Some(42));
 
         app.world_mut()
             .write_message(EntityGuildRemove { entity_id: 7 });
         app.update();
         assert_eq!(app.world().get::<GuildTag>(player), None);
+        assert_eq!(number(&app), None);
     }
 
     /// The intent-to-opcode mapping, pinned by the encoded bytes rather than by

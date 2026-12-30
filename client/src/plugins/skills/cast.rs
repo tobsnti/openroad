@@ -1713,7 +1713,7 @@ mod tests {
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
-    use crate::plugins::net::guild::GuildRoster;
+    use crate::plugins::siege_sides::tests::at_peace;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
@@ -2278,6 +2278,7 @@ mod tests {
     fn cast_app<const N: usize>(rows: [Vec<String>; N]) -> App {
         let rows = (1..).zip(rows).map(|(id, row)| (id, skill_row(row)));
         let mut app = App::new();
+        at_peace(&mut app);
         app.insert_resource(crate::plugins::textdata::Tables {
             skill_data: ClientSkillData::from_rows(rows),
             ..Default::default()
@@ -2294,7 +2295,6 @@ mod tests {
         .init_resource::<PredictedCasts>()
         .init_resource::<QueuedPress>()
         .init_resource::<NetworkEntities>()
-        .init_resource::<GuildRoster>()
         .init_resource::<ButtonInput<KeyCode>>()
         .add_message::<CastRequest>()
         .add_message::<SkillSwing>()

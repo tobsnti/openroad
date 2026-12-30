@@ -28,6 +28,7 @@ use crate::features::movement::api::update_speeds;
 use crate::refdata::{Buff, Falcon, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::sight::shown_name;
+use crate::spirit;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::walk::air_distance;
@@ -134,10 +135,11 @@ pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
     running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
-/// The buff `id` as `uid` casts it, if they learned it.
+/// The buff `id` as `uid` casts it, if they learned it or their devil's spirit lends it.
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
-    let learned = &world.player(uid)?.character.skills;
-    world.refdata().learned_buff(learned, id)
+    let (c, refdata) = (&world.player(uid)?.character, world.refdata());
+    let learned = refdata.learned_buff(&c.skills, id);
+    learned.or_else(|| refdata.learned_buff(spirit::skills(c, refdata), id))
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill

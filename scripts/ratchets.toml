@@ -187,6 +187,21 @@ ziel = 0
 herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
 
+# Sprite sheets written into code beside `sro_ui::flipbook`, where a control
+# with an animation set pages by itself (KONZEPT/06 6.6.1). Left: the low-vitals
+# warnings of player_mini_info and quick_party, the slot and alchemy glows and
+# the inventory's icon effect.
+[[ratsche]]
+name = "blatt_konstanten"
+gruppe = "welt"
+glob = "client/src/**/*.rs"
+regex = '\bframe_count:\s*[0-9A-Z]'
+bis_testmodul = true
+grenze = 9
+ziel = 0
+herkunft = "7 in 5 files on 09b5dff78 (fork/stamm/zug17); KONZEPT/06 6.6.1"
+pflanze = { datei = "client/src/plugins/x.rs", zeile = "    frame_count: 8," }
+
 # Rows of the opcode table without identity columns (packets/src/identity.rs).
 [[ratsche]]
 name = "opcode_ohne_richtung"

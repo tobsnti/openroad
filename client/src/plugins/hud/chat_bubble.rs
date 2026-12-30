@@ -33,6 +33,7 @@ use crate::plugins::hud::world_anchor::{
 use crate::plugins::net::entities::NetworkEntities;
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::textdata::Tables;
+use crate::plugins::unseen::Unseen;
 
 /// Concurrent bubbles; further speakers while all slots are busy are dropped.
 const POOL_SIZE: usize = 16;
@@ -293,7 +294,7 @@ pub fn update_chat_bubbles(
     (mut updates, unheard): (MessageReader<ChatUpdate>, Unheard),
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
     // over a stall stands its title, and no bubble [F OpenVSRO, e404152d5]
-    anchors: Query<Head, Without<StallOwner>>,
+    anchors: Query<Head, (Without<StallOwner>, Without<Unseen>)>,
     rides: Rides,
     mut slots: Query<
         (
