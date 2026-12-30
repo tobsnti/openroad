@@ -52,12 +52,14 @@ impl WindowModeConfig {
 /// why every reading in `docs/perf-baselines.md` was taken on it); `fifo` waits
 /// for the display's refresh, which is what most players mean by VSync.
 ///
-/// **The configured value is a request, not a fact.** Bevy falls back silently
-/// when the surface does not support a mode — `Immediate` degrades to `Fifo`
-/// with no log line at all (`bevy_render::view::window`, the `present_mode`
-/// fallback table). So a capture cannot assume it got what it asked for, and
-/// the only way to know which mode is live is to compare behaviour: at 75 Hz,
-/// `fifo` caps the frame at 13.33 ms and `immediate` does not.
+/// **The configured value is a request, not a fact.** Bevy falls back when the
+/// surface does not support a mode: `Immediate` degrades to `Fifo`, and bevy
+/// logs one `info!` line ("PresentMode Immediate requested but not available")
+/// each time it configures the surface
+/// (`bevy_render-0.20.1/src/view/window/mod.rs:509-510`). The `auto_*` modes
+/// fall back without a line, by design. So a capture cannot assume it got what
+/// it asked for; besides that line, behaviour tells: at 75 Hz, `fifo` caps the
+/// frame at 13.33 ms and `immediate` does not.
 ///
 /// The backend matters here too, not just the mode: on Windows, Vulkan has an
 /// open frame-pacing/input-latency bug specific to vsync-based present modes
@@ -66,8 +68,9 @@ impl WindowModeConfig {
 /// `client/src/plugins/diagnostics.rs`'s `setup` logs the actual backend in use
 /// (`RenderAdapterInfo`) at startup for exactly this reason.
 ///
-/// Live-reconfigurable: bevy rebuilds the surface when this changes, so it can
-/// be swept without a restart (unlike [`WindowSettings::max_frame_latency`]).
+/// Live: [`apply_present_mode`] writes a change to the window and bevy rebuilds
+/// the surface, so it can be swept without a restart (unlike
+/// [`WindowSettings::max_frame_latency`]).
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PresentModeConfig {
@@ -367,6 +370,29 @@ pub(crate) fn apply_window_settings(
     *applied = Some(intent);
 }
 
+/// Keep the window's present mode, the VSync switch, on
+/// `window_settings.present_mode`.
+///
+/// Bevy reconfigures the surface whenever `Window::present_mode` moves
+/// (`bevy_render-0.20.1/src/view/window/mod.rs:169-170`, `:453-466`), so
+/// following the config is this one write. It stays out of [`WindowIntent`] on
+/// purpose: [`apply_window_settings`] re-asserts mode and size whenever its
+/// intent changes, and a VSync toggle must not undo a window the user resized
+/// or alt-entered by hand. Unlike there, no `Local` guard: the player cannot
+/// move the present mode by hand, so comparing with the window is enough.
+pub(crate) fn apply_present_mode(
+    config: Res<ClientConfig>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    let wanted = config.window_settings.present_mode.to_present_mode();
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    if window.present_mode != wanted {
+        window.present_mode = wanted;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,6 +603,42 @@ mod tests {
             window_of(&mut app).mode,
             WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
             "config.example.yaml's monitor is Primary"
+        );
+    }
+
+    /// An edit to `present_mode` has to reach the window without re-asserting
+    /// the size the user dragged it to: the reason it is not part of
+    /// [`WindowIntent`].
+    #[test]
+    fn a_present_mode_edit_reaches_the_window_and_keeps_its_size() {
+        let mut config = example_config();
+        config.window_settings.mode = WindowModeConfig::Windowed;
+
+        let mut app = app_with_window(config, GameOptions::default());
+        app.add_systems(Update, apply_present_mode);
+        app.update();
+
+        // Stand-in for the user resizing the window.
+        {
+            let mut query = app
+                .world_mut()
+                .query_filtered::<&mut Window, With<PrimaryWindow>>();
+            let mut window = query.single_mut(app.world_mut()).expect("a window");
+            window.resolution.set(800.0, 600.0);
+        }
+
+        app.world_mut()
+            .resource_mut::<ClientConfig>()
+            .window_settings
+            .present_mode = PresentModeConfig::Fifo;
+        app.update();
+
+        let window = window_of(&mut app);
+        assert_eq!(window.present_mode, PresentMode::Fifo);
+        assert_eq!(
+            window.resolution.width(),
+            800.0,
+            "VSync must not re-assert the size"
         );
     }
 

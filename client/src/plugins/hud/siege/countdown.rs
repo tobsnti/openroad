@@ -213,6 +213,7 @@ fn time_words(seconds: u32, minute: &str, second: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::guild_crest::CrestUpdate;
     use packets::agent::siege::{FortressStatus, SiegeUpdate};
     use packets::agent::siege_request::{SiegeResponse, SiegeReturnResponse};
 
@@ -229,6 +230,7 @@ mod tests {
         app.init_resource::<Time>()
             .init_resource::<Tables>()
             .init_resource::<SystemMessageLog>()
+            .add_message::<CrestUpdate>()
             .add_message::<SiegeUpdate>()
             .add_message::<SiegeResponse>()
             .add_message::<SiegeReturnResponse>()

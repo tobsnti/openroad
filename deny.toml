@@ -82,13 +82,16 @@ ignore = [
     # three derive builders that currently diverge via `abort!`. REMOVE with
     # that rewrite.
     "RUSTSEC-2024-0370",
-    # zbus 4.4.0, on Linux only, under the iced 0.13 and rfd 0.14 of the
-    # launcher; neither the client nor the server has it. Another program on
-    # the user's session bus can cut the launcher off from that bus, which it
-    # asks for the colour scheme and the file dialog. The fix is zbus 6.9, and
-    # both pin version 4 (2026-12-27). REMOVE with the launcher's next iced and
+    # zbus 4.4.0 and zvariant 4.2.0, on Linux only, under the iced 0.13 and rfd
+    # 0.14 of the launcher; neither the client nor the server has them. Another
+    # program on the user's session bus can cut the launcher off from that bus,
+    # which it asks for the colour scheme and the file dialog, or crash the
+    # launcher. The fixes are in zbus 5.19.2 and 6.10 and in zvariant 5.15.2, and
+    # both pin version 4 (2026-12-30). REMOVE with the launcher's next iced and
     # rfd.
     "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
 
 [sources]

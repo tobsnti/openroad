@@ -60,7 +60,7 @@ pub(super) fn compose(
             .0
             .iter()
             .find(|s| s.name == section)
-            .and_then(|ours| sro_layout::places::place_window(&doc, section, ours))
+            .map(|ours| sro_layout::places::place_window(&doc, section, ours))
             .map(|(window, missing)| {
                 if !missing.is_empty() {
                     warn!("window {:?}: {file} has no {missing:?}", id.0);

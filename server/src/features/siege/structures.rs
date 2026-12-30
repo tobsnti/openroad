@@ -16,6 +16,7 @@ use super::tell_those_in;
 use crate::monster::{Monster, Structure};
 use crate::refdata::SiegePlace;
 use crate::registrar::Registrar;
+use crate::sight;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -48,16 +49,20 @@ pub(super) fn kind_of(world: &World, place: &SiegePlace) -> Option<StructureKind
     Some(world.refdata().structure(place.structure)?.0)
 }
 
-/// Nothing stands at the place any more.
+/// Nothing stands at the place any more, and who knows what did is told.
 fn clear(world: &mut World, place: &SiegePlace) {
     let standing = &mut world.state_mut::<Standing>().0;
     if let Some(uid) = standing.remove(&(place.fortress_id, place.id)) {
+        for session in world.observers(uid) {
+            world.hide(session, uid);
+        }
         world.remove_monster(uid);
         world.shut_structure(place.id, false);
     }
 }
 
-/// The structure `model` of `guild` stands at the place instead of what does.
+/// The structure `model` of `guild` stands at the place instead of what does, and who sees the
+/// place is shown it.
 fn put(world: &mut World, place: &SiegePlace, model: u32, guild: u32) {
     clear(world, place);
     let refdata = world.refdata();
@@ -80,6 +85,7 @@ fn put(world: &mut World, place: &SiegePlace, model: u32, guild: u32) {
     let standing = &mut world.state_mut::<Standing>().0;
     standing.insert((place.fortress_id, place.id), uid);
     world.shut_structure(place.id, is_shut(structure));
+    sight::monster_returned(world, uid);
 }
 
 /// A player of the guild has built up the place: a barricade, or the command post of the guild.

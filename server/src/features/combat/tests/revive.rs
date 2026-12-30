@@ -121,7 +121,7 @@ fn answer(world: &mut World, session: SessionId, yes: u8) -> Vec<(u16, Vec<u8>)>
 /// Second is asked in Hero's name after the cast, whose buff on the dead is told as one
 /// of the instance 0. His yes stands him up where he lies, as on the vSRO server: life
 /// state 1, body state 2 for 186 steps, and at once 1 HP and a tenth of his 239 HP and
-/// MP [V capture, peer vSRO].
+/// MP [V capture, peer vSRO], here on top of the 1 MP he fell with.
 #[test]
 fn who_says_yes_stands_up_where_it_lies() {
     let (mut world, [a, b], uids) = fallen(10, 0);
@@ -133,7 +133,7 @@ fn who_says_yes_stands_up_where_it_lies() {
     assert_eq!(to_second[3].1, [&[4][..], &uids[0].to_le_bytes()].concat());
 
     let second = uids[1];
-    let bars = [8, 1, 3, 24, 0, 0, 0, 23, 0, 0, 0];
+    let bars = [8, 1, 3, 24, 0, 0, 0, 24, 0, 0, 0];
     let risen = [
         (0x30BF, of(second, &[0, 1])),
         (0x30BF, of(second, &[4, 2])),
