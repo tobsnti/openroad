@@ -7,7 +7,7 @@ mod rival;
 use packets::agent::cape::CapeRequest;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
-use packets::agent::ingame::{LogoutRequest, TeleportRequest, TeleportResponse};
+use packets::agent::ingame::{CharacterDied, LogoutRequest, TeleportRequest, TeleportResponse};
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
     job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobEarningsRow,
@@ -466,24 +466,45 @@ fn a_fight_bars_the_way_out_of_a_suit_and_of_the_game() {
     assert_eq!(logout, [(0xB005, vec![2, 1, 8])]);
 }
 
-/// In their suits a thief and who is none are enemies, without a cape.
-#[test]
-fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
+/// A trader, two thieves and a hunter in their suits, and one who wears none.
+fn in_suits(extra: impl FnOnce(&mut Registrar)) -> (World, [u32; 5]) {
     let mut refdata = RefData::default();
     add_transport(&mut refdata, "1");
     let [trader, thief, hunter] = SUITS;
-    let wearers = [
-        ("Hero", trader),
-        ("Kiro", thief),
-        ("Rin", hunter),
-        ("Bela", thief),
+    let cast = [
+        ("Hero", Some(trader)),
+        ("Kiro", Some(thief)),
+        ("Bela", Some(thief)),
+        ("Rin", Some(hunter)),
+        ("Zoe", None),
     ];
-    let wearers = wearers.map(|(name, suit)| Character {
-        equipment: vec![Item::one(SUIT, suit)],
+    let cast = cast.map(|(name, suit)| Character {
+        equipment: Vec::from_iter(suit.map(|suit| Item::one(SUIT, suit))),
         ..character(name, 969.0, 1419.0)
     });
-    let (world, entered) = shard(refdata, |_| {}, wearers.into());
-    let [trader, thief, hunter, other] = [0, 1, 2, 3].map(|at| entered[at].1);
+    let (world, entered) = shard(refdata, extra, cast.into());
+    (world, [0, 1, 2, 3, 4].map(|at| entered[at].1))
+}
+
+/// The guilds of all are at war with each other here, but between two in suits these say it
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_suit_counts_before_a_war_of_guilds() {
+    let at_war = |r: &mut Registrar| r.foes(CharacterDied::GUILD_WAR, |_, _, _| Some(true));
+    let (world, [trader, thief, _, hunter, plain]) = in_suits(at_war);
+    for (a, b, cause) in [
+        (trader, thief, Some(CharacterDied::JOB)),
+        (trader, hunter, None),
+        (trader, plain, Some(CharacterDied::GUILD_WAR)),
+    ] {
+        assert_eq!([world.foes_by(a, b), world.foes_by(b, a)], [cause; 2]);
+    }
+}
+
+/// In their suits a thief and who is none are enemies, without a cape.
+#[test]
+fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
+    let (world, [trader, thief, other, hunter, _]) = in_suits(|_| {});
     for (a, b, foes) in [
         (trader, thief, true),
         (thief, hunter, true),

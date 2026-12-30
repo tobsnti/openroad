@@ -121,7 +121,7 @@ pub(crate) fn partners(world: &World, uid: u32, job: Job) -> Vec<u32> {
 
 /// Whether `a` and `b` are on the two sides of the jobs: a thief is a foe of the traders
 /// and of the hunters, and nobody else of anybody [F OpenVSRO, e404152d5].
-fn opposed(a: Job, b: Job) -> bool {
+pub(crate) fn opposed(a: Job, b: Job) -> bool {
     (a == Job::Thief) != (b == Job::Thief)
 }
 

@@ -179,7 +179,7 @@ type Record = dyn Fn(&World, &Character, &mut ParsedCharacterInfo) + Send + Sync
 type Together = fn(&World, u32) -> Option<Vec<u32>>;
 type Gainers = fn(&World, u32, Position) -> Option<Vec<(u32, f32)>>;
 type BonusOf = fn(&mut World, u32, f32) -> KillBonus;
-type Foes = fn(&World, u32, u32) -> bool;
+type Foes = fn(&World, u32, u32) -> Option<bool>;
 type GmLevel = fn(&World, AccountId) -> u8;
 type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
@@ -279,6 +279,15 @@ impl Cargo<'_> {
         items.any(|item| refdata.is_special_good(item.ref_id))
     }
 }
+
+/// The strifes between characters, by what one dies of there ([`Registrar::foes`]), the
+/// strongest first [F OpenVSRO, e404152d5].
+const STRIFES: [u8; 4] = [
+    CharacterDied::FORTRESS_WAR,
+    CharacterDied::FREE_BATTLE,
+    CharacterDied::JOB,
+    CharacterDied::GUILD_WAR,
+];
 
 /// How far a character may go with one that is no foe of its ([`Registrar::assault`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -870,13 +879,16 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who is in a party");
     }
 
-    /// Who may hurt whom: `foes` says whether the characters `a` and `b` are
-    /// enemies, in either order, and `cause` what one of them dies of by the other
-    /// ([`CharacterDied`]). Of several modules
-    /// one is enough. A fortress war counts before all else, and then the lowest of their
-    /// causes [F OpenVSRO, e404152d5].
-    pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> bool) {
+    /// Who may hurt whom in a strife of one kind: `foes` says whether the characters `a` and `b`
+    /// are enemies in it, in either order, and gives `None` where they do not share it. Asked of
+    /// a character and itself it says by that whether it is in one at all. `cause` is what one
+    /// dies of there by the other ([`CharacterDied`]). Of all that two share only the strongest
+    /// counts, as [`STRIFES`] has them.
+    pub fn foes(&mut self, cause: u8, foes: fn(&World, a: u32, b: u32) -> Option<bool>) {
+        let rank = |cause| STRIFES.iter().position(|strife| *strife == cause);
+        assert!(rank(cause).is_some(), "nobody dies of {cause} by a foe");
         self.foes.push((cause, foes));
+        self.foes.sort_by_key(|(cause, _)| rank(*cause));
     }
 
     /// How far one may go with who is no foe ([`Registrar::foes`]): `assault` says it for the
@@ -1608,6 +1620,14 @@ impl World {
         together.unwrap_or_else(|| vec![uid])
     }
 
+    /// The strongest strife that the characters `a` and `b` share, by what one dies of there,
+    /// and whether they are enemies in it ([`Registrar::foes`]).
+    fn strife(&self, a: u32, b: u32) -> Option<(u8, bool)> {
+        let registrar = self.registrar();
+        let mut strifes = registrar.foes.iter();
+        strifes.find_map(|(cause, foes)| Some((*cause, foes(self, a, b)?)))
+    }
+
     /// Whether the characters `a` and `b` are enemies ([`Registrar::foes`]); none is
     /// its own. Whether they may fight where they are is another question
     /// ([`RefData::is_battlefield`](crate::refdata::RefData::is_battlefield)).
@@ -1618,18 +1638,18 @@ impl World {
     /// What one of the characters `a` and `b` dies of by the other, if they are enemies
     /// ([`Registrar::foes`]).
     pub(crate) fn foes_by(&self, a: u32, b: u32) -> Option<u8> {
-        let registrar = self.registrar();
-        let all = registrar.foes.iter();
-        let between = all.filter(|(_, foes)| a != b && foes(self, a, b));
-        let causes = between.map(|(cause, _)| *cause);
-        causes.min_by_key(|cause| (*cause != CharacterDied::FORTRESS_WAR, *cause))
+        let (cause, are_foes) = self.strife(a, b)?;
+        (a != b && are_foes).then_some(cause)
     }
 
     /// How far the character `by` may go with the character `target`, which is no foe of its
-    /// ([`Registrar::assault`]); `None` where no module says so.
+    /// ([`Registrar::assault`]); `None` where no module says so, and for who is on its side in
+    /// a strife that they share [F OpenVSRO, e404152d5].
     pub(crate) fn assault(&self, by: u32, target: u32) -> Option<Assault> {
         let assault = self.registrar().assault?;
-        Some(assault(self, by, target))
+        let far = assault(self, by, target);
+        let is_barred = matches!(far, Assault::Barred(_));
+        (is_barred || self.strife(by, target).is_none()).then_some(far)
     }
 
     /// What the character `uid` has done to others that were no foes of its
@@ -1640,14 +1660,20 @@ impl World {
     }
 
     /// Whether the characters `a` and `b` do each other no good outside of a party: foes do
-    /// not, and from level 20 on nobody does to who has a [`Mark`], nor as long as it has one
-    /// itself [F OpenVSRO, e404152d5].
+    /// not, nor do two of which one is in a stronger strife than the other
+    /// ([`Registrar::foes`]). Where they share none, nobody from level 20 on does to who has a
+    /// [`Mark`], nor as long as it has one itself [F OpenVSRO, e404152d5].
     pub(crate) fn shuns(&self, a: u32, b: u32) -> bool {
         const GROWN: u8 = 20;
         let grown = |uid| self.player(uid).is_some_and(|p| p.character.level >= GROWN);
         let marked = |uid| self.guilt(uid).mark != Mark::None;
         let outlaws = || grown(a) && grown(b) && (marked(a) || marked(b));
-        a != b && (self.foes(a, b) || outlaws())
+        let own = |uid| self.strife(uid, uid).map(|(cause, _)| cause);
+        let are_foes = || match self.strife(a, b) {
+            Some((_, are_foes)) => are_foes,
+            None => outlaws(),
+        };
+        a != b && (own(a) != own(b) || are_foes())
     }
 
     /// Whether the character `uid` has penalty points ([`Registrar::guilt`]).

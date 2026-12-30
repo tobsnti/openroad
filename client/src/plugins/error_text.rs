@@ -1328,6 +1328,12 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "Can only be used within music play area.",
     },
     ErrorRow {
+        code: 0x303C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CANT_ATTACK_ALLYGUILD",
+        fallback: "It is not allowed to attack the allied guild during the fortress war.",
+    },
+    ErrorRow {
         code: 0x303E,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_BATTLE_ERR_CAN_ATTACK_DEFGUILD",

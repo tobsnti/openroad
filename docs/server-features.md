@@ -350,11 +350,15 @@ factor: `r.gainers(gainers)` and `world.gainers(uid, killer)`
 of the EXP each of them has, for a feature that gives EXP to something of theirs, as
 `server/src/features/cos/growth.rs` does to a pet.
 
-Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`. Of
-several modules one is enough: the capes make enemies (`server/src/features/capes/mod.rs`), and so
-do the job suits, a thief's of a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and
-two guilds at war (`server/src/features/guild/war/fight.rs`). `cause` is what one dies of by the
-other, as 0x3011 calls it, and what `on_death` gets.
+Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`.
+Each module that has a strife says who is in it and who is whose enemy there: the war for a fortress
+(`server/src/features/siege/war.rs`), the capes (`server/src/features/capes/mod.rs`), the job suits,
+a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and two guilds at
+war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do not share the
+strife. Of all that two share only the strongest counts, in this order. Who is on one side in it is
+not attacked, and two whose own strongest strifes differ do not help each other outside of a party
+(`world.shuns(a, b)`), as one in a suit and one without. `cause` is what one dies of by the other,
+as 0x3011 calls it, and what `on_death` gets.
 Whether two enemies may fight where they stand is a matter of the regions of both:
 `world.refdata().is_battlefield(region)`. A module that spares an enemy all the same says so with
 `r.bars_attack(barred)`, which gives the code the attack is refused with, as the jobs do for a

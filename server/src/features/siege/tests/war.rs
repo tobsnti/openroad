@@ -1,11 +1,13 @@
 //! The war for the fortress of Jangan, which the Reds hold.
 
+use packets::agent::cape::CapeRequest;
 use packets::agent::entity_spawn::STRUCTURE_DESTROYED;
 use packets::agent::ingame::{
     ActionKind, CharacterDied, HitEffect, ObjectActionUpdate, SkillPartDamage,
 };
 use packets::agent::siege::LastName;
 
+use super::applications::joins;
 use super::structures::{built, structure, GATE, HEART, INSIDE, OUTSIDE, TOWER};
 use super::*;
 use crate::features::siege::war::{begin, end};
@@ -233,6 +235,23 @@ fn only_a_guild_goes_into_a_fortress_in_a_war_and_only_where_there_is_a_place() 
     let character = &mut world.player_mut(nemo).unwrap().character;
     character.equipment.push(Item::one(SUIT_SLOT, 1));
     assert_eq!(barred(&world, nemo), Some(0x1C1A));
+}
+
+/// Nemo is in Hero's guild, and Kiro wears the same cape as Hero, which spares him only in
+/// peace [F OpenVSRO, e404152d5].
+#[test]
+fn in_a_war_the_guild_says_who_is_attacked_and_no_cape() {
+    let (mut world, [(hero, _), (kiro, enemy), _, nemo]) = siege();
+    joins(&mut world, hero, nemo);
+    for session in [hero, kiro] {
+        send(&mut world, session, CapeRequest { cape: 1 });
+    }
+    steps(&mut world, 10 * STEPS_PER_SECOND);
+    let why = |world: &mut World, target| refused(world, hero, attack(target));
+    assert_eq!(why(&mut world, enemy), Some(0x3020));
+    begin(&mut world, 60);
+    assert_eq!(why(&mut world, nemo.1), Some(0x303C));
+    assert_eq!(why(&mut world, enemy), None);
 }
 
 /// Nemo is in the town.

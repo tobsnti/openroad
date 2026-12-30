@@ -10,7 +10,7 @@ use super::character;
 use super::experience::{change, gain};
 use super::log::{self, Event};
 use crate::features::progress::api as progress;
-use crate::outfit::{is_robbed_by, partners, rivals, worn_suit};
+use crate::outfit::{is_robbed_by, job_of, opposed, partners, worn_suit};
 use crate::refdata::RefData;
 use crate::registrar::{Death, Registrar};
 use crate::world::World;
@@ -22,11 +22,9 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_kill(beat);
 }
 
-/// Whether the suits of the characters `a` and `b` make them enemies.
-fn foes(world: &World, a: u32, b: u32) -> bool {
-    let character = |uid| world.player(uid).map(|player| &player.character);
-    let both = character(a).zip(character(b));
-    both.is_some_and(|(a, b)| rivals(world.refdata(), a, b))
+/// Whether the suits of the characters `a` and `b` make them enemies, if both wear one.
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
+    Some(opposed(job_of(world, a)?, job_of(world, b)?))
 }
 
 /// Who fell to a foe of its job forgets 3 times what its level is worth. Unless that is a
@@ -52,7 +50,7 @@ fn fell(world: &mut World, death: Death) {
 /// A blow of `by` killed a companion of the character `owner`. A foe of its job learns by that
 /// as by the owner.
 fn lost_companion(world: &mut World, owner: u32, by: u32) {
-    if foes(world, owner, by) {
+    if foes(world, owner, by) == Some(true) {
         let level = character(world, owner).level;
         learn(world, by, level);
     }
