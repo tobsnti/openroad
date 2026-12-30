@@ -1,13 +1,15 @@
-//! Curses: a cast that hits nobody, and the hits that come on its target from there.
+//! Curses: a cast that hits nobody, and the hits that come on its target from there, or, of an
+//! aura, on those around.
 
 use packets::agent::ingame::{ActionKind, ObjectActionUpdate, PerEntityDamage, SkillEvent};
 use packets::Packet;
 
-use super::super::attack::resolve;
+use super::super::attack::{resolve, slay};
+use super::super::blow;
 use super::kill::novice;
 use super::skill::cast;
 use crate::boosts::Value;
-use crate::features::testing::fight::{against, arena, lair, learn, over, MANGNYANG};
+use crate::features::testing::fight::{self, against, arena, lair, learn, over, MANGNYANG};
 use crate::features::testing::send;
 use crate::refdata::RefData;
 use crate::store::Character;
@@ -106,6 +108,39 @@ fn a_curse_hits_again_and_again() {
     let dealt: u32 = turns.iter().map(|turn| turn.2).sum();
     assert_eq!(world.monster(mob).unwrap().hp, 9000 - dealt);
     assert_eq!(ends(&told), [began + 361; 2]);
+}
+
+/// SKILL_EU_WARLOCK_CHAOS_A_01 from level 1 on, and the first of the passive skills that make
+/// it stronger.
+const CHAOS: &str = "41 678 1 2 0 1000 2000 0 21 dura 16000 puls 2000 efr 2 1 50 5 35 24 \
+    pdmg 126 getv SAAA
+42 679 1 0 0 0 0 0 0 setv BSHP 21 0 setv SAAA 28";
+
+/// An aura that strikes hits who is around who has it at once and then every 2 s, 8 times in
+/// its 16 s. Each takes what the skill and the passive one say, 154, whatever its defense,
+/// here less the 35 percent that already the first is spared [F OpenVSRO, e404152d5].
+#[test]
+fn an_aura_strikes_those_around() {
+    let (mut world, a, _, mob) = versed(CHAOS, arena(MANGNYANG));
+    send(&mut world, a, fight::cast(41));
+    let turns = turns(&over(&mut world, a, 700));
+    let began = turns[0].0;
+    let each = |n: u64| (began + 60 * n, mob, 100);
+    assert_eq!(turns, (0..8).map(each).collect::<Vec<_>>());
+}
+
+/// That of a monster strikes the characters around it for as long as it lives. This one is
+/// that of Nephthys, but weaker.
+#[test]
+fn the_aura_of_a_monster_strikes_until_it_dies() {
+    let aura = "43 680 1 2 0 1376 3000 0 0 dura 60000 puls 2000 efr 2 1 100 5 5 24 pdmg 20";
+    let (mut world, a, uid, mob) = versed(aura, arena(MANGNYANG));
+    blow::help(&mut world, mob, 43, &[mob]);
+    let told = turns(&over(&mut world, a, 122));
+    let whom: Vec<_> = told.iter().map(|turn| (turn.1, turn.2)).collect();
+    assert_eq!(whom, [(uid, 19); 3]);
+    slay(&mut world, Some(uid), mob);
+    assert_eq!(turns(&over(&mut world, a, 122)), []);
 }
 
 /// Nobody gets a curse again that it has from the same caster, nor a third one of it

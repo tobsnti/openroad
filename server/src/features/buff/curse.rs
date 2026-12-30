@@ -3,7 +3,8 @@
 //!
 //! Idea: a curse is a buff like any other ([`give`]), so it is shown, runs out and takes from
 //! the values of who has it as these do. One with turns ties its caster to its target like a
-//! link, and what a turn deals is a hit like any other, which is the combat's.
+//! link, and what a turn deals is a hit like any other, which is the combat's. The auras that
+//! strike have turns too ([`turns`]).
 //!
 //! [`Curse`]: crate::refdata::Curse
 
@@ -60,17 +61,21 @@ pub(crate) fn curse(world: &mut World, uid: u32, skill: &AttackSkill, target: u3
     }
 }
 
-/// The curses whose turn is in this step, the first as soon as they run: whose it is, on
-/// whom, and the skill.
-pub(crate) fn turns(world: &World) -> Vec<(u32, u32, u32)> {
+/// The curses, and the auras that strike ([`Buff::pulse_ms`]), whose turn is in this step:
+/// whose it is, on whom, nobody for an aura, and the skill. The first is as soon as they run,
+/// for an aura in the next step, as a monster has it only after the turns of this one.
+pub(crate) fn turns(world: &World) -> Vec<(u32, Option<u32>, u32)> {
     let now = world.steps();
     let steps = |ms: u32| u64::from(ms) * STEPS_PER_SECOND / 1000;
     let turn = |uid, b: &Active| {
-        let curse = b.buff.curse?;
-        let (every, lasts) = (steps(curse.turns?.every_ms), steps(curse.lasts_ms));
         let ran = now - b.since;
-        let due = ran < lasts && ran.is_multiple_of(every);
-        due.then_some((uid, b.to?, b.buff.cast.skill))
+        let curse = || b.buff.curse.filter(|_| b.to.is_some())?.turns;
+        let (every_ms, ran) = match b.buff.pulse_ms {
+            Some(every_ms) => (every_ms, ran.checked_sub(1)?),
+            None => (curse()?.every_ms, ran),
+        };
+        let due = ran < steps(b.buff.dura_ms?) && ran.is_multiple_of(steps(every_ms));
+        due.then_some((uid, b.to, b.buff.cast.skill))
     };
     all(world).filter_map(|(uid, b)| turn(uid, b)).collect()
 }
