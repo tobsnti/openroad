@@ -1,9 +1,14 @@
+use std::collections::HashMap;
+
 use bevy::image::TRANSPARENT_IMAGE_HANDLE;
 use bevy::input::mouse::{MouseScrollPixelsPerLine, MouseWheel};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
+use bevy::ui::{InteractionDisabled, UiTargetCamera};
 use bevy::ui_widgets::Activate;
+use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
+use sro_ui::command::{UiCtl, WindowId};
+use sro_ui::windows::{WindowRoot, Windows};
 
 use packets::gateway::Shard;
 
@@ -13,20 +18,20 @@ use crate::plugins::hud::scroll_bar::notches;
 use crate::plugins::net::gateway::shard_list::ShardList;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
-use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle, TargetColor};
-use crate::plugins::ui_v2::widgets::{image_button, label};
+use crate::plugins::ui_v2::style::{ButtonSound, TargetColor};
+use crate::plugins::ui_v2::widgets::label;
 
 use super::assets::IntroV2Assets;
 use super::chrome::InfoTextV2Update;
-use super::login_form::{main_button_style, ShardNameText};
+use super::login_form::ShardNameText;
 use super::IntroV2State;
 
 /// Root marker of the server selection screen.
 #[derive(Component, Default, Clone)]
 pub struct ServerSelectRoot;
 
-/// Marker on the window image node; the dynamic shard rows are spawned as
-/// its children.
+/// Marker on the list control `GDR_LIST_SERVER`; the shard rows are spawned
+/// as its children.
 #[derive(Component, Default, Clone)]
 pub struct ServerWindow;
 
@@ -59,264 +64,188 @@ pub struct CancelButton;
 #[derive(Resource, Default)]
 pub struct SelectedShardV2(pub Option<u16>);
 
-/// Marker on the slider's draggable thumb, so it can be moved with the scroll
-/// offset instead of sitting under the up arrow forever.
-#[derive(Component, Default, Clone)]
-pub struct SliderThumb;
+/// The slider's `GDR_BTN_THUMB`; its `top` tracks the scroll offset. Its
+/// track runs from where the data puts it to where `GDR_BTN_NEXT` begins, in
+/// the built window's pixels.
+#[derive(Component, Clone)]
+pub struct SliderThumb {
+    start: Val,
+    travel: Val,
+}
 
 /// Index of the first shard row the list shows. The list rect only fits
-/// [`VISIBLE_ROWS`] rows, so without an offset a longer shard list is clipped
-/// away by `Overflow::clip()` and the three slider buttons have nothing to do.
+/// [`VISIBLE_ROWS`] rows, so without an offset the rest of a longer shard list
+/// could not be reached and the three slider buttons have nothing to do.
 /// This is the one piece of list state the original keeps in its `CIFOListCtrl`;
 /// we keep it beside the widgets because the rows are respawned, not scrolled.
 #[derive(Resource, Default)]
 pub struct ShardListScroll(pub usize);
 
-// ---------------------------------------------------------------------------
-// Geometry. This whole window is authored in `pstitle_europe.txt` and the rects
-// below are that file, verbatim, not a redrawing of it. They are native pixels
-// — a window rect in the intro trees is NOT in the 1600x1200 design space the
-// two chrome bars use, so it does not scale with the screen. Every number is
-// cross-checked against how the original draws this window, and where the check
-// is exact that is noted.
+/// The server list as a window of the window service, built from the player's
+/// own `pstitle.txt`: section `Server` holds the list and its slider (with
+/// section `Slider`, `LayoutDoc::fill_parts`); the frame and Select/Cancel
+/// stand in section `Title`, and our `or_login.txt` brings them in. The rows
+/// are the list's content and stay ours: one per shard, as children of the
+/// list control.
+pub struct ServerSelectWindow;
 
-/// `GDR_STA_SERVERWINDOW` (`pstitle_europe.txt:520`, id 10, `server_window.ddj`)
-/// `Rect="0,0,240,340"`. On screen the visible gold frame is 238x338 at
-/// (281,126), i.e. the art carries a 1px transparent margin per side.
-const WINDOW_W: f32 = 240.0;
-const WINDOW_H: f32 = 340.0;
+/// The window has no state of its own: its controls write the selection.
+#[derive(Resource, Default)]
+pub struct ServerSelectScreen;
 
-/// `GDR_LIST_SERVER` (`:162`, id 51, `CIFOListCtrl`) `Rect="7,32,200,300"`.
-/// **Exact on the pixel path**: window art left edge 280 + 7 = 287, and the
-/// original's selection bar spans x 287..486 — 200px, to the pixel.
-const LIST_X: f32 = 7.0;
-const LIST_Y: f32 = 32.0;
-const LIST_W: f32 = 200.0;
-const LIST_H: f32 = 300.0;
-/// Row height, as the original draws it (selection bar rows 157..176);
-/// `LIST_H / ROW_H` = 15 visible rows, which is why the list rect is 300 and not
-/// a round 320.
+impl WindowSpec for ServerSelectWindow {
+    const ID: WindowId = WindowId("server_select");
+    const LAYOUT: LayoutRef = LayoutRef::ClassSection {
+        class: "CPSTitle",
+        section: "Server",
+    };
+    const PLACES: Option<&'static str> = Some("or_login.txt");
+    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    type Zustand = ServerSelectScreen;
+
+    fn bind(_: &ServerSelectScreen, _: &mut Bind) {}
+}
+
+/// The controls the window wires, by their NAME.
+const LIST: &str = "GDR_LIST_SERVER";
+const SELECT: &str = "GDR_BTN_SACCEPT";
+const CANCEL: &str = "GDR_BTN_SCANCEL";
+/// The parts of `GDR_SLI_SERVER` (section `Slider`), by their key.
+const PREV: &str = "GDR_SLI_SERVER/GDR_BTN_PREV";
+const THUMB: &str = "GDR_SLI_SERVER/GDR_BTN_THUMB";
+const NEXT: &str = "GDR_SLI_SERVER/GDR_BTN_NEXT";
+
+/// Row height, as the original draws it (selection bar rows 157..176).
 const ROW_H: f32 = 20.0;
-/// How many rows fit at once — **derived from the list rect, not picked**:
-/// `LIST_H / ROW_H` = 300 / 20 = 15, i.e. exactly 15 adjacent 20px rows. Kept as
-/// the division so the two rects stay the single source;
-/// [`tests::visible_rows_is_the_list_rect_divided_by_the_row`] pins the value.
-const VISIBLE_ROWS: usize = (LIST_H / ROW_H) as usize;
+/// How many rows fit at once: the height of `GDR_LIST_SERVER` (300) over the
+/// row; [`tests::the_list_holds_fifteen_rows`] checks it against the
+/// player's file.
+const VISIBLE_ROWS: usize = 15;
 
-/// `GDR_SLI_SERVER` (`:143`, id 54, `CIFSliderCtrl`) `Rect="214,28,20,306"`.
-/// Confirmed on the pixel path: the up arrow's top edge lands at 126+28 = 154
-/// (~153 on screen) and the down arrow's at 28+306-20 = 314 -> 440 (~439).
-/// `WINDOW_W - (214 + 20)` = 6 is the slider's right margin.
-const SLIDER_Y: f32 = 28.0;
-const SLIDER_H: f32 = 306.0;
-const SLIDER_BTN: f32 = 20.0;
-const SLIDER_RIGHT: f32 = WINDOW_W - (214.0 + SLIDER_BTN);
+/// The window is built hidden at the intro's start, as the screen it
+/// replaces was, and shown when the server selection is entered.
+pub fn open_server_select(mut windows: Windows) {
+    windows.open(ServerSelectWindow::ID);
+}
 
-/// `GDR_BTN_SACCEPT` / `GDR_BTN_SCANCEL` (`:539` / `:558`) are `Rect="0,0,91,40"`.
-/// Note the **40**: only `GDR_BTN_OK` / `GDR_BTN_CANCEL` on the login screen
-/// (`:482` / `:463`) are 91x41. Both pairs use `button_europe.ddj`.
-const LIST_BUTTON_W: f32 = 91.0;
-const LIST_BUTTON_H: f32 = 40.0;
-/// Gap between Select and Cancel, and it is the **same pair value** as
-/// Connect/Exit on the login screen (`login_form::BUTTON_GAP`, 18 px from the
-/// blue fills of `button_europe.ddj` at x 309..381 / 418..491 on an 800x600
-/// client). With the pair centred on the screen it puts Select at
-/// `(800 - (2*91 + 18)) / 2 = 300`, against the **301** the original draws — one
-/// pixel.
-const LIST_BUTTON_GAP: f32 = 18.0;
+pub fn close_server_select(mut windows: Windows) {
+    windows.close(ServerSelectWindow::ID);
+}
 
-/// Where the server window's top edge sits, as a fraction of the client height.
-///
-/// **Taken from the original, like the login window's 51 %** (`login_form`
-/// `WINDOW_TOP_PERCENT`): it draws the 240x340 frame at **(280,125)** in an
-/// 800x600 client. The frame is not centred vertically, and nothing in
-/// `pstitle_europe.txt` says it is: `Rect="0,0,..."` (`:529`) authors the size
-/// and leaves the origin to the code.
-///
-/// Horizontally there *is* a rule and it is computed, not written down:
-/// `(800 - 240) / 2 = 280` is exactly the original's x, so the window is centred
-/// (`align_items: Center` below).
-///
-/// The Select/Cancel row keeps its 10 px below the frame
-/// (125 + 340 + 10 = 475 = the original's Select top).
-const WINDOW_TOP_PERCENT: f32 = 100.0 * 125.0 / 600.0;
-
-fn slider_style(
-    normal: &Handle<Image>,
-    hover: &Handle<Image>,
-    press: &Handle<Image>,
-) -> ImageButtonStyle {
-    ImageButtonStyle {
-        normal: normal.clone(),
-        hover: hover.clone(),
-        press: press.clone(),
-        ..Default::default()
+/// The built window: on the intro's camera, the list takes the rows and the
+/// highlight, the slider's arrows step the list, its thumb shows the offset,
+/// and Select/Cancel get their actions and the click sound.
+#[allow(clippy::too_many_arguments)]
+pub fn wire_server_select(
+    add: On<Add<WindowRoot>>,
+    roots: Query<&WindowRoot>,
+    controls: Query<(Entity, &UiCtl)>,
+    children: Query<&Children>,
+    nodes: Query<&Node>,
+    cameras: Query<Entity, With<Camera2d>>,
+    assets: Res<IntroV2Assets>,
+    mut commands: Commands,
+) {
+    if !matches!(roots.get(add.entity), Ok(WindowRoot(id)) if *id == ServerSelectWindow::ID) {
+        return;
+    }
+    let mut root = commands.entity(add.entity);
+    root.insert((ServerSelectRoot, Visibility::Hidden));
+    if let Some(camera) = cameras.iter().next() {
+        root.insert(UiTargetCamera(camera));
+    }
+    let at: HashMap<&str, Entity> = (controls.iter())
+        .filter(|(_, ctl)| ctl.0.window == ServerSelectWindow::ID)
+        .map(|(entity, ctl)| (ctl.0.key.0.as_str(), entity))
+        .collect();
+    let sound = ButtonSound(assets.sound_button_sound_a.clone());
+    if let Some(list) = at.get(LIST) {
+        // an art-less control gets a text line (`sro_ui::layout::spawn_node`);
+        // the list's text is its rows
+        for line in children.get(*list).into_iter().flatten() {
+            commands.entity(*line).despawn();
+        }
+        commands
+            .entity(*list)
+            .insert((ServerWindow, HighlightedShard::default()))
+            .entry::<Node>()
+            .and_modify(|mut node| node.flex_direction = FlexDirection::Column);
+    }
+    if let Some(prev) = at.get(PREV) {
+        commands
+            .entity(*prev)
+            .observe(|_: On<Activate>, mut scroll: ResMut<ShardListScroll>| {
+                scroll.0 = scroll.0.saturating_sub(1);
+            });
+    }
+    if let Some(next) = at.get(NEXT) {
+        commands.entity(*next).observe(
+            |_: On<Activate>,
+             shard_list: Option<Res<ShardList>>,
+             mut scroll: ResMut<ShardListScroll>| {
+                let rows = shard_list.map_or(0, |list| list.0.shards.len());
+                scroll.0 = (scroll.0 + 1).min(max_scroll(rows));
+            },
+        );
+    }
+    if let (Some(thumb), Some(next)) = (at.get(THUMB), at.get(NEXT)) {
+        if let (Ok(at_thumb), Ok(at_next)) = (nodes.get(*thumb), nodes.get(*next)) {
+            // the track ends where the next arrow begins, both as the window built them
+            let start = at_thumb.top;
+            if let Ok(travel) =
+                (at_next.top.try_sub(start)).and_then(|t| t.try_sub(at_thumb.height))
+            {
+                commands
+                    .entity(*thumb)
+                    .insert(SliderThumb { start, travel });
+            }
+        }
+    }
+    if let Some(select) = at.get(SELECT) {
+        commands
+            .entity(*select)
+            .insert((SelectButton, sound.clone()))
+            .observe(on_select_activate);
+    }
+    if let Some(cancel) = at.get(CANCEL) {
+        commands
+            .entity(*cancel)
+            .insert((CancelButton, sound))
+            .observe(
+                |_: On<Activate>, mut next_state: ResMut<NextState<IntroV2State>>| {
+                    next_state.set(IntroV2State::LoginForm);
+                },
+            );
     }
 }
 
-/// The two button captions come from the resinfo `Text=` keys of the controls
-/// they implement: `GDR_BTN_SACCEPT` carries `UIO_CTL_SELECT` and
-/// `GDR_BTN_SCANCEL` carries `UIO_COMMON_CTL_CANCEL` (`pstitle_europe.txt`
-/// `:539`/`:558`). The fallbacks are the English rows the data ships
-/// (textuisystem.txt line 154 "Select", line 160 "Cancel"), so an unloaded table
-/// renders the same words.
-const SELECT_KEY: &str = "UIO_CTL_SELECT";
-const CANCEL_KEY: &str = "UIO_COMMON_CTL_CANCEL";
-
-pub fn server_window(
-    assets: &IntroV2Assets,
-    fonts: &FontAssets,
-    ui_strings: &ClientUiStrings,
-) -> impl Scene {
-    let select_label = ui_strings.get_or(SELECT_KEY, "Select").to_string();
-    let cancel_label = ui_strings.get_or(CANCEL_KEY, "Cancel").to_string();
-    let window = assets.server_list_window.clone();
-    let font = fonts.nine.clone();
-    // `GDR_BTN_SACCEPT`/`GDR_BTN_SCANCEL` (`pstitle_europe.txt:539,558`) are
-    // `FontIndex=2` -> 16 px on the ladder (`font_index_px`).
-    let button_px = font_index_px(2);
-    // Both buttons get `SND_BUTTON_CLICK` and nothing else; `uiwinclose.wav` has
-    // no basis here: `resinfo/effectsound.txt` maps `SND_BUTTON_CLICK` ->
-    // `ui\uibutton_a.wav`/`uibutton_b.wav` (`:47`/`:48`) and `SND_WINDOW_CLOSE` ->
-    // `ui\uiwinclose.wav` (`:50`), while the original uses `SND_WINDOW_CLOSE` only
-    // inside its `IFxxx` HUD windows — **never in the pregame**. The server list
-    // is a `CIFStatic` plate, not a closable window, so the click sound alone is
-    // the faithful reading. (Paths are written lowercase deliberately: the table
-    // says `Error.wav` with a capital E while Data.pk2 ships `error.wav`; our
-    // archive index is case-insensitive, `sro_formats/src/pk2/archive.rs:64`.)
-    let button_sound = assets.sound_button_sound_a.clone();
-    let up = slider_style(
-        &assets.server_list_slider_button_up,
-        &assets.server_list_slider_button_up_focus,
-        &assets.server_list_slider_button_up_press,
-    );
-    let mov = slider_style(
-        &assets.server_list_slider_button_mov,
-        &assets.server_list_slider_button_mov_focus,
-        &assets.server_list_slider_button_mov_press,
-    );
-    let down = slider_style(
-        &assets.server_list_slider_button_down,
-        &assets.server_list_slider_button_down_focus,
-        &assets.server_list_slider_button_down_press,
-    );
-
-    bsn! {
-        ServerSelectRoot
-        Name("Server Selection V2")
-        Node {
-            position_type: PositionType::Absolute,
-            // The frame is **not** vertically centred — see
-            // `WINDOW_TOP_PERCENT`. Horizontally it is, and that half stays an
-            // alignment rather than a number.
-            top: percent(WINDOW_TOP_PERCENT),
-            align_items: AlignItems::Center,
-            flex_direction: FlexDirection::Column,
-            width: percent(100),
-            height: percent(100),
+/// Select commits the highlighted shard and goes back to the login.
+fn on_select_activate(
+    _: On<Activate>,
+    highlighted: Query<&HighlightedShard, With<ServerWindow>>,
+    shard_list: Option<Res<ShardList>>,
+    mut selected_shard: ResMut<SelectedShardV2>,
+    mut options: ResMut<GameOptions>,
+    mut next_state: ResMut<NextState<IntroV2State>>,
+) {
+    let Some(shard_id) = highlighted.iter().find_map(|h| h.0) else {
+        return;
+    };
+    selected_shard.0 = Some(shard_id);
+    // The one place the original's `RECENTSERVER` is written: the committed
+    // shard's name, persisted by `settings::persistence::save_on_change`.
+    if let Some(name) = shard_list.and_then(|list| {
+        list.0
+            .shards
+            .iter()
+            .find(|shard| shard.id == shard_id)
+            .map(|shard| shard.name.clone())
+    }) {
+        if options.login.recent_server != name {
+            options.login.recent_server = name;
         }
-        Visibility::Hidden
-        Children [
-            ServerWindow
-            // The highlight is window state keyed by shard id, so scrolling
-            // (which respawns the rows) cannot drop it.
-            HighlightedShard
-            ImageNode { image: {window}, color: Color::NONE, image_mode: NodeImageMode::Stretch }
-            Node {
-                flex_direction: FlexDirection::Column,
-                align_self: AlignSelf::Center,
-                justify_content: JustifyContent::FlexStart,
-                width: px(WINDOW_W),
-                height: px(WINDOW_H),
-                overflow: Overflow::clip(),
-            }
-            Children [
-                @image_button(up, SLIDER_BTN, SLIDER_BTN)
-                ImageNode { color: Color::NONE }
-                Node { position_type: PositionType::Absolute, top: px(SLIDER_Y), right: px(SLIDER_RIGHT), align_self: AlignSelf::FlexEnd }
-                on(|_activate: On<Activate>, mut scroll: ResMut<ShardListScroll>| {
-                    scroll.0 = scroll.0.saturating_sub(1);
-                })
-            --
-                // Start position; `update_slider_thumb` moves it with
-                // the scroll offset. Resting place with a list that does
-                // not scroll is directly under the up arrow, as in the
-                // original.
-                SliderThumb
-                @image_button(mov, SLIDER_BTN, SLIDER_BTN)
-                ImageNode { color: Color::NONE }
-                Node { position_type: PositionType::Absolute, top: px(SLIDER_Y + SLIDER_BTN), right: px(SLIDER_RIGHT), align_self: AlignSelf::FlexEnd }
-            --
-                @image_button(down, SLIDER_BTN, SLIDER_BTN)
-                ImageNode { color: Color::NONE }
-                Node { position_type: PositionType::Absolute, top: px(SLIDER_Y + SLIDER_H - SLIDER_BTN), right: px(SLIDER_RIGHT), align_self: AlignSelf::FlexEnd }
-                on(|_activate: On<Activate>,
-                    shard_list: Option<Res<ShardList>>,
-                    mut scroll: ResMut<ShardListScroll>| {
-                    let rows = shard_list.map_or(0, |list| list.0.shards.len());
-                    scroll.0 = (scroll.0 + 1).min(max_scroll(rows));
-                })
-            ]
-        --
-            // Select / Cancel button row
-            Node {
-                width: percent(100),
-                height: {px(LIST_BUTTON_H)},
-                align_self: AlignSelf::Center,
-                justify_content: JustifyContent::Center,
-                column_gap: {px(LIST_BUTTON_GAP)},
-                // the original sits the row 10 px under the frame
-                top: px(10),
-            }
-            Children [
-                @image_button(main_button_style(assets), LIST_BUTTON_W, LIST_BUTTON_H)
-                SelectButton
-                ImageNode { color: Color::NONE }
-                ButtonSound({button_sound.clone()})
-                Children [ @label(select_label.as_str(), font.clone(), button_px) ]
-                on(|_activate: On<Activate>,
-                    highlighted: Query<&HighlightedShard, With<ServerWindow>>,
-                    shard_list: Option<Res<ShardList>>,
-                    mut selected_shard: ResMut<SelectedShardV2>,
-                    mut options: ResMut<GameOptions>,
-                    mut next_state: ResMut<NextState<IntroV2State>>| {
-                    let Some(shard_id) = highlighted.iter().find_map(|h| h.0) else {
-                        return;
-                    };
-                    selected_shard.0 = Some(shard_id);
-                    // This is the one place the original's
-                    // `RECENTSERVER` is written: the *committed* shard's
-                    // name, persisted through the existing settings file
-                    // by `settings::persistence::save_on_change`.
-                    // Written without a let-chain on purpose: this crate
-                    // still compiles as Rust 2021, where `if let ... && ...`
-                    // is not accepted.
-                    if let Some(name) = shard_list.and_then(|list| {
-                        list.0
-                            .shards
-                            .iter()
-                            .find(|shard| shard.id == shard_id)
-                            .map(|shard| shard.name.clone())
-                    }) {
-                        if options.login.recent_server != name {
-                            options.login.recent_server = name;
-                        }
-                    }
-                    next_state.set(IntroV2State::LoginForm);
-                })
-            --
-                @image_button(main_button_style(assets), LIST_BUTTON_W, LIST_BUTTON_H)
-                CancelButton
-                ImageNode { color: Color::NONE }
-                ButtonSound({button_sound})
-                Children [ @label(cancel_label.as_str(), font, button_px) ]
-                on(|_activate: On<Activate>,
-                    mut next_state: ResMut<NextState<IntroV2State>>| {
-                    next_state.set(IntroV2State::LoginForm);
-                })
-            ]
-        ]
     }
+    next_state.set(IntroV2State::LoginForm);
 }
 
 /// The shard-load vocabulary and its cut-offs, both from
@@ -469,14 +398,10 @@ fn shard_row(
         ShardRow({shard_id})
         ImageNode { image: {TRANSPARENT_IMAGE_HANDLE}, color: Color::NONE, image_mode: NodeImageMode::Stretch }
         Node {
-            // `GDR_LIST_SERVER Rect="7,32,200,300"` — the list rect already
-            // carries the inset, so the row is 200 wide at x=7. The original's
-            // selection bar spans x 287..486 with the window art at 280, i.e.
-            // exactly 7..207.
-            width: px(LIST_W),
+            // as wide as the list: the original's selection bar spans x
+            // 287..486 with the window art at 280, i.e. the list's 7..207
+            width: percent(100),
             height: px(ROW_H),
-            margin: {UiRect::left(Val::Px(LIST_X))},
-            top: px(LIST_Y),
             padding: {UiRect::horizontal(Val::Px(5.0))},
             justify_content: JustifyContent::SpaceBetween,
             flex_direction: FlexDirection::Row,
@@ -745,32 +670,26 @@ pub fn scroll_shard_list_with_wheel(
     }
 }
 
-/// Moves the slider thumb so it reflects the scroll offset.
-///
-/// The original's `CIFSliderCtrl` owns thumb, track and arrows as one control
-/// (`GDR_SLI_SERVER` Rect `214,28,20,306`); we spawn its three parts as
-/// buttons, so the thumb has to be positioned from the same state the rows are
-/// built from. The travel is what is left of the track once the two arrows and
-/// the thumb have taken their `SLIDER_BTN` each — no free constant.
+/// Moves the slider thumb so it reflects the scroll offset: the rows are
+/// respawned, not scrolled, so the thumb is placed from the same offset.
 pub fn update_slider_thumb(
     shard_list: Option<Res<ShardList>>,
     scroll: Res<ShardListScroll>,
-    mut thumb: Query<&mut Node, With<SliderThumb>>,
+    mut thumb: Query<(&SliderThumb, &mut Node)>,
 ) {
-    let Ok(mut node) = thumb.single_mut() else {
+    let Ok((thumb, mut node)) = thumb.single_mut() else {
         return;
     };
-    let rows = shard_list.map_or(0, |list| list.0.shards.len());
-    let ceiling = max_scroll(rows);
-    let travel = SLIDER_H - 3.0 * SLIDER_BTN;
-    let offset = if ceiling == 0 {
+    let ceiling = max_scroll(shard_list.map_or(0, |list| list.0.shards.len()));
+    let share = if ceiling == 0 {
         0.0
     } else {
-        travel * (scroll.0 as f32 / ceiling as f32)
+        scroll.0 as f32 / ceiling as f32
     };
-    let top = px(SLIDER_Y + SLIDER_BTN + offset);
-    if node.top != top {
-        node.top = top;
+    if let Ok(top) = thumb.start.try_add(thumb.travel * share) {
+        if node.top != top {
+            node.top = top;
+        }
     }
 }
 
@@ -778,8 +697,8 @@ pub fn update_slider_thumb(
 ///
 /// Its `Activate` handler returns early without a [`HighlightedShard`], so an enabled
 /// button would be clickable but inert — the original's own `button_disable.ddj`
-/// state exists for exactly this (`ImageButtonStyle::disable` is filled by
-/// [`main_button_style`], `assets.rs:38`). Marking it `InteractionDisabled`
+/// state exists for exactly this (`sro_ui::skin` gives a data button its
+/// `_disable` art). Marking it `InteractionDisabled`
 /// makes the same rule visible instead of silent. Whether the original greys
 /// this particular button is unknown, so this is a stated openroad affordance;
 /// the shipped art it uses is the original's.
@@ -800,69 +719,45 @@ pub fn update_select_button_enabled(
 
 #[cfg(test)]
 mod tests {
+    use super::super::char_info_window::tests::{our_section_in, placed_in};
     use super::*;
     use bevy::input::mouse::MouseScrollUnit;
     use bevy::input::touch::TouchPhase;
 
-    /// The frame's origin in the original is (280,125) in an 800x600 client: x is
-    /// the centring *rule*, y is the original's value.
+    const OURS: &str = "or_login.txt";
+
+    /// Our layout file builds without the player's data: section `Server`
+    /// only places Select, Cancel and the frame, the frame last so it lies
+    /// under the list.
     #[test]
-    fn the_server_window_sits_where_the_original_does() {
-        let (client_w, client_h) = (800.0, 600.0);
-        let left = (client_w - WINDOW_W) / 2.0;
-        let top = client_h * WINDOW_TOP_PERCENT / 100.0;
-        assert_eq!((left, top), (280.0, 125.0));
-        // The frame is deliberately **not** vertically centred: centring gives
-        // 130 here, and the original draws 125. Neither is derivable from the
-        // other, which is why this number is a named constant.
-        let centred = (client_h - WINDOW_H) / 2.0;
-        assert_ne!(top, centred);
-        assert_eq!(centred, 130.0);
+    fn our_server_layout_only_places() {
+        use sro_layout::places::is_placement;
+
+        let section = our_section_in(OURS, "Server");
+        assert_eq!(section.rect, [0, 20, 240, 390]);
+        let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, [SELECT, CANCEL, "GDR_STA_SERVERWINDOW"]);
+        assert!(section.structs.iter().all(is_placement));
     }
 
-    /// Select's top follows from the frame — the row keeps its 10 px under it,
-    /// so 125 + 340 + 10 = 475 is the original's value without a second number
-    /// for it.
+    /// The player's `pstitle.txt` has the controls the window wires, the
+    /// frame lies behind them, and the list holds [`VISIBLE_ROWS`] rows.
+    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p client server_select -- --ignored`.
     #[test]
-    fn the_button_row_follows_the_frame() {
-        let top = 600.0 * WINDOW_TOP_PERCENT / 100.0 + WINDOW_H + 10.0;
-        assert_eq!(top, 475.0);
-    }
-
-    /// The other axis: the pair is centred on the screen with the same 18 px gap
-    /// as Connect/Exit, which puts Select at 300 against the original's 301.
-    /// `SpaceEvenly` over a 288-wide row is the red control: ~35 px apart, and
-    /// Select 10 px to the left of where the original draws it.
-    #[test]
-    fn select_and_cancel_are_centred_18px_apart() {
-        let pair = 2.0 * LIST_BUTTON_W + LIST_BUTTON_GAP;
-        let select_left = (800.0 - pair) / 2.0;
-        assert_eq!(select_left, 300.0);
-        assert!((select_left - 301.0).abs() <= 1.0);
-        let old_row_w = 288.0;
-        let space_evenly_gap = (old_row_w - 2.0 * LIST_BUTTON_W) / 3.0;
-        let old_select_left = (800.0 - old_row_w) / 2.0 + space_evenly_gap;
-        // 291.33, so `SpaceEvenly` over that row explains a 291 px Select edge
-        // to within a third of a pixel.
-        assert!((old_select_left - 291.0).abs() < 0.5);
-        assert!(space_evenly_gap > 34.0 && space_evenly_gap < 36.0);
-    }
-
-    /// The 1 px the original does *not* share: this window's buttons are
-    /// `Rect="0,0,91,40"` (`pstitle_europe.txt:548`, `:567`) while the login
-    /// screen's are `0,0,91,41` (`:491`). Pinned so nobody tidies them into one
-    /// constant.
-    #[test]
-    fn the_list_buttons_are_a_pixel_shorter_than_the_login_buttons() {
-        assert_eq!((LIST_BUTTON_W, LIST_BUTTON_H), (91.0, 40.0));
-        assert_eq!(LIST_BUTTON_H + 1.0, 41.0);
-    }
-
-    /// The row count is the list rect divided by the row height, not a
-    /// hand-picked 15 — this is the assertion that keeps it that way.
-    #[test]
-    fn visible_rows_is_the_list_rect_divided_by_the_row() {
-        assert_eq!(VISIBLE_ROWS as f32 * ROW_H, LIST_H);
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn the_list_holds_fifteen_rows() {
+        let window = placed_in("pstitle.txt", OURS, "Server");
+        assert_eq!(window.root[0].name, "GDR_STA_SERVERWINDOW");
+        let at = |name: &str| window.root.iter().find(|n| n.name == name);
+        for name in [LIST, SELECT, CANCEL] {
+            assert!(at(name).is_some(), "{name}");
+        }
+        let parts = &at("GDR_SLI_SERVER").unwrap().children;
+        for key in [PREV, THUMB, NEXT] {
+            assert!(parts.iter().any(|n| n.key.0 == key), "{key}");
+        }
+        let list = at(LIST).unwrap().rect;
+        assert_eq!(list.h as f32, VISIBLE_ROWS as f32 * ROW_H);
     }
 
     #[test]
