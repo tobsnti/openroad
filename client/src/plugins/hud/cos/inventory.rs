@@ -1,8 +1,8 @@
 //! The bag page of the COS window (`CIFCOSInventory`): what a grab pet or a transport
 //! carries, 28 slots at a time. It is drawn from the player's own copy of
 //! `resinfo/ifcosinventory.txt`; for a transport the section `TradeInfo` comes to that, with
-//! the total price of the goods and the stars they have [F OpenVSRO, e404152d5]. Its button
-//! that sells everything is left out.
+//! the total price of the goods, the stars they have and the button that sells all of them
+//! [F OpenVSRO, e404152d5].
 //!
 //! **Capacity is not 28.** The grid is one *page*; how many slots actually
 //! exist is `0x30C8`'s `inventory_size` byte (growth pets 0, ability pets up
@@ -45,6 +45,7 @@ const TOTAL: i32 = 23;
 const FIRST_STAR: i32 = 26;
 /// The line of the total with its frame and its ground, and the one of the stars.
 const TRADE_LINES: std::ops::RangeInclusive<i32> = 20..=30;
+const SELL_ALL: i32 = 35;
 
 /// What colour the stars have, by how many there are.
 const STAR_COLORS: [Color; 5] = [
@@ -105,6 +106,10 @@ pub struct ForGoods;
 /// One of the stars for the goods of a trader, by how many are in front of it.
 #[derive(Component)]
 pub struct Star(usize);
+
+/// The button that sells all of the goods. What it does is up to the store.
+#[derive(Component)]
+pub struct SellAll;
 
 #[derive(Component, Clone, Copy)]
 enum PageArrow {
@@ -184,7 +189,7 @@ pub fn draw_bag_page(
         )
     };
     let drawn = draw(&bag, &|id| ![LATTICE, PAGES].contains(&id));
-    let trade = draw(&goods, &|id| TRADE_LINES.contains(&id));
+    let trade = draw(&goods, &|id| TRADE_LINES.contains(&id) || id == SELL_ALL);
 
     commands.entity(page).insert(BagDrawn);
     if let Some(&title) = drawn.text_by_id.get(&TITLE) {
@@ -196,9 +201,10 @@ pub fn draw_bag_page(
     for (id, &control) in &trade.by_id {
         let mut control = commands.entity(control);
         control.insert(Visibility::Hidden);
-        match usize::try_from(id - FIRST_STAR) {
-            Ok(in_front) => control.insert(Star(in_front)),
-            Err(_) => control.insert(ForGoods),
+        match *id {
+            SELL_ALL => control.insert((ForGoods, SellAll)),
+            star @ FIRST_STAR.. => control.insert(Star((star - FIRST_STAR) as usize)),
+            _ => control.insert(ForGoods),
         };
     }
     let rect = |id: i32| {
@@ -507,7 +513,7 @@ mod test {
         let mut file = Vec::new();
         for (section, ids) in [
             ("Create", vec![TITLE, LATTICE, PAGES]),
-            ("TradeInfo", (TOTAL..=30).collect()),
+            ("TradeInfo", (TOTAL..=30).chain([SELL_ALL]).collect()),
         ] {
             file.push(format!("Section = {section},\"0,0,0,0\",\"0\""));
             file.push(String::from("{"));
@@ -537,6 +543,12 @@ mod test {
             written[*text as usize] = shown.0.clone();
         }
         written
+    }
+
+    fn has_button(app: &mut App) -> bool {
+        let world = app.world_mut();
+        let mut buttons = world.query_filtered::<&Visibility, With<SellAll>>();
+        *buttons.single(world).expect("the button") != Visibility::Hidden
     }
 
     /// The colours of the stars that are to be seen.
@@ -609,9 +621,11 @@ mod test {
             app.update();
             assert_eq!(stars(&mut app), vec![STAR_COLORS[seen - 1]; seen]);
         }
+        assert!(has_button(&mut app));
         app.world_mut().resource_mut::<CosState>().cos.clear();
         app.update();
         assert!(stars(&mut app).is_empty());
+        assert!(!has_button(&mut app));
     }
 
     /// Capacity is the wire's byte, not the page size: a 140-slot ability pet
