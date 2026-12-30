@@ -89,6 +89,66 @@ pub struct Flight {
     bow: Vec3,
     /// Its nose follows its way, which only an object that leans to one side does.
     turns: bool,
+    swing: Option<Swing>,
+    /// The ones of it that stand on its way.
+    left: Vec<Entity>,
+}
+
+/// The way of what a skill draws out of its victim: first away from the caster, then round to
+/// him.
+struct Swing {
+    at: Vec3,
+    velocity: Vec3,
+    /// How strongly it is drawn, 1 on the average.
+    drawn: f32,
+    /// In seconds, below 0 while it has not left.
+    age: f32,
+    /// It heads for him.
+    homing: bool,
+}
+
+impl Swing {
+    fn new(from: Vec3, to: Vec3) -> Self {
+        let aside = Quat::from_rotation_y(between([-60.0, 60.0]).to_radians());
+        let away = aside * (from - to).with_y(0.0).normalize_or_zero();
+        let away = (away + Vec3::Y * between([0.1, 0.5])).normalize();
+        Self {
+            at: from,
+            velocity: away * between([50.0, 74.0]),
+            drawn: between([0.9, 1.3]),
+            age: between([-0.8, 0.0]),
+            homing: false,
+        }
+    }
+
+    /// Where it is so many seconds later, `None` once it is at `to`.
+    fn goes(&mut self, to: Vec3, seconds: f32) -> Option<Vec3> {
+        self.age += seconds;
+        if self.age < 0.0 {
+            return Some(self.at);
+        }
+        let way = to - self.at;
+        let home = way.try_normalize().filter(|_| self.age < 3.5)?;
+        if self.age > 2.2 {
+            self.velocity = home * self.velocity.length();
+            self.homing = true;
+        }
+        let ahead = self.velocity.normalize_or_zero().dot(home);
+        let pull = if self.homing { 392.0 } else { 78.4 };
+        self.velocity += home * self.drawn * pull * seconds;
+        if self.homing {
+            let speed = self.velocity.length();
+            let round = (self.velocity / speed + home).normalize_or(home);
+            let straight = round.dot(home) > 0.93;
+            if straight && speed * seconds >= way.length() {
+                return None;
+            }
+            self.velocity = if straight { home } else { round } * speed;
+        }
+        self.homing |= ahead > self.drawn / 2.0;
+        self.at += self.velocity * seconds;
+        Some(self.at)
+    }
 }
 
 /// Turned so that -Z, the front of all that the original draws, points along `way`.
@@ -122,9 +182,7 @@ impl Shot {
         let rotation = match (self.goal, self.row.cut) {
             _ if self.row.is_model() => facing(way),
             (Goal::Down(_), _) => Quat::from_rotation_x(-FRAC_PI_2),
-            (_, Some(Cut::Rolled(cut))) => {
-                looks * Quat::from_xyzw(cut.x, -cut.y, -cut.z, cut.w)
-            }
+            (_, Some(Cut::Rolled(cut))) => looks * Quat::from_xyzw(cut.x, -cut.y, -cut.z, cut.w),
             _ => looks,
         };
         let flight = to.map(|to| {
@@ -145,6 +203,8 @@ impl Shot {
                 flown: 0.0,
                 bow,
                 turns: self.row.is_model() && lean != 0.0,
+                swing: self.row.swings.then(|| Swing::new(from, to)),
+                left: Vec::new(),
             }
         });
         let place = Transform::from_translation(from).with_rotation(rotation);
@@ -153,12 +213,23 @@ impl Shot {
 }
 
 impl Flight {
-    /// Where it is, `None` once it is there.
-    fn at(&self) -> Option<Vec3> {
+    /// Where it is so many seconds later, `None` once it is there.
+    fn goes(&mut self, seconds: f32) -> Option<Vec3> {
+        if let Some(swing) = &mut self.swing {
+            return swing.goes(self.to, seconds);
+        }
+        self.flown += self.speed * seconds;
         let way = self.to - self.from;
         let part = self.flown / way.length();
         let up = (PI * (self.flown / way.xz().length()).min(1.0)).sin();
         (part < 1.0).then(|| self.from + way * part + self.bow * up)
+    }
+
+    /// Where the next one of it is to stand, if it has passed that place.
+    fn leaves_one(&self) -> Option<Vec3> {
+        let next = self.row.away?.apart * (self.left.len() + 1) as f32;
+        let way = (self.to - self.from).normalize_or_zero();
+        (next < self.flown).then(|| self.from + way * next)
     }
 }
 
@@ -204,12 +275,25 @@ pub(super) fn fly(
     mut commands: Commands,
 ) {
     for (object, mut flight, mut place) in &mut flights {
-        flight.flown += flight.speed * time.delta_secs();
-        if let Some(at) = flight.at() {
+        let flight = &mut *flight;
+        if let Some(at) = flight.goes(time.delta_secs()) {
             if flight.turns {
                 place.rotation = facing(at - place.translation);
             }
             place.translation = at;
+            while let Some(at) = flight.leaves_one() {
+                let path = &flight.row.efp_path;
+                let one = commands.spawn((
+                    Name::new(format!("skill effect: {path}")),
+                    DelayedEffect {
+                        handle: asset_server.load(format!("particles://{path}")),
+                        timer: Timer::default(),
+                    },
+                    place.with_translation(at),
+                    Visibility::default(),
+                ));
+                flight.left.push(one.id());
+            }
             continue;
         }
         place.translation = flight.to;
@@ -236,12 +320,14 @@ pub(super) fn fly(
             continue;
         }
         let row = &flight.row;
-        let mut arrived = commands.entity(object);
-        arrived.remove::<Flight>();
-        match row.fade[1] {
-            ..0 => arrived.despawn(),
-            0 => ends.play_out(object, &mut commands),
-            _ => ends.fade(object, row.fade_secs(), &mut commands),
+        for object in flight.left.iter().copied().chain([object]) {
+            let mut arrived = commands.entity(object);
+            arrived.remove::<Flight>();
+            match row.fade[1] {
+                ..0 => arrived.despawn(),
+                0 => ends.play_out(object, &mut commands),
+                _ => ends.fade(object, row.fade_secs(), &mut commands),
+            }
         }
     }
 }

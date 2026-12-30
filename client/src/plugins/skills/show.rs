@@ -10,7 +10,7 @@ use super::cast::{
     wind_up, OneShotCastEffect, SkillSwingStarted, EMISSION_LINGER_SECS, SRO_MIRROR,
 };
 use super::flight::{Arrow, Goal, Place, Shot};
-use super::hold::{hold, HeldFor, HeldFrom, OverHead};
+use super::hold::{hold, HeldFor, HeldFrom, OffBone, OverHead};
 use super::sounds::sound_in;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilleffect::{Cut, EffectPhase, SkillEmission, SkillEntry};
@@ -222,6 +222,8 @@ impl Cast<'_> {
             ));
             if row.over_target {
                 object.insert(OverHead(row.target_offset.y));
+            } else if row.target_bone.is_some() {
+                object.insert(OffBone(row.target_offset));
             }
             return;
         }

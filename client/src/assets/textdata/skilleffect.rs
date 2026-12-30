@@ -104,8 +104,10 @@ pub enum EffectPhase {
 pub enum Hold {
     /// It moves and turns with its bone, or with the body.
     Along,
-    /// `@`, `#`: it is where its bone is, but does not turn with it.
+    /// `@`: it is where its bone is, but does not turn with it.
     Level,
+    /// `#`: it is on one spot of its bone, but does not turn with it.
+    Pinned,
     /// `*`: it is over the head.
     OverHead,
 }
@@ -123,6 +125,8 @@ pub struct SkillEmission {
     pub times: u32,
     /// It flies on from one of those whom the skill strikes to the next (`AT_MOV_SPLASH`).
     pub goes_on: bool,
+    /// It leaves away from where it is to go, and turns round on its way (`MOV_HWAN`).
+    pub swings: bool,
     /// Path inside Particles.pk2, forward slashes, e.g. `system/system_hwan_keep.efp`.
     pub efp_path: String,
     /// Attach bone (`Bip01 Spine`); `None` = character root.
@@ -206,6 +210,8 @@ pub struct Away {
     pub turned: f32,
     /// How far, in units.
     pub distance: f32,
+    /// After every so many units one more of them is left standing.
+    pub apart: f32,
 }
 
 /// How the cut of a blow lies.
@@ -458,7 +464,7 @@ fn parse_turn(value: &str) -> Quat {
     }
 }
 
-/// `true,<degrees>,<distance>,...`, or `false`.
+/// `true,<degrees>,<distance>,<units apart>,...`, or `false`.
 fn parse_away(value: &str) -> Option<Away> {
     let way = value.strip_prefix("true,")?;
     let mut numbers = way.split(',').map(|part| part.trim().parse::<f32>());
@@ -466,6 +472,7 @@ fn parse_away(value: &str) -> Option<Away> {
     Some(Away {
         turned: number()?.to_radians(),
         distance: number()?,
+        apart: number().filter(|&apart| apart > 0.0)?,
     })
 }
 
@@ -621,7 +628,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         let start_bone = field(&row, 19);
         let hold = match start_bone.chars().next() {
             Some('*') => Hold::OverHead,
-            Some('@' | '#') => Hold::Level,
+            Some('@') => Hold::Level,
+            Some('#') => Hold::Pinned,
             _ => Hold::Along,
         };
         let start_bone = start_bone.trim_start_matches(['*', '@', '#']);
@@ -629,6 +637,8 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
         let act_type = field(&row, 13);
         // Such a one flies straight, and is neither heard nor felt where it lands.
         let goes_on = act_type == "AT_MOV_SPLASH";
+        // Nor does such a one burst, and it is gone once it is there.
+        let swings = mov_type == "MOV_HWAN";
         // The other types fly straight, also the one row with a `MOV_MOV_UPR`.
         let arc = (mov_type == "MOV_UPR" && !goes_on).then(|| {
             let [height, from, to] = parse_vec3(field(&row, 15)).to_array();
@@ -646,12 +656,13 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             act_type: act_type.to_string(),
             times: field(&row, 11).parse().unwrap_or(0),
             goes_on,
+            swings,
             efp_path: format!("{obj_path}{separator}{obj_name}").replace('\\', "/"),
             start_bone: (!is_none(start_bone)).then(|| start_bone.to_string()),
             hold,
             start_offset: parse_vec3(field(&row, 20)),
             turn: parse_turn(field(&row, 24)),
-            impact_efp: (!is_none(obj_name2) && obj_name2.ends_with(".efp"))
+            impact_efp: (!swings && !is_none(obj_name2) && obj_name2.ends_with(".efp"))
                 .then(|| obj_name2.replace('\\', "/")),
             target_offset: parse_vec3(field(&row, 22)),
             over_target: target_bone.starts_with('*'),
@@ -668,7 +679,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             arrow: script == "SCT_ARROW",
             id: id(7),
             sends: id(9),
-            fade: [fade(), fade()],
+            fade: [fade(), if swings { -1 } else { fade() }],
         });
     }
     if orphaned > 0 {
@@ -1042,7 +1053,7 @@ mod tests {
         let expected = [
             (Hold::OverHead, None, false),
             (Hold::Level, Some("Bip01"), true),
-            (Hold::Level, Some("Bip01 Head"), false),
+            (Hold::Pinned, Some("Bip01 Head"), false),
             (Hold::Along, Some("Bip01"), false),
             (Hold::Along, None, false),
         ];

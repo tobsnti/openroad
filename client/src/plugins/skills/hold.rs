@@ -9,6 +9,7 @@ use super::cast::{AimedBoneEffect, CancelSwing};
 use super::flight::Ends;
 use super::status::{Frozen, Stunned};
 use crate::assets::textdata::skilleffect::{Hold, SkillEmission};
+use crate::commands::SkeletonBinding;
 use crate::plugins::effects::components::OneShotEffect;
 use crate::plugins::hud::head::Head;
 use crate::plugins::net::entities::RemoteEntity;
@@ -18,11 +19,19 @@ use crate::plugins::player::Player;
 #[derive(Component)]
 pub struct OverHead(pub f32);
 
+/// An effect this far off the bone that it is on, in the directions of the body.
+#[derive(Component)]
+pub struct OffBone(pub Vec3);
+
 /// Keeps `effect`, which is on a bone, the body or the character, where its row says.
 pub fn hold(effect: &mut EntityCommands, emission: &SkillEmission) {
+    let off = emission.start_offset;
+    if emission.start_bone.is_some() && emission.hold != Hold::Pinned && off != Vec3::ZERO {
+        effect.insert(OffBone(off));
+    }
     match emission.hold {
         Hold::Along => {}
-        Hold::Level => {
+        Hold::Level | Hold::Pinned => {
             // The mirror of the body comes on top: upright, and the other way round in x alone.
             let rotation = Quat::from_rotation_z(PI);
             effect.insert(AimedBoneEffect { rotation });
@@ -76,7 +85,6 @@ impl HeldFor {
             fade,
         }
     }
-
 }
 
 /// Who is stopped in the middle of a skill lets go of all that it held.
@@ -132,6 +140,24 @@ pub(super) fn hang_over_heads(
             .find_map(|ancestor| characters.get(ancestor).ok());
         if let Some(character) = character {
             place.translation.y = character.top() + over.0;
+        }
+    }
+}
+
+/// A bone turns with every move, and what is over or beside it stays there.
+pub(super) fn keep_off_bones(
+    mut effects: Query<(Entity, &OffBone, &mut Transform)>,
+    parents: Query<&ChildOf>,
+    bodies: Query<&GlobalTransform, With<SkeletonBinding>>,
+    bones: Query<&GlobalTransform>,
+) {
+    for (effect, &OffBone(off), mut place) in &mut effects {
+        let mut on = parents.iter_ancestors(effect);
+        let bone = on.next().and_then(|bone| bones.get(bone).ok());
+        let body = on.find_map(|body| bodies.get(body).ok());
+        if let Some((bone, body)) = bone.zip(body) {
+            let off = body.affine().transform_vector3(off);
+            place.translation = bone.affine().inverse().transform_vector3(off);
         }
     }
 }
