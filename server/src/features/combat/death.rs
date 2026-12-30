@@ -405,7 +405,7 @@ fn spare_at_first(world: &mut World, uid: u32) {
 
 /// The character `uid` is untouchable (body state 2) for `time` steps from now, or as long as it
 /// is already if that is longer. A game master's body has a state of its own and keeps it.
-pub(crate) fn spare(world: &mut World, uid: u32, time: u64) {
+pub(super) fn spare(world: &mut World, uid: u32, time: u64) {
     let until = world.steps() + time;
     if let Some(ends) = world.state_mut::<Risen>().untouchable.get_mut(&uid) {
         *ends = until.max(*ends);
