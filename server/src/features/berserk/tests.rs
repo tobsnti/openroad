@@ -370,7 +370,7 @@ fn a_quest_gives_it_a_level() {
     let (mut world, cast) = two();
     let unique_id = cast[0].1;
     rise(&mut world, unique_id, 2);
-    assert!(world.act(|world| set_level(world, unique_id, 0)));
+    world.act(|world| assert!(set_level(world, unique_id, 0)));
     let has = |level| wire(HwanLevelUpdate { unique_id, level });
     for (session, _) in cast {
         assert_eq!(told(&mut world, session), [has(2), has(0)]);
