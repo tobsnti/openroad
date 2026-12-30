@@ -83,6 +83,7 @@ pub struct Registrar {
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
+    selects: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
@@ -97,6 +98,7 @@ pub struct Registrar {
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
+    flag_war: Option<fn(&World, u32, u32) -> u8>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -790,6 +792,12 @@ impl Registrar {
         self.trades.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of the NPC that it selects, after it
+    /// was told what that offers.
+    pub fn on_select(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
+        self.selects.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character whose talk with an NPC ends, or whose
     /// time at a menu of it, and of the NPC. It is still at it by then.
     pub fn on_talk_end(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
@@ -864,6 +872,14 @@ impl Registrar {
     /// a gate building offers [F OpenVSRO, e404152d5].
     pub fn greeting(&mut self, greeting: fn(&World, uid: u32, npc: u32) -> Vec<u8>) {
         self.greetings.push(greeting);
+    }
+
+    /// What the NPC `npc` takes from the character `uid` for Capture the Flag, by their unique
+    /// ids: 1 its registration, 2 its wish to take that back, 0 neither. It stands behind what
+    /// the NPC offers too (0xB045) [F OpenVSRO, e404152d5].
+    pub fn flag_war(&mut self, takes: fn(&World, uid: u32, npc: u32) -> u8) {
+        let other = self.flag_war.replace(takes);
+        assert!(other.is_none(), "two modules have Capture the Flag");
     }
 
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
@@ -1608,6 +1624,21 @@ impl World {
         let registrar = self.registrar();
         let modules = registrar.topics.iter();
         modules.flat_map(|topics| topics(self, uid, npc)).collect()
+    }
+
+    /// What the NPC `npc` takes from the character `uid` for Capture the Flag
+    /// ([`Registrar::flag_war`]).
+    pub(crate) fn flag_war(&self, uid: u32, npc: u32) -> u8 {
+        let takes = self.registrar().flag_war;
+        takes.map_or(0, |takes| takes(self, uid, npc))
+    }
+
+    /// Tells the modules that the character `uid` selected the NPC `npc`
+    /// ([`Registrar::on_select`]).
+    pub(crate) fn selected(&mut self, uid: u32, npc: u32) {
+        for hook in &self.registrar().selects {
+            hook(self, uid, npc);
+        }
     }
 
     /// What the character `uid` hears of the NPC `npc` as it selects it

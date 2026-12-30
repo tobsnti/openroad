@@ -74,7 +74,7 @@ fn select(
         let gate = monster::gate_of(world, ref_id);
         tail.put_u16_le(gate.map_or(STRUCTURE_DESTROYED, |(_, gate)| gate.state));
     }
-    tail.put_u8(0);
+    tail.put_u8(world.flag_war(character, uid));
     if world.refdata().fortress_of(ref_id).is_some() {
         tail.put_i16_le(world.tax_percent(ref_id, None));
     }
@@ -85,6 +85,7 @@ fn select(
         tail: tail.freeze(),
     };
     world.send(session, Packet::SelectEntityResponse(answer));
+    world.selected(character, uid);
     Ok(())
 }
 

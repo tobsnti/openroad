@@ -25,7 +25,7 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-None of the 74 has captured frames in `packet_dump/`. Grouped by high byte:
+None of the 72 has captured frames in `packet_dump/`. Grouped by high byte:
 
 - **0x0Fxx** (2): `0x0FFC`, `0x0FFD`
 - **0x20xx** (1): `0x2000`
