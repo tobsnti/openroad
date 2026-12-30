@@ -29,6 +29,7 @@ mod lobby;
 mod login;
 mod loot;
 pub(crate) mod mall;
+mod matches;
 mod monster;
 pub(crate) mod movement;
 mod murder;
@@ -84,6 +85,7 @@ fn register(r: &mut Registrar) {
     login::register(r);
     loot::register(r);
     mall::register(r);
+    matches::register(r);
     monster::register(r);
     mount::register(r);
     movement::register(r);

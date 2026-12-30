@@ -4,8 +4,7 @@
 //! Idea: each of the four kinds of rounds goes by itself ([`rounds`]). Who may ([`entry`])
 //! registers for one of its games, then the teams are made up ([`teams`]), and each match
 //! ([`game`]) has a copy of an arena until the round is over, what it brings coming at its end
-//! ([`reward`]). A match is known by its layer, and who is in it by the id in the store: a
-//! teleport gives a character a new unique id.
+//! ([`reward`]).
 
 pub(crate) mod api;
 mod entry;
