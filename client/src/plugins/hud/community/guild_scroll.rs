@@ -161,6 +161,7 @@ mod tests {
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     const CALLS: u32 = 9267;
     const REGISTERS: u32 = 9270;
@@ -196,6 +197,7 @@ mod tests {
         .init_resource::<SkillTreeRace>()
         .init_resource::<SystemMessageLog>()
         .init_resource::<Time>()
+        .init_resource::<WorldOrigin>()
         .add_message::<Alarm>()
         .add_message::<GuildScroll>()
         .add_message::<ItemUseResponse>()

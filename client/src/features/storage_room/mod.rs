@@ -161,6 +161,7 @@ mod tests {
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
     use crate::plugins::textdata::ClientItemData;
+    use crate::plugins::world_origin::WorldOrigin;
 
     const REF_ID: u32 = 24366;
 
@@ -185,6 +186,7 @@ mod tests {
         .init_resource::<SkillTreeRace>()
         .init_resource::<SystemMessageLog>()
         .init_resource::<Time>()
+        .init_resource::<WorldOrigin>()
         .add_message::<UseItemRequest>()
         .add_systems(Update, (dispatch_item_use, open_by_use, sync_box).chain());
         let (connection, _peer) = SilkroadConnection::loopback();
