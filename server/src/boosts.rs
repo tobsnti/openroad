@@ -131,7 +131,7 @@ enum Kind {
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 30] = [
+const KEYS: [(&str, usize, Value, Kind); 31] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
@@ -158,6 +158,7 @@ const KEYS: [(&str, usize, Value, Kind); 30] = [
     ("irgc", 1, Value::MpRegen, Kind::Percent),
     ("mpi", 0, Value::MaxMp, Kind::Fixed),
     ("mpi", 1, Value::MaxMp, Kind::Percent),
+    ("msid", 0, Value::Pierce, Kind::Fixed),
     ("rhru", 0, Value::HealHp, Kind::Fixed),
     ("rhru", 1, Value::HealMp, Kind::Fixed),
     ("ru", 0, Value::Reach, Kind::Fixed),
@@ -170,8 +171,8 @@ const LESS: [(&str, Value); 2] = [("terd", Value::Parry), ("thrd", Value::Hit)];
 
 /// The blue values of worn items that boost a value, by the tags of their rows, and how
 /// [F OpenVSRO, e404152d5]. STR, INT, HP and MP were captured so [V capture, peer vSRO].
-/// Those that only a costume has come last.
-const BLUE: [(&str, Value, Kind); 23] = [
+/// Those that only a costume or a devil's spirit has come last.
+const BLUE: [(&str, Value, Kind); 27] = [
     ("bri", Value::PhyBlock, Kind::Fixed),
     ("bri", Value::MagBlock, Kind::Fixed),
     ("cri", Value::Critical, Kind::Fixed),
@@ -183,16 +184,20 @@ const BLUE: [(&str, Value, Kind); 23] = [
     ("int", Value::Intellect, Kind::Fixed),
     ("mp", Value::MaxMp, Kind::Fixed),
     ("str", Value::Strength, Kind::Fixed),
+    ("brna", Value::PhyBlock, Kind::Fixed),
+    ("brna", Value::MagBlock, Kind::Fixed),
     ("drua", Value::PhyDamage, Kind::Fixed),
     ("drua", Value::MagDamage, Kind::Fixed),
     ("era", Value::Parry, Kind::Percent),
     ("hpa", Value::MaxHp, Kind::Fixed),
+    ("hpna", Value::MaxHp, Kind::Percent),
     ("hprg", Value::HpRegen, Kind::Percent),
     ("hra", Value::Hit, Kind::Percent),
     ("inta", Value::Intellect, Kind::Fixed),
     ("luca", Value::Luck, Kind::Fixed),
     ("mdia", Value::Pierce, Kind::Fixed),
     ("mpa", Value::MaxMp, Kind::Fixed),
+    ("mpna", Value::MaxMp, Kind::Percent),
     ("mprg", Value::MpRegen, Kind::Percent),
     ("stra", Value::Strength, Kind::Fixed),
 ];
