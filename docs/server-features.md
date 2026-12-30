@@ -491,11 +491,42 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
   5 minutes before one opens.
 - A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
-  its own side, or in the hall and the shrines with a sign on its screen (0x34E1).
+  its own side, or with a sign on its screen (0x34E1). The sign is there in the hall and the
+  shrines, and wherever the character is as long as it has a quest that brings points.
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
-- **Not there yet:** the shrines themselves with their gates, and the quests that bring points
-  (`server/src/features/jobs/shrines/`).
+- A shrine open is two temples, or one: copies of the worlds `INS_TEMPLE_ANUB` and `_ISIS`, of
+  `INS_TEMPLE_HARO`, and of `INS_TEMPLE_SELK` and `_NEIT`, which are up for as long as it is open.
+  In the hall a gate (`INS_TEMPLE_TELEPORT`) stands for each, and one stands in each copy that
+  leads back. Where they stand and lead is in the settings of the worlds (`ENTER_GATE_*` and
+  `LEAVE_GATE_*` of `gameworldconfigdata.txt`, read in `server/src/gameworld.rs`). Who may go
+  through the gates into a temple is the side that the shrine is open for, as everybody may go
+  out, and another is refused with 0x1C2F. A server that starts in the middle of an opening puts
+  its temples up again. The monsters in them are those of the nests of their worlds, which the
+  server has only with `refgame_world.tsv` (`docs/shard-export.md`). It is all in
+  `server/src/features/jobs/shrines/worlds.rs`, with the gates built on `r.passage` (see above).
+- The way into the hall is the link of the user's data from a gate in the desert, one for the
+  traders and the hunters and one for the thieves, with its level of 105 and its ban on a
+  transport. On top, the hall asks for a job suit, the one of the gate's side, no mount and no
+  cape (0x1C2E, 0x1C30, 0x1C2B, 0x1C2F), and it takes nobody of a side that is 70 of each 100 of
+  those in the hall and the temples, once they are 30 (0x1C2D). A gate in the desert tells whoever
+  selects it how many of each side are there, in the two numbers that its client reads first
+  (`server/src/features/jobs/shrines/hall.rs`, with `r.bars_gate` and `r.greeting`).
+- In the temple of Haroeris stands its boss, `MOB_SD_HAROERIS`, once for each opening. When it
+  dies, a copy of `INS_TEMPLE_SETH` opens, with a gate to it in the temple of Haroeris
+  (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
+  gate tells whoever selects it how many are in the copy and how many may be, in the two numbers
+  that its client reads first. The copy ends with the opening, as the others do.
+- Thirty of the quests of the job guilds bring points for the shrine of Anubis or that of Haroeris.
+  What one earns goes to the side of the suit that its character wears: `credit` adds it to the
+  points of the shrine for the traders and the hunters, or for the thieves. The character is told
+  what it earned (0x304E, kind 16, which its client shows as a message). The others are not told,
+  as their clients ask for the points by themselves. The shrine of Selkis has none, as nobody
+  fights for it.
+- The quest module and the war hear of each other through the registrar only.
+  `r.on_shrine_points(credit)` gets the points of a quest that is paid,
+  `r.on_shrine_quest(show_sign)` is called when a character took such a quest or has it no more,
+  and `r.shrine_quest(has)` says whether it has one. Who has one cannot leave its guild (0x482E).
 
 ## Items for a quest or an event
 
@@ -532,6 +563,9 @@ r.look(look); // fn(&World, uid: u32, &mut SpawnedEntity)
 - `sight::shown_name(world, uid)` is the name in that record, which the others read over the
   character's head: in the suit of a job its alias. A list that names a character it does not
   want to give away takes this one, as that of a party does.
+
+A companion has such a record too, and `r.companion_look(look)` is asked of its unique id. So
+the potion of growth puts its skill among the buffs of the pet it works on.
 
 An item has such a record too, wherever a client is shown it: in the bag, the storage, an
 exchange, a stall or the hand of who picks it up. `server/src/held.rs` writes what the store
@@ -609,8 +643,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
-A line of its journal is a `Task`: kills, pieces of what monsters drop or of what the use of an item
-gives, a visit to an NPC, or a trial.
+A line of its journal is a `Task`: kills of monsters or of characters, pieces of what monsters drop
+or of what the use of an item gives, a visit to an NPC, or a trial.
 
 To give another quest that asks for one of these:
 
@@ -644,9 +678,18 @@ monster, a champion or a giant matters only where the list tells them apart. Wit
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
 more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
 
+The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
+that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
+guilds instead of monsters, the quest is for kills of characters: a dead one counts by the suit it
+wears and by its level, in the shrines and in the hall in front of them, whatever job who killed it
+has (`slain` in `hunt.rs`). The regions are our choice, since the original has them in its scripts.
+All of them but the visits also bring points for a shrine (`shrine_points` of the `Quest`). What
+becomes of these is told above, with the war for the shrines.
+
 An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
-`server/data/quest_takers.tsv` has another level, or a country that the character has to be from.
-Nobody gets one who has 33 already (`MOST` in `journal.rs`).
+`server/data/quest_takers.tsv` has another level, a country that the character has to be from, or
+the job whose suit it has to wear. The guild that the character is in does not matter, and it may
+take the suit off once it has the quest. Nobody gets one who has 33 already (`MOST` in `journal.rs`).
 
 What an NPC has to do with the quests of a character stands over its head in the client (0x30D6,
 0x30D7): it pays for one, gives one or is to be seen for one, waits for one to be done, or has one
@@ -866,6 +909,13 @@ unique id. `world.remove_gate(uid)` takes it away again. With `opened` (`Opened`
 `server/src/placed.rs`) it is there for one character only: all are shown that one's name, and
 nobody else gets through (`server/src/features/npc/teleporter.rs`). `to` is where it leads, which
 may be in a copy of a world.
+
+A gate that a module puts up for others, such as those of the shrines, has no `opened`. The module
+says where it leads and who gets through with `r.passage(passage)`, a function from the character
+and the gate to a `Passage`, or to `None` for a gate that is not its own. The `ways` are the places
+that the client is told of when it selects the gate, and it asks for one of them by its number.
+`barred` is the code that a character is refused with, if the module does not let it through. A
+copy of a world that a way leads into has its own say (`travel::api::may_enter`).
 
 ## Calling characters to a place
 

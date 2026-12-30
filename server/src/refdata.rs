@@ -383,6 +383,8 @@ pub struct Area {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Heal {
     pub fixed: [u32; 2],
+    /// The percent of the maxima of whom it heals that it gives besides.
+    pub of_max: [u32; 2],
     /// The percent of its caster's weapon it gives besides
     /// ([`crate::values::weapon_heal`], `'mwhh'` and `'mwmh'`).
     pub of_weapon: [u32; 2],
@@ -821,9 +823,11 @@ impl RefData {
 
     /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
-    /// come before ([`RefData::add_characters`], [`RefData::add_items`]).
+    /// come before ([`RefData::add_characters`], [`RefData::add_items`]), and so does where
+    /// they stand ([`RefData::add_npcs`]).
     pub fn add_quests(&mut self, lists: [&str; 6], tables: [&str; 8]) -> Result<(), String> {
-        self.quests = quests::read(lists, tables, &self.characters, &self.items)?;
+        let nests = &self.nests;
+        self.quests = quests::read(lists, tables, &self.characters, &self.items, nests)?;
         Ok(())
     }
 
@@ -1246,6 +1250,17 @@ impl RefData {
             .collect()
     }
 
+    /// The skills of which a monster of model `ref_id` casts one as it dies, with their weights.
+    pub(crate) fn last_skills(&self, ref_id: u32) -> Vec<(u32, u32)> {
+        let own = self.row(ref_id).into_iter();
+        let own = own.flat_map(|row| row.default_skills());
+        let last = own.filter_map(|id| {
+            let row = self.skill(id).filter(|row| row.ai_type() == b'D')?;
+            Some((id, row.ai_attack_chance()))
+        });
+        last.collect()
+    }
+
     /// The skills that the monsters of `tactics` do not draw, but cast when it is time.
     pub(crate) fn own_casts(&self, tactics: u32) -> &[OwnCast] {
         self.own_casts.get(&tactics).map_or(&[], Vec::as_slice)
@@ -1256,7 +1271,7 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (537 rows of a character: 121 ask for a target, 31 go to the party around
+    /// or links (560 rows of a character: 131 ask for a target, 44 go to the party around
     /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
     /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5].
@@ -1339,8 +1354,9 @@ impl RefData {
             _ => None,
         };
         let heal = match row.param("heal").filter(|_| revives.is_none()) {
-            Some(&[hp, 0, mp, 0]) => Some(Heal {
+            Some(&[hp, of_hp, mp, of_mp]) => Some(Heal {
                 fixed: [whole(hp)?, whole(mp)?],
+                of_max: [whole(of_hp)?, whole(of_mp)?],
                 of_weapon: [of_weapon("mwhh")?, of_weapon("mwmh")?],
                 every_ms: row.param_after("puls").and_then(whole),
                 minded: (aura || dura_ms.is_none()) && row.ai_type() == b'H',

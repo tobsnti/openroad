@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
+use bevy::ui_widgets::Activate;
 
 use packets::agent::inventory::LastByte;
 use packets::agent::siege_request::{OwnApplication, PlanTime, SiegeAsk, SiegeRequest};
@@ -401,7 +402,6 @@ pub fn show_contents(
 
 #[cfg(test)]
 mod tests {
-    use bevy::ui_widgets::Activate;
     use packets::agent::guild_union::UnionData;
     use packets::agent::siege_request::{SiegeDone, SiegeResponse};
     use sro_textdata::names::TextdataNames;

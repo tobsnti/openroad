@@ -64,8 +64,9 @@ pub struct Opened {
     pub to: Position,
 }
 
-/// The service of a gate that a character opened: it leads to a place of its own.
-const PASSAGE: u8 = 0x1C;
+/// The service of a gate that leads to a place of its own: one that a character opened, or one
+/// that a module put up ([`crate::registrar::Registrar::passage`]).
+pub(crate) const PASSAGE: u8 = 0x1C;
 
 impl Gate {
     /// What a click on it offers, ascending: the services of its building's teleport point

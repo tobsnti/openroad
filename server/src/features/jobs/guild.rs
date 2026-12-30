@@ -95,6 +95,9 @@ fn left(world: &mut World, uid: u32, npc: u32) -> Result<(), u16> {
     if in_suit {
         return Err(job_error::IN_SUIT);
     }
+    if world.has_shrine_quest(uid) {
+        return Err(job_error::ON_QUEST);
+    }
     log::add(world, uid, Event::Left, career.reward);
     career.alias.clear();
     career.earnings = Earnings::default();

@@ -40,6 +40,7 @@ use crate::assets::bmt::sheen::ShineColor;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
+use crate::plugins::camera::arrival::Arrived;
 use crate::plugins::camera::{
     despawn_cinematic_camera, spawn_game_camera, CinematicCamera, CinematicCamera2, PlayerCamera,
 };
@@ -185,7 +186,7 @@ impl Plugin for GameScenePlugin {
 /// post-join stream (celestial position + character data). Reset on each entry
 /// to `GameWorld`.
 #[derive(Resource, Default)]
-struct LocalPlayer {
+pub(crate) struct LocalPlayer {
     /// Server-assigned in-world unique id. Set by whichever of `CharacterData`
     /// (0x3013, id embedded before the spawn position) or `CelestialPosition`
     /// (0x3020) resolves it first.
@@ -1309,6 +1310,10 @@ fn apply_pending_character_data(
     }
     local.region = Some(spawn.region);
     local.pending_character_data = None;
+    commands.trigger(Arrived {
+        region: spawn.region,
+        at: Vec3::new(spawn.x, spawn.y, spawn.z),
+    });
 }
 
 /// `TeleportResponse` (0xB05A). Success needs no action here — the world reset

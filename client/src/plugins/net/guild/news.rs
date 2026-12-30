@@ -149,6 +149,18 @@ pub const NICKNAMED: Row = Row(
     "UIIT_MSG_GUILD_NAME_GRANT_RESULT",
     "You have designated [%s]as [%s].",
 );
+/// A post in the war for a fortress, and the member that has it from now on. The original puts the
+/// member first, which the English text does not mean.
+pub const POST_GIVEN: Row = Row(
+    Shown::Confirmation,
+    "UIIT_MSG_FORT_POSITION_GRANT_COMPLETE",
+    "[%s] position is provided to [%s].",
+);
+pub const POST_TAKEN: Row = Row(
+    Shown::Confirmation,
+    "UIIT_MSG_FORT_POSITION_REMOVE_COMPLETE",
+    "Position of [%s] is removed.",
+);
 /// Who comes into the game while the guild elects a master.
 pub const ELECTION_RUNS: Row = Row(
     Shown::Alarm,

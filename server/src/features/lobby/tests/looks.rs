@@ -26,7 +26,9 @@ fn two(dress: fn(&mut Character)) -> (World, [(SessionId, u32); 2]) {
         (EUROPEAN, "1", "0"),
     ] {
         let id = id.to_string();
-        let columns = [(1, &*id), (9, "1"), (10, "1"), (14, country), (58, sex)];
+        let kind = [(1, &*id), (9, "1"), (10, "1"), (14, country), (58, sex)];
+        let speeds = [(46, "16"), (47, "50")];
+        let columns = [&kind[..], &speeds].concat();
         refdata.add_characters(&row(105, &columns)).unwrap();
     }
     let monster = model_row(MONSTER, [1, 2, 1], [16, 50]);

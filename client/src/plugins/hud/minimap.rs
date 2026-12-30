@@ -1700,7 +1700,7 @@ mod tests {
         let controls = world.get::<Children>(window).expect("with controls");
         let names: Vec<String> = controls
             .iter()
-            .map(|&control| world.get::<Name>(control).expect("named").to_string())
+            .map(|control| world.get::<Name>(control).expect("named").to_string())
             .collect();
         assert_eq!(names[..2], [ALPHA, FRAME]);
         let mut others = names[2..].to_vec();

@@ -210,7 +210,7 @@ mod tests {
             .join("../assets/ui/layout/or_login.txt");
         let ours = read_resinfo_text(&std::fs::read(ours).unwrap(), &Defines::default()).unwrap();
         let section = ours.0.iter().find(|s| s.name == "Login").unwrap();
-        let (window, missing) = place_window(&original, "Login", section).unwrap();
+        let (window, missing) = place_window(&original, "Login", section);
         assert!(missing.is_empty(), "{missing:?}");
         for name in [ID_EDIT, PW_EDIT, SERVER_NAME, SERVER_BUTTON, CONNECT, EXIT]
             .into_iter()
@@ -236,7 +236,7 @@ mod tests {
         let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(
             names,
-            ["GDR_STA_LOGINWINDOW", CONNECT, EXIT, "GDR_STA_LOGO"]
+            [CONNECT, EXIT, "GDR_STA_LOGO", "GDR_STA_LOGINWINDOW"]
         );
         assert!(section.structs.iter().all(is_placement));
     }

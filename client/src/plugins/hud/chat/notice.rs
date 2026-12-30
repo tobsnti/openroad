@@ -121,7 +121,7 @@ fn shrine_name(tables: &Tables, shrine: u8) -> Option<String> {
 }
 
 /// Whom a shrine is open for ([`NoticeUpdate`]).
-fn side_name(strings: &ClientUiStrings, side: u8) -> Option<String> {
+pub(in crate::plugins::hud) fn side_name(strings: &ClientUiStrings, side: u8) -> Option<String> {
     let keys: &[&str] = match side {
         0 => &["UIIT_STT_EGYPT_SHRINE_ENTRANCE_UNION_EMPTY"],
         1 => &["UIIT_PAG_COMPANY_MERCHANT", "UIIT_PAG_COMPANY_HENTER"],

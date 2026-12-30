@@ -321,7 +321,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
-                let chance = boosts.weakened(chance * left / 100, kind.ailment);
+                let chance = boosts.rarer(chance, kind.ailment, at(2)) * left / 100;
                 (own, lasts_ms, chance, [at(3), at(4)])
             }
         };

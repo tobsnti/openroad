@@ -19,7 +19,7 @@ use super::attack::{self, seeing_both, CHARACTER_RADIUS, SWING_WORD};
 use super::damage::{self, Dice};
 use super::wear::{self, Hits};
 use super::{ailment, death, penalty, stance, target, wall};
-use crate::boosts::Value;
+use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::companion::Task;
 use crate::features::buff::api as buff;
@@ -119,6 +119,20 @@ pub(crate) fn draw(
 pub(crate) fn pause(world: &mut World, skill: &AttackSkill, pace: Pace) -> u64 {
     let lasts = (steps(skill.cast.lasts_ms()) as f32 * pace.lasts) as u64;
     lasts + world.chance().u64(0..=lasts)
+}
+
+/// Monster `by` casts the skill `id` on the character `target`: a buff, which they have at
+/// once, or a strike.
+pub(crate) fn cast(world: &mut World, by: u32, id: u32, target: u32) {
+    let refdata = world.refdata();
+    if let Some(buff) = refdata.buff(id) {
+        buff::bestow(world, by, &buff, target);
+        return;
+    }
+    let skill = refdata.attack_skill(id, None, &Boosts::default());
+    if let Some(skill) = skill.filter(|skill| !skill.harmless) {
+        strike(world, by, target, skill);
+    }
 }
 
 /// Monster or companion `by` strikes `target` with `skill`, and who sees both is

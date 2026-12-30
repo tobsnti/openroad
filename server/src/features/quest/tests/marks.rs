@@ -10,10 +10,13 @@ use packets::agent::quest::{
 };
 
 use super::{hero, hero_among, kill, refdata, with_givers, HUNTRESS, MERCHANT, SOLDIER};
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{self, character, npc, send, steps, wire};
-use crate::quests::tests::given_round;
+use crate::outfit::SUIT_SLOT;
+use crate::quests::tests::{given_round, given_to};
 use crate::refdata::RefData;
 use crate::sight;
+use crate::store::Item;
 use crate::world::{SessionId, World};
 
 const COMPLETE: Option<u8> = Some(QUEST_MARK_COMPLETE);
@@ -47,6 +50,7 @@ impl Client {
             talk_flag: 2,
         };
         send(&mut self.world, self.session, request);
+        steps(&mut self.world, 1);
         for _ in 0..answers {
             let answer = TALK_FIRST_ENTRY;
             send(&mut self.world, self.session, TalkMenuAnswer { answer });
@@ -119,6 +123,19 @@ fn who_gives_a_quest_is_marked_until_it_is_too_easy() {
         client.world.act(|world| world.rose(client.uid, from));
         assert_eq!(client.marks()[0], soldier, "level {level}");
     }
+}
+
+/// The soldier gives his hunt to traders only.
+#[test]
+fn a_suit_changes_the_marks() {
+    let mut refdata = with_givers(given_to("5\t-\ttrader"));
+    add_suits(&mut refdata);
+    let mut client = Client::of(refdata, 5);
+    assert_eq!(client.marks(), [None, NEW, HARD]);
+    let hero = &mut client.world.player_mut(client.uid).unwrap().character;
+    hero.equipment = vec![Item::one(SUIT_SLOT, SUITS[0])];
+    client.world.act(|world| world.changed_suit(client.uid));
+    assert_eq!(client.marks(), [NEW, NEW, HARD]);
 }
 
 #[test]
