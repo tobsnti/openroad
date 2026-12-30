@@ -410,3 +410,6 @@ pub(super) fn dress_arrows(
         commands.entity(model).remove::<Arrow>();
     }
 }
+
+#[cfg(test)]
+mod tests;
