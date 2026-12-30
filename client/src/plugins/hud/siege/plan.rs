@@ -639,8 +639,8 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::{member, record};
-    use crate::plugins::hud::petition::Question;
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::petition::Question;
     use crate::plugins::hud::siege::test::{hear, jangan};
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::textdata::{
