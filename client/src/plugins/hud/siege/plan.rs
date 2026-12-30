@@ -29,7 +29,7 @@ use crate::plugins::hud::layout::{spawn_controls, HudLayouts};
 use crate::plugins::hud::layout_window::{open_layout_window, LayoutWindow};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::npc_dialog::ui::STRUCTURES;
-use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::petition::PendingPetition;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::world_map::model::player_global_xz;
 use crate::plugins::net::character_info::CharacterInfo;
@@ -640,6 +640,7 @@ mod tests {
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
     use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::petition::Question;
     use crate::plugins::hud::siege::test::{hear, jangan};
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::textdata::{
