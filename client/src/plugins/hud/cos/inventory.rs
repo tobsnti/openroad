@@ -254,13 +254,15 @@ pub fn draw_bag_page(
 }
 
 fn sections(file: &InterfaceText) -> Result<[Vec<Element>; 2], MissingRect> {
-    let section = |name: &str| {
-        let found = file.0.iter().find(|section| section.name == name);
-        let found = found.map(|section| section.structs.clone());
-        found.ok_or_else(|| MissingRect::Section(name.into()))
-    };
-    let [bag, goods] = SECTIONS.map(section);
+    let [bag, goods] = SECTIONS.map(|name| section(file, name));
     Ok([bag?, goods?])
+}
+
+/// The controls of one section of a layout file.
+pub(super) fn section(file: &InterfaceText, name: &str) -> Result<Vec<Element>, MissingRect> {
+    let found = file.0.iter().find(|section| section.name == name);
+    let found = found.map(|section| section.structs.clone());
+    found.ok_or_else(|| MissingRect::Section(name.into()))
 }
 
 fn id_of(control: &Element) -> i32 {
