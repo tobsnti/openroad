@@ -2343,7 +2343,9 @@ pub fn update_drag_ghost(
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::features::devil_spirit::DEVIL_SPIRIT;
     use crate::plugins::hud::inventory::tooltip::InventoryTooltipRoot;
+    use crate::plugins::net::inventory::test::equipment;
     use bevy::camera::NormalizedRenderTarget;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::picking::backend::HitData;
@@ -2986,6 +2988,25 @@ mod test {
             right_click_action(BAG_FIRST_SLOT + 5, Some((3, 1, 6, 2)), &inv),
             RightClick::Nothing,
         );
+    }
+
+    /// A devil's spirit is awakened by its use, and put on from then on. The server says why one
+    /// whose time is over stays off.
+    #[test]
+    fn right_click_awakens_a_spirit_before_it_puts_it_on() {
+        let puts_on = RightClick::PutOn(CostumeKind::DevilSpirit);
+        for (awake, does) in [
+            (None, RightClick::Use),
+            (Some(60), puts_on),
+            (Some(0), puts_on),
+        ] {
+            let mut bag = inventory(vec![equipment(BAG_FIRST_SLOT, 0)]);
+            if let Some(seconds) = awake {
+                bag.set_awake(BAG_FIRST_SLOT, seconds);
+            }
+            let clicked = right_click_action(BAG_FIRST_SLOT, Some(DEVIL_SPIRIT), &bag);
+            assert_eq!(clicked, does);
+        }
     }
 
     /// An equipment cell only accepts what belongs in it, so a stray drop

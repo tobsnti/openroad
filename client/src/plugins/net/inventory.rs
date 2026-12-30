@@ -622,7 +622,7 @@ pub fn wear(
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
     use super::*;
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
@@ -657,6 +657,27 @@ mod test {
         assert_eq!(inventory.rent_left(), Some(2));
         inventory.run_times(5);
         assert_eq!(inventory.rent_left(), Some(0));
+    }
+
+    /// Worn or not, but not for one that still sleeps.
+    #[test]
+    fn the_time_of_a_devils_spirit_runs_out() {
+        let mut inv = inventory(45, vec![equipment(13, 0), equipment(14, 0)]);
+        inv.avatar_slots = vec![None; 5];
+        inv.avatar_slots[4] = Some(equipment(4, 0));
+        inv.set_awake(13, 2);
+        inv.set_awake(4, 3);
+        for (seconds, over, left) in [
+            (0, false, [Some(2), None, Some(3)]),
+            (1, false, [Some(1), None, Some(2)]),
+            (1, true, [Some(0), None, Some(1)]),
+            (5, true, [Some(0), None, Some(0)]),
+            (1, false, [Some(0), None, Some(0)]),
+        ] {
+            assert_eq!(inv.run_times(seconds), over);
+            let spirits = [inv.get(13), inv.get(14), inv.avatar_slots[4].as_ref()];
+            assert_eq!(spirits.map(|item| item.and_then(awake_for)), left);
+        }
     }
 
     fn item(slot: u8, ref_id: u32, stack: Option<u16>) -> InventoryItem {
@@ -907,7 +928,7 @@ mod test {
         assert_eq!(stack_at(&inv, 15), Some(50));
     }
 
-    fn equipment(slot: u8, durability: u32) -> InventoryItem {
+    pub(crate) fn equipment(slot: u8, durability: u32) -> InventoryItem {
         InventoryItem {
             slot,
             rent: RentInfo::default(),
