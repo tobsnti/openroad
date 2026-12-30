@@ -27,6 +27,7 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::npc_dialog::arena::{ArenaManager, ArenaRound};
 use crate::plugins::hud::npc_dialog::taxes::NpcTax;
 use crate::plugins::hud::npc_dialog::winch::WinchGate;
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
@@ -73,6 +74,8 @@ pub enum DialogPage {
     Reward(u32),
     /// What the mercenaries of the player's guild are good at.
     Mercenaries,
+    /// The rules of a round of the Battle Arena, and to register for it.
+    Arena(ArenaRound),
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -167,6 +170,7 @@ pub fn on_select_answer(
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
     (mut gate, mut tax): (ResMut<WinchGate>, ResMut<NpcTax>),
+    mut arena: ResMut<ArenaManager>,
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
@@ -176,6 +180,7 @@ pub fn on_select_answer(
                 *offers = answer.talk_options().to_vec();
                 trade.safe_trades = answer.safe_trades();
                 gate.0 = answer.gate_state();
+                arena.0 = answer.arena();
                 let fortress = model.and_then(|model| tables.taxed_by(model.0 as i32));
                 let percent = answer.npc_tax_percent();
                 let percent = percent.or_else(|| answer.gate_tax_percent());
