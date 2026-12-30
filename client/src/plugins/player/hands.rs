@@ -8,9 +8,9 @@ use bevy::ecs::entity::EntityHashMap;
 use bevy::prelude::*;
 
 use super::{ClipPriority, OneShotAttack};
-use crate::assets::bsr::resource::{ANIM_TYPE_EMOTE, ANIM_TYPE_PICKUP, ANIM_TYPE_VENDOR};
 use crate::assets::textdata::skilleffect::{HidesWeapon, SkillEmission, SkillEntry};
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
+use crate::core::animation::empties_hands;
 use crate::plugins::dynamic_resource_loader::PreferredAnimationGroup;
 use crate::plugins::skills::cast::SkillSwingStarted;
 use crate::plugins::textdata::Tables;
@@ -25,24 +25,13 @@ pub(super) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, empty_hands.run_if(in_playable_world));
 }
 
-/// The types of the gestures.
-const GESTURES: std::ops::RangeInclusive<u32> = ANIM_TYPE_EMOTE..=ANIM_TYPE_EMOTE + 9;
-/// The one gesture with the weapon in the hand.
-const RUSH: u32 = ANIM_TYPE_EMOTE + 2;
-/// Two flinches.
-const FLINCHES: [u32; 2] = [3, 9];
 /// How the clip sets of the devils begin.
 const DEVIL: &str = "avatar_nasrun";
 
 /// Whether the hands are empty at this clip. `None` leaves them as they are.
 fn empty_at(clip: &AnimationLibraryEntry) -> Option<bool> {
-    match clip.anim_type {
-        ANIM_TYPE_PICKUP => None,
-        flinch if FLINCHES.contains(&flinch) => None,
-        ANIM_TYPE_VENDOR => Some(true),
-        gesture if GESTURES.contains(&gesture) => Some(gesture != RUSH),
-        _ => Some(clip.group.starts_with(DEVIL)),
-    }
+    let empty = empties_hands(clip.anim_type)?;
+    Some(empty || clip.group.starts_with(DEVIL))
 }
 
 /// How long into this cast of `skill` the hands have something in them, in seconds. `None` for all
@@ -118,7 +107,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::assets::bsr::resource::{ANIM_TYPE_RUN, ANIM_TYPE_STAND};
+    use crate::assets::bsr::resource::{
+        ANIM_TYPE_DAMAGE, ANIM_TYPE_EMOTE, ANIM_TYPE_RUN, ANIM_TYPE_STAND, ANIM_TYPE_VENDOR,
+    };
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::textdata::ClientSkillEffects;
 
@@ -142,11 +133,11 @@ mod tests {
             ("sword", ANIM_TYPE_STAND, Some(false)),
             ("sword", ANIM_TYPE_RUN, Some(false)),
             ("default", ANIM_TYPE_EMOTE, Some(true)),
-            ("default", RUSH, Some(false)),
+            ("default", ANIM_TYPE_EMOTE + 2, Some(false)),
             ("default", ANIM_TYPE_VENDOR, Some(true)),
             ("avatar_nasrun2", ANIM_TYPE_RUN, Some(true)),
             ("avatar_wing", ANIM_TYPE_RUN, Some(false)),
-            ("default", FLINCHES[0], None),
+            ("default", ANIM_TYPE_DAMAGE[0], None),
         ] {
             let told = empty_at(&clip(group, anim_type));
             assert_eq!(told, empty, "{group} {anim_type}");

@@ -8,9 +8,12 @@
 //! engine, a type the preferred group (the class of the weapon) lacks comes
 //! from the group "default", the rule of `SroResource::find_animation`.
 
+use std::ops::RangeInclusive;
+
 use crate::assets::bsr::resource::{
-    ANIM_TYPE_ATTACKS, ANIM_TYPE_IDLE, ANIM_TYPE_RUN, ANIM_TYPE_SIT, ANIM_TYPE_SIT_DOWN,
-    ANIM_TYPE_STAND, ANIM_TYPE_STAND_UP, ANIM_TYPE_VENDOR, ANIM_TYPE_WALK,
+    ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP,
+    ANIM_TYPE_RUN, ANIM_TYPE_SIT, ANIM_TYPE_SIT_DOWN, ANIM_TYPE_STAND, ANIM_TYPE_STAND_UP,
+    ANIM_TYPE_VENDOR, ANIM_TYPE_WALK,
 };
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 
@@ -111,6 +114,23 @@ fn first_clip<'l>(
             .entries
             .iter()
             .find(|clip| clip.anim_type == anim_type),
+    }
+}
+
+/// The types of the gestures.
+const GESTURES: RangeInclusive<u32> = ANIM_TYPE_EMOTE..=ANIM_TYPE_EMOTE + 9;
+/// The one gesture with the weapon in the hand.
+const RUSH: u32 = ANIM_TYPE_EMOTE + 2;
+
+/// Whether a character puts away what it holds for a clip of this type, as for a gesture and to
+/// keep a stall [F OpenVSRO, e404152d5: CICharactor::ApplyActionFlagRule]. `None` leaves its hands
+/// as they are (`plugins/player/hands.rs`).
+pub(crate) fn empties_hands(anim_type: u32) -> Option<bool> {
+    match anim_type {
+        ANIM_TYPE_PICKUP => None,
+        flinch if ANIM_TYPE_DAMAGE.contains(&flinch) => None,
+        ANIM_TYPE_VENDOR => Some(true),
+        other => Some(GESTURES.contains(&other) && other != RUSH),
     }
 }
 
