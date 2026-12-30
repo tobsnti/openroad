@@ -826,6 +826,7 @@ fn netcheck_select_target(
     let single_spawns: Vec<_> = reader
         .read()
         .filter_map(|spawn| read_single_spawn(&spawn.raw, &game_data.resolver()))
+        .map(|(entity, _)| entity)
         .collect();
     // Remember every candidate; choose when the local position is known.
     // Measured 2026-11-09: the spawn batch and the join land in the same frame,
@@ -987,7 +988,7 @@ fn netcheck_pick_up_loot(
     for spawn in reader.read() {
         // A frame that does not read has been reported by `read_single_spawn`;
         // without game data that is every drop but gold, so no pickup follows.
-        let Some(entity) = read_single_spawn(&spawn.raw, &game_data.resolver()) else {
+        let Some((entity, _)) = read_single_spawn(&spawn.raw, &game_data.resolver()) else {
             continue;
         };
         if !is_drop(&entity, driver.selected_uid) {
@@ -1567,8 +1568,11 @@ mod tests {
     /// loot; without game data a monster stands in for anything not an item.
     #[test]
     fn only_an_item_is_a_drop() {
-        let read =
-            |raw: &[u8]| read_single_spawn(raw, &HeadlessResolver).expect("reads to its end");
+        let read = |raw: &[u8]| {
+            read_single_spawn(raw, &HeadlessResolver)
+                .expect("reads to its end")
+                .0
+        };
         let gold = read(&bytes(STUB_GOLD_DROP));
         let mut monster = bytes(VSRO_MONSTERS)[..55].to_vec();
         monster.push(0); // the single spawn's tail
@@ -1839,6 +1843,7 @@ fn netcheck_fire_probe(
         let resolver = game_data.resolver();
         let spawns = spawns.read();
         let spawned = spawns.filter_map(|spawn| read_single_spawn(&spawn.raw, &resolver));
+        let spawned = spawned.map(|(entity, _)| entity);
         if let Some(drop) = spawned.filter(|entity| is_drop(entity, None)).last() {
             probe.last_drop = drop.unique_id;
         }
