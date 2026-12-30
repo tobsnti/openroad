@@ -526,8 +526,6 @@ mod tests {
         assert!(one.changes(Value::Hit) && !one.changes(Value::Parry));
     }
 
-    /// The block of `'br' 7` is for physical hits, that of 11 for magical ones
-    /// and that of 15 for both.
     /// Life Control costs a wizard half its HP, Dagger Desperate a rogue most of both defenses
     /// and Vital Increase a warrior a third of what it deals.
     #[test]
@@ -569,6 +567,8 @@ mod tests {
         assert_eq!(sum(&[passive, buff(35)]), Some(own));
     }
 
+    /// The block of `'br' 7` is for physical hits, that of 11 for magical ones
+    /// and that of 15 for both.
     #[test]
     fn a_block_is_for_the_hits_its_mask_names() {
         let blocks = |mask| {
