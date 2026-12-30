@@ -4,11 +4,12 @@
 
 use bevy::prelude::*;
 
-use crate::assets::bsr::resource::{SroResource, ANIM_TYPE_RUN, ANIM_TYPE_WALK};
+use crate::assets::bsr::resource::SroResource;
 use crate::assets::textdata::skillchange::{Change, Stirs};
 use crate::assets::textdata::skilleffect::EffectPhase;
 use crate::commands::outfit::{CostumeClips, Worn};
 use crate::commands::{AnimationLibrary, SkeletonBinding};
+use crate::core::animation::Gait;
 use crate::plugins::capes::CapeCut;
 use crate::plugins::dynamic_resource_loader::PendingItemAttachment;
 use crate::plugins::hud::inventory::model::{body_wrapper, remove_attached_item};
@@ -31,9 +32,9 @@ pub(super) struct Devil {
 impl Devil {
     /// The rows of `skilleffect.txt` that are seen on it while its body plays a clip of this type.
     fn glows(&self, clip: Option<u32>) -> Vec<&str> {
-        let dust = match (self.change.stirs, clip) {
-            (Stirs::AtARun | Stirs::AtEachStep, Some(ANIM_TYPE_RUN)) => Some(DUST_OF_A_RUN),
-            (Stirs::AtEachStep, Some(ANIM_TYPE_WALK)) => Some(DUST_OF_A_WALK),
+        let dust = match (self.change.stirs, clip.and_then(Gait::of)) {
+            (Stirs::AtARun | Stirs::AtEachStep, Some(Gait::Running)) => Some(DUST_OF_A_RUN),
+            (Stirs::AtEachStep, Some(Gait::Walking)) => Some(DUST_OF_A_WALK),
             _ => None,
         };
         self.change
@@ -190,6 +191,7 @@ mod tests {
     use bevy::asset::AssetPlugin;
 
     use super::*;
+    use crate::assets::bsr::resource::ANIM_TYPE_RUN;
     use crate::assets::efp::JMXVEFF;
     use crate::assets::textdata::skillchange::Changes;
     use crate::assets::textdata::skilldata::SkillData;
