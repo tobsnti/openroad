@@ -36,6 +36,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.record(|record| record.completed_quests.as_mut(), finished);
     r.record(|record| record.active_quests.as_mut(), taken);
     r.quest_to_do(to_do);
+    r.shrine_quest(is_for_a_shrine);
     r.on_erase(|world, character| {
         world.state_mut::<Journals>().0.remove(character.id);
     });
@@ -165,6 +166,22 @@ fn to_do(world: &World, uid: u32, code: &str) -> bool {
     unfinished().unwrap_or(false)
 }
 
+/// Whether the character `uid` took a quest that gives points for a shrine
+/// ([`Registrar::shrine_quest`]). One that it finished before does not count.
+fn is_for_a_shrine(world: &World, uid: u32) -> bool {
+    let journals = &world.state::<Journals>().0;
+    let journal = world
+        .player(uid)
+        .and_then(|player| journals.get(player.character.id));
+    let mut taken = journal.into_iter().flat_map(|journal| journal.taken.keys());
+    taken.any(|&id| gives_points(world, id))
+}
+
+/// Whether the quest `id` gives points for a shrine.
+fn gives_points(world: &World, id: u32) -> bool {
+    quest(world, id).is_some_and(|quest| quest.shrine_points.is_some())
+}
+
 /// The quests the character finished, as its record has them. One that it does
 /// again is not among them.
 fn finished(world: &World, character: &Character) -> Vec<u32> {
@@ -267,7 +284,15 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     if let Some(text) = sent {
         world.send(session, QuestNotice { text }.into());
     }
+    came_or_went(world, uid, id);
+}
+
+/// The quest `id` came into the journal of the character `uid` or left it, and its client knows.
+fn came_or_went(world: &mut World, uid: u32, id: u32) {
     look_again(world, uid);
+    if gives_points(world, id) {
+        world.changed_shrine_quest(uid);
+    }
 }
 
 /// The character `uid` did something for the quest `id`, which `change` notes. Its
@@ -364,5 +389,5 @@ pub(super) fn leave(world: &mut World, uid: u32, id: u32, kind: u8) {
     };
     world.send(session, Packet::QuestJournalUpdate(update));
     catch::let_go(world, uid, id);
-    look_again(world, uid);
+    came_or_went(world, uid, id);
 }

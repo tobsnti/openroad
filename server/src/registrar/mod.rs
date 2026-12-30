@@ -40,6 +40,7 @@ pub(crate) use state::States;
 
 use crate::boosts::Boosts;
 use crate::filter::{Answer, Filter};
+use crate::gameworld::Shrine;
 use crate::layer::Layer;
 use crate::persist::rows::Rows;
 use crate::persist::{Migrations, Persist};
@@ -86,9 +87,12 @@ pub struct Registrar {
     npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     suits: Vec<fn(&mut World, u32)>,
+    shrine_quests: Vec<fn(&mut World, u32)>,
+    shrine_points: Vec<fn(&mut World, u32, Shrine, u32)>,
     drops: Vec<Drops>,
     wants: Vec<Wants>,
     quests_to_do: Vec<QuestToDo>,
+    has_shrine_quest: Vec<fn(&World, u32) -> bool>,
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
@@ -719,6 +723,21 @@ impl Registrar {
         self.suits.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that took a quest which gives points for
+    /// a shrine, or has it no more. Its client was told.
+    pub fn on_shrine_quest(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.shrine_quests.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that a quest gives `points` for a
+    /// `shrine`.
+    pub fn on_shrine_points(
+        &mut self,
+        hook: fn(&mut World, uid: u32, shrine: Shrine, points: u32),
+    ) {
+        self.shrine_points.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that stood up where it died, and the
     /// EXP it gets back of what the death took, which may be none. Who sees it was told that
     /// it lives.
@@ -774,6 +793,13 @@ impl Registrar {
     /// goods ask for it.
     pub fn quest_to_do(&mut self, to_do: fn(&World, uid: u32, quest: &str) -> bool) {
         self.quests_to_do.push(to_do);
+    }
+
+    /// Whether the character `uid` has a quest that gives points for a shrine
+    /// ([`Quest::shrine_points`](crate::quests::Quest::shrine_points)), done or not: `has` says
+    /// so. Of several modules one is enough. The war of the jobs asks for it.
+    pub fn shrine_quest(&mut self, has: fn(&World, uid: u32) -> bool) {
+        self.has_shrine_quest.push(has);
     }
 
     /// Calls `hook` when the character `uid` has `more` of the item `ref_id` in
@@ -1427,6 +1453,22 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` took a quest for a shrine, or has it no more
+    /// ([`Registrar::on_shrine_quest`]).
+    pub(crate) fn changed_shrine_quest(&mut self, uid: u32) {
+        for hook in &self.registrar().shrine_quests {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that a quest gives the character `uid` `points` for a `shrine`
+    /// ([`Registrar::on_shrine_points`]).
+    pub(crate) fn gave_shrine_points(&mut self, uid: u32, shrine: Shrine, points: u32) {
+        for hook in &self.registrar().shrine_points {
+            hook(self, uid, shrine, points);
+        }
+    }
+
     /// Tells the modules that the character `uid` gets back `exp` EXP
     /// ([`Registrar::on_regain`]).
     pub(crate) fn regained(&mut self, uid: u32, exp: u32) {
@@ -1790,6 +1832,13 @@ impl World {
         let registrar = self.registrar();
         let mut modules = registrar.quests_to_do.iter();
         modules.any(|to_do| to_do(self, uid, quest))
+    }
+
+    /// Whether a module says that the character `uid` has a quest for a shrine
+    /// ([`Registrar::shrine_quest`]).
+    pub(crate) fn has_shrine_quest(&self, uid: u32) -> bool {
+        let registrar = self.registrar();
+        registrar.has_shrine_quest.iter().any(|has| has(self, uid))
     }
 
     /// Tells the modules that the character `uid` has `more` of the item `ref_id`

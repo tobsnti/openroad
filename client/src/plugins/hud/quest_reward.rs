@@ -108,14 +108,14 @@ pub struct QuestRewardState {
 }
 
 /// What a quest pays, in the order of the original: the key of each name, its
-/// English and the amount. The original has a row for AP too, which no quest of
-/// our server gives [F OpenVSRO, e404152d5].
+/// English and the amount [F OpenVSRO, e404152d5].
 pub fn pay(value: QuestRewardValue) -> Vec<(&'static str, &'static str, u64)> {
     let mut rows = vec![
         ("UIIT_STT_QUESTREWARD_EXP", "EXP", value.exp),
         ("UIIT_STT_QUESTREWARD_GOLD", "Gold", value.gold),
         ("UIIT_STT_QUESTREWARD_SPEXP", "SP EXP", value.skill_exp),
         ("UIIT_STT_QUESTREWARD_SP", "SP", value.skill_points.into()),
+        ("UIIT_STT_QUESTREWARD_AP", "AP", value.shrine_points.into()),
     ];
     rows.retain(|(_, _, amount)| *amount > 0);
     rows
@@ -434,11 +434,13 @@ mod test {
         let value = QuestRewardValue {
             gold: 1000,
             exp: 2752,
+            shrine_points: 100,
             ..default()
         };
         let rows = [
             ("UIIT_STT_QUESTREWARD_EXP", "EXP", 2752),
             ("UIIT_STT_QUESTREWARD_GOLD", "Gold", 1000),
+            ("UIIT_STT_QUESTREWARD_AP", "AP", 100),
         ];
         assert_eq!(pay(value), rows);
     }

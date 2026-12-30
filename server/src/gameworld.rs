@@ -20,6 +20,22 @@ use crate::store::Position;
 /// them, which is in the world that all share [V PK2, gameworldconfigdata.txt].
 pub(crate) const SHRINES: RangeInclusive<u16> = 0x800A..=0x8010;
 
+/// A shrine of Egypt that opens for a time, or rather two that open together, by the number that
+/// a client knows it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shrine {
+    /// Of Anubis and Isis.
+    Anubis = 0,
+    /// Of Haroeris and Seth.
+    Haroeris = 1,
+    /// Of Selkis and Neith. Nobody fights for it.
+    Selkis = 2,
+}
+
+impl Shrine {
+    pub(crate) const ALL: [Shrine; 3] = [Shrine::Anubis, Shrine::Haroeris, Shrine::Selkis];
+}
+
 /// A world of which there are copies.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GameWorld {

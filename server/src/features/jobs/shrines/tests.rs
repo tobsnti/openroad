@@ -758,7 +758,7 @@ fn the_points_of_a_quest_go_to_the_side_of_the_suit() {
         (hero.1, Shrine::Selkis, 7),
         (hero.1, Shrine::Anubis, 4),
     ] {
-        credit(&mut world, uid, shrine as u8, earned);
+        credit(&mut world, uid, shrine, earned);
     }
     assert_eq!(standing(&world, Shrine::Anubis).points, points(9, 3));
     assert_eq!(standing(&world, Shrine::Haroeris).points, points(2, 0));
