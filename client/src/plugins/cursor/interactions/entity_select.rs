@@ -899,8 +899,7 @@ mod tests {
         let who = (RemoteEntity::Player, GlobalTransform::default());
         let who = app.world_mut().spawn(who).id();
         let is_selected = |state: Option<u8>| {
-            app.world_mut()
-                .insert_resource(SelectedEntity(Some(who)));
+            app.world_mut().insert_resource(SelectedEntity(Some(who)));
             if let Some(state) = state {
                 app.world_mut().entity_mut(who).insert(BodyState(state));
             }

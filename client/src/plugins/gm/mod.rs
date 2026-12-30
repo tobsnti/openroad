@@ -18,9 +18,7 @@ mod console;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use packets::agent::prelude::{
-    body_state_is_invisible, EntityStateUpdate, GmCommand, GmResponse,
-};
+use packets::agent::prelude::{body_state_is_invisible, EntityStateUpdate, GmCommand, GmResponse};
 
 use crate::assets::bmt::rim::SroRimMaterial;
 use crate::assets::bmt::sheen::SroSheenMaterial;

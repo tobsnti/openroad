@@ -293,7 +293,9 @@ mod tests {
         ] {
             for (who, state) in bodies.into_iter().zip(states) {
                 let at = GlobalTransform::from_xyz(0.0, 0.0, distance);
-                app.world_mut().entity_mut(who).insert((BodyState(state), at));
+                app.world_mut()
+                    .entity_mut(who)
+                    .insert((BodyState(state), at));
             }
             app.update();
             let is_drawn = |who| app.world().get::<Visibility>(who) == Some(&Visibility::Inherited);

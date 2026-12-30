@@ -34,8 +34,8 @@ use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
     HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
     PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP,
-    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, BODY_STATE_STEALTH, LIFE_STATE_DEAD,
-    STATE_KIND_LIFE,
+    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, BODY_STATE_STEALTH,
+    LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
@@ -820,7 +820,11 @@ fn struck(
     }
     let mut skill = *skill;
     if attack.from_stealth {
-        let learned = &world.player(uid).expect("an attacker is a player").character.skills;
+        let learned = &world
+            .player(uid)
+            .expect("an attacker is a player")
+            .character
+            .skills;
         skill.ambush = world.refdata().passive(learned, skill.cast.passives.ambush);
     }
     let (damage, tolls) = hits(world, uid, attack.target, &skill, attack.imbue);

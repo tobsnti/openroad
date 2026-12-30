@@ -52,7 +52,9 @@ pub(crate) fn test_skill(id: i32, params: &str) -> skilldata::SkillDataRow {
     let mut columns = vec!["0".to_string(); 119];
     columns[1] = id.to_string();
     for (column, param) in columns[69..].iter_mut().zip(params.split(' ')) {
-        let name = param.bytes().fold(0, |name: i64, letter| name << 8 | i64::from(letter));
+        let name = param
+            .bytes()
+            .fold(0, |name: i64, letter| name << 8 | i64::from(letter));
         *column = param.parse().unwrap_or(name).to_string();
     }
     test_row(columns)

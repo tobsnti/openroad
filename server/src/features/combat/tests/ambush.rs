@@ -21,7 +21,13 @@ fn ambushes(veil: Option<u32>, strike: Option<u32>) -> [bool; 2] {
     let mut refdata = arena(MANGNYANG);
     // The basic attack of the sword, which names what a dagger's does.
     let base = [(1, "2"), (3, "SKILL_CH_SWORD_BASE_01"), (7, "1"), (8, "2")];
-    let times = [(13, "1200"), (14, "1200"), (50, "2"), (51, "3"), (57, "255")];
+    let times = [
+        (13, "1200"),
+        (14, "1200"),
+        (50, "2"),
+        (51, "3"),
+        (57, "255"),
+    ];
     let params = "6386804 5 60 0 0 60 28003 2 2 1734702198 1145520449";
     let params: Vec<_> = (69..).zip(params.split(' ')).collect();
     let base = [&base[..], &times[..], &params[..]].concat();

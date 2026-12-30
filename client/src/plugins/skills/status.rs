@@ -406,10 +406,14 @@ fn buff_secs(row: &SkillDataRow) -> f32 {
 /// How much longer than its row says a buff of `row` lasts, by a passive skill of who has it.
 /// 0xB0BD has that in `fields`, behind the byte that an aura has [F OpenVSRO, e404152d5].
 fn longer_ms(row: &SkillDataRow, fields: &[u8]) -> u32 {
-    let named = ["RPBU", "STDU", "DTDR"].iter().any(|name| row.carries(name));
+    let named = ["RPBU", "STDU", "DTDR"]
+        .iter()
+        .any(|name| row.carries(name));
     let from = usize::from(row.param("efta").is_some());
     let number = fields.get(from..).and_then(|fields| fields.first_chunk());
-    number.filter(|_| named).map_or(0, |ms| u32::from_le_bytes(*ms))
+    number
+        .filter(|_| named)
+        .map_or(0, |ms| u32::from_le_bytes(*ms))
 }
 
 /// 0xB0BD/0xB072/0x3206 — server-driven buff add, remove and remaining time

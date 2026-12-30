@@ -4,9 +4,7 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use packets::agent::prelude::{
-    BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BODY_STATE_STEALTH,
-};
+use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BODY_STATE_STEALTH};
 
 use crate::assets::textdata::skilldata::{SkillDataRow, Veil};
 use crate::plugins::gm::GmState;
