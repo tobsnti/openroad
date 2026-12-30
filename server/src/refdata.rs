@@ -12,7 +12,9 @@ use std::path::Path;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
-use sro_textdata::characterdata::{hp_factor, CharacterData, CharacterDataRow, StructureKind};
+use sro_textdata::characterdata::{
+    hp_factor, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
+};
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
 use sro_textdata::gameworld::{
@@ -93,8 +95,6 @@ pub struct SiegePlace {
     pub name: String,
     /// What stands there at first, a model of characterdata.
     pub structure: u32,
-    /// What a player builds it up to, if one can.
-    pub next: Option<u32>,
 }
 
 /// A good a store sells for gold: its item, its price in gold and what it costs
@@ -637,6 +637,8 @@ pub struct RefData {
     battle_ranks: BattleRankTable,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// What each structure there is built up to, by its model.
+    siege_steps: BTreeMap<u32, [Option<u32>; 4]>,
     /// Which fortress a region is of, if it is of one.
     fortress_regions: HashMap<u16, u32>,
     skills: SkillData,
@@ -683,6 +685,7 @@ impl Default for RefData {
             fortresses: Table::default(),
             battle_ranks: BattleRankTable::default(),
             siege_places: Vec::new(),
+            siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
             skill_names: HashMap::new(),
@@ -1829,15 +1832,38 @@ impl RefData {
                 fortress_id: id_of(fortress)?,
                 name: zone.name.clone(),
                 structure: *structures.get(zone.object.as_str())?,
-                next: upgrades.rows().iter().find_map(|row| {
-                    let next = structures.get(row.next[0].as_str()).copied();
-                    next.filter(|_| row.object == zone.object)
-                }),
             })
         };
         let places = zones.rows().iter().filter_map(place).collect();
+        let steps = upgrades.rows().iter().filter_map(|row| {
+            let model = structures.get(row.object.as_str())?;
+            let next = row.next.each_ref();
+            Some((
+                *model,
+                next.map(|name| structures.get(name.as_str()).copied()),
+            ))
+        });
+        self.siege_steps = steps.collect();
         self.siege_places = places;
         Ok(())
+    }
+
+    /// What the structure `ref_id` of a fortress is built up to by one of its four choices, if it
+    /// has that one.
+    pub(crate) fn built_up(&self, ref_id: u32, choice: u8) -> Option<u32> {
+        *self.siege_steps.get(&ref_id)?.get(usize::from(choice))?
+    }
+
+    /// The structure that `ref_id` was built up from, if it was.
+    pub(crate) fn built_down(&self, ref_id: u32) -> Option<u32> {
+        let mut steps = self.siege_steps.iter();
+        let (model, _) = steps.find(|(_, next)| next.contains(&Some(ref_id)))?;
+        Some(*model)
+    }
+
+    /// What the structure `ref_id` of a fortress costs its guild.
+    pub(crate) fn structure_costs(&self, ref_id: u32) -> Option<StructureCosts> {
+        self.row(ref_id)?.structure_costs()
     }
 
     /// Nobody comes onto the structure at the place `id` of a fortress any more, or everybody
