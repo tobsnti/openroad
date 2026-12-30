@@ -1272,9 +1272,11 @@ fn drive_character_animation(
         let costume = costumes.get(entity).ok();
         let set = costume.map(|clips| clips.0.as_str());
         let group_for = |typ: u32| resource.group_for(set, group, typ);
+        let find = |typ: u32| resource.find_animation(group_for(typ), typ);
+        let gaits = [Gait::Standing, Gait::Running, Gait::Walking];
+        let [stand_type, run_type, walk_type] = gaits.map(|gait| gait.anim_type(true));
 
-        let stand_group = group_for(ANIM_TYPE_STAND);
-        let Some(stand_idx) = resource.find_animation(stand_group, ANIM_TYPE_STAND) else {
+        let Some(stand_idx) = find(stand_type) else {
             continue;
         };
         let Some(stand_clip) =
@@ -1285,19 +1287,16 @@ fn drive_character_animation(
         // Fall back to the stand clip for weapon stances that have no run animation.
         // (Only stand/run are mapped today; movement uses the server's run speed
         // via `MovementSpeed` — selecting the walk *animation* is a follow-up.)
-        let run_clip = resource
-            .find_animation(group_for(ANIM_TYPE_RUN), ANIM_TYPE_RUN)
+        let run_clip = find(run_type)
             .and_then(|idx| {
                 build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
             })
             .unwrap_or_else(|| stand_clip.clone());
         // Optional, unlike stand/run: a group without a WALK clip keeps
         // running, which is what every entity did before #275.
-        let walk_clip = resource
-            .find_animation(group_for(ANIM_TYPE_WALK), ANIM_TYPE_WALK)
-            .and_then(|idx| {
-                build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
-            });
+        let walk_clip = find(walk_type).and_then(|idx| {
+            build_movement_clip(resource, skeleton, idx, ban_assets, animation_clips)
+        });
 
         *budget -= 1;
         let mut graph = AnimationGraph::new();
@@ -1329,22 +1328,14 @@ fn drive_character_animation(
                 .unwrap_or_default()
         };
         library_entries.push(library_entry(
-            ANIM_TYPE_STAND,
+            stand_type,
             stand,
-            movement_events(ANIM_TYPE_STAND),
+            movement_events(stand_type),
         ));
-        library_entries.push(library_entry(
-            ANIM_TYPE_RUN,
-            run,
-            movement_events(ANIM_TYPE_RUN),
-        ));
+        library_entries.push(library_entry(run_type, run, movement_events(run_type)));
         let walk = walk_clip.map(|clip| {
             let node = graph.add_clip(clip, 1.0, graph.root);
-            library_entries.push(library_entry(
-                ANIM_TYPE_WALK,
-                node,
-                movement_events(ANIM_TYPE_WALK),
-            ));
+            library_entries.push(library_entry(walk_type, node, movement_events(walk_type)));
             node
         });
 

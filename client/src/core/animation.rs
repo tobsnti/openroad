@@ -139,6 +139,14 @@ impl Gait {
             Gait::Walking | Gait::Running => ANIM_TYPE_RUN,
         }
     }
+
+    /// The gait of a body that plays a clip of this type.
+    pub(crate) fn of(anim_type: u32) -> Option<Gait> {
+        let gaits = [Gait::Standing, Gait::Walking, Gait::Running];
+        gaits
+            .into_iter()
+            .find(|gait| gait.anim_type(true) == anim_type)
+    }
 }
 
 #[cfg(test)]
@@ -218,5 +226,12 @@ mod tests {
         assert_eq!(Gait::Walking.anim_type(false), ANIM_TYPE_RUN);
         assert_eq!(Gait::Running.anim_type(true), ANIM_TYPE_RUN);
         assert_eq!(Gait::Running.anim_type(false), ANIM_TYPE_RUN);
+    }
+
+    #[test]
+    fn a_clip_tells_the_gait_of_its_body() {
+        assert_eq!(Gait::of(ANIM_TYPE_RUN), Some(Gait::Running));
+        assert_eq!(Gait::of(ANIM_TYPE_WALK), Some(Gait::Walking));
+        assert_eq!(Gait::of(ANIM_TYPE_SIT), None);
     }
 }
