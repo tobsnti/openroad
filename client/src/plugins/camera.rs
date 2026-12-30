@@ -906,11 +906,11 @@ fn apply_render_scale(
         {
             return;
         }
-        // Resize in place: the cameras already hold this handle, so replacing
-        // the image's contents keeps every target valid.
+        // Resize in place: the cameras already hold this handle, so they stay
+        // valid. The image has no pixels (see `render_scale_image`), so
+        // `resize` only changes its description and the renderer builds a new
+        // texture.
         if let Some(mut image) = images.get_mut(&state.image) {
-            // `resize` reallocates the pixel buffer; the handle is unchanged, so
-            // the cameras pointing at it stay valid across a window resize.
             image.resize(Extent3d {
                 width: size.x,
                 height: size.y,
@@ -1023,24 +1023,28 @@ const BLIT_Z: f32 = -999.0;
 /// emissive and `+N` shine values only survive on a float target. Writing them
 /// into an 8-bit image would clip exactly the highlights bloom exists to catch,
 /// so the format follows the bloom setting rather than being a fixed default.
+///
+/// The image holds no pixels. A `RENDER_WORLD`-only image gives its pixels to
+/// the renderer on the first extraction, and the renderer then refuses every
+/// later extraction of an image that has none (`AlreadyExtracted`), so a resize
+/// of an image that began with pixels never reaches the GPU texture.
+/// [`apply_render_scale`] resizes this one in place at every dynamic-resolution
+/// step and window size. Without pixels each extraction is accepted and a
+/// changed size gets a new texture. The cameras draw into it every frame, so it
+/// needs no fill.
 fn render_scale_image(size: UVec2, hdr: bool) -> Image {
-    let (format, clear) = if hdr {
-        // 4 half-floats of opaque black.
-        (
-            TextureFormat::Rgba16Float,
-            vec![0, 0, 0, 0, 0, 0, 0x00, 0x3C],
-        )
+    let format = if hdr {
+        TextureFormat::Rgba16Float
     } else {
-        (TextureFormat::Rgba8UnormSrgb, vec![0, 0, 0, 255])
+        TextureFormat::Rgba8UnormSrgb
     };
-    let mut image = Image::new_fill(
+    let mut image = Image::new_uninit(
         Extent3d {
             width: size.x.max(1),
             height: size.y.max(1),
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        &clear,
         format,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -2050,6 +2054,19 @@ mod render_scale_tests {
             assert!(usage.contains(TextureUsages::RENDER_ATTACHMENT));
             // The blit sprite samples it.
             assert!(usage.contains(TextureUsages::TEXTURE_BINDING));
+        }
+    }
+
+    /// `apply_render_scale` resizes the offscreen image in place. That reaches
+    /// the GPU only for an image without pixels: the renderer takes the pixels
+    /// of a `RENDER_WORLD` image on the first extraction and then refuses every
+    /// later extraction of an image that has none (`AlreadyExtracted`).
+    #[test]
+    fn the_offscreen_image_carries_no_pixels_so_it_can_be_resized() {
+        for hdr in [false, true] {
+            let image = render_scale_image(UVec2::new(64, 64), hdr);
+            assert!(image.data.is_none(), "hdr {hdr}");
+            assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
         }
     }
 
