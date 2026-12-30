@@ -343,7 +343,7 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 296
+grenze = 294
 ziel = 0
 herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }

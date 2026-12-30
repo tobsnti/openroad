@@ -18,11 +18,11 @@
 //! `toggle_system_window`'s priority), and the window closes with it.
 //!
 //! A player in the suit of a job has a page of its own, as in the original [F OpenVSRO,
-//! e404152d5]: the plate of `GDR_TW_JOB_PLAYERWND` in `iftargetwindow.txt` and the controls of
-//! `iftw_jobplayer_trijob2.txt`, read from the player's own files and put in as the first child of
-//! the window once they have loaded. The window grows to the plate and hides the gem and the name of
-//! the other pages; the page says the race of the player, its alias, the picture and the title of
-//! its job and its level in it, which the answer to the selection (0xB045) tells.
+//! e404152d5]: the window's plate `GDR_TW_JOB_PLAYERWND` (196x58) and over it the controls of
+//! `iftw_jobplayer_trijob2.txt`, read from the player's own file once it has loaded. The window
+//! grows to the plate and hides the gem and the name of the other pages; the page says the race
+//! of the player, its alias, the picture and the title of its job and its level in it, which the
+//! answer to the selection (0xB045) tells.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -46,10 +46,10 @@ use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::buff_viewer::{BuffViewer, Grid};
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::game_window::scaled;
-use crate::plugins::hud::layout::{control, control_by_id, section_with, HudLayouts};
+use crate::plugins::hud::layout::{control_by_id, section_with, HudLayouts};
 use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::scale::text_px;
 use crate::plugins::net::entities::{
     CharacterRef, DisplayName, EntityVitals, MonsterRarity, NetworkEntities, RemoteEntity,
 };
@@ -150,12 +150,10 @@ pub struct JobLevel(pub u8);
 #[derive(Component)]
 pub struct PageMade;
 
-/// The page of a player in a suit: the first child of the window, so that the button that closes
-/// it and the buffs lie over it. It has the plate and the controls that say something.
+/// The page of a player in a suit: the controls that say something, over the plate
+/// `GDR_TW_JOB_PLAYERWND` that the window shows for it.
 #[derive(Component)]
 pub struct TwJobPage {
-    /// How high the plate is, in the units of its file. The window grows to it.
-    height: f32,
     kindred: Entity,
     icon: Entity,
     alias: Option<Entity>,
@@ -521,7 +519,7 @@ pub fn update_target_window(
     >,
     mut rarity_icons: Query<&mut ImageNode, (With<TwRarityIcon>, Without<TwGemIcon>)>,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
-    jobs: Query<&TwJobPage>,
+    jobs: Query<(), With<TwJobPage>>,
 ) {
     let char_data = Some(&tables.character_data);
     let ui_strings = &tables.ui_strings;
@@ -538,19 +536,18 @@ pub fn update_target_window(
     // --- Plate: monsters with a class get the taller strip plate, players
     // their own short one; the window takes the size of the plate shown ---
     let rarity = rarity.filter(|_| matches!(kind, RemoteEntity::Monster));
-    let wanted = plate_for(kind, rarity.is_some(), is_cos);
-    // A player in a suit has a page whose plate is taller and covers the others.
-    let page = jobs.single().ok().filter(|_| suit_of(kind, suit).is_some());
+    // a player in a suit has the taller plate of its page, once the page is built
+    let wanted = match suit_of(kind, suit).is_some() && !jobs.is_empty() {
+        true => PLATE,
+        false => plate_for(kind, rarity.is_some(), is_cos),
+    };
     let mut size = None;
     for (plate, node, mut visibility) in &mut plates {
-        let shown = page.is_none() && plate.0 == wanted;
+        let shown = plate.0 == wanted;
         if shown {
             size = Some((node.width, node.height));
         }
         visibility.set_if_neq(shown_as(shown));
-    }
-    if let Some(page) = page {
-        size = size.map(|(width, _)| (width, px(page.height * hud_scale())));
     }
     // the middle of the window stays in the middle of the screen
     if let (Ok(mut node), Some((Val::Px(w), height))) = (root.single_mut(), size) {
@@ -666,10 +663,9 @@ pub fn bind_target_effects(
 
 // --- The page of a player in the suit of a job --------------------------------
 
-/// The plate lies in `iftargetwindow.txt` and the controls in `iftw_jobplayer_trijob2.txt`
-/// [V PK2]. The page finds its controls by their `ID`, as the original does
-/// [F OpenVSRO, e404152d5].
-const PLATE_FILE: &str = "iftargetwindow.txt";
+/// The plate is one of the window's own ([`TargetWindow`]), and the controls lie
+/// in `iftw_jobplayer_trijob2.txt` [V PK2]. The page finds them by their `ID`, as
+/// the original does [F OpenVSRO, e404152d5].
 const PLATE: &str = "GDR_TW_JOB_PLAYERWND";
 const PAGE_FILE: &str = "iftw_jobplayer_trijob2.txt";
 /// A control of the page, to find its section by.
@@ -688,7 +684,7 @@ fn suit_of(kind: &RemoteEntity, suit: Option<&WornSuit>) -> Option<Job> {
 }
 
 fn request_page_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetServer>) {
-    for file in [ENEMY_FILE, PLATE_FILE, PAGE_FILE] {
+    for file in [ENEMY_FILE, PAGE_FILE] {
         layouts.request(&asset_server, file);
     }
 }
@@ -711,7 +707,7 @@ fn remember_job_level(
     }
 }
 
-/// Builds the page when the two files have loaded. A file that does not load leaves the window as it
+/// Builds the page when its file has loaded. A file that does not load leaves the window as it
 /// is, where a player in a suit has the plate of any player.
 fn build_job_page(
     mut windows: FileWindows,
@@ -722,30 +718,23 @@ fn build_job_page(
     let Ok(root) = roots.single() else {
         return;
     };
-    let [plate, page] = [PLATE_FILE, PAGE_FILE].map(|file| layouts.get(file, &files));
-    let (Some(plate), Some(page)) = (plate, page) else {
-        let server = &windows.asset_server;
-        if [PLATE_FILE, PAGE_FILE]
-            .iter()
-            .any(|file| layouts.failed(file, server))
-        {
-            warn!("target window: {PLATE_FILE} or {PAGE_FILE} did not load; a player in a suit has the plate of any player");
+    let Some(page) = layouts.get(PAGE_FILE, &files) else {
+        if layouts.failed(PAGE_FILE, &windows.asset_server) {
+            warn!("target window: {PAGE_FILE} did not load; a player in a suit has the plate of any player");
             windows.commands.entity(root).insert(PageMade);
         }
         return;
     };
     windows.commands.entity(root).insert(PageMade);
-    let plate = section_with(plate, PLATE).and_then(|section| control(section, PLATE));
     let section = section_with(page, PAGE_CONTROL);
     let controls = [KINDRED, JOB_ICON, ALIAS, JOB_TITLE, JOB_GRADE]
         .map(|id| section.and_then(|section| control_by_id(section, id)));
-    let (Some(plate), [Some(kindred), Some(icon), Some(alias), Some(title), Some(grade)]) =
-        (plate, controls)
-    else {
-        warn!("target window: {PLATE_FILE} or {PAGE_FILE} lack the controls of the page of a player in a suit");
+    let [Some(kindred), Some(icon), Some(alias), Some(title), Some(grade)] = controls else {
+        warn!("target window: {PAGE_FILE} lacks the controls of the page of a player in a suit");
         return;
     };
 
+    // after the plates, so over them; the close button is lifted over all
     let node = (
         Name::new("Target Window Job Page"),
         Node {
@@ -756,12 +745,9 @@ fn build_job_page(
         },
         Visibility::Hidden,
         Pickable::IGNORE,
+        ChildOf(root),
     );
     let host = windows.commands.spawn(node).id();
-    windows.commands.entity(root).insert_children(0, &[host]);
-    // What is spawned later lies over what is spawned before.
-    let plate = LayoutNode::from_element(plate);
-    windows.spawn(&plate, host);
     let [(kindred, _), (icon, _)] =
         [kindred, icon].map(|control| windows.spawn(&LayoutNode::from_element(control), host));
     for picture in [kindred, icon] {
@@ -777,7 +763,6 @@ fn build_job_page(
     let [alias, title, grade] = [alias, title, grade]
         .map(|control| windows.spawn(&LayoutNode::from_element(control), host).1);
     let page = TwJobPage {
-        height: plate.rect.h as f32,
         kindred,
         icon,
         alias,
@@ -1046,7 +1031,6 @@ mod tests {
         });
         let [alias, title, grade] = [(); 3].map(|()| world.spawn(Text::default()).id());
         let page = TwJobPage {
-            height: 58.0,
             kindred,
             icon,
             alias: Some(alias),
@@ -1124,12 +1108,11 @@ mod tests {
         assert_eq!(level(&app), None);
     }
 
-    /// The real HUD opens the window for a selected player and builds the page from the two files of
-    /// the player, and a player in a suit has the level that the answer to its selection tells.
+    /// The real HUD opens the window for a selected player and builds the page over the window's
+    /// plate of the page, and a player in a suit has the level that the answer to its selection tells.
     #[test]
     fn the_page_is_built_from_the_files_and_says_the_level_of_the_answer() {
         let mut app = hud_app();
-        plant_tree(&mut app, PLATE_FILE, &[(PLATE, 1)]);
         let controls = [
             ("GDR_TWJP_KINDRED_MARK", KINDRED),
             ("GDR_TWJP_JOB_ALIAS", ALIAS),
@@ -1163,6 +1146,16 @@ mod tests {
         let page = pages.single(world).expect("the page is built");
         let said = |entity: Option<Entity>| world.get::<Text>(entity.unwrap()).unwrap().0.clone();
         assert_eq!([page.alias, page.grade].map(said), ["*Owl", "6 Grade"]);
+        let mut plates = world.query::<(&TwPlate, &Visibility)>();
+        let shown = plates
+            .iter(world)
+            .filter(|(_, shown)| **shown != Visibility::Hidden);
+        let shown: Vec<_> = shown.map(|(plate, _)| plate.0).collect();
+        assert_eq!(
+            shown,
+            [PLATE],
+            "a player in a suit has the plate of its page"
+        );
     }
 
     /// A click from one target straight on the next keeps the window: it is not
