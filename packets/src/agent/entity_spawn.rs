@@ -591,13 +591,21 @@ impl<'a, R: RefResolver> BatchFit<'a, R> {
 /// What a single spawn (0x3015) carries behind its record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SingleTail {
-    /// One byte behind everything but an item, for how it came into sight
-    /// [F OpenVSRO, e404152d5]: 1 with who stands there and 4 with who walks
-    /// in [V capture, peer vSRO].
+    /// One byte behind everything but an item, for how it came into sight:
+    /// [`Self::CAME_UP`] or [`Self::MOVED_IN`].
     Figure(u8),
     /// The drop source and, for a source of 5 or 6, the dropper's unique id
     /// [V original handler].
     Item { source: u8, dropper: Option<u32> },
+}
+
+impl SingleTail {
+    /// It was put into the world there [F OpenVSRO, e404152d5], as the 878 monsters that
+    /// stood where the vSRO server showed them alone [V capture, peer vSRO].
+    pub const CAME_UP: Self = Self::Figure(1);
+    /// It was in the world and moved into sight [F OpenVSRO, e404152d5], as the 446 monsters
+    /// that walked [V capture, peer vSRO].
+    pub const MOVED_IN: Self = Self::Figure(4);
 }
 
 /// Decode a single-spawn payload (0x3015): one record as in a group payload,

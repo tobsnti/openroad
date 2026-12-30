@@ -162,7 +162,7 @@ pub(crate) fn walkers_crossed(world: &mut World, crossed: Vec<(u32, Square)>) {
                 world.hide(session, uid);
             }
         }
-        let raw = alone(world, uid);
+        let raw = alone(world, uid, SingleTail::MOVED_IN);
         show_alone(world, &players, uid, to, raw);
     }
 }
@@ -200,7 +200,8 @@ pub(crate) fn companion_came(world: &mut World, uid: u32) {
 }
 
 pub(crate) fn came_up(world: &mut World, uid: u32, at: Position) {
-    let (players, raw) = (in_game(world), alone(world, uid));
+    let raw = alone(world, uid, SingleTail::CAME_UP);
+    let players = in_game(world);
     show_alone(world, &players, uid, square(at), raw);
 }
 
@@ -249,30 +250,21 @@ fn show_alone(
 }
 
 /// The monster, the companion, the gate or what a skill left on the ground `uid` alone, as
-/// a single spawn (0x3015). Its last byte follows its movement, 1 standing and 4 walking, as
-/// behind every monster
-/// the vSRO server spawned alone (878 of 878 standing, 446 of 446 walking)
-/// [V capture, peer vSRO]; what the byte means is [U].
-fn alone(world: &World, uid: u32) -> Bytes {
-    let (entity, walks) = if let Some(c) = world.companion(uid) {
-        (companion::entity(uid, c, world), c.walk.is_some())
+/// a single spawn (0x3015) that ends with `how` it came into sight.
+fn alone(world: &World, uid: u32, how: SingleTail) -> Bytes {
+    let entity = if let Some(companion) = world.companion(uid) {
+        companion::entity(uid, companion, world)
     } else if let Some(object) = world.skill_object(uid) {
-        (skill_object::entity(uid, object), false)
+        skill_object::entity(uid, object)
     } else if let Some(gate) = world.gate(uid) {
-        (placed::gate_entity(uid, gate), false)
+        placed::gate_entity(uid, gate)
     } else {
-        let m = world.monster(uid).expect("a placed monster");
-        let entity = monster::entity(uid, m, world);
-        (entity, m.walk.is_some())
+        let monster = world.monster(uid).expect("a placed monster");
+        monster::entity(uid, monster, world)
     };
-    let last = if walks { 4 } else { 1 };
-    write_single_spawn(
-        &entity,
-        &SingleTail::Figure(last),
-        &world.refdata().spawn_tables(),
-    )
-    .expect("a placed monster has its model's record")
-    .into()
+    write_single_spawn(&entity, &how, &world.refdata().spawn_tables())
+        .expect("a placed monster has its model's record")
+        .into()
 }
 
 /// The group spawn record of NPC, monster, companion, gate building, item or what a
@@ -548,7 +540,7 @@ fn under(world: &World, rider: &mut SpawnedEntity, mount: Mount) -> SpawnedEntit
 /// the vSRO server sent it for both [V capture, peer vSRO].
 fn single(world: &World, entity: &SpawnedEntity) -> Packet {
     let tables = world.refdata().spawn_tables();
-    let raw = write_single_spawn(entity, &SingleTail::Figure(1), &tables);
+    let raw = write_single_spawn(entity, &SingleTail::CAME_UP, &tables);
     let raw = raw.expect("a player's model (join) or a mount's, and a stall where it has one");
     Packet::SingleEntitySpawn(SingleEntitySpawn { raw: raw.into() })
 }
