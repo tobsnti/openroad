@@ -21,7 +21,7 @@ use crate::world::World;
 pub(super) fn register(r: &mut Registrar) {
     r.item_on((3, 3, 13, 15), may_use, used);
     r.timer(Stage::Timers, tend);
-    r.look(|world, uid, shown| {
+    r.companion_look(|world, uid, shown| {
         if let (Some(state), Some(potion)) = (&mut shown.state, on(world, uid)) {
             state.buffs.push(ActiveBuff {
                 ref_skill_id: potion.skill,
