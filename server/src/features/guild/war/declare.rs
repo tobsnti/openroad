@@ -13,7 +13,7 @@ use super::{are_enemies, is_at_war, shown, tell_peace, wars, War, STAKE};
 use crate::clock::unix_now;
 use crate::features::guild::codes::*;
 use crate::features::guild::master::mastered_by;
-use crate::features::guild::roster::{guild, guild_of, named, player, tell, uid_of, Guilds};
+use crate::features::guild::roster::{guild, guild_of, named, player, tell, Guilds};
 use crate::features::inventory::api::tell_gold;
 use crate::question::{self, End, Question};
 use crate::registrar::{Phases, Registrar};
@@ -76,7 +76,7 @@ fn ask(world: &mut World, uid: u32, request: GuildWarStartRequest) -> Result<(),
 /// The master of the guild `number`, if it is in the game and stands by the character
 /// `uid`.
 fn master_near(world: &World, uid: u32, number: u32) -> Option<u32> {
-    let master = uid_of(world, guild(world, number).master().member_id)?;
+    let (master, _) = world.player_of(guild(world, number).master().member_id)?;
     let at = |uid| player(world, uid).character.position;
     (distance(at(uid), at(master)) <= REACH).then_some(master)
 }

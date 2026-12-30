@@ -10,7 +10,7 @@ use packets::Packet;
 
 use crate::clock::unix_now;
 use crate::persist::Kept;
-use crate::store::Item;
+use crate::store::{AccountId, Item};
 use crate::tick::{fires, STEPS_PER_SECOND};
 use crate::world::{SessionId, World};
 
@@ -137,7 +137,6 @@ pub(super) fn tell(world: &mut World, account: u32, goods: Vec<ConsignmentChange
 
 /// The session of the account's player, if a character of it is in the game.
 fn playing(world: &World, account: u32) -> Option<SessionId> {
-    let mut players = world.players();
-    let own = players.find(|(uid, _)| world.jid(*uid) == Some(account));
-    Some(own?.1.session)
+    let session = world.session_on(AccountId(account))?;
+    world.uid(session).is_ok().then_some(session)
 }
