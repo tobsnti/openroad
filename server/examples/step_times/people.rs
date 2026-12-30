@@ -28,8 +28,14 @@ const WORN: [(u8, (u32, u32)); 8] = [
 /// The blue values of each of its things, as far as the thing can have them.
 const BLUE: [&str; 3] = ["MATTR_STR", "MATTR_INT", "MATTR_DUR"];
 
-/// Its masteries: the sword, cold and lightning, whose buffs run together.
-const MASTERIES: [u32; 3] = [257, 273, 274];
+/// All that a character wears and has learned goes by its level and by whether its party has it
+/// for the force.
+pub type Kind = (u8, bool);
+
+/// The sword, cold, and lightning or the force. The buffs of all three run together.
+fn masteries((_, force): Kind) -> [u32; 3] {
+    [257, 273, if force { 276 } else { 274 }]
+}
 
 /// No skill of the user's data has a higher number.
 const LAST_SKILL: u32 = 40_000;
@@ -43,6 +49,8 @@ pub const HP_POTIONS: u8 = BAG_START;
 pub const MP_POTIONS: u8 = HP_POTIONS + STACKS;
 pub const STACKS: u8 = 20;
 const STACK: u16 = 50;
+/// And of the scroll that calls the mercenaries of a guild.
+pub const SCROLL: u8 = MP_POTIONS + STACKS;
 
 /// The characters, each the only one of the account that has its id. What the world writes is
 /// dropped, and nobody's password is hashed, which alone takes tens of milliseconds.
@@ -106,7 +114,7 @@ impl Store for People {
 }
 
 /// Whether the character `id` is the master of its guild.
-fn leads(id: u32) -> bool {
+pub fn leads(id: u32) -> bool {
     id % GUILD == 1
 }
 
@@ -145,8 +153,9 @@ fn member(id: u32) -> Row {
     row
 }
 
-/// A Chinese swordsman of `level` with the best things that fit it, whole and full of life.
-pub fn swordsman(refdata: &RefData, level: u8) -> Character {
+/// A Chinese swordsman of `kind` with the best things that fit it, whole and full of life.
+pub fn swordsman(refdata: &RefData, kind: Kind) -> Character {
+    let (level, _) = kind;
     let best = |kind: (u32, u32)| {
         let rows = refdata.items().iter().filter(|(_, row)| {
             row.type_ids() == Some((3, 1, kind.0, kind.1))
@@ -167,6 +176,8 @@ pub fn swordsman(refdata: &RefData, level: u8) -> Character {
         let potion = refdata.item_named(&code).expect("the data has the potions");
         (first..first + STACKS).map(move |slot| Item::new(slot, potion, STACK))
     };
+    let scroll = refdata.item_named("ITEM_ETC_GUILD_CH_SOLDIER1_SCROLL");
+    let scroll = scroll.map(|scroll| Item::one(SCROLL, scroll));
     let bag = potions("HP", HP_POTIONS).chain(potions("MP", MP_POTIONS));
 
     let up = u16::from(level - 1);
@@ -177,10 +188,10 @@ pub fn swordsman(refdata: &RefData, level: u8) -> Character {
         intellect: 20 + up,
         hp: 1_000_000,
         mp: 1_000_000,
-        masteries: MASTERIES.iter().map(|id| (*id, level)).collect(),
-        skills: learned(refdata, level),
+        masteries: masteries(kind).map(|id| (id, level)).to_vec(),
+        skills: learned(refdata, kind),
         equipment: equipment.collect(),
-        bag: bag.collect(),
+        bag: bag.chain(scroll).collect(),
         ..Character::new("", 1907, 0x22, Position::at(25000, 969.0, 0.0, 1419.0))
     }
 }
@@ -199,13 +210,13 @@ fn blue(refdata: &RefData, item: Item) -> Option<Item> {
     Some(Item { blue, ..item })
 }
 
-/// All that a swordsman of `level` can have learned, each skill as high as it gets.
-fn learned(refdata: &RefData, level: u8) -> Vec<u32> {
+/// All that a swordsman of `kind` can have learned, each skill as high as it gets.
+fn learned(refdata: &RefData, kind: Kind) -> Vec<u32> {
     let mut known = BTreeMap::new();
     for row in (1..=LAST_SKILL).filter_map(|id| refdata.skill(id)) {
         let (mastery, other) = row.masteries();
         let needs = row.mastery_req().map_or(0, |(_, needs)| needs);
-        if MASTERIES.contains(&mastery) && other == 0 && needs <= u32::from(level) {
+        if masteries(kind).contains(&mastery) && other == 0 && needs <= u32::from(kind.0) {
             let best = known.entry(row.group_id()).or_insert(row);
             if row.basic_level() > best.basic_level() {
                 *best = row;
@@ -220,14 +231,15 @@ fn learned(refdata: &RefData, level: u8) -> Vec<u32> {
 pub struct Cast {
     pub skill: u32,
     pub mp: u32,
-    /// How many steps it runs on its caster, `None` for a blow.
+    /// How many steps it runs, `None` for a blow.
     pub runs: Option<u64>,
     /// How many steps later it is cast again.
     pub every: u64,
 }
 
-/// What a swordsman that has `learned` these skills casts: its blows, and its buffs. Of the
-/// buffs that take each other's place that is the one that needs most of its mastery.
+/// What a swordsman that has `learned` these skills casts: its blows, its buffs, and the circle
+/// that heals who stands in it. Of the buffs that take each other's place that is the one that
+/// needs most of its mastery.
 pub fn casts(refdata: &RefData, learned: &[u32]) -> Vec<Cast> {
     let steps = |ms: u32| u64::from(ms) * STEPS_PER_SECOND / 1000 + 1;
     let group = |id: &u32| refdata.skill(*id).map(|row| row.group_id());
@@ -245,7 +257,7 @@ pub fn casts(refdata: &RefData, learned: &[u32]) -> Vec<Cast> {
             continue;
         }
         let buff = refdata.buff(row.id());
-        let own = buff.filter(|buff| !buff.targeted && buff.area.is_none());
+        let own = buff.filter(|buff| !buff.targeted && (buff.lies || buff.area.is_none()));
         if let Some(runs) = own.and_then(|buff| buff.dura_ms) {
             let needs = row.mastery_req();
             let best = buffs.entry(row.action_overlap());

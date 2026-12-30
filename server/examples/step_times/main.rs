@@ -9,7 +9,8 @@
 //! `OPENROAD_TEXTDATA_DIR=<textdata> SRO_PK2_PATH=<folder> cargo run --release -p server
 //! --example step_times -- 100 1000 5000 10000`
 //!
-//! After `market`, `town`, `hunt` or `travel` all the players do only that.
+//! After `market`, `town`, `hunt` or `travel` all the players do only that, and after `soldiers`
+//! the master of each guild has called its mercenaries.
 
 mod bots;
 mod people;
@@ -24,6 +25,7 @@ use fastrand::Rng;
 use packets::agent::ingame::{
     InviteResponse, PartyInviteRequest, PARTY_SETUP_EXP_SHARED, PARTY_SETUP_ITEM_SHARED,
 };
+use packets::agent::inventory::ItemUseRequest;
 use packets::agent::party::PartyCreationRequest;
 use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest};
 use packets::agent::stall::StallCreateRequest;
@@ -36,7 +38,7 @@ use server::tick::STEPS_PER_SECOND;
 use server::world::{Phase, SessionId, World};
 
 use bots::{about, position, spot, Bot, Habit, Known, Spot};
-use people::{casts, swordsman, People};
+use people::{casts, leads, swordsman, Kind, People, SCROLL};
 use times::Times;
 
 /// Five minutes: then the nests are full.
@@ -55,33 +57,41 @@ const SHARES: [(Habit, usize); 4] = [
     (Habit::Travel, 10),
 ];
 
-/// How many hunt together.
+/// How many hunt together. One of them is there for the force.
 const PARTY: usize = 8;
+
+/// The type ids of a scroll that calls mercenaries, in the request to read it.
+const CALLS_SOLDIERS: u16 = 0x0E6C;
 
 /// The middle of the market place of Jangan.
 const MARKET: Position = Position::at(25000, 969.0, 0.0, 1419.0);
 
 fn main() {
-    let mut only = None;
+    let (mut only, mut soldiers) = (None, false);
     for word in std::env::args().skip(1) {
         match word.as_str() {
             "market" => only = Some(Habit::Market),
             "town" => only = Some(Habit::Town),
             "hunt" => only = Some(Habit::Hunt),
             "travel" => only = Some(Habit::Travel),
-            players => measure(players.parse().expect("a number of players"), only),
+            "soldiers" => soldiers = true,
+            players => measure(
+                players.parse().expect("a number of players"),
+                only,
+                soldiers,
+            ),
         }
     }
 }
 
-fn measure(players: usize, only: Option<Habit>) {
+fn measure(players: usize, only: Option<Habit>, soldiers: bool) {
     let shares = match only {
         Some(habit) => vec![(habit, 100)],
         None => SHARES.to_vec(),
     };
     let of = |(habit, share): &(Habit, usize)| vec![*habit; players * share / 100];
     let habits: Vec<Habit> = shares.iter().flat_map(of).collect();
-    let mut crowd = Crowd::new(&habits);
+    let mut crowd = Crowd::new(&habits, soldiers);
     (0..WARM_UP).for_each(|_| crowd.turn(&mut Times::default()));
     let mut times = Times::default();
     (0..MEASURED).for_each(|_| crowd.turn(&mut times));
@@ -115,16 +125,17 @@ struct Crowd {
 }
 
 impl Crowd {
-    /// A world five minutes old with a player for each of `habits` in it.
-    fn new(habits: &[Habit]) -> Crowd {
+    /// A world five minutes old with a player for each of `habits` in it, and with `soldiers`
+    /// at the sides of the masters of the guilds.
+    fn new(habits: &[Habit], soldiers: bool) -> Crowd {
         let refdata = refdata();
         let nests = refdata.nests.iter().map(|nest| nest.ref_id);
         let sellers: BTreeSet<u32> = nests.filter(|id| refdata.has_store(*id)).collect();
-        let levels = levels(habits);
+        let kinds = kinds(habits);
         let mut kits = BTreeMap::new();
-        let characters = (1..).zip(&levels).map(|(id, level)| {
-            let kit = kits.entry(*level);
-            let kit = kit.or_insert_with(|| swordsman(&refdata, *level));
+        let characters = (1..).zip(&kinds).map(|(id, kind)| {
+            let kit = kits.entry(*kind);
+            let kit = kit.or_insert_with(|| swordsman(&refdata, *kind));
             Character {
                 id,
                 name: format!("P{id}"),
@@ -133,14 +144,14 @@ impl Crowd {
         });
         let people = Arc::new(People::new(characters.collect()));
         let mut known = Known::default();
-        for (level, kit) in &kits {
-            known.casts.insert(*level, casts(&refdata, &kit.skills));
+        for (kind, kit) in &kits {
+            known.casts.insert(*kind, casts(&refdata, &kit.skills));
         }
 
         let mut world = World::seeded(people.clone(), refdata, 1);
         (0..AGE).for_each(|_| world.step());
         let mut chance = Rng::with_seed(1);
-        let homes = homes(&world, habits, &levels, &sellers, &mut chance);
+        let homes = homes(&world, habits, &kinds, &sellers, &mut chance);
         for (n, character) in people.all().iter_mut().enumerate() {
             let (home, room) = &homes[n];
             let room = if habits[n] == Habit::Market {
@@ -159,10 +170,14 @@ impl Crowd {
         };
         let characters = people.all().clone();
         for (n, character) in characters.iter().enumerate() {
-            crowd.enter(character, habits[n], (spot(&homes[n].0), homes[n].1));
+            let home = (spot(&homes[n].0), homes[n].1);
+            crowd.enter(character, kinds[n], habits[n], home);
             if n % 256 == 0 {
                 crowd.hear();
             }
+        }
+        if soldiers {
+            crowd.call_soldiers();
         }
         crowd.settle_down(habits);
         crowd.hear();
@@ -171,7 +186,7 @@ impl Crowd {
         crowd
     }
 
-    fn enter(&mut self, character: &Character, habit: Habit, home: (Spot, f32)) {
+    fn enter(&mut self, character: &Character, kind: Kind, habit: Habit, home: (Spot, f32)) {
         let world = &mut self.world;
         let user = format!("u{}", character.id);
         let token = world.admit(AccountId(character.id), &user);
@@ -195,9 +210,28 @@ impl Crowd {
         };
         let me = &world.player(uid).expect("it is in the game").character;
         let first = world.steps() + self.chance.u64(..90);
-        let casts = &self.known.casts[&me.level];
+        let casts = &self.known.casts[&kind];
         let bot = Bot::new((session, uid), me, casts, habit, home, first);
         self.bots.push(bot);
+    }
+
+    /// The master of each guild reads its scroll.
+    fn call_soldiers(&mut self) {
+        let world = &mut self.world;
+        for (bot, id) in self.bots.iter().zip(1..) {
+            if !leads(id) {
+                continue;
+            }
+            let read = ItemUseRequest::Simple {
+                slot: SCROLL,
+                type_id: CALLS_SOLDIERS,
+            };
+            send(world, bot.session, read.into());
+            let frames = world.take_frames(bot.session);
+            let answer = frames.iter().find(|frame| frame.opcode == 0xB04C);
+            let come = answer.is_some_and(|frame| frame.body[0] == 1);
+            assert!(come, "the soldiers of character {id} do not come");
+        }
     }
 
     /// The parties are made, and every other on the market opens a stall.
@@ -285,24 +319,25 @@ fn refdata() -> RefData {
     refdata
 }
 
-/// The level of each player. A party has one, and the parties are of all levels.
-fn levels(habits: &[Habit]) -> Vec<u8> {
+/// What each player is. A party has one level, and the parties are of all levels.
+fn kinds(habits: &[Habit]) -> Vec<Kind> {
     let mut hunters = 0;
-    let level = |(n, habit): (usize, &Habit)| {
+    let kind = |(n, habit): (usize, &Habit)| {
         if *habit != Habit::Hunt {
-            return 1 + (n * 7 % 90) as u8;
+            return (1 + (n * 7 % 90) as u8, false);
         }
+        let (party, place) = (hunters / PARTY, hunters % PARTY);
         hunters += 1;
-        5 + ((hunters - 1) / PARTY * 37 % 86) as u8
+        (5 + (party * 37 % 86) as u8, place == 0)
     };
-    habits.iter().enumerate().map(level).collect()
+    habits.iter().enumerate().map(kind).collect()
 }
 
 /// Where each player stays and how far it goes from there.
 fn homes(
     world: &World,
     habits: &[Habit],
-    levels: &[u8],
+    kinds: &[Kind],
     sellers: &BTreeSet<u32>,
     chance: &mut Rng,
 ) -> Vec<(Position, f32)> {
@@ -353,7 +388,7 @@ fn homes(
         Habit::Travel => (wilds[chance.usize(..wilds.len())], 0.0),
         Habit::Hunt => {
             if hunters % PARTY == 0 {
-                fields.push(ground(levels[n]));
+                fields.push(ground(kinds[n].0));
             }
             hunters += 1;
             (*fields.last().expect("the party has one"), 150.0)

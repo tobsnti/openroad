@@ -16,7 +16,7 @@ use server::store::{Character, Position};
 use server::tick::STEPS_PER_SECOND;
 use server::world::{SessionId, World};
 
-use crate::people::{Cast, HP_POTIONS, MP_POTIONS, STACKS};
+use crate::people::{Cast, Kind, HP_POTIONS, MP_POTIONS, STACKS};
 
 /// What a character spends its time with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,8 +68,8 @@ pub fn about(at: Spot, room: f32, chance: &mut Rng) -> Spot {
 /// What the players know of the world without asking it.
 #[derive(Default)]
 pub struct Known {
-    /// What a character of each level casts.
-    pub casts: BTreeMap<u8, Vec<Cast>>,
+    /// What a character of each kind casts.
+    pub casts: BTreeMap<Kind, Vec<Cast>>,
     /// The monsters by square of the map.
     monsters: HashMap<(i32, i32), Vec<(u32, Spot)>>,
     /// What lies on the ground for each account.
