@@ -765,6 +765,9 @@ dead, or when the character still lives when the time is up. Whoever dies there 
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
 
+For some trials the NPC hands over snares. Who steps into one there is not caught: it stands still
+for a while (`stands` in `quest_trials.tsv`), and the snare is gone.
+
 If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character has to kill it in
 Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
 without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene

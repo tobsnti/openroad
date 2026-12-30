@@ -64,7 +64,7 @@ pub(super) fn refused(why: (u16, Vec<u8>)) -> [(u16, Vec<u8>); 2] {
 
 /// The client shows that an item of a quest cannot be used now, of which the quest says
 /// nothing.
-fn cannot() -> (u16, Vec<u8>) {
+pub(super) fn cannot() -> (u16, Vec<u8>) {
     let text = "UIIT_MSG_QUEST_ERR_CANNOT_USE_ITEM".to_owned();
     wire(QuestNotice { text })
 }

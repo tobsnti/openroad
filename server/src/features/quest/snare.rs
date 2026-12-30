@@ -3,8 +3,9 @@
 //! Idea: a snare is what a skill leaves on the ground ([`SkillObject`]). It looks around it every
 //! 0.3 s. A living monster that the skill is for springs it, unless it fights someone else than
 //! who laid it. What comes of that is the tool's ([`super::tools`]), and only if something does
-//! the monster is gone, which is no death. The snare goes in any case, and also when its time is
-//! up or its owner dead, too far away or on its way to another place. Nobody has two of them
+//! the monster is gone, which is no death. In a snare for a trial ([`super::trial`]) it stands
+//! still for a while instead. The snare goes in any case, and also when its time is up or its
+//! owner dead, too far away or on its way to another place. Nobody has two of them
 //! [F OpenVSRO, e404152d5].
 
 use packets::agent::pet::MonsterCaught;

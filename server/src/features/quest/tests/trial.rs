@@ -3,14 +3,15 @@
 use packets::agent::ingame::{BODY_STATE_BERSERK, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE};
 use packets::agent::scene::QuestScene;
 
-use super::tools::{bag, SKIN, TOOL as LETTER};
+use super::snare::{ITEM, LIES};
+use super::tools::{bag, cannot, refused, uses, SKIN, TOOL as LETTER};
 use super::*;
-use crate::features::testing::arrive;
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
+use crate::features::testing::{arrive, fight, row};
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
-use crate::quests::tests::{given_ghost, given_trial};
+use crate::quests::tests::{given_ghost, given_snares, given_trial};
 use crate::store::{Item, Position};
 
 /// The foe of the hero, and who comes to help it.
@@ -49,7 +50,12 @@ fn go(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
 
 /// The hero has come into the trial just now.
 fn inside() -> (World, SessionId, u32) {
-    let (mut world, s, _) = candidate(with_world(given_trial()));
+    inside_of(with_world(given_trial()))
+}
+
+/// The same with the trial of the `refdata`.
+fn inside_of(refdata: RefData) -> (World, SessionId, u32) {
+    let (mut world, s, _) = candidate(refdata);
     go(&mut world, s);
     let uid = arrive(&mut world, s);
     frames(&mut world, s);
@@ -105,6 +111,34 @@ fn who_kills_the_foe_passes_the_trial() {
     assert_eq!(told(&mut world, s, 2), [time_left(1)]);
     assert_eq!(wins(&mut world, s, uid), passed());
     comes_back(&mut world, s);
+}
+
+/// The snare is gone then, but the wolf is not caught. The snares that are left are of no use
+/// when the trial is over.
+#[test]
+fn the_foe_stands_still_in_a_snare() {
+    let mut refdata = with_world(given_snares());
+    refdata.add_items(&row(161, &ITEM)).unwrap();
+    fight::learn(&mut refdata, &LIES.replace("1937", "5854"));
+    let (mut world, s, uid) = inside_of(refdata);
+    uses(&mut world, s);
+    assert_eq!(world.skill_objects().count(), 1);
+    assert_eq!(bag(&world, uid), [(LETTER, 2)]);
+
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    assert_eq!(world.skill_objects().count(), 0);
+    let wolf = foes(&world, WOLF)[0];
+    let still = world.monster(wolf).unwrap().still_until - world.steps();
+    assert!(
+        (8 * STEPS_PER_SECOND..=10 * STEPS_PER_SECOND).contains(&still),
+        "{still}"
+    );
+    assert!(frames(&mut world, s)
+        .iter()
+        .all(|(opcode, _)| *opcode != 0x330F));
+
+    assert_eq!(wins(&mut world, s, uid), passed());
+    assert_eq!(uses(&mut world, s), refused(cannot()));
 }
 
 /// Weasels come for the first half of the time, one every ten seconds.

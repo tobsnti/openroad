@@ -296,13 +296,13 @@ fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
 /// The soldier hands over the letter for it.
 const TRIAL: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t9\t9\t2\t-\t\
     MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 5 6\tMOB_CH_GYO 25000 900 0 1400 0 0\t10\t1\t\
-    10\t11\t-\tITEM_QNO_CH_SOLDIER_EA1_1_01\t-\n";
+    10\t11\t-\tITEM_QNO_CH_SOLDIER_EA1_1_01\t-\t-\n";
 
 /// Another, where the wolf is a ghost. A scene comes first, and who kills the wolf in Berserk
 /// has a skin instead of the letter.
 const GHOST: &str = "QNO_CH_SOLDIER_EA1_1\t1\t2\t8\t-\t9\t2\tROC\t\
     MOB_EU_BARUSWOLF_CLON 25000 900 0 1400 0 0\t-\t0\t1\t10\t-\t11\t\
-    ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02\n";
+    ITEM_QNO_CH_SOLDIER_EA1_1_01\tITEM_QNO_CH_SOLDIER_EA1_1_02\t-\n";
 
 /// The three where the soldier sends the hero into that trial.
 pub(crate) fn given_trial() -> RefData {
@@ -312,6 +312,12 @@ pub(crate) fn given_trial() -> RefData {
 /// The three where he sends it to the ghost.
 pub(crate) fn given_ghost() -> RefData {
     with_trial(GHOST).unwrap()
+}
+
+/// The three where he hands over three snares for that trial, in which who steps into one
+/// stands still for ten seconds.
+pub(crate) fn given_snares() -> RefData {
+    with_trial(&TRIAL.replace("_01\t-\t-\n", "_01=3\t-\t10\n")).unwrap()
 }
 
 fn with_trial(trial: &str) -> Result<RefData, String> {
@@ -1125,6 +1131,7 @@ fn the_list_says_what_a_trial_is() {
         calm: None,
         takes: vec![(3950, 1)],
         gives: Vec::new(),
+        stands: 0,
     };
     assert_eq!(quest.trial(), Some((1, &trial)));
 
@@ -1133,6 +1140,7 @@ fn the_list_says_what_a_trial_is() {
         ("\t10\t11\t", "\t10\t12\t"),
         ("MOB_CH_GYO 25000", "MOB_CH_NOBODY 25000"),
         ("1400 5 6", "1400 5"),
+        ("\t-\t-\n", "\t-\tten\n"),
     ] {
         assert!(TRIAL.contains(said), "{said}");
         let read = with_trial(&TRIAL.replace(said, instead));
