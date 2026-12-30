@@ -497,11 +497,13 @@ impl Plugin for PlayerPlugin {
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
             )
-            // A ground click made mid-cast is parked by the click emitter and
-            // written here once the body is free (see `motion_lock`).
+            // A ground click made mid-cast or mid-blow is parked by the click
+            // emitter and written here once the body is free (see `motion_lock`).
+            // An arrow pressed after it leads elsewhere.
             .add_systems(
                 Update,
                 motion_lock::release_held_move_order
+                    .before(steer::steer)
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead)),
             );
@@ -877,9 +879,10 @@ pub(crate) struct OneShotAttack(pub(crate) ClipPriority);
 ///
 /// **Stated deviation (ADR 0009):** a blow lets go as well, of one that `stood` and
 /// sets off, and so do a flinch and the bow for an item: the run blends out the rest.
-/// What the original shows then is not known. Here the body slid on upright until the
-/// blow was over, for 1.2 s. Who strikes while it is still on its way to its place
-/// keeps the blow.
+/// The original plays a blow to its end, and the player sets off only then, here as
+/// there ([`motion_lock`]). But the server sends others off sooner, and their bodies
+/// slid on upright until the blow was over, for 1.2 s. Who strikes while it is still on
+/// its way to its place keeps the blow.
 fn holds_the_body(running: ClipPriority, finished: bool, stood: bool, gait: Gait) -> bool {
     let moves = gait != Gait::Standing;
     let left = match running {
@@ -970,7 +973,7 @@ pub(crate) type CastingWrappers<'w, 's> = Query<
     'w,
     's,
     (
-        Option<&'static OneShotAttack>,
+        Option<Ref<'static, OneShotAttack>>,
         Has<ChargingCast>,
         Has<KnockedDown>,
     ),
@@ -3211,8 +3214,11 @@ mod test {
             // the body wrapper is a CHILD of the owner, as it is in the game
             let owner = world.spawn_empty().add_child(wrapper).id();
             let mut children = world.query::<&Children>();
-            let mut casting =
-                world.query::<(Option<&OneShotAttack>, Has<ChargingCast>, Has<KnockedDown>)>();
+            let mut casting = world.query::<(
+                Option<Ref<OneShotAttack>>,
+                Has<ChargingCast>,
+                Has<KnockedDown>,
+            )>();
             let (children, casting) = (children.query(&world), casting.query(&world));
             is_mid_cast(owner, &children, &casting)
         }
