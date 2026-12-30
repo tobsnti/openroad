@@ -25,11 +25,13 @@ pub struct Place {
     pub offset: Vec3,
     /// The model whose directions and size the offset has, if not those of the world.
     pub of: Option<Entity>,
+    /// And so far up.
+    pub lifted: f32,
 }
 
 impl Place {
     fn now(&self, places: &Query<&GlobalTransform>) -> Option<Vec3> {
-        let mut offset = self.offset * SRO_MIRROR;
+        let mut offset = self.offset * SRO_MIRROR + Vec3::Y * self.lifted;
         if let Some(body) = self.of {
             let (size, rotation, _) = places.get(body).ok()?.to_scale_rotation_translation();
             offset = rotation * (offset * size.abs());
@@ -93,10 +95,6 @@ fn between([from, to]: [f32; 2]) -> f32 {
 }
 
 impl Shot {
-    fn is_model(&self) -> bool {
-        self.row.efp_path.ends_with(".bsr")
-    }
-
     /// Where it begins, how it is turned there, and its way if it has one. `None` if who it
     /// begins at or goes to has gone.
     fn leaves(&self, places: &Query<&GlobalTransform>) -> Option<(Transform, Option<Flight>)> {
@@ -113,7 +111,7 @@ impl Shot {
         };
         let way = to.map_or(Vec3::ZERO, |to| to - from);
         let rotation = match (self.goal, self.row.cut) {
-            _ if self.is_model() => facing(way),
+            _ if self.row.is_model() => facing(way),
             (Goal::Down(_), _) => Quat::from_rotation_x(-FRAC_PI_2),
             (_, Some(Cut::Rolled(cut))) => {
                 looks * Quat::from_xyzw(cut.x, -cut.y, -cut.z, cut.w)
@@ -136,7 +134,7 @@ impl Shot {
                 speed: between(self.row.speed),
                 flown: 0.0,
                 bow,
-                turns: self.is_model() && lean != 0.0,
+                turns: self.row.is_model() && lean != 0.0,
             }
         });
         let place = Transform::from_translation(from).with_rotation(rotation);
@@ -175,8 +173,8 @@ pub(super) fn launch(
         if let Some(arrow) = shot.arrow.take() {
             object.insert(arrow);
         }
-        if let [millis @ 1.., _] = shot.row.fade {
-            object.insert(EffectFade::into_sight(millis as f32 / 1000.0));
+        if shot.row.fades_in() > 0.0 {
+            object.insert(EffectFade::into_sight(shot.row.fades_in()));
         }
         if let Some(flight) = flight {
             object.remove::<(HeldFor, OverHead, AimedBoneEffect)>();
@@ -220,13 +218,12 @@ pub(super) fn fly(
             let looks = looks.unwrap_or(place.rotation);
             spawn_impact_effect(&mut commands, &asset_server, burst, looks, flight.to, 0.0);
         }
-        let [millis, then] = row.fade;
         let mut arrived = commands.entity(object);
         arrived.remove::<Flight>();
-        match then {
+        match row.fade[1] {
             ..0 => arrived.despawn(),
             0 => ends.play_out(object, &mut commands),
-            _ => ends.fade(object, millis as f32 / 1000.0, &mut commands),
+            millis => ends.fade(object, millis as f32 / 1000.0, &mut commands),
         }
     }
 }

@@ -15,7 +15,7 @@ use crate::plugins::player::Player;
 
 /// An effect this far over the top of the character that it is on.
 #[derive(Component)]
-pub struct OverHead(f32);
+pub struct OverHead(pub f32);
 
 /// Keeps `effect`, which is on a bone, the body or the character, where its row says.
 pub fn hold(effect: &mut EntityCommands, emission: &SkillEmission) {
@@ -32,16 +32,44 @@ pub fn hold(effect: &mut EntityCommands, emission: &SkillEmission) {
     }
 }
 
-/// An effect that its character lets go of after a while: it plays out then.
+/// An object that a character gets after a while. It is with who casts until then.
+#[derive(Component)]
+pub struct HeldFrom {
+    pub wait: Timer,
+    /// The character, or the bone of it, that gets it.
+    pub on: Entity,
+}
+
+pub(super) fn take(
+    time: Res<Time>,
+    mut objects: Query<(Entity, &mut HeldFrom)>,
+    bones: Query<(), With<GlobalTransform>>,
+    mut commands: Commands,
+) {
+    for (object, mut held) in &mut objects {
+        if !held.wait.tick(time.delta()).is_finished() {
+            continue;
+        }
+        let mut object = commands.entity(object);
+        if bones.contains(held.on) {
+            object.remove::<HeldFrom>();
+            object.insert((ChildOf(held.on), Visibility::Inherited));
+        } else {
+            object.despawn();
+        }
+    }
+}
+
+/// An object that its character lets go of after a while: a model goes, an effect plays out.
 #[derive(Component)]
 pub struct HeldFor {
     time: Timer,
-    /// The seconds in which it goes out of sight, if it does so.
-    fade: f32,
+    /// The seconds in which an effect goes out of sight, 0 if it does not. A model has none.
+    fade: Option<f32>,
 }
 
 impl HeldFor {
-    pub fn new(seconds: f32, fade: f32) -> Self {
+    pub fn new(seconds: f32, fade: Option<f32>) -> Self {
         Self {
             time: Timer::from_seconds(seconds, TimerMode::Once),
             fade,
@@ -64,12 +92,16 @@ pub(super) fn let_go(
         if !held.time.tick(time.delta()).is_finished() {
             continue;
         }
+        let Some(fade) = held.fade else {
+            commands.entity(effect).despawn();
+            continue;
+        };
         commands.entity(effect).remove::<HeldFor>();
         if !plays_once {
             ends.play_out(effect, &mut commands);
         }
-        if held.fade > 0.0 {
-            ends.fade(effect, held.fade, &mut commands);
+        if fade > 0.0 {
+            ends.fade(effect, fade, &mut commands);
         }
     }
 }

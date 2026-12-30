@@ -173,6 +173,18 @@ pub struct SkillEmission {
     pub fade: [i32; 2],
 }
 
+impl SkillEmission {
+    /// Its object is a model, not an effect.
+    pub fn is_model(&self) -> bool {
+        self.efp_path.ends_with(".bsr")
+    }
+
+    /// The seconds in which it comes into sight.
+    pub fn fades_in(&self) -> f32 {
+        self.fade[0].max(0) as f32 / 1000.0
+    }
+}
+
 /// The way of a flying object over the straight line to its target, which is half a sine
 /// (`MOV_UPR` in col 14, `Param` in col 15) [F OpenVSRO, e404152d5].
 #[derive(Debug, Clone, Copy, PartialEq)]

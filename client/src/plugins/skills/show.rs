@@ -8,8 +8,9 @@ use super::cast::{
     wind_up, OneShotCastEffect, SkillSwingStarted, EMISSION_LINGER_SECS, SRO_MIRROR,
 };
 use super::flight::{Arrow, Goal, Place, Shot};
-use super::hold::{hold, HeldFor, HeldFrom};
+use super::hold::{hold, HeldFor, HeldFrom, OverHead};
 use super::sounds::sound_in;
+use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilleffect::{Cut, EffectPhase, SkillEmission, SkillEntry};
 use crate::commands::SkeletonBinding;
 use crate::plugins::camera::shake::shake_in;
@@ -27,7 +28,7 @@ const TRAIL_SHOWS_SECS: f32 = 3.0;
 
 /// The characters, down to their bones.
 #[derive(SystemParam)]
-pub struct Bodies<'w, 's> {
+pub(super) struct Bodies<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     skeletons: Query<'w, 's, &'static SkeletonBinding>,
     heads: Query<'w, 's, Head>,
@@ -35,6 +36,26 @@ pub struct Bodies<'w, 's> {
 }
 
 impl Bodies<'_, '_> {
+    /// The place `offset` off the bone `name` of `character`, in the directions of its model.
+    pub(super) fn place(&self, character: Entity, name: &Option<String>, offset: Vec3) -> Place {
+        let model = self.model(character);
+        Place {
+            on: self.part(model, name),
+            offset,
+            of: Some(model),
+            lifted: 0.0,
+        }
+    }
+
+    /// Where at `target` the object of `row` lands.
+    pub(super) fn aim(&self, target: Entity, row: &SkillEmission) -> Place {
+        let mut aim = self.place(target, &row.target_bone, row.target_offset);
+        if let (true, Ok(target)) = (row.over_target, self.heads.get(target)) {
+            aim.lifted = target.top();
+        }
+        aim
+    }
+
     /// The model of a character, or the character itself while it has none.
     fn model(&self, character: Entity) -> Entity {
         let parts = self.children.get(character).into_iter().flatten();
@@ -98,26 +119,6 @@ impl Cast<'_> {
         ends.filter(|&end| end >= begin).fold(over, f32::min)
     }
 
-    fn at_caster(&self, bone: &Option<String>, offset: Vec3) -> Place {
-        let model = self.swing.wrapper;
-        Place {
-            on: self.bodies.part(model, bone),
-            offset,
-            of: Some(model),
-            lifted: 0.0,
-        }
-    }
-
-    fn at_target(&self, bone: &Option<String>, offset: Vec3) -> Place {
-        let model = self.bodies.model(self.target);
-        Place {
-            on: self.bodies.part(model, bone),
-            offset,
-            of: Some(model),
-            lifted: 0.0,
-        }
-    }
-
     /// Off the feet of the target in the directions of the world, whichever way it looks.
     fn beside_target(&self, offset: Vec3) -> Place {
         Place {
@@ -128,51 +129,123 @@ impl Cast<'_> {
         }
     }
 
-    /// Where a blow meets its target, on the side of the caster.
+    /// Where a blow meets its target, on the side of the caster. In the source that is a point
+    /// on the caster himself, which it seems to be by mistake.
     fn where_hit(&self) -> Place {
         let bodies = self.bodies;
         let feet = |who| bodies.heads.get(who).map(|who| who.feet.translation());
         let way = feet(self.swing.owner).and_then(|caster| Ok(caster - feet(self.target)?));
-        let way = way.unwrap_or_default().with_y(0.0).normalize_or_zero();
         let target = bodies.fighters.get(self.target).ok();
         let body = target.and_then(|target| target.effects(self.tables));
-        let off = body.map_or(Vec3::ZERO, |body| {
-            way * body.hit_reach + Vec3::Y * body.hit_height
-        });
-        self.beside_target(off * SRO_MIRROR)
+        let off = body.map(|body| body.met_from(way.unwrap_or_default()));
+        self.beside_target(off.unwrap_or_default() * SRO_MIRROR)
     }
 
     /// Where the object of `row` begins and goes once it leaves the caster. `None` if he
-    /// holds it.
+    /// holds it, or his target does.
     fn way(&self, row: &SkillEmission) -> Option<(Place, Goal)> {
-        let own = self.at_caster(&row.start_bone, row.start_offset);
-        let mut aim = self.at_target(&row.target_bone, row.target_offset);
-        if let (true, Ok(target)) = (row.over_target, self.bodies.heads.get(self.target)) {
-            aim.lifted = target.top();
-        }
+        let Self { swing, bodies, .. } = *self;
+        let own = || bodies.place(swing.owner, &row.start_bone, row.start_offset);
+        let aim = || bodies.aim(self.target, row);
         Some(match row.act_type.as_str() {
-            "AT_MOV_OPTION" => (own, row.away.map_or(Goal::To(aim), Goal::Away)),
-            way if way.starts_with("AT_MOV") => (own, Goal::To(aim)),
+            way if way.starts_with("AT_MOV") => {
+                (own(), row.away.map_or_else(|| Goal::To(aim()), Goal::Away))
+            }
             "AT_SOURCE" => {
-                let from = self.at_target(&row.start_bone, row.start_offset);
-                let to = self.at_caster(&row.target_bone, row.target_offset);
-                (from, Goal::To(to))
+                let from = bodies.place(self.target, &row.start_bone, row.start_offset);
+                (from, Goal::To(bodies.aim(swing.owner, row)))
             }
             "AT_TARGET" if row.speed[1] > 0.0 => {
-                let [from, to] =
-                    [row.start_offset, row.target_offset].map(|off| self.beside_target(off));
-                (from, Goal::Down(to))
+                let [from, to] = [row.start_offset, row.target_offset];
+                (self.beside_target(from), Goal::Down(self.beside_target(to)))
             }
-            "AT_TARGET" => (aim, Goal::Stays),
+            "AT_TARGET" => (aim(), Goal::Stays),
             "AT_DMG_POS" => (self.where_hit(), Goal::Stays),
-            "AT_STOP" => (own, Goal::Stays),
+            "AT_STOP" => (own(), Goal::Stays),
             _ => return None,
         })
+    }
+
+    /// The object of `row`, which shows from `begin` on. It is with the caster until then.
+    fn object<'a>(
+        &self,
+        row: &SkillEmission,
+        begin: f32,
+        flies: bool,
+        assets: &AssetServer,
+        commands: &'a mut Commands,
+    ) -> EntityCommands<'a> {
+        let path = &row.efp_path;
+        let mut object = commands.spawn((
+            Name::new(format!("skill effect: {path}")),
+            Transform::default(),
+            Visibility::Hidden,
+            ChildOf(self.swing.wrapper),
+        ));
+        if row.is_model() {
+            let model = assets.load(format!("data://{path}"));
+            object.insert((UnloadedResource(model), MirroredResource));
+            if row.act_type == "AT_TARGET" && !flies {
+                object.insert(TimedEffect::new(begin + EMISSION_LINGER_SECS));
+            }
+            return object;
+        }
+        let handle: Handle<JMXVEFF> = assets.load(format!("particles://{path}"));
+        object.insert(DelayedEffect {
+            handle: handle.clone(),
+            timer: Timer::from_seconds(begin, TimerMode::Once),
+        });
+        if row.act_type != "AT_LOOP" && !flies {
+            let once = OneShotCastEffect {
+                handle,
+                start_delay: begin,
+            };
+            object.insert((OneShotEffect, once));
+            object.insert(TimedEffect::new(begin + EMISSION_LINGER_SECS));
+        }
+        object
+    }
+
+    /// Gives `object` to who holds it.
+    fn give(&self, object: &mut EntityCommands, row: &SkillEmission, begin: f32) {
+        let wait = Timer::from_seconds(begin, TimerMode::Once);
+        if row.act_type == "AT_TARGET_F" {
+            let model = self.bodies.model(self.target);
+            object.insert((
+                Transform::from_translation(row.target_offset),
+                HeldFrom {
+                    wait,
+                    on: self.bodies.part(model, &row.target_bone),
+                },
+            ));
+            if row.over_target {
+                object.insert(OverHead(row.target_offset.y));
+            }
+            return;
+        }
+        let on = self.bodies.part(self.swing.wrapper, &row.start_bone);
+        let place = Transform::from_translation(row.start_offset).with_rotation(row.turn);
+        object.insert((place, HeldFrom { wait, on }));
+        hold(object, row);
+        if row.fades_in() > 0.0 {
+            object.insert(EffectFade::into_sight(row.fades_in()));
+        }
+    }
+
+    /// For how long the object of `row` is the caster's, `None` if it goes by itself.
+    fn held_for(&self, row: &SkillEmission, begin: f32) -> Option<HeldFor> {
+        let fades = (!row.is_model()).then(|| row.fades_in());
+        let is_his = match row.act_type.as_str() {
+            "AT_LOOP" => true,
+            "AT_ONE_FOLLOW" | "AT_STOP" | "AT_DMG_POS" => fades != Some(0.0),
+            _ => false,
+        };
+        is_his.then(|| HeldFor::new(self.ends_at(row, begin), fades))
     }
 }
 
 /// Starts all that a skill shows and sounds like, each row of it at its time.
-pub fn spawn_cast_effects(
+pub(super) fn spawn_cast_effects(
     mut started: MessageReader<SkillSwingStarted>,
     tables: Res<Tables>,
     bodies: Bodies,
@@ -214,50 +287,58 @@ pub fn spawn_cast_effects(
         // What the caster holds that a later row can send off.
         let mut held: Vec<(u8, Entity)> = Vec::new();
         for row in &entry.emissions {
-            let Some(begin) = cast.begins_at(row.phase, row.start_event) else {
-                continue;
-            };
-            let begin = begin + row.mov_delay_ms as f32 / 1000.0;
             // The cut of a blow that names no angle does not show.
             if row.act_type == "AT_DMG_POS" && !matches!(row.cut, Some(Cut::Rolled(_))) {
                 continue;
             }
-            let wait = Timer::from_seconds(begin, TimerMode::Once);
+            let Some(begin) = cast.begins_at(row.phase, row.start_event) else {
+                continue;
+            };
+            let begin = begin + row.mov_delay_ms as f32 / 1000.0;
             let arrow = |fades_in| Arrow {
                 tail: entry.aniset.arrow_tail.clone(),
                 force: entry.aniset.arrow_force.clone(),
                 fades_in,
             };
             let way = cast.way(row);
-            let shot = way.map(|(from, goal)| Shot {
-                wait: wait.clone(),
-                caster: swing.wrapper,
-                from,
-                goal,
-                row: row.clone(),
-                arrow: row.arrow.then(|| arrow(0.0)),
-                shakes_view,
-            });
-
-            let sent = held.iter().position(|&(id, _)| row.sends != 0 && id == row.sends);
-            if let (Some(sent), Some(shot)) = (sent, shot.as_ref()) {
-                let mut sent = commands.entity(held.remove(sent).1);
-                sent.remove::<(HeldFor, TimedEffect)>();
-                sent.insert(shot_again(shot));
-                continue;
-            }
-
-            let is_model = row.efp_path.ends_with(".bsr");
-            let mut object = commands.spawn(Name::new(format!("skill effect: {}", row.efp_path)));
-            let effect = asset_server.load(format!("particles://{}", row.efp_path));
-            if is_model {
-                let model = asset_server.load(format!("data://{}", row.efp_path));
-                object.insert((UnloadedResource(model), MirroredResource, Visibility::Hidden));
+            let flies = way.is_some_and(|(_, goal)| !matches!(goal, Goal::Stays));
+            let copies = if row.act_type == "AT_TARGET" {
+                row.times
             } else {
-                object.insert(DelayedEffect {
-                    handle: effect.clone(),
-                    timer: wait.clone(),
+                1
+            };
+            for _ in 0..copies {
+                let shot = way.map(|(from, goal)| Shot {
+                    wait: Timer::from_seconds(begin, TimerMode::Once),
+                    caster: swing.wrapper,
+                    from,
+                    goal,
+                    row: row.clone(),
+                    arrow: row.arrow.then(|| arrow(0.0)),
+                    shakes_view,
                 });
+                let sent = held.iter().position(|&(id, _)| id == row.sends);
+                if let (Some(sent), Some(shot)) = (sent, shot) {
+                    let mut sent = commands.entity(held.remove(sent).1);
+                    sent.remove::<(HeldFor, HeldFrom)>().insert(shot);
+                    continue;
+                }
+
+                let mut object = cast.object(row, begin, flies, &asset_server, &mut commands);
+                if let Some(held) = cast.held_for(row, begin) {
+                    object.insert(held);
+                }
+                if let Some(shot) = shot {
+                    object.insert(shot);
+                    continue;
+                }
+                cast.give(&mut object, row, begin);
+                if row.arrow {
+                    object.insert(arrow(TRAIL_SHOWS_SECS));
+                }
+                if row.id != 0 {
+                    held.push((row.id, object.id()));
+                }
             }
         }
     }
