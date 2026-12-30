@@ -706,6 +706,12 @@ dev_tools: false
 # and dev_tools off to profile the shipping configuration
 # (docs/perf-baselines.md). Restart-only, same reason as above.
 diagnostics: false
+# Europe on a PK2 without European player rows: the data's usableresobjiddata.txt
+# names the ids 14875..=14900 as creatable, but characterdata has no rows for
+# them. true (default) adds them from the Chinese row of the same sex; a PK2
+# that has the rows is not touched. false: Europe stays greyed out there.
+# Restart-only: the tables are read once, at loading.
+fill_european_players: true
 # CPU-side engine knobs for few-core machines. Both default to Bevy's own
 # choice; see docs/perf-remote.md ("Emulating a small CPU") for how they
 # measured. Restart-only.

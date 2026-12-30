@@ -137,6 +137,11 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                changing it later is a scene switch, not a setting",
     },
     SettingsGroup {
+        field: "fill_european_players",
+        liveness: Liveness::Restart,
+        note: "read once by load_tables when the tables are read (textdata.rs)",
+    },
+    SettingsGroup {
         field: "diagnostics",
         liveness: Liveness::Restart,
         note: "the measurement tier split out of dev_tools: main.rs registers \
