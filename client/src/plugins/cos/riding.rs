@@ -34,6 +34,7 @@ use packets::identity::Service;
 use crate::net::out::NetOut;
 use crate::plugins::net::character_info::MovementSpeed;
 use crate::plugins::net::entities::{NeedsGroundSnap, NetworkEntities, RemoteMovement};
+use crate::plugins::player::hands::EmptyHands;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 
 use super::{ActiveCosList, CosCommand, CosEntity, RiderOf, RiderState};
@@ -147,8 +148,8 @@ fn seat_offset(
 /// that defines "is this a held item" everywhere in the tree.
 const HAND_BONE: &str = "Hand";
 
-/// Hide a rider's held items (weapon, shield) while mounted, as the original
-/// does, and restore them on dismount.
+/// Hide a character's held items (weapon, shield) in the saddle and as long as it
+/// has [`EmptyHands`], as the original does, and restore them after that.
 ///
 /// Held items are the only attachments parented to a *bone* — armor and
 /// clothes attach to the body wrapper instead — so "parent is a `Bone` whose
@@ -159,7 +160,7 @@ const HAND_BONE: &str = "Hand";
 ///
 /// Change-driven, covering the two cases a plain `RiderOf` reaction would
 /// miss: attachments resolve over several frames, and a player can equip while
-/// mounted. So it reacts to (a) a character mounting or dismounting — that
+/// mounted. So it reacts to (a) a change of either on a character — that
 /// character's held items are re-evaluated — and (b) any newly spawned
 /// attachment — its owning character's state decides. It used to poll instead,
 /// walking the whole subtree (every bone and mesh part) of every player AND
@@ -169,24 +170,25 @@ const HAND_BONE: &str = "Hand";
 /// The inventory paper-doll is unaffected: it renders its own
 /// `PaperDollClone`, which is neither a `Player` nor a `RemoteEntity`.
 #[allow(clippy::type_complexity)]
-pub fn hide_held_items_while_mounted(
+pub fn hide_held_items(
     characters: Query<
-        Has<RiderOf>,
+        (Has<RiderOf>, Has<EmptyHands>),
         Or<(
             With<Player>,
             With<crate::plugins::net::entities::RemoteEntity>,
         )>,
     >,
-    mounted_now: Query<Entity, Added<RiderOf>>,
+    hidden_now: Query<Entity, Or<(Added<RiderOf>, Added<EmptyHands>)>>,
     mut dismounted: RemovedComponents<RiderOf>,
+    mut filled: RemovedComponents<EmptyHands>,
     new_attachments: Query<Entity, Added<crate::commands::SpawnedFromResource>>,
     parents: Query<&ChildOf>,
     children: Query<&Children>,
     mut attachments: Query<(&ChildOf, &mut Visibility), With<crate::commands::SpawnedFromResource>>,
     bones: Query<&Name, With<crate::commands::Bone>>,
 ) {
-    let wanted = |mounted: bool| {
-        if mounted {
+    let wanted = |(rides, empty_hands): (bool, bool)| {
+        if rides || empty_hands {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -199,16 +201,17 @@ pub fn hide_held_items_while_mounted(
             .is_ok_and(|name| name.as_str().contains(HAND_BONE))
     };
 
-    // (a) mount state changed: re-evaluate that character's held items
-    let changed: Vec<Entity> = mounted_now.iter().chain(dismounted.read()).collect();
+    // (a) one of the two changed: re-evaluate that character's held items
+    let shown_again = dismounted.read().chain(filled.read());
+    let changed: Vec<Entity> = hidden_now.iter().chain(shown_again).collect();
     for character in changed {
-        let Ok(mounted) = characters.get(character) else {
+        let Ok(state) = characters.get(character) else {
             continue; // despawned, or not a character
         };
         for descendant in children.iter_descendants(character) {
             if let Ok((parent, mut visibility)) = attachments.get_mut(descendant) {
                 if is_held(parent) {
-                    visibility.set_if_neq(wanted(mounted));
+                    visibility.set_if_neq(wanted(state));
                 }
             }
         }
@@ -225,8 +228,8 @@ pub fn hide_held_items_while_mounted(
         let owner = parents
             .iter_ancestors(attachment)
             .find_map(|ancestor| characters.get(ancestor).ok());
-        if let Some(mounted) = owner {
-            visibility.set_if_neq(wanted(mounted));
+        if let Some(state) = owner {
+            visibility.set_if_neq(wanted(state));
         }
     }
 }
