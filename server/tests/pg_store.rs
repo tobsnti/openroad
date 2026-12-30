@@ -329,7 +329,18 @@ fn it_keeps_what_a_pet_carries(store: AnyStore) {
         name: "pets",
         key: 1,
         columns: &[
-            "serial", "number", "ref_id", "name", "is_out", "ends", "settings", "hp", "exp", "hgp",
+            "serial",
+            "number",
+            "ref_id",
+            "name",
+            "is_out",
+            "ends",
+            "settings",
+            "hp",
+            "exp",
+            "hgp",
+            "potion",
+            "potion_ends",
         ],
         unique: &["number"],
     };
@@ -345,6 +356,8 @@ fn it_keeps_what_a_pet_carries(store: AnyStore) {
             360_u64.into(),
             0_u64.into(),
             10_000_u64.into(),
+            0_u64.into(),
+            0_u64.into(),
         ];
         (&PETS, pet)
     });
