@@ -14,7 +14,7 @@ use sro_textdata::{LoadError, Table};
 use super::{
     Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial, Visit, HEARTS,
 };
-use crate::gameworld::SHRINES;
+use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
 use crate::store::Position;
 use crate::tsv;
@@ -222,6 +222,7 @@ impl Tables<'_> {
             exp: exp(reward.exp)?,
             skill_exp: exp(reward.skill_exp)?,
             skill_points: reward.skill_points,
+            shrine_points: shrine_points(reward)?,
             items,
             choice,
         };
@@ -952,6 +953,17 @@ fn job(name: &str) -> Result<Job, String> {
         "hunter" => Ok(Job::Hunter),
         _ => Err(format!("there is no job {name}")),
     }
+}
+
+/// What the row of a `reward` has for a shrine.
+fn shrine_points(reward: &QuestRewardRow) -> Result<Option<(Shrine, u32)>, String> {
+    let shrine = match reward.shrine.as_str() {
+        "xxx" => return Ok(None),
+        "TEMPLE_ANUBIS" => Shrine::Anubis,
+        "TEMPLE_HAROERIS" => Shrine::Haroeris,
+        shrine => return Err(format!("it gives points for {shrine}")),
+    };
+    Ok(Some((shrine, reward.shrine_points)))
 }
 
 /// How many a line asks for: the one number in "Hunt 14 Weasel (%d)".

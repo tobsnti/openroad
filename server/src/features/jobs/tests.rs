@@ -36,6 +36,7 @@ use crate::features::testing::{
 use crate::held::held_item;
 use crate::placed::{lay, Dropped};
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
@@ -107,6 +108,10 @@ fn refdata() -> RefData {
 /// Hero and Kiro at level 22 with 2000000 gold and two suits each, whose ids in the
 /// store are 1 and 2.
 fn town() -> (World, SessionId, SessionId) {
+    town_with(|_| {})
+}
+
+fn town_with(extra: fn(&mut Registrar)) -> (World, SessionId, SessionId) {
     let rich = |name| Character {
         level: 22,
         max_level: 22,
@@ -114,7 +119,7 @@ fn town() -> (World, SessionId, SessionId) {
         bag: vec![Item::one(13, TRADERS_SUIT), Item::one(14, HUNTERS_SUIT)],
         ..character(name, 969.0, 1419.0)
     };
-    let (world, entered) = shard(refdata(), |_| {}, vec![rich("Hero"), rich("Kiro")]);
+    let (world, entered) = shard(refdata(), extra, vec![rich("Hero"), rich("Kiro")]);
     let [(hero, _), (kiro, _)] = entered.try_into().expect("two came in");
     (world, hero, kiro)
 }
@@ -522,6 +527,16 @@ fn a_suit_is_for_who_has_the_job_and_an_alias() {
     let named = take(&mut world, hero, "Wolf");
     assert_eq!(named, not_named(job_error::IN_SUIT, "Wolf"));
     let code = job_error::IN_SUIT;
+    let stays = [wire(JobLeaveResponse::Refused { code })];
+    assert_eq!(leave(&mut world, hero, TRADERS), stays);
+}
+
+/// Here everybody has one.
+#[test]
+fn who_has_a_quest_for_a_shrine_stays_in_its_guild() {
+    let (mut world, hero, _) = town_with(|r| r.shrine_quest(|_, _| true));
+    join(&mut world, hero, TRADERS, Job::Trader);
+    let code = job_error::ON_QUEST;
     let stays = [wire(JobLeaveResponse::Refused { code })];
     assert_eq!(leave(&mut world, hero, TRADERS), stays);
 }

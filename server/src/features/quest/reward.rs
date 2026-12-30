@@ -99,7 +99,7 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
         _ => return Err(WRONG_CHOICE),
     }
     let (gold, exp, skill_exp) = (quest.gold, quest.exp, quest.skill_exp);
-    let skill_points = quest.skill_points;
+    let (skill_points, shrine_points) = (quest.skill_points, quest.shrine_points);
     let told = quest
         .visits()
         .filter(|way| way.npc == quest.payer)
@@ -119,6 +119,9 @@ fn pay(world: &mut World, uid: u32, npc: u32, request: &QuestRewardRequest) -> R
     }
     if skill_points > 0 {
         gain_skill_points(world, uid, skill_points, 1);
+    }
+    if let Some((shrine, points)) = shrine_points {
+        world.gave_shrine_points(uid, shrine, points);
     }
     journal::finish(world, uid, id);
     let over = QuestNotice {

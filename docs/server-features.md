@@ -491,7 +491,8 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   Whoever is in the hall in front of them, the world `INS_TEMPLE_DEFAULT`, is also told 30, 10 and
   5 minutes before one opens.
 - A member of a job guild that was at level 105 sees how both sides stand (0x74DF), at a master of
-  its own side, or in the hall and the shrines with a sign on its screen (0x34E1).
+  its own side, or with a sign on its screen (0x34E1). The sign is there in the hall and the
+  shrines, and wherever the character is as long as it has a quest that brings points.
 - The table `shrines` keeps the points, and whom the last opening was for. When the server starts,
   what opened in the meantime is decided at once.
 - A shrine open is two temples, or one: copies of the worlds `INS_TEMPLE_ANUB` and `_ISIS`, of
@@ -516,7 +517,16 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   (`INS_TEMPLE_SETH_TELEPORT`) for everybody, and one in it that leads back to the hall. The
   gate tells whoever selects it how many are in the copy and how many may be, in the two numbers
   that its client reads first. The copy ends with the opening, as the others do.
-- **Not there yet:** the quests that bring points (`server/src/features/jobs/shrines/`).
+- Thirty of the quests of the job guilds bring points for the shrine of Anubis or that of Haroeris.
+  What one earns goes to the side of the suit that its character wears: `credit` adds it to the
+  points of the shrine for the traders and the hunters, or for the thieves. The character is told
+  what it earned (0x304E, kind 16, which its client shows as a message). The others are not told,
+  as their clients ask for the points by themselves. The shrine of Selkis has none, as nobody
+  fights for it.
+- The quest module and the war hear of each other through the registrar only.
+  `r.on_shrine_points(credit)` gets the points of a quest that is paid,
+  `r.on_shrine_quest(show_sign)` is called when a character took such a quest or has it no more,
+  and `r.shrine_quest(has)` says whether it has one. Who has one cannot leave its guild (0x482E).
 
 ## Items for a quest or an event
 
@@ -673,6 +683,8 @@ that the user's data puts there (`gameworld::SHRINES`). Where the description na
 guilds instead of monsters, the quest is for kills of characters: a dead one counts by the suit it
 wears and by its level, in the shrines and in the hall in front of them, whatever job who killed it
 has (`slain` in `hunt.rs`). The regions are our choice, since the original has them in its scripts.
+All of them but the visits also bring points for a shrine (`shrine_points` of the `Quest`). What
+becomes of these is told above, with the war for the shrines.
 
 An NPC gives a quest from ten levels below that of the quest on (`EARLY` in `read.rs`). For some
 `server/data/quest_takers.tsv` has another level, a country that the character has to be from, or
