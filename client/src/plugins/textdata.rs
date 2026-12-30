@@ -45,7 +45,7 @@ use crate::assets::textdata::skillgroup::SkillGroupTable;
 use crate::assets::textdata::teleport::{GateBuilding, TeleportInfo, TeleportLink, TeleportTable};
 use crate::assets::textdata::tradescale::TradeScale;
 use crate::assets::textdata::uisystem::UiSystemText;
-use crate::assets::textdata::visualchange::AddedModels;
+use crate::assets::textdata::visualchange::{AddedModels, Changes};
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
@@ -1184,6 +1184,7 @@ impl ClientZoneNames {
 pub struct Tables {
     pub action_commands: ClientActionCommands,
     pub added_models: AddedModels,
+    pub changes: Changes,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
     pub battle_ranks: BattleRankTable,
@@ -1342,6 +1343,9 @@ impl Tables {
         });
         let added_models = table("charactervisualchange", || {
             Ok(AddedModels::parse(&textdata("charactervisualchange.txt")?)?)
+        });
+        let changes = table("charactervisualchange", || {
+            Ok(Changes::parse(&textdata("charactervisualchange.txt")?)?)
         });
         let character_data = table("characterdata", || {
             Ok(CharacterData(sharded(
@@ -1585,6 +1589,7 @@ impl Tables {
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
             added_models: added_models.unwrap_or_default(),
+            changes: changes.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
             battle_ranks: battle_ranks.unwrap_or_default(),
