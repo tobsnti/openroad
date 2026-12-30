@@ -25,7 +25,7 @@ use sro_layout::tree::{CtlKey, IRect, LayoutDoc, LayoutNode};
 
 use self::compose::{compose, Wanted};
 use self::fade::Fading;
-pub use self::fade::{WindowClosing, WindowFades};
+pub use self::fade::{popup_closes, popup_opens, WindowClosing, WindowFades};
 use crate::bind::{LayoutRef, WindowPlace, WindowSpec};
 use crate::build::spawn_window;
 use crate::command::{tag_controls, UiCommandPlugin, UiCtl, UiRef, WindowId};

@@ -15,14 +15,27 @@
 //! (`crate::windows`).
 
 use bevy::color::Alpha as _;
+use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
+use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 
-/// Fades a UI root out over `secs` and despawns it at the end.
+/// Fades a UI root out over `secs` and despawns it at the end. On a root that
+/// is still fading in by [`FadeTo`], it starts from where that stands.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 #[require(Left)]
+#[component(on_add = take_over)]
 pub struct FadeOut {
     pub secs: f32,
+}
+
+fn take_over(mut world: DeferredWorld, ctx: HookContext) {
+    let Some(&Shown(shown)) = world.get::<Shown>(ctx.entity) else {
+        return;
+    };
+    if let Some(mut left) = world.get_mut::<Left>(ctx.entity) {
+        left.0 = shown;
+    }
 }
 
 /// How much of a [`FadeOut`] is still shown, from 1 down to 0.
@@ -43,6 +56,13 @@ impl Default for Left {
 pub struct FadeTo {
     pub shown: bool,
     pub secs: f32,
+}
+
+impl FadeTo {
+    /// A root just built, unseen at first, fading in over `secs`.
+    pub fn appear(secs: f32) -> impl Bundle {
+        (Self { shown: true, secs }, Shown(0.0))
+    }
 }
 
 /// How much of a [`FadeTo`] root is shown, from 0 to 1.
@@ -96,7 +116,7 @@ fn fade_out(
 
 fn fade_to(
     time: Res<Time>,
-    mut roots: Query<(Entity, &FadeTo, &mut Shown, &mut Visibility)>,
+    mut roots: Query<(Entity, &FadeTo, &mut Shown, &mut Visibility), Without<FadeOut>>,
     mut subtrees: Subtrees,
     mut commands: Commands,
 ) {
@@ -336,5 +356,36 @@ mod tests {
         app.world_mut().get_mut::<FadeTo>(root).unwrap().shown = false;
         pass(&mut app, 0.125);
         assert!(alpha(&app) < half, "runs back from halfway");
+    }
+
+    /// A root that appears is unseen in its first frame already and comes in
+    /// from there; faded out halfway, it goes out from where it stands.
+    #[test]
+    fn an_appearing_root_comes_in_from_unseen() {
+        let mut app = App::new();
+        app.init_resource::<Time>().add_plugins(FadePlugin);
+        let root = app
+            .world_mut()
+            .spawn((Node::default(), BackgroundColor(Color::WHITE)))
+            .insert(FadeTo::appear(0.5))
+            .id();
+        let pass = |app: &mut App, secs: f32| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            app.update();
+        };
+        let alpha = |app: &App| app.world().get::<BackgroundColor>(root).unwrap().0.alpha();
+
+        pass(&mut app, 0.01);
+        assert!(alpha(&app) < 0.1, "{}", alpha(&app));
+        pass(&mut app, 0.24);
+        let half = alpha(&app);
+        app.world_mut()
+            .entity_mut(root)
+            .insert(FadeOut { secs: 0.5 });
+        pass(&mut app, 0.01);
+        assert!(0.0 < alpha(&app) && alpha(&app) < half, "{}", alpha(&app));
+        pass(&mut app, 0.5);
+        assert!(app.world().get_entity(root).is_err());
     }
 }
