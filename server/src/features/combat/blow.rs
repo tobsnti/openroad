@@ -8,6 +8,7 @@
 //! 3fd41c714].
 
 use std::collections::{BTreeMap, HashMap};
+use std::mem;
 
 use packets::agent::ingame::{
     ActionKind, CharacterDied, DamageContent, ObjectActionUpdate, SkillEnd, SkillEvent,
@@ -235,6 +236,8 @@ pub(super) struct Toll {
     mp: u32,
     pub counted: Hits,
     parts: Vec<(u32, Vec<u32>)>,
+    /// What who struck gets back of them ([`give_back`]).
+    pub back: Vec<u32>,
 }
 
 impl Toll {
@@ -255,6 +258,7 @@ impl Toll {
             counted: Hits::from(hits),
             mp: shares.paid,
             parts: shares.parts(),
+            back: Vec::new(),
         }
     }
 }
@@ -360,13 +364,14 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
         hitter.critical = boosts.on(Value::Critical, hitter.critical as f32) as i32;
     }
     let mut parts = [(hitter, target::guard(world, target, &skill))];
+    parts[0].1.returns = target::returns(world, by, target);
     let dice = &world.state::<Blows>().dice;
     let dice = dice.get(&by).and_then(|dice| dice.get(&skill.cast.skill));
     let mut dice = dice.copied().unwrap_or_default();
     let walled = wall::takes(world, target, &skill, &mut parts, &mut dice);
     let mut shares = Shares::of(world, target, &skill);
     let mut hp = *target::hp(world, target);
-    let (hits, dealt) = damage::roll(
+    let (hits, dealt, back) = damage::roll(
         &parts[0],
         None,
         &skill,
@@ -378,7 +383,10 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
     *target::hp(world, target) = hp;
     let all = &mut world.state_mut::<Blows>().dice;
     all.entry(by).or_default().insert(skill.cast.skill, dice);
-    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+    let toll = Toll {
+        back,
+        ..Toll::new(dealt, &hits, shares, skill.taunt)
+    };
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -396,13 +404,35 @@ fn hits(world: &mut World, blow: &Blow) -> (ActionKind, Toll) {
 }
 
 /// After the hits of `blow`: what they dealt a monster counts for who struck it
-/// ([`attack::lost`]), and anybody else is [`hurt`].
-fn landed(world: &mut World, blow: &Blow, toll: Toll) {
-    let uid = blow.target;
+/// ([`attack::lost`]), and anybody else is [`hurt`]. Then who struck may get some back.
+fn landed(world: &mut World, blow: &Blow, mut toll: Toll) {
+    let (uid, skill) = (blow.target, blow.skill.cast.skill);
+    let back = mem::take(&mut toll.back);
     if world.monster(uid).is_none() {
-        hurt(world, uid, blow.skill.cast.skill, toll, blow.by);
+        hurt(world, uid, skill, toll, blow.by);
     } else if toll.dealt > 0 {
         attack::lost(world, blow.by, uid, &toll, BARS_SOURCE_DAMAGE);
+    }
+    give_back(world, blow.by, skill, &back, uid);
+}
+
+/// `uid` takes what `by` gives `back` of its hits with `skill`, if it still lives. That counts
+/// for nobody unless it dies of it: a monster is the kill of `by` then, but a character only
+/// dies of a monster and of a foe in free battle [F OpenVSRO, e404152d5].
+pub(super) fn give_back(world: &mut World, uid: u32, skill: u32, back: &[u32], by: u32) {
+    if back.is_empty() || !ailment::lives(world, uid) {
+        return;
+    }
+    let left = *target::hp(world, uid);
+    take(world, uid, skill, back);
+    if world.monster(uid).is_none() {
+        let in_battle = world.foes_by(uid, by) == Some(CharacterDied::FREE_BATTLE);
+        let counts = in_battle || world.monster(by).is_some();
+        lost(world, uid, if counts { by } else { 0 });
+    } else if *target::hp(world, uid) == 0 {
+        attack::lost(world, by, uid, &Toll::plain(left), BARS_SOURCE_DAMAGE);
+    } else {
+        attack::tell_hp(world, uid, BARS_SOURCE_DAMAGE);
     }
 }
 
@@ -459,9 +489,15 @@ fn suffer(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32) {
 }
 
 /// Character `uid`, or the mount under it, takes the `parts` of the hits of `skill` on
-/// another, and who knows it is told (0xB0BC). It does not get up for them and is in
-/// no fight [F OpenVSRO, e404152d5].
+/// another. It does not get up for them and is in no fight [F OpenVSRO, e404152d5].
 fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by: u32) {
+    take(world, uid, skill, parts);
+    lost(world, uid, by);
+}
+
+/// Takes `parts` of the hits of `skill` on another off `uid`, or off the mount under it, and
+/// tells who knows it (0xB0BC).
+fn take(world: &mut World, uid: u32, skill: u32, parts: &[u32]) {
     let dealt: u32 = parts.iter().sum();
     let hp = target::hp(world, uid);
     *hp = hp.saturating_sub(dealt);
@@ -473,7 +509,6 @@ fn take_part(world: &mut World, uid: u32, skill: u32, parts: &[u32], by: u32) {
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::SkillEvent(event));
-    lost(world, uid, by);
 }
 
 /// Character `uid`, or the mount under it, has lost HP to `by` ([`bled`]).

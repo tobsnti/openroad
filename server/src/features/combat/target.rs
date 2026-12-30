@@ -9,12 +9,13 @@ use super::blow::{radius, striker};
 use super::damage::{self, Guard};
 use super::death;
 use super::knockdown;
-use crate::boosts::Value;
+use crate::boosts::{Returns, Value};
 use crate::features::buff::api as buff;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
 use crate::store::Position;
+use crate::walk::distance;
 use crate::world::{Player, SessionId, World};
 
 /// One of the two is in a town.
@@ -173,6 +174,15 @@ pub(super) fn level(world: &World, uid: u32) -> u8 {
         Some(player) => player.character.level,
         None => creature(world, uid).map_or(0, |creature| creature.level),
     }
+}
+
+/// What `target` may give back of a hit of `by`, unless that is a structure or too far away. In
+/// the saddle it gives nothing, for the mount takes the hits [F OpenVSRO, e404152d5].
+pub(super) fn returns(world: &World, by: u32, target: u32) -> Option<Returns> {
+    let returns = world.boosts(target).returns()?;
+    let (from, _) = standing(world, by)?;
+    let (to, _) = standing(world, target).filter(|_| !world.rides(target))?;
+    (distance(from, to) < returns.range).then_some(returns)
 }
 
 /// How `uid`, or the mount under it, defends itself against `skill`.

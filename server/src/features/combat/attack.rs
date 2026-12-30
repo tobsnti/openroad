@@ -29,6 +29,7 @@
 //! business: it is told of its hurt ([`Registrar::on_hurt`]).
 
 use std::collections::{BTreeMap, HashMap};
+use std::mem;
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
@@ -1012,6 +1013,7 @@ fn strike(
     if !jumped {
         parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
+    parts[0].1.returns = target::returns(world, uid, target);
     let lying = knockdown::taken(world, target, Some(skill.cast.skill)).unwrap_or(0);
     let ailing = ailment::taken(world, target, skill.cast.skill);
     for (_, guard) in &mut parts {
@@ -1022,7 +1024,7 @@ fn strike(
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
     let walled = wall::takes(world, target, skill, &mut parts, &mut dice);
-    let (hits, dealt) = damage::roll(
+    let (hits, dealt, back) = damage::roll(
         &parts[0],
         parts.get(1),
         skill,
@@ -1033,7 +1035,10 @@ fn strike(
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     *target::hp(world, target) = hp;
-    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+    let toll = Toll {
+        back,
+        ..Toll::new(dealt, &hits, shares, skill.taunt)
+    };
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -1099,7 +1104,7 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
 
 /// After `uid`'s hits, with what they did to each target: `uid`'s weapon may lose a point,
 /// it is in a fight if there are any, and the damage is told, for a monster by [`lost`] and
-/// for a character by [`blow::hurt`].
+/// for a character by [`blow::hurt`]. In the end it takes what they give back of it.
 pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Toll)>) {
     wear::weapon(
         world,
@@ -1110,7 +1115,9 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
         stance::engage(world, uid);
         world.stir(uid);
     }
-    for (target, toll) in tolls {
+    let mut given = Vec::new();
+    for (target, mut toll) in tolls {
+        given.push((target, mem::take(&mut toll.back)));
         if skill.harmless {
             // It tells the states, which else go with what a hit took.
             let struck = world.mover(target);
@@ -1123,6 +1130,9 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
         } else if toll.dealt > 0 {
             lost(world, uid, target, &toll, BARS_SOURCE_DAMAGE);
         }
+    }
+    for (target, back) in given {
+        blow::give_back(world, uid, skill.cast.skill, &back, target);
     }
 }
 

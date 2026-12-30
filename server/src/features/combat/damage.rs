@@ -28,7 +28,7 @@ use fastrand::Rng;
 use packets::agent::ingame::{DamageValue, HitEffect, SkillPartDamage, HIT_ARM_AVOIDED};
 
 use super::leap;
-use crate::boosts::{Boosts, Imbue, Value};
+use crate::boosts::{Boosts, Imbue, Returns, Value};
 use crate::refdata::{AttackSkill, Cast, MonsterRef, Passives, RefData};
 use crate::store::{Character, Position};
 use crate::values::{self, int_balance, str_balance};
@@ -103,6 +103,8 @@ pub(crate) struct Guard {
     pub suffers: f32,
     /// How the hit may throw it ([`super::knockdown::fall`]).
     pub falls: Option<Fall>,
+    /// What it may give back of the hit ([`super::target::returns`]).
+    pub returns: Option<Returns>,
     /// The wall it holds takes the hit whole ([`super::wall::takes`]).
     pub walled: bool,
     /// Whether a hit may pass its defense ([`Hitter::pierces`]).
@@ -153,6 +155,7 @@ pub(crate) fn monster_guard(monster: &MonsterRef, skill: &AttackSkill) -> Guard 
         taken: 1.0,
         suffers: 1.0,
         falls: None,
+        returns: None,
         walled: false,
         pierceable: true,
         frail: false,
@@ -246,7 +249,8 @@ pub(crate) struct Dice {
 }
 
 /// The hits of `skill` by `h` against `guard`, each taken off the target's
-/// `hp`, and what they deal together. The hit that takes the last of it is
+/// `hp`, what they deal together, and what each that gives something back
+/// does ([`returned`]). The hit that takes the last of it is
 /// marked (0x80) and the hits after it land on nothing (arm 8) (57 of 57
 /// two-hit swings that killed with the first) [V capture, peer vSRO]. A hit
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
@@ -264,9 +268,9 @@ pub(crate) fn roll(
     hp: &mut u32,
     dice: &mut Dice,
     rng: &mut Rng,
-) -> (Vec<SkillPartDamage>, u32) {
+) -> (Vec<SkillPartDamage>, u32, Vec<u32>) {
     if guard.walled {
-        return (vec![NOTHING; usize::from(skill.hits)], 0);
+        return (vec![NOTHING; usize::from(skill.hits)], 0, Vec::new());
     }
     let berserk = h.berserk.map_or(0, |_| DamageValue::BERSERK);
     if skill.harmless {
@@ -281,9 +285,9 @@ pub(crate) fn roll(
             killing_blow: false,
             effect: HitEffect::Damage { value, unknown: 0 },
         };
-        return (vec![hit; usize::from(skill.hits)], 0);
+        return (vec![hit; usize::from(skill.hits)], 0, Vec::new());
     }
-    let mut hits = Vec::new();
+    let (mut hits, mut back) = (Vec::new(), Vec::new());
     let (mut dealt, mut fell) = (0, false);
     for _ in 0..skill.hits {
         if *hp == 0 || fell {
@@ -306,10 +310,10 @@ pub(crate) fn roll(
             });
             continue;
         }
-        let mut amount = hit(h, &met(guard), critical, rng);
-        if let Some((h, guard)) = imbue {
-            amount += hit(h, &met(guard), false, rng) * u32::from(skill.imbued) / 100;
-        }
+        let own = hit(h, &met(guard), critical, rng);
+        let imbued = imbue.map_or(0, |(h, guard)| hit(h, &met(guard), false, rng));
+        back.extend(returned(h, guard, [own, imbued], rng));
+        let amount = own + imbued * u32::from(skill.imbued) / 100;
         let amount = takes(if guard.frail { 1 } else { amount });
         *hp = hp.saturating_sub(amount);
         dealt += amount;
@@ -338,7 +342,22 @@ pub(crate) fn roll(
             effect,
         });
     }
-    (hits, dealt)
+    (hits, dealt, back)
+}
+
+/// What `h` gets back of its hit, if anything: a share of its `own` part, but not of what a
+/// monster's class adds to that, and one of the whole part of an imbue, however little of it
+/// the hit deals [F OpenVSRO, e404152d5].
+fn returned(h: &Hitter, guard: &Guard, [own, imbued]: [u32; 2], rng: &mut Rng) -> Option<u32> {
+    let returns = guard.returns?;
+    if rng.i32(0..100) >= returns.chance {
+        return None;
+    }
+    let mut parts = [0.0, f64::from(imbued)];
+    parts[usize::from(h.magical)] += f64::from(own) / f64::from(h.class.max(1.0));
+    let parts = parts.into_iter().zip(returns.percents);
+    let shares = parts.map(|(part, percent)| (part * f64::from(percent) / 100.0) as u32);
+    Some(shares.sum()).filter(|back| *back > 0)
 }
 
 /// What `monster` brings to a hit with `skill`. It has no attack of its own,
@@ -402,6 +421,7 @@ pub(crate) fn guard(
         taken: boosts.taken(skill.magical),
         suffers: boosts.on(Value::Suffered, 1.0),
         falls: None,
+        returns: None,
         walled: false,
         pierceable: false,
         frail: false,
@@ -708,7 +728,7 @@ mod tests {
         let (mut hp, mut dice) = (u32::MAX, Dice::default());
         let mut rng = Rng::with_seed(7);
         let whole = |amount| amount;
-        let (hits, _) = roll(&blow, None, &skill, whole, &mut hp, &mut dice, &mut rng);
+        let (hits, ..) = roll(&blow, None, &skill, whole, &mut hp, &mut dice, &mut rng);
         let arm = |hit: &SkillPartDamage| match hit.effect {
             HitEffect::Displaced { arm, .. } | HitEffect::NoPayload { arm } => arm,
             _ => 0,
@@ -760,6 +780,7 @@ mod tests {
                     taken: 1.0,
                     suffers: 1.0,
                     falls: None,
+                    returns: None,
                     walled: false,
                     pierceable: false,
                     frail: false,
@@ -901,7 +922,7 @@ mod tests {
             );
             let (mut dice, mut rng) = (Dice::default(), Rng::with_seed(7));
             let mut hit = || {
-                let (hits, _) = roll(&sides, None, &skill, |_| 0, &mut 1, &mut dice, &mut rng);
+                let (hits, ..) = roll(&sides, None, &skill, |_| 0, &mut 1, &mut dice, &mut rng);
                 hits[0].effect.clone()
             };
             let (mut criticals, mut blocks) = (0_i32, 0_i32);
@@ -993,6 +1014,34 @@ mod tests {
         };
         let part = imbued(&skill, imbue);
         assert_eq!(brings(&[9, 10], &part), brings(&[], &part));
+    }
+
+    #[test]
+    fn a_hit_gives_back_a_share_of_each_of_its_parts() {
+        let (h, guard) = sides(&GROUPS[0], (0.0, 0.0));
+        let back = |chance, class, magical, parts| {
+            let returns = Returns {
+                chance,
+                percents: [20, 130],
+                range: 100.0,
+            };
+            let guard = Guard {
+                returns: Some(returns),
+                ..guard
+            };
+            let h = Hitter {
+                class,
+                magical,
+                ..h
+            };
+            returned(&h, &guard, parts, &mut Rng::with_seed(7))
+        };
+        assert_eq!(back(100, 1.0, false, [100, 10]), Some(33));
+        assert_eq!(back(100, 1.0, true, [100, 10]), Some(143));
+        // What a giant deals more does not count.
+        assert_eq!(back(100, 1.5, false, [150, 0]), Some(20));
+        assert_eq!(back(100, 1.0, false, [4, 0]), None);
+        assert_eq!(back(0, 1.0, false, [100, 10]), None);
     }
 
     /// The shares of who hits and who is hit count last, even after the least that a hit deals
