@@ -143,7 +143,8 @@ impl Swing {
             if straight && speed * seconds >= way.length() {
                 return None;
             }
-            self.velocity = if straight { home } else { round } * speed;
+            let heading = if straight { home } else { round };
+            self.velocity = heading * speed;
         }
         self.homing |= ahead > self.drawn / 2.0;
         self.at += self.velocity * seconds;
