@@ -14,7 +14,7 @@ use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
 use super::{
-    calendar, holder, holds, kin, leads, structures, taxes, tell_everybody, upgrade, winch,
+    calendar, forge, holder, holds, kin, leads, structures, taxes, tell_everybody, upgrade, winch,
 };
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
@@ -178,7 +178,10 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
             let done = winch::take_down(world, uid, npc, fortress_id);
             answer(world, session, 23, done);
         }
-        _ => return Err(Reason::NotHandled),
+        ask => {
+            let (kind, done) = forge::asked(world, uid, npc, ask).ok_or(Reason::NotHandled)?;
+            answer(world, session, kind, done);
+        }
     }
     Ok(())
 }

@@ -14,6 +14,7 @@ pub(crate) mod api;
 mod applications;
 mod build;
 mod calendar;
+mod forge;
 mod officers;
 mod portal;
 mod ranks;
@@ -40,6 +41,7 @@ pub(crate) fn register(r: &mut Registrar) {
     applications::register(r);
     build::register(r);
     calendar::register(r);
+    forge::register(r);
     officers::register(r);
     portal::register(r);
     rise::register(r);
@@ -91,8 +93,14 @@ pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
         return false;
     };
     hold(world, fortress_id, guild);
-    structures::renew(world, fortress_id);
+    renew(world, fortress_id);
     true
+}
+
+/// A new holder has the fortress as at first.
+fn renew(world: &mut World, fortress_id: u32) {
+    structures::renew(world, fortress_id);
+    forge::clear(world, fortress_id);
 }
 
 /// The guild with the number `guild` holds the fortress from now on, and everybody is told.

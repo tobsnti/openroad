@@ -214,7 +214,7 @@ pub(super) fn aided(world: &World, uid: u32, npc: u32) -> Result<u32, u16> {
     holder.ok_or(NO_RIGHT)
 }
 
-fn pay(world: &mut World, uid: u32, gold: u64) {
+pub(super) fn pay(world: &mut World, uid: u32, gold: u64) {
     if let Some(player) = world.player_mut(uid) {
         player.character.gold -= gold;
         tell_gold(world, uid, 0);
