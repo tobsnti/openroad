@@ -409,6 +409,7 @@ notice <text>
 say <character> <text key>
 festival [<name> <on|off|calendar>]
 mission <number> <uid>
+scene <uid> <name> <seconds>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
 ```
 
@@ -448,6 +449,10 @@ at the edge of the screen closes it and opens it again. More experience has a si
 The two come up near who did the last of it, for the level of that character, and attack nobody of
 themselves. Each goes when the next one comes, or with the festival. `mission` ends the wait: the
 mission `<number>` is done, as if the character `<uid>` had done the rest (`players` names them).
+
+`scene` has the client of a player play a scene: one of the files in `script/q_script` of the
+player's own Media, such as `roc_entrance`. Nobody strikes the character for so many seconds. A
+quest does the same with `combat::api::play_scene`.
 
 `penalty` keeps an account from logging in, from trading or from speaking for a while:
 
