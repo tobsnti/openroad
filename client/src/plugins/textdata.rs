@@ -952,6 +952,12 @@ impl ClientTeleport {
             .map(|building| building.codename.as_str())
     }
 
+    /// The fortress that the building belongs to, by its codename.
+    pub fn owner_fortress(&self, owner_ref: i32) -> Option<&str> {
+        let table = self.0.as_ref()?;
+        table.buildings.get(&owner_ref)?.fortress.as_deref()
+    }
+
     /// The whole table, for consumers that scan rows (the offline dungeon
     /// gates walk every owner-ref-0 circle gate).
     pub fn table(&self) -> Option<&TeleportTable> {
@@ -1276,6 +1282,13 @@ impl Tables {
         fortresses.find(|row| row.codename == codename)
     }
 
+    /// The fortress whose tax is on what this NPC or gate sells.
+    pub fn taxed_by(&self, ref_id: i32) -> Option<&Fortress> {
+        let npc = self.character_data.get(&ref_id);
+        let npc = npc.and_then(|row| row.fortress());
+        self.fortress(npc.or_else(|| self.teleport.owner_fortress(ref_id))?)
+    }
+
     /// The items of a quest for a character of `country`, which gets them all or chooses one
     /// of them. A quest with items for both countries shows it those of its own [F OpenVSRO,
     /// e404152d5].
@@ -1509,6 +1522,7 @@ impl Tables {
                     &textdata("gameworlddata.txt")?,
                     &textdata("gameworldconfigdata.txt")?,
                     &textdata("siegestructupgradedata.txt")?,
+                    &textdata("refregion.txt")?,
                 ],
                 &text(data, "navmesh/objectstring.ifo")?,
                 known,

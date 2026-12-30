@@ -27,10 +27,12 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::npc_dialog::taxes::NpcTax;
 use crate::plugins::hud::npc_dialog::winch::WinchGate;
-use crate::plugins::net::entities::NetworkId;
+use crate::plugins::net::entities::{CharacterRef, NetworkId};
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::player::Player;
+use crate::plugins::textdata::Tables;
 
 /// Walking this far (render units) from the NPC ends the session, matching
 /// vanilla's auto-close.
@@ -52,6 +54,7 @@ pub const ROBBED_GOODS: u8 = 0x0D;
 /// The option of the official of a fortress, who takes the applications for its war
 /// [F OpenVSRO, e404152d5].
 pub const FORTRESS_OFFICIAL: u8 = 0x18;
+pub const FORTRESS_MANAGER: u8 = 0x17;
 /// The option of a smith who gives costumes magic options [F OpenVSRO, e404152d5].
 pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
@@ -141,8 +144,13 @@ pub struct OpenGrant {
 
 /// The talk request went out — open the dialog immediately (its content is
 /// all client-side data; the server ack is informational).
-pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMut<NpcDialogState>) {
+pub fn on_talk_started(
+    mut started: MessageReader<TalkStarted>,
+    mut state: ResMut<NpcDialogState>,
+    mut tax: ResMut<NpcTax>,
+) {
     for msg in started.read() {
+        tax.set_if_neq(NpcTax(None));
         *state = NpcDialogState::Open {
             npc: msg.npc,
             page: DialogPage::Options,
@@ -154,18 +162,25 @@ pub fn on_talk_started(mut started: MessageReader<TalkStarted>, mut state: ResMu
 /// 0xB045: the NPC of the dialog says what it offers this character.
 pub fn on_select_answer(
     mut answers: MessageReader<SelectEntityResponse>,
-    ids: Query<&NetworkId>,
+    npcs: Query<(&NetworkId, Option<&CharacterRef>)>,
+    tables: Res<Tables>,
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
-    mut gate: ResMut<WinchGate>,
+    (mut gate, mut tax): (ResMut<WinchGate>, ResMut<NpcTax>),
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
         if let NpcDialogState::Open { npc, offers, .. } = &mut open {
-            if ids.get(*npc).is_ok_and(|id| id.0 == answer.unique_id) {
+            let known = npcs.get(*npc).ok();
+            if let Some((_, model)) = known.filter(|(id, _)| id.0 == answer.unique_id) {
                 *offers = answer.talk_options().to_vec();
                 trade.safe_trades = answer.safe_trades();
                 gate.0 = answer.gate_state();
+                let fortress = model.and_then(|model| tables.taxed_by(model.0 as i32));
+                let percent = answer.npc_tax_percent();
+                let percent = percent.or_else(|| answer.gate_tax_percent());
+                let said = fortress.map(|fortress| fortress.id).zip(percent);
+                tax.set_if_neq(NpcTax(said));
             }
         }
         state.set_if_neq(open);
@@ -306,6 +321,7 @@ pub fn close_on_walk_away(
 mod test {
     use super::*;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::siege::test::{jangan, NPC};
     use bytes::Bytes;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
@@ -320,6 +336,8 @@ mod test {
         app.init_resource::<NpcDialogState>()
             .init_resource::<OwnTrade>()
             .init_resource::<WinchGate>()
+            .init_resource::<NpcTax>()
+            .init_resource::<Tables>()
             .add_message::<TalkStarted>()
             .add_message::<SelectEntityResponse>()
             .add_message::<CloseTalkResponse>()
@@ -350,6 +368,25 @@ mod test {
                 panic!("the dialog closed");
             };
             assert_eq!(read.contains(&TALK), offers, "{unique_id}: {options:?}");
+        }
+    }
+
+    /// Only an NPC with a fortress in its row says a tax.
+    #[test]
+    fn an_npc_says_the_tax_of_its_fortress() {
+        let mut app = app();
+        app.insert_resource(jangan());
+        let npc = app.world().resource::<NpcDialogState>().npc();
+        let npc = npc.expect("a dialog");
+        for (model, tax) in [(NPC, Some((1, -20))), (NPC + 1, None)] {
+            app.world_mut().entity_mut(npc).insert(CharacterRef(model));
+            app.world_mut().write_message(SelectEntityResponse {
+                result: 1,
+                unique_id: 7,
+                tail: Bytes::from_static(&[0, 1, 1, 0, 0xEC, 0xFF]),
+            });
+            app.update();
+            assert_eq!(app.world().resource::<NpcTax>().0, tax, "{model}");
         }
     }
 

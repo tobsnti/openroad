@@ -63,6 +63,16 @@ impl FortressHolders {
         holds.then_some(post & BATTLE_POSTS != 0)
     }
 
+    /// Whether the player's guild or one of its union holds the fortress.
+    pub fn is_held_by_kin(&self, fortress_id: u32, roster: &GuildRoster) -> bool {
+        let Some(holder) = self.of(fortress_id) else {
+            return false;
+        };
+        let own = roster.data.as_ref();
+        own.is_some_and(|own| own.name == holder.guild)
+            || roster.allies().iter().any(|ally| ally.name == holder.guild)
+    }
+
     #[cfg(test)]
     pub fn with(fortress_id: u32, guild: &str, master: &str) -> Self {
         let [guild, master] = [guild, master].map(str::to_owned);
@@ -286,6 +296,47 @@ pub struct Application {
     pub own: Option<OwnApplication>,
 }
 
+/// What a manager of the fortresses has told of the tax of one (0xB05E 0 to 2), for the window
+/// that shows it. `None` while that window is closed, as with [`FortressApplication`].
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct FortressTax(pub Option<Tax>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tax {
+    pub fortress_id: u32,
+    /// From -20 to 20.
+    pub percent: i16,
+    /// The gold that came in.
+    pub chest: i64,
+}
+
+/// A new rate and gold that was taken out change what an open window shows.
+fn on_tax(mut answers: MessageReader<SiegeResponse>, mut tax: ResMut<FortressTax>) {
+    for answer in answers.read() {
+        let SiegeResponse::Done(done) = answer else {
+            continue;
+        };
+        let now = match *done {
+            SiegeDone::TaxChest {
+                fortress_id,
+                percent,
+                chest,
+            } => Some(Tax {
+                fortress_id,
+                percent,
+                chest,
+            }),
+            SiegeDone::TaxSet { percent } => tax.0.map(|shown| Tax { percent, ..shown }),
+            SiegeDone::TaxTaken { gold } => tax.0.map(|shown| Tax {
+                chest: shown.chest - gold,
+                ..shown
+            }),
+            _ => continue,
+        };
+        tax.set_if_neq(FortressTax(now));
+    }
+}
+
 fn span(from: &PlanTime, to: &PlanTime) -> Option<[PlanTime; 2]> {
     let zero = PlanTime::default();
     (*from != zero || *to != zero).then(|| [from.clone(), to.clone()])
@@ -351,17 +402,18 @@ fn on_refusals(
     }
 }
 
-/// Owns [`FortressHolders`], [`FortressWar`] and [`FortressApplication`]. The list comes before
-/// there is a HUD.
+/// Owns [`FortressHolders`], [`FortressWar`], [`FortressApplication`] and [`FortressTax`]. The
+/// list comes before there is a HUD.
 pub struct SiegePlugin;
 
 impl Plugin for SiegePlugin {
     fn build(&self, app: &mut App) {
         let holders = (on_siege_update, on_crest_updates).chain();
-        let read = (holders, on_war_update, on_refusals, on_application);
+        let read = (holders, on_war_update, on_refusals, on_application, on_tax);
         app.init_resource::<FortressHolders>()
             .init_resource::<FortressWar>()
             .init_resource::<FortressApplication>()
+            .init_resource::<FortressTax>()
             .add_message::<Refusal>()
             .add_systems(Update, read);
     }
@@ -646,5 +698,34 @@ mod tests {
         };
         let shown = told(&mut app, none).expect("the plan opens it");
         assert_eq!((shown.war, shown.applications), (None, None));
+    }
+
+    /// What a manager tells opens the window, and what the master sets and takes then changes it.
+    #[test]
+    fn a_manager_tells_the_tax_and_the_master_changes_it() {
+        let mut app = app();
+        let mut tax = |done| {
+            app.world_mut().write_message(SiegeResponse::Done(done));
+            app.update();
+            app.world().resource::<FortressTax>().0
+        };
+        let set = SiegeDone::TaxSet { percent: 5 };
+        assert_eq!(tax(set.clone()), None, "nothing is open");
+
+        let chest = SiegeDone::TaxChest {
+            fortress_id: 1,
+            percent: -5,
+            chest: 700,
+        };
+        let now = |percent, chest| {
+            Some(Tax {
+                fortress_id: 1,
+                percent,
+                chest,
+            })
+        };
+        assert_eq!(tax(chest), now(-5, 700));
+        assert_eq!(tax(set), now(5, 700));
+        assert_eq!(tax(SiegeDone::TaxTaken { gold: 200 }), now(5, 500));
     }
 }

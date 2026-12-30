@@ -43,6 +43,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::DragGhost;
 use crate::plugins::hud::message_box::{change, place, read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore, ROBBED_GOODS, TRADE};
+use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
@@ -315,7 +316,7 @@ fn purchase(carried: &QuantityPrompt, pet: u32, gold: u64) -> Option<Deal> {
     let Trade::Buy { tab, slot, .. } = carried.trade else {
         return None;
     };
-    let price = carried.prices.first()?.1;
+    let price = with_tax(carried.prices.first()?.1, carried.tax);
     Some(Deal {
         way: Way::Buy { tab, slot },
         good: carried.ref_id as u32,
@@ -335,6 +336,7 @@ pub struct Counter<'w, 's> {
     store: Res<'w, StoreState>,
     dialog: Res<'w, NpcDialogState>,
     prices: Res<'w, GoodsPrices>,
+    tax: TownTax<'w>,
     tables: Res<'w, Tables>,
 }
 
@@ -351,7 +353,7 @@ impl Counter<'_, '_> {
         Some(Deal {
             way: Way::Sell {
                 slot: good.slot,
-                paid,
+                paid: with_tax(paid, -self.tax.percent()),
             },
             good: good.ref_id,
             pet,
@@ -704,6 +706,7 @@ mod tests {
         box_app, control, file_comes, file_comes_in, text_on, type_into,
     };
     use crate::plugins::hud::npc_dialog::model::DialogPage;
+    use crate::plugins::hud::npc_dialog::taxes::test::say_rate;
     use crate::plugins::hud::store::ui::testing::{stack, store_of};
 
     /// It costs 100, and in the table a trader pays 90 for it.
@@ -774,6 +777,7 @@ mod tests {
         world.insert_resource(buttons);
         world.init_resource::<DealPrompt>();
         world.init_resource::<SystemMessageLog>();
+        say_rate(&mut world, 0);
         world
     }
 
@@ -809,6 +813,7 @@ mod tests {
                 ref_id: item as i32,
                 name: String::new(),
                 prices: vec![(ShopCurrency::Gold, 100)],
+                tax: 0,
                 max: 200,
                 npc_id: TRADER,
             };
@@ -834,19 +839,43 @@ mod tests {
         }
     }
 
+    /// So many are for sale as the gold is enough for with the tax.
+    #[test]
+    fn a_good_costs_its_price_and_the_tax() {
+        let (tab, slot) = (1, 4);
+        let prompt = QuantityPrompt {
+            trade: Trade::Buy {
+                tab,
+                slot,
+                opt_level: 0,
+            },
+            ref_id: GOOD as i32,
+            name: String::new(),
+            prices: vec![(ShopCurrency::Gold, 100)],
+            tax: 10,
+            max: 200,
+            npc_id: TRADER,
+        };
+        let deal = purchase(&prompt, PET, 950).expect("a good of the store");
+        assert_eq!((deal.price, deal.most), (110, 8));
+    }
+
     #[test]
     fn a_trader_buys_goods_out_of_the_bag_of_a_transport() {
         use CosKind::{GrabPet, Transport};
         const STORE: u8 = 1;
         let trader = [STORE, TRADE];
-        for (kind, offers, named, paid) in [
-            (Transport, &trader[..], Some(150), Some(150)),
-            (Transport, &trader, None, Some(90)),
-            (Transport, &[STORE, TRADE, ROBBED_GOODS], None, Some(75)),
-            (GrabPet, &trader, Some(150), None),
-            (Transport, &[STORE], Some(150), None),
+        for (kind, offers, tax, named, paid) in [
+            (Transport, &trader[..], 0, Some(150), Some(150)),
+            (Transport, &trader, 0, None, Some(90)),
+            (Transport, &trader, 5, Some(150), Some(143)),
+            (Transport, &trader, -5, Some(150), Some(157)),
+            (Transport, &[STORE, TRADE, ROBBED_GOODS], 0, None, Some(75)),
+            (GrabPet, &trader, 0, Some(150), None),
+            (Transport, &[STORE], 0, Some(150), None),
         ] {
             let mut world = letting_go(kind);
+            say_rate(&mut world, tax);
             world.insert_resource(NpcDialogState::Open {
                 npc: Entity::PLACEHOLDER,
                 page: DialogPage::Options,
@@ -861,7 +890,7 @@ mod tests {
             world
                 .run_system_once(sell_drop_on_store)
                 .expect("the system runs");
-            let case = format!("{kind:?}, offers {offers:?}, price {named:?}");
+            let case = format!("{kind:?}, offers {offers:?}, price {named:?}, tax {tax}");
             let asks = paid.map(|paid| deal(Way::Sell { slot: 2, paid }, 20, 20));
             let told = usize::from(asks.is_none());
             assert_eq!(world.resource::<DealPrompt>().0, asks, "{case}");

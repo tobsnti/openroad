@@ -8,6 +8,7 @@ pub mod job_alias;
 pub mod mercenaries;
 pub mod model;
 pub mod ranking;
+pub mod taxes;
 pub mod trade_info;
 pub mod ui;
 pub mod winch;
@@ -25,6 +26,7 @@ impl Plugin for NpcDialogPlugin {
             .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
             .init_resource::<winch::WinchGate>()
+            .init_resource::<taxes::NpcTax>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()

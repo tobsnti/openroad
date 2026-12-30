@@ -403,7 +403,7 @@ pub fn show_contents(
 #[cfg(test)]
 mod tests {
     use packets::agent::guild_union::UnionData;
-    use packets::agent::siege_request::{SiegeDone, SiegeResponse};
+    use packets::agent::siege_request::SiegeDone;
     use sro_textdata::names::TextdataNames;
     use sro_textdata::Table;
 
@@ -414,6 +414,7 @@ mod tests {
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::npc_dialog::model::DialogPage;
     use crate::plugins::hud::petition::{PendingPetition, Question};
+    use crate::plugins::hud::siege::test::hear;
     use crate::plugins::hud::window_smoke::{hud_app, plant_tree};
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::textdata::{ClientCharacterData, ClientTextNames};
@@ -476,13 +477,6 @@ mod tests {
             offers: Vec::new(),
         });
         app
-    }
-
-    fn hear(app: &mut App, done: SiegeDone) {
-        app.world_mut().write_message(SiegeResponse::Done(done));
-        for _ in 0..3 {
-            app.update();
-        }
     }
 
     /// What the official says of a plan for January, and of the application of the guild.
