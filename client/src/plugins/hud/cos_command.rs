@@ -6,8 +6,8 @@
 //! [F OpenVSRO, e404152d5: CIFCOSCommand::SetPet, CIFCOSCommand::AddCommandButton,
 //! CIFCOSCommand::ArrangeCommandButtons].
 //!
-//! The bar acts on one summon at a time: [`CosBarSubject`], switched by clicking a
-//! slot in the status stack.
+//! The bar acts on one summon at a time: [`CosBarSubject`], which the status stack
+//! switches.
 //!
 //! A cell can also be dragged to a quickslot ([`SlotAction::Companion`]). The slot keeps
 //! the cell's number and no summon: it does what that cell does for the summon the bar
@@ -343,21 +343,13 @@ fn icon_art(asset_server: &AssetServer, face: Face) -> Handle<Image> {
 /// its own target. The status stack sets both — this one to switch the bar,
 /// `SelectedEntity` because clicking a slot also selects the creature.
 #[derive(Resource, Default)]
-pub struct CosBarSubject(pub Option<u32>);
+pub struct CosBarSubject(pub Option<CosKind>);
 
-/// The COS the bar acts on: the explicit pick, else the ridden mount, else the
-/// newest summon. A stale pick (the COS was unsummoned) falls through.
-pub fn bar_subject(
-    subject: &CosBarSubject,
-    list: &ActiveCosList,
-    rider: &RiderState,
-) -> Option<CosStatus> {
-    subject
-        .0
-        .and_then(|uid| list.get(uid))
-        .or_else(|| rider.0.and_then(|uid| list.get(uid)))
-        .or_else(|| list.0.last())
-        .cloned()
+/// The summon that the bar acts on: the one of the chosen kind, of mercenaries the first.
+/// Until one is chosen it is the newest.
+pub fn bar_subject(subject: &CosBarSubject, list: &ActiveCosList) -> Option<CosStatus> {
+    let chosen = list.0.iter().find(|cos| Some(cos.kind) == subject.0);
+    chosen.or(list.0.last()).cloned()
 }
 
 /// Whether the summon the bar shows is ridden, and whether it is offensive: what the faces of
@@ -385,7 +377,7 @@ pub struct BarLook<'w> {
 impl BarLook<'_> {
     /// The kind of that summon, whether it is ridden, whether it is offensive.
     fn shown(&self) -> Option<(CosKind, bool, bool)> {
-        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let status = bar_subject(&self.subject, &self.list)?;
         let state = self.state.as_deref();
         let (mounted, offensive) = cell_state(Some(&status), &self.rider, state);
         Some((status.kind, mounted, offensive))
@@ -432,7 +424,6 @@ pub struct CosBarToggle;
 /// Build the bar when the first summon appears, drop it when the last goes.
 pub fn sync_cos_command_bar(
     list: Res<ActiveCosList>,
-    rider: Res<RiderState>,
     subject: Res<CosBarSubject>,
     bars: Query<(Entity, &CosBarKind), With<CosCommandBar>>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -441,7 +432,7 @@ pub fn sync_cos_command_bar(
     mut commands: Commands,
 ) {
     let bar = bars.single();
-    let Some(status) = bar_subject(&subject, &list, &rider) else {
+    let Some(status) = bar_subject(&subject, &list) else {
         if let Ok((bar, _)) = bar {
             commands.entity(bar).despawn();
         }
@@ -708,7 +699,7 @@ pub struct CosBar<'w, 's> {
 impl CosBar<'_, '_> {
     /// The summon the bar shows, and whether it is in offensive mode.
     fn shown(&self) -> Option<(CosStatus, bool)> {
-        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let status = bar_subject(&self.subject, &self.list)?;
         let state = self.state.as_ref();
         let offensive = state
             .and_then(|state| state.get(status.unique_id))
@@ -947,7 +938,7 @@ pub fn update_cos_command_bar(
     mut toggles: Query<(&mut ImageNode, &mut ImageButtonStyle), With<CosBarToggle>>,
     mut captions: Query<&mut Text, With<CosBarCaption>>,
 ) {
-    let status = bar_subject(&subject, &list, &rider);
+    let status = bar_subject(&subject, &list);
     let (mounted, offensive) = cell_state(status.as_ref(), &rider, state.as_deref());
 
     let mut hint = String::new();
@@ -1219,33 +1210,21 @@ mod tests {
         ));
     }
 
-    /// The bar's subject: the explicit pick, else the ridden mount, else the
-    /// newest summon — and a stale pick falls through rather than blanking it.
+    /// The bar acts on the summon of the chosen kind, and without one of that kind on the
+    /// newest.
     #[test]
-    fn the_bar_subject_falls_through_a_stale_pick() {
+    fn the_bar_acts_on_the_chosen_kind_and_else_on_the_newest() {
         let mut list = ActiveCosList::default();
         list.0 = vec![horse(), pet_status(CosKind::GrowthPet)];
-        let rider = RiderState::default();
-
-        // Nothing picked: the newest summon.
-        let kind = |subject: Option<u32>, rider: &RiderState| {
-            bar_subject(&CosBarSubject(subject), &list, rider).map(|s| s.kind)
-        };
-        assert_eq!(kind(None, &rider), Some(CosKind::GrowthPet));
-        // Picked the horse.
-        assert_eq!(kind(Some(7), &rider), Some(CosKind::Vehicle));
-        // A pick for a COS that is gone falls through to the newest.
-        assert_eq!(kind(Some(999), &rider), Some(CosKind::GrowthPet));
-        // Riding wins over the newest, but not over an explicit pick.
-        let mounted = RiderState(Some(7));
-        assert_eq!(kind(None, &mounted), Some(CosKind::Vehicle));
-        assert_eq!(kind(Some(11), &mounted), Some(CosKind::GrowthPet));
-
-        // No summons at all: no bar.
-        assert_eq!(
-            bar_subject(&CosBarSubject(None), &ActiveCosList::default(), &rider).map(|s| s.kind),
-            None
-        );
+        let acts_on = |chosen, list| bar_subject(&CosBarSubject(chosen), list).map(|cos| cos.kind);
+        for (chosen, kind) in [
+            (None, CosKind::GrowthPet),
+            (Some(CosKind::Vehicle), CosKind::Vehicle),
+            (Some(CosKind::GrabPet), CosKind::GrowthPet),
+        ] {
+            assert_eq!(acts_on(chosen, &list), Some(kind), "{chosen:?}");
+        }
+        assert_eq!(acts_on(None, &ActiveCosList::default()), None);
     }
 
     /// What reaches the network, is asked first or opens, when `act` is done with

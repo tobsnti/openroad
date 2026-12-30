@@ -479,7 +479,7 @@ mod test {
     use crate::assets::resinfo::interface_text::InterfaceTextAsset;
     use crate::assets::textdata::itemdata::ItemData;
     use crate::assets::textdata::test_row;
-    use crate::plugins::cos::{ActiveCosList, RiderState};
+    use crate::plugins::cos::ActiveCosList;
     use crate::plugins::hud::cos::info::test::wolf;
     use crate::plugins::hud::cos::state::CosState;
     use crate::plugins::hud::cos_command::CosBarSubject;
@@ -579,7 +579,6 @@ mod test {
         .init_resource::<CosBagPage>()
         .init_resource::<CosBarSubject>()
         .init_resource::<ActiveCosList>()
-        .init_resource::<RiderState>()
         .init_resource::<OwnTrade>()
         .add_systems(
             Update,

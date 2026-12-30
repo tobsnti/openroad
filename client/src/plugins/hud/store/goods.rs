@@ -275,8 +275,8 @@ pub fn open_transport_bag(
     if of_traders.count() == 0 {
         return;
     }
-    if let Some(transport) = summons.first_of_kind(CosKind::Transport) {
-        subject.0 = Some(transport.unique_id);
+    if summons.first_of_kind(CosKind::Transport).is_some() {
+        subject.0 = Some(CosKind::Transport);
         window.open = true;
         window.page = CosPage::Inventory;
     }
@@ -767,7 +767,7 @@ pub(super) mod tests {
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cos::pet::test::pet;
-    use crate::plugins::cos::{ActiveCosList, RiderState};
+    use crate::plugins::cos::ActiveCosList;
     use crate::plugins::hud::message_box::testing::{
         box_app, control, file_comes, file_comes_in, text_on, type_into,
     };
@@ -860,7 +860,6 @@ pub(super) mod tests {
             let mut world = letting_go(kind);
             world.init_resource::<CosBarSubject>();
             world.init_resource::<ActiveCosList>();
-            world.init_resource::<RiderState>();
             world.init_resource::<Messages<Refusal>>();
             world.init_resource::<PlayerVitals>();
             world.insert_resource(InventoryState {
@@ -1111,7 +1110,7 @@ pub(super) mod tests {
                 .expect("the system runs");
             let case = format!("{kind:?}, bargain goods {bargains:?}");
             let subject = world.resource::<CosBarSubject>().0;
-            assert_eq!(subject, opens.then_some(PET), "{case}");
+            assert_eq!(subject, opens.then_some(Transport), "{case}");
             let window = world.resource::<CosWindowState>();
             assert_eq!(window.open, opens, "{case}");
             assert_eq!(window.page == CosPage::Inventory, opens, "{case}");

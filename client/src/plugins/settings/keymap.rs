@@ -384,6 +384,8 @@ pub const KEY_VIEW_DROP_ITEM: u16 = 3012;
 /// Opens the auto-potion configuration window
 /// (`docs/re/ui/autopotion-window.md`).
 pub const KEY_AUTO_POTION: u16 = 3024;
+/// Turns the COS command bar to the next summon.
+pub const KEY_COS_SELECTION: u16 = 3025;
 /// Board/dismount toggle (the COS command bar's first cell).
 pub const KEY_COS_RIDE: u16 = 3017;
 /// Dismiss the summon ("Terminated").
@@ -603,24 +605,13 @@ impl GameOptions {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    /// A key the options pane offers must actually do something — or be
-    /// listed here as knowingly unwired.
+    /// A key the options pane offers must actually do something.
     ///
     /// The Key Map tab renders every [`KEY_ACTIONS`] entry with its default
     /// key, so a player sees "Action ( A )" and presses A. If no system reads
-    /// the id, nothing happens and the UI has lied. Wiring one is a few lines;
-    /// the point of this test is that *forgetting* it cannot be silent — a new
-    /// window either consumes its id or says out loud that it does not yet.
+    /// the id, nothing happens and the UI has lied.
     #[test]
-    fn every_bound_key_is_either_consumed_or_declared_unwired() {
-        /// Ids whose consumer does not exist yet. Every entry is a row the
-        /// pane draws without effect; removing one means wiring it.
-        const NOT_YET_WIRED: [(u16, &str); 1] = [(
-            3025,
-            "KeyCOSSelection — bound (0x57) since the .dat was read; \
-                    there is no COS cycling/selection action yet",
-        )];
-
+    fn every_bound_key_is_read_by_a_system() {
         let sources = client_sources();
         let consts = key_consts();
         let consumed = |id: u16| {
@@ -640,36 +631,15 @@ pub(crate) mod tests {
             })
         };
 
-        let mut dead: Vec<String> = Vec::new();
-        for action in KEY_ACTIONS.iter() {
-            if action.default_key.is_none() {
-                continue;
-            }
-            if NOT_YET_WIRED.iter().any(|(id, _)| *id == action.id) {
-                continue;
-            }
-            if !consumed(action.id) {
-                dead.push(format!("{} ({})", action.name, action.id));
-            }
-        }
+        let bound = KEY_ACTIONS.iter().filter(|a| a.default_key.is_some());
+        let dead: Vec<String> = bound
+            .filter(|action| !consumed(action.id))
+            .map(|action| format!("{} ({})", action.name, action.id))
+            .collect();
         assert!(
             dead.is_empty(),
             "the Key Map tab offers these bindings and no system reads them:\n  {}",
             dead.join("\n  ")
-        );
-
-        // The excuse list must not outlive the excuse. `NOT_YET_WIRED` is a
-        // *skip* list, so an id that gained its window would keep silencing the
-        // check above. A listed id that is consumed is a failure, not a shrug.
-        let stale: Vec<&str> = NOT_YET_WIRED
-            .iter()
-            .filter(|(id, _)| consumed(*id))
-            .map(|(_, why)| *why)
-            .collect();
-        assert!(
-            stale.is_empty(),
-            "these ids are consumed and must leave NOT_YET_WIRED:\n  {}",
-            stale.join("\n  ")
         );
 
         // Positive control: the scan can actually find a consumed id, so a
@@ -683,9 +653,7 @@ pub(crate) mod tests {
     /// The `pub const KEY_*: u16` names a call site may use instead of a literal
     /// id, read off this file's own declarations. A missing name is not
     /// cosmetic: `consumed()` falls back to searching for `key_for(<id>`, which
-    /// a site calling `pressed(KEY_COS_RIDE)` never matches. A hand-kept copy
-    /// of this list lacked `KEY_PARTY_MATCH`, so the stale check could not see
-    /// 3026 being read.
+    /// a site calling `pressed(KEY_COS_RIDE)` never matches.
     fn key_consts() -> Vec<(u16, String)> {
         shipping_code(include_str!("keymap.rs"))
             .lines()
