@@ -153,7 +153,6 @@ pub struct Registrar {
     /// The worn slots that are not the inventory's own.
     worn_slots: BTreeMap<u8, WornSlot>,
     member_classes: BTreeMap<Group, MemberClass>,
-    guild_name: Option<GuildName>,
     mercenaries: Option<(Mercenaries, Abilities)>,
     earned_buffs: Vec<EarnedBuffs>,
     purses: HashMap<ShopCurrency, Purse>,
@@ -197,7 +196,6 @@ type PartWith = fn(&mut World, u32, u32);
 type WornSlot = fn(&mut World, u32, InventoryMoveRequest) -> Result<(), u16>;
 type ThrownAt = fn(&World, u32) -> Result<u32, u16>;
 type MemberClass = fn(&World, u32) -> u8;
-type GuildName = fn(&World, u32) -> &str;
 type Mercenaries = fn(&World, u32) -> Result<u8, u16>;
 type Abilities = fn(&World, u32) -> u8;
 type EarnedBuffs = (&'static [u32], fn(&World, u32) -> &'static [u32]);
@@ -1050,9 +1048,10 @@ impl Registrar {
     }
 
     /// The guilds, for the modules that are not theirs: `of` gives the number of the guild that
-    /// the character `uid` is in, and `known` what others know of the guild with a number, or
-    /// `None` if it is no more. `set_post` gives the member with a character id a post in the
-    /// war for a fortress, or 0, and tells the guild. One module says so.
+    /// a character, given by its id in the store, is in, and `known` what others know of the
+    /// guild with a number, or `None` if it is no more. `set_post` gives the member with a
+    /// character id a post in the war for a fortress, or 0, and tells the guild. One module
+    /// says so.
     pub fn guilds(&mut self, of: GuildOf, known: KnownGuildOf, set_post: SetPost) {
         let other = self.guilds.replace((of, known, set_post));
         assert!(other.is_none(), "two modules have the guilds");
@@ -1203,13 +1202,6 @@ impl Registrar {
     pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
         let other = self.member_classes.insert(group, class);
         assert!(other.is_none(), "two modules have the group {group:?}");
-    }
-
-    /// Names the guild that a character, given by its id in the store, is in, with an empty
-    /// name for none. Other groups show it beside their members.
-    pub fn guild_name(&mut self, name: GuildName) {
-        let other = self.guild_name.replace(name);
-        assert!(other.is_none(), "two modules name the guilds");
     }
 
     /// How many mercenaries the character `uid` may call with a scroll: `allowed` gives the
@@ -1814,7 +1806,7 @@ impl World {
     /// fortresses.
     pub(crate) fn guild_of(&self, uid: u32) -> Option<u32> {
         let (of, ..) = self.registrar().guilds?;
-        of(self, uid)
+        of(self, self.player(uid)?.character.id)
     }
 
     /// What others know of the guild `number` ([`Registrar::guilds`]). For the fortresses.
@@ -1997,10 +1989,12 @@ impl World {
     }
 
     /// The name of the guild that the character with this id in the store is in, empty without
-    /// one ([`Registrar::guild_name`]). For the parties and the academies.
+    /// one ([`Registrar::guilds`]). For the parties, the academies and the mercenaries.
     pub(crate) fn guild_name(&self, character: u32) -> &str {
-        let name = self.registrar().guild_name;
-        name.map_or("", |name| name(self, character))
+        let guilds = self.registrar().guilds;
+        let number = guilds.and_then(|(of, ..)| of(self, character));
+        let guild = number.and_then(|number| self.known_guild(number));
+        guild.map_or("", |guild| guild.name)
     }
 
     /// How many mercenaries the character `uid` may call, or why none, if a module says

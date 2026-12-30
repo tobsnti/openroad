@@ -100,9 +100,7 @@ fn use_one(world: &mut World, uid: u32, ref_id: u32) {
 }
 
 /// None starts while one of its parameter runs on the character `uid`
-/// [F OpenVSRO, e404152d5: `CGItemExpendable::UseTimedJobItem`]. The original
-/// also makes a scroll wait for the time that its row names (`COOLTIME`), which
-/// this server does not do for any item yet [U].
+/// [F OpenVSRO, e404152d5: `CGItemExpendable::UseTimedJobItem`].
 fn may_run(world: &World, uid: u32, effects: &[Effect]) -> Result<(), u16> {
     match effects.iter().any(|one| runs(world, uid, one.code)) {
         true => Err(OVERLAPS),

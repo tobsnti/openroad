@@ -155,8 +155,8 @@ mod tests {
     use crate::plugins::cos::ActiveCosList;
     use crate::plugins::error_text::Refusal;
     use crate::plugins::hud::community::crest::draw_crest_box;
+    use crate::plugins::hud::item_waits::ItemWaits;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
-    use crate::plugins::hud::skill_window::model::SkillTreeRace;
     use crate::plugins::hud::store::ui::testing::stack;
     use crate::plugins::hud::system_message::alarm::Alarm;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -194,8 +194,8 @@ mod tests {
         .init_resource::<CrestBox>()
         .init_resource::<GuildRoster>()
         .init_resource::<ItemUseGate>()
+        .init_resource::<ItemWaits>()
         .init_resource::<PendingPetition>()
-        .init_resource::<SkillTreeRace>()
         .init_resource::<SystemMessageLog>()
         .init_resource::<Time>()
         .init_resource::<WorldOrigin>()

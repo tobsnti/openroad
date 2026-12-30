@@ -28,6 +28,10 @@ pub enum WaitUpdate {
 }
 
 impl WaitUpdate {
+    /// The penalty of who has called its guild together with a scroll.
+    pub const RECALL: u8 = 3;
+    /// The penalty of who has called the mercenaries of its guild.
+    pub const MERCENARIES: u8 = 4;
     /// The penalty of who has gone back to the fortress of its guild (`0x705D`).
     pub const FORTRESS: u8 = 5;
 }

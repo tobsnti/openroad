@@ -185,6 +185,7 @@ impl Plugin for SkillsPlugin {
             .add_message::<cast::SkillSwingStarted>()
             .add_message::<cast::LocalCastEnded>()
             .add_message::<cast::CancelSwing>()
+            .add_systems(OnExit(SceneState::GameWorld), cast::forget_cooldowns)
             // Both are scene-agnostic: they work up a table once it is there,
             // and the previews of `SCENE=ui_testing` show the skills too.
             .add_systems(Update, (preload_skill_models, book::index_skill_groups))
