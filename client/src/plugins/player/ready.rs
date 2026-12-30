@@ -177,6 +177,7 @@ mod tests {
             wrapper: owner,
             skill_id: None,
             codename: String::new(),
+            anim_type: None,
             charge_secs: 0.0,
             hit_times: Vec::new(),
             duration_secs: 0.0,

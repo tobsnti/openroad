@@ -140,6 +140,9 @@ pub struct SkillSwingStarted {
     /// Ref skill id carried over from the [`SkillSwing`], when known.
     pub skill_id: Option<u32>,
     pub codename: String,
+    /// The type of its shot clip, carried over from the [`SkillSwing`]. The cuts of an ordinary
+    /// blow lie by it.
+    pub anim_type: Option<u32>,
     pub charge_secs: f32,
     pub hit_times: Vec<f32>,
     /// The played clip's own length, so [`RunningSwings`] knows when the body

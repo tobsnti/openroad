@@ -2054,6 +2054,7 @@ fn play_skill_swings(
                 wrapper,
                 skill_id: swing.skill_id,
                 codename: swing.codename.clone(),
+                anim_type: swing.anim_type,
                 charge_secs,
                 hit_times,
                 duration_secs,

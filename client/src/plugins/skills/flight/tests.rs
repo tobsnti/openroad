@@ -7,13 +7,17 @@ use bevy::app::TaskPoolPlugin;
 use super::*;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::textdata::skilleffect::parse_skilleffect;
+use crate::assets::textdata::test_row;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
 use crate::plugins::skills::cast::{CancelSwing, SkillSwingStarted};
 use crate::plugins::skills::status::Stunned;
 use crate::plugins::skills::{hold, show};
-use crate::plugins::textdata::{ClientSkillEffects, Tables};
+use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, Tables};
 
 const SKILL: u32 = 7;
+
+/// The type of the weapon it is of.
+const SWORD: u8 = 2;
 
 type Row = &'static [(usize, &'static str)];
 
@@ -74,6 +78,8 @@ impl Stage {
             aniset.join("\t"),
             rows.join("\n"),
         );
+        let mut skill = vec!["0".to_string(); 119];
+        (skill[1], skill[50]) = (SKILL.to_string(), SWORD.to_string());
         let mut app = App::new();
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
             .init_asset::<SroResource>()
@@ -83,6 +89,7 @@ impl Stage {
             .add_message::<DamagePopup>()
             .add_message::<CancelSwing>()
             .insert_resource(Tables {
+                skill_data: ClientSkillData::from_rows([(SKILL as i32, test_row(skill))]),
                 skill_effects: ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap()),
                 ..default()
             })
@@ -120,6 +127,7 @@ impl Stage {
             wrapper: body,
             skill_id: Some(SKILL),
             codename: "SKILL_A".into(),
+            anim_type: Some(5),
             charge_secs: 0.0,
             hit_times: vec![0.5],
             duration_secs: 1.0,
@@ -325,6 +333,21 @@ fn a_cut_is_on_the_victim_and_rolled_to_the_right_of_its_caster() {
     assert_eq!(place.scale, SRO_MIRROR * 1.5);
     let up = place.rotation * Vec3::Y;
     assert!(up.distance(Vec3::X) < 1e-4, "{up}");
+}
+
+/// The first cut of the second clip of a sword.
+#[test]
+fn a_cut_that_leaves_it_to_the_blow_lies_as_the_sword_goes() {
+    let mut stage = Stage::new(&[
+        &[(13, "AT_DMG_POS"), (18, "cut.efp"), (25, "SCT_RUT,-1")],
+        &[(13, "AT_DMG_POS"), (18, "nowhere.efp")],
+    ]);
+    stage.pass(0.6);
+    let cut = stage.seen("skill effect: cut.efp")[0].0;
+    let up = stage.app.world().get::<Transform>(cut).unwrap().rotation * Vec3::Y;
+    let down = Quat::from_rotation_z(-150.0_f32.to_radians()) * Vec3::Y;
+    assert!(up.distance(down) < 1e-4, "{up}");
+    assert!(stage.seen("skill effect: nowhere.efp").is_empty());
 }
 
 /// It leaves to the far side of the victim, and does not burst at the caster.
