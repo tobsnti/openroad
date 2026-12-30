@@ -69,6 +69,7 @@ pub mod layout_window;
 pub mod magic_state_board;
 pub mod main_popup;
 pub mod market_search;
+pub mod match_clock;
 pub mod message_box;
 pub mod minimap;
 pub mod modal_dialog;
@@ -247,6 +248,8 @@ impl Plugin for HudPlugin {
                 siege::SiegeHudPlugin,
                 // How both sides stand in the war of the job guilds for the shrines of Egypt.
                 shrine_war::ShrineWarPlugin,
+                // How long a fight of two teams still lasts.
+                match_clock::MatchClockPlugin,
                 // The bars over the heads of the characters the player asked to watch.
                 quick_state::QuickStatePlugin,
                 splat::SplatPlugin,

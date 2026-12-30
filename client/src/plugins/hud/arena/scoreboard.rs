@@ -8,8 +8,9 @@
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use packets::agent::barena::{ArenaGame, ArenaRank, ArenaSide};
-use sro_layout::tree::{Art, IRect, LayoutDoc, LayoutNode};
+use sro_layout::tree::{Art, LayoutDoc, LayoutNode};
 
+use super::digits::Digits;
 use super::{ArenaState, Fight};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
@@ -38,7 +39,10 @@ const CREST: i32 = 101;
 const NAME: i32 = 102;
 const POINTS: i32 = 103;
 
-const DIGIT_SIZE: (i32, i32) = (12, 24);
+const SMALL: Digits = Digits {
+    art: r"interface\guild\gil_small_count",
+    size: (12, 24),
+};
 
 #[derive(Component)]
 struct ArenaPanel;
@@ -51,34 +55,16 @@ fn crest(side: ArenaSide) -> Art {
     Art::Image(format!(r"interface\guild\gil_{animal}.ddj"))
 }
 
-/// The digits of `points`, from the left side of `place` on or up to it.
-fn digits(place: &LayoutNode, points: u32, up_to: bool) -> Vec<LayoutNode> {
-    let points = points.to_string();
-    let (w, h) = DIGIT_SIZE;
-    let before = if up_to { w * points.len() as i32 } else { 0 };
-    let digit = |(digit, i): (char, i32)| LayoutNode {
-        art: Art::Image(format!(r"interface\guild\gil_small_count_{digit}.ddj")),
-        rect: IRect {
-            x: place.rect.x - before + w * i,
-            w,
-            h,
-            ..place.rect
-        },
-        ..place.clone()
-    };
-    points.chars().zip(0..).map(digit).collect()
-}
-
 fn fill_score(panel: &mut LayoutNode, (a, b): (u32, u32)) {
     for row in &mut panel.children {
         let mut numbers = Vec::new();
         for control in &mut row.children {
             match control.id {
-                POINTS_B => numbers.extend(digits(control, b, true)),
+                POINTS_B => numbers.extend(SMALL.write(control, b, true)),
                 CREST_B => control.art = crest(ArenaSide::B),
-                COLON => control.art = Art::Image(r"interface\guild\gil_small_count.ddj".into()),
+                COLON => control.art = SMALL.colon(),
                 CREST_A => control.art = crest(ArenaSide::A),
-                POINTS_A => numbers.extend(digits(control, a, false)),
+                POINTS_A => numbers.extend(SMALL.write(control, a, false)),
                 _ => {}
             }
         }
@@ -189,11 +175,15 @@ impl Plugin for ArenaScoreboardPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use sro_layout::tree::CtlKey;
+    use sro_layout::tree::{CtlKey, IRect};
 
-    fn control(id: i32, x: i32, children: Vec<LayoutNode>) -> LayoutNode {
+    pub(in crate::plugins::hud::arena) fn control(
+        id: i32,
+        x: i32,
+        children: Vec<LayoutNode>,
+    ) -> LayoutNode {
         let zero = IRect::default();
         LayoutNode {
             key: CtlKey(id.to_string()),
@@ -216,7 +206,8 @@ mod tests {
         }
     }
 
-    fn drawn(row: &LayoutNode) -> Vec<(i32, &str)> {
+    /// Where the controls in `row` stand, and their pictures.
+    pub(in crate::plugins::hud::arena) fn drawn(row: &LayoutNode) -> Vec<(i32, &str)> {
         let art = |control: &LayoutNode| match &control.art {
             Art::Image(path) => path.trim_start_matches(r"interface\guild\gil_"),
             _ => "",

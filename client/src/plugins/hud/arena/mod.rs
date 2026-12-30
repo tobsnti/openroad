@@ -4,10 +4,18 @@
 //! Idea: the original has a window for each part of the news and lets each keep its own share.
 //! Here [`ArenaState`] keeps the fight, and what is shown follows from it.
 
+use std::time::Duration;
+
 use bevy::prelude::*;
+use packets::agent::barena::{
+    ArenaGame, ArenaKind, ArenaNotice, ArenaOutcome, ArenaRank, ArenaUpdate,
+};
 
-use packets::agent::barena::{ArenaGame, ArenaKind, ArenaNotice, ArenaRank, ArenaUpdate};
+use crate::plugins::hud::match_clock::MatchClock;
+use crate::scenes::SceneState;
 
+mod digits;
+mod result;
 mod scoreboard;
 
 #[derive(Resource, Default)]
@@ -25,6 +33,14 @@ struct Fight {
     points: (u32, u32),
     /// Who has most points, the best first.
     best: Vec<ArenaRank>,
+    /// What it was worth. Comes in its last seconds, and goes when the player has read it.
+    reward: Option<Reward>,
+}
+
+struct Reward {
+    outcome: ArenaOutcome,
+    coins: u8,
+    skill_exp: u32,
 }
 
 impl Fight {
@@ -34,6 +50,7 @@ impl Fight {
             game,
             points: (0, 0),
             best: Vec::new(),
+            reward: None,
         }
     }
 }
@@ -46,6 +63,20 @@ impl ArenaState {
             ArenaUpdate::Ends { kind } => {
                 self.round.take_if(|(round, _)| round == kind);
                 self.fight.take_if(|fight| fight.kind == *kind);
+            }
+            ArenaUpdate::Rewards {
+                outcome,
+                coins,
+                skill_exp,
+                ..
+            } => {
+                if let Some(fight) = &mut self.fight {
+                    fight.reward = Some(Reward {
+                        outcome: *outcome,
+                        coins: *coins,
+                        skill_exp: *skill_exp,
+                    });
+                }
             }
             ArenaUpdate::Notice { notice } => self.notes(notice),
             _ => {}
@@ -71,10 +102,43 @@ impl ArenaState {
     }
 }
 
-fn hear(mut updates: MessageReader<ArenaUpdate>, mut state: ResMut<ArenaState>) {
+fn hear(
+    mut updates: MessageReader<ArenaUpdate>,
+    mut state: ResMut<ArenaState>,
+    mut clock: ResMut<MatchClock>,
+) {
     for update in updates.read() {
+        let fought = state.fight.is_some();
         state.hears(update);
+        if let Some(left) = left(update) {
+            clock.start(left);
+        }
+        if fought && state.fight.is_none() {
+            clock.stop();
+        }
     }
+}
+
+/// How long the fight still lasts, if `update` tells it.
+fn left(update: &ArenaUpdate) -> Option<Duration> {
+    let left = match update {
+        ArenaUpdate::Fights { length_ms } => *length_ms,
+        ArenaUpdate::Notice {
+            notice:
+                ArenaNotice::Clock {
+                    length_ms,
+                    elapsed_ms,
+                    ..
+                },
+        } => length_ms.saturating_sub(*elapsed_ms),
+        _ => return None,
+    };
+    Some(Duration::from_millis(left.into()))
+}
+
+fn forget(mut state: ResMut<ArenaState>, mut clock: ResMut<MatchClock>) {
+    *state = default();
+    clock.stop();
 }
 
 pub struct ArenaPlugin;
@@ -83,7 +147,8 @@ impl Plugin for ArenaPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ArenaState>()
             .add_systems(Update, hear)
-            .add_plugins(scoreboard::ArenaScoreboardPlugin);
+            .add_systems(OnExit(SceneState::GameWorld), forget)
+            .add_plugins((scoreboard::ArenaScoreboardPlugin, result::ArenaResultPlugin));
     }
 }
 
