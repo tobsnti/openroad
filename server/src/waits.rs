@@ -2,9 +2,9 @@
 //! what an item's row names beside its `COOLTIME` waits with it: all items of a group, or the
 //! item alone ([`Waiting`]). Every feature that lets its items wait asks and says so here.
 //!
-//! A wait of less than five minutes is forgotten when its character leaves the game. A longer one
-//! runs on meanwhile, and the client is told of it whenever the character comes back (0x3077)
-//! [F OpenVSRO, e404152d5: CCoolTimeManager].
+//! A wait of less than five minutes is forgotten when its character leaves the game, but not by a
+//! teleport. A longer one runs on meanwhile, and the client is told of it whenever the character
+//! comes into the world (0x3077) [F OpenVSRO, e404152d5: PC_BLOCK_1F40].
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -22,13 +22,19 @@ use crate::store::Store;
 use crate::tick::steps;
 use crate::world::World;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Short>();
     let tables = &[include_str!("waits/migrations/0001_waits.sql")];
     r.persist::<Long>("item_waits", tables);
     r.on_enter(replay);
     r.on_leave(|world, uid| {
-        world.state_mut::<Short>().0.remove(&uid);
+        if world.session_of(uid).is_none() {
+            let character = character(world, uid);
+            world.state_mut::<Short>().0.remove(&character);
+        }
     });
     r.on_erase(|world, character| {
         world.state_mut::<Long>().0.remove(character.id);
@@ -38,7 +44,8 @@ pub(crate) fn register(r: &mut Registrar) {
 /// From here on a wait outlives the visit of its character.
 const LONG: Duration = Duration::from_secs(300);
 
-/// The step from which on each thing can be used again, by the characters' uids.
+/// The step from which on each thing can be used again, by the characters' ids in the store: a
+/// teleport gives a character another uid.
 #[derive(Default)]
 struct Short(BTreeMap<u32, HashMap<Waiting, u64>>);
 
@@ -49,9 +56,15 @@ struct Long(Kept<Ends>);
 #[derive(Clone, Default)]
 struct Ends(BTreeMap<u32, u64>);
 
+/// The id in the store of the character `uid`.
+fn character(world: &World, uid: u32) -> u32 {
+    let player = world.player(uid).expect("only a player uses items");
+    player.character.id
+}
+
 /// Whether the character `uid` can use `what` now, or the refusal.
 pub(crate) fn may_use(world: &World, uid: u32, what: Waiting) -> Result<(), u16> {
-    let waits = world.state::<Short>().0.get(&uid);
+    let waits = world.state::<Short>().0.get(&character(world, uid));
     match waits.and_then(|waits| waits.get(&what)) {
         Some(from) if *from > world.steps() => Err(ITEM_USE_ERROR_REUSE_DELAY),
         _ => Ok(()),
@@ -61,8 +74,9 @@ pub(crate) fn may_use(world: &World, uid: u32, what: Waiting) -> Result<(), u16>
 /// The character `uid` cannot use `what` again for so many milliseconds.
 pub(crate) fn begin(world: &mut World, uid: u32, what: Waiting, ms: u32) {
     let from = world.steps() + steps(ms);
+    let character = character(world, uid);
     let waits = &mut world.state_mut::<Short>().0;
-    waits.entry(uid).or_default().insert(what, from);
+    waits.entry(character).or_default().insert(what, from);
 }
 
 /// As [`may_use`], by what the row of the item `ref_id` says.
@@ -88,8 +102,7 @@ pub(crate) fn begin_item(world: &mut World, uid: u32, ref_id: u32) {
     }
     let mut ends = BTreeMap::from_iter(left(world, uid));
     ends.insert(ref_id, unix_now() + length.as_secs());
-    let character = world.player(uid).expect("who uses an item is a player");
-    let character = character.character.id;
+    let character = character(world, uid);
     world.state_mut::<Long>().0.insert(character, Ends(ends));
 }
 
@@ -100,8 +113,7 @@ fn reuse(world: &World, ref_id: u32) -> Option<(Waiting, Duration)> {
 
 /// The long waits of the character `uid` that are not over, with their ends.
 fn left(world: &World, uid: u32) -> Vec<(u32, u64)> {
-    let player = world.player(uid);
-    let ends = player.and_then(|player| world.state::<Long>().0.get(player.character.id));
+    let ends = world.state::<Long>().0.get(character(world, uid));
     let now = unix_now();
     let ends = ends.into_iter().flat_map(|ends| &ends.0);
     ends.map(|(item, end)| (*item, *end))

@@ -20,6 +20,7 @@ use packets::agent::pet::{
     CosBody, CosKind, MercenariesReleaseRequest, PetData, PetUpdatePayload, PET_UPDATE_UNSUMMONED,
 };
 use packets::agent::prelude::{GuildMasterTransferAck, GuildMasterTransferRequest};
+use packets::agent::wait::WaitUpdate;
 use packets::Packet;
 
 use super::first_of;
@@ -35,6 +36,7 @@ use crate::refdata::MonsterRef;
 use crate::registrar::{Phases, Registrar};
 use crate::sight;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
+use crate::waits;
 use crate::walk::{distance, on_one_floor};
 use crate::world::{Reason, SessionId, World};
 
@@ -162,6 +164,7 @@ fn call(world: &mut World, uid: u32, scroll: u32) {
         away: Vec::new(),
     };
     world.state_mut::<Squads>().0.insert(id, squad);
+    waits::tell_penalty(world, uid, WaitUpdate::MERCENARIES, LOCKED_FOR);
     let hp = trained(world, uid, ref_id).map_or(0, |data| data.max_hp);
     for _ in 0..count {
         come_up(world, uid, ref_id, hp);
@@ -464,7 +467,8 @@ fn leaves(world: &mut World, uid: u32) {
     dismiss(world, uid);
 }
 
-/// The soldiers of the character `uid` that stay yet come up beside it.
+/// The soldiers of the character `uid` that stay yet come up beside it, and its client is told
+/// for how long it calls no more [F OpenVSRO, e404152d5].
 fn arrives(world: &mut World, uid: u32) {
     let owner = world.player(uid).expect("who is in the game is a player");
     let owner = owner.character.id;
@@ -474,6 +478,8 @@ fn arrives(world: &mut World, uid: u32) {
     };
     let away = mem::take(&mut squad.away);
     let (ref_id, stays) = (squad.ref_id, squad.ends.is_some_and(|ends| ends > now));
+    let locked = squad.locked_until.saturating_sub(now);
+    waits::tell_penalty(world, uid, WaitUpdate::MERCENARIES, locked);
     if !stays {
         return;
     }
