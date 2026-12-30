@@ -64,6 +64,9 @@ pub struct SkillAniSet {
     pub hides_weapon: Option<HidesWeapon>,
     /// Whether a monster turns into its next shape with the skill (aniset col 10).
     pub turn: Option<Turn>,
+    /// About which axis of the bone `Spine_Base` the caster bends up at a target above him
+    /// (aniset col 24).
+    pub bends: Option<Vec3>,
     /// Whether the skill counts as an attack (aniset col 25).
     pub attacks: bool,
 }
@@ -686,6 +689,12 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
             turn: match field(&row, 10) {
                 "after" => Some(Turn::First),
                 "before" => Some(Turn::Last),
+                _ => None,
+            },
+            bends: match field(&row, 24) {
+                "Roll" => Some(Vec3::NEG_Z),
+                "RollR" => Some(Vec3::Z),
+                "Yaw" => Some(Vec3::Y),
                 _ => None,
             },
             attacks: !matches!(field(&row, 25), "" | "0"),
