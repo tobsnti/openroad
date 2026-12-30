@@ -1033,6 +1033,8 @@ outfit::begin(world, uid, outfit::CAPE, done)
   `outfit::worn_suit(refdata, character)` or `outfit::job_of(world, uid)` of which. On the wire
   that is `outfit::job_state(job)`. A cape and a suit exclude each other, and more is closed to
   who wears one.
+- A suit that was just put on does not come off for ten more seconds: 0x1847
+  (`server/src/features/jobs/suit.rs`).
 
 ## A chat channel
 
