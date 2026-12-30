@@ -50,10 +50,10 @@ use packets::agent::wait::WaitUpdate;
 use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
-use crate::plugins::combat::{AttackOrder, PickupOrder};
+use crate::plugins::combat::PickupOrder;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
-use crate::plugins::foes::Foes;
+use crate::plugins::foes::Strikes;
 use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
 use crate::plugins::hud::free_pvp::FreePvpState;
@@ -381,7 +381,7 @@ pub const ACTION_COMMAND_SIT_STAND: u32 = 1000;
 /// `RemoteMovement::walking` (what the server last put us in) and inverted.
 pub const ACTION_COMMAND_GAIT: u32 = 1001;
 /// 1002 `UIIT_CTL_AUTOATTACK_TT` — `0x7074` discriminant 1, through
-/// [`AttackOrder`].
+/// [`Strikes`].
 pub const ACTION_COMMAND_AUTO_ATTACK: u32 = 1002;
 /// 1003 `UIIT_CTL_AUTOTRACE_TT` — `0x7074` discriminant 3. Same text key the
 /// target menu's Trace row uses (`target_menu.rs`), which is what ties the two
@@ -670,8 +670,7 @@ fn carry_out(
     selected: Res<SelectedEntity>,
     player: Query<(&Transform, Option<&RemoteMovement>), With<Player>>,
     things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
-    foes: Foes,
-    mut attacks: MessageWriter<AttackOrder>,
+    mut strikes: Strikes,
     mut pickups: MessageWriter<PickupOrder>,
     mut actions: MessageWriter<TargetMenuAction>,
     mut pets: MessageWriter<CosOrder>,
@@ -747,9 +746,7 @@ fn carry_out(
         };
         let action = match verb {
             TargetVerb::Attack => {
-                if foes.contains(target) {
-                    attacks.write(AttackOrder(target));
-                }
+                strikes.strike(target);
                 continue;
             }
             TargetVerb::Trace => TargetAction::Trace,
@@ -891,6 +888,7 @@ mod test {
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
+    use crate::plugins::combat::AttackOrder;
     use crate::plugins::cos::RiderState;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::alchemy::model::AlchemyState;

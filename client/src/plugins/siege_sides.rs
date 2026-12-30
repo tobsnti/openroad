@@ -61,6 +61,7 @@ pub mod tests {
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::minimap::MinimapDungeonContext;
     use crate::plugins::net::guild::union::tests::guild;
+    use crate::plugins::net::party::PartyRoster;
     use crate::plugins::world_origin::WorldOrigin;
 
     const FORTRESS: u16 = 24_937;
@@ -70,9 +71,10 @@ pub mod tests {
     /// One of its union.
     pub const ALLY: u32 = 2;
 
-    /// What tells the sides, and nobody is at war.
+    /// What tells the sides and the foes, and nobody is at war or in a party.
     pub fn at_peace(app: &mut App) {
         app.init_resource::<GuildRoster>()
+            .init_resource::<PartyRoster>()
             .init_resource::<FortressWar>()
             .init_resource::<Tables>()
             .init_resource::<WorldOrigin>();

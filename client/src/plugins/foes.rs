@@ -1,8 +1,8 @@
 //! Whom of the characters and their pets the player may attack: who wears another cape, or
 //! the suit of the other side of the jobs, is of a guild that the player's is at war with, or
 //! did something to others itself. In the war for a fortress it is the other side. With Alt held
-//! it is everybody else, too, and the player is such a one then. That a foe is of its party or
-//! in a town, the server says.
+//! it is everybody else, too, and the player is such a one then. Nobody attacks who is of its
+//! party. That a foe is in a town, the server says.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -14,13 +14,33 @@ use packets::agent::pet::CosKind;
 use packets::agent::spawn_reader::GuildTag;
 
 use crate::plugins::capes::WornCape;
-use crate::plugins::combat::Fallen;
+use crate::plugins::combat::{AttackOrder, Fallen};
 use crate::plugins::cos::CosEntity;
+use crate::plugins::error_text::Shown;
 use crate::plugins::murder::Marked;
-use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
+use crate::plugins::net::entities::{DisplayName, NetworkEntities, RemoteEntity};
 use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::news::{News, NewsTeller, Row};
+use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::Player;
 use crate::plugins::siege_sides::{Side, SiegeSides};
+
+/// What the original says to a blow at who may not be struck [F OpenVSRO, e404152d5].
+const CAPTIVE: Row = Row(
+    Shown::Line,
+    "UIIT_MSG_QUEST_ERR_CAPTUREMONSTER_ATTACK",
+    "Cannot attack captured monster.",
+);
+const COMRADE: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_PARTY_MEMBER",
+    "Cannot attack the member of the same party.",
+);
+const PET_OF_COMRADE: Row = Row(
+    Shown::Both,
+    "UIIT_MSG_SKILL_USE_FAIL_CANT_ATTACK_PARTYMEMBERS_COS",
+    "Cannot attack your party member's transport/pet.",
+);
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
 /// pet is what its owner wears (0x30CA).
@@ -52,20 +72,45 @@ pub struct Foes<'w, 's> {
     worn: Query<'w, 's, Worn>,
     guilds: Query<'w, 's, &'static GuildTag>,
     marks: Query<'w, 's, &'static Marked>,
+    names: Query<'w, 's, &'static DisplayName>,
     entities: Res<'w, NetworkEntities>,
     roster: Res<'w, GuildRoster>,
+    party: Res<'w, PartyRoster>,
     sides: SiegeSides<'w, 's>,
     keys: Res<'w, ButtonInput<KeyCode>>,
 }
 
 impl Foes<'_, '_> {
     /// Whether the player attacks `who` by a click or a skill: a monster, a foe, or with Alt
-    /// held a stranger. Nobody attacks a grab pet [F OpenVSRO, e404152d5].
+    /// held a stranger, but nobody of its party [F OpenVSRO, e404152d5].
     pub fn contains(&self, who: Entity) -> bool {
+        self.may_be_struck(who) && !self.is_comrade(who)
+    }
+
+    /// What the player reads instead of striking `who`, which [`Self::contains`] leaves out. To
+    /// a click at a player there is nothing to read [F OpenVSRO, e404152d5].
+    pub fn refusal(&self, who: Entity, by_skill: bool) -> Option<Row> {
+        let kind = self.pets.get(who).ok().map(|pet| pet.kind);
+        let is_comrade = self.is_comrade(who);
+        match kind {
+            Some(CosKind::Captured) if !by_skill => {
+                let is_own = self.own.contains(self.answers_for(who));
+                (!is_own).then_some(CAPTIVE)
+            }
+            Some(CosKind::Follower | CosKind::Assaulter) if !by_skill => None,
+            Some(_) => (is_comrade && self.forced()).then_some(PET_OF_COMRADE),
+            None => (by_skill && is_comrade && self.may_be_struck(who)).then_some(COMRADE),
+        }
+    }
+
+    /// Whether the player might attack `who` if it were of no party. Of the animals only those
+    /// that fight or carry are struck, and a horse with who rides it [F OpenVSRO, e404152d5].
+    fn may_be_struck(&self, who: Entity) -> bool {
         let Ok((kind, pet)) = self.alive.get(who) else {
             return false;
         };
-        if pet.is_some_and(|pet| pet.kind == CosKind::GrabPet) {
+        let struck = [CosKind::Transport, CosKind::GrowthPet, CosKind::Fellow];
+        if pet.is_some_and(|pet| !struck.contains(&pet.kind)) {
             return false;
         }
         match (kind, self.standing(who)) {
@@ -95,11 +140,23 @@ impl Foes<'_, '_> {
         }
     }
 
-    /// What `who` is to the player. A pet counts as its owner, a dead one too.
-    pub fn standing(&self, who: Entity) -> Standing {
+    /// Whom `who` counts as: a pet as its owner, a dead one too.
+    fn answers_for(&self, who: Entity) -> Entity {
         let pet = self.pets.get(who).ok();
         let owner = pet.and_then(|pet| self.entities.get(pet.owner_uid?));
-        let who = owner.unwrap_or(who);
+        owner.unwrap_or(who)
+    }
+
+    /// Whether `who` is another one of the player's party.
+    fn is_comrade(&self, who: Entity) -> bool {
+        let who = self.answers_for(who);
+        let name = self.names.get(who);
+        !self.own.contains(who) && name.is_ok_and(|name| self.party.has(&name.0))
+    }
+
+    /// What `who` is to the player.
+    pub fn standing(&self, who: Entity) -> Standing {
+        let who = self.answers_for(who);
         let own = self.own.single().ok();
         if own == Some(who) {
             return Standing::Friend;
@@ -134,6 +191,25 @@ impl Foes<'_, '_> {
     }
 }
 
+/// The player's order to strike somebody, by a click or from the action window, and what it
+/// reads where it may not.
+#[derive(SystemParam)]
+pub struct Strikes<'w, 's> {
+    pub foes: Foes<'w, 's>,
+    orders: MessageWriter<'w, AttackOrder>,
+    news: NewsTeller<'w>,
+}
+
+impl Strikes<'_, '_> {
+    pub fn strike(&mut self, who: Entity) {
+        if self.foes.contains(who) {
+            self.orders.write(AttackOrder(who));
+        } else if let Some(row) = self.foes.refusal(who, false) {
+            self.news.tell(News(row, Vec::new()));
+        }
+    }
+}
+
 /// Who wears another cape is a foe, and so is who wears a yellow one too
 /// [F OpenVSRO, e404152d5].
 fn by_cape(own: &WornCape, other: &WornCape) -> bool {
@@ -154,6 +230,7 @@ mod tests {
     use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
     use crate::plugins::net::guild::war::War;
     use crate::plugins::net::guild::GuildNumber;
+    use crate::plugins::net::party::tests::core;
     use crate::plugins::siege_sides::tests::{at_peace, go_to_war, ALLY, OWN};
 
     fn app() -> App {
@@ -269,6 +346,56 @@ mod tests {
             let foes = all.map(|who| is_foe(&mut app, who));
             assert_eq!(foes, [false, true, true, true, true]);
         }
+    }
+
+    /// Nobody strikes who is of its party, whatever cape or suit he wears, nor his animal, nor
+    /// a companion of a quest. What the player reads for it, a click and a skill tell apart.
+    #[test]
+    fn nobody_strikes_who_is_of_its_party() {
+        let mut app = app();
+        let world = app.world_mut();
+        let (blue, red) = (WornCape(Cape::Blue), WornCape(Cape::Red));
+        world.spawn((Player, NetworkId(1), DisplayName("Ann".into()), blue));
+        let mut other = |uid, name: &str| {
+            let who = (
+                RemoteEntity::Player,
+                NetworkId(uid),
+                DisplayName(name.into()),
+            );
+            world.spawn((who, red.clone())).id()
+        };
+        let (comrade, foe) = (other(2, "Ben"), other(3, "Cid"));
+        let mut pet = |kind, owner| {
+            let owner_uid = Some(owner);
+            world.spawn(CosEntity { kind, owner_uid }).id()
+        };
+        let wolf = pet(CosKind::GrowthPet, 2);
+        let captives = [1, 2, 3].map(|owner| pet(CosKind::Captured, owner));
+        let follower = pet(CosKind::Follower, 2);
+        let members = vec![core(1, "Ann", 25_000), core(2, "Ben", 25_000)];
+        world.resource_mut::<PartyRoster>().members = members;
+
+        let mut asked = |who: Entity, alt: bool| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            if alt {
+                keys.press(KeyCode::AltLeft);
+            }
+            let ask = move |foes: Foes| {
+                let read = [false, true].map(|by_skill| foes.refusal(who, by_skill));
+                (foes.contains(who), read)
+            };
+            app.world_mut().run_system_once(ask).unwrap()
+        };
+        assert_eq!(asked(foe, false), (true, [None, None]));
+        assert_eq!(asked(comrade, false), (false, [None, Some(COMRADE)]));
+        assert_eq!(asked(wolf, false), (false, [None, None]));
+        assert_eq!(asked(wolf, true), (false, [Some(PET_OF_COMRADE); 2]));
+        assert_eq!(asked(follower, true), (false, [None, Some(PET_OF_COMRADE)]));
+        let read = captives.map(|captive| asked(captive, false));
+        let [own, others @ ..] = read;
+        assert_eq!(own, (false, [None, None]));
+        assert_eq!(others, [(false, [Some(CAPTIVE), None]); 2]);
     }
 
     /// With Alt held the player attacks who did nothing, too, and its pets, but neither its
