@@ -428,8 +428,7 @@ mod test {
             MemberButton::Invite => (COMMAND, id),
             _ => ("BUTTON", id),
         });
-        let others = [(LIST, 82), ("NAME_HEAD", NAME_HEAD)];
-        let page: Vec<_> = buttons.into_iter().chain(others).collect();
+        let page: Vec<_> = buttons.into_iter().chain([(LIST, 82)]).collect();
         plant_tree(&mut app, PAGE_FILE, &page);
         plant_tree(&mut app, ROW_FILE, &[("NAME", ROW_NAME)]);
         let people = [
@@ -515,7 +514,7 @@ mod test {
                 .world_mut()
                 .query_filtered::<Entity, With<MembersHost>>();
             let window = windows.single(app.world()).unwrap();
-            assert_eq!(text_in(&mut app, window, "NAME_HEAD"), head);
+            assert_eq!(text_in(&mut app, window, HEAD), head);
             press(&mut app, MemberButton::NextColumn);
         }
     }
