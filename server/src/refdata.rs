@@ -1162,6 +1162,26 @@ impl RefData {
         self.skill_names.get(name).copied()
     }
 
+    /// The skill that the scroll or the snare `item` casts: it is named beside its `Param1`.
+    pub(crate) fn skill_of_item(&self, item: u32) -> Option<u32> {
+        self.skill_named(self.item(item)?.param_desc(1)?)
+    }
+
+    /// The snare that the `skill` lays, if it does. The user's data have seven, all for quests.
+    pub(crate) fn snare(&self, skill: u32) -> Option<Snare> {
+        let row = self.skill(skill)?;
+        let (_, monsters) = row.param("qest")?.split_first()?;
+        let monsters = monsters
+            .iter()
+            .filter_map(|model| u32::try_from(*model).ok());
+        Some(Snare {
+            monsters: monsters.filter(|model| *model != 0).collect(),
+            radius: area(row, 3)?.radius,
+            leash: row.param_arg("lnks", 1)? as f32,
+            lasts_ms: row.duration_ms()?,
+        })
+    }
+
     pub fn add_levels(&mut self, table: &str) -> Result<(), LoadError> {
         self.levels = LevelData::parse(table)?;
         Ok(())
@@ -2036,6 +2056,18 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
     let takes = row.carries("terd") || row.carries("thrd");
     let lasts_ms = row.duration_ms()?;
     (turns.is_some() || takes).then_some(Curse { lasts_ms, turns })
+}
+
+/// What a skill lays on the ground for a monster to step into.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Snare {
+    /// The models that it is for.
+    pub monsters: Vec<u32>,
+    /// How far from it they spring it.
+    pub radius: f32,
+    /// How far from it its caster may go (`'lnks'`).
+    pub leash: f32,
+    pub lasts_ms: u32,
 }
 
 /// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an

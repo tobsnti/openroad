@@ -662,7 +662,8 @@ To give another quest that asks for one of these:
    what they name is not in the world. It also fails if the quest follows one that is not in the
    list. The server does not start with such a quest, either.
 4. Read what the NPCs say in the user's files. The server goes by the number of these texts, so the
-   usual number of them in another order needs an entry.
+   usual number of them in another order needs an entry. A list has the usual ten texts, or thirteen
+   (see below).
 5. Fill the column of whatever the texts have wrong. The head of each file says how.
 6. Play the quest from its offer to its reward.
 
@@ -702,6 +703,20 @@ An NPC that a quest sends to has nothing to say without what it is to be brought
 it takes makes room in the bag for what it gives. Whoever has too little room keeps all of it and
 can come back.
 
+A quest can send to an NPC and ask for kills besides. Four special traders give such a quest
+(`QNO_TRADE_*`): the trader hands over a box with it, a second NPC takes the box and gives a receipt,
+and the character kills 20 monsters. Then it goes back to the trader, who pays in transport animals
+and in nothing else. Only who wears the suit of a trader gets one, from the level that
+`quest_takers.tsv` names. A special trader sells his goods to who has done his quest
+(`features/npc/special.rs`). `NPC_AM_SPECIAL` has no such quest in the user's data, so he sells to
+everybody.
+
+An NPC says what is left of such a quest: one text while the visit and the kills are, another while
+only the kills are, and another while only the visit is (`Text::RunningHunt`, `Text::RunningWay`).
+Where the bag is too full for what the NPC hands over with the quest, he says `Text::NoRoomParcel`,
+and not the words for the reward (`Text::NoRoom`). These three texts come after the usual ten in the
+list of `quests.tsv`. A list of ten has none of them, and the NPC says the same as always.
+
 For a trial (`trial.rs`) the NPC sends the character into a copy of a world, where a strong monster
 comes up and others help it. The world has the code name of the quest with `INS_` before it. The
 clock starts when the client has loaded the copy. The trial is passed when the strong monster is
@@ -714,6 +729,12 @@ with the quest, and that the character uses. It gives a piece, at once or after 
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
 the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
+
+A tool can be a snare (`snare.rs`): its skill names the monsters that it is for (`qest`). It lies
+where the character stood until one of these steps into it that fights nobody else. Only then it
+gives a piece, something else or nothing, and the monster is gone if it gave something (0x330F).
+The snare is gone in any case, and also when its time is up or the character is too far from it. It
+cannot lie in the reach of another one or near a monster.
 
 Some quests want a monster alive (`catch.rs`, `server/data/quest_catches.tsv`). The NPC hands over
 traps, and the character throws one at the monster that it has selected. The trap is gone then,
@@ -957,6 +978,8 @@ r.item_use((3, 3, 1, 1), may, used);
 - An item whose module has its own words for why it cannot be used now is registered with
   `r.item_tells`. Its `may` gets the world to send them, and says besides whether one of the item is
   used up. The refusal is `ITEM_USE_ERROR_QUEST` then, for which the client shows no text of its own.
+- An item whose skill lays a snare (`RefData::snare`) is registered with `r.snares`, whose functions
+  are those of `r.item_tells`. It has the TypeIDs of some scrolls (3, 3, 13, 1), and goes before them.
 - Every kind has one module. An item of a kind that no module has cannot be used. Return
   scrolls do not go this way: they start working before the answer.
 - 0x305C names the one on whom the client shows the item at work: who uses it, the COS that it is
@@ -1033,6 +1056,8 @@ outfit::begin(world, uid, outfit::CAPE, done)
   `outfit::worn_suit(refdata, character)` or `outfit::job_of(world, uid)` of which. On the wire
   that is `outfit::job_state(job)`. A cape and a suit exclude each other, and more is closed to
   who wears one.
+- A suit that was just put on does not come off for ten more seconds: 0x1847
+  (`server/src/features/jobs/suit.rs`).
 
 ## A chat channel
 

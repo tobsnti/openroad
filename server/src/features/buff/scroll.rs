@@ -50,8 +50,7 @@ pub(super) struct Times(pub BTreeMap<u32, u32>);
 /// how long it runs, in ms.
 fn buff(world: &World, ref_id: u32) -> Option<(Buff, u32)> {
     let refdata = world.refdata();
-    let skill = refdata.item(ref_id)?.param_desc(1)?;
-    let buff = refdata.buff(refdata.skill_named(skill)?)?;
+    let buff = refdata.buff(refdata.skill_of_item(ref_id)?)?;
     Some((buff, buff.dura_ms?))
 }
 

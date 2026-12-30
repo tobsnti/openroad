@@ -31,6 +31,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Awake>();
+    r.foe_of(fight::foe);
     r.timer(Stage::Ai, think);
     fight::register(r);
     life::register(r);

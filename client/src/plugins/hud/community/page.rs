@@ -13,7 +13,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::LineHeight;
+use bevy::text::{LineBreak, LineHeight};
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 
@@ -107,6 +107,9 @@ const ROW_BAR_CAP: f32 = 4.0;
 const COMMAND_X: f32 = 352.0;
 const COMMAND_BTN_SIZE: (f32, f32) = (88.0, 24.0);
 const COMMAND_BTN_DDJ: &str = "media://interface/ifcommon/com_mid_button.ddj";
+/// The button of a window with a caption, measured.
+pub(super) const WINDOW_BTN_SIZE: (f32, f32) = (76.0, 24.0);
+const WINDOW_BTN_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 /// `FontColor=255,255,245,218` on all of them.
 const COMMAND_TEXT_COLOR: Color = Color::srgb(1.0, 245.0 / 255.0, 218.0 / 255.0);
 
@@ -329,6 +332,27 @@ pub(super) fn spawn_command<'a>(
     spawn_button(page, asset_server, place, COMMAND_BTN_DDJ, caption, s)
 }
 
+/// A button of a window with its caption, at `x` and `y`. The window says what a press does.
+pub(in crate::plugins::hud) fn spawn_window_button<'a>(
+    window: &'a mut ChildSpawnerCommands<'_>,
+    asset_server: &AssetServer,
+    (x, y): (f32, f32),
+    text: &str,
+    font: &TextFont,
+    s: f32,
+) -> EntityCommands<'a> {
+    let (w, h) = WINDOW_BTN_SIZE;
+    let caption = caption(text, font, COMMAND_TEXT_COLOR, s);
+    spawn_button(
+        window,
+        asset_server,
+        (x, y, w, h),
+        WINDOW_BTN_DDJ,
+        caption,
+        s,
+    )
+}
+
 /// The 3 pieces of a row's plate over a rect: two caps and the middle.
 pub(super) fn bar(rect: (f32, f32, f32, f32)) -> [((f32, f32, f32, f32), &'static str); 3] {
     let (x, y, w, h) = rect;
@@ -360,6 +384,31 @@ pub(in crate::plugins::hud) fn spawn_tree<'a>(
         }
     }
     parts
+}
+
+/// A text, which scrolls where it is longer than its place, and its bar.
+pub(in crate::plugins::hud) fn spawn_long_text(
+    window: &mut ChildSpawnerCommands,
+    asset_server: &AssetServer,
+    (place, bar): (Area, Area),
+    text: impl Bundle,
+    s: f32,
+) {
+    let mut list = spawn_scroll_list(window, asset_server, place, bar, ROW_PITCH, s);
+    list.with_children(|list| {
+        list.spawn((
+            text,
+            TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
+            // As wide as its place and as high as its lines.
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 0.0,
+                align_self: AlignSelf::FlexStart,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    });
 }
 
 /// A list in the place of a scroll manager of the trees, with the bar on its right edge. A notch

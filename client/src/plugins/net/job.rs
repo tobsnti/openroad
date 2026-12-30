@@ -460,11 +460,13 @@ mod tests {
             }
             assert_eq!(after(&mut app), expected(2, 3, 7, alias, told));
         }
-        let code = job_error::IN_SUIT;
-        app.world_mut()
-            .write_message(JobLeaveResponse::Refused { code });
-        assert_eq!(after(&mut app), expected(2, 3, 7, "Wolf", NEW_ALIAS.1));
-        assert_eq!(refusals_told(&mut app), [Refusal::Job(code)]);
+        for code in [job_error::IN_SUIT, job_error::ON_QUEST] {
+            app.world_mut()
+                .write_message(JobLeaveResponse::Refused { code });
+            assert_eq!(after(&mut app), expected(2, 3, 7, "Wolf", NEW_ALIAS.1));
+            assert_eq!(refusals_told(&mut app), [Refusal::Job(code)]);
+            assert!(Refusal::Job(code).row().is_some());
+        }
         app.world_mut().write_message(JobLeaveResponse::Left);
         assert_eq!(after(&mut app), expected(0, 0, 0, "", LEFT.1));
     }

@@ -360,6 +360,26 @@ fn a_suit_goes_on_and_off_in_ten_seconds() {
         assert_eq!(told.contains(&no_safe_trade), from == SUIT);
         let told = frames(&mut world, kiro);
         assert!(told.iter().any(|(opcode, _)| *opcode == shown));
+        steps(&mut world, TEN_SECONDS);
+        for session in [hero, kiro] {
+            frames(&mut world, session);
+        }
+    }
+}
+
+#[test]
+fn a_suit_stays_on_for_ten_seconds_once_it_is() {
+    let (mut world, hero, _) = fox();
+    let uid = world.uid(hero).unwrap();
+    shift(&mut world, hero, 13, SUIT);
+    for (wait, told) in [
+        (TEN_SECONDS, not_shifted(0x1847)),
+        (TEN_SECONDS - 1, not_shifted(0x1847)),
+        (1, vec![(0x3041, of(uid, &[2, 2, 10]))]),
+    ] {
+        steps(&mut world, wait);
+        frames(&mut world, hero);
+        assert_eq!(shift(&mut world, hero, SUIT, 20), told);
     }
 }
 
