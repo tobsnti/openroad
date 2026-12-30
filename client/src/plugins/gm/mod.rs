@@ -19,7 +19,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::prelude::{
-    body_state_is_invisible, hidden_render, EntityStateUpdate, GmCommand, GmResponse, HiddenRender,
+    body_state_is_invisible, EntityStateUpdate, GmCommand, GmResponse,
 };
 
 use crate::assets::bmt::rim::SroRimMaterial;
@@ -27,11 +27,11 @@ use crate::assets::bmt::sheen::SroSheenMaterial;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
-use crate::plugins::map::view_range::{cull_distant_characters, SightCulled};
 use crate::plugins::net::berserk::United;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{BodyState, NetworkEntities, NetworkId, RemoteEntity};
 use crate::plugins::player::Player;
+use crate::plugins::stealth::{Look, Stealth};
 use crate::plugins::textdata::{
     ClientCharacterData, ClientCharacterIndex, ClientItemData, ClientItemIndex, Tables,
 };
@@ -83,8 +83,7 @@ impl Plugin for GmPlugin {
                     invisibility_from_character_data,
                     body_state_from_updates,
                     render_invisibility,
-                    // after the sight range, whose marker it reads
-                    render_remote_invisibility.after(cull_distant_characters),
+                    render_ghosts,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );
@@ -675,52 +674,24 @@ fn render_invisibility(
     set_ghosted(&mut mats, &mut commands, root, gm.invisible);
 }
 
-/// Draw other **characters** according to their body state: a GM sees a
-/// GM-invisible character as a ghost, everyone else sees nothing, and stealth
-/// is nobody's to see.
-///
-/// The hiding half is a plain `Visibility` on the character root and needs none
-/// of the material machinery — but a hidden root is also un-ghosted first, so a
-/// character that comes back into view does not surface still translucent.
-///
-/// The sight range hides a character through the same `Visibility`, and this
-/// pass writes it every frame, so a character [`cull_distant_characters`] hid
-/// ([`SightCulled`]) stays hidden here until the cull lets it go. Left alone
-/// the pass showed it again at once, and no player was ever culled.
-fn render_remote_invisibility(
-    gm: Res<GmState>,
-    mut remotes: Query<
-        (Entity, &BodyState, &mut Visibility, Has<SightCulled>),
-        (With<RemoteEntity>, Without<Player>),
-    >,
-    kinds: Query<&RemoteEntity>,
+/// Draws the others that the player sees as ghosts so, those of the last run whole again who are
+/// none now. Every frame, for what one wears may load after it hid.
+fn render_ghosts(
+    stealth: Stealth,
+    others: Query<Entity, (With<BodyState>, Without<Player>)>,
+    mut ghosts: Local<Vec<Entity>>,
     mut mats: GhostMaterials,
     mut commands: Commands,
 ) {
-    for (entity, body, mut visibility, out_of_sight) in remotes.iter_mut() {
-        // Characters only. `BodyState` is only inserted on players, but
-        // the query cannot say so, and the census in `hidden_render` is why
-        // this must not widen by accident.
-        if !matches!(kinds.get(entity), Ok(RemoteEntity::Player)) {
-            continue;
-        }
-        let render = hidden_render(body.0, gm.is_gm);
-        let hide = out_of_sight || render == HiddenRender::Hidden;
-        let wanted = if hide {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
-        if *visibility != wanted {
-            *visibility = wanted;
-        }
-        set_ghosted(
-            &mut mats,
-            &mut commands,
-            entity,
-            render == HiddenRender::Ghost,
-        );
+    let is_ghost = |who: &Entity| stealth.look(*who) == Look::Ghost;
+    let now: Vec<Entity> = others.iter().filter(is_ghost).collect();
+    for who in ghosts.iter().filter(|who| !now.contains(who)) {
+        set_ghosted(&mut mats, &mut commands, *who, false);
     }
+    for who in &now {
+        set_ghosted(&mut mats, &mut commands, *who, true);
+    }
+    *ghosts = now;
 }
 
 #[cfg(test)]
