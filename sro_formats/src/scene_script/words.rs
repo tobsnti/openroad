@@ -30,8 +30,6 @@ impl Words {
                 alone: self.0.any(|word| word == "INVISIBLE_USER"),
             },
             "S_End" => Step::End { stays: self.yes()? },
-            "S_ViewSightRanger" => Step::Sight(self.number()?),
-            "S_SetBGM" => Step::Music(self.text()?),
             "S_SoundPlay" => Step::Sound(self.text()?),
             "S_SubTitle" => Step::Bars {
                 come: self.text()? == "STITLE_START",
@@ -43,7 +41,7 @@ impl Words {
             "S_TextureFade" => {
                 self.text()?; // a name that no line refers to
                 Step::Picture {
-                    spot: self.spot()?,
+                    size: self.spot()?.size,
                     fade: self.fade()?,
                     image: self.text()?,
                 }
@@ -93,10 +91,10 @@ impl Words {
                 at: self.place()?,
                 heading: self.angle()?,
             },
+            // The last number turns the character itself too, which nobody sees meanwhile.
             "S_ObjectTurn" => Step::Turn {
                 name: self.text()?,
                 heading: self.angle()?,
-                both: self.yes()?,
             },
             "S_ObjectMoveTo" => Step::Walk {
                 name: self.text()?,
@@ -109,7 +107,6 @@ impl Words {
             "S_ObjectOptionSet" => {
                 let name = self.text()?;
                 match self.text()?.as_str() {
-                    "*SCR_OBJ_NODRAWNAME" => Step::Nameless(name),
                     "*SCR_OBJ_NOIDLE" => Step::Still(name),
                     speed @ ("*SCR_OBJ_WALKSPEED" | "*SCR_OBJ_RUNSPEED") => Step::Speed {
                         name,
@@ -119,8 +116,8 @@ impl Words {
                     _ => return None,
                 }
             }
-            "S_ObjectAniToIndex" => self.motion(|name| Motion::Named(bare(&name)))?,
-            "S_ObjectAniToName" => self.motion(Motion::File)?,
+            "S_ObjectAniToIndex" => self.motion(|name| kind(&name).map(Motion::Kind))?,
+            "S_ObjectAniToName" => self.motion(|file| Some(Motion::File(file)))?,
             "S_ObjectAniStopAll" => Step::Rest(self.text()?),
             "S_EffectCreate" => {
                 self.text()?; // a name that no line refers to
@@ -219,21 +216,24 @@ impl Words {
         })
     }
 
-    fn motion(&mut self, motion: impl Fn(String) -> Motion) -> Option<Step> {
+    fn motion(&mut self, motion: impl Fn(String) -> Option<Motion>) -> Option<Step> {
+        let name = self.text()?;
+        // Whether it blends with what the figure does already, and how much of it is seen.
+        self.text()?;
+        self.text()?;
         Some(Step::Move {
-            name: self.text()?,
-            along: self.text()? == "*SCR_ANI_BLEND",
-            weight: self.number()?,
-            motion: motion(self.text()?),
+            name,
+            motion: motion(self.text()?)?,
         })
     }
 
     fn view(&mut self) -> Option<View> {
+        let (at, pitch, yaw) = (self.place()?, self.number()?, self.number()?);
+        self.text()?; // how far it leans to the side: never, or so little that nobody sees it
         Some(View {
-            at: self.place()?,
-            pitch: self.number()?,
-            yaw: self.number()?,
-            roll: self.number()?,
+            at,
+            pitch,
+            yaw,
             distance: self.number()?,
         })
     }
@@ -302,6 +302,21 @@ fn bare(name: &str) -> String {
     name.trim_start_matches('*').to_owned()
 }
 
+/// The number of an animation of every figure. The scenes use these alone.
+fn kind(name: &str) -> Option<u32> {
+    let name = bare(name);
+    Some(match name.as_str() {
+        "ANI_ATTACK1" => 2,
+        "ANI_DIE1" => 4,
+        "ANI_ATTREADY" => 6,
+        "ANI_DIE1_RM" => 36,
+        _ => {
+            let emotion: u32 = name.strip_prefix("ANI_EMOTION")?.parse().ok()?;
+            (1..=10).contains(&emotion).then(|| 49 + emotion)?
+        }
+    })
+}
+
 /// The number for `#rand(1,50)`: from the first one on, below the second.
 fn drawn(word: &str, random: &mut dyn FnMut(u32) -> u32) -> Option<String> {
     let range = word.strip_prefix("#rand(")?.strip_suffix(')')?;
@@ -362,7 +377,6 @@ mod tests {
             },
             pitch: 0.2,
             yaw: -0.6,
-            roll: 0.0,
             distance: 90.0,
         };
         assert_eq!(
@@ -417,15 +431,15 @@ mod tests {
 
     #[test]
     fn figures_move_and_glow() {
-        assert_eq!(
-            step("0 S_ObjectAniToIndex *player *SCR_ANI_NOBLEND 1 *ANI_DIE1"),
-            Step::Move {
+        let kinds = [("DIE1", 4), ("EMOTION06", 55)];
+        for (name, kind) in kinds {
+            let line = format!("0 S_ObjectAniToIndex *player *SCR_ANI_NOBLEND 1 *ANI_{name}");
+            let motion = Step::Move {
                 name: "*player".into(),
-                along: false,
-                weight: 1.0,
-                motion: Motion::Named("ANI_DIE1".into()),
-            }
-        );
+                motion: Motion::Kind(kind),
+            };
+            assert_eq!(step(&line), motion);
+        }
         assert_eq!(
             step("0 S_DecoEftAdd obj01 0 1 2 1 1.2 0 \"a\\b.efp\" \"Bip01 L Foot\""),
             Step::Glow {

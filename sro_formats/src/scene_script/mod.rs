@@ -12,9 +12,16 @@ mod words;
 /// What the scenes call the player's own character.
 pub const PLAYER: &str = "*player";
 
-/// What the scenes ask for and always have here: the camera is theirs until they end, and no
-/// figure is left out.
-const GRANTED: [&str; 2] = ["S_CameraSetState", "*SCR_OBJ_NOFRUSTUM"];
+/// What does nothing here. The camera is theirs until they end, no figure is left out and
+/// nobody's name is shown whether they ask for it or not. How far one sees is the player's own
+/// choice, and the one music that a scene asks for is not among the game's.
+const LEFT_OUT: [&str; 5] = [
+    "S_CameraSetState",
+    "S_ViewSightRanger",
+    "S_SetBGM",
+    "*SCR_OBJ_NOFRUSTUM",
+    "*SCR_OBJ_NODRAWNAME",
+];
 
 /// A scene as its file tells it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,7 +45,6 @@ pub struct View {
     pub at: Place,
     pub pitch: f32,
     pub yaw: f32,
-    pub roll: f32,
     pub distance: f32,
 }
 
@@ -76,10 +82,10 @@ impl Fade {
     }
 }
 
-/// An animation: one that every figure has, by its name (`ANI_DIE1`), or a file.
+/// An animation: one that every figure has, by its number in the figure's own file, or a file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Motion {
-    Named(String),
+    Kind(u32),
     File(String),
 }
 
@@ -94,9 +100,6 @@ pub enum Step {
     End {
         stays: bool,
     },
-    /// How far one sees, as a step of the options.
-    Sight(u8),
-    Music(String),
     Sound(String),
     /// Black bars come from the top and the bottom, or go back there.
     Bars {
@@ -112,9 +115,10 @@ pub enum Step {
         text: String,
     },
     CaptionGone(String),
-    /// A picture on the screen, as large as fits there.
+    /// A picture in the middle of the screen. Of its size only the shape counts: it is as high
+    /// as the screen.
     Picture {
-        spot: Spot,
+        size: Vec2,
         fade: Fade,
         image: String,
     },
@@ -169,11 +173,9 @@ pub enum Step {
         at: Place,
         heading: f32,
     },
-    /// `both`: the player's own character turns the same way.
     Turn {
         name: String,
         heading: f32,
-        both: bool,
     },
     Walk {
         name: String,
@@ -189,15 +191,10 @@ pub enum Step {
         runs: bool,
         speed: f32,
     },
-    /// Its name is not shown.
-    Nameless(String),
     /// It stands without a gesture now and then.
     Still(String),
-    /// `along`: what it does already goes on below.
     Move {
         name: String,
-        along: bool,
-        weight: f32,
         motion: Motion,
     },
     Rest(String),
@@ -232,7 +229,7 @@ impl Scene {
         let mut scene = Scene::default();
         for line in text.lines() {
             let line = line.split("//").next().unwrap_or_default().trim();
-            if line.is_empty() || GRANTED.iter().any(|granted| line.contains(granted)) {
+            if line.is_empty() || LEFT_OUT.iter().any(|word| line.contains(word)) {
                 continue;
             }
             let mut words = Words::of(line, random);
