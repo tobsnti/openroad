@@ -486,15 +486,11 @@ pub fn apply_cos_settings(
             setup.confirm(PickPetSettings(settings));
         }
     }
-    // The summon blob carries the pick pet's current flags in the field
-    // `CosBody::unk_f` — [S], from the tail grammar in
-    // `docs/re/systems/pet-growth-cos.md` §3 (`unk:u32 x2, SettingsFlags:u32,
-    // Name, ...`), which is exactly this field's slot for TypeID4 4. It is the
-    // only settings value that exists before the first ack, so the page seeds
-    // from it and says so rather than starting at zero.
+    // The page starts from the flags the pet was summoned with, which are there before the
+    // first ack.
     if cos.is_changed() {
         if let Some(pet) = cos.first_of_kind(CosKind::GrabPet) {
-            if let Some(flags) = pet.body.unk_f {
+            if let Some(flags) = pet.body.settings {
                 setup.confirm(PickPetSettings(flags));
             }
         }
