@@ -58,10 +58,8 @@ pub fn enable_button(
     }
 }
 
-pub fn listen_to_button(buttons: Query<Entity, Added<SellAll>>, mut commands: Commands) {
-    for button in &buttons {
-        commands.entity(button).observe(on_button);
-    }
+pub fn wire_button(add: On<Add<SellAll>>, mut commands: Commands) {
+    commands.entity(add.entity).observe(on_button);
 }
 
 /// One trade is asked about at a time, and none while another goes on.
@@ -71,7 +69,9 @@ fn on_button(
     trading: Res<Trading>,
     mut asked: ResMut<SaleOfAll>,
 ) {
-    asked.0 = prompt.0.is_none() && trading.is_over();
+    if prompt.0.is_none() && trading.is_over() {
+        asked.0 = true;
+    }
 }
 
 #[derive(Component)]
@@ -148,6 +148,7 @@ mod tests {
     /// The player stands at the store of an NPC who offers this, and has a COS with these goods.
     fn at_store(kind: CosKind, offers: &[u8], load: &[(u8, u16)]) -> (App, Entity, TcpStream) {
         let mut app = box_app();
+        app.add_observer(wire_button);
         let (connection, peer) = SilkroadConnection::loopback();
         let world = app.world_mut();
         world.spawn((connection, AgentConnection));
@@ -176,14 +177,7 @@ mod tests {
         .add_message::<InventoryOperationResponse>()
         .add_systems(
             Update,
-            (
-                on_goods_traded,
-                draw_progress,
-                listen_to_button,
-                enable_button,
-                draw_question,
-            )
-                .chain(),
+            (on_goods_traded, draw_progress, enable_button, draw_question).chain(),
         );
         app.update();
         (app, button, peer)

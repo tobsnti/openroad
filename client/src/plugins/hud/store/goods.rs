@@ -124,7 +124,7 @@ impl GoodsPrices {
 #[derive(Resource, Default)]
 pub struct DealPrompt(pub Option<Deal>);
 
-/// The trade that was agreed on, until its last stack is answered.
+/// The trades that were agreed on, until the last stack is answered.
 #[derive(Resource, Default)]
 pub struct Trading(Option<Agreed>);
 

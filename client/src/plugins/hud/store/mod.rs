@@ -32,6 +32,7 @@ impl Plugin for StorePlugin {
             .init_resource::<goods::Trading>()
             .init_resource::<closing::BargainSale>()
             .init_resource::<sell_all::SaleOfAll>()
+            .add_observer(sell_all::wire_button)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
             .add_systems(
@@ -79,7 +80,6 @@ impl Plugin for StorePlugin {
                     closing::forget_with_store,
                     closing::close_after_sale,
                     closing::draw_question,
-                    sell_all::listen_to_button,
                     sell_all::enable_button,
                     sell_all::draw_question,
                 )
