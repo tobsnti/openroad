@@ -9,7 +9,7 @@ use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource, Vec3};
 
 use crate::assets::resinfo::item_rare::{parse_table as parse_rare_effects, RareEffect};
 use crate::assets::textdata::actionwnddata::{ActionCommand, ActionWndData};
-use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+use crate::assets::textdata::characterdata::{parse_usable_ids, CharacterData, CharacterDataRow};
 use crate::assets::textdata::collectionbook::CollectionBookTable;
 use crate::assets::textdata::dungeoninfo::{DungeonEntry, DungeonInfo};
 use crate::assets::textdata::effectsound::{EffectSound, EffectSoundTable, SoundAddress};
@@ -52,6 +52,7 @@ use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
 use crate::features::item_sets::ItemSets;
 use crate::plugins::assets::sro::{DataArchive, MediaArchive};
+use crate::plugins::config::ClientConfig;
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
@@ -1348,7 +1349,7 @@ impl Tables {
 
     /// Every table from the player's archives: `media` holds the textdata
     /// folder, `data` the two tables that sit outside it.
-    pub fn read(media: &Archive, data: &Archive) -> Self {
+    pub fn read(media: &Archive, data: &Archive, fill_european_players: bool) -> Self {
         let textdata = |name: &str| text(media, &format!("server_dep/silkroad/textdata/{name}"));
         let action_commands = table("actionwnddata", || {
             Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
@@ -1360,11 +1361,15 @@ impl Tables {
             Ok(Changes::parse(&textdata("charactervisualchange.txt")?)?)
         });
         let character_data = table("characterdata", || {
-            Ok(CharacterData(sharded(
-                &textdata,
-                "characterdata.txt",
-                |content| Ok(CharacterData::parse_shard(content)?.0),
-            )?))
+            let mut rows = CharacterData(sharded(&textdata, "characterdata.txt", |content| {
+                Ok(CharacterData::parse_shard(content)?.0)
+            })?);
+            if fill_european_players {
+                let usable = parse_usable_ids(&textdata("usableresobjiddata.txt")?);
+                let added = rows.fill_european_players(&usable);
+                info!("characterdata: {added} European player rows filled from the usable ids");
+            }
+            Ok(rows)
         });
         // The theme file and its item sibling are one table, as the original reads them.
         let collection_book = table("collectionbook", || {
@@ -1813,13 +1818,15 @@ impl Tables {
 fn load_tables(
     media: Option<Res<MediaArchive>>,
     data: Option<Res<DataArchive>>,
+    config: Option<Res<ClientConfig>>,
     mut tables: ResMut<Tables>,
 ) {
     let (Some(media), Some(data)) = (media, data) else {
         return;
     };
+    let fill_european_players = config.is_none_or(|config| config.fill_european_players);
     let start = Instant::now();
-    *tables = Tables::read(&media.0, &data.0);
+    *tables = Tables::read(&media.0, &data.0, fill_european_players);
     info!("tables read in {} ms", start.elapsed().as_millis());
 }
 
