@@ -493,6 +493,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "it is so already, or there is no arena"}),
             }
         }
+        Some("flagwar") => {
+            let turned = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
+                [] => running.act(server::open_flag_war),
+                ["now"] => running.act(server::hurry_flag_war),
+                _ => return json!({"ok": false, "error": "usage: flagwar [now]"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already, or there is no cave"}),
+            }
+        }
         Some(what @ ("applications" | "taxes")) => {
             let open = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
                 ["on"] => true,
