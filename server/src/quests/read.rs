@@ -12,8 +12,8 @@ use sro_textdata::questreward::{QuestRewardItems, QuestRewardRow};
 use sro_textdata::{LoadError, Table};
 
 use super::{
-    Bad, Drops, Foe, Goal, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap, Trial,
-    Visit, HEARTS,
+    Bad, Drops, Foe, Goal, Lists, Quest, Speech, Stack, Suit, Supply, Task, Text, Tool, Trap,
+    Trial, Visit, HEARTS,
 };
 use crate::gameworld::{Shrine, SHRINES};
 use crate::nest::Nest;
@@ -25,11 +25,10 @@ use crate::tsv;
 /// them [F OpenVSRO, e404152d5].
 const EARLY: u8 = 10;
 
-/// The quests of `list` that the tables have, and [`HEARTS`], by their numbers, with what
-/// the other lists say of them. A quest whose texts leave something open is an error, like
+/// The quests of the `lists` that the tables have, and [`HEARTS`], by their numbers. A quest whose texts leave something open is an error, like
 /// a row that does not read.
 pub(crate) fn read(
-    [list, visits, trials, takers, tools, catches, drops]: [&str; 7],
+    lists: Lists,
     tables: [&str; 8],
     characters: &CharacterData,
     items: &ItemData,
@@ -56,31 +55,31 @@ pub(crate) fn read(
         let texts = TextdataNames::parse(table).map_err(failed)?;
         tables.texts.0.extend(texts.0);
     }
-    for line in tsv::lines(visits) {
+    for line in tsv::lines(lists.visits) {
         let [quest, visit @ ..] = tsv::columns::<9>(line);
         tables.visits.entry(quest).or_default().push(visit);
     }
-    for line in tsv::lines(trials) {
+    for line in tsv::lines(lists.trials) {
         let [quest, trial @ ..] = tsv::columns::<18>(line);
         tables.trials.insert(quest, trial);
     }
-    for line in tsv::lines(takers) {
+    for line in tsv::lines(lists.takers) {
         let [quest, taker @ ..] = tsv::columns::<4>(line);
         tables.takers.insert(quest, taker);
     }
-    for line in tsv::lines(tools) {
+    for line in tsv::lines(lists.tools) {
         let [quest, tool @ ..] = tsv::columns::<14>(line);
         tables.tools.entry(quest).or_default().push(tool);
     }
-    for line in tsv::lines(catches) {
+    for line in tsv::lines(lists.catches) {
         let [quest, catch @ ..] = tsv::columns::<10>(line);
         tables.catches.entry(quest).or_default().push(catch);
     }
-    for line in tsv::lines(drops) {
+    for line in tsv::lines(lists.drops) {
         let [quest, drops @ ..] = tsv::columns::<3>(line);
         tables.drops.insert(quest, drops);
     }
-    let entries: BTreeMap<&str, Entry> = tsv::lines(list).map(entry).collect();
+    let entries: BTreeMap<&str, Entry> = tsv::lines(lists.quests).map(entry).collect();
     let mut given = Vec::new();
     for (id, row) in &tables.quests.by_id {
         if let Some(entry) = entries.get(row.codename.as_str()) {

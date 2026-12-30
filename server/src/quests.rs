@@ -40,15 +40,27 @@ pub const QUEST_FILES: [&str; 8] = [
 /// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
 /// and items, none of them to choose from, and follows only quests that are given, too: the
 /// user's files say so of every one. The last list says how often monsters drop something.
-pub const LISTS: [&str; 7] = [
-    include_str!("../data/quests.tsv"),
-    include_str!("../data/quest_visits.tsv"),
-    include_str!("../data/quest_trials.tsv"),
-    include_str!("../data/quest_takers.tsv"),
-    include_str!("../data/quest_tools.tsv"),
-    include_str!("../data/quest_catches.tsv"),
-    include_str!("../data/quest_drops.tsv"),
-];
+pub const LISTS: Lists = Lists {
+    quests: include_str!("../data/quests.tsv"),
+    visits: include_str!("../data/quest_visits.tsv"),
+    trials: include_str!("../data/quest_trials.tsv"),
+    takers: include_str!("../data/quest_takers.tsv"),
+    tools: include_str!("../data/quest_tools.tsv"),
+    catches: include_str!("../data/quest_catches.tsv"),
+    drops: include_str!("../data/quest_drops.tsv"),
+};
+
+/// The [`LISTS`], or others like them.
+#[derive(Clone, Copy, Default)]
+pub struct Lists<'a> {
+    pub quests: &'a str,
+    pub visits: &'a str,
+    pub trials: &'a str,
+    pub takers: &'a str,
+    pub tools: &'a str,
+    pub catches: &'a str,
+    pub drops: &'a str,
+}
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
 /// the [`LISTS`], and it names no NPC and no monster.

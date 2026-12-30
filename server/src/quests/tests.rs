@@ -171,7 +171,14 @@ pub(crate) fn given_to_parties() -> RefData {
 fn with_seven_texts(mut tables: [String; 8], texts: &str) -> RefData {
     tables[5] += &talk(WEASELS, 7..=7);
     let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
-    listed([&list, "", "", "", "", "", ""], tables).unwrap()
+    listed(
+        Lists {
+            quests: &list,
+            ..Lists::default()
+        },
+        tables,
+    )
+    .unwrap()
 }
 
 /// The same where the hunt for weasels asks for ordinary ones, and in a second
@@ -187,7 +194,16 @@ pub(crate) fn given_claws(drops: &str) -> RefData {
     let claw = item("3956", "ITEM_QNO_CH_SPECIAL_1_02");
     data.add_items(&claw).unwrap();
     let drops = format!("{TIGERS}\t{drops}\n");
-    with_quests(data, [THREE, "", "", "", "", "", &drops], claws()).unwrap()
+    with_quests(
+        data,
+        Lists {
+            quests: THREE,
+            drops: &drops,
+            ..Lists::default()
+        },
+        claws(),
+    )
+    .unwrap()
 }
 
 fn claws() -> [String; 8] {
@@ -206,7 +222,13 @@ fn with_a_second_line(monsters: &str) -> Result<RefData, String> {
     tables[1] = tables[1].replace(&format!("{first}\txxx"), &format!("{first}\t{second}"));
     tables[4] += &text(&second, "Hunt 5 Champion Weasels (%d)");
     let list = THREE.replacen("\t-\t-\t-\n", &format!("\t-\t{monsters}\t-\n"), 1);
-    listed([&list, "", "", "", "", "", ""], tables)
+    listed(
+        Lists {
+            quests: &list,
+            ..Lists::default()
+        },
+        tables,
+    )
 }
 
 /// The three where the soldier sends to the trader Tina with a letter and a parcel
@@ -291,7 +313,15 @@ pub(crate) fn given_trade() -> RefData {
     );
     let own = format!("ITEM_{WEASELS}");
     let tina = format!("{WEASELS}\t1\tNPC_EU_SPECIAL\t{own}_01\t{own}_02\t9\t10\t11\t-\n");
-    listed([&list, &tina, "", "", "", "", ""], tables).unwrap()
+    listed(
+        Lists {
+            quests: &list,
+            visits: &tina,
+            ..Lists::default()
+        },
+        tables,
+    )
+    .unwrap()
 }
 
 /// The quests of `tables`, where the list has `texts` for the one of the soldier, and one
@@ -308,7 +338,11 @@ fn with_ways(mut tables: [String; 8], texts: &str, ways: &[String]) -> RefData {
     let visits = (1..).zip(ways);
     let visits = visits.map(|(line, way)| format!("{WEASELS}\t{line}\t{way}\n"));
     listed(
-        [&list, &visits.collect::<String>(), "", "", "", "", ""],
+        Lists {
+            quests: &list,
+            visits: &visits.collect::<String>(),
+            ..Lists::default()
+        },
         tables,
     )
     .unwrap()
@@ -347,7 +381,14 @@ fn with_trial(trial: &str) -> Result<RefData, String> {
     let mut tables = errand("Pass the test");
     tables[5] += &talk(WEASELS, 7..=11);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
-    listed([&list, "", trial, "", "", "", ""], tables)
+    listed(
+        Lists {
+            quests: &list,
+            trials: trial,
+            ..Lists::default()
+        },
+        tables,
+    )
 }
 
 /// A tool for the quest of the soldier, as the list has it: weasels drop it, and a hero that
@@ -384,7 +425,14 @@ fn with_tool(tool: &str) -> Result<RefData, String> {
     tables[5] += &talk(WEASELS, 7..=14);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let tools = format!("{WEASELS}\t1\t{tool}\n");
-    listed([&list, "", "", "", &tools, "", ""], tables)
+    listed(
+        Lists {
+            quests: &list,
+            tools: &tools,
+            ..Lists::default()
+        },
+        tables,
+    )
 }
 
 /// A trap for the quest of the soldier, as the list has it: he hands three over for a weasel,
@@ -403,13 +451,28 @@ fn with_trap(trap: &str) -> Result<RefData, String> {
     tables[5] += &talk(WEASELS, 7..=18);
     let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,7,0,0\n", 1);
     let catches = format!("{WEASELS}\t1\t{trap}\n");
-    listed([&list, "", "", "", "", &catches, ""], tables)
+    listed(
+        Lists {
+            quests: &list,
+            catches: &catches,
+            ..Lists::default()
+        },
+        tables,
+    )
 }
 
 /// The three where the soldier gives his quest to who the list has as `taker`.
 pub(crate) fn given_to(taker: &str) -> RefData {
     let takers = format!("{WEASELS}\t{taker}\n");
-    listed([THREE, "", "", &takers, "", "", ""], tables()).unwrap()
+    listed(
+        Lists {
+            quests: THREE,
+            takers: &takers,
+            ..Lists::default()
+        },
+        tables(),
+    )
+    .unwrap()
 }
 
 /// The same where the tables have `instead` for `said`.
@@ -458,20 +521,22 @@ fn item_by(id: &str, code: &str, most: &str) -> String {
 }
 
 fn refdata(tables: [String; 8]) -> Result<RefData, String> {
-    listed([THREE, "", "", "", "", "", ""], tables)
+    listed(
+        Lists {
+            quests: THREE,
+            ..Lists::default()
+        },
+        tables,
+    )
 }
 
 /// The quests of `lists`, which are like [`LISTS`], in `tables`, over the monsters, NPCs
 /// and items that they name. The wolf of an event has the name of the ordinary one.
-fn listed(lists: [&str; 7], tables: [String; 8]) -> Result<RefData, String> {
+fn listed(lists: Lists, tables: [String; 8]) -> Result<RefData, String> {
     with_quests(known(), lists, tables)
 }
 
-fn with_quests(
-    mut data: RefData,
-    lists: [&str; 7],
-    tables: [String; 8],
-) -> Result<RefData, String> {
+fn with_quests(mut data: RefData, lists: Lists, tables: [String; 8]) -> Result<RefData, String> {
     data.add_quests(lists, tables.each_ref().map(String::as_str))?;
     Ok(data)
 }
@@ -661,7 +726,7 @@ fn the_users_quests_can_be_given() {
     let champions = dir.join(NEST_FILES[0]).exists();
     let apart = ["=normal", "=champion", "=giant"];
     let tells_apart = |line: &&str| apart.iter().any(|rarity| line.contains(rarity));
-    let listed = tsv::lines(LISTS[0]).filter(|line| champions || !tells_apart(line));
+    let listed = tsv::lines(LISTS.quests).filter(|line| champions || !tells_apart(line));
     let (hearts, others): (Vec<_>, Vec<_>) = quests.iter().partition(|quest| quest.code == HEARTS);
     assert_eq!((hearts.len(), others.len()), (1, listed.count()));
     for quest in others {
@@ -745,7 +810,10 @@ fn a_monster_can_drop_something_for_each_line() {
     tables[1] = tables[1].replace("SPECIAL_1_2\txxx", "SPECIAL_1_2\txxx\txxx");
     tables[4] = tables[4].replace("2 Tiger's Claw", "Tiger's Claw");
     data.add_quests(
-        [THREE, "", "", "", "", "", ""],
+        Lists {
+            quests: THREE,
+            ..Lists::default()
+        },
         tables.each_ref().map(String::as_str),
     )
     .unwrap();
@@ -761,7 +829,15 @@ fn the_list_says_what_a_monster_drops() {
         "QNO_CH_SPECIAL_1\t-\tMOB_CH_TIGER>ITEM_QNO_EU_SPECIAL_1_01\t-\n",
         1,
     );
-    let read = |list: &str| listed([list, "", "", "", "", "", ""], tables());
+    let read = |list: &str| {
+        listed(
+            Lists {
+                quests: list,
+                ..Lists::default()
+            },
+            tables(),
+        )
+    };
     let data = read(&list).unwrap();
     let claw = pieces("SN_CON_QNO_CH_SPECIAL_1", &[1947], 7, 3952);
     assert_eq!(data.quests()[1].goals, [claw]);
@@ -844,7 +920,14 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
 fn the_list_says_what_to_wear_for_a_quest() {
     let read = |column: &str| {
         let takers = format!("{WEASELS}\t5\t-\t{column}\n");
-        let data = listed([THREE, "", "", &takers, "", "", ""], tables())?;
+        let data = listed(
+            Lists {
+                quests: THREE,
+                takers: &takers,
+                ..Lists::default()
+            },
+            tables(),
+        )?;
         Ok::<_, String>(data.quests()[0].suit)
     };
     for (column, suit) in [
@@ -867,7 +950,13 @@ fn the_list_says_what_the_texts_leave_open() {
     tables[5] += &talk(WEASELS, 7..=9);
     let read = |npc: &str, monsters: &str, texts: &str| {
         let list = format!("{WEASELS}\t{npc}\t{monsters}\t{texts}\n");
-        listed([&list, "", "", "", "", "", ""], tables.clone())
+        listed(
+            Lists {
+                quests: &list,
+                ..Lists::default()
+            },
+            tables.clone(),
+        )
     };
     assert!(read("-", "-", "-").is_err());
 
@@ -930,7 +1019,15 @@ fn a_quest_can_be_for_all_monsters_of_the_shrines() {
     }
     let all = "All Monsters in the Shrine";
     let tables = tables().map(|table| table.replace("Old Weasel/ Weasel", all));
-    let data = with_quests(data, [THREE, "", "", "", "", "", ""], tables).unwrap();
+    let data = with_quests(
+        data,
+        Lists {
+            quests: THREE,
+            ..Lists::default()
+        },
+        tables,
+    )
+    .unwrap();
     let goal = hunt(&format!("SN_CON_{WEASELS}"), &[tiger], 14);
     assert_eq!(data.quests()[0].goals, [goal]);
 }
@@ -991,7 +1088,13 @@ fn a_list_has_ten_texts_or_thirteen() {
     tables[5] += &talk(WEASELS, 7..=9);
     let read = |texts: &str| {
         let list = format!("{WEASELS}\t-\t-\t{texts}\n");
-        listed([&list, "", "", "", "", "", ""], tables.clone())
+        listed(
+            Lists {
+                quests: &list,
+                ..Lists::default()
+            },
+            tables.clone(),
+        )
     };
     let usual = read("1,1,2,3,4,0,5,6,0,0").unwrap();
     assert_eq!(
@@ -1115,7 +1218,11 @@ fn the_list_says_where_a_quest_sends() {
         let visits = format!("{WEASELS}\t{row}\n");
         let list = THREE.replacen("\t-\n", "\t1,1,2,3,4,5,6,0,0,0\n", 1);
         let read = listed(
-            [&list, &visits, "", "", "", "", ""],
+            Lists {
+                quests: &list,
+                visits: &visits,
+                ..Lists::default()
+            },
             errand("Letter Delivery"),
         );
         assert!(read.is_err(), "{row}");
@@ -1288,7 +1395,14 @@ fn the_list_says_what_a_tool_does() {
 fn the_list_says_how_monsters_drop_something() {
     let read = |drops: &str| {
         let drops = format!("{TIGERS}\t{drops}\n");
-        listed([THREE, "", "", "", "", "", &drops], tables())
+        listed(
+            Lists {
+                quests: THREE,
+                drops: &drops,
+                ..Lists::default()
+            },
+            tables(),
+        )
     };
     let data = read("MOB_CH_TIGER_CLON=40+MOB_CH_TIGER=1.5\tx").unwrap();
     let drops = Drops {
