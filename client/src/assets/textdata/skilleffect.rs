@@ -50,8 +50,8 @@ pub struct SkillAniSet {
     /// flying arrow projectile; bow skills only. `particles://` path.
     pub arrow_force: Option<String>,
     /// What the skill leaves on the ground (aniset col 23, "Skill Object"): the
-    /// effect of a trap or a circle. `particles://` path. Nine rows name a model
-    /// there instead, the traps of quests, which are not read.
+    /// effect of a trap or a circle, a `particles://` path. The nine traps of
+    /// quests and events have a model there instead, a `.bsr` in `data://`.
     pub on_ground: Option<String>,
     /// What the blade leaves in the air while the skill runs.
     pub afterimage: Option<Afterimage>,
@@ -544,7 +544,7 @@ pub fn parse_skilleffect(content: &str) -> Result<SkillEffectTable, LoadError> {
                 defense_efp: efp_field(13),
                 arrow_tail: efp_field(20),
                 arrow_force: efp_field(21),
-                on_ground: efp_field(23).filter(|path| path.ends_with(".efp")),
+                on_ground: efp_field(23),
                 afterimage: parse_afterimage(&row),
                 hides_weapon: !matches!(field(&row, 5), "" | "0"),
                 turn: match field(&row, 10) {

@@ -32,16 +32,16 @@ fn sent(refdata: RefData) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     (world, s, uid, told)
 }
 
-fn bag(world: &World, uid: u32) -> Vec<u32> {
+pub(super) fn bag(world: &World, uid: u32) -> Vec<u32> {
     let bag = unnumbered(&world.player(uid).unwrap().character.bag);
     bag.iter().map(|item| item.ref_id).collect()
 }
 
 /// The number of a line, its state, and how often it was done.
-type Line = (u8, u8, u32);
+pub(super) type Line = (u8, u8, u32);
 
 /// The quest in the journal with these `lines` and the NPCs it sends to.
-fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
+pub(super) fn journal(lines: &[Line], npcs: &[u32]) -> ActiveQuest {
     let line = |&(id, state, count): &Line| QuestObjective {
         id,
         state,
@@ -136,7 +136,7 @@ fn the_letter_goes_with_a_quest_that_is_given_up() {
 }
 
 /// The lines that changed, and the NPCs that are left.
-fn went(lines: &[Line], npcs: &[u32]) -> (u16, Vec<u8>) {
+pub(super) fn went(lines: &[Line], npcs: &[u32]) -> (u16, Vec<u8>) {
     let ActiveQuest {
         objectives,
         target_npcs,

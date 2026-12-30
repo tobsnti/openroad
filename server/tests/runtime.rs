@@ -166,7 +166,8 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
         );
     }
 
-    // It turns and leaves: the storage thread writes it as it left.
+    // It turns and leaves: five seconds later it is gone, and the storage thread writes it as it
+    // left.
     let turn = MovementRequest::ToAngle { angle: 0x4000 };
     agent_wire.send(0x7021, &bytes(Packet::MovementRequest(turn)), false);
     drop(agent_wire);
@@ -175,7 +176,7 @@ fn a_client_walks_the_gateway_and_enters_the_world_over_sockets() {
     let started = Instant::now();
     while heading() != 0x4000 {
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(20),
             "the store has the character as it left"
         );
     }

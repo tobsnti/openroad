@@ -374,6 +374,7 @@ mod test {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::ActiveCosList;
+    use crate::plugins::error_text::Refusal;
     use crate::plugins::hud::message_box::testing::{box_app, control, sections_come_in};
     use crate::plugins::hud::skill_window::model::SkillTreeRace;
     use crate::plugins::hud::store::ui::testing::stack;
@@ -420,6 +421,7 @@ mod test {
         .init_resource::<Time>()
         .init_resource::<TriedLooks>()
         .init_resource::<WorldOrigin>()
+        .add_message::<Refusal>()
         .add_message::<UseItemRequest>()
         .add_systems(
             Update,

@@ -15,7 +15,7 @@
 //!
 //! **Stated deviations (ADR 0009).** The fields begin with the notice that stands, where the
 //! original begins with empty ones. Characters are counted, where the original counts the
-//! bytes of its code page. The window cannot be dragged.
+//! bytes of its code page.
 //!
 //! The right to write is asked here as well as on the server: `GuildPermissions::NOTICE` is
 //! known for each member, and refusing here saves a round trip that comes back as
@@ -33,10 +33,9 @@ use crate::plugins::error_text::{
     Refusal, ACADEMY_NO_NOTICE, GUILD_NOT_PERMITTED, GUILD_NO_NOTICE_TEXT, GUILD_NO_NOTICE_TITLE,
 };
 use crate::plugins::hud::academy::AcademyWindowState;
-use crate::plugins::hud::community::guild::NOTICE_OK_COLOR;
 use crate::plugins::hud::community::letter_sub::spawn_input;
 use crate::plugins::hud::community::model::CommunityState;
-use crate::plugins::hud::community::page::{self, label_static, spawn_button, LABEL_COLOR};
+use crate::plugins::hud::community::page::{self, label_static, spawn_window_button, LABEL_COLOR};
 use crate::plugins::hud::focus::{EnterConsumed, FocusKeys, HudWindow};
 use crate::plugins::hud::game_window::{spawn_blacksquare, tiles};
 use crate::plugins::hud::layer;
@@ -79,14 +78,11 @@ const CONTENTS_PLATE_RECT: Area = (15.0, 135.0, 410.0, 125.0);
 /// (`:44`) — byte-identical rects, fill and field.
 const CONTENTS_RECT: Area = (19.0, 139.0, 402.0, 117.0);
 /// `_OK_BTN` (`:25`, `140,270,0,0`) and `_CANCEL_BTN` (`:6`, `228,270,0,0`) —
-/// `Rect` w,h = `0,0`, so the size is the art's: `com_button.ddj` is 76x24,
-/// the same size `letter_sub.rs` states. The 88-unit pitch is the
+/// `Rect` w,h = `0,0`, so the size is the art's. The 88-unit pitch is the
 /// authored one.
 const BUTTON_Y: f32 = 270.0;
-const BUTTON_SIZE: (f32, f32) = (76.0, 24.0);
 const OK_X: f32 = 140.0;
 const CANCEL_X: f32 = 228.0;
-const BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 
 /// The most characters of the title and of the text [F OpenVSRO, e404152d5].
 const LONGEST_TITLE: usize = 127;
@@ -270,9 +266,8 @@ pub fn apply_guild_notice_write(
 
                     let mut button = |x, key, fallback| {
                         let text = ui_strings.get_or(key, fallback);
-                        let text = page::caption(text, &font, NOTICE_OK_COLOR, s);
-                        let place = (x, BUTTON_Y, BUTTON_SIZE.0, BUTTON_SIZE.1);
-                        spawn_button(plate, &asset_server, place, BUTTON_DDJ, text, s).id()
+                        let at = (x, BUTTON_Y);
+                        spawn_window_button(plate, &asset_server, at, text, &font, s).id()
                     };
                     let ok = button(OK_X, "UIIT_CTL_GUILD_WRITE_END", "Completed");
                     let cancel = button(CANCEL_X, "UIIT_CTL_CANCEL", "Cancel");
@@ -386,6 +381,7 @@ mod test {
 
     use bevy::input_focus::FocusCause;
 
+    use crate::plugins::hud::community::page::WINDOW_BTN_SIZE;
     use crate::plugins::hud::window_smoke::{type_text, typing_app};
 
     /// An app in which the notice of the guild is about to be written.
@@ -458,8 +454,8 @@ mod test {
             STA_CONTENTS_RECT,
             CONTENTS_PLATE_RECT,
             CONTENTS_RECT,
-            (OK_X, BUTTON_Y, BUTTON_SIZE.0, BUTTON_SIZE.1),
-            (CANCEL_X, BUTTON_Y, BUTTON_SIZE.0, BUTTON_SIZE.1),
+            (OK_X, BUTTON_Y, WINDOW_BTN_SIZE.0, WINDOW_BTN_SIZE.1),
+            (CANCEL_X, BUTTON_Y, WINDOW_BTN_SIZE.0, WINDOW_BTN_SIZE.1),
         ] {
             assert!(
                 x + w <= PLATE_SIZE.0,
@@ -472,12 +468,10 @@ mod test {
         }
     }
 
-    /// The buttons keep the family's authored 88-unit pitch and the art's own
-    /// 76x24 — the same two numbers `letter_sub.rs` pins for `com_button.ddj`.
+    /// The buttons keep the family's authored 88-unit pitch.
     #[test]
     fn the_button_row_keeps_the_authored_pitch() {
         assert_eq!(CANCEL_X - OK_X, 88.0);
-        assert_eq!(BUTTON_SIZE, (76.0, 24.0), "com_button.ddj is 76x24");
     }
 
     /// The start trap: this modal asks for

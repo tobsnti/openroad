@@ -9,7 +9,9 @@ mod marks;
 mod party;
 mod shrine;
 mod slain;
+mod snare;
 mod tools;
+mod trade;
 mod trial;
 mod visits;
 

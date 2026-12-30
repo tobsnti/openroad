@@ -15,12 +15,13 @@
 //! [`RenderMode::Pbr`]. In the default `vanilla` mode the Sun carries no
 //! [`PbrModeActive`] marker, its illuminance is 0 and
 //! `environment::apply_render_mode` keeps `shadow_maps_enabled` false. The
-//! original's row has three steps where ours has two: no shadow, shadows
-//! simplified to circles, and detailed ones (`UIIT_STT_NONE`, `_CIRCLE` and
-//! `_DETAIL`, explained by `UIIT_STT_VIDIO_TTDESC_04` in `textuisystem.txt`).
-//! The query below is filtered on that marker, so in vanilla this row changes
-//! nothing, and the pane says so through `Requirement::PbrLighting` rather
-//! than letting the row claim an effect.
+//! original's row has three steps: no shadow, shadows simplified to circles,
+//! and detailed ones (`UIIT_STT_NONE`, `_CIRCLE` and `_DETAIL`, explained by
+//! `UIIT_STT_VIDIO_TTDESC_04` in `textuisystem.txt`). Ours are the same three
+//! as `graphics.shadows.circle` and `enabled` (`options_video::config_row_step`);
+//! this follows `enabled`, the Detail step. The query below is filtered on that
+//! marker, so in vanilla Detail changes nothing, and the pane says so through
+//! `Requirement::PbrLighting` rather than letting the step claim an effect.
 //!
 //! The write happens only while the config is changed, which is what keeps it
 //! off the render-debug panel's toes: that panel owns the same field while it

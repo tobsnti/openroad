@@ -51,31 +51,7 @@ pub struct IntroV2Assets {
     #[asset(path = "media://interface/outer/redbar_down_europe.ddj")]
     pub redbar_down: Handle<Image>,
 
-    // Server List
-    #[asset(path = "media://interface/outer/server_window.ddj")]
-    pub server_list_window: Handle<Image>,
-
-    #[asset(path = "media://interface/outer/server_up.ddj")]
-    pub server_list_slider_button_up: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_up_press.ddj")]
-    pub server_list_slider_button_up_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_up_focus.ddj")]
-    pub server_list_slider_button_up_focus: Handle<Image>,
-
-    #[asset(path = "media://interface/outer/server_down.ddj")]
-    pub server_list_slider_button_down: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_down_press.ddj")]
-    pub server_list_slider_button_down_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_down_focus.ddj")]
-    pub server_list_slider_button_down_focus: Handle<Image>,
-
-    #[asset(path = "media://interface/outer/server_mov.ddj")]
-    pub server_list_slider_button_mov: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_mov_press.ddj")]
-    pub server_list_slider_button_mov_press: Handle<Image>,
-    #[asset(path = "media://interface/outer/server_mov_focus.ddj")]
-    pub server_list_slider_button_mov_focus: Handle<Image>,
-
+    // Server List: the window's art comes with its layout (`server_select`)
     #[asset(path = "media://interface/outer/server_rollover.ddj")]
     pub server_list_item_hover: Handle<Image>,
     #[asset(path = "media://interface/outer/server_select.ddj")]

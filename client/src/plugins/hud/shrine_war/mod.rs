@@ -1,6 +1,7 @@
 //! The war of the job guilds for the shrines of Egypt, as the player meets it: a window that shows
-//! how both sides stand at the two shrines, the sign that asks for it, and what the gates of the
-//! temples tell of the players there `[F OpenVSRO, e404152d5]`.
+//! how both sides stand at the two shrines, the sign that asks for it, what the gates of the
+//! temples tell of the players there, and the line that tells a character what a quest of the war
+//! earned it `[F OpenVSRO, e404152d5]`.
 //!
 //! Idea: whatever the server says is written to one resource, [`ShrineWar`], and the window
 //! ([`window`]) and the sign ([`sign`]) only show that. So the numbers of an answer, of a poll and
@@ -21,7 +22,7 @@ mod tests;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use packets::agent::ingame::{NoticeUpdate, ShrineTimes};
+use packets::agent::ingame::{CharacterPointsUpdate, NoticeUpdate, ShrineTimes};
 use packets::agent::shrine::{
     shrine_error, ShrinePoints, ShrinePointsRequest, ShrinePointsResponse, ShrineSignUpdate,
     ShrineStand, ShrineWarResponse,
@@ -29,6 +30,9 @@ use packets::agent::shrine::{
 
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::system_message::lines;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 pub(in crate::plugins::hud) use gate::GateUsers;
@@ -85,7 +89,10 @@ impl Plugin for ShrineWarPlugin {
         app.init_resource::<ShrineWar>()
             .init_resource::<GateUsers>()
             .add_systems(Update, told.chain().run_if(super::hud_scenes))
-            .add_systems(Update, gate::on_gate_answer.run_if(super::hud_scenes))
+            .add_systems(
+                Update,
+                (gate::on_gate_answer, on_war_points).run_if(super::hud_scenes),
+            )
             .add_systems(OnExit(SceneState::GameWorld), forget);
     }
 }
@@ -169,6 +176,20 @@ fn on_sign(mut signs: MessageReader<ShrineSignUpdate>, mut war: ResMut<ShrineWar
         war.sign = sign.shown;
         if !sign.shown {
             war.shrines = [None; 2];
+        }
+    }
+}
+
+/// 0x304E, kind 16: what a quest of the war earned the character, told as a line without a class
+/// [F OpenVSRO, e404152d5].
+fn on_war_points(
+    mut updates: MessageReader<CharacterPointsUpdate>,
+    tables: Res<Tables>,
+    mut log: ResMut<SystemMessageLog>,
+) {
+    for update in updates.read() {
+        if let CharacterPointsUpdate::Kind16 { value } = update {
+            log.tell(lines::war_points_gained(*value, &tables.ui_strings));
         }
     }
 }
