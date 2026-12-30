@@ -16,6 +16,7 @@
 
 pub mod appear;
 mod fight;
+mod gait;
 pub mod grab;
 pub mod pet;
 pub mod riding;
@@ -35,6 +36,7 @@ use crate::plugins::net::entities::{
     DisplayName, EntityVitals, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement,
 };
 use crate::plugins::player::Player;
+use crate::plugins::skills::tempo::Stride;
 use crate::plugins::textdata::Tables;
 use crate::scenes::{in_playable_world, SceneState};
 use packets::agent::pet::{CosKind, PetUpdatePayload};
@@ -43,6 +45,7 @@ use spawn::spawn_cos_entity;
 
 /// Marker for a spawned COS entity, alongside its `RemoteEntity::Npc` marker.
 #[derive(Component, Debug, Clone, Copy)]
+#[require(Stride)]
 pub struct CosEntity {
     pub kind: CosKind,
     /// The summoner's unique id (`None` for ride-only horses, whose spawn
@@ -189,7 +192,10 @@ impl Plugin for CosPlugin {
                 )
                     .run_if(in_playable_world),
             )
-            .add_systems(Update, stall::sit_with_owner.run_if(in_playable_world))
+            .add_systems(
+                Update,
+                (stall::sit_with_owner, gait::go_by_pace).run_if(in_playable_world),
+            )
             // Ground alignment tilts the mount, then the riders are slaved onto
             // the settled transform — same frame, in that order, and both after
             // everything that moves entities.
