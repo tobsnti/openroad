@@ -596,9 +596,9 @@ hud:
   # seconds the name of a part of the world stays up when you come into it
   # (0 = off); the original's 3
   region_banner_seconds: 3.0
-  # seconds a CIFNotify toast stays up (0 = off). No timer exists anywhere in
-  # resinfo, so this is ours, not the original's.
-  toast_seconds: 4.0
+  # seconds a CIFNotify toast stays up, the last two fading out (0 = off); the
+  # original's 7
+  toast_seconds: 7.0
   # true restores the original's warning tint, which is byte-identical to the
   # quest-update one (255,119,119,251 ARGB) — severity carried by nothing.
   toast_original_warning_color: false
@@ -616,15 +616,13 @@ hud:
   # Lower is faster; 0 freezes on the first frame.
   icon_effect_frame_ms: 50.0
   # How long the quickslot arm ring (ub_slot_arrow.ddj, GDR_QS_INIDCTION) stays
-  # on the last-used slot before fading out and disarming it. The ring is real
-  # vanilla art but no resinfo control carries a dwell, so the original's timing
-  # is code-side and unrecovered — a knob, not a constant. It used to never
-  # expire, which left the last slot you touched framed for the whole session.
+  # on the last-used slot before fading out and disarming it. The original
+  # fades it out from the moment a key uses the slot, over 4 s, with no hold.
   # NOT purely cosmetic: arming is also what a second mouse press casts from, so
   # once it expires a click on that slot arms again instead of firing. Set the
   # hold negative to restore the old never-expires behaviour.
-  quickslot_arm_hold_seconds: 2.5
-  quickslot_arm_fade_seconds: 0.5 # 0 = vanish instantly at the end of the hold
+  quickslot_arm_hold_seconds: 0.0
+  quickslot_arm_fade_seconds: 4.0 # 0 = vanish instantly at the end of the hold
   # Windows fade in (150 ms) when they open and out (100 ms) when they close.
   # The original opens and closes them at once; false gives that back.
   window_fades: true
