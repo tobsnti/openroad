@@ -34,6 +34,10 @@ use crate::{LoadError, Row, Table};
 /// `QNO_EU_CONS_5`: `[12]=1500` vs "Skill Exp 1500".
 /// Column 13 **[V]** is skill points: the texts of all 252 rows where it is
 /// non-zero say so. `QNO_SD_NO_003`: `[13]=1600`.
+/// Columns 14 and 15 **[V]** are points for a shrine that the sides of the jobs
+/// fight for, and its code name: the texts of all 30 rows that name one say "AP"
+/// and the same number. `QNO_SD_GU_004`: `[14]=100 [15]=TEMPLE_ANUBIS` vs
+/// "AP 100".
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["refqusetreward.txt"], columns = 25)]
 pub struct QuestRewardRow {
@@ -47,7 +51,9 @@ pub struct QuestRewardRow {
     pub exp: u64,
     pub skill_exp: u64,
     pub skill_points: u32,
-    #[row(skip = 4)]
+    pub shrine_points: u32,
+    pub shrine: String,
+    #[row(skip = 2)]
     pub choose_one: bool,
 }
 
@@ -74,7 +80,7 @@ pub struct QuestRewardMode {
     pub own_country: bool,
 }
 
-/// What a quest pays (columns 10 to 13).
+/// What a quest pays (columns 10 to 14).
 #[derive(Debug, Clone, Default)]
 pub struct QuestRewardValues(pub HashMap<u32, QuestRewardValue>);
 
@@ -84,6 +90,7 @@ pub struct QuestRewardValue {
     pub exp: u64,
     pub skill_exp: u64,
     pub skill_points: u32,
+    pub shrine_points: u32,
 }
 
 impl QuestRewardValues {
@@ -95,6 +102,7 @@ impl QuestRewardValues {
                 exp: row.exp,
                 skill_exp: row.skill_exp,
                 skill_points: row.skill_points,
+                shrine_points: row.shrine_points,
             };
             (row.quest, value)
         });
@@ -192,15 +200,16 @@ mod test {
         assert_eq!(modes.get(12345), QuestRewardMode::default());
     }
 
-    /// The columns of what a quest pays, on four rows that the client's own
+    /// The columns of what a quest pays, on five rows that the client's own
     /// reward text agrees with.
     #[test]
-    fn what_a_quest_pays_comes_from_columns_ten_to_thirteen() {
+    fn what_a_quest_pays_comes_from_columns_ten_to_fourteen() {
         let content = format!(
             "3\tQNO_CH_SMITH_1\t1\t1\t0\t0\t0\t0\t0\t0\t205\t270\t0\t0\t{REST}\t0\r\n\
              11\tQNO_CH_GENARAL_SP_1\t1\t1\t1\t0\t0\t0\t0\t0\t0\t14500\t0\t0\t{REST}\t0\r\n\
              154\tQNO_EU_CONS_5\t1\t1\t0\t0\t0\t0\t0\t0\t950\t4160\t1500\t0\t{REST}\t0\r\n\
              426\tQNO_SD_NO_003\t1\t1\t0\t0\t0\t0\t0\t0\t9362\t28015403\t0\t1600\t{REST}\t0\r\n\
+             607\tQNO_SD_GU_004\t1\t1\t0\t0\t0\t0\t0\t0\t4900\t1082584\t0\t700\t100\tTEMPLE_ANUBIS\t0\t0\t0\r\n\
              //comment"
         );
         let values = QuestRewardValues::parse(&content).unwrap();
@@ -209,18 +218,15 @@ mod test {
             Some(QuestRewardValue {
                 gold: 205,
                 exp: 270,
-                skill_exp: 0,
-                skill_points: 0,
+                ..Default::default()
             }),
             "\"Exp 270 / GOLD 205\" in the quest's own SN_PAYCON text"
         );
         assert_eq!(
             values.get(11),
             Some(QuestRewardValue {
-                gold: 0,
                 exp: 14500,
-                skill_exp: 0,
-                skill_points: 0,
+                ..Default::default()
             }),
             "\"Experience 14500 / 50 Vigor recovery herbs\" — no gold"
         );
@@ -234,6 +240,7 @@ mod test {
             1600,
             "\"Skill Points 1600\""
         );
+        assert_eq!(values.get(607).unwrap().shrine_points, 100, "\"AP 100\"");
         // an id the table has no row for stays absent instead of reading 0/0
         assert_eq!(values.get(220), None);
     }

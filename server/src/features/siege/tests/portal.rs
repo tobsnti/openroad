@@ -14,8 +14,8 @@ use crate::features::testing::steps;
 use crate::store::Item;
 use crate::tick::STEPS_PER_SECOND;
 
-/// The teleport point before the fortress.
-const BEFORE_IT: u32 = 46;
+/// The gate building before the fortress.
+const BEFORE_IT: u32 = 23269;
 
 /// What the client of `session` is refused its way with, or nothing if it is on it.
 fn asks(world: &mut World, session: SessionId, fortress_id: u32) -> Vec<(u16, Vec<u8>)> {

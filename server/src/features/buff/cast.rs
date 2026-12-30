@@ -179,6 +179,18 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     music::begins(world, uid, buff);
+    casting::cool(world, uid, &buff.cast);
+    announce(world, uid, buff, target)
+}
+
+/// Monster `by` casts `buff` on the character `on`, at once.
+pub(crate) fn bestow(world: &mut World, by: u32, buff: &Buff, on: u32) {
+    announce(world, by, buff, Some(on));
+    give(world, by, buff, (on, 100), None);
+}
+
+/// Who knows `uid` is told that it casts `buff`, and the instance of the cast.
+fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     let instance = world.next_action();
     let update = ObjectActionUpdate::Success {
         unknown: if buff.runs() { BUFF_WORD } else { HEAL_WORD },
@@ -190,7 +202,6 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::ObjectActionUpdate(update));
-    casting::cool(world, uid, &buff.cast);
     instance
 }
 
@@ -279,7 +290,7 @@ pub(super) fn give(
         world.broadcast(&observers, Packet::BuffAdd(added));
     }
     let heal = buff.heal.filter(|_| aura.is_none());
-    let gives = heal.map(|heal| amounts(world, by, &heal, share));
+    let gives = heal.map(|heal| amounts(world, by, uid, &heal, share));
     let buff = &fitted(world, uid, *buff);
     if runs {
         let active = Active {
@@ -371,14 +382,21 @@ fn holder(buff: &Buff, of: Option<(u32, u32)>) -> Option<u8> {
     buff.aura.then_some(if of.is_none() { 1 } else { 2 })
 }
 
-/// The HP and MP that `heal` of the character `by` gives: `share` percent of what is
-/// fixed of it, and what the buffs on `by` make more of that.
-fn amounts(world: &World, by: u32, heal: &Heal, share: u32) -> (u32, u32) {
-    let of_weapon = heal.of_weapon;
-    let of_weapon = of_weapon.map(|part| values::weapon_heal(world, by, part));
+/// The HP and MP that `heal` of `by` gives `uid`: `share` percent of what is fixed of it,
+/// with what the buffs on `by` make more of that, and its part of the maxima of `uid`.
+fn amounts(world: &World, by: u32, uid: u32, heal: &Heal, share: u32) -> (u32, u32) {
+    let of_weapon = heal.of_weapon.map(|part| match part {
+        0 => 0,
+        part => values::weapon_heal(world, by, part),
+    });
+    let max = world.player(uid).map_or((0, 0), |player| {
+        values::maxima(&player.character, &world.boosts(uid))
+    });
+    let of_max = [max.0 * heal.of_max[0] / 100, max.1 * heal.of_max[1] / 100];
     let boosts = world.boosts(by);
     let grown = [Value::HealHp, Value::HealMp].map(|value| boosts.on(value, 100.0) as u32);
-    let [hp, mp] = [0, 1].map(|n| heal.fixed[n] * share / 100 * grown[n] / 100 + of_weapon[n]);
+    let [hp, mp] =
+        [0, 1].map(|n| heal.fixed[n] * share / 100 * grown[n] / 100 + of_weapon[n] + of_max[n]);
     (hp, mp)
 }
 
@@ -529,8 +547,9 @@ fn spread(world: &mut World) {
         if let Some(heal) = aura.buff.heal.filter(|_| aura.heals_again(now)) {
             let left = |uid: &u32| hp_left(world, *uid);
             let weakest = on.into_iter().min_by(|a, b| left(a).total_cmp(&left(b)));
-            let gives = amounts(world, by, &heal, 100);
-            restore(world, by, &heal, weakest.unwrap_or(by), gives);
+            let weakest = weakest.unwrap_or(by);
+            let gives = amounts(world, by, weakest, &heal, 100);
+            restore(world, by, &heal, weakest, gives);
         }
         for uid in new {
             give(world, by, &aura.buff, (uid, 100), Some(instance));

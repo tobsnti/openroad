@@ -68,7 +68,7 @@ pub(super) fn run(world: &mut World) {
     }
 }
 
-fn set(world: &mut World, shrine: Shrine, standing: Standing) {
+pub(super) fn set(world: &mut World, shrine: Shrine, standing: Standing) {
     let standings = &mut world.state_mut::<Standings>().0;
     standings.insert(shrine as u32, standing);
 }

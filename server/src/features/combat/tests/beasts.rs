@@ -155,7 +155,7 @@ fn a_pill_puts_out_a_burning_transport() {
         target: scene.cow,
     };
     send(&mut scene.world, scene.hero.0, given);
-    let told = over(&mut scene.world, scene.ada.0, 1);
+    let told = over(&mut scene.world, scene.ada.0, 2);
     let works = ItemUseEffect {
         unique_id: scene.cow,
         ref_id: PILL,
