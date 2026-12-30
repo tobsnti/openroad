@@ -15,6 +15,7 @@ use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
+use std::f32::consts::{PI, TAU};
 
 pub mod arrival;
 pub mod obstacle;
@@ -54,9 +55,9 @@ const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
 /// e404152d5: CCharacterDependentData].
 const CAMERA_START_PITCH: f32 = 0.19;
 /// How quickly the camera gets to where the rig wants it, and to the height over the ground
-/// that it looks at, as a lerp fraction/second. That is ours (ADR 0009): in the original it is
-/// there at once [F OpenVSRO, e404152d5: CGInterface]. With the character it goes along
-/// without delay.
+/// that it looks at: the way that is left shrinks at this rate per second. That is ours
+/// (ADR 0009): in the original it is there at once [F OpenVSRO, e404152d5: CGInterface]. With
+/// the character it goes along without delay.
 const CAMERA_FOLLOW_SPEED: f32 = 8.0;
 
 /// Orbit state of the third-person follow camera: zoom via the scroll wheel,
@@ -88,6 +89,16 @@ impl CameraRig {
     /// The way from what the camera looks at to the camera, one unit long.
     fn outward(&self) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * Vec3::new(0.0, self.pitch.sin(), self.pitch.cos())
+    }
+
+    /// A part of the way to `to`, around the character on the shorter side.
+    fn toward(&self, to: &Self, part: f32) -> Self {
+        let turn = (to.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
+        Self {
+            distance: self.distance.lerp(to.distance, part),
+            yaw: self.yaw + turn * part,
+            pitch: self.pitch.lerp(to.pitch, part),
+        }
     }
 }
 
@@ -1348,7 +1359,7 @@ fn follow_player_camera(
     >,
     obstacles: Obstacles,
     // how high over the ground it looked in the last frame, and where it was from there
-    mut last: Local<Option<(f32, Vec3)>>,
+    mut last: Local<Option<(f32, CameraRig)>>,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1404,17 +1415,22 @@ fn follow_player_camera(
     let ground = ride.as_ref().map_or(player, |(ride, _)| *ride).translation;
     let ride = ride.map(|(ride, head)| ride.scale.y * head.top());
 
-    let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    let wanted = rig.outward() * rig.reach();
-    let seat = last.map_or(wanted, |(_, seat)| seat.lerp(wanted, t));
+    // As far in the same time, in however many frames.
+    let part = 1.0 - (-CAMERA_FOLLOW_SPEED * time.delta_secs()).exp();
+    let wanted = CameraRig {
+        distance: rig.reach(),
+        ..*rig
+    };
+    let mut seat = last.map_or(wanted, |(_, seat)| seat.toward(&wanted, part));
     // A saddle lifts what one looks at from one frame to the next.
-    let height = reach::aim(player.scale.y, ride, seat.length());
-    let height = last.map_or(height, |(last, _)| last.lerp(height, t));
+    let height = reach::aim(player.scale.y, ride, seat.distance);
+    let height = last.map_or(height, |(last, _)| last.lerp(height, part));
     let target = ground + Vec3::Y * height;
     // Closer at once when something comes between, out again at the follow speed.
-    let seat = obstacles.free(target, seat);
+    let line = obstacles.free(target, seat.outward() * seat.distance);
+    seat.distance = line.length();
     *last = Some((height, seat));
-    camera.translation = target + seat;
+    camera.translation = target + line;
     camera.look_at(target, Vec3::Y);
 }
 
@@ -1655,14 +1671,10 @@ mod test {
         );
     }
 
-    /// Who gets into a saddle, or out of it, is there from one frame to the next.
-    /// The view gets there in a third of a second and looks as far down as before.
-    #[test]
-    fn the_view_glides_into_the_saddle_and_out_of_it() {
+    /// A player with a camera behind him, and the ride he may get on. Its model has not loaded.
+    fn following() -> (App, [Entity; 3]) {
         use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
-        use crate::plugins::hud::head::MAN;
 
-        let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
         let mut app = App::new();
         app.insert_resource(super::render_scale_tests::test_config())
             .init_resource::<Time>()
@@ -1679,9 +1691,42 @@ mod test {
             .add_systems(Update, follow_player_camera);
         let world = app.world_mut();
         let player = world.spawn((Player, Transform::default())).id();
-        // Its model has not loaded.
         let ride = world.spawn(Transform::from_scale(Vec3::splat(2.0))).id();
         let camera = world.spawn((PlayerCamera, Transform::default())).id();
+        (app, [player, ride, camera])
+    }
+
+    /// The view comes around the character without coming nearer, the short way, and as far in a
+    /// fifth of a second whether that takes two frames or twenty.
+    #[test]
+    fn the_view_comes_around_the_character() {
+        let [few, many] = [2, 20].map(|frames| {
+            let (mut app, [_, _, camera]) = following();
+            let at = |app: &App| app.world().get::<Transform>(camera).unwrap().translation;
+            app.update();
+            let before = at(&app);
+            app.world_mut().resource_mut::<CameraRig>().yaw = 6.0;
+            for _ in 0..frames {
+                let frame = std::time::Duration::from_secs_f32(0.2 / frames as f32);
+                app.world_mut().resource_mut::<Time>().advance_by(frame);
+                app.update();
+                let (from, to) = (before.xz().length(), at(&app).xz().length());
+                assert!((from - to).abs() < 0.01, "from {from} to {to}");
+            }
+            at(&app)
+        });
+        assert!(few.distance(many) < 0.01, "{few} and {many}");
+        assert!(many.x < 0.0, "{many}");
+    }
+
+    /// Who gets into a saddle, or out of it, is there from one frame to the next.
+    /// The view gets there in a third of a second and looks as far down as before.
+    #[test]
+    fn the_view_glides_into_the_saddle_and_out_of_it() {
+        use crate::plugins::hud::head::MAN;
+
+        let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
+        let (mut app, [player, ride, camera]) = following();
         // Where the middle of the picture meets the line he stands on, and how
         // far down it looks.
         let mut aim = |rides: bool| {
