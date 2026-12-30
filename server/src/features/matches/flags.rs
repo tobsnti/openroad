@@ -15,7 +15,7 @@ use packets::Packet;
 
 use super::fight::{inside, members, runs, side};
 use crate::features::buff::api as buff;
-use crate::features::combat::api::stop;
+use crate::features::combat::api::{break_off, held};
 use crate::features::movement::api::{approach, halt};
 use crate::layer::Layer;
 use crate::registrar::Registrar;
@@ -206,7 +206,7 @@ fn clicked(world: &mut World, uid: u32, npc: u32) {
         return;
     }
     let dead = world.player(uid).is_none_or(|player| player.dead);
-    if dead || stands(world, uid) || !runs(world, layer) {
+    if dead || held(world, uid) || stands(world, uid) || !runs(world, layer) {
         return;
     }
     let carries = its.carriers.contains_key(&uid);
@@ -242,7 +242,7 @@ fn clicked(world: &mut World, uid: u32, npc: u32) {
 fn begins(world: &mut World, (layer, pole): (Layer, usize), uid: u32) {
     const TAKES: u64 = 5 * STEPS_PER_SECOND;
     let done = world.steps() + TAKES;
-    stop(world, uid);
+    break_off(world, uid);
     halt(world, uid);
     field(world, layer).poles[pole].busy = Some((uid, done));
     tell(world, layer, |_| News::AtPole { who: uid });
