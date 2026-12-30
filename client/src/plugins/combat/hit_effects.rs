@@ -82,7 +82,14 @@ pub(super) fn show_hits(
         });
         if shows {
             for efp in shown.efps {
-                spawn_impact_effect(&mut commands, &asset_server, efp, shown.looks, shown.at, 0.0);
+                spawn_impact_effect(
+                    &mut commands,
+                    &asset_server,
+                    efp,
+                    shown.looks,
+                    shown.at,
+                    0.0,
+                );
             }
         }
         false

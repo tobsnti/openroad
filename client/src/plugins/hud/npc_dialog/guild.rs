@@ -362,7 +362,8 @@ pub fn question(action: &GuildAction, roster: &GuildRoster, ui: &ClientUiStrings
         | GuildAction::AskHistory { .. }
         | GuildAction::Strengthen { .. }
         | GuildAction::AskCandidates(_)
-        | GuildAction::Vote { .. } => Vec::new(),
+        | GuildAction::Vote { .. }
+        | GuildAction::Appoint { .. } => Vec::new(),
     }
 }
 
