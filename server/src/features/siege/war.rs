@@ -13,8 +13,8 @@ use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{announce, applications, defenders, defends, hold, holder, kin, rise, status};
-use super::{structures, tell_all, tell_everybody, tell_those_in, those_in};
+use super::{announce, applications, are_kin, defenders, defends, fortress_of, hold, holder};
+use super::{ranks, rise, status, structures, tell_all, tell_everybody, tell_those_in, those_in};
 use crate::features::combat::api::rise_at;
 use crate::features::travel::api::{arrival, start_teleport};
 use crate::outfit::in_suit;
@@ -125,6 +125,7 @@ pub fn end(world: &mut World) -> bool {
         oust(world, fortress, defends, in_town);
     }
     applications::clear(world);
+    ranks::forget(world);
     let taken = war
         .fronts
         .iter()
@@ -342,15 +343,9 @@ fn in_town(world: &mut World, fortress: u32) -> Option<Position> {
 /// In a war, those in one fortress are foes unless they are of one guild or one union
 /// [F OpenVSRO, e404152d5].
 fn foes(world: &World, a: u32, b: u32) -> bool {
-    let at = |uid| {
-        let position = world.player(uid)?.character.position;
-        world.refdata().fortress_at(position.region)
-    };
-    let are_kin = || match (world.guild_of(a), world.guild_of(b)) {
-        (Some(a), Some(b)) => kin(world, a, b),
-        _ => false,
-    };
-    is_on(world) && at(a).is_some_and(|fortress| at(b) == Some(fortress)) && !are_kin()
+    let fortress = fortress_of(world, a);
+    let together = fortress.is_some() && fortress_of(world, b) == fortress;
+    is_on(world) && together && !are_kin(world, a, b)
 }
 
 /// Whether the guild of the character `uid` takes part in the war for the fortress: it has

@@ -53,7 +53,7 @@ use crate::plugins::assets::sro::{DataArchive, MediaArchive};
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::siegefortress::{Fortress, FortressFlag};
+use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
@@ -1183,6 +1183,7 @@ pub struct Tables {
     pub added_models: AddedModels,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
+    pub battle_ranks: BattleRankTable,
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
@@ -1503,6 +1504,11 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let battle_ranks = table("siegefortressbattlerank", || {
+            Ok(BattleRankTable::parse(&textdata(
+                "siegefortressbattlerank.txt",
+            )?)?)
+        });
         let fortress_flags = table("force_addobject", || {
             Ok(Table::parse(&textdata("force_addobject.txt")?)?)
         });
@@ -1557,6 +1563,7 @@ impl Tables {
             added_models: added_models.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
+            battle_ranks: battle_ranks.unwrap_or_default(),
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
