@@ -900,6 +900,12 @@ fn apply_render_scale(
                 commands.entity(entity).insert(RenderScaled);
             }
         }
+        if !late.is_empty() {
+            info!(
+                "render_scale {scale:.2}: {} late camera(s) retargeted onto the offscreen image",
+                late.len()
+            );
+        }
         if state.scale == scale
             && state.window_physical == window_physical
             && state.window_scale_factor == window_scale_factor
