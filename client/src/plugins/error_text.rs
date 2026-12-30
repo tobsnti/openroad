@@ -2376,6 +2376,12 @@ const JOB: &[ErrorRow] = &[
         key: "UIIT_MSG_JOBINFO_OLD_NOTEXIST",
         fallback: "There is no past job information.",
     },
+    ErrorRow {
+        code: job_error::ON_QUEST,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_WITHD_ERR_QUEST",
+        fallback: "You are unble to withdraw from job guild during association quest.",
+    },
 ];
 
 /// Category 34 — the merchant for consigned goods refuses, by 0xB506 to 0xB50E. The

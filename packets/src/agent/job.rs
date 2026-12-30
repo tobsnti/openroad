@@ -63,6 +63,8 @@ pub mod job_error {
     pub const NO_FORMER_JOB: u16 = 0x4829;
     /// The guild owes the character nothing.
     pub const NO_REWARD: u16 = 0x482A;
+    /// The character has a quest of the guild that gives points.
+    pub const ON_QUEST: u16 = 0x482E;
 }
 
 /// 0x70E1 — client → server: the player joins the guild of `job`.
