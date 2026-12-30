@@ -13,7 +13,7 @@ use packets::agent::shrine::{
 
 use super::hall::side_is_full;
 use super::openings::{times, Openings, Seen};
-use super::{credit, region, standing, Shrine, Standing, Standings, HALL};
+use super::{credit, region, standing, Shrine, Standing, Standings};
 use crate::clock::unix_now;
 use crate::features::jobs::has_job;
 use crate::features::testing::fight::monster_row;
@@ -22,7 +22,7 @@ use crate::features::testing::{
     arrive, character, enter, frames, npc, npc_row, of, send, shard, steps, teleport, wire,
 };
 use crate::features::travel::api::start_teleport;
-use crate::gameworld::{GameWorld, GatePlace, Gates};
+use crate::gameworld::{GameWorld, GatePlace, Gates, HALL};
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;

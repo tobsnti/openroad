@@ -9,14 +9,16 @@
 //!
 //! Of the window's options the server takes 1, the return point: a teleport
 //! there with HP and MP full [F aegiscore, 076c63663]. Once its client has
-//! loaded the world, the character lives again and stands untouchable (body
-//! state 2) for 6.2 s, as after the vSRO server's three revivals on the spot,
-//! which lasted 6.13 to 6.29 s [V capture, peer vSRO]. Option 2, on the spot,
+//! loaded the world, the character lives again. Option 2, on the spot,
 //! is for who never rose above level 10, and who fell in free battle stands up
 //! there whatever it chose [F OpenVSRO, e404152d5]; else the vSRO server left it
 //! unanswered (5 of 5) [V capture, peer vSRO], and so does this server. Another
 //! character's skill raises the dead there too, if they say yes ([`offer`]); and a
 //! scroll from the bag does without anyone ([`read`]).
+//!
+//! Who stands up is untouchable at first (body state 2), and so is whoever comes into the world,
+//! into the game or by a teleport: nobody strikes it, and it neither strikes nor casts
+//! ([`crate::filter`]). Only time ends that ([`spare_at_first`]) [F OpenVSRO, e404152d5].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +34,7 @@ use packets::Packet;
 use super::{attack, knockdown, penalty, recovery, stance};
 use crate::features::buff::api as buff;
 use crate::features::travel::api as travel;
+use crate::gameworld;
 use crate::outfit::is_robbed_by;
 use crate::question::{self, End, Question};
 use crate::refdata::Revival;
@@ -100,12 +103,16 @@ const ON_THE_SPOT: u32 = 40;
 /// [V capture, peer vSRO].
 const SOURCE_RISEN: u16 = 0x0108;
 
-/// How long a risen character stays untouchable: 6.2 s.
+/// How long a character is untouchable that has come into the world or stood up: as long as after
+/// the vSRO server's three revivals on the spot, which was 6.13 to 6.29 s [V capture, peer vSRO];
+/// in the war for a fortress [F OpenVSRO, e404152d5]; and in the hall in front of the shrines
+/// [V PK2, gameworldconfigdata.txt, GROUP_TEMPLE_DEFAULT].
 const UNTOUCHABLE_STEPS: u64 = 62 * STEPS_PER_SECOND / 10;
-
-/// In the war for a fortress that is 11 s, the death window does nothing for the first 15 s, and
-/// 180 s after its death a character comes back by itself [F OpenVSRO, e404152d5].
 const UNTOUCHABLE_IN_WAR: u64 = 11 * STEPS_PER_SECOND;
+const UNTOUCHABLE_IN_THE_HALL: u64 = 15 * STEPS_PER_SECOND;
+
+/// In the war for a fortress the death window does nothing for the first 15 s, and 180 s after its
+/// death a character comes back by itself [F OpenVSRO, e404152d5].
 const LIES_IN_WAR: u64 = 15 * STEPS_PER_SECOND;
 const WAITS_IN_WAR: u64 = 180 * STEPS_PER_SECOND;
 
@@ -361,26 +368,37 @@ fn stand_up(world: &mut World, uid: u32, gets: Offer) {
     world.player_mut(uid).expect("it is dead").dead = false;
     world.state_mut::<Risen>().offered.remove(&uid);
     lives(world, uid);
+    spare_at_first(world, uid);
     penalty::settle(world, uid, gets.exp);
     values::heal(world, uid, (1 + gets.hp, gets.mp), SOURCE_RISEN);
 }
 
-/// The client of a risen character has loaded the world (0x3012), and it lives.
+/// The client of the character `uid` has loaded the world (0x3012). If it rose at another place,
+/// it lives.
 fn arrived(world: &mut World, uid: u32) {
     let id = world.player(uid).expect("it has come").character.id;
     if world.state_mut::<Risen>().under_way.remove(&id) {
         lives(world, uid);
     }
+    spare_at_first(world, uid);
 }
 
-/// Whoever sees the character `uid` is told that it lives (life state 1) and is
-/// untouchable ([`spare`]).
+/// Whoever sees the character `uid` is told that it lives (life state 1).
 fn lives(world: &mut World, uid: u32) {
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_ALIVE));
-    let time = match world.in_war(uid) {
-        true => UNTOUCHABLE_IN_WAR,
-        false => UNTOUCHABLE_STEPS,
+}
+
+/// The character `uid`, which has just come to where it is or stood up there, is untouchable for as
+/// long as that place gives it.
+fn spare_at_first(world: &mut World, uid: u32) {
+    let region = world.player(uid).expect("it is there").character.position.region;
+    let time = if world.in_war(uid) {
+        UNTOUCHABLE_IN_WAR
+    } else if region == gameworld::HALL {
+        UNTOUCHABLE_IN_THE_HALL
+    } else {
+        UNTOUCHABLE_STEPS
     };
     spare(world, uid, time);
 }
