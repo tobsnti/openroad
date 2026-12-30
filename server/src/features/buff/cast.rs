@@ -464,8 +464,7 @@ fn step(world: &mut World) {
 /// Each step: an end of a link ends once the other one is gone, that of its caster also
 /// once the two are further apart than it reaches [F OpenVSRO, e404152d5].
 fn part(world: &mut World) {
-    let all = all(world).map(|(uid, b)| (uid, *b));
-    let holds = |(uid, b): &(u32, Active)| {
+    let holds = |(uid, b): &(u32, &Active)| {
         let Some(link) = b.buff.link else {
             return true;
         };
@@ -480,9 +479,10 @@ fn part(world: &mut World) {
             _ => true,
         }
     };
-    let ending: Vec<(u32, Active)> = all.filter(|end| !holds(end)).collect();
-    for (uid, ending) in ending {
-        end(world, uid, |b| b.instance == ending.instance);
+    let ending = all(world).filter(|end| !holds(end));
+    let ending = ending.map(|(uid, b)| (uid, b.instance));
+    for (uid, instance) in ending.collect::<Vec<_>>() {
+        end(world, uid, |b| b.instance == instance);
     }
 }
 
@@ -523,8 +523,8 @@ pub(crate) fn threats(world: &World, uid: u32, threat: u32) -> Vec<(u32, u32)> {
 /// [F OpenVSRO, e404152d5].
 fn spread(world: &mut World) {
     let now = world.steps();
-    let all = all(world).map(|(uid, b)| (uid, *b));
-    let auras = all.filter(|(_, b)| b.buff.aura);
+    let auras = all(world).filter(|(_, b)| b.buff.aura);
+    let auras = auras.map(|(uid, b)| (uid, *b));
     let (own, others): (Vec<_>, Vec<_>) = auras.partition(|(_, b)| b.of.is_none());
     let near = |(by, b): (u32, Active)| {
         let near = whom(world, by, &b.buff, by).into_iter().map(|on| on.0);
