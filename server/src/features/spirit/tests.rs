@@ -139,7 +139,7 @@ fn who_wears_one_is_told_once_that_its_time_is_over() {
     let is_over = DevilSpiritUpdate::Over { slot: WORN };
     assert_eq!(told.collect::<Vec<_>>(), [&is_over]);
     let ends = |packet: &Packet| matches!(packet, Packet::BuffRemove(_));
-    assert!(seen.iter().any(|(_, packet)| ends(packet)), "{seen:?}");
+    assert!(seen.iter().any(|(_, packet)| ends(packet)));
     let boosts = scene.world.boosts(uid);
     assert_eq!(values::maxima(scene.character(0), &boosts), (239, 239));
     assert_eq!(scene.character(0).avatar.len(), 1);
