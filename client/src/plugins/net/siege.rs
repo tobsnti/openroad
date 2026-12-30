@@ -196,6 +196,11 @@ impl FortressWar {
         seconds_left(self.sealed_until.get(&fortress_id), now)
     }
 
+    /// Whether the player has heard who defends the fortress that it is in.
+    pub fn is_defended(&self) -> bool {
+        !self.defenders.is_empty()
+    }
+
     /// Whether the guild defends the fortress that the player is in.
     pub fn is_defended_by(&self, guild_id: u32) -> bool {
         self.defenders.contains(&guild_id)

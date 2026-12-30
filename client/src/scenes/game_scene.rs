@@ -70,6 +70,7 @@ use crate::plugins::net::entities::{
     UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
+use crate::plugins::net::guild::GuildNumber;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
@@ -1742,7 +1743,7 @@ fn spawn_remote_entity(
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
                 let crests = Crests::of_record(*guild_after_name, guild_tail);
-                parent_cmd.insert((guild, crests));
+                parent_cmd.insert((guild, crests, GuildNumber(*guild_after_name)));
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
             parent_cmd.insert(NameFlags(bytes.name_flags));

@@ -499,6 +499,10 @@ pub fn on_guild_level_acks(
     }
 }
 
+/// The guild of a player in sight. The [`GuildTag`] has only its name.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuildNumber(pub u32);
+
 /// 0x30FF and 0x3100 — what stands over the head of a player in sight. The own
 /// character's comes from the [`GuildRoster`].
 pub fn on_entity_guild(
@@ -509,7 +513,9 @@ pub fn on_entity_guild(
 ) {
     for player in left.read() {
         if let Some(entity) = entities.get(player.entity_id) {
-            commands.entity(entity).try_remove::<(GuildTag, Crests)>();
+            commands
+                .entity(entity)
+                .try_remove::<(GuildTag, Crests, GuildNumber)>();
         }
     }
     for player in joined.read() {
@@ -522,7 +528,8 @@ pub fn on_entity_guild(
                 guild: worn(player.guild_id, player.crest),
                 union: worn(player.union_id, player.union_crest),
             };
-            commands.entity(entity).try_insert((tag, crests));
+            let number = GuildNumber(player.guild_id);
+            commands.entity(entity).try_insert((tag, crests, number));
         }
     }
 }

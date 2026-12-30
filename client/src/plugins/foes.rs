@@ -19,6 +19,7 @@ use crate::plugins::murder::Marked;
 use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::player::Player;
+use crate::plugins::war_sides::WarSide;
 
 /// The job whose suit a character wears. Who wears none has no such component. That of a
 /// pet is what its owner wears (0x30CA).
@@ -34,6 +35,8 @@ pub enum Standing {
     Stranger,
     /// A foe by its cape, its job or its guild.
     Foe,
+    /// A foe that attacks the same fortress as the player.
+    Rival,
     /// Anybody may attack it for what it did.
     Outlaw(Mark),
 }
@@ -49,6 +52,7 @@ pub struct Foes<'w, 's> {
     worn: Query<'w, 's, Worn>,
     guilds: Query<'w, 's, &'static GuildTag>,
     marks: Query<'w, 's, &'static Marked>,
+    sides: Query<'w, 's, &'static WarSide>,
     entities: Res<'w, NetworkEntities>,
     roster: Res<'w, GuildRoster>,
     keys: Res<'w, ButtonInput<KeyCode>>,
@@ -66,7 +70,7 @@ impl Foes<'_, '_> {
         }
         match (kind, self.standing(who)) {
             (Some(RemoteEntity::Monster), _) => true,
-            (_, Standing::Foe | Standing::Outlaw(_)) => true,
+            (_, Standing::Foe | Standing::Rival | Standing::Outlaw(_)) => true,
             (Some(RemoteEntity::Player), Standing::Stranger) => self.forced(),
             (_, Standing::Stranger) => pet.is_some() && self.forced(),
             (_, Standing::Friend) => false,
@@ -99,6 +103,13 @@ impl Foes<'_, '_> {
         let own = self.own.single().ok();
         if own == Some(who) {
             return Standing::Friend;
+        }
+        // in a fortress war nothing else counts, unless one of the two has no guild
+        match self.sides.get(who) {
+            Ok(WarSide::Friend) => return Standing::Friend,
+            Ok(WarSide::Rival) => return Standing::Rival,
+            Ok(WarSide::Enemy) => return Standing::Foe,
+            Ok(WarSide::None) | Err(_) => {}
         }
         let worn = own.and_then(|own| self.worn.get(own).ok());
         let (Some(worn), Ok(other)) = (worn, self.worn.get(who)) else {

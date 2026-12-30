@@ -127,7 +127,7 @@ fn show_dresses(
         };
         let model = |dress| {
             let [man, woman] = tables.added_models.of_side(dress)?;
-            let path = if cut.is_for_a_man() { man } else { woman };
+            let path = if cut.man { man } else { woman };
             Some(asset_server.load(format!("data://{path}")))
         };
         if let Some(model) = shown.and_then(model) {
