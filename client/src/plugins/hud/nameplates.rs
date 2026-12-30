@@ -54,6 +54,7 @@ use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_VIEW_DROP_ITEM;
 use crate::plugins::settings::options::GameOptions;
+use crate::plugins::unseen::Unseen;
 use packets::agent::job::Job;
 use packets::agent::murder::Mark;
 use packets::agent::spawn_reader::GuildTag;
@@ -596,21 +597,24 @@ pub fn update_nameplates(
     input: NameplateInput,
     fonts: Res<FontAssets>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
-    remotes: Query<(
-        Entity,
-        Head,
-        &DisplayName,
-        &RemoteEntity,
-        Has<UniqueMonster>,
-        Option<&GuildTag>,
-        Option<&Crests>,
-        Option<&StallOwner>,
-        Option<(&CosEntity, Option<&CosOwner>)>,
-        Option<&DropRarity>,
-        Has<SealDrop>,
-        Option<&NameFlags>,
-        Option<&WornSuit>,
-    )>,
+    remotes: Query<
+        (
+            Entity,
+            Head,
+            &DisplayName,
+            &RemoteEntity,
+            Has<UniqueMonster>,
+            Option<&GuildTag>,
+            Option<&Crests>,
+            Option<&StallOwner>,
+            Option<(&CosEntity, Option<&CosOwner>)>,
+            Option<&DropRarity>,
+            Has<SealDrop>,
+            Option<&NameFlags>,
+            Option<&WornSuit>,
+        ),
+        Without<Unseen>,
+    >,
     local: Query<
         (
             Entity,
