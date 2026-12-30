@@ -8,6 +8,7 @@ pub mod job_alias;
 pub mod mercenaries;
 pub mod model;
 pub mod ranking;
+pub mod staff;
 pub mod taxes;
 pub mod trade_info;
 pub mod ui;
@@ -69,6 +70,7 @@ impl Plugin for NpcDialogPlugin {
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
                         winch::end_with_the_gate,
+                        staff::show_staff,
                     )
                         .chain(),
                     (

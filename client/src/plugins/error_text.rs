@@ -1046,6 +1046,12 @@ const FORTRESS: &[ErrorRow] = &[
         fallback: "Business relevant to tax is not allowed in this period.",
     },
     ErrorRow {
+        code: 0x2809,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_EMPLOY_DUPLICATE",
+        fallback: "The NPC has already been employed.",
+    },
+    ErrorRow {
         code: 0x280B,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ETC_ERROR_NOTJOINGUILD",

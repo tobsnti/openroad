@@ -8,7 +8,7 @@
 mod apply;
 mod barricade;
 mod countdown;
-mod forge;
+pub(super) mod forge;
 mod news;
 mod plan;
 mod rank;
