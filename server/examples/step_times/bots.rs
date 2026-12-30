@@ -178,14 +178,20 @@ impl Bot {
     /// It reads which buffs begin and end on it.
     pub fn read(&mut self, frames: &[Frame]) {
         for frame in frames {
-            if let (0xB0BD, Ok(buff)) = (frame.opcode, BuffAdd::try_from(frame.body.clone())) {
-                if buff.unique_id == self.uid {
-                    self.buffs.insert(buff.buff_instance_id);
+            let body = || frame.body.clone();
+            match frame.opcode {
+                0xB0BD => {
+                    let buff = BuffAdd::try_from(body()).expect("the world wrote it");
+                    if buff.unique_id == self.uid {
+                        self.buffs.insert(buff.buff_instance_id);
+                    }
                 }
-            }
-            if let (0xB072, Ok(over)) = (frame.opcode, BuffRemove::try_from(frame.body.clone())) {
-                self.buffs
-                    .retain(|buff| !over.buff_instance_ids.contains(buff));
+                0xB072 => {
+                    let over = BuffRemove::try_from(body()).expect("the world wrote it");
+                    let over = over.buff_instance_ids;
+                    self.buffs.retain(|buff| !over.contains(buff));
+                }
+                _ => {}
             }
         }
     }
