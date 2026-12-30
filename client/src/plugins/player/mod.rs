@@ -47,6 +47,7 @@ use crate::scenes::{in_playable_world, SceneState};
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::REGION_SIZE;
 
+pub mod act;
 mod death_model;
 pub mod fade;
 mod idle;
@@ -422,6 +423,7 @@ impl Plugin for PlayerPlugin {
             .add_message::<PlayerMoveOrder>()
             .init_resource::<motion_lock::HeldMoveOrder>()
             .add_plugins((
+                act::plugin,
                 body_shape::plugin,
                 death_model::plugin,
                 fade::plugin,

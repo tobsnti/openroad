@@ -125,16 +125,58 @@ pub struct PaperDollAim {
 
 /// The ref ids the clone should wear: what is equipped (wire slots 0..12), and the
 /// costumes.
-fn equipment_refs(inventory: &Inventory) -> Vec<u32> {
+pub fn equipment_refs(inventory: &Inventory) -> Vec<u32> {
     let equipped = (0..EQUIP_SLOT_COUNT).filter_map(|slot| inventory.get(slot));
     let costumes = inventory.avatar_slots.iter().flatten();
     equipped.chain(costumes).map(|item| item.ref_id).collect()
 }
 
-/// Build (and on equipment changes rebuild) the paper-doll clone: the same
-/// assembly recipe as `game_scene::spawn_selected_player`, minus the gameplay
-/// markers — body resource from the player's characterdata ref, one pending
-/// attachment per equipped item, stand animation by default.
+/// A character that is only looked at: the same assembly recipe as
+/// `game_scene::spawn_selected_player`, minus the gameplay markers — body resource from the
+/// characterdata ref, one pending attachment per equipped item, stand animation by default.
+pub fn spawn_double(
+    looks: Looks,
+    equipment: &[u32],
+    transform: Transform,
+    tables: &Tables,
+    asset_server: &AssetServer,
+    commands: &mut Commands,
+) -> Option<Entity> {
+    let char_row = tables.character_data.get(&(looks.model as i32))?;
+    // Mirrored like the body it echoes (`util::mesh`). Without this the doll
+    // renders the opposite handedness to the character standing next to it and
+    // to the char-select preview it is modelled on — the equipped weapon shows
+    // in the wrong hand.
+    let transform = mirrored(transform);
+    let mut double = commands.spawn((
+        // stand stance fallback; the equipped weapon overrides it below
+        PreferredAnimationGroup("sword".to_string()),
+        transform,
+        looks.shape,
+        Visibility::default(),
+    ));
+    if needs_winding_reversal(&transform.to_matrix()) {
+        double.insert(MirroredResource);
+    }
+    if let Some(path) = char_row.resource_path() {
+        double.insert(UnloadedResource(asset_server.load(path)));
+    }
+    let double = double.id();
+    for item_ref in equipment {
+        let Some(item_row) = tables.item_data.get(&(*item_ref as i32)) else {
+            continue;
+        };
+        if let Some(group) = item_row.animation_group() {
+            commands
+                .entity(double)
+                .insert(PreferredAnimationGroup(group.to_string()));
+        }
+        hang_item(commands, asset_server, tables, double, item_row);
+    }
+    Some(double)
+}
+
+/// Build (and on equipment changes rebuild) the paper-doll clone.
 ///
 /// One of the other sex wears nothing of the character's [F OpenVSRO, e404152d5:
 /// `CIFChangePlayerModel::SelectPlayerModel`].
@@ -148,7 +190,6 @@ pub fn maintain_paperdoll_clone(
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    let item_data = &tables.item_data;
     let char_data = &tables.character_data;
     if target.is_none() {
         return;
@@ -174,46 +215,24 @@ pub fn maintain_paperdoll_clone(
         commands.entity(entity).despawn();
     }
 
-    let Some(char_row) = char_data.get(&(looks.model as i32)) else {
+    let spot = Transform::from_translation(player_transform.translation + CLONE_OFFSET);
+    let Some(clone) = spawn_double(
+        looks,
+        &equipment,
+        spot,
+        &tables,
+        &asset_server,
+        &mut commands,
+    ) else {
         return;
     };
-    // Mirrored like the body it echoes (`util::mesh`). Without this the doll
-    // renders the opposite handedness to the character standing next to it and
-    // to the char-select preview it is modelled on — the equipped weapon shows
-    // in the wrong hand.
-    let transform = mirrored(Transform::from_translation(
-        player_transform.translation + CLONE_OFFSET,
-    ));
-    let mut clone_cmd = commands.spawn((
+    commands.entity(clone).insert((
         PaperDollClone {
             model: looks.model,
             equipment: equipment.clone(),
         },
         Name::from("Paper Doll Clone"),
-        // stand stance fallback; the equipped weapon overrides it below
-        PreferredAnimationGroup("sword".to_string()),
-        transform,
-        looks.shape,
-        Visibility::default(),
     ));
-    if needs_winding_reversal(&transform.to_matrix()) {
-        clone_cmd.insert(MirroredResource);
-    }
-    if let Some(path) = char_row.resource_path() {
-        clone_cmd.insert(UnloadedResource(asset_server.load(path)));
-    }
-    let clone = clone_cmd.id();
-    for item_ref in &equipment {
-        let Some(item_row) = item_data.get(&(*item_ref as i32)) else {
-            continue;
-        };
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(clone)
-                .insert(PreferredAnimationGroup(group.to_string()));
-        }
-        hang_item(&mut commands, &asset_server, &tables, clone, item_row);
-    }
     // the camera rig hangs off the clone and dies with it on rebuilds
     let camera = commands
         .spawn((

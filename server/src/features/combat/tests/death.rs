@@ -7,13 +7,14 @@ use packets::agent::ingame::{
     ObjectActionRequest, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE, LIFE_STATE_DEAD,
 };
 
-use crate::features::combat::api::{engage, kill, strike};
+use crate::features::combat::api::{engage, kill, play_scene, strike};
 use crate::features::testing::fight::lair;
 use crate::features::testing::{
     character, enter, frames, of, opcodes, record, send, shard, steps, teleport,
 };
 use crate::refdata::RefData;
 use crate::store::{Character, Position};
+use crate::tick::STEPS_PER_SECOND;
 use crate::world::{Event, Phase, Reason, SessionId, World};
 
 /// Jangan's gate (`teleportdata.txt:1`): the return point, arrival at
@@ -179,6 +180,34 @@ fn the_death_window_returns_to_the_return_point_untouchable() {
     assert!(states(&mut world).is_empty());
     world.step();
     assert_eq!(states(&mut world), [(0x30BF, of(uid, &[4, 0]))]);
+}
+
+/// Nobody strikes who looks on at a scene. Its client is told of the scene (0x3CA2), and whoever
+/// sees the character that it is untouchable, until the last scene is over. Witness:
+/// [F OpenVSRO, e404152d5: CGObjPC::EnterScriptMode].
+#[test]
+fn nobody_strikes_who_looks_on_at_a_scene() {
+    let (mut world, a, b, hero) = entered();
+    let states = |world: &mut World| {
+        let frames = frames(world, b).into_iter();
+        frames.filter(|f| f.0 == 0x30BF).collect::<Vec<_>>()
+    };
+    let body = |state| (0x30BF, of(hero, &[4, state]));
+    let scene = (0x3CA2, b"\x03\x00ROC\x01\x00\x00\x00".to_vec());
+
+    world.act(|world| {
+        assert!(play_scene(world, hero, "ROC", 1));
+        assert!(!play_scene(world, u32::MAX, "ROC", 1));
+    });
+    assert_eq!(frames(&mut world, a), [body(2), scene]);
+    assert_eq!(states(&mut world), [body(2)]);
+
+    steps(&mut world, 10);
+    world.act(|world| assert!(play_scene(world, hero, "ROC", 1)));
+    steps(&mut world, STEPS_PER_SECOND - 1);
+    assert!(states(&mut world).is_empty());
+    world.step();
+    assert_eq!(states(&mut world), [body(0)]);
 }
 
 /// The dead neither walk nor strike, and the risen do not strike while they are

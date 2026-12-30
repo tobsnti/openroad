@@ -512,6 +512,22 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such NPC or monster in the game"}),
             }
         }
+        Some("scene") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let name = args.next();
+            let seconds = args.next().map(str::parse::<u32>);
+            let (Some(Ok(uid)), Some(name), Some(Ok(seconds)), None) =
+                (uid, name, seconds, args.next())
+            else {
+                return json!({"ok": false, "error": "usage: scene <uid> <name> <seconds>"});
+            };
+            let name = name.to_owned();
+            match running.act(move |world| server::play_scene(world, uid, &name, seconds)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
         Some("festival" | "snow") => {
             let words = command.split_whitespace();
             let words: Vec<_> = words.skip_while(|word| *word == "festival").collect();

@@ -11,6 +11,7 @@ pub mod exchange;
 mod honor_ranking;
 pub mod missions;
 pub mod reverse_return;
+mod scene;
 pub mod storage_room;
 
 use bevy::app::plugin_group;
@@ -22,6 +23,7 @@ plugin_group! {
         honor_ranking:::HonorRankingPlugin,
         missions:::MissionsPlugin,
         reverse_return:::ReverseReturnPlugin,
+        scene:::ScenePlugin,
         storage_room:::StorageRoomPlugin,
     }
 }
