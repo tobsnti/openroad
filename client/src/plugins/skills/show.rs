@@ -91,7 +91,7 @@ impl Cast<'_> {
         match phase {
             EffectPhase::Ready => Some(0.0),
             EffectPhase::Wait => {
-                let row = self.tables.skills.get(&(swing.skill_id as i32))?;
+                let row = self.tables.skill_data.get(&(swing.skill_id? as i32))?;
                 let (whole, ready) = wind_up(row, Some(&self.entry.aniset));
                 Some(swing.charge_secs * ready / whole.max(f32::EPSILON))
             }
@@ -318,9 +318,9 @@ pub(super) fn spawn_cast_effects(
                     shakes_view,
                 });
                 let sent = held.iter().position(|&(id, _)| id == row.sends);
-                if let (Some(sent), Some(shot)) = (sent, shot) {
+                if let (Some(sent), true) = (sent, shot.is_some()) {
                     let mut sent = commands.entity(held.remove(sent).1);
-                    sent.remove::<(HeldFor, HeldFrom)>().insert(shot);
+                    sent.remove::<HeldFor>().insert_if_some(shot);
                     continue;
                 }
 

@@ -264,7 +264,7 @@ impl Ends<'_, '_> {
             commands.entity(glow).insert(fade);
         }
         let mut object = commands.entity(object);
-        let rest = object.entry::<TimedEffect>();
+        let mut rest = object.entry::<TimedEffect>();
         rest.and_modify(move |mut rest| rest.go_within(seconds))
             .or_insert(TimedEffect::new(seconds));
     }

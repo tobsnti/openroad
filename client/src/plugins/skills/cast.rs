@@ -94,7 +94,7 @@ pub struct SkillSwing {
     /// The cast's victim, on EVERY path — deliberately independent of
     /// [`Self::damage`], which only the offline sim populates.
     ///
-    /// This is what [`spawn_cast_effects`] needs: every target-directed
+    /// This is what [`super::show`] needs: every target-directed
     /// emission (`AT_MOV_*` projectiles, `AT_TARGET`/`AT_TARGET_F`/
     /// `AT_DMG_POS` impacts, the aniset `DamageEfp`) is gated on knowing where
     /// the victim is. Deriving it from `damage` meant online casts — where
@@ -418,7 +418,7 @@ impl PredictedCasts {
 /// One swing's resolved presentation timing: when it started and the
 /// combat-hit keytimes (seconds into the shot clip) its damage lands on.
 /// Recorded from [`SkillSwingStarted`] once the clip actually resolves — the
-/// same data [`spawn_cast_effects`] already uses to time impact VFX, kept
+/// same data [`super::show`] already uses to time impact VFX, kept
 /// here so damage popups can be timed to it too, even when the popup arrives
 /// on a *later* packet than the one that started the swing.
 #[derive(Clone)]
