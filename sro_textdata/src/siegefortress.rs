@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{LoadError, Row, Table};
+use crate::{media_path, LoadError, Row, Table};
 
 /// One row of `siegefortress.txt`, a `Table` keyed by the id `0x385F`
 /// carries (column 1).
@@ -72,6 +72,13 @@ pub struct BattleRank {
     pub skill_id: u32,
     /// `etc\rank_centurion.ddj`.
     pub icon: String,
+}
+
+impl BattleRank {
+    /// The path of its icon, as the other tables give theirs.
+    pub fn icon_path(&self) -> String {
+        media_path(&format!("icon\\{}", self.icon))
+    }
 }
 
 /// Ordered by rank.
@@ -205,7 +212,8 @@ mod tests {
             table.0.values().map(|r| r.skill_id).collect::<Vec<_>>(),
             vec![21234, 21235, 21236, 21237, 21238, 21239]
         );
-        assert_eq!(table.0[&3].icon, "etc\\rank_centurion.ddj");
+        let icon = "media://icon/etc/rank_centurion.ddj";
+        assert_eq!(table.0[&3].icon_path(), icon);
     }
 
     /// Two rows of `textdata/force_addobject.txt`, its comments left out.

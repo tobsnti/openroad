@@ -16,6 +16,7 @@ use packets::agent::siege_request::{
 use super::guild::crest::{worn, Crests};
 use super::guild::GuildRoster;
 use crate::plugins::error_text::Refusal;
+use crate::scenes::SceneState;
 
 /// The bit of the war in the phases of the list.
 const WAR: u8 = 1;
@@ -178,6 +179,9 @@ pub struct FortressWar {
     structures: BTreeMap<(u32, u32), u32>,
     /// The guilds that defend the fortress the player is in, by the last list of them.
     defenders: Vec<u32>,
+    /// How many the player has killed in this war, and how often it died.
+    pub kills: u32,
+    pub deaths: u32,
 }
 
 impl FortressWar {
@@ -257,6 +261,10 @@ fn on_war_update(
                 war.closed_until.clear();
                 war.sealed_until.clear();
                 war.defenders.clear();
+                (war.kills, war.deaths) = (0, 0);
+            }
+            SiegeUpdate::Score { kills, deaths, .. } => {
+                (war.kills, war.deaths) = (*kills, *deaths);
             }
             SiegeUpdate::Defenders { guilds, .. } => war.defenders.clone_from(guilds),
             SiegeUpdate::SealBroken { fortress_id } => {
@@ -415,6 +423,9 @@ impl Plugin for SiegePlugin {
             .init_resource::<FortressApplication>()
             .init_resource::<FortressTax>()
             .add_message::<Refusal>()
+            .add_systems(OnExit(SceneState::GameWorld), |mut commands: Commands| {
+                commands.insert_resource(FortressWar::default());
+            })
             .add_systems(Update, read);
     }
 }
@@ -727,5 +738,23 @@ mod tests {
         assert_eq!(tax(chest), now(-5, 700));
         assert_eq!(tax(set), now(5, 700));
         assert_eq!(tax(SiegeDone::TaxTaken { gold: 200 }), now(5, 500));
+    }
+
+    #[test]
+    fn what_the_player_did_in_the_war_ends_with_it() {
+        let mut app = app();
+        let counts = |app: &App| {
+            let war = app.world().resource::<FortressWar>();
+            (war.kills, war.deaths)
+        };
+        let score = SiegeUpdate::Score {
+            fortress_id: 1,
+            kills: 3,
+            deaths: 1,
+        };
+        hear(&mut app, score);
+        assert_eq!(counts(&app), (3, 1));
+        hear(&mut app, SiegeUpdate::WarEnds);
+        assert_eq!(counts(&app), (0, 0));
     }
 }
