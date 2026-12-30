@@ -461,20 +461,35 @@ fn with_trap(trap: &str) -> Result<RefData, String> {
     )
 }
 
-/// The three where the hunt for weasels has three more texts, and the lists have `texts` for it and
-/// `answers` to its offer. The merchant asks from level 3 on, `after` other quests.
+/// The three where the lists have `answers` to the offer of the hunt for weasels. The merchant asks
+/// from level 3 on, `after` other quests.
 pub(crate) fn given_answers(texts: &str, answers: &str, after: &str) -> RefData {
-    let mut tables = tables();
-    tables[5] += &talk(WEASELS, 7..=9);
-    let list = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
     let takers = format!("{TIGERS}\t3\t-\t-\t{after}\n");
     let lists = Lists {
-        quests: &list,
         takers: &takers,
         answers,
         ..Lists::default()
     };
-    listed(lists, tables).unwrap()
+    with_nine_texts(texts, lists).unwrap()
+}
+
+/// The three where the hunt for weasels has these `times` in the list for them.
+pub(crate) fn given_times(times: &str) -> Result<RefData, String> {
+    let lists = Lists {
+        times: &format!("{WEASELS}\t{times}\n"),
+        ..Lists::default()
+    };
+    with_nine_texts("1,1,2,3,4,0,5,6,0,0", lists)
+}
+
+/// The three with these `lists`, where the hunt for weasels has three more texts and the list of
+/// quests has `texts` for it.
+fn with_nine_texts(texts: &str, lists: Lists) -> Result<RefData, String> {
+    let mut tables = tables();
+    tables[5] += &talk(WEASELS, 7..=9);
+    let quests = THREE.replacen("\t-\n", &format!("\t{texts}\n"), 1);
+    let quests = &quests;
+    listed(Lists { quests, ..lists }, tables)
 }
 
 /// The three where the soldier gives his quest to who the list has as `taker`.
@@ -995,6 +1010,43 @@ fn the_list_says_what_comes_before_a_quest() {
     for wrong in ["QNO_NOBODY", "!QNO_NOBODY", "QNO_CH_SPECIAL_1=often"] {
         assert!(read(wrong).is_err(), "{wrong}");
     }
+}
+
+/// The time that a character has for a quest, and the part of the day in which how many can take it.
+#[test]
+fn the_list_says_what_is_given_for_a_time_and_to_a_few() {
+    let read = |times: &str| {
+        let data = given_times(times)?;
+        let weasels = &data.quests()[0];
+        Ok::<_, String>((weasels.limit.clone(), weasels.places.clone()))
+    };
+    let text = |number: u8| format!("SN_TALK_{WEASELS}_{number:02}");
+    let limit = Limit {
+        minutes: 120,
+        over: text(7),
+    };
+    assert_eq!(read("120\t7\t-\t-\t-"), Ok((Some(limit), None)));
+    let places = Places {
+        hours: Hours::Night,
+        most: 20,
+        full: vec![text(8)],
+    };
+    assert_eq!(read("-\t-\tnight\t20\t8"), Ok((None, Some(places))));
+    for wrong in [
+        "long\t7\t-\t-\t-",
+        "120\t10\t-\t-\t-",
+        "-\t-\tnoon\t20\t8",
+        "-\t-\tday\t20\t10",
+    ] {
+        assert!(read(wrong).is_err(), "{wrong}");
+    }
+}
+
+/// By the clock of the world.
+#[test]
+fn the_night_is_from_eight_to_four() {
+    let nights = (0..24).filter(|&hour| Hours::of(hour) == Hours::Night);
+    assert_eq!(nights.collect::<Vec<u8>>(), [0, 1, 2, 3, 20, 21, 22, 23]);
 }
 
 /// Its NPC, its monsters, and which of its texts is for what. What the list names

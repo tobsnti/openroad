@@ -6,6 +6,7 @@ mod catch;
 mod gather;
 mod gifts;
 mod hearts;
+mod hours;
 mod marks;
 mod party;
 mod shrine;
