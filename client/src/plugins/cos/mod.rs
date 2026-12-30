@@ -187,7 +187,7 @@ impl Plugin for CosPlugin {
                     riding::handle_cos_commands,
                     riding::route_move_orders_while_mounted,
                     riding::resolve_saddle_seats,
-                    riding::hide_held_items_while_mounted,
+                    riding::hide_held_items,
                     riding::stand_after_the_ride,
                 )
                     .run_if(in_playable_world),
@@ -667,6 +667,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::character_info::MovementSpeed;
     use crate::plugins::net::entities::{CharacterRef, NeedsGroundSnap, NetworkId, RemoteMovement};
+    use crate::plugins::player::hands::EmptyHands;
     use crate::plugins::player::{PlayerCommands, PlayerMoveOrder};
     use crate::plugins::textdata::ClientCharacterData;
     use bytes::Bytes;
@@ -1097,7 +1098,7 @@ mod test {
     #[test]
     fn mounting_hides_held_items_only() {
         let (mut app, cos, player) = riding_app();
-        app.add_systems(Update, riding::hide_held_items_while_mounted);
+        app.add_systems(Update, riding::hide_held_items);
 
         // wrapper -> hand bone -> weapon, and wrapper -> armor
         let wrapper = app.world_mut().spawn(Visibility::default()).id();
@@ -1150,6 +1151,20 @@ mod test {
             Some(Visibility::Inherited),
             "dismounting restores the weapon"
         );
+
+        app.world_mut().entity_mut(player).insert(EmptyHands);
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(weapon).copied(),
+            Some(Visibility::Hidden),
+            "and on foot it is hidden while the hands are empty"
+        );
+        app.world_mut().entity_mut(player).remove::<EmptyHands>();
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(weapon).copied(),
+            Some(Visibility::Inherited)
+        );
         let _ = cos;
     }
 
@@ -1159,7 +1174,7 @@ mod test {
     #[test]
     fn a_weapon_equipped_while_mounted_is_hidden() {
         let (mut app, _cos, player) = riding_app();
-        app.add_systems(Update, riding::hide_held_items_while_mounted);
+        app.add_systems(Update, riding::hide_held_items);
 
         let wrapper = app.world_mut().spawn(Visibility::default()).id();
         app.world_mut().entity_mut(player).add_child(wrapper);
