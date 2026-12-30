@@ -31,7 +31,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::character_data::{InventoryItem, ItemTypeData, COS_STATE_SUMMONED};
+use packets::agent::character_data::{InventoryItem, COS_STATE_SUMMONED};
 use packets::agent::prelude::{InventoryMoveRequest, InventoryOperationRequest};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -69,7 +69,7 @@ use crate::plugins::net::inventory::{
 use crate::plugins::player::Player;
 use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::skills::book::SkillBook;
-use crate::plugins::textdata::{ClientItemData, ClientMagicOptions, ClientUiStrings, Tables};
+use crate::plugins::textdata::{ClientItemData, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 // --- Layout constants (resinfo window space, scaled by hud_scale()) -----
@@ -149,8 +149,8 @@ const ICON_EFFECT_RARE: IconEffectSheet = IconEffectSheet {
     rows: 4,
     sheet: (256.0, 128.0),
 };
-/// Nasrun items — selected by their `MATTR_NASRUN_*` magic options, the only
-/// thing in the data that names that family.
+/// A devil's spirit while it is awake
+/// `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`.
 const ICON_EFFECT_NASRUN: IconEffectSheet = IconEffectSheet {
     file: "icon_edge_nasrun.ddj",
     frame_count: 16,
@@ -848,6 +848,7 @@ fn spawn_equipment_panel(
                 .with_children(|cell| {
                     spawn_slot_icon(cell);
                     spawn_slot_icon_effect(cell);
+                    cell.spawn(SlotMark::default());
                 })
                 .observe(avatar::on_avatar_over)
                 .observe(avatar::on_avatar_out)
@@ -915,12 +916,11 @@ fn spawn_equipment_panel(
 /// Which animated overlay a slot should draw, if any.
 ///
 /// Ordered by how much the player needs to see it: the Seal grade is the
-/// headline fact about an item, so it wins over the Nasrun family and over the
-/// summoned marker on the same scroll.
+/// headline fact about an item, so it wins over a devil's spirit that is awake
+/// and over the summoned marker on the same scroll.
 fn icon_effect_for(
     row: Option<&ItemDataRow>,
     item: Option<&InventoryItem>,
-    magic_options: &ClientMagicOptions,
     frame_ms: f32,
 ) -> Option<(Flipbook, &'static str, Color)> {
     let row = row?;
@@ -931,14 +931,7 @@ fn icon_effect_for(
             Color::WHITE,
         ));
     }
-    let nasrun = item.is_some_and(|item| {
-        magic_params(&item.data).iter().any(|param| {
-            magic_options
-                .get(param.kind)
-                .is_some_and(|info| info.codename.contains("NASRUN"))
-        })
-    });
-    if nasrun {
+    if item.and_then(awake_for).is_some_and(|left| left > 0) {
         return Some((
             ICON_EFFECT_NASRUN.flipbook(frame_ms),
             ICON_EFFECT_NASRUN.file,
@@ -960,15 +953,6 @@ fn icon_effect_for(
     None
 }
 
-/// An item instance's magic options, whichever class carries them.
-fn magic_params(data: &ItemTypeData) -> &[packets::agent::character_data::MagicParam] {
-    match data {
-        ItemTypeData::Equipment(eq) => &eq.mag_params,
-        ItemTypeData::Expendable { mag_params, .. } => mag_params,
-        _ => &[],
-    }
-}
-
 /// Everything [`refresh_inventory`] needs to drive the animated icon overlays.
 ///
 /// Bundled because `refresh_inventory` is at Bevy's system-parameter ceiling —
@@ -986,8 +970,6 @@ pub struct IconEffects<'w, 's> {
         ),
         (Without<SlotIcon>, Without<InventoryTabCell>),
     >,
-    /// Reads the `MATTR_NASRUN_*` options that select the Nasrun sheet.
-    tables: Res<'w, Tables>,
     /// Optional: the offline preview scenes build the window without a config.
     config: Option<Res<'w, crate::plugins::config::ClientConfig>>,
 }
@@ -1006,7 +988,7 @@ impl IconEffects<'_, '_> {
         row: Option<&ItemDataRow>,
         item: Option<&InventoryItem>,
     ) -> Option<(Flipbook, &'static str, Color)> {
-        icon_effect_for(row, item, &self.tables.magic_options, self.frame_ms())
+        icon_effect_for(row, item, self.frame_ms())
     }
 
     /// Show or hide one slot's overlay and point it at the right sheet.
@@ -1610,6 +1592,7 @@ impl Wearer<'_, '_> {
         };
         match wear(row, item, &self.tables.magic_options) {
             _ if !can_equip(row, self.profile(), items, inventory) => SlotMark::Unusable,
+            _ if awake_for(item) == Some(0) => SlotMark::TimeOver,
             Some(Wear::Broken) => SlotMark::Broken,
             Some(Wear::Low) => SlotMark::WornOut,
             None => SlotMark::None,
@@ -2425,7 +2408,6 @@ mod test {
     /// thing the player is scanning the bag for.
     #[test]
     fn the_seal_grade_outranks_the_other_icon_effects() {
-        let magic = ClientMagicOptions::default();
         // a rare COS scroll whose pet is out picks the rare sheet
         let summoned = InventoryItem {
             slot: 13,
@@ -2442,14 +2424,14 @@ mod test {
         let mut rare_row = criteria_fields((3, 2, 1, 1), 0, None);
         rare_row[2] = "ITEM_COS_P_WOLF_B_RARE".into();
         let rare_row: ItemDataRow = crate::assets::textdata::test_row(rare_row);
-        let (_, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), &magic, 50.0)
+        let (_, file, tint) = icon_effect_for(Some(&rare_row), Some(&summoned), 50.0)
             .expect("a rare item must draw an effect");
         assert_eq!(file, ICON_EFFECT_RARE.file);
         assert_eq!(tint, Color::WHITE, "rarity is not tinted");
 
         // the same scroll when it is NOT rare falls through to the summoned marker
         let plain = criteria_row((3, 2, 1, 1), 0, None);
-        let (_, file, tint) = icon_effect_for(Some(&plain), Some(&summoned), &magic, 50.0)
+        let (_, file, tint) = icon_effect_for(Some(&plain), Some(&summoned), 50.0)
             .expect("a summoned pet must be marked");
         assert_eq!(file, ICON_EFFECT_NASRUN.file);
         assert_eq!(tint, PET_SUMMONED_TINT, "the marker is the tinted one");
@@ -2459,10 +2441,36 @@ mod test {
     /// carry one, and a sheet on every slot would be noise.
     #[test]
     fn an_ordinary_item_draws_no_icon_effect() {
-        let magic = ClientMagicOptions::default();
         let plain = criteria_row((3, 1, 6, 2), 0, None);
-        assert!(icon_effect_for(Some(&plain), None, &magic, 50.0).is_none());
-        assert!(icon_effect_for(None, None, &magic, 50.0).is_none());
+        assert!(icon_effect_for(Some(&plain), None, 50.0).is_none());
+        assert!(icon_effect_for(None, None, 50.0).is_none());
+    }
+
+    /// The edge is for the one that is awake. One that sleeps looks like any other item.
+    #[test]
+    fn the_slot_of_a_devils_spirit_says_whether_it_is_awake() {
+        let mut app = inventory_app();
+        app.init_resource::<PlayerProgress>();
+        let row = criteria_row(DEVIL_SPIRIT, 0, None);
+        let items = [(1, criteria_row(DEVIL_SPIRIT, 0, None))].into();
+        let items = crate::assets::textdata::itemdata::ItemData(items);
+        app.world_mut().resource_mut::<Tables>().item_data = ClientItemData::from_data(items);
+        let edge = Some(ICON_EFFECT_NASRUN.file);
+        for (awake, shown) in [
+            (None, (None, SlotMark::None)),
+            (Some(1), (edge, SlotMark::None)),
+            (Some(0), (None, SlotMark::TimeOver)),
+        ] {
+            let mut bag = inventory(vec![equipment(BAG_FIRST_SLOT, 0)]);
+            if let Some(seconds) = awake {
+                bag.set_awake(BAG_FIRST_SLOT, seconds);
+            }
+            let spirit = bag.get(BAG_FIRST_SLOT).cloned();
+            let edge = icon_effect_for(Some(&row), spirit.as_ref(), 50.0).map(|(_, file, _)| file);
+            let marked = move |wearer: Wearer| wearer.mark(spirit.as_ref(), &bag);
+            let mark = app.world_mut().run_system_once(marked).unwrap();
+            assert_eq!((edge, mark), shown);
+        }
     }
 
     fn criteria_row(
