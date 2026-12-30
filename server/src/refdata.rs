@@ -282,6 +282,9 @@ pub struct AttackSkill {
     /// [F OpenVSRO, e404152d5].
     pub sure: u32,
     pub of_most_hp: u32,
+    /// What percent of what its hits take who strikes gets as HP and as MP, but no more than
+    /// whom they are on had of it (`'dmgt'`) [F OpenVSRO, e404152d5].
+    pub drains: [u32; 2],
     /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
     pub calls: bool,
     /// Whether it is a [`Buff`] for the monster that casts it, or for its [`Buff::squad`]. It
@@ -2078,6 +2081,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
     let leaps = row.param_arg("tele", 1).map(|far| far as f32);
     let first = |key| u32::try_from(row.param_after(key).unwrap_or(0)).ok();
     let (sure, of_most_hp) = (first("pdmg")?, first("pdm2")?);
+    let drains = |n| u32::try_from(row.param_arg("dmgt", n).unwrap_or(0)).unwrap_or(0);
     let bare = row.param("att").is_none();
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
@@ -2087,6 +2091,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         harmless: bare && (sure + of_most_hp == 0 || pulse(row).is_some()),
         sure,
         of_most_hp,
+        drains: [0, 1].map(drains),
         calls: row.helpers().next().is_some(),
         helps: false,
         shape: match row.ai_type() {
