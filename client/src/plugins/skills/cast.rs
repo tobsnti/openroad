@@ -196,6 +196,12 @@ impl SkillCooldowns {
     }
 }
 
+/// The next character has cooldowns of its own: the server tells of those that
+/// outlive a visit ([`apply_cooldown_replay`]).
+pub fn forget_cooldowns(mut cooldowns: ResMut<SkillCooldowns>) {
+    cooldowns.0.clear();
+}
+
 /// How early a press may land before its skill's cooldown ends and still be
 /// honoured instead of dropped.
 ///
@@ -923,8 +929,8 @@ fn replay_remaining_ms(raw: u32, reuse_delay_ms: u32) -> u32 {
 /// Replay the join-time cooldowns the server sends in 0x3077.
 ///
 /// Without this the packet is decoded and dropped, so every cooldown is lost
-/// across a relog (docs/re/ui/hud-cooldown.md §6). Item cooldowns are read and
-/// logged only — we have no item-cooldown store yet (#135).
+/// across a relog (docs/re/ui/hud-cooldown.md §6). The items in it belong to
+/// `hud::item_waits`.
 pub fn apply_cooldown_replay(
     time: Res<Time>,
     tables: Res<Tables>,
@@ -934,12 +940,6 @@ pub fn apply_cooldown_replay(
     let skill_data = &tables.skill_data;
     let now = time.elapsed_secs_f64();
     for msg in finished.read() {
-        if !msg.item_cooldowns.is_empty() {
-            info!(
-                "skills: 0x3077 carries {} item cooldowns — no item-cooldown store yet (#135)",
-                msg.item_cooldowns.len()
-            );
-        }
         let Some(data) = skill_data.data() else {
             if !msg.skill_cooldowns.is_empty() {
                 warn!("skills: 0x3077 cooldown replay dropped — skilldata not loaded yet");

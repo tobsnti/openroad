@@ -1,4 +1,5 @@
-//! A buff that lies on the ground where it was cast and is on who stands there.
+//! A buff that lies on the ground where it was cast and is on who stands there, a foe of its
+//! caster too.
 //!
 //! Idea: what lies there is an object of the world, which clients see like any other
 //! ([`SkillObject`]). It looks around it every 0.3 s, gives its buff to who came in and
@@ -38,10 +39,9 @@ pub(super) fn step(world: &mut World) {
             continue;
         };
         let over = object.ends <= now;
-        let inside = world.players().filter(|(who, p)| {
+        let inside = world.players().filter(|(_, p)| {
             let far = air_distance(object.position, p.character.position);
-            let friend = !world.shuns(object.caster, *who);
-            !over && p.character.hp > 0 && friend && far <= area.radius
+            !over && p.character.hp > 0 && far <= area.radius
         });
         let inside: Vec<u32> = inside.map(|(who, _)| who).collect();
         let of = Some((uid, 0));

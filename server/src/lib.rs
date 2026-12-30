@@ -51,6 +51,7 @@ mod timetable;
 pub mod transport;
 mod tsv;
 mod values;
+mod waits;
 pub mod walk;
 pub mod wirelog;
 pub mod world;

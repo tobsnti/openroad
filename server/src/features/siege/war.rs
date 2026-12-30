@@ -38,6 +38,10 @@ const SEALED: u16 = 0x3040;
 /// It is the heart, whose seal broke less than [`SEAL_STEPS`] ago.
 const SEAL_BREAKS: u16 = 0x3046;
 
+/// Why a character may not attack another there [F OpenVSRO, e404152d5]: that is of its own
+/// guild or its union.
+const KIN: u16 = 0x303C;
+
 /// Why a teleporter does not send a character into a fortress, each [F OpenVSRO, e404152d5]: it
 /// wears the suit of a job.
 const IN_SUIT: u16 = 0x1C1A;
@@ -61,6 +65,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<War>();
     r.structures(barred, struck);
     r.foes(CharacterDied::FORTRESS_WAR, foes);
+    r.bars_attack(|world, by, target| (foes(world, by, target) == Some(false)).then_some(KIN));
     r.bars_gate(shut);
     r.on_enter(come_in);
     r.timer(Stage::World, tick);
@@ -340,12 +345,12 @@ fn in_town(world: &mut World, fortress: u32) -> Option<Position> {
     arrival(teleports, *id)
 }
 
-/// In a war, those in one fortress are foes unless they are of one guild or one union
-/// [F OpenVSRO, e404152d5].
-fn foes(world: &World, a: u32, b: u32) -> bool {
-    let fortress = fortress_of(world, a);
-    let together = fortress.is_some() && fortress_of(world, b) == fortress;
-    is_on(world) && together && !are_kin(world, a, b)
+/// In a war, those in one fortress who take part in it ([`fights`]) are foes, unless they are
+/// of one guild or one union [F OpenVSRO, e404152d5].
+fn foes(world: &World, a: u32, b: u32) -> Option<bool> {
+    let at = |uid| fortress_of(world, uid).filter(|fortress| fights(world, uid, *fortress));
+    let are_there = is_on(world) && at(a)? == at(b)?;
+    are_there.then(|| !are_kin(world, a, b))
 }
 
 /// Whether the guild of the character `uid` takes part in the war for the fortress: it has

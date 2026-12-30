@@ -156,8 +156,8 @@ mod tests {
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::ActiveCosList;
     use crate::plugins::error_text::Refusal;
+    use crate::plugins::hud::item_waits::ItemWaits;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
-    use crate::plugins::hud::skill_window::model::SkillTreeRace;
     use crate::plugins::hud::store::ui::testing::stack;
     use crate::plugins::hud::system_message::model::SystemMessageLog;
     use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
@@ -183,8 +183,8 @@ mod tests {
         .insert_resource(example_config())
         .init_resource::<ActiveCosList>()
         .init_resource::<ItemUseGate>()
+        .init_resource::<ItemWaits>()
         .init_resource::<Question>()
-        .init_resource::<SkillTreeRace>()
         .init_resource::<SystemMessageLog>()
         .init_resource::<Time>()
         .init_resource::<WorldOrigin>()

@@ -35,6 +35,7 @@ use crate::plugins::hud::inventory::ui::{
     equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer, MASTERIES,
 };
 use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
+use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
@@ -169,6 +170,9 @@ pub fn refresh_tooltip(
     cos_state: Res<CosState>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
+    waits: Res<ItemWaits>,
+    time: Res<Time>,
+    mut told: Local<Option<u64>>,
     roots: Query<Entity, With<InventoryTooltipRoot>>,
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
@@ -178,17 +182,6 @@ pub fn refresh_tooltip(
     let char_data = &tables.character_data;
     let names = &tables.text_names;
     let magic_options = &tables.magic_options;
-    if !state.is_changed()
-        && !hovered_storage.is_changed()
-        && !hovered_store.is_changed()
-        && !pointed_good.is_changed()
-        && changed.is_empty()
-    {
-        return;
-    }
-    let Ok(root) = roots.single() else {
-        return;
-    };
     let own = inventories.single().ok();
     let item = own
         .filter(|_| state.open && state.drag.is_none())
@@ -206,6 +199,28 @@ pub fn refresh_tooltip(
             PointedGood::Known(item) => Some(item),
             _ => None,
         });
+    let ref_id = match (item, &*hovered_store, &*pointed_good) {
+        (Some(item), ..) => Some(item.ref_id),
+        (None, StoreHover::Good { ref_id, .. }, _) | (None, _, PointedGood::Kind(ref_id)) => {
+            Some(*ref_id)
+        }
+        _ => None,
+    };
+    let row = ref_id.and_then(|ref_id| item_data.get(&(ref_id as i32)));
+    let reuse = row.and_then(|row| waits.told(row, time.elapsed()));
+    if !state.is_changed()
+        && !hovered_storage.is_changed()
+        && !hovered_store.is_changed()
+        && !pointed_good.is_changed()
+        && changed.is_empty()
+        && reuse == *told
+    {
+        return;
+    }
+    *told = reuse;
+    let Ok(root) = roots.single() else {
+        return;
+    };
     // The requirement lines are reddened for the criteria *this* character
     // fails, through the same evaluator the slot wash uses — see
     // `ui::equip_criteria`.
@@ -218,7 +233,6 @@ pub fn refresh_tooltip(
     };
     let lines = match (item, &*hovered_store, &*pointed_good) {
         (Some(item), ..) => {
-            let row = item_data.get(&(item.ref_id as i32));
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
             // Seal item does not glow in the bag, the only question is what its
@@ -245,11 +259,12 @@ pub fn refresh_tooltip(
                     cos: &cos_state,
                     char_data: &char_data,
                 },
+                reuse,
             )
         }
         (None, StoreHover::Good { ref_id, prices }, _) => {
-            let row = item_data.get(&(*ref_id as i32));
-            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings);
+            let mut lines =
+                catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings, reuse);
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
@@ -258,8 +273,7 @@ pub fn refresh_tooltip(
             lines
         }
         (None, _, PointedGood::Kind(ref_id)) => {
-            let row = item_data.get(&(*ref_id as i32));
-            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings)
+            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings, reuse)
         }
         (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
@@ -492,6 +506,7 @@ fn rent_lines(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tooltip_lines(
     item: &InventoryItem,
     row: Option<&ItemDataRow>,
@@ -500,6 +515,7 @@ fn tooltip_lines(
     magic_options: &ClientMagicOptions,
     criteria: EquipCriteria,
     pets: PetContext<'_>,
+    reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -616,6 +632,7 @@ fn tooltip_lines(
         }
         ItemTypeData::TransformScroll { .. } | ItemTypeData::Unknown => {}
     }
+    lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
 
     // A blank line sets the requirement/origin footer off from the stats.
     if !lines.last().is_some_and(|(text, _)| text.is_empty()) {
@@ -650,6 +667,13 @@ fn tooltip_lines(
     lines
 }
 
+/// How many seconds are left until an item can be used again, or how long that always takes.
+fn reuse_line(seconds: u64, ui_strings: &ClientUiStrings) -> (String, Color) {
+    let time = ui_strings.get_or("UIIT_STT_ITEM_FORMAT_COOLTIME", "Reuse time");
+    let second = ui_strings.get_or("PARAM_SECOND", "Second");
+    (format!("{time} {seconds} {second}"), TEXT_COLOR)
+}
+
 /// Tooltip lines for a CATALOG row — a shop good, which is an item *type* and
 /// not an instance.
 ///
@@ -662,6 +686,7 @@ fn catalog_tooltip_lines(
     names: &ClientTextNames,
     criteria: EquipCriteria,
     ui_strings: &ClientUiStrings,
+    reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -696,6 +721,7 @@ fn catalog_tooltip_lines(
 
     let before_stats = lines.len();
     white_lines(&mut lines, row, (0, 0), None, ui_strings);
+    lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
     if lines.len() > before_stats {
         lines.insert(before_stats, (String::new(), TEXT_COLOR));
     }
@@ -866,7 +892,10 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 
 #[cfg(test)]
 mod test {
+    use std::time::Duration;
+
     use super::*;
+    use crate::assets::textdata::itemdata::Waiting;
     use crate::assets::textdata::magicoption::MagicOptionData;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
@@ -1012,6 +1041,8 @@ mod test {
         .init_resource::<StoreHover>()
         .init_resource::<PointedGood>()
         .init_resource::<CosState>()
+        .init_resource::<ItemWaits>()
+        .init_resource::<Time>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {
@@ -1137,6 +1168,36 @@ mod test {
         let mut lines = world.get::<Children>(root).unwrap()[..].iter();
         let told = "Attribute Assimilation Probability: 20%";
         assert!(lines.any(|line| world.get::<Text>(*line).unwrap().0 == told));
+    }
+
+    /// The seconds until its next use run down under the pointer, and afterwards it tells again
+    /// how long that takes.
+    #[test]
+    fn a_repair_kit_counts_down() {
+        let (mut app, root) = tooltip_app(Some(13));
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, "3"), (10, "3"), (11, "1"), (12, "10")] {
+            columns[column] = value.into();
+        }
+        columns[118] = String::from("20000");
+        columns[119] = String::from("COOLTIME:0x000000C9");
+        let kit = crate::assets::textdata::test_row(columns);
+        let items = crate::assets::textdata::itemdata::ItemData([(4, kit)].into());
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(items);
+        app.update();
+        assert_eq!(color_of(&app, root, "Reuse time 20 Second"), TEXT_COLOR);
+
+        let whole = Duration::from_secs(20);
+        let mut waits = app.world_mut().resource_mut::<ItemWaits>();
+        waits.begin(Waiting::Group(0xC9), whole, whole, Duration::ZERO);
+        for (passed, left) in [(5, 15), (14, 1), (1, 20)] {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(passed));
+            app.update();
+            let line = format!("Reuse time {left} Second");
+            assert_eq!(color_of(&app, root, &line), TEXT_COLOR);
+        }
     }
 
     /// The panel stays up while the merchant tells all of a good that so far
