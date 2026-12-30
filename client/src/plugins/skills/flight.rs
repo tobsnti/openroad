@@ -6,7 +6,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::cast::{spawn_impact_effect, AimedBoneEffect, OneShotCastEffect, SRO_MIRROR};
-use super::hold::{HeldFor, OverHead};
+use super::hold::{HeldFor, HeldFrom, OverHead};
 use super::sounds::sound_in;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilleffect::{Away, Cut, SkillEmission};
@@ -177,7 +177,7 @@ pub(super) fn launch(
             object.insert(EffectFade::into_sight(shot.row.fade_secs()));
         }
         if let Some(flight) = flight {
-            object.remove::<(HeldFor, OverHead, AimedBoneEffect)>();
+            object.remove::<(HeldFrom, HeldFor, OverHead, AimedBoneEffect)>();
             object.remove::<(TimedEffect, OneShotCastEffect)>();
             object.insert(flight);
         }

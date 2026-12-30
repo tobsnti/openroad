@@ -23,12 +23,13 @@ pub mod book;
 pub mod cast;
 mod catch;
 mod falcon;
-mod falling;
 mod firework;
+mod flight;
 pub mod ground;
 pub mod hold;
 mod item_use;
 mod keep;
+mod show;
 pub mod sounds;
 pub mod status;
 pub mod tempo;
@@ -238,9 +239,17 @@ impl Plugin for SkillsPlugin {
                     cast::resume_auto_attack,
                     cast::track_skill_swing_timing,
                     cast::advance_pending_swings,
-                    cast::spawn_cast_effects,
+                    // What a hand lets go of in the frame in which it gets it is gone from it.
+                    (
+                        show::spawn_cast_effects,
+                        flight::fly,
+                        hold::take,
+                        flight::launch,
+                        hold::let_go,
+                        flight::dress_arrows,
+                    )
+                        .chain(),
                     cast::resolve_oneshot_cast_lifetime,
-                    cast::move_skill_projectiles,
                     cast::apply_pending_hits,
                     status::apply_self_buffs,
                     status::enforce_incapacitation,

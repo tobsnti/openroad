@@ -308,28 +308,25 @@ pub(super) fn spawn_cast_effects(
                 1
             };
             for _ in 0..copies {
-                let shot = way.map(|(from, goal)| Shot {
-                    wait: Timer::from_seconds(begin, TimerMode::Once),
-                    caster: swing.wrapper,
-                    from,
-                    goal,
-                    row: row.clone(),
-                    arrow: row.arrow.then(|| arrow(0.0)),
-                    shakes_view,
-                });
                 let sent = held.iter().position(|&(id, _)| id == row.sends);
-                if let (Some(sent), true) = (sent, shot.is_some()) {
-                    let mut sent = commands.entity(held.remove(sent).1);
-                    sent.remove::<HeldFor>().insert_if_some(shot);
-                    continue;
-                }
-
-                let mut object = cast.object(row, begin, flies, &asset_server, &mut commands);
-                if let Some(held) = cast.held_for(row, begin) {
-                    object.insert(held);
-                }
-                if let Some(shot) = shot {
-                    object.insert(shot);
+                let mut object = match sent.filter(|_| way.is_some()) {
+                    Some(sent) => commands.entity(held.remove(sent).1),
+                    None => cast.object(row, begin, flies, &asset_server, &mut commands),
+                };
+                match cast.held_for(row, begin) {
+                    Some(held) => object.insert(held),
+                    None => object.remove::<HeldFor>(),
+                };
+                if let Some((from, goal)) = way {
+                    object.insert(Shot {
+                        wait: Timer::from_seconds(begin, TimerMode::Once),
+                        caster: swing.wrapper,
+                        from,
+                        goal,
+                        row: row.clone(),
+                        arrow: row.arrow.then(|| arrow(0.0)),
+                        shakes_view,
+                    });
                     continue;
                 }
                 cast.give(&mut object, row, begin);

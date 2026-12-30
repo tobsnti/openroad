@@ -15,7 +15,7 @@ pub mod action_slot;
 mod afterimage;
 mod hit_effects;
 mod hit_shakes;
-mod hit_sounds;
+pub(crate) mod hit_sounds;
 mod leap;
 mod orbs;
 
