@@ -1353,8 +1353,7 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (560 rows of a character: 131 ask for a target, 44 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
+    /// or links, [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
     /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
     /// monsters, 38 are for a [`Buff::squad`], and 12 for who killed it, an enemy
@@ -1371,7 +1370,9 @@ impl RefData {
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
-            "hide" | "dtt" | "dttp" | "bbuf" => true,
+            "dtt" | "dttp" | "bbuf" => true,
+            // Only of an attack does the original ask what it says.
+            "tnt2" => row.column_68() == 3,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();

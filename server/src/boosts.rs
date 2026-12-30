@@ -97,6 +97,8 @@ pub struct Boosts {
     pub by_mp: u32,
     /// The imbue that runs: one at most, since all of them hold one place.
     pub imbue: Option<Imbue>,
+    /// By a passive skill and by a buff ([`Boosts::returns`]).
+    returns: [Option<Returns>; 2],
 }
 
 /// By hand: an array of more than 32 values has no default of its own.
@@ -111,6 +113,7 @@ impl Default for Boosts {
             resists: [Resistance::default(); Ailment::ALL.len()],
             by_mp: 0,
             imbue: None,
+            returns: [None; 2],
         }
     }
 }
@@ -141,13 +144,17 @@ pub struct Imbue {
 enum Kind {
     Fixed,
     Percent,
+    /// So many percent less, added up with the percents.
+    Less,
+    /// So many percent of the value are lost, with all that is added to it.
+    Lost,
 }
 
 /// The parameters that boost a value: the key, which of its arguments, and what
 /// that adds to [F OpenVSRO, e404152d5]. `'br'` and `'odar'` are not among them,
 /// since their first argument tells which hits their second one is for
 /// ([`Boosts::of`]).
-const KEYS: [(&str, usize, Value, Kind); 31] = [
+const KEYS: [(&str, usize, Value, Kind); 36] = [
     ("apau", 0, Value::PhyAttack, Kind::Fixed),
     ("apau", 1, Value::MagAttack, Kind::Fixed),
     ("dcmp", 0, Value::MpSaved, Kind::Fixed),
@@ -161,6 +168,7 @@ const KEYS: [(&str, usize, Value, Kind); 31] = [
     ("er", 0, Value::Parry, Kind::Fixed),
     ("er", 1, Value::Parry, Kind::Percent),
     ("gdr", 0, Value::Gold, Kind::Percent),
+    ("hide", 2, Value::Speed, Kind::Lost),
     ("hpi", 0, Value::MaxHp, Kind::Fixed),
     ("hpi", 1, Value::MaxHp, Kind::Percent),
     ("hr", 0, Value::Hit, Kind::Fixed),
@@ -175,6 +183,10 @@ const KEYS: [(&str, usize, Value, Kind); 31] = [
     ("mpi", 0, Value::MaxMp, Kind::Fixed),
     ("mpi", 1, Value::MaxMp, Kind::Percent),
     ("msid", 0, Value::Pierce, Kind::Fixed),
+    ("pmdg", 1, Value::Dealt, Kind::Lost),
+    ("pmdp", 1, Value::PhyDefense, Kind::Less),
+    ("pmdp", 2, Value::MagDefense, Kind::Less),
+    ("pmhp", 2, Value::MaxHp, Kind::Less),
     ("rhru", 0, Value::HealHp, Kind::Fixed),
     ("rhru", 1, Value::HealMp, Kind::Fixed),
     ("ru", 0, Value::Reach, Kind::Fixed),
@@ -233,6 +245,17 @@ const RESISTS: [(&str, Ailment); 6] = [
     ("rsti", Ailment::Stun),
 ];
 
+/// What a hit on the character may give back to who struck it (`'dmgr'`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Returns {
+    /// How many percent of the hits do.
+    pub chance: i32,
+    /// The percents of what is physical and of what is magical in the hit.
+    pub percents: [u32; 2],
+    /// How near who struck it has to be.
+    pub range: f32,
+}
+
 /// Physical and magical hits: their bit in the first argument of `'br'` and
 /// `'odar'`, and the block that `'br'` boosts. Two more bits, 1 for near and 2 for
 /// far attacks, are both set in all rows of the user's skilldata that a buff can
@@ -278,13 +301,18 @@ impl Boosts {
             }
         }
         boosts.by_mp = whole("dgmp", 0).min(100);
-        boosts.lost[Value::Speed as usize] = arg("hide", 2) as f32;
         let percent = row.attack_percent().filter(|_| row.activity() == 1);
         boosts.imbue = percent.map(|percent| Imbue {
             skill: row.id(),
             percent: u16::try_from(percent).unwrap_or(0),
             adds: (arg("att", 2) as f32, arg("att", 3) as f32),
         });
+        let returns = row.param("dmgr").map(|_| Returns {
+            chance: arg("dmgr", 0) as i32,
+            percents: [whole("dmgr", 1), whole("dmgr", 2)],
+            range: arg("dmgr", 3) as f32,
+        });
+        boosts.returns[usize::from(row.activity() != 0)] = returns;
         boosts
     }
 
@@ -304,11 +332,13 @@ impl Boosts {
     }
 
     fn add(&mut self, value: Value, kind: Kind, amount: f32) {
-        let added = match kind {
-            Kind::Fixed => &mut self.fixed,
-            Kind::Percent => &mut self.percent,
-        };
-        added[value as usize] += amount;
+        let at = value as usize;
+        match kind {
+            Kind::Fixed => self.fixed[at] += amount,
+            Kind::Percent => self.percent[at] += amount,
+            Kind::Less => self.percent[at] -= amount,
+            Kind::Lost => self.lost[at] = amount,
+        }
     }
 
     /// `percent` of `value` is lost, of all that is added to it too
@@ -343,7 +373,7 @@ impl Boosts {
     /// Whether [`Boosts::of`] reads the parameter `key`.
     pub fn reads(key: &str) -> bool {
         let states = matches!(key, "bgra" | "reat" | "real");
-        let read = matches!(key, "br" | "cr" | "odar" | "pola" | "dgmp");
+        let read = matches!(key, "br" | "cr" | "odar" | "pola" | "dgmp" | "dmgr");
         states || read || KEYS.iter().any(|(read, ..)| *read == key)
     }
 
@@ -381,6 +411,13 @@ impl Boosts {
     /// The share of its damage that a hit on the character keeps.
     pub fn taken(&self, magical: bool) -> f32 {
         1.0 - self.spared[usize::from(magical)] / 100.0
+    }
+
+    /// What hits on the character give back: what a passive skill says, or else the buff that
+    /// came last [F OpenVSRO, e404152d5].
+    pub fn returns(&self) -> Option<Returns> {
+        let [passive, buff] = self.returns;
+        passive.or(buff)
     }
 
     /// What is left for the character of the `strength` of `state` [F OpenVSRO, e404152d5].
@@ -455,6 +492,9 @@ impl Sum for Boosts {
             }
             sum.by_mp = sum.by_mp.max(boosts.by_mp);
             sum.imbue = sum.imbue.or(boosts.imbue);
+            for (sum, returns) in sum.returns.iter_mut().zip(boosts.returns) {
+                *sum = returns.or(*sum);
+            }
             sum
         })
     }
@@ -488,6 +528,47 @@ mod tests {
 
     /// The block of `'br' 7` is for physical hits, that of 11 for magical ones
     /// and that of 15 for both.
+    /// Life Control costs a wizard half its HP, Dagger Desperate a rogue most of both defenses
+    /// and Vital Increase a warrior a third of what it deals.
+    #[test]
+    fn what_a_buff_costs_counts_with_the_percents_or_of_the_whole() {
+        let grown = boosts(&["6844521", "100", "20"]);
+        let weak = boosts(&["1886218352", "900000", "0", "50", "2"]);
+        let both: Boosts = [grown, weak].into_iter().sum();
+        assert_eq!(both.on(Value::MaxHp, 900.0), 700.0);
+        let bare = boosts(&["1886217328", "900000", "75", "40", "2"]);
+        assert_eq!(bare.on(Value::PhyDefense, 100.0), 25.0);
+        assert_eq!(bare.on(Value::MagDefense, 100.0), 60.0);
+        let mild = boosts(&["1886217319", "900000", "35", "35", "2"]);
+        let twice: Boosts = [mild, mild].into_iter().sum();
+        assert_eq!(
+            [mild, twice].map(|b| b.on(Value::Dealt, 100.0)),
+            [65.0, 42.25]
+        );
+    }
+
+    #[test]
+    fn a_passive_skill_gives_hits_back_before_a_buff() {
+        let passive = boosts(&["1684891506", "20", "130", "0", "100"]);
+        let of = |chance| Returns {
+            chance,
+            percents: [30; 2],
+            range: 150.0,
+        };
+        let buff = |chance| Boosts {
+            returns: [None, Some(of(chance))],
+            ..Boosts::default()
+        };
+        let sum = |all: &[Boosts]| all.iter().copied().sum::<Boosts>().returns();
+        assert_eq!(sum(&[buff(35), buff(40)]), Some(of(40)));
+        let own = Returns {
+            chance: 20,
+            percents: [130, 0],
+            range: 100.0,
+        };
+        assert_eq!(sum(&[passive, buff(35)]), Some(own));
+    }
+
     #[test]
     fn a_block_is_for_the_hits_its_mask_names() {
         let blocks = |mask| {
