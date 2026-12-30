@@ -1206,6 +1206,28 @@ impl SelectEntityResponse {
         Some(u16::from_le_bytes(*state))
     }
 
+    /// The tax in percent of the fortress that the NPC belongs to, one byte behind its options
+    /// [F OpenVSRO, e404152d5]. `None` for an NPC of no fortress.
+    pub fn npc_tax_percent(&self) -> Option<i16> {
+        let options = self.talk_options();
+        if self.tail.first() != Some(&0) || options.contains(&Self::WINCH) {
+            return None;
+        }
+        match self.tail.get(2 + options.len()..)? {
+            [0, low, high] | [0, low, high, _, _, _] => Some(i16::from_le_bytes([*low, *high])),
+            _ => None,
+        }
+    }
+
+    /// The same of a teleport gate, whose answer starts with the count of its services and has
+    /// the tax right behind them [F OpenVSRO, e404152d5]. Only for a gate in a fortress's town:
+    /// another one that leads somewhere has its places there.
+    pub fn gate_tax_percent(&self) -> Option<i16> {
+        let services = usize::from(*self.tail.first()?);
+        let tax = self.tail.get(1 + services..)?.first_chunk()?;
+        (self.result == 1).then_some(i16::from_le_bytes(*tax))
+    }
+
     /// How many safe trades a trader began today, and how many it may have on a day. An NPC
     /// that trades between the towns tells a trader so last, behind the two bytes of one in a
     /// fortress's town [F OpenVSRO, e404152d5].
@@ -4746,6 +4768,31 @@ mod test {
         assert_eq!(winch.gate_state(), Some(2));
         assert_eq!(answer(&[0, 1, 0x18, 0, 0, 0]).gate_state(), None);
         assert_eq!(answer(&[0, 1, 0x1F, 2]).gate_state(), None);
+    }
+
+    /// Witness: the answers of a vSRO server to a click on two NPCs, one of a town with a fortress
+    /// and one of none, and on the gate of Jangan (`0xb045.log`, 52, 18 and 10 times). A rate that
+    /// is not 0 and a trader's two numbers behind it are [F OpenVSRO, e404152d5].
+    #[test]
+    fn a_selected_npc_and_a_gate_say_the_tax_of_their_fortress() {
+        let answer = |tail: &'static [u8]| SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(tail),
+        };
+        let npc = |tail| answer(tail).npc_tax_percent();
+        assert_eq!(npc(&[0, 2, 1, 2, 0, 0, 0]), Some(0));
+        assert_eq!(npc(&[0, 2, 1, 3, 0]), None);
+        assert_eq!(npc(&[0, 2, 1, 2, 0, 0xEC, 0xFF]), Some(-20));
+        assert_eq!(npc(&[0, 1, 0x0C, 0, 20, 0, 0, 5, 1]), Some(20));
+        assert_eq!(npc(&[0, 1, 0x0C, 0, 0, 5, 1]), None);
+        assert_eq!(npc(&[0, 1, 0x1F, 2, 0, 0]), None);
+        assert_eq!(npc(&[1, 5, 2, 9]), None);
+
+        let gate = |tail| answer(tail).gate_tax_percent();
+        assert_eq!(gate(&[2, 7, 8, 0, 0]), Some(0));
+        assert_eq!(gate(&[2, 7, 8, 10, 0]), Some(10));
+        assert_eq!(gate(&[1, 8]), None);
     }
 
     /// Witness: the answer of a vSRO server to a click on a player without a suit
