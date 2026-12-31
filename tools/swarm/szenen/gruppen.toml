@@ -1,0 +1,68 @@
+# Parties through the board: of each four bots the first puts an entry on it, and the other three look there until they
+# find that entry and come in. The first takes the entry down, says goodbye and goes; the second leads after it, throws
+# the fourth out and goes too, which ends the party for the third. For the packets of the board (0x7069, 0x706B, 0x706C,
+# 0x706D, 0x306E), of who is thrown out (0x7063) and of who leads next (0x3864 type 9) under load.
+# Next leads who came in first after the leader, so the three come one after the other: the pauses at the end count from
+# the first one's farewell, 20 seconds after which it puts up its next entry.
+name = "gruppen"
+region = 25000
+x = 969
+y = 0
+z = 1419
+
+[[ablauf]]
+name = "founder"
+every = 4
+each = 0.1
+steps = [
+    { party = { post = "Room for three" } },
+    { party = { holds = 4 } },
+    { party = "take_down" },
+    { say_party = "You go on without me" },
+    "leave",
+    { pause = 20.0 },
+]
+
+[[ablauf]]
+name = "heir"
+every = 4
+from = 1
+at = 1.0
+each = 0.1
+steps = [
+    { party = { apply = -1 } },
+    { party = { holds = 4 } },
+    { party = { leads = 0 } },
+    { party = { expel = 2 } },
+    { pause = 2.0 },
+    "leave",
+    { pause = 5.0 },
+]
+
+[[ablauf]]
+name = "third"
+every = 4
+from = 2
+at = 2.0
+each = 0.1
+steps = [
+    { party = { apply = -2 } },
+    { party = { holds = 4 } },
+    { party = { leads = -1 } },
+    { party = { holds = 2 } },
+    { party = { holds = 0 } },
+    { pause = 20.0 },
+]
+
+[[ablauf]]
+name = "fourth"
+every = 4
+from = 3
+at = 3.0
+each = 0.1
+steps = [
+    { party = { apply = -3 } },
+    { party = { holds = 4 } },
+    { party = "expelled" },
+    { pause = 24.0 },
+]

@@ -10,7 +10,8 @@
 //! since the server answers a founding itself but an invitation only by telling
 //! the party who came. Steps name other bots by their distance in the order of
 //! the accounts; the unique ids and names are in one table that all bots share
-//! ([`Board`]). Asked into a party a bot says yes, to any other question no.
+//! ([`Board`]). Asked into a party a bot says yes, to any other question no. What else a bot does
+//! in a party is in [`crate::groups`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -28,6 +29,7 @@ use packets::agent::party::{PartyCreationRequest, PartyLeave};
 use packets::Packet;
 use serde::Deserialize;
 
+use crate::groups::{Admin, Goes, Group, PartyStep};
 use crate::scene::{picks, Scene};
 
 /// Leads with the bot's own unique id; it comes right after the world
@@ -50,19 +52,26 @@ const ANY: &[u8] = &[];
 const NOTICE: &[u8] = &[0xFF];
 const ARENA: Done = (0x34D2, NOTICE);
 const FLAG_WAR: Done = (0x34B1, NOTICE);
+/// No packet says so: whether a step in a party is done, that party's [`Group`] says.
+const GROUP: Done = (0, ANY);
 /// Longer than the server lets a question wait (30 s, `server/src/question.rs`),
 /// so that its refusal is still counted.
-const WITHIN: Duration = Duration::from_secs(35);
+pub const WITHIN: Duration = Duration::from_secs(35);
 /// Experience and items shared: only with the experience shared does a party
 /// take eight.
-const SETUP: u8 = PARTY_SETUP_EXP_SHARED | PARTY_SETUP_ITEM_SHARED;
+pub const SETUP: u8 = PARTY_SETUP_EXP_SHARED | PARTY_SETUP_ITEM_SHARED;
 
 type Done = (u16, &'static [u8]);
 /// An opcode and a body, as `Link::send_frame` takes them.
 pub type Frame = (u16, Bytes);
 
-fn frame(packet: impl Into<Packet>) -> Frame {
+pub fn frame(packet: impl Into<Packet>) -> Frame {
     packet.into().into_serialize()
+}
+
+/// How a step is counted that the server refused with this code.
+pub fn refusal(code: u16) -> String {
+    format!("refused {code:#06X}")
 }
 
 /// One role. It takes bot `n` (the number in the order of the accounts) as a
@@ -117,6 +126,7 @@ pub enum Step {
         lead: Vec<u8>,
         within: f64,
     },
+    Party(PartyStep),
 }
 
 #[derive(Deserialize)]
@@ -147,11 +157,19 @@ pub fn check(roles: &[Role]) -> Result<(), String> {
     }
 }
 
+impl Step {
+    /// Whether no packet tells the bot what it needs for the step, but the admin socket does.
+    pub fn needs_admin(&self) -> bool {
+        matches!(self, Step::Party(PartyStep::Shares))
+    }
+}
+
 /// What all bots share: by bot number its unique id, once it is in the world,
 /// and its name; by role and step how the steps went.
 pub struct Board {
     who: Mutex<Vec<(Option<u32>, String)>>,
     counts: Mutex<BTreeMap<(usize, usize), Count>>,
+    pub admin: Admin,
 }
 
 /// The times of the steps that were done, and how often each other end came.
@@ -166,7 +184,29 @@ impl Board {
         Board {
             who: Mutex::new(vec![(None, String::new()); bots]),
             counts: Mutex::default(),
+            admin: Admin::default(),
         }
+    }
+
+    /// The bot has a character of this name.
+    pub fn enters(&self, bot: usize, name: &str) {
+        self.who.lock().expect("who")[bot].1 = name.to_owned();
+    }
+
+    /// The bot is in the world with this unique id.
+    pub fn is(&self, bot: usize, unique_id: u32) {
+        self.who.lock().expect("who")[bot].0 = Some(unique_id);
+    }
+
+    /// The unique id and the name of the bot `k` after bot `me`.
+    pub fn after(&self, me: usize, k: isize) -> Option<(Option<u32>, String)> {
+        self.who(me.checked_add_signed(k)?)
+    }
+
+    /// The unique id and the name of the bot, if it has got a character.
+    pub fn who(&self, bot: usize) -> Option<(Option<u32>, String)> {
+        let who = self.who.lock().expect("who");
+        who.get(bot).filter(|(_, name)| !name.is_empty()).cloned()
     }
 
     fn count(&self, role: usize, step: usize, how: Result<Duration, String>) {
@@ -207,6 +247,7 @@ pub struct Runner {
     waits: Option<Waiting>,
     answers: Vec<Frame>,
     chat_index: u8,
+    group: Group,
 }
 
 /// The answer that `step`, taken at `since`, waits for: what says it is done,
@@ -224,7 +265,7 @@ struct Waiting {
 impl Runner {
     /// Bot `me`, whose character is `name`.
     pub fn new(scene: &Scene, board: &Arc<Board>, me: usize, name: &str) -> Runner {
-        board.who.lock().expect("who")[me].1 = name.to_owned();
+        board.enters(me, name);
         let takes = |role: &Role| picks(role.who.as_deref(), role.every, role.from, me);
         Runner {
             me,
@@ -235,16 +276,16 @@ impl Runner {
             waits: None,
             answers: Vec::new(),
             chat_index: 0,
+            group: Group::new(me, board),
         }
     }
 
     /// A packet came in: the answer it waits for, its own unique id or a question.
     pub fn hear(&mut self, now: Instant, opcode: u16, data: &[u8]) {
         let how = self.waits.as_ref().and_then(|w| match data {
-            [2, lo, hi, ..] if w.refused == Some(opcode) => Some(Err(format!(
-                "refused {:#06X}",
-                u16::from_le_bytes([*lo, *hi])
-            ))),
+            [2, lo, hi, ..] if w.refused == Some(opcode) => {
+                Some(Err(refusal(u16::from_le_bytes([*lo, *hi]))))
+            }
             [0xFF, why @ 1..=0xFF, ..] if w.done == (opcode, NOTICE) => {
                 Some(Err(format!("refused {why}")))
             }
@@ -260,10 +301,12 @@ impl Runner {
         if let Some(how) = how {
             self.settle(how);
         }
+        let goes = self.group.hear(now, opcode, data);
+        self.goes(now, goes);
         match (opcode, data) {
             (OWN_ID, [a, b, c, d, ..]) => {
                 let id = u32::from_le_bytes([*a, *b, *c, *d]);
-                self.board.who.lock().expect("who")[self.me].0 = Some(id);
+                self.board.is(self.me, id);
             }
             (PETITION, [PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION, ..]) => {
                 self.answers.push(frame(InviteResponse::ACCEPT));
@@ -276,6 +319,8 @@ impl Runner {
     /// The frames it sends now: its answers, then the next step of its role,
     /// whose clock runs from `signal` on.
     pub fn act(&mut self, now: Instant, scene: &Scene, signal: Option<Instant>) -> Vec<Frame> {
+        let goes = self.group.again(now);
+        self.goes(now, goes);
         let mut out = std::mem::take(&mut self.answers);
         let (Some(index), Some(signal)) = (self.role, signal) else {
             return out;
@@ -287,7 +332,8 @@ impl Runner {
             if now < end {
                 return out;
             }
-            self.settle(Err("no answer".to_owned()));
+            let why = self.group.gives_up();
+            self.settle(Err(why.unwrap_or_else(|| "no answer".to_owned())));
         }
         if now < due {
             return out;
@@ -301,6 +347,7 @@ impl Runner {
                 return out;
             }
             Step::Wait(opcode) | Step::Until { opcode, .. } => ((*opcode, ANY), None),
+            Step::Party(_) => (GROUP, None),
             request => match self.request(request) {
                 Some((packet, done)) => {
                     let (opcode, body) = packet.into_serialize();
@@ -315,6 +362,7 @@ impl Runner {
         };
         let (lead, within) = match &role.steps[step] {
             Step::Until { lead, within, .. } => (lead.clone(), Duration::from_secs_f64(*within)),
+            Step::Party(step) => (Vec::new(), step.within()),
             _ => (Vec::new(), WITHIN),
         };
         self.waits = Some(Waiting {
@@ -325,18 +373,31 @@ impl Runner {
             lead,
             refused,
         });
+        if let Step::Party(step) = &role.steps[step] {
+            let goes = self.group.begin(now, step);
+            self.goes(now, goes);
+            out.append(&mut self.answers);
+        }
         out
+    }
+
+    /// The step in its party goes on, or ends.
+    fn goes(&mut self, now: Instant, goes: Goes) {
+        let how = match goes {
+            Goes::On(frame) => return self.answers.extend(frame),
+            Goes::Done => {
+                let since = self.waits.as_ref().map_or(now, |waits| waits.since);
+                Ok(now.saturating_duration_since(since))
+            }
+            Goes::Not(why) => Err(why),
+        };
+        self.settle(how);
     }
 
     /// The request of a step and what says it is done; `None` where the bot it
     /// names is not in the world.
     fn request(&mut self, step: &Step) -> Option<(Packet, Done)> {
-        let who = |k: usize| {
-            let who = self.board.who.lock().expect("who");
-            who.get(self.me + k)
-                .filter(|(_, name)| !name.is_empty())
-                .cloned()
-        };
+        let who = |k: usize| self.board.who(self.me + k);
         let (chat_type, receiver, line) = match step {
             Step::Found(k) => {
                 let (unique_id, setup) = (who(*k)?.0?, SETUP);
@@ -360,7 +421,7 @@ impl Runner {
             Step::Say(line) => (chat_type::ALL, None, line),
             Step::SayParty(line) => (chat_type::PARTY, None, line),
             Step::Whisper { to, say } => (chat_type::PM, Some(who(*to)?.1), say),
-            Step::Wait(_) | Step::Pause(_) | Step::Until { .. } => return None,
+            Step::Wait(_) | Step::Pause(_) | Step::Until { .. } | Step::Party(_) => return None,
         };
         self.chat_index = self.chat_index.wrapping_add(1);
         let (chat_index, message) = (self.chat_index, line.clone());

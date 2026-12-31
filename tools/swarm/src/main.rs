@@ -22,6 +22,7 @@ mod ablauf;
 mod accounts;
 mod bot;
 mod fight;
+mod groups;
 mod link;
 mod matches;
 mod probe;
@@ -34,19 +35,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ablauf::{Board, Runner};
+use ablauf::{Board, Runner, Step};
 use accounts::Account;
 use bot::{Bot, Timings};
 use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 5] = [
+const SCENES: [(&str, &str); 7] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),
     ("menge", include_str!("../szenen/menge.toml")),
     ("party", include_str!("../szenen/party.toml")),
+    ("gruppen", include_str!("../szenen/gruppen.toml")),
+    ("jagdgruppe", include_str!("../szenen/jagdgruppe.toml")),
 ];
 
 #[derive(Default)]
@@ -136,9 +139,17 @@ fn options(args: &[String]) -> Result<Options, String> {
     if admin.is_none() && scene.fight.as_ref().is_some_and(Rules::has_teams) {
         return Err("--admin <socket> is needed: it knows who is in which team".to_owned());
     }
+    let mut steps = scene.ablauf.iter().flat_map(|role| &role.steps);
+    if admin.is_none() && steps.any(Step::needs_admin) {
+        return Err("--admin <socket> is needed: it knows what no packet tells a bot".to_owned());
+    }
     let field = scene.fight.as_ref();
     let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));
-    let board = (!scene.ablauf.is_empty()).then(|| Arc::new(Board::new(accounts.len())));
+    let board = (!scene.ablauf.is_empty()).then(|| {
+        let mut board = Board::new(accounts.len());
+        board.admin.socket.clone_from(&admin);
+        Arc::new(board)
+    });
     Ok(Options {
         address: SocketAddr::new(host, port),
         accounts,
