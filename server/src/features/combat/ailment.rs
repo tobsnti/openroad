@@ -14,7 +14,8 @@ use bytes::Bytes;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
     Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, SelectEntityRequest,
-    SelectEntityResponse, StateBoard, StateSlot, BARS_SOURCE_AILMENT,
+    SelectEntityResponse, SkillEvent, StateBoard, StateSlot, BARS_SOURCE_AILMENT,
+    BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
@@ -29,6 +30,7 @@ use crate::features::movement::api::{halt, update_speeds};
 use crate::monster::Pace;
 use crate::refdata::{AttackSkill, Cure, RefData};
 use crate::registrar::Registrar;
+use crate::store::Character;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::walk::in_world;
@@ -135,6 +137,10 @@ enum Effect {
     /// percent, and the second one what it regains of them, less by its second one. Every
     /// [`TICK`] it loses a part of the most it can have now, by its third one ([`drain`]).
     Drains([Value; 2]),
+    /// It takes its value, the last HP too, when it runs out, but not if it is cured. Until then
+    /// nothing wakes who has it ([`rouse`]). How long that is chance says: one of the bytes of
+    /// its first argument that are not 0, in s, whoever has it.
+    Explodes,
     /// It has less of this defense, by its value, but at most by [`spare`].
     Lowers(Value),
     /// Its hits deal less, by its value in percent.
@@ -149,7 +155,7 @@ enum Effect {
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
 /// value, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 21] = [
+static KINDS: [Kind; 22] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -303,6 +309,13 @@ static KINDS: [Kind; 21] = [
         runs: Runs::Level,
         effect: Effect::Drains([Value::MaxMp, Value::MpRegained]),
     },
+    Kind {
+        key: "tb",
+        ailment: Ailment::TimeBomb,
+        resist: |monster| monster.bomb,
+        runs: Runs::Level,
+        effect: Effect::Explodes,
+    },
 ];
 
 /// How often a state takes HP: every 2.07 to 2.13 s [V capture, peer vSRO], as
@@ -404,6 +417,10 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         return;
     }
     let resists = target::creature(world, uid).map_or_else(RefObjChar::default, |c| c.resists);
+    let bomb = world.refdata().skill(skill).and_then(|row| row.param("tb"));
+    let times = bomb.map_or(0, |bomb| bomb[0] as u32).to_le_bytes();
+    let times: Vec<_> = times.into_iter().filter(|time| *time > 0).collect();
+    let fuse = world.chance().choice(times);
     let now = world.steps();
     let boosts = world.boosts(uid);
     let level = |uid| u32::from(target::level(world, uid));
@@ -425,7 +442,10 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                     _ => at(2),
                 };
                 let above = level(uid).saturating_sub(10 * (own + u32::from(more > 0)));
-                let (lasts_ms, chance) = fades(at(0), at(1), above);
+                let (lasts_ms, chance) = match kind.effect {
+                    Effect::Explodes => (1000 * u32::from(fuse?), fades(0, at(1), above).1),
+                    _ => fades(at(0), at(1), above),
+                };
                 let chance = boosts.rarer(chance + more, kind.ailment, at(2)) * left / 100;
                 (own, lasts_ms, chance, [at(3), at(4), at(5)])
             }
@@ -456,8 +476,16 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             continue;
         }
         running.retain(|r| !same(r));
-        if let Effect::Lowers(defense) = kind.effect {
-            state.values[0] = state.values[0].min(spare(world, uid, defense));
+        match kind.effect {
+            Effect::Lowers(defense) => {
+                state.values[0] = state.values[0].min(spare(world, uid, defense));
+            }
+            Effect::Explodes => {
+                let adds = |c: &Character| world.refdata().passive(&c.skills, Some("TRAA"));
+                state.values[0] += world.player(by).map_or(0.0, |p| adds(&p.character)) as u32;
+                state.takes_at = state.ends;
+            }
+            _ => {}
         }
         let ailments = world.state_mut::<Ailments>();
         let running = &mut ailments.of.entry(uid).or_default().running;
@@ -513,11 +541,12 @@ pub(super) fn forget(world: &mut World, uid: u32) {
 }
 
 /// Hits came upon `uid`, or on the mount under it, `struck` of them unblocked. Any wakes who
-/// sleeps, each unblocked one may wake who is stunned, and what is `magical` in them ends a root
-/// [F OpenVSRO, e404152d5].
+/// sleeps, each unblocked one may wake who is stunned, but neither while it has a bomb, and what
+/// is `magical` in them ends a root [F OpenVSRO, e404152d5].
 pub(super) fn rouse(world: &mut World, uid: u32, struck: u32, magical: bool) {
     let uid = world.mover(uid);
-    let wakes = stunned(world, uid) && draws(world, (uid, "wakes"), WAKES, struck);
+    let bomb = running(world, uid).any(|r| matches!(r.kind.effect, Effect::Explodes));
+    let wakes = !bomb && stunned(world, uid) && draws(world, (uid, "wakes"), WAKES, struck);
     let now = world.steps();
     let Some(sufferer) = world.state_mut::<Ailments>().of.get_mut(&uid) else {
         return;
@@ -528,9 +557,9 @@ pub(super) fn rouse(world: &mut World, uid: u32, struck: u32, magical: bool) {
     for r in &mut sufferer.running {
         match r.kind.effect {
             Effect::Stuns if wakes => (r.ends, woken) = (now, true),
-            Effect::Sleeps => (r.ends, woken) = (now, true),
+            Effect::Sleeps if !bomb => (r.ends, woken) = (now, true),
             Effect::Roots if magical => r.ends = now,
-            Effect::Stuns => until = until.max(r.ends),
+            Effect::Stuns | Effect::Sleeps => until = until.max(r.ends),
             Effect::Freezes => until = until.max(r.ends + THAW),
             _ => {}
         }
@@ -828,6 +857,9 @@ fn step(world: &mut World) {
         }
         for r in &ended {
             changed(world, uid, &r.kind.effect);
+            if matches!(r.kind.effect, Effect::Explodes) && r.takes_at <= now {
+                taking.push(*r);
+            }
         }
         if !ended.is_empty() {
             tell_hp(world, uid, 0);
@@ -845,12 +877,13 @@ fn step(world: &mut World) {
 }
 
 /// `uid`, if it still lives, loses what `state` takes, which counts for the character that
-/// brought it as a hit does, and is told to it and to a character that loses it (0x3058).
-/// While that one is dead or gone, only the kill counts for it [F OpenVSRO, e404152d5].
+/// brought it as a hit does, and is told to it and to a character that loses it (0x3058), but
+/// what a bomb takes to all who see that one (0xB0BC). A bomb wakes it as a hit does. While who
+/// brought it is dead or gone, only the kill counts for it [F OpenVSRO, e404152d5].
 fn take(world: &mut World, uid: u32, state: &Running) {
     let takes: fn(u32, f32, u32) -> u32 = match state.kind.effect {
         Effect::Takes(takes) => takes,
-        Effect::Bleeds => |damage, _, _| damage,
+        Effect::Bleeds | Effect::Explodes => |damage, _, _| damage,
         Effect::Drains([most, _]) => return drain(world, uid, most, state.values[2]),
         _ => return,
     };
@@ -858,7 +891,10 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     if !lives(world, uid) {
         return;
     }
-    let on_character = world.player(uid).is_some();
+    let bomb = matches!(state.kind.effect, Effect::Explodes);
+    if bomb {
+        rouse(world, uid, 1, true);
+    }
     let absorption = match target::creature(world, uid) {
         Some(creature) => creature.mag_absorption,
         None => values::now(world, uid).mag_absorption,
@@ -871,26 +907,34 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     *hp = hp.saturating_sub(damage);
     let lives = *hp > 0;
     let counts = !lives || world.player(state.by).is_some_and(|p| !p.dead);
-    let number = AilmentDamage {
-        unique_id: uid,
-        damage,
-    };
-    let told = [counts.then_some(state.by), on_character.then_some(uid)];
-    let told = told.into_iter().flatten();
-    let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
-    world.broadcast(&told, Packet::AilmentDamage(number));
-    if world.monster(uid).is_none() {
-        blow::bled(world, uid, state.by, BARS_SOURCE_AILMENT);
-    } else if counts {
-        lost(
-            world,
-            state.by,
-            uid,
-            &blow::Toll::plain(damage),
-            BARS_SOURCE_AILMENT,
-        );
+    let source = if bomb {
+        let burst = SkillEvent::Explosion {
+            killing_blow: !lives,
+            target: uid,
+            damage: damage as u16,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::SkillEvent(burst));
+        BARS_SOURCE_DAMAGE
     } else {
-        tell_hp(world, uid, BARS_SOURCE_AILMENT);
+        let number = AilmentDamage {
+            unique_id: uid,
+            damage,
+        };
+        let on_character = world.player(uid).is_some();
+        let told = [counts.then_some(state.by), on_character.then_some(uid)];
+        let told = told.into_iter().flatten();
+        let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
+        world.broadcast(&told, Packet::AilmentDamage(number));
+        BARS_SOURCE_AILMENT
+    };
+    if world.monster(uid).is_none() {
+        blow::bled(world, uid, state.by, source);
+    } else if counts {
+        let toll = blow::Toll::plain(damage);
+        lost(world, state.by, uid, &toll, source);
+    } else {
+        tell_hp(world, uid, source);
     }
 }
 

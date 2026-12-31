@@ -13,7 +13,8 @@ use crate::walk::{apart, in_world, span};
 use crate::world::World;
 
 /// Why `uid` may not leap to `place`, or charge at `target`: there is none, it may not attack
-/// it, or it holds a wall. To a place it may leap in a town [F OpenVSRO, e404152d5].
+/// it, it holds a wall, or a root holds it, from which only a teleport gets it away. To a place
+/// it may leap in a town [F OpenVSRO, e404152d5].
 pub(super) fn refusal(
     world: &World,
     uid: u32,
@@ -25,7 +26,9 @@ pub(super) fn refusal(
         LeapKind::Charge => target::barred(world, uid, target),
         LeapKind::Run | LeapKind::Teleport => place.is_none().then_some(NO_TARGET),
     };
-    barred.or_else(|| buff::wall(world, uid).map(|_| FROZEN))
+    let rooted = world.rooted(uid) && leap.kind != LeapKind::Teleport;
+    let held = rooted || buff::wall(world, uid).is_some();
+    barred.or(held.then_some(FROZEN))
 }
 
 /// Where `uid` comes to that casts `skill` on `target` or at `place`, if it is a leap. A charge

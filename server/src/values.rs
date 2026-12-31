@@ -284,13 +284,15 @@ pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u1
 /// left, as 0x3057 from `source`.
 pub(crate) fn consume(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     let c = &mut world.player_mut(uid).expect("a player").character;
+    let (hp, mp) = (hp.min(c.hp.saturating_sub(1)), mp.min(c.mp));
+    c.hp -= hp;
+    c.mp -= mp;
     let mut flag = 0;
-    for (has, taken, bit) in [
-        (&mut c.hp, hp.min(c.hp.saturating_sub(1)), BARS_FLAG_HP),
-        (&mut c.mp, mp.min(c.mp), BARS_FLAG_MP),
-    ] {
-        *has -= taken;
-        flag |= if taken > 0 { bit } else { 0 };
+    if hp > 0 {
+        flag |= BARS_FLAG_HP;
+    }
+    if mp > 0 {
+        flag |= BARS_FLAG_MP;
     }
     if flag != 0 {
         tell_bars(world, uid, source, flag);

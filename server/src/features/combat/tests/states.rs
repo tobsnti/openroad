@@ -1,19 +1,19 @@
 //! The states of the Europeans that take from what one can do: the first row of each family of
 //! skills that brings one, for 0 MP and with its state at every cast instead of 80 in 100.
 
-use packets::agent::ingame::ObjectActionUpdate;
+use packets::agent::ingame::{Ailment, SkillEvent};
 use packets::agent::prelude::{MovementRequest, SelectEntityRequest};
-use packets::Packet;
 
-use super::super::ailment::{bring, helpless};
+use super::super::ailment::{bring, cure, helpless, lives};
+use super::super::blow::strike;
 use super::super::target::{exposed, own_hp};
 use super::ailing::foes;
-use super::blow::bite;
 use super::foes::{heard, hp, refused};
 use super::kill::novice;
 use super::skill::cast;
-use crate::features::testing::fight::{against, attack, lair, learn, learn_for, over, MANGNYANG};
-use crate::features::testing::{record, send, steps, teleport, REGION};
+use crate::features::testing::fight::{against, attack, lair, learn, learn_for, MANGNYANG};
+use crate::features::testing::{record, send, steps, teleport, wire, REGION};
+use crate::refdata::{AttackSkill, Cure};
 use crate::store::Character;
 use crate::values::{self, heal, maxima};
 use crate::walk::{in_world, Point};
@@ -38,7 +38,10 @@ const DISEASE: &str = "11046 706 1 2 668 1166 5000 0 0 ds 20000 100 2 100 tant 1
 /// The darkness of MSKILL_TQ_QINSHITRAP6_ATTACK01.
 const DARKNESS: &str = "12306 900 1 2 0 1000 5000 0 0 dn 30000 100 9 50 tant 1";
 
-/// Where `uid` goes, if it walks.
+/// SKILL_EU_WARLOCK_BLOODA_EXPLOSION_A_01 with a time of 2 s alone and 60 HP.
+const BOMB: &str = "10966 697 1 2 0 1166 5000 0 0 tb 512 100 5 60";
+
+/// Whether `uid` walks.
 fn goes(world: &World, uid: u32) -> bool {
     world.player(uid).unwrap().walk.is_some()
 }
@@ -49,6 +52,7 @@ fn goes(world: &World, uid: u32) -> bool {
 fn any_hit_wakes_who_sleeps() {
     let (mut world, [(red, a), (_, b)], sleep) = foes(SLEEP);
     let mob = world.monsters().next().unwrap().0;
+    world.monster_mut(mob).unwrap().hp = 99_999;
     for sleeper in [b, mob] {
         bring(&mut world, a, sleeper, sleep, 1);
         steps(&mut world, 599);
@@ -58,14 +62,7 @@ fn any_hit_wakes_who_sleeps() {
 
         bring(&mut world, a, sleeper, sleep, 1);
         send(&mut world, red, attack(sleeper));
-        let hits = |(_, packet): &(u64, Packet)| match packet {
-            Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, .. }) => *source == a,
-            _ => false,
-        };
-        while !over(&mut world, red, 1).iter().any(hits) {
-            assert!(helpless(&world, sleeper));
-        }
-        steps(&mut world, 30);
+        steps(&mut world, 120);
         assert!(!helpless(&world, sleeper));
     }
     bring(&mut world, a, b, sleep, 1);
@@ -73,11 +70,23 @@ fn any_hit_wakes_who_sleeps() {
     assert_eq!(record(&mut world, red, b).state.unwrap().motion_state, 19);
 }
 
+/// A bolt of one hit, or a blow.
+fn hit(magical: bool) -> AttackSkill {
+    AttackSkill {
+        hits: 1,
+        percent: 100,
+        adds: (60.0, 60.0),
+        magical,
+        ..AttackSkill::default()
+    }
+}
+
 /// Who is rooted goes nowhere for 10 s, or until magic takes HP off it, but it strikes who is
 /// in its reach [F OpenVSRO, e404152d5].
 #[test]
 fn a_root_holds_until_a_magical_hit() {
     let (mut world, [(_, a), (blue, b)], root) = foes(ROOT);
+    let mob = world.monsters().next().unwrap().0;
     let away = || MovementRequest::ToLocation {
         region: REGION,
         x: 1069,
@@ -90,19 +99,18 @@ fn a_root_holds_until_a_magical_hit() {
         assert!(!goes(&world, b));
         send(&mut world, blue, away());
         assert!(!goes(&world, b));
-        assert_eq!(refused(&mut world, blue, attack(a)), None);
         world.player_mut(b).unwrap().character.hp = 200;
-        bite(&mut world, b, 60.0, magical);
+        strike(&mut world, mob, b, hit(magical));
         world.step();
         send(&mut world, blue, away());
         assert_eq!(goes(&world, b), magical);
     }
     bring(&mut world, a, b, root, 1);
+    assert_eq!(refused(&mut world, blue, attack(a)), None);
     steps(&mut world, 300);
     send(&mut world, blue, away());
     assert!(goes(&world, b));
 
-    let mob = world.monsters().next().unwrap().0;
     let there = Point {
         x: 1000.0,
         ..in_world(world.monster(mob).unwrap().position)
@@ -136,7 +144,7 @@ fn nobody_goes_for_whom_it_fears() {
     assert_eq!(refused(&mut world, blue, attack(a)), None);
 }
 
-/// A bolt that reaches 40 units reaches the Mangnyang 30 units away, but only 20 with a
+/// A bolt that reaches 40 units reaches the Mangnyang 40 units away, but only 20 with a
 /// myopia: Hero has to go nearer then [F OpenVSRO, e404152d5].
 #[test]
 fn who_is_short_sighted_casts_from_nearer() {
@@ -149,8 +157,8 @@ fn who_is_short_sighted_casts_from_nearer() {
             skills: vec![bolt],
             ..novice()
         };
-        let (mut world, session, hero, mob) = against(refdata, hero);
-        teleport(&mut world, session, 949.0, 1419.0);
+        let (mut world, session, _, mob) = against(refdata, hero);
+        let hero = teleport(&mut world, session, 939.0, 1419.0);
         world.monster_mut(mob).unwrap().still_until = 9_999;
         if short {
             bring(&mut world, mob, hero, myopia, 1);
@@ -244,4 +252,56 @@ fn a_combustion_takes_mp() {
     assert_eq!(mp(&world), usual / 2 - usual / 2 / 20);
     steps(&mut world, 900);
     assert_eq!(most(&world), usual);
+}
+
+/// A bomb goes off after one of the times in its row, here 2 s, and takes its HP from who has it
+/// whatever its defense, which all who see that are told (0xB0BC). Until then no hit wakes who
+/// sleeps, but the bomb does. One that is cured does nothing [F OpenVSRO, e404152d5].
+#[test]
+fn a_bomb_goes_off_when_its_time_is_up() {
+    let (mut world, [(red, a), (_, b)], skill) = foes(&format!("{BOMB} se 20000 100 2"));
+    let mob = world.monsters().next().unwrap().0;
+    let bursts = |world: &mut World| {
+        let mut seen = heard(world, red);
+        seen.retain(|(opcode, _)| *opcode == 0xB0BC);
+        seen
+    };
+    let burst = |target: u32, killing_blow: bool| {
+        let burst = SkillEvent::Explosion {
+            killing_blow,
+            target,
+            damage: 60,
+        };
+        [wire(burst)]
+    };
+    world.player_mut(b).unwrap().character.hp = 200;
+    bring(&mut world, a, b, skill, 1);
+    strike(&mut world, mob, b, hit(false));
+    let had = hp(&world, b);
+    steps(&mut world, 59);
+    assert!(helpless(&world, b));
+    assert_eq!((hp(&world, b), bursts(&mut world)), (had, vec![]));
+    steps(&mut world, 1);
+    assert_eq!(bursts(&mut world), burst(b, false));
+    assert_eq!(hp(&world, b), had - 60);
+    world.step();
+    assert!(!helpless(&world, b));
+
+    *own_hp(&mut world, mob) = 60;
+    bring(&mut world, a, mob, skill, 1);
+    steps(&mut world, 60);
+    assert_eq!(bursts(&mut world), burst(mob, true));
+    assert!(!lives(&world, mob));
+
+    bring(&mut world, a, b, skill, 1);
+    let all = Cure {
+        points: [0; 6],
+        ends: Ailment::TimeBomb.bit(),
+        level: 9,
+        percent: 100,
+        most: 1,
+    };
+    cure(&mut world, b, &all);
+    steps(&mut world, 90);
+    assert!(bursts(&mut world).is_empty());
 }

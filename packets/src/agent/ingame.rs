@@ -3514,6 +3514,12 @@ pub enum SkillEvent {
         ref_skill_id: u32,
         damage: DamageContent,
     },
+    /// `4`: the time bomb on `target` went off, which lost so much.
+    Explosion {
+        killing_blow: bool,
+        target: u32,
+        damage: u16,
+    },
     /// A body that is not read here, whole.
     Other { kind: u8, body: Bytes },
 }
@@ -3521,7 +3527,16 @@ pub enum SkillEvent {
 impl SkillEvent {
     const DAMAGE: u8 = 1;
     const PULSE: u8 = 2;
+    const EXPLOSION: u8 = 4;
     const KILLING_BLOW: u8 = 0x80;
+
+    fn flags(killing_blow: bool) -> u8 {
+        if killing_blow {
+            Self::KILLING_BLOW
+        } else {
+            0
+        }
+    }
 }
 
 impl TryFrom<Bytes> for SkillEvent {
@@ -3538,6 +3553,13 @@ impl TryFrom<Bytes> for SkillEvent {
                     damage,
                 });
             }
+        }
+        if kind == Self::EXPLOSION {
+            return Ok(SkillEvent::Explosion {
+                killing_blow: r.u8()? & Self::KILLING_BLOW != 0,
+                target: r.u32()?,
+                damage: r.u16()?,
+            });
         }
         if kind != Self::DAMAGE {
             let body = value.slice(1..);
@@ -3572,11 +3594,7 @@ impl From<SkillEvent> for Bytes {
             } => {
                 buf.put_u8(SkillEvent::DAMAGE);
                 buf.put_u32_le(ref_skill_id);
-                buf.put_u8(if killing_blow {
-                    SkillEvent::KILLING_BLOW
-                } else {
-                    0
-                });
+                buf.put_u8(SkillEvent::flags(killing_blow));
                 buf.put_u32_le(target);
                 buf.put_u8(damage.len() as u8);
                 for amount in damage {
@@ -3592,6 +3610,16 @@ impl From<SkillEvent> for Bytes {
                 buf.put_u32_le(source);
                 buf.put_u32_le(ref_skill_id);
                 write_damage(&mut buf, &damage);
+            }
+            SkillEvent::Explosion {
+                killing_blow,
+                target,
+                damage,
+            } => {
+                buf.put_u8(SkillEvent::EXPLOSION);
+                buf.put_u8(SkillEvent::flags(killing_blow));
+                buf.put_u32_le(target);
+                buf.put_u16_le(damage);
             }
             SkillEvent::Other { kind, body } => {
                 buf.put_u8(kind);

@@ -1451,9 +1451,9 @@ fn on_turn(
     }
 }
 
-/// The part somebody takes of each hit on another (0xB0BC) becomes a number over them.
-/// It shows at once, for the packet does not name the cast it belongs to. The HP itself
-/// comes with 0x3057.
+/// The part somebody takes of each hit on another, or what a bomb takes from who has it
+/// (0xB0BC), becomes a number over them. It shows at once, for the packet does not name the
+/// cast it belongs to. The HP itself comes with 0x3057.
 fn on_part_taken(
     mut told: MessageReader<SkillEvent>,
     net: Res<NetworkEntities>,
@@ -1463,14 +1463,23 @@ fn on_part_taken(
     mut commands: Commands,
 ) {
     for told in told.read() {
-        let SkillEvent::Damage {
-            killing_blow,
-            target,
-            damage,
-            ..
-        } = told
-        else {
-            continue;
+        let burst;
+        let (killing_blow, target, damage) = match told {
+            SkillEvent::Damage {
+                killing_blow,
+                target,
+                damage,
+                ..
+            } => (killing_blow, target, &damage[..]),
+            SkillEvent::Explosion {
+                killing_blow,
+                target,
+                damage,
+            } => {
+                burst = [u32::from(*damage)];
+                (killing_blow, target, &burst[..])
+            }
+            _ => continue,
         };
         let Some(anchor) = net.get(*target) else {
             continue;
@@ -1923,7 +1932,8 @@ mod tests {
         assert!(!holder.contains::<Slain>());
     }
 
-    /// Who takes a part of two hits on another gets a number for each, the player its own.
+    /// Who takes a part of two hits on another gets a number for each, the player its own, and
+    /// so does who a bomb goes off on.
     #[test]
     fn a_part_of_the_hits_on_another_pops_over_who_takes_it() {
         let mut app = damage_app(true);
@@ -1939,12 +1949,22 @@ mod tests {
                 damage,
             });
         }
+        app.world_mut().write_message(SkillEvent::Explosion {
+            killing_blow: false,
+            target: 6,
+            damage: 60,
+        });
         app.update();
         let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
         let raised: Vec<_> = raised.collect();
         let [mine, theirs] = [true, false].map(|own| HitcountSet::Part { own });
-        let parts = [(30, player, mine), (31, player, mine), (12, other, theirs)];
+        let parts = [
+            (30, player, mine),
+            (31, player, mine),
+            (12, other, theirs),
+            (60, other, theirs),
+        ];
         assert_eq!(raised, parts);
     }
 
