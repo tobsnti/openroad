@@ -161,6 +161,16 @@ pub(crate) fn given_again() -> RefData {
     with_seven_texts(tables, "1,7,2,3,4,0,5,6,0,0")
 }
 
+/// The same where the hunt for weasels can be done once a day.
+pub(crate) fn given_daily() -> RefData {
+    let mut tables = tables().map(|table| table.replace("Available 1 Time Only", "Can be repeat"));
+    let hunted = "Old Weasel/ Weasel";
+    let daily = format!("{hunted}<br><br>Repeatable quest (Restricted to once per day)");
+    tables[5] += &talk(WEASELS, 7..=7);
+    tables[6] = tables[6].replace(hunted, &daily);
+    refdata(tables).unwrap()
+}
+
 /// The same where the hunt for weasels is for parties, as its NPC says with the text 7.
 pub(crate) fn given_to_parties() -> RefData {
     with_seven_texts(tables(), "1,1,2,3,4,0,5,6,0,7")
@@ -663,14 +673,14 @@ fn speech(code: &str, numbers: &[u8]) -> Speech {
 }
 
 /// Texts of the quest `code` that are said at once, by their numbers, 0 for none, and none of
-/// the three that only some quests have.
-fn said(code: &str, numbers: [u8; 10]) -> [Speech; 13] {
+/// the four that only some quests have.
+fn said(code: &str, numbers: [u8; 10]) -> [Speech; 14] {
     let [a, b, c, d, e, f, g, h, i, j] = numbers;
-    said_all(code, [a, b, c, d, e, f, g, h, i, j, 0, 0, 0])
+    said_all(code, [a, b, c, d, e, f, g, h, i, j, 0, 0, 0, 0])
 }
 
-/// The same with those three.
-fn said_all(code: &str, numbers: [u8; 13]) -> [Speech; 13] {
+/// The same with those four.
+fn said_all(code: &str, numbers: [u8; 14]) -> [Speech; 14] {
     numbers.map(|number| match number {
         0 => Speech::new(),
         number => speech(code, &[number]),
@@ -1231,7 +1241,7 @@ fn a_list_has_ten_texts_or_thirteen() {
         said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0])
     );
     let more = read("1,1,2,3,4,0,5,6,0,0,7,8,9").unwrap();
-    let texts = said_all(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0, 7, 8, 9]);
+    let texts = said_all(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0, 7, 8, 9, 0]);
     assert_eq!(more.quests()[0].texts, texts);
     for texts in [
         "1,1,2,3,4,0,5,6,0,0,7",
@@ -1304,7 +1314,7 @@ fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
     };
     let kills = hunt(&line("_2"), &[1937, 1936], 20);
     assert_eq!(quest.goals, [errand, kills]);
-    let texts = said_all(WEASELS, [1, 1, 2, 3, 6, 8, 12, 13, 0, 0, 4, 5, 7]);
+    let texts = said_all(WEASELS, [1, 1, 2, 3, 6, 8, 12, 13, 0, 0, 4, 5, 7, 0]);
     assert_eq!(quest.texts, texts);
     assert_eq!(quest.items, [(4, 5)]);
 }

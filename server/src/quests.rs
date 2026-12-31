@@ -106,7 +106,7 @@ pub struct Quest {
     /// character is sent to.
     pub payer: u32,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
-    pub texts: [Speech; 13],
+    pub texts: [Speech; 14],
     /// What the character can answer besides that to the first words of [`Text::Offer`].
     pub answers: Vec<Answer>,
     pub goals: Vec<Goal>,
@@ -238,6 +238,8 @@ pub enum Text {
     /// That the bag is too full for what the NPC hands over with the quest, where it has other
     /// words for that than for the reward.
     NoRoomParcel,
+    /// That the character did it today. Where this is said it can do the quest once a day.
+    Today,
 }
 
 /// A line of a quest.
@@ -511,6 +513,11 @@ impl Quest {
     /// What is said of it.
     pub fn text(&self, text: Text) -> &Speech {
         &self.texts[text as usize]
+    }
+
+    /// Whether a character can do it once a day.
+    pub fn is_daily(&self) -> bool {
+        !self.text(Text::Today).is_empty()
     }
 
     /// Whether it asks for anything else than a way.

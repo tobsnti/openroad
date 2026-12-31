@@ -188,8 +188,9 @@ impl Tables<'_> {
         let reward = self.rewards.get(id).ok_or("it has no reward")?;
         let often = self.text(row.times_key.as_deref())?;
         // Where the two texts differ, the description agrees with the original server.
-        let mut described = self.text(row.description_key.as_deref())?.split("<br>");
-        let times = described.find_map(times).or_else(|| times(often));
+        let described = self.text(row.description_key.as_deref())?;
+        let times = described.split("<br>").find_map(times);
+        let times = times.or_else(|| self::times(often));
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let before = self.before(code);
@@ -227,7 +228,11 @@ impl Tables<'_> {
             visits.insert(1, visit);
         }
         let way = visits.values().find(|visit| visit.npc == payer);
-        let texts = self.talk(code, entry.texts, way)?;
+        let mut texts = self.talk(code, entry.texts, way)?;
+        if described.contains("(Restricted to once per day)") {
+            // The fifth of the seven is not for the full bag.
+            texts.swap(Text::NoRoom as usize, Text::Today as usize);
+        }
         let visits = visits.into_iter();
         tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
         let taker = self.taker(row, &before)?;
@@ -869,7 +874,7 @@ impl Tables<'_> {
         code: &str,
         listed: Option<&str>,
         way: Option<&Visit>,
-    ) -> Result<[Speech; 13], String> {
+    ) -> Result<[Speech; 14], String> {
         if let Some(listed) = listed {
             let said = |(at, said): (usize, &str)| match said {
                 "0" => Ok(Speech::new()),
@@ -1026,10 +1031,10 @@ impl Tables<'_> {
 }
 
 /// The texts of a quest, which are the usual 10, or those and the 3 that only some have, in the
-/// order of [`Text`].
-fn widen(mut texts: Vec<Speech>) -> Option<[Speech; 13]> {
-    if texts.len() == 10 {
-        texts.resize(13, Speech::new());
+/// order of [`Text`]. None is [`Text::Today`].
+fn widen(mut texts: Vec<Speech>) -> Option<[Speech; 14]> {
+    if [10, 13].contains(&texts.len()) {
+        texts.resize(14, Speech::new());
     }
     texts.try_into().ok()
 }

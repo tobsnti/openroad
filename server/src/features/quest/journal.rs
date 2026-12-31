@@ -32,6 +32,7 @@ pub(super) fn register(r: &mut Registrar) {
         include_str!("migrations/0002_times.sql"),
         include_str!("migrations/0003_lost.sql"),
         include_str!("migrations/0004_minutes.sql"),
+        include_str!("migrations/0005_days.sql"),
     ];
     r.persist::<Journals>("quest", steps);
     r.record(|record| record.completed_quests.as_mut(), finished);
@@ -50,8 +51,7 @@ pub(super) struct Journals(pub Kept<Journal>);
 pub(super) struct Journal {
     /// The quests it took and has not finished, and what it did for each.
     pub taken: BTreeMap<u32, Deeds>,
-    /// How often it finished a quest.
-    pub finished: BTreeMap<u32, u32>,
+    pub finished: BTreeMap<u32, Finished>,
     /// The quests that are closed to it: it gave them up and cannot take them again, or one of
     /// its [`Answer`]s closed them.
     pub lost: BTreeSet<u32>,
@@ -59,10 +59,23 @@ pub(super) struct Journal {
     pub left: BTreeMap<u32, u32>,
 }
 
+/// How often a character finished a quest, and the last time on which day ([`clock::today`]).
+#[derive(Clone, Copy, Default)]
+pub(super) struct Finished {
+    pub times: u32,
+    pub day: u32,
+}
+
 impl Journal {
     /// How often the character finished the quest `id`.
     pub fn times(&self, id: u32) -> u32 {
-        self.finished.get(&id).copied().unwrap_or(0)
+        self.finished.get(&id).map_or(0, |done| done.times)
+    }
+
+    /// Whether the character finished the quest `id` today.
+    pub fn did_today(&self, id: u32) -> bool {
+        let done = self.finished.get(&id);
+        done.is_some_and(|done| done.day == clock::today())
     }
 
     /// How far the character `uid`, whose journal this is, is with each goal of `quest`, if
@@ -395,7 +408,9 @@ pub(super) fn finish(world: &mut World, uid: u32, id: u32) {
     let character = world.player(uid).map(|player| player.character.id);
     let journals = &mut world.state_mut::<Journals>().0;
     if let Some(journal) = character.and_then(|character| journals.get_mut(character)) {
-        *journal.finished.entry(id).or_default() += 1;
+        let done = journal.finished.entry(id).or_default();
+        done.times += 1;
+        done.day = clock::today();
     }
     leave(world, uid, id, QUEST_UPDATE_END);
 }
