@@ -67,7 +67,7 @@ graphics:
   depth_prepass: false
   # no MSAA in this tier, so this would be a no-op anyway
   foliage_alpha_to_coverage: false
-  # PBR mode only; vanilla lighting draws no shadow maps at all
+  # not in vanilla lighting, which draws no shadow maps at all
   shadows:
     enabled: false
   # plain StandardMaterial for characters and equipment: no rim term, no

@@ -15,7 +15,7 @@ use serde::Deserialize;
 use crate::assets::m::block_splat_material::TerrainSlopeSampling;
 use crate::plugins::map::water_hq_material::DEFAULT_SHORE_FADE;
 
-/// The two lighting modes the client can run, mutually exclusive — see
+/// The lighting modes the client can run, mutually exclusive — see
 /// [`crate::plugins::environment::EnvironmentSettings`] (the live/hotkey
 /// half) and `plugins::environment::apply_render_mode` (what each mode
 /// actually switches: the Sun's directional light + shadow maps, the terrain
@@ -32,6 +32,23 @@ pub enum RenderMode {
     /// Dynamic cascaded shadows + PBR directional lighting over the terrain
     /// (lightmap off).
     Pbr,
+    /// The baked light of `Vanilla`, and shadow maps for the characters alone.
+    /// The Sun gives no light of its own; it stands where the baked shadows
+    /// say it does, so both fall the same way.
+    Hybrid,
+}
+
+impl RenderMode {
+    /// Whether the light the world was baked with is shown: the ground's
+    /// lightmap and the light pictures of the buildings.
+    pub fn baked(self) -> bool {
+        self != Self::Pbr
+    }
+
+    /// Whether the Sun may render shadow maps (`graphics.shadows.enabled`).
+    pub fn casts_shadows(self) -> bool {
+        self != Self::Vanilla
+    }
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -51,7 +68,7 @@ pub struct GraphicsSettings {
     pub sheen: SheenGraphicsSettings,
     #[serde(default)]
     pub rim: RimGraphicsSettings,
-    /// Vanilla vs. PBR lighting — see [`RenderMode`].
+    /// Baked, dynamic or mixed lighting — see [`RenderMode`].
     #[serde(default)]
     pub render_mode: RenderMode,
     #[serde(default)]
@@ -1349,14 +1366,15 @@ impl Default for PackFoliageSettings {
     }
 }
 
-/// Dynamic sun shadows via Bevy's cascaded shadow maps, **PBR mode only**
+/// Dynamic sun shadows via Bevy's cascaded shadow maps, in the PBR mode from
+/// everything and in the hybrid mode from the characters, never in vanilla
 /// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
 /// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
 /// lightmap, the original has a shadow row with three steps: no shadow,
 /// shadows simplified to circles, and detailed ones (`UIIT_STT_NONE`,
 /// `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). `circle` and `enabled` give
-/// the same three: both off, `circle` alone, and both on, where in PBR mode
+/// the same three: both off, `circle` alone, and both on, where outside vanilla
 /// the Sun's shadow maps replace the circles. The render-debug panel's
 /// `enable_shadows` toggles the shadow maps live on top of `enabled`, still
 /// PBR-mode only.
@@ -1368,12 +1386,12 @@ pub struct ShadowSettings {
     /// player (`plugins::shadow_circle`), drawn while no light casts shadow
     /// maps. On by default, as in the original [F OpenVSRO, 4999d7a2b].
     pub circle: bool,
-    /// Shadow cascade count, **PBR mode only**. Bevy's default 4 over a huge
+    /// Shadow cascade count, not in vanilla mode. Bevy's default 4 over a huge
     /// range re-renders all loaded terrain/objects several times per frame;
     /// few short cascades keep the cost bounded.
     pub cascades: usize,
     /// How far past the character the Sun's shadows reach, in world units,
-    /// **PBR mode only**; the cascades follow the zoom (`map::sun_shadow`).
+    /// not in vanilla mode; the cascades follow the zoom (`map::sun_shadow`).
     /// Bevy cuts the last cascade off on a hard straight line with no fade,
     /// so this is also where that line crosses the ground: at the start view
     /// 240 puts it a quarter of the way down the picture, well above the
@@ -1461,8 +1479,8 @@ pub enum TerrainPipeline {
 impl TerrainGraphicsSettings {
     /// `render_mode` comes from the sibling [`GraphicsSettings::render_mode`]
     /// field, not `self` — it decides the terrain shader's lighting model:
-    /// `Vanilla` → fully baked (`albedo × lightmap`), `Pbr` → dynamic PBR sun
-    /// + ambient over the baked lightmap.
+    /// `Vanilla` and `Hybrid` → fully baked (`albedo × lightmap`), `Pbr` →
+    /// dynamic PBR sun + ambient, without the lightmap.
     pub fn to_render_params(
         &self,
         render_mode: RenderMode,
@@ -1471,11 +1489,12 @@ impl TerrainGraphicsSettings {
         TerrainRenderParams {
             lightmap_flip_v: self.lightmap_flip_v,
             slope_sampling: self.slope_sampling,
-            lighting_mode: match render_mode {
-                RenderMode::Vanilla => TerrainLightingMode::Baked,
-                RenderMode::Pbr => TerrainLightingMode::Dynamic,
+            lighting_mode: if render_mode.baked() {
+                TerrainLightingMode::Baked
+            } else {
+                TerrainLightingMode::Dynamic
             },
-            lightmap_enabled: render_mode == RenderMode::Vanilla,
+            lightmap_enabled: render_mode.baked(),
             // splat 24/32 repeat factors are a calibration in progress
             // (render-debug sliders), not a config concern
             ..TerrainRenderParams::default()
@@ -1683,6 +1702,15 @@ mod gpu_option_tests {
             serde_yaml::from_str("slope_sampling: full").unwrap();
         let params = settings.to_render_params(RenderMode::Vanilla);
         assert_eq!(params.slope_sampling, TerrainSlopeSampling::Full);
+    }
+
+    #[test]
+    fn the_hybrid_ground_is_lit_as_in_vanilla() {
+        let graphics: GraphicsSettings = serde_yaml::from_str("render_mode: hybrid").unwrap();
+        assert_eq!(graphics.render_mode, RenderMode::Hybrid);
+        let params = |mode| graphics.terrain.to_render_params(mode);
+        assert!(params(RenderMode::Hybrid) == params(RenderMode::Vanilla));
+        assert!(params(RenderMode::Hybrid) != params(RenderMode::Pbr));
     }
 
     #[test]

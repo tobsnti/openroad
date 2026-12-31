@@ -1,4 +1,4 @@
-//! The dev keys of the sky: `N` flips vanilla/PBR, Shift+M pauses the day,
+//! The dev keys of the sky: `N` steps the render mode, Shift+M pauses the day,
 //! `K`/`L` scrub it. They read bare letters, so they live with the dev tools
 //! and run only behind the `dev_tools` gate (`environment::EnvironmentPlugin`).
 
@@ -15,7 +15,8 @@ pub fn environment_hotkeys(
 ) {
     if keys.just_pressed(KeyCode::KeyN) {
         settings.mode = match settings.mode {
-            RenderMode::Vanilla => RenderMode::Pbr,
+            RenderMode::Vanilla => RenderMode::Hybrid,
+            RenderMode::Hybrid => RenderMode::Pbr,
             RenderMode::Pbr => RenderMode::Vanilla,
         };
     }

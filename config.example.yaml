@@ -167,10 +167,12 @@ graphics:
     power: 3.0 # fresnel falloff (mobile ships 3)
     mode: relative # relative = lit x (1 + rim), survives HDR; absolute = plain add
     strength: 1.0 # extra multiplier on the color alpha (headroom past 1.0)
-  # Vanilla vs. PBR lighting (hotkey N flips it live for the session without
+  # How the world is lit (hotkey N steps it live for the session without
   # touching this file): vanilla = baked terrain lightmap + ambient lighting
   # only, no directional light, no shadow cascades — SRO-faithful. pbr =
-  # dynamic cascaded shadows + PBR directional lighting, lightmap off.
+  # dynamic cascaded shadows + PBR directional lighting, lightmap off. hybrid =
+  # vanilla's baked light, and real shadows from the ten characters nearest to
+  # you, falling the way the baked ones do.
   render_mode: vanilla
   terrain:
     lightmap_flip_v: false # V-axis calibration of the baked .t lightmap
@@ -179,9 +181,9 @@ graphics:
     # pipeline binding one global 1024-tile atlas; needs a GPU allowing 1024
     # binding-array elements per stage, Sun-only shadow casting). Restart.
     pipeline: material
-  # Dynamic sun shadows (cascaded shadow maps), PBR mode ONLY — vanilla mode
-  # disables the Sun's shadow maps outright, regardless of this block. Set
-  # enabled false to hard-disable shadow maps in PBR mode too (measure cost
+  # Dynamic sun shadows (cascaded shadow maps), pbr and hybrid only — vanilla
+  # mode disables the Sun's shadow maps outright, regardless of this block. Set
+  # enabled false to hard-disable them in the other modes too (measure cost
   # with `make perf`). Beware large distances: the map_size resolution is
   # spread over the whole range, so huge values blur every shadow into a
   # faint blob; ~600-1000 keeps shadows sharp. map_size (power of two,
@@ -704,7 +706,7 @@ scenes:
 #     player-config / render-debug panels
 #   - every bare-letter debug hotkey: Q wireframe, E/T/U/I/P light and
 #     env-probe tweaks, E/T/Y/U navmesh and AABB overlays, B glass ball,
-#     N vanilla/PBR switch, Shift+M time-of-day pause, K/L time-of-day scrub
+#     N render mode, Shift+M time-of-day pause, K/L time-of-day scrub
 #   - everything `diagnostics` below turns on
 # Several of those letters are bound vanilla HUD shortcuts (I inventory,
 # T auto-potion, Y alchemy, L academy), so a play session must not have them

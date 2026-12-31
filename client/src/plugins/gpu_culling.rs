@@ -20,7 +20,9 @@
 //! `AnimationPlayer` (the off-screen animation gate in `animation_culling`
 //! reads those meshes' `ViewVisibility`, which `NoCpuCulling` would pin to
 //! "visible"), and the hand-rolled terrain draw path, which queues from the
-//! CPU-culled visible lists.
+//! CPU-culled visible lists. In the hybrid render mode nothing opts out: a
+//! mesh that does stands in every shadow map, and there only the characters
+//! belong in one (`shadow_circle`), which is settled on the CPU.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -34,6 +36,7 @@ use bevy::render::{Render, RenderApp};
 
 use crate::assets::m::block_splat_material::TerrainGroundTextures;
 use crate::assets::o2::MapObject;
+use crate::plugins::config::graphics::RenderMode;
 use crate::plugins::map::terrain::TerrainGround;
 
 /// Whether the render world's GPU preprocessing culls (written by the render
@@ -96,7 +99,9 @@ pub fn opt_static_meshes_out_of_cpu_culling(
     rigs: Query<(), With<AnimationPlayer>>,
 ) {
     if added.is_empty()
-        || !config.is_some_and(|config| config.graphics.gpu_only_culling)
+        || !config.is_some_and(|config| {
+            config.graphics.gpu_only_culling && config.graphics.render_mode != RenderMode::Hybrid
+        })
         || !support.culls()
     {
         return;
