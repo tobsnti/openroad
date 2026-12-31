@@ -87,7 +87,8 @@ use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus,
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
-use crate::plugins::gm::SlashCommand;
+use crate::plugins::gm::{GmState, SlashCommand};
+use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
@@ -237,6 +238,7 @@ pub(crate) fn hud_app() -> App {
         .init_resource::<GameOptions>()
         .init_resource::<HoveredEntity>()
         .init_resource::<SelectedEntity>()
+        .init_resource::<GmState>()
         .add_message::<TalkStarted>()
         .add_message::<SlashCommand>()
         // CameraPlugin
@@ -251,8 +253,9 @@ pub(crate) fn hud_app() -> App {
         .add_message::<PickupOrder>()
         .add_message::<DamagePopup>()
         .add_message::<LocalAttackLanded>()
-        // PlayerPlugin
+        // PlayerPlugin and NavPlugin
         .init_resource::<PlayerCommands>()
+        .init_resource::<Ring>()
         .add_message::<PlayerMoveOrder>()
         // cos::CosPlugin
         .init_resource::<ActiveCosList>()

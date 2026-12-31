@@ -982,6 +982,7 @@ mod test {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.init_resource::<GateUsers>()
+            .init_resource::<PendingPetition>()
             .add_message::<OpenStore>()
             .add_message::<OpenStorage>()
             .add_message::<GuildLine>()
