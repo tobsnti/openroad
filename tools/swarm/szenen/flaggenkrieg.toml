@@ -1,0 +1,30 @@
+# Rounds of Capture the Flag, from registering to the trophy: the bots look for the key to the gate of their team, take
+# the flag in the middle to the flagpole of the team, and get it back when the others have it. Each bot registers alone.
+# The server makes as many matches as there are bots for, of up to sixteen and of four at least: 16 bots are one match,
+# and 320 are twenty at a time.
+# A round opens by the clock, or when the server's admin socket is told so. So once the program prints `bereit`, write
+# `flagwar`, and a few seconds later `flagwar now`: the teams come in a minute after that and fight for twenty minutes.
+# The characters need level 20 and a weapon (README, `--vorlage`).
+name = "flaggenkrieg"
+region = 25000
+x = 969
+y = 0
+z = 1419
+
+[fight]
+beat_ms = [1500, 2500]
+
+[[fight.side]]
+prefix = "schwarm"
+teams = true
+
+# It opens, the bot registers and comes in, is told how it ended and comes home.
+[[ablauf]]
+name = "player"
+steps = [
+    { until = { opcode = 0x34B1, lead = [2], within = 3600 } },
+    "flag_war",
+    { until = { opcode = 0x34B5, within = 900 } },
+    { until = { opcode = 0x34B1, lead = [9], within = 1500 } },
+    { until = { opcode = 0x34B5, within = 120 } },
+]

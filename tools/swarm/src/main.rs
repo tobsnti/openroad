@@ -15,13 +15,15 @@
 //! act for `--hold` seconds after the last one and prints one line a second:
 //! bots in the world, failures, packets and bytes in and out, and in a fight how
 //! many of each side stand. Bots that hunt learn from the server's admin socket
-//! where the monsters are. A SIGTERM ends it.
+//! where the monsters are, and those that play a match who is in which team. A
+//! SIGTERM ends it.
 
 mod ablauf;
 mod accounts;
 mod bot;
 mod fight;
 mod link;
+mod matches;
 mod probe;
 mod scene;
 mod welt;
@@ -130,6 +132,9 @@ fn options(args: &[String]) -> Result<Options, String> {
     let scene = Scene::parse(&scene)?;
     if admin.is_none() && scene.fight.as_ref().is_some_and(Rules::hunts) {
         return Err("--admin <socket> is needed: it knows the monsters to hunt".to_owned());
+    }
+    if admin.is_none() && scene.fight.as_ref().is_some_and(Rules::has_teams) {
+        return Err("--admin <socket> is needed: it knows who is in which team".to_owned());
     }
     let field = scene.fight.as_ref();
     let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));

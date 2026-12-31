@@ -9,7 +9,7 @@ use packets::agent::ingame::{CharacterDied, MovementRequest};
 use packets::Packet;
 
 use super::rounds::{hurry, open, Rounds};
-use crate::features::arena::matches::side;
+use crate::features::arena::matches::{side, team_in_match};
 use crate::features::combat::api::slay;
 use crate::features::testing::client::select;
 use crate::features::testing::fight::{self, armed, attack, died, learn_one, over, refused};
@@ -314,10 +314,13 @@ fn who_carries_a_flag_has_its_buff() {
         told
     };
     seconds(&mut world, 10);
-    go(&mut world, ada, 992.0, -330.0);
+    let a = go(&mut world, ada, 992.0, -330.0);
+    let carries = |world: &World| team_in_match(world, a).map(|[.., carries]| carries);
+    assert_eq!(carries(&world), Some(0));
     click(&mut world, ada, FLAG);
     seconds(&mut world, 6);
     assert_eq!(buffs(&mut world), [0xB0BD]);
+    assert_eq!(carries(&world), Some(1));
     seconds(&mut world, 58);
     assert_eq!(buffs(&mut world), [0; 0]);
     seconds(&mut world, 2);
