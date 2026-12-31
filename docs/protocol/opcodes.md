@@ -270,7 +270,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 |---|---|---|---|---|
 | `0x7074` | ObjectActionRequest | C→S | wired | `01 05 u32 skill, 00` ends a buff; for a link (`'lnks'`) its `u32` instance comes before the `00` |
 | `0xB074` | ObjectActionResponse | S→C | wired |  |
-| `0xB070` | ObjectActionUpdate | S→C | wired | The start of a cast with `'fitp'` has an f32 behind kind 0: the way its caster looks from then on, in radians from x to z, and its line goes there [F OpenVSRO, e404152d5] |
+| `0xB070` | ObjectActionUpdate | S→C | wired | A hit, here and in `0xB071`, has behind its damage a `u32` of the states it brought, a bit for each (`BadStatus`). Flag `0x10` stands on the hits of a skill that has states and no damage: where such a hit brought none, the client writes "resist" over the target [F OpenVSRO, e404152d5]. The start of a cast with `'fitp'` has an f32 behind kind 0: the way its caster looks from then on, in radians from x to z, and its line goes there [F OpenVSRO, e404152d5] |
 | `0xB071` | SkillEnd | S→C | wired |  |
 | `0x70A1` | SkillLearnRequest | C→S | wired | AGENT_SKILL_LEARN |
 | `0xB0A1` | SkillLearnResponse | S→C | wired |  |
