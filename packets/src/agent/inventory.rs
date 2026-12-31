@@ -106,6 +106,8 @@ pub enum InventoryOperationRequest {
     AvatarToInventory(CostumeOffRequest),
     #[sro_packet(value = 36)]
     InventoryToAvatar(CostumeOnRequest),
+    #[sro_packet(value = 43)]
+    BuyForTokens(TokenBuyRequest),
 }
 
 /// Op 35 of 0x7034: take off the costume in avatar slot `source`. The server
@@ -177,6 +179,17 @@ pub struct StoreBuyRequest {
 impl SubKind for StoreBuyRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 8;
+}
+
+/// Op 43 of 0x7034: [`StoreBuyRequest`] for a good that costs tokens, which are items of the
+/// buyer's bag. The client tells the two apart by the good's prices `[F OpenVSRO, e404152d5]`. No
+/// capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct TokenBuyRequest(pub StoreBuyRequest);
+
+impl SubKind for TokenBuyRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 43;
 }
 
 /// Op 9 of 0x7034: sell `quantity` of what lies in inventory `slot` to the NPC
@@ -973,6 +986,26 @@ fn put_chained(buf: &mut BytesMut, chained: &[ChainedMove]) {
     }
 }
 
+/// The `body` of op 43 up to its rents, `None` if it is shorter than it says.
+fn read_token_buy(body: &[u8]) -> Option<InventoryOperationResult> {
+    let [tab, slot, count, rest @ ..] = body else {
+        return None;
+    };
+    let (destinations, rest) = rest.split_at_checked(usize::from(*count))?;
+    let [low, high, count, rest @ ..] = rest else {
+        return None;
+    };
+    let stacks = rest.get(..3 * usize::from(*count))?.chunks_exact(3);
+    let left = |stack: &[u8]| (stack[0], u16::from_le_bytes([stack[1], stack[2]]));
+    Some(InventoryOperationResult::BuyForTokens {
+        tab: *tab,
+        slot: *slot,
+        destinations: destinations.to_vec(),
+        quantity: u16::from_le_bytes([*low, *high]),
+        left: stacks.map(left).collect(),
+    })
+}
+
 /// The per-operation payload of a successful [`InventoryOperationResponse`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum InventoryOperationResult {
@@ -1180,6 +1213,16 @@ pub enum InventoryOperationResult {
         amount: u16,
         chained: Vec<ChainedMove>,
     },
+    /// Op 43 — what op 8 has, the answer to a [`TokenBuyRequest`]. Before the rents stands what
+    /// is `left` of each stack of tokens that paid: its slot and its count, 0 if it is gone
+    /// `[F OpenVSRO, e404152d5]`. No capture holds one.
+    BuyForTokens {
+        tab: u8,
+        slot: u8,
+        destinations: Vec<u8>,
+        quantity: u16,
+        left: Vec<(u8, u16)>,
+    },
     /// Op 28 — a pet picked something up for the character's inventory:
     /// `cosUid:u32`, then what op 6 has, for gold too (slot 0xFE, amount `u32`)
     /// `[F OpenVSRO, e404152d5]`. xBot reads nothing behind slot 0xFE.
@@ -1218,8 +1261,14 @@ impl InventoryOperationResult {
     /// quantity u16, unk u32 (0)` — e.g. `02 00 01 33 fa00 00000000` =
     /// store tab 2 slot 0 landed as 250 pieces in bag slot 0x33.
     pub fn bought(&self) -> Option<(Vec<u8>, u16)> {
-        let InventoryOperationResult::Buy { tail } = self else {
-            return None;
+        let tail = match self {
+            InventoryOperationResult::Buy { tail } => tail,
+            InventoryOperationResult::BuyForTokens {
+                destinations,
+                quantity,
+                ..
+            } => return Some((destinations.clone(), *quantity)),
+            _ => return None,
         };
         let count = *tail.get(2)? as usize;
         let slots = tail.get(3..3 + count)?.to_vec();
@@ -1424,6 +1473,10 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             });
         }
         let op = *value.get(1).ok_or_else(short)?;
+        let unknown = || InventoryOperationResult::Unknown {
+            op,
+            tail: value.slice(2..),
+        };
         let operation = match op {
             0 | 35 | 36 if value.len() >= 7 => {
                 let (source, target) = (value[2], value[3]);
@@ -1589,10 +1642,8 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 slot: value[6],
                 tail: value.slice(7..),
             },
-            _ => InventoryOperationResult::Unknown {
-                op,
-                tail: value.slice(2..),
-            },
+            43 => read_token_buy(&value[2..]).unwrap_or_else(unknown),
+            _ => unknown(),
         };
         Ok(InventoryOperationResponse {
             result,
@@ -1788,6 +1839,23 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_slice(&[shop, tab, slot, destinations.len() as u8]);
                 buf.put_slice(&destinations);
                 buf.put_u16_le(quantity);
+                buf.put_bytes(0, 4 * destinations.len());
+            }
+            Some(InventoryOperationResult::BuyForTokens {
+                tab,
+                slot,
+                destinations,
+                quantity,
+                left,
+            }) => {
+                buf.put_slice(&[43, tab, slot, destinations.len() as u8]);
+                buf.put_slice(&destinations);
+                buf.put_u16_le(quantity);
+                buf.put_u8(left.len() as u8);
+                for (slot, count) in left {
+                    buf.put_u8(slot);
+                    buf.put_u16_le(count);
+                }
                 buf.put_bytes(0, 4 * destinations.len());
             }
             Some(InventoryOperationResult::SellFromPet {
@@ -3456,5 +3524,38 @@ mod tests {
             number: 1,
         };
         both_ways(answer(sold), &[1, 20, 2, 1, 0, 0, 7, 200, 0, 4, 3, 0, 0, 1]);
+    }
+
+    /// Two goods land in two slots, and of two stacks of tokens one is gone. Witness: OpenVSRO
+    /// alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_good_is_bought_for_tokens() {
+        use crate::agent::both_ways;
+        let (tab, slot, quantity) = (1, 3, 2);
+        let buy = InventoryOperationRequest::BuyForTokens(TokenBuyRequest(StoreBuyRequest {
+            tab,
+            slot,
+            quantity,
+            npc_unique_id: 0x0304,
+        }));
+        both_ways(buy, &[43, 1, 3, 2, 0, 4, 3, 0, 0]);
+
+        let bought = InventoryOperationResult::BuyForTokens {
+            tab,
+            slot,
+            destinations: vec![20, 21],
+            quantity,
+            left: vec![(14, 0), (17, 0x0102)],
+        };
+        assert_eq!(bought.bought(), Some((vec![20, 21], 2)));
+        let answer = InventoryOperationResponse {
+            result: 1,
+            operation: Some(bought),
+            error: None,
+        };
+        let tokens_and_rents = &[
+            1, 43, 1, 3, 2, 20, 21, 2, 0, 2, 14, 0, 0, 17, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        both_ways(answer, tokens_and_rents);
     }
 }
