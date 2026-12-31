@@ -158,7 +158,7 @@ pub(super) fn show(
             continue;
         };
         let mut pictures = pictures.iter_many_mut(children);
-        if let Some(mut picture) = pictures.fetch_next() {
+        if let Some(Ok(mut picture)) = pictures.fetch_next() {
             picture.image = asset_server.load(icon);
         }
     }

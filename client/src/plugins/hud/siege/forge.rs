@@ -125,7 +125,7 @@ pub struct Line(i32);
 pub struct Picture;
 
 /// What a press of a button does.
-#[derive(Component, Clone, Copy, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Does {
     Make(u32),
     Take,

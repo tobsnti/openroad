@@ -17,7 +17,7 @@ use bevy::ui_widgets::Activate;
 use packets::agent::inventory::LastByte;
 use packets::agent::siege_request::{OwnApplication, PlanTime, SiegeAsk, SiegeRequest};
 
-use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset, Value};
+use crate::assets::resinfo::interface_text::{Element, InterfaceText, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{control_by_id, control_rect, spawn_controls, HudLayouts};
@@ -198,7 +198,7 @@ fn plate(at: usize, width: i32) -> Element {
 }
 
 /// The controls of a row that is `width` wide, its button with `caption`.
-fn cells(tree: &InterfaceTextAsset, width: i32, caption: &str) -> Vec<Element> {
+fn cells(tree: &InterfaceText, width: i32, caption: &str) -> Vec<Element> {
     let controls = tree.0.iter().flat_map(|section| &section.structs);
     let mut controls: Vec<Element> = controls.cloned().collect();
     for (entry, words) in [("Text", caption), ("DDJ", BUTTON_ART)] {

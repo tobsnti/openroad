@@ -292,8 +292,8 @@ mod tests {
             },
         });
         world.run_system_once(run_leaps).unwrap();
-        let swings = world.resource_mut::<Messages<SkillSwing>>().drain();
-        (body, far, swings.collect())
+        let mut swings = world.resource_mut::<Messages<SkillSwing>>();
+        (body, far, swings.drain().collect())
     }
 
     #[test]

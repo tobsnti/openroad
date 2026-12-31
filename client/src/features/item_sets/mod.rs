@@ -186,6 +186,7 @@ fn show_changes(
     }
 }
 
+#[derive(Default)]
 pub struct ItemSetsPlugin;
 
 impl Plugin for ItemSetsPlugin {

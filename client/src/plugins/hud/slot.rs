@@ -123,7 +123,7 @@ pub(super) fn sheet(name: &str) -> Sheet {
 /// What blinks over [`SlotMark::WornOut`].
 static WORN_OUT: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_WORN_OUT"));
 
-pub(super) fn stretched() -> ImageNode {
+pub(crate) fn stretched() -> ImageNode {
     ImageNode {
         image_mode: NodeImageMode::Stretch,
         ..default()

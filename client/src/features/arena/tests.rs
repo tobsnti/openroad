@@ -88,7 +88,7 @@ fn members_come(app: &mut App) {
     for place in &members::PLACES {
         let row = place.first_row as u32;
         parts.push(part(CNIFStatic, place.count, MEMBERS, 0));
-        parts.push(part(CNIFVerticalScroll, place.bar, MEMBERS, 0));
+        parts.push(part(CNIFVirticalScroll, place.bar, MEMBERS, 0));
         parts.push(part(CNIFSlot, place.first_row, MEMBERS, 0));
         parts.push(part(CNIFBarWnd, members::PLATE, row, MEMBERS));
         parts.push(part(CNIFStatic, members::NAME, row, MEMBERS));
@@ -211,22 +211,21 @@ fn the_master_of_a_guild_names_who_comes_along() {
         is_offline: false,
     };
     let members = [(3, "Ada"), (5, "Bob"), (9, "Cleo")].map(member).to_vec();
-    app.insert_resource(GuildRoster {
-        data: Some(GuildData {
-            guild_id: 42,
-            name: "Wanderers".into(),
-            level: 2,
-            guild_points: 0,
-            notice: String::new(),
-            message: String::new(),
-            crest: 0,
-            mercenary_attr: 0,
-            member_count: 3,
-            members,
-            elections: Vec::new(),
-        }),
-        ..default()
+    let mut roster = GuildRoster::default();
+    roster.data = Some(GuildData {
+        guild_id: 42,
+        name: "Wanderers".into(),
+        level: 2,
+        guild_points: 0,
+        notice: String::new(),
+        message: String::new(),
+        crest: 0,
+        mercenary_attr: 0,
+        member_count: 3,
+        members,
+        elections: Vec::new(),
     });
+    app.insert_resource(roster);
     let kind = ArenaKind::Guild;
     choose(&mut app, ArenaRound { kind, ..SCORE });
     members_come(&mut app);

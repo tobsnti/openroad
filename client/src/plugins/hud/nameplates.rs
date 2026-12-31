@@ -278,6 +278,7 @@ fn plate_toggle(kind: RemoteEntity, is_pet: bool) -> Option<u16> {
 #[derive(SystemParam)]
 pub struct NameplateInput<'w, 's> {
     held: Res<'w, KeyActionsHeld>,
+    config: Res<'w, crate::plugins::config::ClientConfig>,
     time: Res<'w, Time>,
     roster: Res<'w, GuildRoster>,
     tables: Res<'w, Tables>,

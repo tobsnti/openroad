@@ -208,10 +208,12 @@ pub(super) mod tests {
 
     /// Where the controls in `row` stand, and their pictures.
     pub(in crate::plugins::hud::arena) fn drawn(row: &LayoutNode) -> Vec<(i32, &str)> {
-        let art = |control: &LayoutNode| match &control.art {
-            Art::Image(path) => path.trim_start_matches(r"interface\guild\gil_"),
-            _ => "",
-        };
+        fn art(control: &LayoutNode) -> &str {
+            match &control.art {
+                Art::Image(path) => path.trim_start_matches(r"interface\guild\gil_"),
+                _ => "",
+            }
+        }
         let row = row.children.iter();
         row.map(|control| (control.rect.x, art(control))).collect()
     }
