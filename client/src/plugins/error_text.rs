@@ -947,11 +947,29 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not allowed to install more structures.",
     },
     ErrorRow {
+        code: 0x18EA,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
         code: 0x18EB,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
         fallback:
             "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18EC,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_WRONGTARGET",
+        fallback: "Invalid target",
+    },
+    ErrorRow {
+        code: 0x18ED,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_WRONGTARGET",
+        fallback: "Invalid target",
     },
     ErrorRow {
         code: 0x18EE,

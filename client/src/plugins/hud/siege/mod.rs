@@ -17,6 +17,7 @@ mod plan;
 mod rank;
 pub(super) mod schedule;
 mod taxes;
+pub(super) mod tools;
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
@@ -69,7 +70,7 @@ impl Plugin for SiegeHudPlugin {
             // A structure that is built up is told by the name that it had before.
             news::tell_answers.before(on_war_update),
             barricade::show_button,
-            guards::post_guards,
+            (guards::post_guards, tools::use_on_chosen),
             countdown::tell_countdowns,
             countdown::spawn_icons,
             countdown::show_icon,
