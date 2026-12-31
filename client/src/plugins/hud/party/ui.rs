@@ -948,19 +948,24 @@ pub fn party_gauges_need_refresh(
 
 /// Paint both gauges of every row. The player's own ones show what the player's panel does, not the
 /// tenths the server tells the party. They glide there, but only in the row of a member: the row of
-/// the leader jumps like those of the others [F OpenVSRO, e404152d5: CIFPartySlot, CIFParty].
+/// the leader jumps like those of the others [F OpenVSRO, e404152d5: CIFPartySlot, CIFParty]. With
+/// `hud.gauge_glide` they glide in every row.
 pub fn refresh_party_gauges(
     views: Res<PartyRowViews>,
     vitals: Res<PlayerVitals>,
+    config: Option<Res<ClientConfig>>,
     mut hp: Query<(&PartyHpFill, &mut Glide)>,
     mut mp: Query<(&PartyMpFill, &mut Glide), Without<PartyHpFill>>,
 ) {
+    let glides = config.is_some_and(|config| config.hud.gauge_glide);
+    let id = |view: &RowView| view.member_id.map(u64::from);
     let next = |row: usize, gauge: Glide, own: f32, told: fn(&RowView) -> f32| {
         let view = views.get(row);
         match view {
             Some(view) if view.is_local && row > 0 => gauge.to(own),
-            Some(view) if view.is_local => Glide::at(own),
-            view => Glide::at(view.map_or(0.0, told)),
+            Some(view) if view.is_local => gauge.follow(id(view), own, glides),
+            Some(view) => gauge.follow(id(view), told(view), glides),
+            None => Glide::at(0.0),
         }
     };
     let own = gauge_fill(vitals.hp, vitals.max_hp);

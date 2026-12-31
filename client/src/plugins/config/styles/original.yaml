@@ -35,6 +35,8 @@ combat:
 hud:
   # windows open and close in one frame
   window_fades: false
+  # the bars of the target and of the party jump
+  gauge_glide: false
   # the target window has the bar alone
   target_percent: false
   # a window stays where it is let go

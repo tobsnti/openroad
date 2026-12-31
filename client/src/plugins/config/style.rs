@@ -185,6 +185,7 @@ mod tests {
             assert!(config.combat.target_key_finds_monsters, "{name}");
             assert!(config.combat.gather_all, "{name}");
             assert!(config.hud.window_fades, "{name}");
+            assert!(config.hud.gauge_glide, "{name}");
             assert_eq!(config.input.camera_farthest, 400.0, "{name}");
             assert!(config.hud.target_percent, "{name}");
             assert!(config.hud.window_snap, "{name}");
@@ -255,6 +256,7 @@ mod tests {
         assert!(!config.combat.target_key_finds_monsters);
         assert!(!config.combat.gather_all);
         assert!(!config.hud.window_fades);
+        assert!(!config.hud.gauge_glide);
         assert_eq!(config.input.camera_farthest, 150.0);
         assert!(!config.hud.target_percent);
         assert!(!config.hud.window_snap);
