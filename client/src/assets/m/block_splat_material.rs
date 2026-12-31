@@ -17,6 +17,7 @@ use serde::Deserialize;
 use super::tile_arrays::TerrainTileArrays;
 use crate::assets::ifo::IFOAsset;
 use crate::assets::m::TerrainBlock;
+use crate::plugins::environment::daylight::Daylight;
 use crate::plugins::map::assets::TileAssets;
 
 // The Material-based draw path (`graphics.terrain.pipeline: material`, the default) uses bevy's
@@ -459,6 +460,13 @@ impl TerrainSnowCover {
 /// Byte offset of [`TerrainSnowCover`] in the params buffer: `terrain_params[3]`.
 const SNOW_COVER_OFFSET: u64 = 3 * 16;
 
+/// Byte offset of the light of the hour ([`Daylight::colors`]): `terrain_params[4]` and `[5]`,
+/// for the characters' shadows on the baked ground (`baked_shade.wesl`).
+const DAYLIGHT_OFFSET: u64 = SNOW_COVER_OFFSET + 16;
+
+/// Size of the whole params buffer, `terrain_params` in `terrain_splat.wesl`.
+const TERRAIN_PARAMS_SIZE: u64 = DAYLIGHT_OFFSET + 2 * 16;
+
 /// The shared render-world buffer behind [`TerrainRenderParams`], bound by
 /// every splat material's bind group (binding 6).
 #[derive(Resource)]
@@ -500,6 +508,7 @@ impl Plugin for TerrainAmbientRatioPlugin {
                 ExtractResourcePlugin::<TerrainAmbientRatio>::default(),
                 ExtractResourcePlugin::<TerrainRenderParams>::default(),
                 ExtractResourcePlugin::<TerrainSnowCover>::default(),
+                ExtractResourcePlugin::<Daylight>::default(),
                 ExtractResourcePlugin::<TerrainTileArrays>::default(),
             ))
             .add_systems(
@@ -534,6 +543,7 @@ impl Plugin for TerrainAmbientRatioPlugin {
                     write_terrain_ambient_ratio,
                     write_terrain_params,
                     write_terrain_snow,
+                    write_terrain_daylight,
                 )
                     .in_set(RenderSystems::PrepareResources),
             );
@@ -624,6 +634,7 @@ fn init_terrain_ambient_ratio_buffer(mut commands: Commands, render_device: Res<
 fn init_terrain_params_buffer(mut commands: Commands, render_device: Res<RenderDevice>) {
     let mut params = TerrainRenderParams::default().to_gpu().to_vec();
     params.extend(TerrainSnowCover::default().to_gpu());
+    params.extend(Daylight::default().colors().as_flattened());
     let buffer = render_device.create_buffer_with_data(&BufferInitDescriptor {
         label: "terrain_render_params_shared_buffer".into(),
         contents: bytemuck::cast_slice(&params),
@@ -658,6 +669,23 @@ fn write_terrain_snow(
             &buffer.0,
             SNOW_COVER_OFFSET,
             bytemuck::cast_slice(&snow.to_gpu()),
+        );
+    }
+}
+
+fn write_terrain_daylight(
+    daylight: Option<Res<Daylight>>,
+    buffer: Option<Res<TerrainRenderParamsBuffer>>,
+    queue: Res<RenderQueue>,
+) {
+    let (Some(daylight), Some(buffer)) = (daylight, buffer) else {
+        return;
+    };
+    if daylight.is_changed() {
+        queue.write_buffer(
+            &buffer.0,
+            DAYLIGHT_OFFSET,
+            bytemuck::cast_slice(daylight.colors().as_flattened()),
         );
     }
 }
@@ -852,8 +880,8 @@ impl AsBindGroup for TerrainBlockSplatMaterial {
                     view_dimension: TextureViewDimension::D2,
                 },
             ),
-            // 6: shared global terrain render params (4 x vec4, the last the snow cover)
-            fragment(6, uniform_binding(64)),
+            // 6: shared global terrain render params (config, snow cover, daylight)
+            fragment(6, uniform_binding(TERRAIN_PARAMS_SIZE)),
             fragment(7, tile_array_binding()),
             fragment(8, tile_array_binding()),
             fragment(9, tile_array_binding()),
@@ -1023,6 +1051,20 @@ mod tests {
             tile: 104,
         };
         assert_eq!(cover.to_gpu(), [0.5, 104.0, 0.0, 0.0]);
+    }
+
+    /// The light of the hour closes the buffer the shader declares as six vec4s; without an
+    /// environment it is black, which `baked_shade.wesl` answers with an untouched lightmap.
+    #[test]
+    fn the_light_of_the_hour_rides_behind_the_snow_cover() {
+        let snow = TerrainSnowCover::default().to_gpu();
+        let snow_end = SNOW_COVER_OFFSET + std::mem::size_of_val(&snow) as u64;
+        assert_eq!(snow_end, DAYLIGHT_OFFSET);
+        let colors = Daylight::default().colors();
+        assert_eq!(colors, [[0.0; 4]; 2]);
+        let end = DAYLIGHT_OFFSET + std::mem::size_of_val(&colors) as u64;
+        assert_eq!(end, TERRAIN_PARAMS_SIZE);
+        assert_eq!(TERRAIN_PARAMS_SIZE, 6 * 16);
     }
 
     /// The config word is deserialized into this very enum, so the three

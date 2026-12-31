@@ -785,7 +785,10 @@ in-scattering needs the light, so it only shows in PBR mode; it defaults to 0.
 Not yet measured. `unlit_materials`, about 0.9 ms on the iGPU, bounds the
 saving from above. The hybrid mode (`render_mode: hybrid`: the baked light, and
 shadow maps from the ten nearest characters) keeps the light at illuminance 0,
-because its shadow maps need it, and so pays for it again.
+because its shadow maps need it, and so pays for it again. There the baked
+ground and the buildings with a light picture also read those shadow maps
+(`assets/shaders/baked_shade.wesl`); in vanilla the same lines cost one branch
+on a uniform.
 
 **Mesh picking.** Bevy's `MeshRayCast` tests the ray against every mesh
 entity's AABB before it applies the `Pickable` filter, so the world selection

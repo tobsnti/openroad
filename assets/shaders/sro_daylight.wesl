@@ -9,6 +9,7 @@ import bevy_pbr::render::forward_io::{VertexOutput, FragmentOutput};
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 import bevy_pbr::render::pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing};
 import bevy_render::color_operations::srgb_to_linear_rgb;
+import package::shaders::baked_shade::baked_shade;
 
 @if(VISIBILITY_RANGE_DITHER)
 import bevy_pbr::render::pbr_functions::visibility_range_dither;
@@ -81,7 +82,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let facing = max(dot(normalize(in.world_normal), daylight.to_sun.xyz), 0.0);
         let light = min(daylight.sky.rgb + daylight.sun.rgb * facing, vec3<f32>(1.0));
         let color = pbr_input.material.base_color.rgb * baked;
-        shown = color * srgb_to_linear_rgb(light) * pbr_input.diffuse_occlusion;
+        // The shadow of a character dims the light of the hour only, not that of our lamps.
+        let shaded = baked_shade(
+            baked, daylight.sky.rgb, daylight.sun.rgb,
+            in.world_position, in.world_normal, in.position.xy,
+        );
+        shown = pbr_input.material.base_color.rgb * shaded
+            * srgb_to_linear_rgb(light) * pbr_input.diffuse_occlusion;
         pbr_input.material.base_color = vec4<f32>(color, pbr_input.material.base_color.a);
         // Bevy would add the light of the sky once more.
         pbr_input.diffuse_occlusion = vec3<f32>(0.0);
