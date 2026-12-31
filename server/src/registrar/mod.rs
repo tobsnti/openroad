@@ -84,6 +84,7 @@ pub struct Registrar {
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
     dismissals: Vec<Hook>,
     captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
+    collected: Vec<fn(&mut World, u32, u32)>,
     earns: Vec<fn(&mut World, u32, u32)>,
     unlearns: Vec<fn(&mut World, u32, u32)>,
     regains: Vec<fn(&mut World, u32, u32)>,
@@ -133,6 +134,7 @@ pub struct Registrar {
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
+    collections: Option<fn(&World, u32, u32) -> bool>,
     rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
@@ -763,6 +765,12 @@ impl Registrar {
         self.captive_losses.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that entered the last talisman of a theme
+    /// in its collection book, and the number of the theme.
+    pub fn on_collected(&mut self, hook: fn(&mut World, uid: u32, theme: u32)) {
+        self.collected.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character and the id of the skill that a
     /// potion took from it, or a level of it. The character knows it no more by then.
     pub fn on_unlearn(&mut self, hook: fn(&mut World, uid: u32, skill: u32)) {
@@ -964,6 +972,13 @@ impl Registrar {
     pub fn must_walk(&mut self, must_walk: fn(&World, uid: u32) -> bool) {
         let other = self.must_walk.replace(must_walk);
         assert!(other.is_none(), "two modules say who must walk");
+    }
+
+    /// The collection books: `has` says whether the character with the id `character` in the
+    /// store entered every talisman of the theme with the number `theme`. One module says so.
+    pub fn collections(&mut self, has: fn(&World, character: u32, theme: u32) -> bool) {
+        let other = self.collections.replace(has);
+        assert!(other.is_none(), "two modules have the collection books");
     }
 
     /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
@@ -1596,6 +1611,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` completed the `theme` of its collection book
+    /// ([`Registrar::on_collected`]).
+    pub(crate) fn collected(&mut self, uid: u32, theme: u32) {
+        for hook in &self.registrar().collected {
+            hook(self, uid, theme);
+        }
+    }
+
     /// Tells the modules that the character `uid` no longer knows `skill`
     /// ([`Registrar::on_unlearn`]).
     pub(crate) fn unlearned(&mut self, uid: u32, skill: u32) {
@@ -1817,6 +1840,13 @@ impl World {
     pub(crate) fn must_walk(&self, uid: u32) -> bool {
         let must_walk = self.registrar().must_walk;
         must_walk.is_some_and(|must_walk| must_walk(self, uid))
+    }
+
+    /// Whether the character with the id `character` in the store has the whole `theme` in its
+    /// collection book ([`Registrar::collections`]).
+    pub(crate) fn has_collected(&self, character: u32, theme: u32) -> bool {
+        let collections = self.registrar().collections;
+        collections.is_some_and(|has| has(self, character, theme))
     }
 
     /// Whether something holds `uid` where it stands ([`Registrar::roots`]).

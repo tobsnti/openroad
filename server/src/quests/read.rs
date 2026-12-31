@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use packets::agent::job::Job;
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
+use sro_textdata::collectionbook::CollectionTheme;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::names::TextdataNames;
 use sro_textdata::quest::{QuestRow, QuestTable};
@@ -33,6 +34,7 @@ pub(crate) fn read(
     characters: &CharacterData,
     items: &ItemData,
     nests: &[Nest],
+    themes: &[CollectionTheme],
 ) -> Result<Vec<Quest>, String> {
     let failed = |error: LoadError| error.to_string();
     let [quests, lines, rewards, reward_items, texts @ ..] = tables;
@@ -44,6 +46,7 @@ pub(crate) fn read(
         characters,
         items,
         nests,
+        themes,
         visits: BTreeMap::new(),
         trials: BTreeMap::new(),
         takers: BTreeMap::new(),
@@ -170,6 +173,7 @@ struct Tables<'a> {
     characters: &'a CharacterData,
     items: &'a ItemData,
     nests: &'a [Nest],
+    themes: &'a [CollectionTheme],
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
@@ -211,8 +215,10 @@ impl Tables<'_> {
         let traps = self.traps(code)?.into_iter();
         let traps = traps.map(|(line, trap)| (line, Task::Catch(trap)));
         let kills = self.kills(row)?.map(|task| (1, task));
+        let collection = self.collection(&contents.objective_keys)?;
+        let collection = collection.map(|task| (1, task));
         let listed = trial.into_iter().chain(tools).chain(traps);
-        let mut tasks: BTreeMap<u8, Task> = listed.chain(kills).collect();
+        let mut tasks: BTreeMap<u8, Task> = listed.chain(kills).chain(collection).collect();
         // Without a monster it asks for the way to another NPC, who pays for it.
         let hunted = entry.monsters.or(self.hunted(row)?);
         if hunted.is_none() && visits.is_empty() && tasks.is_empty() {
@@ -839,6 +845,27 @@ impl Tables<'_> {
         }))
     }
 
+    /// The theme of the collection book that a quest with the lines `keys` asks for, if it does:
+    /// "Complete the Burning Abyss collection" is what the book calls "Flame Mountain - The
+    /// Burning Abyss".
+    fn collection(&self, keys: &[String]) -> Result<Option<Task>, String> {
+        let [key] = keys else {
+            return Ok(None);
+        };
+        let line = self.text(Some(self.line(key)?))?;
+        let name = line.strip_prefix("Complete the ");
+        let Some(name) = name.and_then(|name| name.strip_suffix(" collection")) else {
+            return Ok(None);
+        };
+        let called = |theme: &&CollectionTheme| {
+            let title = self.text(Some(&theme.name_key));
+            title.is_ok_and(|title| title.ends_with(name))
+        };
+        let theme = self.themes.iter().find(called);
+        let theme = theme.ok_or_else(|| format!("no collection is called {name:?}"))?;
+        Ok(Some(Task::Collection(theme.index)))
+    }
+
     /// The monsters that the description of the quest of `row` names, if it names some.
     fn hunted(&self, row: &QuestRow) -> Result<Option<&str>, String> {
         let described = self.text(row.description_key.as_deref())?;
@@ -1033,9 +1060,10 @@ impl Tables<'_> {
 /// The texts of a quest, which are the usual 10, or those and the 3 that only some have, in the
 /// order of [`Text`]. None is [`Text::Today`].
 fn widen(mut texts: Vec<Speech>) -> Option<[Speech; 14]> {
-    if [10, 13].contains(&texts.len()) {
-        texts.resize(14, Speech::new());
+    if ![10, 13].contains(&texts.len()) {
+        return None;
     }
+    texts.resize(14, Speech::new());
     texts.try_into().ok()
 }
 

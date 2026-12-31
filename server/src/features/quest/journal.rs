@@ -21,7 +21,7 @@ use super::news::{self, news};
 use super::{catch, quest, text};
 use crate::clock;
 use crate::persist::Kept;
-use crate::quests::{Answer, Goal, Quest, Text};
+use crate::quests::{Answer, Goal, Quest, Task, Text};
 use crate::registrar::Registrar;
 use crate::store::{Character, Item};
 use crate::world::World;
@@ -39,6 +39,12 @@ pub(super) fn register(r: &mut Registrar) {
     r.record(|record| record.active_quests.as_mut(), taken);
     r.quest_to_do(to_do);
     r.shrine_quest(is_for_a_shrine);
+    r.on_collected(|world, uid, theme| {
+        changed(world, uid, |goal, now| match goal.task {
+            Task::Collection(whole) if whole == theme => 0,
+            _ => now,
+        });
+    });
     r.on_erase(|world, character| {
         world.state_mut::<Journals>().0.remove(character.id);
     });
@@ -82,9 +88,9 @@ impl Journal {
     /// it took it.
     pub fn counts(&self, world: &World, uid: u32, quest: &Quest) -> Option<Vec<u32>> {
         let deeds = self.taken.get(&quest.id)?;
-        let bag = &world.player(uid)?.character.bag;
+        let character = &world.player(uid)?.character;
         let leads = |captive| world.leads(uid, captive);
-        Some(count(quest, deeds, bag, leads))
+        Some(count(world, character, quest, deeds, leads))
     }
 
     /// `quest` as the client of the character `uid`, whose journal this is, has it, if the
@@ -110,13 +116,22 @@ impl Journal {
 /// ([`Goal::supply`]) it is the day on which that was last ([`today`]).
 pub(super) type Deeds = BTreeMap<u8, u32>;
 
-/// How far a character is with each goal of `quest`: what it did for it, the pieces in its
-/// `bag`, or whether it `leads` what it had to catch.
-fn count(quest: &Quest, deeds: &Deeds, bag: &[Item], leads: impl Fn(u32) -> bool) -> Vec<u32> {
-    let count = |(number, goal): (u8, &Goal)| match (goal.item(), goal.trap()) {
-        (Some(item), _) => pieces(bag, item),
-        (_, Some(trap)) => leads(trap.captive).into(),
-        _ => deeds.get(&number).copied().unwrap_or(0),
+/// How far `character` is with each goal of `quest`: what it did for it, the pieces in its bag,
+/// whether it `leads` what it had to catch, or whether its collection book has the theme.
+fn count(
+    world: &World,
+    character: &Character,
+    quest: &Quest,
+    deeds: &Deeds,
+    leads: impl Fn(u32) -> bool,
+) -> Vec<u32> {
+    let count = |(number, goal): (u8, &Goal)| match &goal.task {
+        Task::Catch(trap) => leads(trap.captive).into(),
+        Task::Collection(theme) => world.has_collected(character.id, *theme).into(),
+        _ => match goal.item() {
+            Some(item) => pieces(&character.bag, item),
+            None => deeds.get(&number).copied().unwrap_or(0),
+        },
     };
     goals(quest).map(count).collect()
 }
@@ -228,7 +243,7 @@ fn taken(world: &World, character: &Character) -> Vec<ActiveQuest> {
     let quests = world.refdata().quests().iter();
     let taken = quests.filter_map(|quest| {
         let deeds = journal.taken.get(&quest.id)?;
-        let counts = count(quest, deeds, &character.bag, |_| false);
+        let counts = count(world, character, quest, deeds, |_| false);
         Some(journal.timed(record(quest, journal.times(quest.id), &counts)))
     });
     taken.collect()
@@ -303,15 +318,19 @@ pub(super) fn take(world: &mut World, uid: u32, id: u32) {
     let limit = quest.limit.as_ref();
     let limit = limit.filter(|limit| limit.spoils.is_none());
     journal.left.extend(limit.map(|limit| (id, limit.minutes)));
+    let record = journal.record(world, uid, quest);
+    // A collection can be complete already.
+    let done = record.as_ref().filter(|record| record.state == Some(DONE));
+    let done = done.and_then(|_| text(quest, Text::Done));
+    let told = text(quest, Text::Sent).into_iter().chain(done);
     let update = QuestJournalUpdate {
         kind: QUEST_UPDATE_ADD,
         quest_id: id,
-        quest: journal.record(world, uid, quest),
+        quest: record,
     };
-    let sent = text(quest, Text::Sent);
     world.state_mut::<Journals>().0.insert(character, journal);
     world.send(session, Packet::QuestJournalUpdate(update));
-    if let Some(text) = sent {
+    for text in told {
         world.send(session, QuestNotice { text }.into());
     }
     came_or_went(world, uid, id);

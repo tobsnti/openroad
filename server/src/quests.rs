@@ -276,6 +276,8 @@ pub enum Task {
     Trial(Trial),
     Tool(Tool),
     Catch(Trap),
+    /// Every talisman of the theme with this number in the collection book.
+    Collection(u32),
 }
 
 /// The way to an NPC that has something to say, takes something from the character or
