@@ -3,6 +3,7 @@
 mod abandon;
 mod answers;
 mod catch;
+mod collection;
 mod gather;
 mod gifts;
 mod hearts;

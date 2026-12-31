@@ -171,6 +171,41 @@ pub(crate) fn given_daily() -> RefData {
     refdata(tables).unwrap()
 }
 
+/// The talismans of the collection that [`given_collection`] has.
+pub(crate) const TALISMANS: [u32; 2] = [33893, 33895];
+
+/// The three where the soldier wants a collection of two talismans instead of weasels.
+pub(crate) fn given_collection() -> RefData {
+    with_collection("Complete the Weasels of Jangan collection").unwrap()
+}
+
+/// The three where the soldier's quest has the `line`. The collection book has one theme, with
+/// the number 2.
+fn with_collection(line: &str) -> Result<RefData, String> {
+    let mut data = known();
+    let kind = [(9, "3"), (10, "3"), (11, "12"), (12, "5")];
+    for (id, code) in TALISMANS.iter().zip(["TEARS", "MASK"]) {
+        let id = id.to_string();
+        let talisman = [&[(1, &*id), (2, code)], &kind[..]].concat();
+        data.add_items(&row(161, &talisman)).unwrap();
+    }
+    let book = [
+        "1\t2\tTHEME\tx\tSN_THEME\tx\t2",
+        "1\tTEARS\tx\tTHEME\t2\t1\tx\tx\n1\tMASK\tx\tTHEME\t2\t2\tx\tx",
+    ];
+    data.add_collection_book(book).unwrap();
+    let mut tables = tables();
+    tables[4] = tables[4].replace("Hunt 14 Weasel (%d)", line);
+    // The monsters that have the talismans go by another title than those of a hunt.
+    tables[6] = tables[6].replacen("• Monster<", "• Monsters<", 1);
+    tables[7] += &text("SN_THEME", "Jangan - The Weasels of Jangan");
+    let lists = Lists {
+        quests: THREE,
+        ..Lists::default()
+    };
+    with_quests(data, lists, tables)
+}
+
 /// The same where the hunt for weasels is for parties, as its NPC says with the text 7.
 pub(crate) fn given_to_parties() -> RefData {
     with_seven_texts(tables(), "1,1,2,3,4,0,5,6,0,7")
@@ -1597,6 +1632,15 @@ fn the_list_says_what_a_trap_does() {
         let read = with_trap(&TRAP.replace(said, instead));
         assert!(read.is_err(), "{instead}");
     }
+}
+
+/// The line has the last part of what the book calls it.
+#[test]
+fn a_quest_can_ask_for_a_collection() {
+    let data = given_collection();
+    let goal = &data.quests()[0].goals[0];
+    assert_eq!((&goal.task, goal.count), (&Task::Collection(2), 1));
+    assert!(with_collection("Complete the Wolves of Jangan collection").is_err());
 }
 
 /// In the user's data some lines have a number in the one table that the other lacks.
