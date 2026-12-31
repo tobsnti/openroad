@@ -95,6 +95,7 @@ use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOr
 use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, Journey, LoadingProgress};
+use crate::scenes::look_round;
 use crate::scenes::robber::dress;
 use crate::scenes::soldier;
 use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_point, SpawnPoints};
@@ -130,6 +131,7 @@ pub struct GameScenePlugin;
 impl Plugin for GameScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LocalPlayer>()
+            .add_plugins(look_round::plugin)
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (
@@ -229,7 +231,7 @@ fn reset_local_player(mut local: ResMut<LocalPlayer>) {
 /// dropping the player into an unbuilt world. Same trap `dev_fast_login`
 /// documents for its once-per-visit guards.
 #[derive(Component, Default)]
-struct GameLoadingOverlay {
+pub(super) struct GameLoadingOverlay {
     /// Seconds this overlay has been up, for [`MAX_WAIT_SECS`].
     elapsed: f32,
     /// Highest readiness fraction reported so far (0..=1). Monotonic: the
@@ -551,7 +553,7 @@ const FADE_SECS: f32 = 0.5;
 /// spawn, so what is resident changes under the overlay; [`Surroundings`] minds
 /// that.
 #[allow(clippy::too_many_arguments)]
-fn dismiss_loading_overlay_when_ready(
+pub(super) fn dismiss_loading_overlay_when_ready(
     mut commands: Commands,
     time: Res<Time>,
     config: Res<ClientConfig>,
