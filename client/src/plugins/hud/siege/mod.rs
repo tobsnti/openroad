@@ -2,13 +2,15 @@
 //! seal that falls, of a structure that is destroyed, of an application and of a rank ([`news`]),
 //! the two counters of the war in the window of the player ([`countdown`]) and its rank there
 //! ([`rank`]), the window in which the master of a guild applies for it ([`apply`]), the button
-//! that takes a barricade down ([`barricade`]), the window of the taxes of a fortress ([`taxes`])
-//! and the one of its structures ([`plan`]).
+//! that takes a barricade down ([`barricade`]), the window of the taxes of a fortress ([`taxes`]),
+//! the one of its structures ([`plan`]) and the one of what its guild says of itself
+//! ([`greeting`]).
 
 mod apply;
 mod barricade;
 mod countdown;
 pub(super) mod forge;
+pub(super) mod greeting;
 pub(super) mod guards;
 mod news;
 mod plan;
@@ -19,6 +21,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 use packets::agent::siege_request::SiegeRequest;
 
+use crate::plugins::hud::focus::confirm_focused_dialog_on_enter;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::net::siege::on_war_update;
 use crate::plugins::textdata::Tables;
@@ -83,6 +86,10 @@ impl Plugin for SiegeHudPlugin {
             plan::on_tower_chosen,
             plan::ask_times,
         );
+        let greeting = (
+            (greeting::show_window, greeting::count_letters).chain(),
+            greeting::keep_enter.before(confirm_focused_dialog_on_enter),
+        );
         app.add_systems(
             OnEnter(SceneState::GameWorld),
             (
@@ -99,7 +106,7 @@ impl Plugin for SiegeHudPlugin {
         )
         .add_systems(
             Update,
-            (told, applying, taxes, plan, forge).run_if(in_state(SceneState::GameWorld)),
+            (told, applying, taxes, plan, forge, greeting).run_if(in_state(SceneState::GameWorld)),
         );
     }
 }
