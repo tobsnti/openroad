@@ -13,6 +13,7 @@ mod scroll;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod trace;
 mod wall;
 mod whom;
 
@@ -25,4 +26,5 @@ pub(crate) fn register(r: &mut Registrar) {
     scroll::register(r);
     earned::register(r);
     wall::register(r);
+    trace::register(r);
 }

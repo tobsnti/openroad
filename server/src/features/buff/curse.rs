@@ -8,7 +8,7 @@
 //!
 //! [`Curse`]: crate::refdata::Curse
 
-use super::cast::{all, end, give, on, place, running, Active, HELD, TOO_MANY};
+use super::cast::{all, end, give, on, place, running, tied, Active, HELD, TOO_MANY};
 use crate::boosts::Boosts;
 use crate::refdata::{AttackSkill, Buff, Link};
 use crate::tick::{steps, STEPS_PER_SECOND};
@@ -33,20 +33,21 @@ fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
         dura_ms: Some(curse.lasts_ms),
         longer_ms: row.carries("DTDR").then_some(longer_ms),
         stays: row.param("nbuf").is_some(),
-        link: (turns || curse.baits).then_some(link),
+        link: curse.traces.or((turns || curse.baits).then_some(link)),
         curse: Some(curse),
         boosts: Boosts::of(row),
         ..Buff::default()
     })
 }
 
-/// Why `uid` may not put the curse `skill` on `target`, if it may not: that has a stronger one
-/// of its group, or for one with turns, has it from `uid` or as many others as it may have
-/// [F OpenVSRO, e404152d5].
+/// Why `uid` may not put the curse `skill` on `target`, if it may not: no link may tie the two
+/// ([`tied`]), or that has a stronger one of its group. One with turns it may not have from
+/// `uid` already, nor as many others as it may have [F OpenVSRO, e404152d5].
 pub(crate) fn refused(world: &World, uid: u32, skill: &AttackSkill, target: u32) -> Option<u16> {
     let buff = on_targets(world, skill)?;
     let Some(turns) = skill.curse?.turns else {
-        return place(world, target, &buff).err();
+        let tied = tied(world, uid, &buff, Some(target));
+        return tied.or_else(|| place(world, target, &buff).err());
     };
     let turns_too = |b: &Active| b.buff.curse.is_some_and(|curse| curse.turns.is_some());
     let there = |b: &&Active| b.to == Some(target) && turns_too(b);

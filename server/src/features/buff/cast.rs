@@ -21,7 +21,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{ground, hidden, music, scroll, wall};
+use super::{ground, hidden, music, scroll, trace, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -172,14 +172,11 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 
 /// Why `uid` may not hold one end of the link `buff`, to `target` or to what that lays, if it
 /// may not: another link of its kind runs from `uid`, or this one runs to them already or to
-/// as many as it may ([`Link`](crate::refdata::Link)). Curses do not count
-/// [F OpenVSRO, e404152d5].
-fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16> {
+/// as many as it may ([`Link`](crate::refdata::Link)) [F OpenVSRO, e404152d5].
+pub(super) fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16> {
     let link = buff.link?;
-    let links = running(world, uid)
-        .iter()
-        .filter(|b| b.buff.curse.is_none());
-    let ends = links.filter_map(|b| Some((b.buff.link?.kind, b.buff.cast.skill, b.to?)));
+    let ends = running(world, uid).iter();
+    let ends = ends.filter_map(|b| Some((b.buff.link?.kind, b.buff.cast.skill, b.to?)));
     let (same, others): (Vec<_>, Vec<_>) = ends.partition(|end| end.1 == buff.cast.skill);
     let other = link.kind != 0 && others.iter().any(|end| end.0 == link.kind);
     if other || same.iter().any(|end| Some(end.2) == target) {
@@ -494,6 +491,7 @@ fn step(world: &mut World) {
     ground::step(world);
     spread(world);
     part(world);
+    trace::step(world);
 }
 
 /// Each step: an end of a link ends once the other one is gone, that of its caster also

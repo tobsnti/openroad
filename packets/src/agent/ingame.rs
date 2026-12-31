@@ -477,7 +477,8 @@ pub struct MovementPositionUpdate {
 /// [`MovementPositionUpdate`] it stops nobody [V original handler]. By its code the vSRO
 /// server sends one every five seconds for whoever goes in a direction and is 100 units
 /// further [F OpenVSRO, e404152d5]; a captured one was silent through 95 s of such a walk
-/// [V capture, peer vSRO], and ours is.
+/// [V capture, peer vSRO], and ours is. Who has marked a character with a `'hntp'` skill gets
+/// one, too, whenever that comes into another square of 320 units [F OpenVSRO, e404152d5].
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct EntityPositionUpdate {
     pub region: u16,

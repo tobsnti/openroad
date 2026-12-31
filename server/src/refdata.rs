@@ -409,6 +409,9 @@ pub struct Curse {
     pub stone: Option<Stone>,
     /// Whom it is on can aim at nobody but its caster (`'hitm'`) [F OpenVSRO, e404152d5].
     pub baits: bool,
+    /// Its caster hears where whom it is on goes (`'hntp'`), for as long as this ties the two
+    /// [F OpenVSRO, e404152d5].
+    pub traces: Option<Link>,
 }
 
 /// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
@@ -1670,14 +1673,7 @@ impl RefData {
         };
         // One that keeps to itself: no other has to give way to it, nor it to them.
         let alone = row.carries("lks2");
-        let link = match row.param("lnks") {
-            Some(&[kind, range, most, ..]) => Some(Link {
-                kind: if alone { 0 } else { kind },
-                range: range as f32,
-                most: whole(most)?,
-            }),
-            _ => None,
-        };
+        let link = link(row);
         let takes = match row.param("lkdr") {
             Some(&[kind, percent, 0, ..]) => {
                 let percent = whole(percent)?;
@@ -2498,9 +2494,23 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
         turns,
         stone: stone(),
         baits: row.carries("hitm"),
+        traces: link(row).filter(|_| row.carries("hntp")),
     };
-    let ties = curse.turns.is_some() || curse.baits;
+    let ties = curse.turns.is_some() || curse.baits || curse.traces.is_some();
     (takes || ties || curse.stone.is_some()).then_some(curse)
+}
+
+/// What a buff ties its caster to whom it is on with (`'lnks'`). One that keeps to itself is of
+/// no kind.
+fn link(row: &SkillDataRow) -> Option<Link> {
+    let &[kind, range, most, ..] = row.param("lnks")? else {
+        return None;
+    };
+    Some(Link {
+        kind: if row.carries("lks2") { 0 } else { kind },
+        range: range as f32,
+        most: u32::try_from(most).ok()?,
+    })
 }
 
 /// What a skill lays on the ground for a monster to step into.
