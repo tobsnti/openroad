@@ -12,8 +12,8 @@
 //!
 //! Sources today are the player's [`ActiveBuffs`] component, the
 //! [`Stunned`]/[`Frozen`] status components, its [`AcademyPoints`], what its
-//! items set for a time ([`ItemEffects`]) and what the [`Missions`] of the server
-//! give — item-granted buffs have no item-use pipeline yet.
+//! items set for a time ([`ItemEffects`]), what the [`Missions`] of the server
+//! give and its [`WorldWaits`] — item-granted buffs have no item-use pipeline yet.
 //!
 //! Two visuals here are openroad conventions with no counterpart in the data:
 //! the `GlobalZIndex` (the resinfo grammar has no z-order key) and the slot /
@@ -32,6 +32,7 @@ use sro_textdata::media_path;
 
 use self::question::Question;
 use crate::assets::textdata::skilldata::SkillDataRow;
+use crate::features::forgotten_world::wait::{self, WorldWaits};
 use crate::features::missions::Missions;
 use crate::net::out::NetOut;
 use crate::plugins::hud::academy::points as academy;
@@ -99,6 +100,8 @@ pub enum GaugeSource {
     ItemEffect(u32),
     /// What a mission of the whole server gives for a time (0x34F2), by its number.
     MissionReward(u32),
+    /// The wait until the player may go into other worlds of this group (0x320C).
+    WorldWait(u32),
 }
 
 /// A hoverable board icon (feeds the skill tooltip; buffs also cancel on
@@ -132,6 +135,8 @@ pub struct BoardSignature {
     item_effects: Vec<u32>,
     /// By their numbers, those that run.
     mission_rewards: Vec<u32>,
+    /// By the groups of the worlds, those that run.
+    world_waits: Vec<u32>,
 }
 
 pub fn cleanup_magic_state_board(
@@ -154,13 +159,14 @@ pub fn update_magic_state_board(
     stunned: Query<(), (With<Stunned>, With<Player>)>,
     frozen: Query<(), (With<Frozen>, With<Player>)>,
     ailing: Query<&EntityAilments, With<Player>>,
-    (trade, consignment, points, tables, effects, missions, time): (
+    (trade, consignment, points, tables, effects, missions, waits, time): (
         Res<OwnTrade>,
         Res<Consignment>,
         Res<AcademyPoints>,
         Res<Tables>,
         Res<ItemEffects>,
         Res<Missions>,
+        Res<WorldWaits>,
         Res<Time>,
     ),
     roots: Query<Entity, With<MagicStateBoardRoot>>,
@@ -190,6 +196,7 @@ pub fn update_magic_state_board(
         academy: points.0.iter().map(|points| points.from).collect(),
         item_effects: effects.running(time.elapsed()).take(SLOTS).collect(),
         mission_rewards: missions.running(time.elapsed()).take(SLOTS).collect(),
+        world_waits: waits.running(time.elapsed()).take(SLOTS).collect(),
     };
     let root = roots.single().ok();
     if root.is_some() && *signature == current {
@@ -248,6 +255,10 @@ pub fn update_magic_state_board(
     for &number in current.mission_rewards.iter().take(SLOTS - slots.len()) {
         let icon = Some(MISSION_ICON.into());
         slots.push((slots.len(), 0.0, icon, GaugeSource::MissionReward(number)));
+    }
+    for &group in current.world_waits.iter().take(SLOTS - slots.len()) {
+        let icon = wait::icon(&tables, group);
+        slots.push((slots.len(), 0.0, icon, GaugeSource::WorldWait(group)));
     }
     let mut curse = 0;
     if current.stunned {
@@ -438,7 +449,7 @@ pub fn update_state_gauges(
     (consignment, trade): (Res<Consignment>, Res<OwnTrade>),
     points: Res<AcademyPoints>,
     ailments: Res<OwnAilments>,
-    (effects, missions): (Res<ItemEffects>, Res<Missions>),
+    (effects, missions, waits): (Res<ItemEffects>, Res<Missions>, Res<WorldWaits>),
     time: Res<Time>,
     mut gauges: Query<(&GaugeSource, &mut Node)>,
 ) {
@@ -467,6 +478,9 @@ pub fn update_state_gauges(
             GaugeSource::MissionReward(number) => missions
                 .reward(*number)
                 .map(|reward| reward.part_left(time.elapsed())),
+            GaugeSource::WorldWait(group) => {
+                waits.get(*group).map(|wait| wait.part_left(time.elapsed()))
+            }
             // Empty rather than full: a permanently-full bar would read as
             // "just applied, forever".
             GaugeSource::SafeTrade => None,

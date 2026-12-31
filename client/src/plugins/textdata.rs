@@ -56,6 +56,7 @@ use crate::plugins::config::ClientConfig;
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
+use sro_textdata::gameworld::WorldGroupSetting;
 use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
@@ -1262,6 +1263,8 @@ pub struct Tables {
     pub tips: ClientTips,
     pub trade_scale: ClientTradeScale,
     pub ui_strings: ClientUiStrings,
+    /// What a wait for worlds that belong together looks like and is called.
+    pub world_groups: Table<WorldGroupSetting>,
     pub world_map: ClientWorldMap,
     pub zone_names: ClientZoneNames,
     pub zone_sounds: ClientZoneSounds,
@@ -1546,6 +1549,9 @@ impl Tables {
         let ui_strings = table("textuisystem", || {
             Ok(UiSystemText::parse(&textdata("textuisystem.txt")?)?)
         });
+        let world_groups = table("groupworld_config_forclient", || {
+            Ok(Table::parse(&textdata("groupworld_config_forclient.txt")?)?)
+        });
         let world_map = table("worldmap_mapinfo", || {
             Ok(WorldMapTable::parse(
                 &textdata("worldmap_mapinfo.txt")?,
@@ -1686,6 +1692,7 @@ impl Tables {
             tips: ClientTips(tips.unwrap_or_default()),
             trade_scale: ClientTradeScale(trade_scale),
             ui_strings: ClientUiStrings(ui_strings),
+            world_groups: world_groups.unwrap_or_default(),
             world_map: ClientWorldMap(world_map),
             zone_names: ClientZoneNames(zone_names),
             zone_sounds: ClientZoneSounds(zone_sounds),

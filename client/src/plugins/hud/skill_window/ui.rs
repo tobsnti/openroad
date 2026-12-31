@@ -43,6 +43,7 @@ use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, 
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
 use crate::features::devil_spirit::skills::SpiritSkill;
+use crate::features::forgotten_world::wait::{self, WorldWaits};
 use crate::features::missions::{self, Missions};
 use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
@@ -1962,7 +1963,7 @@ pub fn update_skill_tooltip(
         (consignment, trade),
         (points, roster),
         ailments,
-        (effects, missions),
+        (effects, missions, waits),
         time,
     ): (
         Query<Entity, With<SkillTooltipReqs>>,
@@ -1979,7 +1980,7 @@ pub fn update_skill_tooltip(
         (Res<Consignment>, Res<OwnTrade>),
         (Res<AcademyPoints>, Res<AcademyRoster>),
         Res<OwnAilments>,
-        (Res<ItemEffects>, Res<Missions>),
+        (Res<ItemEffects>, Res<Missions>, Res<WorldWaits>),
         Res<Time>,
     ),
     mut req_cache: Local<Vec<(String, bool)>>,
@@ -2258,6 +2259,13 @@ pub fn update_skill_tooltip(
                     power = words.map(|more| format!("{more}%")).collect();
                     let left = left.unwrap_or_default().as_secs_f32();
                     (name.to_string(), left, None)
+                }
+                GaugeSource::WorldWait(group) => {
+                    let [name, meaning] = wait::words(&tables, *group);
+                    let left = waits.get(*group);
+                    let left = left.map(|left| left.time_left(time.elapsed(), &tables));
+                    (effect, power) = (Some(meaning), Vec::from_iter(left));
+                    (name, f32::NAN, None)
                 }
             };
             // NaN marks "no duration on the wire" — omit the line rather than
