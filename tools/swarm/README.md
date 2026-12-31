@@ -19,6 +19,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - `--verhalten NAME` takes a scene that comes with the program (`szenen/`), `--scene FILE` one of your own.
 - `--pause-ms` (default 50 = 20 log-ins a second) spaces the log-ins: the handshake has a time limit. `--hold` is how long the last bot acts.
 - One line a second: `t=… in_world=… failed=… packets_in=… packets_out=… bytes_in=… bytes_out=…` (bytes on the wire of the agent connections, since the start), and in a fight `standing=[…]`, how many of each side live. At the end the first failures, how often each reason came (`failures <count>: <why>`; a failure in the log-in names its part, `probe`, `gateway`, `agent` or `join`, and one that ends a bot in the world starts with `in the world`), the actions drawn and the log-in times (min/median/p99/max).
+- If the admin socket fails during the run, one line says why at once (`the monsters: …` or `the jobs: …`) and `failed` goes up by one: from then on the bots go by what it said last.
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file

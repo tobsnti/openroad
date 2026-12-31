@@ -177,8 +177,9 @@ impl Worker {
         if !HEARD.contains(&opcode) {
             return;
         }
-        let Ok(packet) = Packet::deserialize(opcode, data.clone()) else {
-            return;
+        let packet = match Packet::deserialize(opcode, data.clone()) {
+            Ok(packet) => packet,
+            Err(why) => return self.fails(now, format!("{opcode:#06X}: {why}")),
         };
         match packet {
             Packet::GameReset(_) => (self.uid, self.asked) = (None, None),
@@ -313,10 +314,15 @@ impl Worker {
 
     /// The server refused what it asked for.
     fn refused(&mut self, now: Instant, code: Option<u16>) {
+        let why = code.map_or("refused".to_owned(), |code| format!("{code:#06X}"));
+        self.fails(now, why);
+    }
+
+    /// Nothing comes of what it asked for.
+    fn fails(&mut self, now: Instant, why: String) {
         let Some((step, _)) = self.asked.take() else {
             return;
         };
-        let why = code.map_or("refused".to_owned(), |code| format!("{code:#06X}"));
         self.count(step, Err(why));
         self.rests = Some(now + REFUSED);
         if step == Step::Buy && !self.goods.is_empty() {

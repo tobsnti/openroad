@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use ablauf::{Board, Runner, Step};
@@ -187,6 +188,23 @@ fn fail(stats: &Stats, who: &str, why: String) {
         .push(format!("{who}: {why}"));
 }
 
+/// Watches the world for the bots in a thread of its own. Once `watch` ends, they go by what it
+/// saw last until the run is over, so that counts as a failure and is told at once.
+fn follow(
+    stats: &Arc<Stats>,
+    what: &'static str,
+    watch: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> JoinHandle<()> {
+    let stats = Arc::clone(stats);
+    std::thread::spawn(move || {
+        if let Err(why) = watch() {
+            println!("{what}: {why}");
+            stats.failed.fetch_add(1, Ordering::Relaxed);
+            fail(&stats, what, why);
+        }
+    })
+}
+
 /// A bot is in the world or has given up; the last one to settle announces `bereit`.
 fn settle(stats: &Stats, total: usize) {
     if stats.settled.fetch_add(1, Ordering::SeqCst) + 1 == total as u64 {
@@ -292,20 +310,10 @@ fn run(options: Options) {
         })
     };
     if let Some((field, admin)) = options.field.clone().zip(options.admin.clone()) {
-        let stats = Arc::clone(&stats);
-        std::thread::spawn(move || {
-            if let Err(why) = field.watch(&admin) {
-                fail(&stats, "the monsters", why);
-            }
-        });
+        follow(&stats, "the monsters", move || field.watch(&admin));
     }
     if let Some((jobs, admin)) = options.jobs.clone().zip(options.admin.clone()) {
-        let stats = Arc::clone(&stats);
-        std::thread::spawn(move || {
-            if let Err(why) = jobs.watch(&admin) {
-                fail(&stats, "the jobs", why);
-            }
-        });
+        follow(&stats, "the jobs", move || jobs.watch(&admin));
     }
     let mut threads = Vec::new();
     let pause = options.pause;
@@ -405,5 +413,15 @@ mod tests {
             (1, "in the world: the server closed the connection"),
         ];
         assert_eq!(kinds(&failures), named);
+    }
+
+    #[test]
+    fn a_watch_that_ends_with_an_error_is_a_failure_of_the_run() {
+        let stats = Arc::default();
+        let watch = || Err("NPC 2153 is not there".to_owned());
+        follow(&stats, "the jobs", watch).join().unwrap();
+        assert_eq!(stats.failed.load(Ordering::Relaxed), 1);
+        let told = stats.failures.lock().unwrap();
+        assert_eq!(*told, ["the jobs: NPC 2153 is not there"]);
     }
 }
