@@ -9,6 +9,7 @@ pub mod wording;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
 use crate::plugins::hud::focus::{close_focused_window_on_esc, confirm_focused_dialog_on_enter};
 use crate::scenes::SceneState;
 
@@ -26,6 +27,7 @@ impl Plugin for StallPlugin {
             .init_resource::<chat::StallLines>()
             .init_resource::<chat::StallPeople>()
             .add_message::<owner::OpenStallCommand>()
+            .hold_hands_while(|state: Res<model::StallState>| state.open)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_stall)
             .add_systems(PostUpdate, ui::despawn_closing_stall)
             // The chat's field has Enter and Escape ahead of the windows.

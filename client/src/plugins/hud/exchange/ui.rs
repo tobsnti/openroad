@@ -748,8 +748,8 @@ fn on_money_button(_: On<Activate>, mut modal: ResMut<GoldModal>) {
 }
 
 /// Cancel and the title bar's X both back out of the trade. Neither clears the
-/// session: that happens on the 0xB084 ack, so a refused exit cannot leave us
-/// showing no window for a trade the server still has open.
+/// session: that happens on the answer 0xB084, so the window shows the trade as
+/// long as the server has it open.
 fn on_exit_button(_: On<Activate>, out: NetOut) {
     out.send(ExchangeExitRequest);
 }

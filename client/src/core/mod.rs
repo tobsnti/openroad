@@ -3,5 +3,6 @@
 
 pub mod animation;
 pub mod context;
+pub mod hands;
 pub mod keys;
 pub mod window_glue;

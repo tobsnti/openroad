@@ -106,6 +106,14 @@ impl NpcDialogState {
         }
     }
 
+    /// Whether the NPC has said something and waits for what the player says to it.
+    pub fn waits_for_an_answer(&self) -> bool {
+        let NpcDialogState::Open { page, .. } = self else {
+            return false;
+        };
+        matches!(page, DialogPage::Menu(_))
+    }
+
     /// What the NPC offers, while the lines for it are showing.
     pub fn listed_offers(&self) -> &[u8] {
         match self {

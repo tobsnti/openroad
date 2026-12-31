@@ -18,6 +18,8 @@ pub mod winch;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
+
 /// The window an NPC talks in.
 pub struct NpcDialogPlugin;
 
@@ -43,6 +45,7 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
+            .hold_hands_while(|state: Res<model::NpcDialogState>| state.waits_for_an_answer())
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (trade_info::request_layouts, ranking::request_layouts),

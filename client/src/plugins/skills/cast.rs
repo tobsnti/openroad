@@ -1726,6 +1726,7 @@ mod tests {
 
     use super::*;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
+    use crate::core::hands::{hands_are_free, HandsAppExt};
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::player::motion_lock::MoveOrders;
@@ -2345,7 +2346,7 @@ mod tests {
         .add_message::<CastRequest>()
         .add_message::<SkillSwing>()
         .add_message::<Refusal>()
-        .add_systems(Update, dispatch_casts);
+        .add_systems(Update, dispatch_casts.run_if(hands_are_free));
         app.world_mut().spawn(Player);
         app
     }
@@ -2442,6 +2443,28 @@ mod tests {
             let swings = app.world().resource::<Messages<SkillSwing>>();
             assert_eq!(!swings.is_empty(), shows, "{key}");
         }
+    }
+
+    /// The skill has no target, which is told once it is looked at.
+    #[test]
+    fn nobody_casts_with_busy_hands() {
+        #[derive(Resource)]
+        struct Trade;
+        let mut app = cast_app([attack_columns()]);
+        app.hold_hands_while(resource_exists::<Trade>);
+        let looked_at = |app: &mut App| {
+            app.world_mut().write_message(CastRequest {
+                skill_id: 1,
+                target: None,
+            });
+            app.update();
+            refusals_told(app).len()
+        };
+        app.insert_resource(Trade);
+        assert_eq!(looked_at(&mut app), 0);
+        app.update();
+        app.world_mut().remove_resource::<Trade>();
+        assert_eq!(looked_at(&mut app), 1);
     }
 
     /// An attack goes to a monster, but not to a player that did nothing.

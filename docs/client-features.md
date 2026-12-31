@@ -77,6 +77,7 @@ system messages show it in the original's words.
 | A key the player can bind | `app.add_key_action(KeyAction { option })`, with the action's id in `OptionSet.csv` | `KeyActionPressed`, or `KeyActionsHeld` while the key is down | `core::keys` |
 | A key the game binds for good: digits, Space, F-keys, arrows, modifiers | nothing | `FixedKeys` with a `FixedKey` | `core::keys` |
 | An entry of the context menu | `app.add_context_entry(ContextEntry { id, label, target, order })` | `ContextChosen` | `core::context` |
+| The player acts only with free hands | `app.hold_hands_while(condition)` while it keeps them busy | the condition `hands_are_free` on what acts | `core::hands` |
 | The clip a body plays | `resolve_clip(library, &AnimInput { group, act })` | nothing | `core::animation` |
 
 - A wrong id panics at start: a key action added twice, an id that `OptionSet.csv`

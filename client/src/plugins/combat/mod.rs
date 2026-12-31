@@ -26,6 +26,7 @@ use packets::agent::prelude::{
 };
 
 use crate::commands::SpawnedFromResource;
+use crate::core::hands::hands_are_free;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
@@ -330,8 +331,9 @@ impl Plugin for CombatPlugin {
                 Update,
                 (
                     // Who sits gets up first (`player::sit`).
-                    send_attack_request.run_if(not(player_sits)),
-                    send_pickup_request.run_if(not(player_sits)),
+                    (send_attack_request, send_pickup_request)
+                        .run_if(not(player_sits))
+                        .run_if(hands_are_free),
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
                     // A refused skill brings a failed 0xB070 as well, which only

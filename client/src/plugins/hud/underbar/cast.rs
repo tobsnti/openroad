@@ -229,7 +229,7 @@ pub fn dispatch_item_use(
     mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
-    let held = casts.iter().any(Cast::holds_items);
+    let held = casts.iter().any(Cast::is_gathering);
     let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok(inventory) = players.single() else {

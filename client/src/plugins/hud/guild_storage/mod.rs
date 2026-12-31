@@ -5,6 +5,8 @@ pub mod windows;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
+
 /// The storage of the player's guild: what the server says of it ([`model`]) and its window ([`ui`]).
 ///
 /// The window is `GDR_GUILDSTORAGEROOM`, which has the class, the geometry and the art of the
@@ -16,6 +18,7 @@ impl Plugin for GuildStoragePlugin {
         app.init_resource::<model::GuildStorageState>()
             .init_resource::<model::GuildStorageDataBuffer>()
             .init_resource::<ui::GuildStorageCarry>()
+            .hold_hands_while(|state: Res<model::GuildStorageState>| state.session.is_some())
             .add_systems(
                 Update,
                 (

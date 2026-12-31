@@ -4,10 +4,10 @@ use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 
 use super::ring::{lay_ring, spawn_ring, Ring};
+use crate::core::hands::hands_are_free;
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
 use crate::plugins::hud::death::player_is_dead;
-use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::player::motion_lock::MoveOrders;
 use crate::plugins::player::{ahead, Player};
@@ -45,10 +45,10 @@ impl Plugin for NavMeshDecalPlugin {
                 Update,
                 (
                     // Don't move while the player is dead (#142 input lock) or while
-                    // it stands at a stall.
+                    // its hands are busy.
                     place_decal_on_click
                         .run_if(not(player_is_dead))
-                        .run_if(not(is_at_a_stall)),
+                        .run_if(hands_are_free),
                     lay_ring,
                     drape_decals,
                 )

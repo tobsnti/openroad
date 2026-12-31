@@ -12,6 +12,8 @@ pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
+
 /// Self-registration for the alchemy box (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct AlchemyPlugin;
@@ -27,6 +29,8 @@ impl Plugin for AlchemyPlugin {
             .add_plugins(UiMaterialPlugin::<glow::GlowMaterial>::default())
             .init_resource::<model::AlchemyState>()
             .init_resource::<glow::AlchemyGlow>()
+            .hold_hands_while(|state: Res<model::AlchemyState>| state.open)
+            .hold_hands_while(any_with_component::<grant::GrantWindow>)
             .add_systems(OnEnter(SceneState::GameWorld), grant::request_layout)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_alchemy)
             .add_systems(PostUpdate, ui::despawn_closing_alchemy)
