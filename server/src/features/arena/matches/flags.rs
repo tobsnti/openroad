@@ -226,8 +226,8 @@ fn clicked(world: &mut World, uid: u32, npc: u32) {
             }
             pole.busy.map(|_| News::IsPlaced)
         }
-        Some(pole) if pole.side == Some(own) => return,
         _ if carries => Some(News::HasOne),
+        Some(pole) if pole.side == Some(own) => return,
         Some(pole) => pole.busy.map(|_| News::IsTaken),
         None => None,
     };

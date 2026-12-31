@@ -284,3 +284,17 @@ fn the_messages_tell_of_a_round() {
     ];
     assert_eq!(lines, expected);
 }
+
+#[test]
+fn a_bar_is_over_a_player_at_a_flagpole() {
+    let mut app = arena();
+    let player = app.world_mut().spawn(Player).id();
+    let mut bar_after = |notice| {
+        app.world_mut()
+            .write_message(ArenaUpdate::Notice { notice });
+        app.update();
+        app.world().get::<OutfitChange>(player).is_some()
+    };
+    assert!(!bar_after(ArenaNotice::FoeTookFlag));
+    assert!(bar_after(ArenaNotice::AtFlagpole));
+}

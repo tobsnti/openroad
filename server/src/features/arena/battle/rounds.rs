@@ -99,7 +99,7 @@ fn due(plan: &[(ArenaKind, u64)], seen: u64, now: u64) -> Vec<ArenaKind> {
 /// The games of a round, as far as the user's data has an arena for them.
 fn games(world: &World) -> impl Iterator<Item = ArenaGame> + '_ {
     let has = |game: &ArenaGame| world.refdata().arenas.contains_key(&(*game, 8));
-    [ArenaGame::Score].into_iter().filter(has)
+    ArenaGame::ALL.into_iter().filter(has)
 }
 
 fn bits(world: &World) -> u16 {

@@ -596,13 +596,16 @@ parts, `server/src/features/arena/`:
   opens every day, in UTC. The teams are drawn by lot, or they are two parties, two guilds, or the
   two sides of the jobs. Players register at the Arena Manager (`entry.rs`). Then the teams are
   made up of characters of about the same level (`teams.rs`), and each two of them have an arena
-  (`game.rs`). They get points for monsters and for each other, and Arena Coins at the end
-  (`reward.rs`).
+  (`game.rs`). There are two games. In one they get points for monsters and for each other. In the
+  other a flag on a flagpole of a team is a thousand points, and a foe that fell is one. At the end
+  there are Arena Coins (`reward.rs`).
 - `flag_war/` is Capture the Flag, every two hours and from level 20 on. The team wins whose
   flagpole has the flag at the end.
 - `matches/` is what both have in common: who is in a match and in which team, who is a foe of whom
   there, and where those who fell come back (`fight.rs`). The flags are there too: the flagpoles,
   who carries a flag, and the one on the ground (`flags.rs`). It knows nothing of rounds or rewards.
+  Where the flagpoles stand is in `flag_war/game.rs` for Capture the Flag, and for the Battle Arena
+  in the user's `refgameworldnpc.tsv` (`server/src/arena.rs`).
 
 A game of two teams more has its own rounds and `Rules`, and uses three functions of `matches`:
 `open` takes a copy of the world for the two teams, `gather` brings them there, and `close` sends

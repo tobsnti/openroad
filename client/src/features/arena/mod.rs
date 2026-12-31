@@ -3,15 +3,18 @@
 //!
 //! Idea: the line of the manager ([`ChooseArena`]) begins a [`Registration`]. Each window adds its
 //! part, who comes along of a guild and which game, and a yes to the last question sends it. What
-//! stands on the screen during a fight is in `plugins::hud::arena`.
+//! stands on the screen during a fight is in `plugins::hud::arena`, but for the bar over a player
+//! at a flagpole.
 
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
-use packets::agent::barena::{ArenaGame, ArenaKind, ArenaRequest};
+use packets::agent::barena::{ArenaGame, ArenaKind, ArenaNotice, ArenaRequest, ArenaUpdate};
 
 use crate::net::out::NetOut;
+use crate::plugins::capes::OutfitChange;
 use crate::plugins::hud::npc_dialog::arena::{ArenaRound, ChooseArena};
 use crate::plugins::hud::yes_no::{Answered, Asker, UiText, YesNo};
+use crate::plugins::player::Player;
 use crate::scenes::SceneState;
 
 mod members;
@@ -85,6 +88,26 @@ fn cancel(_: On<Activate>, mut registering: ResMut<Registering>, mut question: R
     question.withdraw(Asker::Arena);
 }
 
+/// Who takes a flag off a flagpole or puts one on it has a bar over it.
+fn show_work(
+    mut updates: MessageReader<ArenaUpdate>,
+    player: Query<Entity, With<Player>>,
+    mut commands: Commands,
+) {
+    /// The seconds that it takes.
+    const AT_FLAGPOLE: u8 = 5;
+    let begins = ArenaUpdate::Notice {
+        notice: ArenaNotice::AtFlagpole,
+    };
+    if !updates.read().any(|update| *update == begins) {
+        return;
+    }
+    if let Ok(player) = player.single() {
+        let work = OutfitChange::new(AT_FLAGPOLE, None);
+        commands.entity(player).try_insert(work);
+    }
+}
+
 fn forget(mut registering: ResMut<Registering>) {
     registering.0 = None;
 }
@@ -106,6 +129,7 @@ impl Plugin for ArenaEntryPlugin {
                     rules::sync_window,
                     rules::show,
                     news::tell,
+                    show_work,
                 )
                     .chain()
                     .run_if(in_state(SceneState::GameWorld)),
