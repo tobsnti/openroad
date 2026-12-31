@@ -82,6 +82,7 @@ use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
 use server::ground::Ground;
 use server::pg_store::{self, PgStore};
+use server::quests::{Quest, Suit, Task, Text};
 use server::refdata::RefData;
 use server::runtime::{
     self, Config, Notice, Peer, Running, Why, AGENT_IDLE, GATEWAY_IDLE, HANDSHAKE, PER_ADDRESS,
@@ -660,6 +661,13 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "no such player or mission in the game"}),
             }
         }
+        Some("quests") => {
+            let quests = running.query(|world| {
+                let quests = world.refdata().quests().iter();
+                quests.map(quest_row).collect::<Vec<_>>()
+            });
+            json!({"ok": true, "quests": quests.unwrap_or_default()})
+        }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);
             let username = args.next();
@@ -683,6 +691,55 @@ fn answer(command: &str, running: &Running) -> Value {
             json!({"ok": true})
         }
         _ => json!({"ok": false, "error": "unknown command"}),
+    }
+}
+
+/// A quest in the answer to `quests`: who can take it from whom, what it asks for and what it
+/// gives. No packet tells a client that, so whoever plays it by a program asks here.
+fn quest_row(quest: &Quest) -> Value {
+    let suit = quest.suit.map(|suit| match suit {
+        Suit::Of(job) => json!({"of": job as u8}),
+        Suit::NotOf(job) => json!({"not_of": job as u8}),
+    });
+    let answers = quest.answers.iter();
+    let answers = answers.map(|answer| json!([answer.says, answer.closes]));
+    let goals = quest.goals.iter();
+    let goals =
+        goals.map(|goal| json!({"line": goal.line, "count": goal.count, "task": task(&goal.task)}));
+    json!({
+        "id": quest.id, "code": quest.code, "from": quest.from, "country": quest.country,
+        "suit": suit, "times": quest.times, "once": quest.once, "after": quest.after,
+        "instead": quest.instead, "party": !quest.text(Text::Alone).is_empty(),
+        "daily": quest.is_daily(), "timed": quest.places.is_some(), "npc": quest.npc,
+        "payer": quest.payer, "answers": answers.collect::<Vec<_>>(), "parcel": quest.parcel(),
+        "goals": goals.collect::<Vec<_>>(), "gold": quest.gold, "exp": quest.exp,
+        "skill_points": quest.skill_points, "items": quest.items, "choice": quest.choice,
+    })
+}
+
+/// What a line of a quest asks for, under the name of its kind.
+fn task(task: &Task) -> Value {
+    match task {
+        Task::Hunt { monsters, rarity } => {
+            json!({"hunt": {"monsters": monsters, "rarity": rarity}})
+        }
+        Task::Gather { monsters, item } => json!({"gather": {"monsters": monsters, "item": item}}),
+        Task::Slay { level, .. } => json!({"slay": {"level": level}}),
+        Task::Visit(visit) => json!({"visit": {"npc": visit.npc}}),
+        Task::Trial(trial) => json!({"trial": {
+            "enter": trial.enter, "foe": trial.foe.model, "waits": trial.waits,
+            "lasts": trial.lasts, "ghost": trial.calm.is_some()}}),
+        Task::Tool(tool) => {
+            let places = tool.places.iter();
+            let places = places.map(|(at, far)| json!([at.region, at.x, at.y, at.z, far]));
+            json!({"tool": {
+                "item": tool.item, "monsters": tool.monsters, "piece": tool.piece,
+                "places": places.collect::<Vec<_>>(), "seconds": tool.seconds,
+                "on": tool.on, "calls": tool.calls}})
+        }
+        Task::Catch(trap) => json!({"catch": {
+            "monster": trap.monster, "captive": trap.captive, "minutes": trap.minutes}}),
+        Task::Collection(theme) => json!({"collection": {"theme": theme}}),
     }
 }
 

@@ -1251,7 +1251,7 @@ impl World {
         self.saving.holder(account)
     }
 
-    pub(crate) fn refdata(&self) -> &RefData {
+    pub fn refdata(&self) -> &RefData {
         &self.refdata
     }
 
