@@ -111,6 +111,14 @@ pub struct ForgeWare {
     pub minutes: u32,
 }
 
+/// A row of `siegefortressguard.txt`: a guard or a monster that may stand in the fortress.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["siegefortressguard.txt"], columns = 3, service)]
+pub struct FortressGuard {
+    pub fortress_id: u32,
+    pub model: u32,
+}
+
 /// A row of `siegefortressreward.txt`; the file's own header names the
 /// columns (`FortressCodeName DependentCityRegionCodeName RGx RGy PosX PosY`).
 #[derive(Debug, Clone, PartialEq, Eq, Row)]
