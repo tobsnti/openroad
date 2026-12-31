@@ -216,7 +216,7 @@ pub fn enter_region_select(
     cam_query: Query<Entity, With<Camera2d>>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
-    stage_camera: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    stage_camera: Query<Entity, With<CinematicCamera2>>,
     lineup: Query<(Entity, Has<ImageNode>), Or<(With<SelectTitle>, With<CharSelectControls>)>>,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -228,12 +228,9 @@ pub fn enter_region_select(
         return;
     };
 
-    let mut keys = scene.0.region_flight(origin.0);
+    let keys = scene.0.region_flight(origin.0);
     let secs = keys.last().map_or(0.0, |key| key.secs);
-    if let Ok((camera, pose)) = stage_camera.single() {
-        // Create may be pressed while the camera still comes in
-        keys[0].translation = pose.translation;
-        keys[0].rotation = pose.rotation;
+    if let Ok(camera) = stage_camera.single() {
         fly(&mut commands, camera, &keys, Duration::ZERO, None);
     }
     fade_all(&mut commands, lineup.iter(), false, secs);
@@ -573,7 +570,7 @@ fn on_idol_clicked(
     tables: Res<Tables>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
-    stage_camera: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    stage_camera: Query<Entity, With<CinematicCamera2>>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut fade_writer: MessageWriter<FadeToBlack>,
     mut commands: Commands,
@@ -586,8 +583,7 @@ fn on_idol_clicked(
     {
         return;
     }
-    let (Ok(&Idol(race)), Ok((camera, pose))) = (idols.get(click.entity), stage_camera.single())
-    else {
+    let (Ok(&Idol(race)), Ok(camera)) = (idols.get(click.entity), stage_camera.single()) else {
         return;
     };
     if !race_available(&char_data, race) {
@@ -609,15 +605,16 @@ fn on_idol_clicked(
         ..Default::default()
     });
 
+    let Some(table) = scene.0.region_flight(origin.0).last().map(|key| key.shot) else {
+        return;
+    };
     let start = FlightKey {
         secs: 0.0,
-        translation: pose.translation,
-        rotation: pose.rotation,
+        shot: table,
     };
     let end = FlightKey {
         secs: IDOL_FLIGHT_SECS,
-        translation: (scene.0).idol_camera(stage_idol(&scene, race), origin.0),
-        ..start
+        shot: (scene.0).idol_shot(stage_idol(&scene, race), table, origin.0),
     };
     let then = Some(IntroV2State::CharacterCreate);
     fly(&mut commands, camera, &[start, end], Duration::ZERO, then);

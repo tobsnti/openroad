@@ -15,6 +15,7 @@ use sro_ui::bind::WindowSpec;
 use sro_ui::windows::Windows;
 
 use crate::assets::bmt::sheen::ShineColor;
+use crate::assets::char_select_scene::flight_anim;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
@@ -239,13 +240,12 @@ pub fn start_camera_animation(
         return;
     };
 
-    let base = (char_select_scene.0.cam_base() + char_select_scene.0.cam_offset())
-        * Vec3::new(-1.0, 1.0, 1.0);
-
-    transform.translation = origin.to_render(base);
-    commands.entity(entity).insert(TweenAnim::new(
-        char_select_scene.0.get_init_camera_anim(origin.0),
-    ));
+    let keys = char_select_scene.0.row_flight(origin.0);
+    if let Some(first) = keys.first() {
+        *transform = first.shot.pose();
+    }
+    let flight = flight_anim(&keys);
+    commands.entity(entity).insert(TweenAnim::new(flight));
 }
 
 /// Spawns a 3d preview per character from the list response. Port of the
@@ -643,17 +643,18 @@ fn zoom_out_camera(
     // Flying to the init animation's final keyframe (instead of remembering
     // the pre-zoom transform) keeps the target deterministic even when the
     // character was clicked mid-animation.
-    let Some((end_pos, end_rot)) = char_select_scene.0.init_camera_end_pose(origin.0) else {
+    let Some(rest) = char_select_scene.0.row_shot(origin.0) else {
         return;
     };
+    let rest = rest.pose();
 
     commands
         .entity(cam_entity)
         .insert(TweenAnim::new(keyframe_tween(
             cam_transform.translation,
-            end_pos,
+            rest.translation,
             cam_transform.rotation,
-            end_rot,
+            rest.rotation,
             CAMERA_ZOOM_DURATION,
         )));
 }
