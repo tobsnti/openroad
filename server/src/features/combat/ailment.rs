@@ -540,13 +540,13 @@ pub(super) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Ailments>().counters.remove(&uid);
 }
 
-/// Hits came upon `uid`, or on the mount under it, `struck` of them unblocked. Any wakes who
-/// sleeps, each unblocked one may wake who is stunned, but neither while it has a bomb, and what
-/// is `magical` in them ends a root [F OpenVSRO, e404152d5].
-pub(super) fn rouse(world: &mut World, uid: u32, struck: u32, magical: bool) {
+/// Hits came upon `uid`, or on the mount under it. Even if all are blocked they wake who sleeps,
+/// and one time in four who is stunned, but neither while it has a bomb. What is `magical` in
+/// them ends a root [F OpenVSRO, e404152d5].
+pub(super) fn rouse(world: &mut World, uid: u32, magical: bool) {
     let uid = world.mover(uid);
     let bomb = running(world, uid).any(|r| matches!(r.kind.effect, Effect::Explodes));
-    let wakes = !bomb && stunned(world, uid) && draws(world, (uid, "wakes"), WAKES, struck);
+    let wakes = !bomb && stunned(world, uid) && draws(world, (uid, "wakes"), WAKES, 1);
     let now = world.steps();
     let Some(sufferer) = world.state_mut::<Ailments>().of.get_mut(&uid) else {
         return;
@@ -893,7 +893,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     }
     let bomb = matches!(state.kind.effect, Effect::Explodes);
     if bomb {
-        rouse(world, uid, 1, true);
+        rouse(world, uid, true);
     }
     let absorption = match target::creature(world, uid) {
         Some(creature) => creature.mag_absorption,

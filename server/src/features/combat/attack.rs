@@ -1074,7 +1074,7 @@ fn strike(
     let struck = toll.counted.struck;
     if walled.is_none() || dealt > 0 {
         let magical = skill.magical || parts.len() > 1;
-        ailment::rouse(world, target, struck, dealt > 0 && magical);
+        ailment::rouse(world, target, dealt > 0 && magical);
     }
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
