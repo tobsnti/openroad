@@ -74,6 +74,11 @@ pub struct BoardFlight {
     then: Option<IntroV2State>,
 }
 
+/// There from the click that ended a flight until its button is up: what the
+/// camera has brought under the pointer is not chosen by that click.
+#[derive(Resource)]
+pub struct SpentClick;
+
 /// Stands on the stage or over it with the lineup, and goes with it.
 #[derive(Component)]
 pub struct StageProp;
@@ -404,6 +409,9 @@ pub fn skip_flight(
     if !clicked && !pressed {
         return;
     }
+    if clicked {
+        commands.insert_resource(SpentClick);
+    }
     camera.skip();
     let Some(mut board) = board else {
         return;
@@ -416,6 +424,13 @@ pub fn skip_flight(
     if board.then == Some(IntroV2State::CharacterCreate) {
         // the dark half of the fade is over
         commands.run_system_cached(brighten::<255, 1000>);
+    }
+}
+
+/// The release is a click for picking before this runs, so that one is spent too.
+pub fn forget_spent_click(buttons: Res<ButtonInput<MouseButton>>, mut commands: Commands) {
+    if !buttons.pressed(MouseButton::Left) {
+        commands.remove_resource::<SpentClick>();
     }
 }
 
@@ -691,6 +706,7 @@ fn on_idol_clicked(
     idols: Query<&Idol>,
     state: Res<State<IntroV2State>>,
     flight: Option<Res<BoardFlight>>,
+    spent: Option<Res<SpentClick>>,
     tables: Res<Tables>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
@@ -703,6 +719,7 @@ fn on_idol_clicked(
     let char_data = &tables.character_data;
     if *state.get() != IntroV2State::RegionSelect
         || flight.is_some()
+        || spent.is_some()
         || click.button != PointerButton::Primary
     {
         return;
@@ -863,13 +880,22 @@ pub fn despawn_loading_cut(cuts: Query<Entity, With<CreationLoadingCut>>, mut co
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::NormalizedRenderTarget;
     use bevy::ecs::system::RunSystemOnce;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::events::Pointer;
+    use bevy::picking::pointer::{Location, PointerId};
 
     use super::*;
     use crate::assets::char_select_scene::CameraShot;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::plugins::map::terrain::{Terrain, TerrainId};
+    use crate::scenes::intro_v2::camera_flight::fly_camera;
+    use crate::scenes::intro_v2::character_select::{
+        on_character_clicked, CharacterInfoV2, SelectedCharacterV2,
+    };
     use crate::scenes::loading_screen::DesignFit;
+    use crate::scenes::testing::char_select_ui::dummy_character;
     use std::collections::HashMap;
 
     /// The picture is 4:3 and the window seldom is, so something has to lie over what is left of
@@ -894,54 +920,61 @@ mod tests {
         assert!(fits.iter(world).any(|fit| *fit == DesignFit::COVER));
     }
 
-    /// Skipped on its second frame, the way home ends as after all its seconds;
-    /// the press that sent it off does not skip it.
-    #[test]
-    fn a_skipped_flight_ends_like_a_whole_one() {
-        let shot = |x: f32| CameraShot {
+    fn shot(x: f32) -> CameraShot {
+        CameraShot {
             point: Vec3::X * x,
             pitch: 0.2,
             yaw: 1.0,
             distance: 30.0,
-        };
-        let end = |skipped: bool| {
-            let mut app = App::new();
-            app.add_plugins(sro_ui::fade::FadePlugin)
-                .init_resource::<Time>()
-                .init_resource::<ButtonInput<KeyCode>>()
-                .init_resource::<ButtonInput<MouseButton>>()
-                .init_resource::<EscConsumed>()
-                .init_resource::<EnterConsumed>()
-                .init_resource::<NextState<IntroV2State>>()
-                .add_systems(
-                    Update,
-                    (
-                        (|| false).pipe(skip_flight),
-                        crate::scenes::intro_v2::camera_flight::fly_camera,
-                        land,
-                    )
+        }
+    }
+
+    /// The camera and a title on a way of five seconds.
+    fn on_the_way(then: Option<IntroV2State>) -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.add_plugins(sro_ui::fade::FadePlugin)
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<EscConsumed>()
+            .init_resource::<EnterConsumed>()
+            .init_resource::<NextState<IntroV2State>>()
+            .add_systems(
+                Update,
+                (
+                    ((|| false).pipe(skip_flight), fly_camera, land)
                         .chain()
                         .run_if(any_with_component::<CameraFlight>),
-                );
-            let world = app.world_mut();
-            let eye = world
-                .spawn((CinematicCamera2, Transform::default(), shot(0.0)))
-                .id();
-            let title = world.spawn((SelectTitle, Node::default())).id();
-            world
-                .run_system_once(move |mut commands: Commands, mut camera: LobbyCamera| {
-                    let keys = [(0.0, shot(0.0)), (5.0, shot(9.0))];
-                    let keys = keys.map(|(secs, shot)| FlightKey { secs, shot });
-                    let then = Some(IntroV2State::CharacterList);
-                    fly(&mut commands, &mut camera, keys.into(), 0.0, then);
-                    fade_all(&mut commands, [(title, true)].into_iter(), false, 5.0);
-                })
-                .unwrap();
-            let pass = |app: &mut App, secs: f32| {
-                let mut time = app.world_mut().resource_mut::<Time>();
-                time.advance_by(Duration::from_secs_f32(secs));
-                app.update();
-            };
+                    forget_spent_click.run_if(resource_exists::<SpentClick>),
+                ),
+            );
+        let world = app.world_mut();
+        let eye = (CinematicCamera2, Transform::default(), shot(0.0));
+        let eye = world.spawn(eye).id();
+        let title = world.spawn((SelectTitle, Node::default())).id();
+        world
+            .run_system_once(move |mut commands: Commands, mut camera: LobbyCamera| {
+                let keys = [(0.0, shot(0.0)), (5.0, shot(9.0))];
+                let keys = keys.map(|(secs, shot)| FlightKey { secs, shot });
+                fly(&mut commands, &mut camera, keys.into(), 0.0, then);
+                fade_all(&mut commands, [(title, true)].into_iter(), false, 5.0);
+            })
+            .unwrap();
+        (app, eye, title)
+    }
+
+    fn pass(app: &mut App, secs: f32) {
+        let mut time = app.world_mut().resource_mut::<Time>();
+        time.advance_by(Duration::from_secs_f32(secs));
+        app.update();
+    }
+
+    /// Skipped on its second frame, the way home ends as after all its seconds;
+    /// the press that sent it off does not skip it.
+    #[test]
+    fn a_skipped_flight_ends_like_a_whole_one() {
+        let end = |skipped: bool| {
+            let (mut app, eye, title) = on_the_way(Some(IntroV2State::CharacterList));
             let press = |app: &mut App| {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keys.reset_all();
@@ -972,6 +1005,82 @@ mod tests {
         };
         assert_eq!(end(true), end(false));
         assert_eq!(end(true), (shot(9.0), Visibility::Hidden));
+    }
+
+    /// Neither an idol nor a figure that comes to lie under the pointer, up to and
+    /// with the release. The click after it chooses again.
+    #[test]
+    fn the_click_that_ends_a_flight_chooses_nothing() {
+        let (mut app, eye, _) = on_the_way(None);
+        app.add_message::<InfoTextV2Update>()
+            .add_message::<FadeToBlack>()
+            .init_resource::<Tables>()
+            .init_resource::<WorldOrigin>()
+            .insert_resource(ActiveCharSelectSceneV2(default()));
+        let world = app.world_mut();
+        let idol = world
+            .spawn(Idol(Race::Chinese))
+            .observe(on_idol_clicked)
+            .id();
+        let figure = (Transform::default(), CharacterInfoV2(dummy_character()));
+        let figure = world.spawn(figure).observe(on_character_clicked).id();
+
+        // Without character data an idol only says so.
+        let chosen = |app: &mut App| {
+            let world = app.world_mut();
+            for (state, entity) in [
+                (IntroV2State::RegionSelect, idol),
+                (IntroV2State::CharacterList, figure),
+            ] {
+                world.insert_resource(State::new(state));
+                world.trigger(click_on(entity));
+                world.flush();
+            }
+            let mut said = world.resource_mut::<Messages<InfoTextV2Update>>();
+            let said = said.drain().count() == 1;
+            let selected = world.remove_resource::<SelectedCharacterV2>();
+            [said, selected.is_some()]
+        };
+        let button = |app: &mut App, down: bool| {
+            let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            buttons.clear();
+            if down {
+                buttons.press(MouseButton::Left);
+            } else {
+                buttons.release(MouseButton::Left);
+            }
+        };
+
+        pass(&mut app, 0.1);
+        button(&mut app, true);
+        pass(&mut app, 0.1);
+        assert!(app.world().get::<CameraFlight>(eye).is_none());
+        assert_eq!(chosen(&mut app), [false; 2], "in the same frame");
+        button(&mut app, true);
+        pass(&mut app, 0.1);
+        assert_eq!(chosen(&mut app), [false; 2], "while it is held");
+        button(&mut app, false);
+        assert_eq!(chosen(&mut app), [false; 2], "with the release");
+        pass(&mut app, 0.1);
+        assert_eq!(chosen(&mut app), [true; 2], "with the next click");
+    }
+
+    fn click_on(entity: Entity) -> PointerClick {
+        let nowhere = Location {
+            target: NormalizedRenderTarget::None {
+                width: 1,
+                height: 1,
+            },
+            position: Vec2::ZERO,
+        };
+        PointerClick {
+            entity,
+            pointer: Pointer::new(PointerId::Mouse, nowhere),
+            button: PointerButton::Primary,
+            hit: HitData::new(entity, 0.0, None, None),
+            duration: Duration::ZERO,
+            count: 1,
+        }
     }
 
     /// The regions left behind are done, and the time is up: still it waits for the

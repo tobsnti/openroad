@@ -424,6 +424,8 @@ impl Plugin for IntroV2ScenePlugin {
                         camera_flight::fly_camera,
                     )
                         .chain(),
+                    region_select::forget_spent_click
+                        .run_if(resource_exists::<region_select::SpentClick>),
                     region_select::tick_loading_cut,
                 )
                     .run_if(in_state(SceneState::IntroV2)),
