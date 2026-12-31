@@ -80,6 +80,34 @@ fn a_monster_is_given_back_a_part_of_each_hit() {
     assert_eq!(bitten(PAIN, rides).2, []);
 }
 
+/// One that dies of its own bite lies still for the 5 s that its body stays.
+#[test]
+fn a_monster_that_dies_of_its_own_bite_bites_no_more() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let whole = PAIN.replace("30 30", "100 100");
+    let pain = learn_one(&mut refdata, &whole, false);
+    let (mut world, s, uid, mob) = against(refdata, hero());
+    buffed(&mut world, uid, pain);
+    world.monster_mut(mob).unwrap().hp = 1;
+    world.hurt(uid, mob, 1);
+    let told = over(&mut world, s, 600);
+    let mut told = told.into_iter().map(|(_, packet)| packet);
+    let dies = |packet| match packet {
+        Packet::SkillEvent(SkillEvent::Damage {
+            killing_blow,
+            target,
+            ..
+        }) => killing_blow && target == mob,
+        _ => false,
+    };
+    assert!(told.any(dies));
+    let bites = told.filter(|packet| match packet {
+        Packet::ObjectActionUpdate(ObjectActionUpdate::Success { source, .. }) => *source == mob,
+        _ => false,
+    });
+    assert_eq!(bites.count(), 0);
+}
+
 #[test]
 fn a_character_is_given_back_a_part_of_each_hit() {
     let mut refdata = levels();
