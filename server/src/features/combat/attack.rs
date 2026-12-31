@@ -610,7 +610,7 @@ fn locked(world: &World, uid: u32, cast: &Cast) -> bool {
 /// Whether nothing stands between the character `uid` and `there`: it sees what
 /// it could walk straight up to [F OpenVSRO, e404152d5], and nothing on another
 /// floor.
-fn sees(world: &World, uid: u32, there: Position) -> bool {
+pub(crate) fn sees(world: &World, uid: u32, there: Position) -> bool {
     let ground = &world.refdata().ground;
     let player = world.player(uid).expect("an attacker is a player");
     let here = ground.place(player.walk, player.character.position);

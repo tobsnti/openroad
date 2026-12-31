@@ -17,6 +17,7 @@ mod reward;
 mod rise;
 mod structures;
 mod taxes;
+mod tools;
 mod upgrade;
 mod war;
 mod winch;
