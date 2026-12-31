@@ -1,8 +1,9 @@
 //! Whom of the characters and their pets the player may attack: who wears another cape, or
 //! the suit of the other side of the jobs, is of a guild that the player's is at war with, or
 //! did something to others itself. In the war for a fortress it is the other side. With Alt held
-//! it is everybody else, too, and the player is such a one then. Nobody attacks who is of its
-//! party. That a foe is in a town, the server says. The colour of a name goes by the same.
+//! it is everybody else, too, and the player is such a one then; whom it struck last it strikes
+//! without Alt for a while ([`LastStruck`]). Nobody attacks who is of its party. That a foe is
+//! in a town, the server says. The colour of a name goes by the same.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -14,6 +15,7 @@ use packets::agent::pet::CosKind;
 use packets::agent::spawn_reader::GuildTag;
 
 use crate::plugins::capes::WornCape;
+use crate::plugins::combat::struck::LastStruck;
 use crate::plugins::combat::{AttackOrder, Fallen};
 use crate::plugins::cos::CosEntity;
 use crate::plugins::error_text::Shown;
@@ -95,6 +97,7 @@ pub struct Foes<'w, 's> {
     guilds: Query<'w, 's, &'static GuildTag>,
     marks: Query<'w, 's, &'static Marked>,
     names: Query<'w, 's, &'static DisplayName>,
+    struck: Query<'w, 's, &'static LastStruck, With<Player>>,
     entities: Res<'w, NetworkEntities>,
     roster: Res<'w, GuildRoster>,
     party: Res<'w, PartyRoster>,
@@ -138,9 +141,28 @@ impl Foes<'_, '_> {
         if matches!(kind, Some(RemoteEntity::Monster)) {
             return true;
         }
+        // The animal with the goods of the one struck last is not free with it.
+        let carries = pet.is_some_and(|pet| pet.kind == CosKind::Transport);
+        if !carries && self.was_struck(self.answers_for(who)) {
+            return true;
+        }
         let is_character = pet.is_some() || matches!(kind, Some(RemoteEntity::Player));
         let is_foe = self.is_foe(who);
         is_foe.unwrap_or_else(|| is_character && self.forced())
+    }
+
+    /// Whether the player struck `who` last and may do that again without Alt. In a fight of
+    /// two teams that does not count [F OpenVSRO, e404152d5].
+    fn was_struck(&self, who: Entity) -> bool {
+        let last = self.struck.single().ok();
+        let last = last.and_then(|last| self.entities.get(last.uid));
+        last == Some(who) && self.is_mate(who).is_none()
+    }
+
+    /// Whether `who` is of this guild, or a pet of one who is.
+    pub fn is_of(&self, who: Entity, guild: &str) -> bool {
+        let tag = self.guilds.get(self.answers_for(who));
+        tag.is_ok_and(|tag| tag.name == guild)
     }
 
     /// Whether Alt is held, by which the player attacks who did nothing

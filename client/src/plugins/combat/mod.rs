@@ -18,6 +18,7 @@ mod hit_shakes;
 pub(crate) mod hit_sounds;
 pub(crate) mod leap;
 mod orbs;
+pub(crate) mod struck;
 
 use packets::agent::prelude::{
     ActionKind, AilmentDamage, CharacterDied, DamageContent, EntityLevelUp, EntityStateUpdate,
@@ -318,7 +319,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin))
+        app.add_plugins((orbs::OrbsPlugin, afterimage::plugin, struck::plugin))
             .init_resource::<ActiveAttack>()
             .init_resource::<action_slot::ActionSlot>()
             .add_message::<action_slot::ActionRefused>()
