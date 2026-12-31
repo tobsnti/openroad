@@ -322,7 +322,7 @@ pub(crate) fn within(
     (layer, z, x): (Layer, u16, u16),
     reach: u16,
 ) -> impl Iterator<Item = (Layer, u16, u16)> {
-    let near = move |at: u16| at.saturating_sub(reach)..=at + reach;
+    let near = move |at: u16| at.saturating_sub(reach)..=at.saturating_add(reach);
     near(z).flat_map(move |z| near(x).map(move |x| (layer, z, x)))
 }
 
@@ -546,6 +546,8 @@ mod tests {
             (at(0x8001, 10.0, 10.0), at(0x8001, 10.0, -321.0), false),
             (at(0x8001, 10.0, 10.0), at(0x8002, 10.0, 10.0), false),
             (at(0x8001, 10.0, 10.0), at(0x0001, 10.0, 10.0), false),
+            // Its row is the last that a square can have.
+            (at(0xFFFF, 10.0, 10.0), at(0xFFFF, 10.0, 10.0), true),
         ] {
             assert_eq!(in_sight(a, b), seen, "{a:?} sees {b:?}");
             assert_eq!(seen_from(a).any(|near| near == b), seen);
