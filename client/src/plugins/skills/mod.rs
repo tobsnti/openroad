@@ -40,6 +40,8 @@ mod spine;
 pub mod status;
 pub mod tempo;
 
+pub(crate) use firework::light as light_firework;
+
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
 /// short-lived projectile finds them already resident instead of losing the
 /// async `.bsr` load race (which silently renders nothing).
