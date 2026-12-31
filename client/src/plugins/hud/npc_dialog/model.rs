@@ -69,6 +69,8 @@ pub const MAGIC_OPTION: u8 = 0x20;
 pub const CONSIGNMENT: u8 = 0x23;
 /// The option of the teleporter in the cave of a fortress [F OpenVSRO, e404152d5].
 pub const CAVE_EXIT: u8 = 0x28;
+/// The option of the one in a part of the Forgotten World [F OpenVSRO, e404152d5].
+pub const WORLD_EXIT: u8 = 0x29;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]

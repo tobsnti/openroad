@@ -108,13 +108,14 @@ pub struct ErrorRow {
 }
 
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
-/// 0xB168, an item that is not used, by 0xB04C, and a trade between two players
-/// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
+/// 0xB168, an item that is not used, by 0xB04C, a trade between two players
+/// refused or called off, by 0xB081 to 0xB084 and 0x3088, and the way out of a part of the
+/// Forgotten World, by 0xB51D. The rows are the codes with
 /// a text that our server refuses with what this client can ask for, and the codes of
 /// the job, the trade and the bag that the original has a text for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
-/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x18AB`, `0x1C0D`) have
-/// none in the original either [F OpenVSRO, e404152d5].
+/// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x18AB`, `0x1C0D`, `0x1C10`)
+/// have none in the original either [F OpenVSRO, e404152d5].
 const ITEM_OPERATION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0003,
