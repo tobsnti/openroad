@@ -26,6 +26,8 @@ graphics:
   fireworks: new_year
 hud:
   window_fades: true
+  # the life of the target as a number, too
+  target_percent: true
   # an amber warning, told apart from the quest update
   toast_original_warning_color: false
   # the stat-up button appears only when there are points to spend

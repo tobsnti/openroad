@@ -646,6 +646,10 @@ hud:
   # The original opens and closes them at once; false gives that back. A style
   # key.
   # window_fades: true
+  # The target window says the life of the target in percent: of a monster on
+  # the bar, of a member of your party behind the name. The original has the bar
+  # alone; false gives that back. A style key.
+  # target_percent: true
   # Mini-info low-HP/MP warning overlays (ifplayerminiinfo.txt ids 77/78): the
   # original ships the whole 8-frame animation in data but NO trigger threshold,
   # so this is a knob rather than a constant. 0 (default) keeps them off; e.g.
