@@ -571,11 +571,13 @@ pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
     refdata(tables().map(|table| table.replace(said, instead))).unwrap()
 }
 
-/// The three where the hunts for weasels and for wolves have other code names.
+/// The three where the hunts for weasels and for wolves have other code names. The soldier is
+/// known by that of his quest, so the list names him.
 pub(crate) fn given_named(weasels: &str, wolves: &str) -> RefData {
     let named = |text: &str| text.replace(WEASELS, weasels).replace(WOLVES, wolves);
+    let quests = THREE.replacen("\t-", "\tNPC_CH_SOLDIER_EA1", 1);
     let lists = Lists {
-        quests: &named(THREE),
+        quests: &named(&quests),
         ..Lists::default()
     };
     listed(lists, tables().map(|table| named(&table))).unwrap()
