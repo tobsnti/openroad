@@ -1141,7 +1141,7 @@ mod test {
         assert_eq!(chosen.drain().collect::<Vec<_>>(), [ChooseArena(round)]);
     }
 
-    /// The gate of a town keeps the return point, and the gate of a cave leads back to it.
+    /// The gate of a town keeps the return point, and that of the Thief Town leads there.
     #[test]
     fn a_gate_has_the_lines_of_its_options_about_the_return_point() {
         for (option, line, label) in [

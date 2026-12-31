@@ -1,6 +1,6 @@
 //! The return point of a character, which a gate of a town keeps: a return scroll leads there, and
 //! a dead character gets up there. The gate has a line that makes it the return point, after a
-//! question, and the gate of a cave has one that leads back to it [F OpenVSRO, e404152d5].
+//! question, and the gate of the Thief Town has one that leads there [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use packets::agent::ingame::{TeleportRecallRequest, TeleportRecallResponse, TeleportRequest};
