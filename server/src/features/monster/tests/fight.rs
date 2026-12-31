@@ -324,7 +324,7 @@ fn a_monster_ends_its_blow_before_it_strikes_the_next() {
         let (mut world, cast) = shard(refdata, |_| {}, cast.into());
         let mob = world.monsters().next().expect("it is placed").0;
         let [(watcher, hero), (_, second)] = cast[..] else {
-            unreachable!();
+            panic!("two players");
         };
         let begins = |world: &mut World| {
             (0..450).find_map(|_| {
