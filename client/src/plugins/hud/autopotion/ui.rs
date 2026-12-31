@@ -36,6 +36,8 @@ use crate::plugins::hud::autopotion::model::{
 use crate::plugins::hud::game_window::{self, abs_node, spawn_blacksquare, text_line};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::underbar::model::SLOTS_PER_PAGE;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -53,13 +55,6 @@ const ORIGIN_Y: f32 = game_window::CONTENT_TOP;
 /// (asserted by `outer_window_matches_the_vanilla_window_rect`).
 const CONTENT_W: f32 = OUTER_W - 2.0 * ORIGIN_X;
 const CONTENT_H: f32 = OUTER_H - ORIGIN_Y - game_window::CHROME_PAD - game_window::FRAME_VIS_BOTTOM;
-
-/// Right/top anchor of the (draggable) window on spawn. Ours: vanilla's
-/// `wndpos.dat` slot 8 sample is a left/top pair at 800x600
-/// (`docs/formats/wndpos.md:45`), which this right/top-anchored, 1.5-scaled
-/// shell cannot reuse, and wndpos persistence is not wired up.
-const WINDOW_RIGHT: f32 = 700.0;
-const WINDOW_TOP: f32 = 40.0;
 
 /// Window-space `(x, y, w, h)` from the resinfo file, rebased into the shell's
 /// content space.
@@ -298,12 +293,17 @@ pub fn spawn_autopotion_window(
         camera,
         &title,
         (CONTENT_W, CONTENT_H),
-        (WINDOW_RIGHT, WINDOW_TOP),
+        default(),
         s,
     );
     commands
         .entity(window.root)
-        .insert(ApWindowRoot)
+        .insert((
+            ApWindowRoot,
+            PersistedWindow(WndPosSlot::AutoPotion),
+            // [F OpenVSRO, e404152d5]
+            Stand::Middle,
+        ))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands
