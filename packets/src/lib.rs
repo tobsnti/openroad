@@ -501,6 +501,10 @@ packets! {
     0x751D => WorldExitRequest { c2s, rate: Action },
     0xB51D => WorldExitResponse { s2c },
 
+    // Who of a party can come into it (agent/party_call.rs).
+    0x7519 => PartyCallListRequest { c2s, rate: Action },
+    0xB519 => PartyCallListResponse { s2c },
+
     // Teleport recall point (0x7059 verified from the original's builder,
     // 0xB059 from the original's reader).
     0x7059 => TeleportRecallRequest { c2s, rate: Action },

@@ -5,6 +5,7 @@ mod gates;
 mod holes;
 mod layers;
 mod loading;
+mod party_call;
 mod recall;
 mod scroll;
 mod teleport;

@@ -32,6 +32,7 @@ pub mod market;
 pub mod murder;
 pub mod name_flags;
 pub mod party;
+pub mod party_call;
 pub mod penalty;
 pub mod pet;
 pub mod quest;
@@ -92,6 +93,7 @@ pub mod prelude {
     pub use crate::agent::murder::*;
     pub use crate::agent::name_flags::*;
     pub use crate::agent::party::*;
+    pub use crate::agent::party_call::*;
     pub use crate::agent::penalty::*;
     pub use crate::agent::pet::*;
     pub use crate::agent::quest::*;

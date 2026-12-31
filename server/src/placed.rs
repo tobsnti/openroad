@@ -237,6 +237,8 @@ const GUIDE: u8 = 0x1E;
 /// The manager of the Battle Arena.
 pub(crate) const ARENA: u8 = SelectEntityResponse::ARENA;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
+/// Calls a party into a part of the Forgotten World.
+pub(crate) const PARTY_CALL: u8 = 0x27;
 /// Leads out of the cave of a fortress.
 pub(crate) const CAVE_EXIT: u8 = 0x28;
 /// Leads out of a part of the Forgotten World.
@@ -289,6 +291,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
+    }
+    if name.contains("NPC_FWORLD_RECALL_PARTY") {
+        options.push(PARTY_CALL);
     }
     if name == "NPC_SIEGE_DUNGEON_TELEPORT" {
         options.push(CAVE_EXIT);

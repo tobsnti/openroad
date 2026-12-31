@@ -13,7 +13,7 @@ Cross-checked both ways:
   **artefacts**: the constants never appear in those bodies, the operands are
   function-internal jump targets. The real neighbours are `0x70B1` and `0x7063`.
 
-**69 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
+**67 opcodes below appear in neither** `docs/protocol/opcodes.md` nor its prose. That is the
 unexplored surface, not a defect list: an opcode the original dispatches may still be dead in
 practice.
 
@@ -25,7 +25,7 @@ routing, is not encoded the way our three-space reading of the numbers suggests.
 
 ### Where to start
 
-None of the 69 has captured frames in `packet_dump/`. Grouped by high byte:
+None of the 67 has captured frames in `packet_dump/`. Grouped by high byte:
 
 - **0x0Fxx** (2): `0x0FFC`, `0x0FFD`
 - **0x20xx** (1): `0x2000`
@@ -38,10 +38,10 @@ None of the 69 has captured frames in `packet_dump/`. Grouped by high byte:
 - **0x71xx** (6): `0x7118`, `0x7119`, `0x7121`, `0x715F`, `0x7160`, `0x716A`
 - **0x73xx** (1): `0x7303`
 - **0x74xx** (2): `0x747F`, `0x74A9`
-- **0x75xx** (4): `0x7518`, `0x7519`, `0x751A`, `0x751C`
+- **0x75xx** (3): `0x7518`, `0x751A`, `0x751C`
 - **0xB0xx** (5): `0xB03F`, `0xB04F`, `0xB0C0`, `0xB0D8`, `0xB0ED`
 - **0xB1xx** (6): `0xB118`, `0xB119`, `0xB121`, `0xB15F`, `0xB160`, `0xB16A`
-- **0xB5xx** (3): `0xB519`, `0xB51A`, `0xB51C`
+- **0xB5xx** (2): `0xB51A`, `0xB51C`
 
 Handler addresses are deliberately not published here; they live in the local RE notes, the
 same way the rest of the decompiler material does (`CONTRIBUTING.md` on the retired knowledge
