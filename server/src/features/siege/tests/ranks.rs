@@ -25,7 +25,7 @@ fn ranked() -> RefData {
 }
 
 /// The character of `session` kills `uid`, whom one blow is enough for.
-fn slays(world: &mut World, session: SessionId, uid: u32) {
+pub(super) fn slays(world: &mut World, session: SessionId, uid: u32) {
     let own = world.uid(session).unwrap();
     let own = &mut world.player_mut(own).unwrap().character;
     *own = armed(own.clone());
