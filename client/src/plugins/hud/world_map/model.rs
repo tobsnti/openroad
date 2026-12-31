@@ -265,6 +265,15 @@ pub fn player_global_xz(origin: &WorldOrigin, transform: &Transform) -> (f32, f3
     (-sro.x, sro.z)
 }
 
+/// How far the arrow of one that stands as `transform` is turned on a map. The art points east,
+/// and the angle in server space (0 = east, counterclockwise looking down with north up) is
+/// negated, because UI rotation runs clockwise on screen (y down).
+pub fn arrow_turn(transform: &Transform) -> Rot2 {
+    // the model faces -Z at identity; un-mirror render X into server space
+    let facing = transform.rotation * Vec3::NEG_Z;
+    Rot2::radians(-facing.z.atan2(-facing.x))
+}
+
 /// Build the static location markers from the teleporter table (#71).
 ///
 /// Idea: the world map's marker layer has always been renderable but had no

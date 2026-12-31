@@ -42,7 +42,8 @@ use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::HudLayouts;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::world_anchor::move_ui_node;
-use crate::plugins::hud::world_map::model::{MapMarkers, MarkerKind};
+use crate::plugins::hud::world_map::model::{arrow_turn, MapMarkers, MarkerKind};
+use crate::plugins::hud::world_map::ui::on_map;
 use crate::plugins::net::entities::{DisplayName, RemoteEntity, UniqueMonster};
 use crate::plugins::player::Player;
 use crate::plugins::stealth::{Look, Stealth};
@@ -242,6 +243,16 @@ impl MinimapState {
     fn zoom_by(&mut self, steps: isize) {
         let idx = self.zoom_idx.saturating_add_signed(steps);
         self.zoom_idx = idx.min(ZOOM_LEVELS.len() - 1);
+    }
+
+    /// Where in the [`MinimapMarkerLayer`] a sign of the size `side` has its middle, for a place
+    /// that is `away` from the player to the east and to the north: at the rim if the map does
+    /// not reach there.
+    pub fn sign_place(&self, away: Vec2, side: f32) -> (Val, Val) {
+        let h = VIEWPORT_RECT.2 / 2.0;
+        let from_middle = Vec2::new(away.x, -away.y) * ZOOM_LEVELS[self.zoom_idx] / REGION_SIZE;
+        let at = h + from_middle.clamp_length_max(h - side / 2.0);
+        on_map(at, Vec2::new(MARKER_LAYER_RECT.2, MARKER_LAYER_RECT.3))
     }
 }
 
@@ -1061,10 +1072,7 @@ pub fn update_minimap_area_name(
     }
 }
 
-/// Rotate the center arrow to the player's heading. The arrow art points east
-/// at zero rotation; `phi` is the server-space heading angle (0 = east,
-/// counterclockwise looking down with north up), negated because UI rotation
-/// runs clockwise on screen (y down).
+/// Rotate the center arrow to the player's heading.
 pub fn update_minimap_arrow(
     player: Query<&Transform, With<Player>>,
     mut arrows: Query<&mut UiTransform, With<MinimapArrow>>,
@@ -1072,10 +1080,7 @@ pub fn update_minimap_arrow(
     let Ok(player_tf) = player.single() else {
         return;
     };
-    // the model faces -Z at identity; un-mirror render X into server space
-    let facing = player_tf.rotation * Vec3::NEG_Z;
-    let phi = facing.z.atan2(-facing.x);
-    let rotation = Rot2::radians(-phi);
+    let rotation = arrow_turn(player_tf);
     for mut ui_transform in arrows.iter_mut() {
         if ui_transform.rotation != rotation {
             ui_transform.rotation = rotation;
