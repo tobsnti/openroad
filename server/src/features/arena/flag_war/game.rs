@@ -15,9 +15,9 @@ use packets::agent::flagwar::{FlagWarNotice, FlagWarUpdate};
 use packets::Packet;
 
 use super::{notify, packet};
-use crate::features::arena::api::Teams;
+use crate::features::arena::battle::Teams;
+use crate::features::arena::matches::{self, Kit, News, Rules};
 use crate::features::inventory::api::{stow, tell_given, GIVEN};
-use crate::features::matches::api::{self as matches, Kit, News, Rules};
 use crate::layer::Layer;
 use crate::registrar::{Death, Registrar};
 use crate::sight;
@@ -31,6 +31,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_death(foe_fell);
     r.on_select(clicked);
     r.on_zone(at_gate);
+    r.earned_buffs(KIT.buffs, matches::carried);
     r.on_close(|world, layer| {
         world.state_mut::<Games>().0.remove(&layer);
     });
@@ -60,7 +61,7 @@ const GATES: [(&str, u32); 2] = [
 const KIT: Kit = Kit {
     poles: [[23_924, 23_925], [23_922, 23_923], [23_926, 23_927]],
     flag: 23_928,
-    skill: 30_613,
+    buffs: &[30_613],
     tells,
 };
 const KEY: u32 = 23_921;

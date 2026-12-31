@@ -6,13 +6,16 @@
 //! known by its layer, and who is in it by the id in the store: a teleport gives a character a new
 //! unique id.
 
-pub(crate) mod api;
 mod fight;
 mod flags;
 
+pub(super) use self::fight::{
+    close, gather, inside, leave, members, near, open, runs, side, tell, Rules,
+};
+pub(super) use self::flags::{carried, placed, raise, reaches, Kit, News};
 use crate::registrar::Registrar;
 
-pub(crate) fn register(r: &mut Registrar) {
+pub(super) fn register(r: &mut Registrar) {
     fight::register(r);
     flags::register(r);
 }

@@ -6,7 +6,7 @@ use packets::Packet;
 
 use super::{game, notify};
 use crate::clock::unix_now;
-use crate::features::arena::api::{draw, highest, may_come};
+use crate::features::arena::battle::{draw, highest, may_come};
 use crate::registrar::Registrar;
 use crate::tick::{self, Stage, STEPS_PER_SECOND};
 use crate::world::{Reason, SessionId, World};
