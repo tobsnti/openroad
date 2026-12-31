@@ -9,19 +9,21 @@
 //!           [--host 127.0.0.1] [--port 4011] [--first K] [--prefix schwarm]
 //!           [--hold SECONDS] [--pause-ms 50] [--admin SOCKET]
 //! swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json
+//! swarm welt --scene FILE [--vorlage FILE] > world.json
 //! ```
 //! It logs in the accounts of the world file the server got (`accounts.rs`), one
 //! every `--pause-ms` (20 a second: the handshake has a time limit), lets them
 //! act for `--hold` seconds after the last one and prints one line a second:
 //! bots in the world, failures, packets and bytes in and out, and in a fight how
 //! many of each side stand. Bots that hunt learn from the server's admin socket
-//! where the monsters are, and those that play a match who is in which team. A
-//! SIGTERM ends it.
+//! where the monsters are, those that play a match who is in which team, and
+//! those that have a job where they are themselves. A SIGTERM ends it.
 
 mod ablauf;
 mod accounts;
 mod bot;
 mod fight;
+mod jobs;
 mod link;
 mod matches;
 mod probe;
@@ -38,6 +40,7 @@ use ablauf::{Board, Runner};
 use accounts::Account;
 use bot::{Bot, Timings};
 use fight::{Field, Fighter, Rules};
+use jobs::{Jobs, Trader};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
@@ -77,13 +80,15 @@ struct Options {
     admin: Option<String>,
     /// What the bots of an ablauf know of each other.
     board: Option<Arc<Board>>,
+    /// What the bots with a job share.
+    jobs: Option<Arc<Jobs>>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
     let mut host: IpAddr = "127.0.0.1".parse().expect("a literal");
     let (mut port, mut bots, mut first, mut hold, mut pause) =
-        (4011u16, 1usize, 0usize, 10u64, 50u64);
-    let (mut welt, mut prefix, mut admin) = (None, "schwarm".to_owned(), None);
+        (4011u16, None, 0usize, 10u64, 50u64);
+    let (mut welt, mut prefix, mut admin) = (None, None, None);
     let mut scene = SCENES[0].1.to_owned();
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -96,12 +101,12 @@ fn options(args: &[String]) -> Result<Options, String> {
                     .map_err(|_| format!("--host: {value} is no address"))?
             }
             "--port" => port = value.parse().map_err(bad)?,
-            "--bots" => bots = value.parse().map_err(bad)?,
+            "--bots" => bots = Some(value.parse().map_err(bad)?),
             "--first" => first = value.parse().map_err(bad)?,
             "--hold" => hold = value.parse().map_err(bad)?,
             "--pause-ms" => pause = value.parse().map_err(bad)?,
             "--welt" => welt = Some(value.clone()),
-            "--prefix" => prefix = value.clone(),
+            "--prefix" => prefix = Some(value.clone()),
             "--admin" => admin = Some(value.clone()),
             "--verhalten" => {
                 let known = SCENES.iter().find(|(name, _)| name == value);
@@ -121,6 +126,10 @@ fn options(args: &[String]) -> Result<Options, String> {
     let welt = welt.ok_or("--welt <fixture.json> is needed: the accounts come from it")?;
     let text = std::fs::read_to_string(&welt).map_err(|e| format!("{welt}: {e}"))?;
     let fixture = serde_json::from_str(&text).map_err(|e| format!("{welt}: {e}"))?;
+    let scene = Scene::parse(&scene)?;
+    let crowd = scene.jobs.as_ref().map(jobs::Rules::crowd);
+    let (all_bots, all_prefixes) = crowd.unwrap_or((1, "schwarm".to_owned()));
+    let (bots, prefix) = (bots.unwrap_or(all_bots), prefix.unwrap_or(all_prefixes));
     let all = accounts::from_fixture(&fixture, &prefix)?;
     let accounts: Vec<Account> = all.into_iter().skip(first).take(bots).collect();
     if accounts.len() < bots {
@@ -129,16 +138,19 @@ fn options(args: &[String]) -> Result<Options, String> {
             accounts.len()
         ));
     }
-    let scene = Scene::parse(&scene)?;
     if admin.is_none() && scene.fight.as_ref().is_some_and(Rules::hunts) {
         return Err("--admin <socket> is needed: it knows the monsters to hunt".to_owned());
     }
     if admin.is_none() && scene.fight.as_ref().is_some_and(Rules::has_teams) {
         return Err("--admin <socket> is needed: it knows who is in which team".to_owned());
     }
+    if admin.is_none() && scene.jobs.is_some() {
+        return Err("--admin <socket> is needed: it knows where everybody is".to_owned());
+    }
     let field = scene.fight.as_ref();
     let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));
     let board = (!scene.ablauf.is_empty()).then(|| Arc::new(Board::new(accounts.len())));
+    let jobs = scene.jobs.as_ref().map(|rules| Arc::new(Jobs::new(rules)));
     Ok(Options {
         address: SocketAddr::new(host, port),
         accounts,
@@ -148,6 +160,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         field,
         admin,
         board,
+        jobs,
     })
 }
 
@@ -185,6 +198,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     bot.fighter = fight.and_then(|(rules, field)| Fighter::new(rules, field, number, account));
     let board = options.board.as_ref();
     bot.ablauf = board.map(|board| Runner::new(scene, board, number, &bot.name));
+    let jobs = options.jobs.as_ref();
+    bot.trader = jobs.and_then(|jobs| Trader::new(jobs, number, account));
     if let Err(why) = bot.start(scene) {
         fail(stats, &bot.name, why);
     }
@@ -269,6 +284,14 @@ fn run(options: Options) {
             }
         });
     }
+    if let Some((jobs, admin)) = options.jobs.clone().zip(options.admin.clone()) {
+        let stats = Arc::clone(&stats);
+        std::thread::spawn(move || {
+            if let Err(why) = jobs.watch(&admin) {
+                fail(&stats, "the jobs", why);
+            }
+        });
+    }
     let mut threads = Vec::new();
     let pause = options.pause;
     for number in 0..bots {
@@ -283,6 +306,9 @@ fn run(options: Options) {
     }
     if let Some(board) = &options.board {
         board.print(&options.scene);
+    }
+    if let Some(jobs) = &options.jobs {
+        jobs.print();
     }
     let _ = report;
     let failures = stats.failures.lock().expect("failures");
@@ -341,6 +367,7 @@ fn main() {
         _ => {
             eprintln!("usage: swarm run --welt <fixture.json> [--bots N] [--verhalten platz | --scene FILE] [--host H] [--port P] [--first K] [--prefix P] [--hold S] [--pause-ms MS]");
             eprintln!("       swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json");
+            eprintln!("       swarm welt --scene FILE [--vorlage FILE] > world.json");
             std::process::exit(2);
         }
     }

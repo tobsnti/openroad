@@ -13,6 +13,7 @@
 //! ([`Board`]). Asked into a party a bot says yes, to any other question no.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -156,9 +157,34 @@ pub struct Board {
 
 /// The times of the steps that were done, and how often each other end came.
 #[derive(Default)]
-struct Count {
+pub struct Count {
     done: Vec<Duration>,
     not_done: BTreeMap<String, u64>,
+}
+
+impl Count {
+    pub fn add(&mut self, how: Result<Duration, String>) {
+        match how {
+            Ok(took) => self.done.push(took),
+            Err(why) => *self.not_done.entry(why).or_default() += 1,
+        }
+    }
+}
+
+impl fmt::Display for Count {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut ms: Vec<u128> = self.done.iter().map(Duration::as_millis).collect();
+        ms.sort_unstable();
+        let at = |share: usize| ms.get(ms.len().saturating_sub(1) * share / 100).copied();
+        write!(
+            f,
+            "done {} (ms p50 {} p99 {}) not done {:?}",
+            ms.len(),
+            at(50).unwrap_or(0),
+            at(99).unwrap_or(0),
+            self.not_done
+        )
+    }
 }
 
 impl Board {
@@ -171,27 +197,13 @@ impl Board {
 
     fn count(&self, role: usize, step: usize, how: Result<Duration, String>) {
         let mut counts = self.counts.lock().expect("counts");
-        let count = counts.entry((role, step)).or_default();
-        match how {
-            Ok(took) => count.done.push(took),
-            Err(why) => *count.not_done.entry(why).or_default() += 1,
-        }
+        counts.entry((role, step)).or_default().add(how);
     }
 
     /// One line for each step that ran.
     pub fn print(&self, scene: &Scene) {
         for (&(role, step), count) in self.counts.lock().expect("counts").iter() {
-            let mut ms: Vec<u128> = count.done.iter().map(Duration::as_millis).collect();
-            ms.sort_unstable();
-            let at = |share: usize| ms.get(ms.len().saturating_sub(1) * share / 100).copied();
-            println!(
-                "ablauf {} step {step}: done {} (ms p50 {} p99 {}) not done {:?}",
-                scene.ablauf[role].name,
-                ms.len(),
-                at(50).unwrap_or(0),
-                at(99).unwrap_or(0),
-                count.not_done
-            );
+            println!("ablauf {} step {step}: {count}", scene.ablauf[role].name);
         }
     }
 }

@@ -25,6 +25,7 @@ use packets::Packet;
 use crate::ablauf::Runner;
 use crate::accounts::{Account, Place};
 use crate::fight::Fighter;
+use crate::jobs::Trader;
 use crate::link::{Link, LinkError};
 use crate::probe::{self, Probe};
 use crate::scene::{Action, CueAction, Rng, Scene, Start};
@@ -63,6 +64,8 @@ pub struct Bot {
     pub fighter: Option<Fighter>,
     /// Its part in the scene's ablauf.
     pub ablauf: Option<Runner>,
+    /// Its job.
+    pub trader: Option<Trader>,
     rng: Rng,
     sitting: bool,
     chat_index: u8,
@@ -265,6 +268,7 @@ impl Bot {
             quiet: (0, Instant::now()),
             fighter: None,
             ablauf: None,
+            trader: None,
             timings: Timings {
                 gateway: gateway_time,
                 agent: agent_time,
@@ -295,6 +299,9 @@ impl Bot {
                     }
                     if let Some(ablauf) = &mut self.ablauf {
                         ablauf.hear(Instant::now(), opcode, &data);
+                    }
+                    if let Some(trader) = &mut self.trader {
+                        trader.hear(Instant::now(), opcode, &data);
                     }
                     match opcode {
                         PET_DATA if data.len() >= 4 => {
@@ -375,8 +382,9 @@ impl Bot {
         ready: Option<Instant>,
     ) -> Result<(), String> {
         let signal = self.signal(scene, ready);
-        let frames = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
-        for packet in frames {
+        let fights = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
+        let trades = self.trader.iter_mut().flat_map(|t| t.act(now, signal));
+        for packet in fights.chain(trades) {
             send(&mut self.link, packet)?;
         }
         Ok(())

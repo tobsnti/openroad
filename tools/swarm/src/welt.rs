@@ -7,13 +7,15 @@
 //! squares of the server's sight, `--per-square` to a square, the squares in a
 //! block around the template's character: two to a square is a town spread out,
 //! all in one square a crowd in which everyone sees everyone.
+//! With `--scene` they are those who have a job in it (`jobs.rs`).
 
 use serde_json::{json, Value};
 
 use packets::region::{region_id, sector, REGION_SIZE};
 
 use crate::accounts::{place, Place};
-use crate::scene::Rng;
+use crate::jobs::Rules;
+use crate::scene::{Rng, Scene};
 
 /// The side of a square of the server's sight, in the game's units (`SIDE`,
 /// `server/src/sight.rs`).
@@ -23,10 +25,11 @@ pub struct Options {
     bots: usize,
     per_square: usize,
     template: Option<String>,
+    jobs: Option<Rules>,
 }
 
 pub fn options(args: &[String]) -> Result<Options, String> {
-    let (mut bots, mut per_square, mut template) = (None, 2, None);
+    let (mut bots, mut per_square, mut template, mut jobs) = (None, 2, None, None);
     let mut it = args.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -39,17 +42,23 @@ pub fn options(args: &[String]) -> Result<Options, String> {
             "--bots" => bots = Some(number()?),
             "--per-square" => per_square = number()?,
             "--vorlage" => template = Some(value.clone()),
+            "--scene" => {
+                let text = std::fs::read_to_string(value).map_err(|e| format!("{value}: {e}"))?;
+                jobs = Some(Scene::parse(&text)?.jobs.ok_or(format!("{value} has no jobs"))?);
+            }
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
     if per_square == 0 {
         return Err("--per-square is 1 or more".to_owned());
     }
-    let bots = bots.ok_or("--bots N is needed")?;
+    let crowd = jobs.as_ref().map(|jobs| jobs.crowd().0);
+    let bots = bots.or(crowd).ok_or("--bots N or --scene FILE is needed")?;
     Ok(Options {
         bots,
         per_square,
         template,
+        jobs,
     })
 }
 
@@ -69,6 +78,10 @@ pub fn build(options: &Options) -> Result<Value, String> {
     let entries = world
         .as_object_mut()
         .ok_or("the template is not a JSON object")?;
+    if let Some(jobs) = &options.jobs {
+        entries.extend(jobs.people());
+        return Ok(world);
+    }
     let width = options.bots.to_string().len().max(3);
     let spots = spots(centre, options.bots, options.per_square);
     for (n, (region, x, z)) in (1usize..).zip(spots) {
@@ -135,6 +148,7 @@ mod tests {
             bots,
             per_square,
             template: None,
+            jobs: None,
         };
         build(&options).unwrap()
     }
