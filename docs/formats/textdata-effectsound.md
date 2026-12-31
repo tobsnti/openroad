@@ -115,7 +115,12 @@ the animation, as for a hit.
 
 Every other handle is silent, among them two that many models have: `SND_RUN` and
 `SND_WALK` without a number. So is an address without a row: a glaive has none for
-`SND_SWING1`, and its plain blow makes no sound. Every ground is `DIRT` so far.
+`SND_SWING1`, and its plain blow makes no sound.
+
+The ground is that of the tile the player stands on
+([`nvm-jmxvnvm.md`](nvm-jmxvnvm.md#tilemap)), and `DIRT` on what is not the terrain, such
+as a bridge. All 14 grounds have their rows; `DEEPWATER`, `ASHFIELD`, `METAL`, `WOOD` and
+`CLOUD` have no tile in this build.
 
 ## Verified against the running client
 

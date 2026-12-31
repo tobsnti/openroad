@@ -192,6 +192,14 @@ pub struct WorldSound {
     pub volume: f32,
 }
 
+/// A foot of `who` comes down, as the clip of its `body` says.
+#[derive(Message)]
+pub struct Footfall {
+    pub who: Entity,
+    pub body: Entity,
+    pub is_right: bool,
+}
+
 /// A sound that wants one of the [`MAX_ANIMATION_SOUNDS`] voices.
 enum Sound<'a> {
     Playing(Entity),
@@ -278,6 +286,7 @@ impl Plugin for AnimationSoundsPlugin {
             .after(AnimationSystems)
             .before(TransformSystems::Propagate);
         app.add_message::<WorldSound>()
+            .add_message::<Footfall>()
             .add_systems(Startup, spawn_ear)
             .add_systems(Update, follow_distance)
             .add_systems(PostUpdate, sounds)

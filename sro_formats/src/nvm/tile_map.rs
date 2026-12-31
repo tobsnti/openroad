@@ -9,7 +9,8 @@ const TILE_MAP_SIZE: usize = 96 * 96;
 pub struct Tile {
     pub cell_id: u32,
     pub flag: u16,
-    texture_id: i16,
+    /// Its number in `tile2d.ifo`.
+    pub texture_id: u16,
 }
 
 #[cfg(test)]
@@ -47,6 +48,16 @@ impl TileMap {
     /// The quad cell the 20-unit tile covering a region-local position belongs
     /// to. `None` outside the 96x96 grid or without a tile map.
     pub fn cell_id_at(&self, local: Vec2) -> Option<u32> {
+        self.at(local).map(|tile| tile.cell_id)
+    }
+
+    /// The texture of the 20-unit tile covering a region-local position. `None`
+    /// outside the 96x96 grid or without a tile map.
+    pub fn texture_at(&self, local: Vec2) -> Option<u16> {
+        self.at(local).map(|tile| tile.texture_id)
+    }
+
+    fn at(&self, local: Vec2) -> Option<&Tile> {
         let (x, z) = (
             (local.x / 20.0).floor() as i32,
             (local.y / 20.0).floor() as i32,
@@ -54,7 +65,7 @@ impl TileMap {
         if !(0..96).contains(&x) || !(0..96).contains(&z) {
             return None;
         }
-        self.0.get((z * 96 + x) as usize).map(|t| t.cell_id)
+        self.0.get((z * 96 + x) as usize)
     }
 }
 
@@ -64,7 +75,7 @@ impl From<&mut Cursor<&[u8]>> for TileMap {
         for _ in 0..TILE_MAP_SIZE {
             let cell_id = cursor.get_u32_le(); // The `QuadCell` this `Tile` belongs to
             let flag = cursor.get_u16_le(); // 1 = Blocked, everything else is kinda unknown. Split into 2 bytes?
-            let texture_id = cursor.get_i16_le(); // ID from TextureIndex (Tile2D.ifo) (replaced at runtime with SoundFlag for foot-step sounds)
+            let texture_id = cursor.get_u16_le();
             tile_map.push(Tile {
                 cell_id,
                 flag,
@@ -72,5 +83,21 @@ impl From<&mut Cursor<&[u8]>> for TileMap {
             });
         }
         Self(tile_map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_has_its_texture() {
+        let mut tiles = vec![Tile::new(0); TILE_MAP_SIZE];
+        tiles[2 * 96 + 1].texture_id = 40_000;
+        let tiles = TileMap(tiles);
+        let texture_at = |x, z| tiles.texture_at(Vec2::new(x, z));
+        assert_eq!(texture_at(39.0, 40.0), Some(40_000));
+        assert_eq!(texture_at(40.0, 40.0), Some(0));
+        assert_eq!(texture_at(-1.0, 40.0), None);
     }
 }

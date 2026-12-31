@@ -29,15 +29,17 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::Rng;
 
-use super::{Hearing, SoundDistanceFactor, WorldSound};
+use super::{Footfall, Hearing, SoundDistanceFactor, WorldSound};
+use crate::assets::ifo::tile::TileType;
 use crate::assets::textdata::effectsound::SoundAddress;
-use crate::commands::{AnimationLibrary, AnimationSounds};
+use crate::commands::{AnimationLibrary, AnimationSounds, ANIM_EVENT_STEP};
 use crate::plugins::animation_culling::PausedAnimationGraph;
 use crate::plugins::audio_events::pick_variant;
 use crate::plugins::combat::hit_sounds::{Fighter, PLAYER};
 use crate::plugins::combat::DamagePopup;
 use crate::plugins::dynamic_resource_loader::HeldWeapon;
 use crate::plugins::hud::head::{Head, ModelHeight};
+use crate::plugins::nav::ground::Ground;
 use crate::plugins::net::entities::CharacterRef;
 use crate::plugins::player::OneShotAttack;
 use crate::plugins::skills::cast::SkillSwingStarted;
@@ -56,6 +58,8 @@ const GIANT: f32 = 200.0;
 pub struct AnimationSoundCursor {
     node: Option<AnimationNodeIndex>,
     last_ms: u32,
+    /// Whether feet come down in that clip.
+    walks: bool,
 }
 
 /// Whether a track at `key_time_ms` becomes due this frame.
@@ -81,8 +85,8 @@ fn seek_time_ms(active: &ActiveAnimation) -> u32 {
     (active.seek_time().max(0.0) * 1000.0) as u32
 }
 
-/// Fires the tracks of the playing animation whose keytime the playhead
-/// crossed this frame.
+/// Fires the tracks and the steps of the playing animation whose keytime the
+/// playhead crossed this frame.
 #[allow(clippy::type_complexity)]
 pub(super) fn sound_tracks(
     // `Without<PausedAnimationGraph>` is the same distance gate
@@ -107,6 +111,7 @@ pub(super) fn sound_tracks(
     hearing: Hearing,
     mut names: Names,
     mut sounds: MessageWriter<WorldSound>,
+    mut footfalls: MessageWriter<Footfall>,
 ) {
     names.listen();
     for (body, player, library, tracks, mut cursor, seen) in &mut bodies {
@@ -120,15 +125,40 @@ pub(super) fn sound_tracks(
         let previous_ms = (cursor.node == Some(clip.node)).then_some(cursor.last_ms);
         cursor.node = Some(clip.node);
         cursor.last_ms = now_ms;
+        let due = |key_time_ms| sound_track_is_due(previous_ms, now_ms, key_time_ms);
+
+        let walks = clip.events_of_type(ANIM_EVENT_STEP).next().is_some();
+        let stops = std::mem::replace(&mut cursor.walks, walks) && !walks;
+        if !seen.get() {
+            continue;
+        }
+        let feet: Vec<_> = if stops {
+            vec![false, true]
+        } else {
+            let steps = clip.events_of_type(ANIM_EVENT_STEP);
+            let steps = steps.filter(|step| due(step.key_time));
+            steps.map(|step| step.p2 != 0).collect()
+        };
+        if !feet.is_empty() {
+            // Only a player sets down both feet where he stops [F OpenVSRO, e404152d5].
+            let who = names.maker(body);
+            if let Some(who) = who.filter(|who| walks || names.is_player(*who)) {
+                footfalls.write_batch(feet.into_iter().map(|is_right| Footfall {
+                    who,
+                    body,
+                    is_right,
+                }));
+            }
+        }
 
         let tracks = tracks.0.get(&(clip.group.clone(), clip.anim_type));
         let mut crossed = tracks
             .into_iter()
             .flatten()
-            .filter(|track| sound_track_is_due(previous_ms, now_ms, track.key_time_ms))
+            .filter(|track| due(track.key_time_ms))
             .peekable();
         // how far away it is is looked up only for a track that is due
-        if crossed.peek().is_none() || !seen.get() {
+        if crossed.peek().is_none() {
             continue;
         }
         let distance = hearing.of(body).map(|(distance, _)| distance);
@@ -172,6 +202,7 @@ pub(super) struct Names<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
     characters: Query<'w, 's, (), With<CharacterRef>>,
     fighters: Query<'w, 's, (Fighter, Option<&'static HeldWeapon>)>,
+    ground: Ground<'w, 's>,
     clips: Query<'w, 's, Ref<'static, OneShotAttack>>,
     casts: MessageReader<'w, 's, SkillSwingStarted>,
     hits: MessageReader<'w, 's, DamagePopup>,
@@ -218,6 +249,11 @@ impl Names<'_, '_> {
         above.find(|above| self.characters.contains(*above))
     }
 
+    fn is_player(&self, who: Entity) -> bool {
+        let fighter = self.fighters.get(who);
+        fighter.is_ok_and(|(fighter, _)| fighter.is_player())
+    }
+
     /// Where the rows of a track of `who` are, `None` for one that never sounds.
     fn address(&self, who: Entity, name: &str) -> Option<SoundAddress> {
         let (fighter, weapon) = self.fighters.get(who).ok()?;
@@ -236,7 +272,8 @@ impl Names<'_, '_> {
             // Without a number they are silent.
             "SND_WALK" | "SND_RUN" | "SND_SWING_S" if kind == name => return None,
             "SND_WALK" | "SND_RUN" if player => {
-                of(PLAYER).with_events([Some("FIELD"), Some("DIRT"), None])
+                let ground = self.ground.under(who).unwrap_or(TileType::Dirt);
+                of(PLAYER).with_events([Some("FIELD"), Some(ground.name()), None])
             }
             "SND_SWING" if player && fighter.is_berserk() => {
                 let blow = SoundAddress::new(PLAYER, "SND_SWING3");
@@ -288,11 +325,15 @@ mod tests {
 
     use super::*;
     use crate::assets::bsr::resource::SoundModEntry;
+    use crate::assets::ifo::IFOAsset;
+    use crate::assets::nvm::NvmAsset;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::effectsound::EffectSoundTable;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
-    use crate::commands::AnimationLibraryEntry;
+    use crate::commands::{AnimEvent, AnimationLibraryEntry};
     use crate::plugins::combat::hit_sounds::tests::{hit, line};
+    use crate::plugins::nav::ground::tests::spawn_ground;
+    use crate::plugins::nav::NavLocation;
     use crate::plugins::net::entities::{BodyState, RemoteEntity};
     use crate::plugins::player::ClipPriority;
     use crate::plugins::textdata::{ClientCharacterData, ClientEffectSounds, ClientSkillEffects};
@@ -352,8 +393,21 @@ mod tests {
         .add_message::<SkillSwingStarted>()
         .add_message::<DamagePopup>()
         .add_message::<WorldSound>()
+        .add_message::<Footfall>()
+        .init_resource::<Assets<NvmAsset>>()
+        .init_resource::<Assets<IFOAsset>>()
         .add_systems(Update, sound_tracks);
         app
+    }
+
+    fn clip(node: AnimationNodeIndex, events: Vec<AnimEvent>) -> AnimationLibraryEntry {
+        AnimationLibraryEntry {
+            group: String::new(),
+            anim_type: 0,
+            label: String::new(),
+            node,
+            events,
+        }
     }
 
     /// The files that are heard as `who` begins a clip with these tracks.
@@ -361,13 +415,6 @@ mod tests {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node);
-        let clip = AnimationLibraryEntry {
-            group: String::new(),
-            anim_type: 0,
-            label: String::new(),
-            node,
-            events: Vec::new(),
-        };
         let track = |name: &&str| SoundModEntry {
             name: name.to_string(),
             key_time_ms: 0,
@@ -379,7 +426,7 @@ mod tests {
         let body = world.spawn((
             player,
             AnimationLibrary {
-                entries: vec![clip],
+                entries: vec![clip(node, Vec::new())],
             },
             AnimationSounds([((String::new(), 0), tracks)].into()),
             AnimationSoundCursor::default(),
@@ -475,6 +522,58 @@ mod tests {
         let mount = app.world_mut().spawn(ChildOf(tiger)).id();
         let sounds = ["bite.wav", "roar.wav", "howl.wav", "paws.wav"];
         assert_eq!(heard(&mut app, mount, &tracks), sounds);
+    }
+
+    #[test]
+    fn a_step_sounds_like_the_ground() {
+        let mut app = app(&[
+            ("PLAYER SND_RUN1 - FIELD DIRT -", 0, "dirt.wav"),
+            ("PLAYER SND_RUN1 - FIELD SNOW -", 0, "snow.wav"),
+        ]);
+        spawn_ground(&mut app, TileType::Snow);
+        let place = GlobalTransform::from_xyz(-500.0, 0.0, 500.0);
+        let who = (CharacterRef(WOMAN), place, NavLocation::Terrain);
+        let who = app.world_mut().spawn(who).id();
+        assert_eq!(heard(&mut app, who, &["SND_RUN1"]), ["snow.wav"]);
+        // as on a bridge
+        let mut walker = app.world_mut().entity_mut(who);
+        walker.insert(NavLocation::Unresolved);
+        assert_eq!(heard(&mut app, who, &["SND_RUN1"]), ["dirt.wav"]);
+    }
+
+    #[test]
+    fn a_player_sets_down_both_feet_where_he_stops() {
+        let mut app = app(&[]);
+        let mut feet = |kind: RemoteEntity| {
+            let clips = [1, 2].map(AnimationNodeIndex::new);
+            let step = AnimEvent {
+                typ: ANIM_EVENT_STEP,
+                p2: 1,
+                ..default()
+            };
+            let entries = vec![clip(clips[0], vec![step]), clip(clips[1], Vec::new())];
+            let world = app.world_mut();
+            let who = world.spawn((kind, CharacterRef(WOMAN))).id();
+            let body = world.spawn((
+                AnimationPlayer::default(),
+                AnimationLibrary { entries },
+                AnimationSounds(HashMap::new()),
+                AnimationSoundCursor::default(),
+                InheritedVisibility::VISIBLE,
+                ChildOf(who),
+            ));
+            let body = body.id();
+            clips.map(|clip| {
+                let world = app.world_mut();
+                let mut player = world.get_mut::<AnimationPlayer>(body).unwrap();
+                player.stop_all().play(clip);
+                app.update();
+                let mut feet = app.world_mut().resource_mut::<Messages<Footfall>>();
+                feet.drain().map(|foot| foot.is_right).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(feet(RemoteEntity::Player), [vec![true], vec![false, true]]);
+        assert_eq!(feet(RemoteEntity::Monster), [vec![true], vec![]]);
     }
 
     #[test]

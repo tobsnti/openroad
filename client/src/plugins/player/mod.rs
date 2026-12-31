@@ -49,6 +49,7 @@ use crate::util::region::REGION_SIZE;
 pub mod act;
 mod death_model;
 pub mod fade;
+mod footprints;
 pub mod hands;
 mod idle;
 mod ready;
@@ -427,6 +428,7 @@ impl Plugin for PlayerPlugin {
                 body_shape::plugin,
                 death_model::plugin,
                 fade::plugin,
+                footprints::plugin,
                 hands::plugin,
                 idle::plugin,
                 ready::plugin,

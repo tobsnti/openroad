@@ -45,7 +45,11 @@ field.
 
 ## TileMap
 
-The per-tile terrain classification grid for the region.
+The per-tile terrain classification grid for the region: 96 x 96 tiles of 20 units, each
+with the quad cell it belongs to (`u32`), its flags (`u16`, bit 0 = blocked) and its
+texture (`u16`). The texture is a number in `tile2d.ifo`, and the `TileType` it has there
+([`2dti-jmxv2dti.md`](2dti-jmxv2dti.md#tiletype)) is the ground: the step of a player
+sounds like it, and sand and snow keep the print of the foot [F OpenVSRO, e404152d5].
 
 ## HeightMap
 
