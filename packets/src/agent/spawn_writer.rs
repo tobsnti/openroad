@@ -268,6 +268,17 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
             }
             w.u32(*opened_with);
         }
+        // Alive, and everybody's.
+        (SpawnKind::Door { zone, is_open }, RefType::Door) => {
+            let motion = u8::from(*is_open);
+            w.u32(e.unique_id);
+            e.position.serialize_to(&mut w.0);
+            w.bytes(&[1, motion, 0, 1]);
+            w.u32(0);
+            w.u32(0);
+            w.u32(*zone);
+            w.u8(1 + motion);
+        }
         (
             SpawnKind::SiegeStructure {
                 hp,

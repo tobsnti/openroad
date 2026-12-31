@@ -48,6 +48,7 @@ pub mod spirit;
 pub mod stall;
 pub mod stall_network;
 pub mod storage;
+pub mod structure;
 pub mod wait;
 pub mod world_exit;
 
@@ -107,6 +108,7 @@ pub mod prelude {
     pub use crate::agent::stall::*;
     pub use crate::agent::stall_network::*;
     pub use crate::agent::storage::*;
+    pub use crate::agent::structure::*;
     pub use crate::agent::wait::*;
     pub use crate::agent::world_exit::*;
     pub use crate::agent::*;
