@@ -184,6 +184,8 @@ pub(crate) struct Saving {
     names: BTreeMap<String, u32>,
     /// The accounts that are logged in, by their session.
     held: BTreeMap<SessionId, Held>,
+    /// Their sessions, by the account.
+    holders: BTreeMap<AccountId, SessionId>,
     /// The characters the running action may have changed, by uid, and whether
     /// place, HP and MP are reason enough to write them.
     touched: Vec<(u32, bool)>,
@@ -219,6 +221,7 @@ impl Saving {
             store: Some(store),
             orders: Vec::new(),
             held: BTreeMap::new(),
+            holders: BTreeMap::new(),
             touched: Vec::new(),
             storages: Vec::new(),
             passed: Vec::new(),
@@ -239,10 +242,9 @@ impl Saving {
     /// Has the characters written whose turn it is in `step`. Every step has
     /// other ones, so that they do not all come at once.
     pub fn snapshot(&mut self, step: u64, players: &Players) {
-        let due = |uid: &&u32| fires(step + u64::from(**uid), SNAPSHOT_STEPS);
-        for uid in players.keys().filter(due) {
-            self.touched.push((*uid, true));
-        }
+        let due = |uid: &u32| fires(step + u64::from(*uid), SNAPSHOT_STEPS);
+        let uids = players.iter().map(|(uid, _)| *uid);
+        self.touched.extend(uids.filter(due).map(|uid| (uid, true)));
     }
 
     /// For the rows that the running action changed, as they were before it and
@@ -361,18 +363,19 @@ impl Saving {
             storage,
         };
         self.held.insert(session, held);
+        self.holders.insert(account, session);
     }
 
     /// `session` has ended, and its character is written.
     pub fn let_go(&mut self, session: SessionId) {
-        self.held.remove(&session);
+        if let Some(held) = self.held.remove(&session) {
+            self.holders.remove(&held.account);
+        }
     }
 
     /// The session that is logged in to `account`.
     pub fn holder(&self, account: AccountId) -> Option<SessionId> {
-        let mut held = self.held.iter();
-        let holder = held.find(|(_, held)| held.account == account);
-        holder.map(|(session, _)| *session)
+        self.holders.get(&account).copied()
     }
 
     /// Gives `session`'s account a new character, with its id and its items'

@@ -92,6 +92,7 @@ pub struct Registrar {
     selects: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
+    levels: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     suits: Vec<fn(&mut World, u32)>,
     drafts: Vec<Hook>,
@@ -774,6 +775,12 @@ impl Registrar {
     /// a quest gives as they are do not count.
     pub fn on_earn(&mut self, hook: fn(&mut World, uid: u32, points: u32)) {
         self.earns.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that has another level: it rose, or its
+    /// death cost it one. Its client was told.
+    pub fn on_level(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.levels.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that rose above the highest level it
@@ -1609,6 +1616,13 @@ impl World {
     pub(crate) fn earned(&mut self, uid: u32, points: u32) {
         for hook in &self.registrar().earns {
             hook(self, uid, points);
+        }
+    }
+
+    /// Tells the modules that the character `uid` has another level ([`Registrar::on_level`]).
+    pub(crate) fn changed_level(&mut self, uid: u32) {
+        for hook in &self.registrar().levels {
+            hook(self, uid);
         }
     }
 
