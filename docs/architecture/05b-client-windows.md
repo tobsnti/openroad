@@ -58,13 +58,13 @@ that state. Input comes back as one message type, `UiCommand`.
 
 ```mermaid
 sequenceDiagram
-    participant P as "Player"
-    participant W as "Control"
-    participant T as "Translator (command.rs)"
-    participant F as "Feature system"
-    participant N as "Network"
-    participant S as "State resource"
-    participant B as "apply_bind"
+    participant P as Player
+    participant W as Control
+    participant T as Translator (command.rs)
+    participant F as Feature system
+    participant N as Network
+    participant S as State resource
+    participant B as apply_bind
     P->>W: click
     W->>T: Activate or ValueChange
     T->>F: UiCommand (window, control name, cell, kind)
@@ -77,7 +77,7 @@ sequenceDiagram
 
 - `apply_bind` ([`apply.rs`](../../sro_ui/src/apply.rs)) runs `bind` again when the state
   changed, the window was just built, or a grid just made its cells. The comparison is
-  the reason a large window costs little (ADR 0045).
+  the reason a large window costs little ([ADR 0045](../adrs/adr-0045-windows-say-what-they-show.md)).
 - A feature reads its commands with `for_window`. The model to copy is the system menu,
   [`system_window.rs`](../../client/src/plugins/system_window.rs): one control name, one
   small system. The login screens and the chat still attach observers to controls they
@@ -150,7 +150,7 @@ windows of the shared frame. Its systems run in this order, before the layout:
 When the player lets go of a title bar, the edges snap to the screen or to another window
 within 8 pixels (`hud.window_snap`; Shift turns it off), and the place is saved. Places
 count from an edge, not from a fixed point
-(ADR 0048). A window of the service takes its
+([ADR 0048](../adrs/adr-0048-windows-stand-at-edges.md)). A window of the service takes its
 place from the data instead ([rules](../ui-windows.md#where-a-window-stands)). It has no
 title bar to drag yet.
 
@@ -175,12 +175,12 @@ controls of one section. A plain yes or no goes through
 - `YesNo::ask` takes an `Asker` and the text. The answer is the message `Answered`, with
   the same `Asker`.
 - One box is up at a time; others wait
-  (ADR 0049).
+  ([ADR 0049](../adrs/adr-0049-one-question-at-a-time.md)).
 - `withdraw` takes back a question that no longer applies.
 
 ## Settings: which value wins
 
-`config.yaml` is written by hand and the client never changes it (ADR 0047). `user_settings.yaml` is
+`config.yaml` is written by hand and the client never changes it ([ADR 0047](../adrs/adr-0047-the-client-never-writes-config-yaml.md)). `user_settings.yaml` is
 written by the client when the player changes an option. Between the built-in defaults and
 these files lie two layers: the *style* says how the client looks, the *preset* what the
 machine can carry.
@@ -199,7 +199,7 @@ Higher wins, key by key. Only one of the two styles is in the stack.
 
 - `modern` lies under the preset, so a preset for weak machines can switch an effect off.
   `original` lies over it, because it only takes additions away
-  (ADR 0046,
+  ([ADR 0046](../adrs/adr-0046-style-keys-for-deviations.md),
   [ADR 0012](../adrs/adr-0012-graphics-presets-and-view-range.md)).
 - Which style and preset are used is decided first: the saved choice, else
   `config.yaml`, else `modern` and `auto`. `auto` looks at the GPU, the cores and the memory
