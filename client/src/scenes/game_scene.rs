@@ -74,7 +74,7 @@ use crate::plugins::net::entities::{
     UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
-use crate::plugins::net::guild::GuildNumber;
+use crate::plugins::net::guild::{war_mark, GuildNumber};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
@@ -1793,6 +1793,8 @@ fn spawn_remote_entity(
             if let Some(guild) = entity.guild.clone() {
                 let crests = Crests::of_record(*guild_after_name, guild_tail);
                 parent_cmd.insert((guild, GuildNumber(*guild_after_name), crests));
+                let [.., at_peace, _fortress_position] = *guild_tail;
+                war_mark::set(&mut parent_cmd, *guild_after_name, at_peace);
             }
             parent_cmd.insert((StallModel::of(row), CapeCut::of(row)));
             parent_cmd.insert((
