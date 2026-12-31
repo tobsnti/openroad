@@ -12,6 +12,7 @@ use bevy::prelude::Resource;
 use sro_layout::tree::{CtlKey, LayoutNode, LayoutWindow};
 
 use crate::command::WindowId;
+use crate::tooltip::Tooltip;
 
 /// A window: its name, its layout and how its state is shown.
 pub trait WindowSpec: Send + Sync + 'static {
@@ -97,11 +98,17 @@ pub enum Op {
     Rows(u16),
     /// Combo, radio group, list, tab.
     Selected(Option<u16>),
-    /// A slot or cell: icon and stack count.
+    /// `None` = no tooltip.
+    Tooltip(Option<Tooltip>),
+    /// A slot or cell: its icon (a loadable path, `media://…`, as
+    /// `ItemDataRow::icon_path` gives it), stack count and plus level.
     Icon {
         path: Option<String>,
         count: Option<u32>,
+        plus: u8,
     },
+    /// The number of a lattice's first cell ([`Bind::cells_from`]).
+    CellsFrom(u16),
 }
 
 /// The operations one `bind` call wrote, in order.
@@ -147,8 +154,18 @@ impl Bind {
     pub fn selected(&mut self, k: &str, i: Option<u16>) {
         self.ctl(k, Op::Selected(i));
     }
+    pub fn tooltip(&mut self, k: &str, t: Option<Tooltip>) {
+        self.ctl(k, Op::Tooltip(t));
+    }
     pub fn rows(&mut self, list: &str, n: u16) {
         self.ctl(list, Op::Rows(n));
+    }
+
+    /// The cells of `lattice` count from `first`: `cell(lattice, first)` is
+    /// its first cell, and a `UiCommand` names a cell by the same number. A
+    /// page of a bag numbers its cells by their slot on the wire.
+    pub fn cells_from(&mut self, lattice: &str, first: u16) {
+        self.ctl(lattice, Op::CellsFrom(first));
     }
 
     /// Cell `i` of the lattice `lattice`.
@@ -177,10 +194,29 @@ pub struct CellBind<'a> {
 impl CellBind<'_> {
     pub fn icon(self, path: Option<&str>, count: Option<u32>) -> Self {
         let path = path.map(str::to_string);
-        self.op(Op::Icon { path, count })
+        self.op(Op::Icon {
+            path,
+            count,
+            plus: 0,
+        })
+    }
+    /// The plus level of the icon given to this cell, also with other
+    /// operations on it in between: `+N` over it when N > 0.
+    pub fn plus(self, level: u8) -> Self {
+        let icon = (self.b.ops.iter_mut().rev()).find_map(|(at, op)| match op {
+            Op::Icon { plus, .. } if *at == self.at => Some(plus),
+            _ => None,
+        });
+        if let Some(plus) = icon {
+            *plus = level;
+        }
+        self
     }
     pub fn enabled(self, on: bool) -> Self {
         self.op(Op::Enabled(on))
+    }
+    pub fn tooltip(self, t: Option<Tooltip>) -> Self {
+        self.op(Op::Tooltip(t))
     }
     fn op(self, op: Op) -> Self {
         self.b.ops.push((self.at.clone(), op));
@@ -263,8 +299,8 @@ mod tests {
 
         fn bind(z: &Trade, b: &mut Bind) {
             b.text("GDR_EXCHANGE_USER_NAME", &z.partner);
-            b.text("GDR_EXCHANGE_STATIC_MYGOLD", z.my_gold.to_string());
-            b.text("GDR_EXCHANGE_STATIC_OTHERGOLD", z.other_gold.to_string());
+            b.text("GDR_EXCHANGE_STATIC_MYMONEY", z.my_gold.to_string());
+            b.text("GDR_EXCHANGE_STATIC_OTHERMONEY", z.other_gold.to_string());
             for (lattice, items) in [
                 ("GDR_EXCHANGE_LAT_MY", &z.mine),
                 ("GDR_EXCHANGE_LAT_OTHER", &z.theirs),
@@ -300,8 +336,8 @@ mod tests {
             b.ops(),
             [
                 ctl("GDR_EXCHANGE_USER_NAME", Op::Text(String::new())),
-                ctl("GDR_EXCHANGE_STATIC_MYGOLD", Op::Text("0".into())),
-                ctl("GDR_EXCHANGE_STATIC_OTHERGOLD", Op::Text("0".into())),
+                ctl("GDR_EXCHANGE_STATIC_MYMONEY", Op::Text("0".into())),
+                ctl("GDR_EXCHANGE_STATIC_OTHERMONEY", Op::Text("0".into())),
                 ctl("GDR_EXCHANGE_BUTTON_MONEYBTN", Op::Enabled(true)),
                 ctl("GDR_EXCHANGE_BUTTON_EXCHANGE", Op::Enabled(true)),
             ]
@@ -333,7 +369,8 @@ mod tests {
                 Target::Cell(key("GDR_EXCHANGE_LAT_OTHER"), 1),
                 Op::Icon {
                     path: Some("item\\7.ddj".into()),
-                    count: Some(7)
+                    count: Some(7),
+                    plus: 0
                 }
             )
         );
@@ -341,12 +378,33 @@ mod tests {
             cells[12].1,
             Op::Icon {
                 path: None,
-                count: None
+                count: None,
+                plus: 0
             }
         );
         assert!(b
             .ops()
             .contains(&ctl("GDR_EXCHANGE_BUTTON_EXCHANGE", Op::Enabled(false))));
+    }
+
+    /// The plus level goes onto the icon the cell was given, past another
+    /// operation on the cell, and only onto that cell's.
+    #[test]
+    fn a_plus_level_goes_onto_the_cells_icon() {
+        let mut b = Bind::default();
+        let sword = Some("media://icon/sword.ddj");
+        b.cell("GDR_EXCHANGE_LAT_MY", 0)
+            .icon(sword, None)
+            .tooltip(None)
+            .plus(5);
+        b.cell("GDR_EXCHANGE_LAT_MY", 1).plus(3);
+        let icon = Op::Icon {
+            path: sword.map(str::to_string),
+            count: None,
+            plus: 5,
+        };
+        let cell = Target::Cell(key("GDR_EXCHANGE_LAT_MY"), 0);
+        assert_eq!(b.ops(), [(cell.clone(), icon), (cell, Op::Tooltip(None))]);
     }
 
     /// A key the layout does not have is found; a cell counts by its lattice.

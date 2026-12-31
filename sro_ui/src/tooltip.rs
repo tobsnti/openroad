@@ -4,16 +4,20 @@
 //!
 //! Idea: a window says only *what* its tooltip reads ([`Tooltip`], plain data
 //! that a binding test can check); where the bubble stands and what it looks
-//! like is this module's. The bubble is laid out once hidden, so its size is
-//! known, then placed at the control's lower right, kept on the screen, and
-//! framed. It shows at once: the original's delay is not known, and no delay
-//! is the one value that needs no invented number.
+//! like is this module's. Whose tooltip shows is looked up each frame from
+//! the entity under the pointer, up to the first control with one, so a
+//! control may get, change and lose its tooltip while the pointer rests on
+//! it, as a cell does with its item. The bubble is laid out once hidden, so
+//! its size is known, then placed at the control's lower right, kept on the
+//! screen, and framed. It shows at once: the original's delay is not known,
+//! and no delay is the one value that needs no invented number.
 
 use bevy::prelude::*;
 use bevy::ui::{
     ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiGlobalTransform, UiTargetCamera,
 };
 
+use crate::command::CarriedIcon;
 use crate::layout::{media_path, LayoutFrame};
 use crate::windows::UiStringsSource;
 
@@ -77,10 +81,12 @@ impl Default for TooltipLook {
     }
 }
 
-/// The control the pointer is over, if it has a tooltip, and its bubble.
+/// The entity under the pointer, the control at or above it whose tooltip
+/// shows, and its bubble.
 #[derive(Resource, Debug, Default)]
 pub struct ShownTooltip {
     pub owner: Option<Entity>,
+    under: Option<Entity>,
     bubble: Option<Entity>,
 }
 
@@ -101,28 +107,44 @@ impl<S: UiStringsSource> Plugin for TooltipPlugin<S> {
     fn build(&self, app: &mut App) {
         app.init_resource::<ShownTooltip>()
             .init_resource::<TooltipLook>()
-            .add_observer(watch_owner)
-            .add_systems(Update, (build_bubble::<S>, place_bubble).chain());
+            .add_observer(pointer_over)
+            .add_observer(pointer_out)
+            .add_systems(
+                Update,
+                (find_owner, build_bubble::<S>, place_bubble).chain(),
+            );
     }
 }
 
-/// A control that gets a tooltip shows it while the pointer is over it.
-fn watch_owner(add: On<Add<TooltipSource>>, mut commands: Commands) {
-    let owner = add.entity;
-    commands
-        .entity(owner)
-        .observe(
-            move |mut over: On<PointerOver>, mut shown: ResMut<ShownTooltip>| {
-                // the innermost control with a tooltip is the one meant
-                over.propagate(false);
-                shown.owner = Some(owner);
-            },
-        )
-        .observe(move |_: On<PointerOut>, mut shown: ResMut<ShownTooltip>| {
-            if shown.owner == Some(owner) {
-                shown.owner = None;
-            }
-        });
+/// The pointer came over an entity. A global observer sees the event at
+/// every entity it rises through; the first is the one under the pointer.
+fn pointer_over(over: On<PointerOver>, mut shown: ResMut<ShownTooltip>) {
+    if over.entity == over.original_event_target() {
+        shown.bypass_change_detection().under = Some(over.entity);
+    }
+}
+
+fn pointer_out(out: On<PointerOut>, mut shown: ResMut<ShownTooltip>) {
+    if out.entity == out.original_event_target() && shown.under == Some(out.entity) {
+        shown.bypass_change_detection().under = None;
+    }
+}
+
+/// The innermost control with a tooltip at or above the entity under the
+/// pointer, a few steps up; none while an icon is carried, as the old
+/// inventory showed none while dragging.
+fn find_owner(
+    sources: Query<(), With<TooltipSource>>,
+    parents: Query<&ChildOf>,
+    carried: Query<(), With<CarriedIcon>>,
+    mut shown: ResMut<ShownTooltip>,
+) {
+    let under = shown.under.filter(|_| carried.is_empty());
+    let mut up = std::iter::successors(under, |&e| parents.get(e).ok().map(ChildOf::parent));
+    let owner = up.find(|&e| sources.contains(e));
+    if shown.owner != owner {
+        shown.owner = owner;
+    }
 }
 
 /// The text of each line, keys looked up (an unknown key stands as it is).
@@ -142,22 +164,26 @@ pub fn place(owner: Rect, size: Vec2, screen: Vec2) -> Vec2 {
     at.min(screen - size).max(Vec2::ZERO)
 }
 
-/// Builds the bubble when the control under the pointer changes, hidden until
-/// it is placed.
+/// Builds the bubble when the owner or its tooltip changes, hidden until it
+/// is placed.
 fn build_bubble<S: UiStringsSource>(
     mut shown: ResMut<ShownTooltip>,
-    sources: Query<(&TooltipSource, Option<&ComputedUiTargetCamera>)>,
+    sources: Query<(Ref<TooltipSource>, Option<&ComputedUiTargetCamera>)>,
     strings: Res<S>,
     look: Res<TooltipLook>,
     mut commands: Commands,
 ) {
-    if !shown.is_changed() {
+    let owned = shown.owner.and_then(|owner| sources.get(owner).ok());
+    let edited = owned
+        .as_ref()
+        .is_some_and(|(source, _)| source.is_changed());
+    if !shown.is_changed() && !edited {
         return;
     }
     if let Some(old) = shown.bypass_change_detection().bubble.take() {
         commands.entity(old).try_despawn();
     }
-    let Some((source, camera)) = shown.owner.and_then(|owner| sources.get(owner).ok()) else {
+    let Some((source, camera)) = owned else {
         return;
     };
     let colors = source.0.lines.iter().map(|line| match line.color {
@@ -231,6 +257,10 @@ fn place_bubble(
 mod tests {
     use std::collections::HashMap;
 
+    use bevy::camera::NormalizedRenderTarget;
+    use bevy::picking::backend::HitData;
+    use bevy::picking::pointer::{Location, PointerId};
+
     use super::*;
 
     /// Beside the control at its lower right; at the screen's edge it moves
@@ -302,5 +332,90 @@ mod tests {
         app.world_mut().resource_mut::<ShownTooltip>().owner = None;
         app.update();
         assert_eq!(texts.iter(app.world()).count(), 0);
+    }
+
+    /// An app with what shows the bubble, without what places it.
+    fn bubble_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<NoStrings>()
+            .init_resource::<ShownTooltip>()
+            .init_resource::<TooltipLook>()
+            .add_observer(pointer_over)
+            .add_observer(pointer_out)
+            .add_systems(Update, (find_owner, build_bubble::<NoStrings>).chain());
+        app
+    }
+
+    /// The mouse comes over `entity`, or leaves it.
+    fn hover(world: &mut World, entity: Entity, over: bool) {
+        let target = NormalizedRenderTarget::None {
+            width: 800,
+            height: 600,
+        };
+        let at = Location {
+            target,
+            position: Vec2::ZERO,
+        };
+        let pointer = Pointer::new(PointerId::Mouse, at);
+        let hit = HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
+        if over {
+            world.trigger(PointerOver {
+                entity,
+                pointer,
+                hit,
+            });
+        } else {
+            world.trigger(PointerOut {
+                entity,
+                pointer,
+                hit,
+            });
+        }
+    }
+
+    /// The lines the bubble shows after the next frame.
+    fn bubble(app: &mut App) -> Vec<String> {
+        app.update();
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).map(|t| t.0.clone()).collect()
+    }
+
+    fn tip(text: &str) -> TooltipSource {
+        TooltipSource(Tooltip::plain(text))
+    }
+
+    /// Over a cell without a tooltip, its lattice's shows; the cell's own as
+    /// soon as it gets one, and anew as it changes or goes, while the pointer
+    /// rests there; none once the pointer has left.
+    #[test]
+    fn the_innermost_tooltip_under_the_pointer_shows() {
+        let mut app = bubble_app();
+        let world = app.world_mut();
+        let lattice = world.spawn(tip("Bag")).id();
+        let cell = world.spawn(ChildOf(lattice)).id();
+        hover(world, cell, true);
+        assert_eq!(bubble(&mut app), ["Bag"]);
+        app.world_mut().entity_mut(cell).insert(tip("Sword"));
+        assert_eq!(bubble(&mut app), ["Sword"]);
+        app.world_mut().entity_mut(cell).insert(tip("Sword +1"));
+        assert_eq!(bubble(&mut app), ["Sword +1"]);
+        app.world_mut().entity_mut(cell).remove::<TooltipSource>();
+        assert_eq!(bubble(&mut app), ["Bag"]);
+        hover(app.world_mut(), cell, false);
+        assert!(bubble(&mut app).is_empty());
+    }
+
+    /// While an icon is carried no tooltip shows; once it is put down, the
+    /// one under the pointer shows again.
+    #[test]
+    fn no_tooltip_shows_while_an_icon_is_carried() {
+        let mut app = bubble_app();
+        let world = app.world_mut();
+        let cell = world.spawn(tip("Sword")).id();
+        hover(world, cell, true);
+        let icon = world.spawn(CarriedIcon).id();
+        assert!(bubble(&mut app).is_empty());
+        app.world_mut().despawn(icon);
+        assert_eq!(bubble(&mut app), ["Sword"]);
     }
 }

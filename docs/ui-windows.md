@@ -43,7 +43,7 @@ impl WindowSpec for TradeWindow {
 
     fn bind(z: &Trade, b: &mut Bind) {
         b.text("GDR_EXCHANGE_USER_NAME", &z.partner);
-        b.text("GDR_EXCHANGE_STATIC_MYGOLD", z.my_gold.to_string());
+        b.text("GDR_EXCHANGE_STATIC_MYMONEY", z.my_gold.to_string());
     }
 }
 
@@ -53,7 +53,7 @@ app.init_resource::<Trade>().add_window::<TradeWindow>();
 
 `bind` reads only the state and writes only into `Bind`, so it is tested without
 an app. `Bind` has text, text keys, images, visibility, enabled, checked,
-progress, selection, list rows and lattice cells. It has no operation for a
+progress, selection, tooltips, list rows and lattice cells. It has no operation for a
 position, a size, a colour or a cut-out: those come from the layout alone. A
 window that needs one is missing a building block.
 
@@ -64,8 +64,11 @@ class's row and names the section, for a file that holds several windows
 
 Input comes back as one message, `UiCommand { ui, art }`. `ui` names the window,
 the control by its NAME, and a cell or row when there is one; `art` is a click,
-a toggle, a value or a selection. A feature reads its own window's commands with
-`sro_ui::command::for_window`.
+a toggle, a value, a selection or a step of dragging a cell (slot grid, below).
+A feature reads its window's commands with `sro_ui::command::for_window`; a
+drop between the inventory and another window is that window's either way
+(`reader_of`). A widget whose own system makes its commands carries
+`OwnCommand`, and the translator passes over it.
 
 ## Opening and closing
 
@@ -161,7 +164,7 @@ its resinfo class (`CIF…`).
 
 | Block | Classes | What the renderer does |
 |---|---|---|
-| Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. A click is `Activate`, and so a `UiCommand` click. |
+| Button family | `CIFButton`, `CIFCloseButton`, `CIFDropDownButton` | A `bevy_ui_widgets` `Button`. Its state images lie next to its art with the endings `_focus`, `_press` and `_disable`; a missing one keeps the base image. Bound to another image (`Bind::image`), it takes that image's state images. A click is `Activate`, and so a `UiCommand` click. |
 | Check box | `CIFCheckBox` | A `Checkbox`. The `_on` image next to the data's `_off` image shows while the window sets `Checked`; the widget keeps no state of its own. It has the buttons' state images too; a click is `ValueChange<bool>`, a `UiCommand` toggle. |
 | Edit | `CIFEdit` | One line the player types. The control's text child is a `TextInput` with `EditableText` (one line, no line breaks), filled with the text of its key; it takes the keys and the pointer. What is typed raises no `UiCommand`: the window reads it from that child (the login's `GDR_EDIT_ID` and `GDR_EDIT_PASS`). |
 | Radio group | `CIFRadioButton` | A `RadioGroup`. The block stands for the whole group; the window adds the options as `RadioButton` children. |
@@ -173,8 +176,15 @@ Outside the table:
   images: `left_up` inside, `right_up` for the last column, `left_down` for
   the last row, `right_down` for the corner. The width of `left_up` is the
   cell size (36 when it is missing); the rect divided by it gives the columns
-  and rows. The cells are listed row by row in `UiCells`, the index a command about a
-  cell carries. They take no pointer yet; where the data has slot controls
+  and rows. The cells are listed row by row in `UiCells`; `Bind::cell` and a
+  command name a cell by its place there, counted from `Bind::cells_from`
+  (0 without it). A press on a cell is a click; a left press on a full cell
+  also takes its icon up (`DragStart`), and the icon follows the pointer on
+  the client's layer (`CarryLook`). Letting go puts it down: on a cell as
+  `Drop` there, on the rest of a window as `Drop` at the window's root (no
+  cell), over no window as `DropOutside`. Let go on its own cell, it stays at
+  the pointer until the next press. A right press or Esc puts it back
+  (`DragCancel`). The cells take the pointer; where the data has slot controls
   over the grid, those do. A cell without an image stays empty but keeps its
   place.
 - A class without a row stays image and text. Frames, tiles, stretch and bar
@@ -201,6 +211,13 @@ control, one bubble shows the lines:
   windows too. The client sets this layer, the font and the colour
   (`TooltipLook`).
 - It shows at once: the original's delay is not known.
+- It follows the tooltip: one that the control gets, changes or loses while
+  the pointer rests on it shows, changes or goes at once.
+- None shows while an icon is carried, as in the old inventory.
+
+A window binds a tooltip as it binds a text: `Bind::tooltip(key, ..)` for a
+control, `.tooltip(..)` on a cell. `None` takes it away; give it for an empty
+cell too, as `bind` writes the same targets for every state.
 
 The options window is the first user. The item and skill tooltips still have
 their own way and move to this one in later steps.
@@ -228,7 +245,7 @@ window service's windows too, not through `UiSound`.
 | `sro_ui::command` | A control's NAME becomes its `UiRef`; a sequence of widget events becomes the same sequence of commands; a window reads only its own. |
 | `sro_layout::places` | Our section's rect is the window's; a placement brings the original's control of its name in at our rect, from another section too and behind the section's own; a full block is ours; a name the original lacks is reported. |
 | `sro_ui::windows` | Open, toggle and close; the place rule; a class finds its file and section. |
-| `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left. |
+| `sro_ui::tooltip` | The bubble's place at the screen edge; keys are looked up; one bubble for the control under the pointer, none once it has left; it follows a tooltip that comes, changes or goes under the pointer. |
 | `sro_ui::sound` | A layout's button, activated, asks for the button family's row, and that row is in a small table of the two button rows. |
 | `sro_ui::build`, `lattice`, `gauge`, `widget`, `skin` | The renderer lays out each control at its rect; grids, gauges, buttons and their state images. |
 
