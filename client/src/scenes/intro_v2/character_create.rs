@@ -167,6 +167,10 @@ pub(super) const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
 /// `create_camera_transforms` z 697.6 vs `char_*_offset.z 654/644`), so 15 units is a
 /// readable close-up that cannot pass through the body.
 const PREVIEW_ZOOM_DOLLY: f32 = 15.0;
+/// The original shows the new character through a camera of its own, with 45°
+/// instead of the stage's 60° [F OpenVSRO, e404152d5]; the create pose is made
+/// for that.
+const PREVIEW_FOV: f32 = PI / 4.0;
 
 /// The height and the volume slider go from 0 to 4 [F OpenVSRO, e404152d5].
 const SHAPE_STEPS: usize = 5;
@@ -546,13 +550,16 @@ pub fn enter_character_create(
 /// the correct mechanism; an empty keyframe list falls back to the lineup's
 /// end pose.
 pub fn set_create_camera_pose(
-    mut cam_query: Query<&mut Transform, With<CinematicCamera2>>,
+    mut cam_query: Query<(&mut Transform, &mut Projection), With<CinematicCamera2>>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
 ) {
-    let Ok(mut transform) = cam_query.single_mut() else {
+    let Ok((mut transform, mut projection)) = cam_query.single_mut() else {
         return;
     };
+    if let Projection::Perspective(lens) = &mut *projection {
+        lens.fov = PREVIEW_FOV;
+    }
     let Some((translation, rotation)) = create_camera_pose(&scene, &origin) else {
         return;
     };
