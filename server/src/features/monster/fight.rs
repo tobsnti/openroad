@@ -46,6 +46,8 @@ struct Fights {
     of: BTreeMap<u32, Fight>,
     /// Each with its target, the target first.
     after: BTreeSet<(u32, u32)>,
+    /// The last blow of each, which outlasts the fight.
+    blows: BTreeMap<u32, Blow>,
 }
 
 impl Fights {
@@ -82,6 +84,14 @@ impl Fights {
 }
 
 #[derive(Clone, Copy)]
+struct Blow {
+    /// The step until which the monster does nothing after it.
+    over: u64,
+    /// Whether it goes ahead, and so on without its target.
+    ahead: bool,
+}
+
+#[derive(Clone, Copy)]
 struct Fight {
     target: Foe,
     /// Its place around the target ([`around`]).
@@ -93,8 +103,6 @@ struct Fight {
     /// Twice this many steps without a blow, and it turns to the next who hits it
     /// ([`patience`]); 0 before it has chosen its first blow.
     patience: u64,
-    /// The step until which it does nothing after a blow.
-    busy_until: u64,
     /// The step of the last blow between the two, or when it got this target.
     since: u64,
     /// Whether it runs after its target, or walks.
@@ -110,7 +118,6 @@ impl Fight {
             second: None,
             next: None,
             patience: 0,
-            busy_until: 0,
             since,
             runs: true,
         }
@@ -294,7 +301,9 @@ fn patience(world: &mut World, skill: &AttackSkill) -> u64 {
 
 /// Monster `uid` fights no more.
 pub(super) fn end(world: &mut World, uid: u32) {
-    world.state_mut::<Fights>().set(uid, None);
+    let fights = world.state_mut::<Fights>();
+    fights.set(uid, None);
+    fights.blows.remove(&uid);
 }
 
 /// Whether monster `uid` fights.
@@ -402,13 +411,20 @@ pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
     decide(world, uid);
 }
 
-/// The turn of monster `uid`, which fights. If it was confused since the last blow, it lets go of
-/// a character or a pet.
+/// The turn of monster `uid`, which fights. Until its last blow is over it does nothing but let
+/// go of a target that it can fight no more, or of a character or a pet if it was confused since
+/// that blow. Not even that while the blow goes ahead [F OpenVSRO, e404152d5].
 pub(super) fn decide(world: &mut World, uid: u32) {
     let fight = world.state::<Fights>().of.get(&uid).copied();
     let Some((mut fight, monster)) = fight.zip(world.monster(uid)) else {
         return;
     };
+    let now = world.steps();
+    let last = world.state::<Fights>().blows.get(&uid).copied();
+    let last = last.filter(|blow| now < blow.over);
+    if last.is_some_and(|blow| blow.ahead) {
+        return;
+    }
     let confused = combat::confused(world, uid);
     let before = confused.is_some_and(|(since, _)| since >= fight.since);
     if before && world.monster(fight.target.uid).is_none() {
@@ -434,12 +450,11 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let Some((target, walks)) = target else {
         return let_go(world, uid);
     };
-    let there = in_world(target);
-    let level = on_one_floor(target, position);
-    let now = world.steps();
-    if now < fight.busy_until {
+    if last.is_some() {
         return;
     }
+    let there = in_world(target);
+    let level = on_one_floor(target, position);
     let gap = span(here, there);
     if fight.next.is_none() {
         fight.next = special::choose(world, uid, gap - radii);
@@ -481,7 +496,11 @@ pub(super) fn decide(world: &mut World, uid: u32) {
             return;
         }
         raid::struck(world, uid);
-        fight.busy_until = now + combat::pause(world, &skill, pace);
+        let blow = Blow {
+            over: now + combat::pause(world, &skill, pace),
+            ahead: skill.ahead,
+        };
+        world.state_mut::<Fights>().blows.insert(uid, blow);
         fight.since = now;
         fight.next = None;
     } else {
