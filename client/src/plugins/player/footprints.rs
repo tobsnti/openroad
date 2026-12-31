@@ -17,6 +17,8 @@ use crate::plugins::nav::decal::DECAL_LIFT;
 use crate::plugins::nav::ground::Ground;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::player::Player;
+use crate::plugins::world_origin::WorldOrigin;
+use crate::scenes::SceneState;
 
 /// How wide and how long a print is.
 const SIZE: Vec2 = Vec2::new(2.0, 3.5);
@@ -132,6 +134,7 @@ fn leave(
             MeshMaterial3d(shades[SHADES - 1].clone()),
             place,
             NotShadowCaster,
+            DespawnOnExit(SceneState::GameWorld),
         ));
         let entity = print.id();
         prints.lying.push_back(Print {
@@ -170,16 +173,19 @@ fn lay(
     Some(place.with_scale(Vec3::new(mirrored * SIZE.x, 1.0, SIZE.y)))
 }
 
-/// The oldest prints fade, and are gone.
+/// The oldest prints fade, and are gone. So are all of them when a teleport moves the origin
+/// of the world, which would carry them along.
 fn wear_out(
     time: Res<Time>,
+    origin: Res<WorldOrigin>,
     mut prints: ResMut<Prints>,
     mut materials: Query<&mut MeshMaterial3d<StandardMaterial>>,
     mut commands: Commands,
 ) {
     let left = |print: &Print| print.since + LIFE_SECS - time.elapsed_secs();
     while let Some(oldest) = prints.lying.front() {
-        if left(oldest) > 0.0 && prints.lying.len() <= MOST {
+        let lies_on = left(oldest) > 0.0 && prints.lying.len() <= MOST;
+        if lies_on && !origin.is_changed() {
             break;
         }
         commands.entity(oldest.entity).try_despawn();
@@ -224,7 +230,8 @@ mod tests {
             .init_asset::<BmsAsset>()
             .init_asset::<IFOAsset>()
             .init_asset::<NvmAsset>()
-            .init_resource::<Time>();
+            .init_resource::<Time>()
+            .init_resource::<WorldOrigin>();
         spawn_ground(&mut app, ground);
         let here = GlobalTransform::from_xyz(-500.0, 0.0, 500.0);
         let there = GlobalTransform::from_xyz(-500.0 - away, 0.0, 500.0);
@@ -293,6 +300,15 @@ mod tests {
         assert_eq!(after(18.9), [7, 7]);
         assert_eq!(after(0.6), [3, 3]);
         assert!(after(0.6).is_empty());
+    }
+
+    #[test]
+    fn a_teleport_leaves_no_prints_behind() {
+        let mut app = walked(TileType::Snow, 0.0);
+        assert_eq!(prints(&mut app).len(), 2);
+        app.world_mut().resource_mut::<WorldOrigin>().0.x += 1920.0;
+        app.update();
+        assert!(prints(&mut app).is_empty());
     }
 
     #[test]
