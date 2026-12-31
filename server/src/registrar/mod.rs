@@ -74,6 +74,7 @@ pub struct Registrar {
     stirs: Vec<Hook>,
     deeds: Vec<Hook>,
     talks: Vec<Hook>,
+    saddles: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
@@ -133,6 +134,7 @@ pub struct Registrar {
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
+    disguise: Option<fn(&World, u32) -> Option<Disguise>>,
     rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
@@ -373,6 +375,15 @@ pub struct Guilt {
     pub points: u32,
 }
 
+/// As whom a character goes about who looks like somebody else ([`Registrar::disguise`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disguise {
+    /// As the monster of this model, whose speed and whose blow it has.
+    Monster(u32),
+    /// As another character, which is a matter of looks alone.
+    Character,
+}
+
 /// What a module adds to what a character gains by a kill ([`Registrar::kill_bonus`]).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct KillBonus {
@@ -402,6 +413,11 @@ pub(crate) enum ItemUse {
     },
     /// The item stays in the bag ([`Registrar::item_stays`]).
     Stays {
+        may: fn(&World, u32, Item) -> Result<(), u16>,
+        used: fn(&mut World, u32, Item),
+    },
+    /// One of the item is used up, whichever it is ([`Registrar::item_spent`]).
+    Spent {
         may: fn(&World, u32, Item) -> Result<(), u16>,
         used: fn(&mut World, u32, Item),
     },
@@ -695,6 +711,11 @@ impl Registrar {
         self.talks.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that is about to be in the saddle.
+    pub fn on_saddle(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.saddles.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
     /// shown it.
     pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
@@ -966,6 +987,14 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who must walk");
     }
 
+    /// Who goes about as somebody else: `disguise` says as whom the character `uid` does, if it
+    /// does. Whom it fights and what it earns stay those of the character it is. One module
+    /// says so.
+    pub fn disguise(&mut self, disguise: fn(&World, uid: u32) -> Option<Disguise>) {
+        let other = self.disguise.replace(disguise);
+        assert!(other.is_none(), "two modules say who is in disguise");
+    }
+
     /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
     /// character on foot, a mount, a companion or a monster. One module says so.
     pub fn roots(&mut self, rooted: fn(&World, uid: u32) -> bool) {
@@ -1208,6 +1237,17 @@ impl Registrar {
         used: fn(&mut World, uid: u32, item: Item),
     ) {
         self.add_item_use(kind, ItemUse::Stays { may, used });
+    }
+
+    /// As [`Registrar::item_stays`], for an item that is used up, such as the essence of a
+    /// monster.
+    pub fn item_spent(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, item: Item) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, item: Item),
+    ) {
+        self.add_item_use(kind, ItemUse::Spent { may, used });
     }
 
     /// As [`Registrar::item_use`], for an item that is used on another one, such as what
@@ -1498,6 +1538,14 @@ impl World {
     /// ([`Registrar::on_deed`]).
     pub(crate) fn deed(&mut self, uid: u32) {
         for hook in &self.registrar().deeds {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` is about to be in the saddle
+    /// ([`Registrar::on_saddle`]).
+    pub(crate) fn saddle(&mut self, uid: u32) {
+        for hook in &self.registrar().saddles {
             hook(self, uid);
         }
     }
@@ -1817,6 +1865,12 @@ impl World {
     pub(crate) fn must_walk(&self, uid: u32) -> bool {
         let must_walk = self.registrar().must_walk;
         must_walk.is_some_and(|must_walk| must_walk(self, uid))
+    }
+
+    /// As whom the character `uid` goes about, if not as itself ([`Registrar::disguise`]).
+    pub(crate) fn disguise(&self, uid: u32) -> Option<Disguise> {
+        let disguise = self.registrar().disguise;
+        disguise.and_then(|disguise| disguise(self, uid))
     }
 
     /// Whether something holds `uid` where it stands ([`Registrar::roots`]).

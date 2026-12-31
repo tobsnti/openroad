@@ -46,6 +46,7 @@ pub(crate) fn mount(world: &mut World, uid: u32, ref_id: u32, hp: u32) {
 /// speeds (0x30D0) and its rider (0xB0CB). Its own client is sent the `data` of a new
 /// one between them, in the order of the capture [V capture, peer vSRO].
 pub(crate) fn get_on(world: &mut World, uid: u32, mount: Mount, data: Option<PetData>) {
+    world.saddle(uid);
     halt(world, uid);
     let session = world.player(uid).expect("who rides is a player").session;
     world.set_mount(uid, Some(mount));

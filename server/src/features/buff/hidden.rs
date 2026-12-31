@@ -32,8 +32,8 @@ pub(super) fn register(r: &mut Registrar) {
     });
 }
 
-/// Why nobody hides who is berserk [F OpenVSRO, e404152d5].
-const RAGES: u16 = 0x3031;
+/// Why nobody hides or goes about as somebody else who is berserk [F OpenVSRO, e404152d5].
+pub(super) const RAGES: u16 = 0x3031;
 
 fn veil(world: &World, uid: u32) -> Option<Veil> {
     on(world, uid).find_map(|b| b.buff.hides)

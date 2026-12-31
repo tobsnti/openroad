@@ -37,7 +37,7 @@ use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::{
     BattleRankTable, ForgeWare, Fortress, FortressCave, FortressGuard,
 };
-use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
+use sro_textdata::skilldata::{Masks, SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
@@ -566,6 +566,10 @@ pub struct Buff {
     pub hides: Option<Veil>,
     pub sees: Option<Veil>,
     pub reveals: Option<Veil>,
+    /// As whom who has it goes about.
+    pub masks: Option<Masks>,
+    /// What it makes of the dead monster it is cast on, instead of a buff (`'mcap'`).
+    pub captures: Option<Capture>,
     /// How many ms a passive skill lets it run longer, if one may ([`RefData::learned_buff`]).
     pub longer_ms: Option<u32>,
     /// What ties its caster to whom it is on (`'lnks'`).
@@ -627,6 +631,15 @@ impl Buff {
             0x3002
         }
     }
+}
+
+/// What a skill makes of a dead monster (`'mcap'`) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capture {
+    /// The highest level that monster may have.
+    pub most_level: u8,
+    /// The item it leaves, which keeps what monster it was.
+    pub item: u32,
 }
 
 /// A wall that takes the physical or the magical hits, or both, on who holds it (`'pw'`)
@@ -1557,6 +1570,8 @@ impl RefData {
         let heals = row.param("heal").is_some();
         let pulse = pulse(row);
         let traps = trap(row).is_some();
+        let masks = row.masks();
+        let captures = capture(row);
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
@@ -1568,6 +1583,9 @@ impl RefData {
             "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
+            // What the illusions add to the threat of who has them is 0 percent in every row.
+            "msch" | "tant" => masks.is_some(),
+            "mcap" => captures.is_some(),
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
             "pdmg" | "ps" => pulse.is_some(),
@@ -1637,7 +1655,7 @@ impl RefData {
             3 if upkeep.is_some() => None,
             3 if stays => row.duration_ms(),
             3 => Some(falcon_ms.or(row.duration_ms())?),
-            0 if heals || cures.is_some() || calms.is_some() => None,
+            0 if heals || cures.is_some() || calms.is_some() || captures.is_some() => None,
             _ => return None,
         };
         let music = match (row.param_after("scls"), row.param_after("reqc")) {
@@ -1651,6 +1669,7 @@ impl RefData {
             Some(&[12 | 15, acts @ (0 | 2 | 10), kept, ..]) => {
                 (100u32.checked_sub(whole(kept)?)?, acts != 0)
             }
+            Some(&[0, acts, ..]) if masks.is_some() => (0, acts & 2 != 0),
             Some(_) => return None,
             None => (0, false),
         };
@@ -1723,6 +1742,7 @@ impl RefData {
         };
         let whose = row.targets_dead() == revives.is_some();
         let others = (row.targets_ally() || row.ai_type() == b'D') && whose;
+        let others = others || captures.is_some() && row.targets_dead();
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }
@@ -1755,6 +1775,8 @@ impl RefData {
             hides: row.veil("hide").filter(|_| !traps),
             sees,
             reveals,
+            masks,
+            captures,
             longer_ms: (row.carries("STDU") || row.carries("RPBU")).then_some(0),
             link,
             divides: row.param_after("lkdd").and_then(whole),
@@ -1844,7 +1866,7 @@ impl RefData {
 
     /// How far `weapon` reaches past the bodies, with what `boosts` adds; 0 for
     /// bare hands, where the original's value is open [U].
-    fn reach(&self, weapon: Option<u32>, boosts: &Boosts) -> f32 {
+    pub(crate) fn reach(&self, weapon: Option<u32>, boosts: &Boosts) -> f32 {
         let reach = self.weapon(weapon).and_then(|w| w.attack_reach());
         boosts.on(Value::Reach, reach.unwrap_or(0.0))
     }
@@ -2516,6 +2538,13 @@ fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
 fn trap(row: &SkillDataRow) -> Option<f32> {
     let strikes = row.param("trap").is_some() && area(row, 1).is_some();
     Some(area(row, 3).filter(|_| strikes)?.radius)
+}
+
+fn capture(row: &SkillDataRow) -> Option<Capture> {
+    Some(Capture {
+        most_level: u8::try_from(row.param_after("mcap")?).ok()?,
+        item: u32::try_from(row.param_arg("mcap", 1)?).ok()?,
+    })
 }
 
 fn curse(row: &SkillDataRow) -> Option<Curse> {

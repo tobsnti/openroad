@@ -407,7 +407,7 @@ pub(crate) fn shown_name(world: &World, uid: u32) -> String {
 /// [`crate::store::Character::shown_equipment`] lists them, and with what the
 /// modules know of it ([`crate::registrar::Registrar::look`]). The interact
 /// mode is its occupation [F OpenVSRO, 3fd41c714]. What the server holds no
-/// state for yet is empty (mask) or carries what the vSRO server sends for an
+/// state for yet carries what the vSRO server sends for an
 /// ordinary player (0x3015 player records) [V capture, peer vSRO]: Hwan speed
 /// 100, 5 avatar slots; no level or flags before the inventory size; behind the
 /// name 0, 1 and 0; PK flag 0xFF.
