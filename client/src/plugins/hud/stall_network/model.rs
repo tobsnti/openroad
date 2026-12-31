@@ -15,6 +15,7 @@ use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::market_search::{Inquiry, Search, Step};
 use crate::plugins::hud::stall::net::take_home;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
 use crate::plugins::player_place::PlayerPlace;
@@ -90,6 +91,7 @@ pub fn on_found(
     tables: Res<Tables>,
     mut state: ResMut<StallNetwork>,
     mut refusals: MessageWriter<Refusal>,
+    mut log: ResMut<SystemMessageLog>,
 ) {
     for answer in answers.read() {
         match answer {
@@ -99,6 +101,7 @@ pub fn on_found(
                     Vec::new()
                 });
                 state.search.answered(Some(*pages), goods);
+                state.search.tell_if_empty(&mut log, &tables.ui_strings);
             }
             StallNetworkSearchResponse::Refused { code } => {
                 refusals.write(Refusal::Stall(*code));
