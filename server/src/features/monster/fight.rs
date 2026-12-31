@@ -459,6 +459,10 @@ pub(super) fn decide(world: &mut World, uid: u32) {
         } else {
             combat::strike(world, uid, fight.target.uid, skill);
         }
+        if !fights(world, uid) {
+            // It died of its own blow.
+            return;
+        }
         raid::struck(world, uid);
         fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;
