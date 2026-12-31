@@ -397,7 +397,7 @@ struct Running {
 pub(super) fn only_brings(refdata: &RefData, skill: u32) -> bool {
     let state = |key| KINDS.iter().any(|kind| kind.key == key);
     let brings = |key| state(key) || matches!(key, "tant" | "tnt2");
-    let read = |key| brings(key) || matches!(key, "pwtt" | "efr" | "getv" | "reqi");
+    let read = |key| brings(key) || matches!(key, "pwtt" | "efr" | "getv" | "reqi" | "kb");
     let row = refdata.skill(skill);
     row.is_some_and(|row| {
         row.params().any(|(key, _)| brings(key)) && row.params().all(|(key, _)| read(key))

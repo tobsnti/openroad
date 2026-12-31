@@ -1,8 +1,10 @@
-//! The tools with which the guild of a fortress repairs its structures in a war (TypeID 3/3/1/10).
-//! The checks, their order and their codes are the original's [F OpenVSRO, e404152d5].
+//! What is used on a target in a war: the tools with which the guild of a fortress repairs its
+//! structures (TypeID 3/3/1/10), and the bombs that throw back whom they hit (3/3/6/2). The
+//! checks, their order and their codes are the original's [F OpenVSRO, e404152d5].
 //!
-//! Idea: such an item puts its skill on a structure, which has HP back from it a few times. A
-//! structure has no other skill running, so this module keeps these itself.
+//! Idea: such an item casts its skill. That of a bomb is a hit like any other ([`hurl`]). That of
+//! a tool gives a structure HP a few times. A structure has no other skill running, so this
+//! module keeps these itself.
 
 use std::collections::BTreeMap;
 
@@ -10,9 +12,9 @@ use packets::agent::ingame::{BuffAdd, BuffRemove};
 use packets::Packet;
 
 use super::guards::{has_right, is_time, NO_MODEL};
-use super::holder;
 use super::war::is_holders;
-use crate::features::combat::api::{mend, sees};
+use super::{holder, kin};
+use crate::features::combat::api::{barred, hurl, mend, sees, stands};
 use crate::registrar::Registrar;
 use crate::tick::{steps, Stage};
 use crate::walk::distance;
@@ -22,9 +24,11 @@ use crate::world::World;
 const SOURCE_HEAL: u16 = 0x40;
 
 const UNKNOWN: u16 = 3;
+const RIDES: u16 = 0x183E;
 const NOT_IN_A_FORTRESS: u16 = 0x18E1;
 const NOT_OURS: u16 = 0x18E5;
 const TOO_FAR: u16 = 0x18EA;
+const OURS: u16 = 0x18EC;
 const WRONG_TARGET: u16 = 0x18ED;
 
 pub(super) fn register(r: &mut Registrar) {
@@ -33,6 +37,12 @@ pub(super) fn register(r: &mut Registrar) {
     r.item_on((3, 3, 1, 10), may_repair, |world, uid, item, on| {
         if let Ok(repair) = chosen(world, uid, item, on) {
             begin(world, repair);
+        }
+    });
+    let may_throw = |world: &World, uid, item, on| thrown(world, uid, item, on).map(|_| ());
+    r.item_on((3, 3, 6, 2), may_throw, |world, uid, item, on| {
+        if let Ok(skill) = thrown(world, uid, item, on) {
+            hurl(world, uid, skill, on);
         }
     });
     r.timer(Stage::World, tick);
@@ -96,6 +106,45 @@ fn chosen(world: &World, uid: u32, item: u32, on: u32) -> Result<Repair, u16> {
         since: world.steps(),
         lasts: steps(ms("dura").ok_or(NO_MODEL)?),
     })
+}
+
+/// The skill with which the bomb `item` of the character `uid` hits `on`. How far that is, and
+/// whether it may be struck, the original looks at only when the bomb is gone; here who throws
+/// one in vain keeps it.
+fn thrown(world: &World, uid: u32, item: u32, on: u32) -> Result<u32, u16> {
+    let refdata = world.refdata();
+    let row = refdata.item(item).ok_or(NO_MODEL)?;
+    is_time(world, row)?;
+    let player = world.player(uid).ok_or(UNKNOWN)?;
+    if !world.knows(player.session, on) {
+        return Err(UNKNOWN);
+    }
+    let (there, _) = stands(world, uid, on).ok_or(WRONG_TARGET)?;
+    let monster = world.monster(on);
+    let untouched = monster.is_some_and(|its| its.takes_no_skill());
+    if untouched || !sees(world, uid, there) {
+        return Err(WRONG_TARGET);
+    }
+    if world.rides(uid) {
+        return Err(RIDES);
+    }
+    let its = match monster {
+        Some(monster) => monster.guard.map(|guard| guard.guild),
+        None => world.guild_of(world.master(on)),
+    };
+    let own = world.guild_of(uid);
+    if own.zip(its).is_some_and(|(own, its)| kin(world, own, its)) {
+        return Err(OURS);
+    }
+    let here = player.character.position;
+    refdata.fortress_at(here.region).ok_or(NOT_IN_A_FORTRESS)?;
+    if distance(here, there) > row.attack_reach().unwrap_or(0.0) {
+        return Err(TOO_FAR);
+    }
+    match barred(world, uid, Some(on)) {
+        Some(code) => Err(code),
+        None => refdata.skill_of_item(item).ok_or(NO_MODEL),
+    }
 }
 
 fn begin(world: &mut World, repair: Repair) {

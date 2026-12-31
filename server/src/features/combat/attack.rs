@@ -805,6 +805,29 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     }
 }
 
+/// The character `uid` stops and throws something at `target` that casts `skill` there at once,
+/// whatever else it does. Whoever sees both is told (0xB070).
+pub(crate) fn hurl(world: &mut World, uid: u32, skill: u32, target: u32) {
+    let Some(skill) = resolve(world, uid, Some(skill)) else {
+        return;
+    };
+    world.deed(uid);
+    halt(world, uid);
+    let (damage, tolls) = hits(world, uid, Some(target), &skill, None);
+    let damage = Some(damage);
+    let update = ObjectActionUpdate::Success {
+        unknown: SWING_WORD,
+        skill_id: skill.cast.skill,
+        source: uid,
+        instance: world.next_action(),
+        target: world.mover(target),
+        kind: ActionKind::Attack { damage },
+    };
+    let both = seeing_both(world, uid, Some(target));
+    world.broadcast(&both, Packet::ObjectActionUpdate(update));
+    landed(world, uid, &skill, tolls);
+}
+
 /// `uid` is busy with `attack`, which casts `cast` from here and so bars the
 /// next ([`locked`]).
 fn occupy(world: &mut World, uid: u32, attack: Attack, cast: &Cast) {

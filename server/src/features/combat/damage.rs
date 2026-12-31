@@ -262,8 +262,8 @@ pub(crate) struct Dice {
 /// the target blocks is arm 2 alone and takes nothing off [V original server].
 /// The part of an `imbue` goes with its hit: a block stops both, and one amount
 /// tells both, of which the target takes what `takes` makes of it
-/// [F OpenVSRO, e404152d5]. A skill that brings states alone always lands, and takes
-/// nothing off [F OpenVSRO, e404152d5]. A hit that throws the target (arm 4 or 5) says
+/// [F OpenVSRO, e404152d5]. A skill without damage always lands, and takes nothing off
+/// [F OpenVSRO, e404152d5]. A hit that throws the target (arm 4 or 5) says
 /// where to, and those after it land on nothing [F OpenVSRO, e404152d5]. So do all behind
 /// a wall that takes them whole.
 pub(crate) fn roll(
@@ -289,7 +289,7 @@ pub(crate) fn roll(
         let value = DamageValue { kind, amount: 0 };
         let hit = SkillPartDamage {
             killing_blow: false,
-            effect: HitEffect::Damage { value, unknown: 0 },
+            effect: effect(value, guard, dice, rng),
         };
         return (vec![hit; usize::from(skill.hits)], 0, Vec::new());
     }
@@ -336,25 +336,29 @@ pub(crate) fn roll(
                 DamageValue::KIND_NORMAL
             };
         let value = DamageValue { kind, amount };
-        let thrown = guard
-            .falls
-            .filter(|Fall { chance, .. }| comes_up(dice.fall.get_or_insert(*chance), *chance, rng));
-        fell = thrown.is_some();
-        let effect = match thrown {
-            Some(Fall { arm, to, .. }) => HitEffect::Displaced {
-                arm,
-                value,
-                unknown: 0,
-                pos: leap::told(to),
-            },
-            None => HitEffect::Damage { value, unknown: 0 },
-        };
+        let effect = effect(value, guard, dice, rng);
+        fell = matches!(effect, HitEffect::Displaced { .. });
         hits.push(SkillPartDamage {
             killing_blow: *hp == 0,
             effect,
         });
     }
     (hits, dealt, back)
+}
+
+/// What a hit of this `value` does: it throws the target if that falls, and the turn for it has
+/// come.
+fn effect(value: DamageValue, guard: &Guard, dice: &mut Dice, rng: &mut Rng) -> HitEffect {
+    let comes = |fall: &Fall| comes_up(dice.fall.get_or_insert(fall.chance), fall.chance, rng);
+    match guard.falls.filter(comes) {
+        Some(Fall { arm, to, .. }) => HitEffect::Displaced {
+            arm,
+            value,
+            unknown: 0,
+            pos: leap::told(to),
+        },
+        None => HitEffect::Damage { value, unknown: 0 },
+    }
 }
 
 /// What `h` gets back of its hit, if anything: a share of its `own` part, but not of what a
