@@ -114,6 +114,7 @@ mod test {
     fn group(tabs: &[&[(u8, &str)]]) -> ShopPage {
         let good = |&(slot, code): &(u8, &str)| ShopGood {
             slot,
+            package: String::new(),
             item_codename: code.to_string(),
             opt_level: 0,
             price: 100,
