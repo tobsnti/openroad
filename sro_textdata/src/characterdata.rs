@@ -77,7 +77,7 @@ impl CharacterData {
     /// themselves are in the player's own `usableresobjiddata.txt`.
     pub fn fill_european_players(&mut self, usable_ids: &[u32]) -> usize {
         let template = |prefix: &str| {
-            let mut chinese = self
+            let chinese = self
                 .values()
                 .filter(|row| row.code_name.starts_with(prefix));
             chinese.min_by_key(|row| row.id).cloned()

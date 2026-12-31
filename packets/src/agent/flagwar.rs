@@ -5,7 +5,6 @@
 //! writes it [F OpenVSRO, e404152d5].
 
 use crate::Message;
-use bytes::{Buf, BufMut, Bytes, BytesMut};
 
 use sro_macro::ByteSize;
 use sro_macro::Deserialize;
