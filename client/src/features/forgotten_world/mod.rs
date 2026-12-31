@@ -3,7 +3,7 @@
 //! Idea: the talk with an NPC of such a part asks the server, and what the server answers is
 //! read here. The leader of a party calls the others in from a window ([`members`]), and who is
 //! called is asked whether it comes ([`question`]). Who was in such a part waits until it may go
-//! into another one ([`wait`]).
+//! into another one ([`wait`]). Inside, doors bar the way ([`doors`]).
 
 use bevy::prelude::*;
 use packets::agent::party_call::{PartyCallAnswerAck, PartyCallFailure, PartyCallListResponse};
@@ -13,6 +13,7 @@ use crate::plugins::error_text::Refusal;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
+mod doors;
 mod members;
 mod question;
 pub mod wait;
@@ -60,6 +61,14 @@ impl Plugin for ForgottenWorldPlugin {
                 (members::forget, question::forget, wait::forget),
             )
             .add_systems(Update, wait::hear.run_if(resource_exists::<Tables>))
+            // Not before: a door comes into view with the commands of `Update`, and one read can
+            // bring it and its change.
+            .add_systems(
+                PostUpdate,
+                (doors::hear, doors::show)
+                    .chain()
+                    .run_if(in_state(SceneState::GameWorld)),
+            )
             .add_systems(
                 Update,
                 (

@@ -69,9 +69,9 @@ use crate::plugins::nav::NavLocation;
 use crate::plugins::net::berserk::{BerserkLevel, United};
 use crate::plugins::net::character_info::{CharacterInfo, MovementSpeed};
 use crate::plugins::net::entities::{
-    BodyState, CharacterRef, DisplayName, DropRarity, EntityVitals, Gate, Loot, MonsterRarity,
-    NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement, SealDrop,
-    UniqueMonster,
+    BodyState, CharacterRef, DisplayName, Door, DropRarity, EntityVitals, Gate, Loot,
+    MonsterRarity, NeedsGroundSnap, NetworkEntities, NetworkId, RemoteEntity, RemoteMovement,
+    SealDrop, UniqueMonster,
 };
 use crate::plugins::net::guild::crest::Crests;
 use crate::plugins::net::guild::GuildNumber;
@@ -1455,8 +1455,8 @@ fn on_game_reset(
     }
 }
 
-/// All that spawn packets brought: entities and what skills left on the ground.
-type Spawned = Or<(With<RemoteEntity>, With<SkillObject>)>;
+/// All that spawn packets brought: entities, doors, and what skills left on the ground.
+type Spawned = Or<(With<RemoteEntity>, With<Door>, With<SkillObject>)>;
 
 /// Decode the group spawn/despawn batches (0x3017 begin / 0x3019 data / 0x3018
 /// end). Reads the ordered `Packet` stream rather than the fanned-out per-type
@@ -1870,6 +1870,16 @@ fn spawn_remote_entity(
                 NeedsGroundSnap {
                     server_y: Some(transform.translation.y),
                 },
+                transform,
+                Visibility::default(),
+            ));
+        }
+        SpawnKind::Door { zone, is_open } => {
+            let (zone, is_open) = (*zone, *is_open);
+            commands.spawn((
+                Name::from(format!("door {}", entity.unique_id)),
+                NetworkId(entity.unique_id),
+                Door { zone, is_open },
                 transform,
                 Visibility::default(),
             ));

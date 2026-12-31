@@ -56,7 +56,7 @@ use crate::plugins::config::ClientConfig;
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
-use sro_textdata::gameworld::WorldGroupSetting;
+use sro_textdata::gameworld::{EventZone, WorldGroupSetting};
 use sro_textdata::hwanleveldata::BerserkTitle;
 use sro_textdata::itemeffect::ItemEffects;
 use sro_textdata::optlevel::OptLevelTable;
@@ -1220,6 +1220,8 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    /// The places of a world where something stands that can change, as a door.
+    pub event_zones: Table<EventZone>,
     /// What the smiths and the trainers of the fortresses make.
     pub forge_wares: Table<ForgeWare>,
     pub fortress_caves: Table<FortressCave>,
@@ -1570,6 +1572,9 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let event_zones = table("eventzonedata", || {
+            Ok(Table::parse(&textdata("eventzonedata.txt")?)?)
+        });
         let forge_wares = table("siegefortressitemforge", || {
             Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
         });
@@ -1651,6 +1656,7 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            event_zones: event_zones.unwrap_or_default(),
             forge_wares: forge_wares.unwrap_or_default(),
             fortress_caves: fortress_caves.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
