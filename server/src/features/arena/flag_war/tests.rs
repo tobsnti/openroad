@@ -2,7 +2,9 @@
 //! is expected of it is the original's [F OpenVSRO, e404152d5].
 
 use packets::agent::barena::ArenaSide;
+use packets::agent::cape::CapeRequest;
 use packets::agent::flagwar::{FlagWarNotice, FlagWarOffer, FlagWarRequest, FlagWarUpdate};
+use packets::agent::guild_war::{GuildWarStartRequest, GuildWarTerms};
 use packets::agent::ingame::{CharacterDied, MovementRequest};
 use packets::Packet;
 
@@ -414,4 +416,30 @@ fn a_key_opens_the_gate_of_who_finds_it() {
     assert_eq!(told_to_all(&mut world), [found.clone(), found, vec![]]);
     assert_eq!(key(&world), None);
     assert_eq!(through(&mut world), (1_600.0, vec![]));
+}
+
+/// Nobody puts a cape on, and no guild declares war on another.
+#[test]
+fn nobody_changes_its_foes_in_a_round() {
+    let (mut world, [first, _]) = two_against_two(refdata());
+    let (session, _) = first[0];
+    let cape = CapeRequest { cape: 1 };
+    let war = GuildWarStartRequest {
+        guild: String::from("Guild"),
+        terms: GuildWarTerms {
+            kind: 0,
+            period: GuildWarTerms::lasting(0, 1, 0),
+            goal: 0,
+            stake: 0,
+        },
+    };
+    let asked = [
+        (Packet::from(cape), 0xB516, [2, 0x06, 0x80]),
+        (war.into(), 0xB110, [2, 0x79, 0x4C]),
+    ];
+    for (request, opcode, refused) in asked {
+        frames(&mut world, session);
+        send(&mut world, session, request);
+        assert!(frames(&mut world, session).contains(&(opcode, refused.to_vec())));
+    }
 }

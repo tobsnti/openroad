@@ -1,6 +1,8 @@
 //! Buying at an NPC's store.
 
-use packets::agent::prelude::{InventoryOperationRequest, SelectEntityRequest, StoreBuyRequest};
+use packets::agent::prelude::{
+    InventoryOperationRequest, SelectEntityRequest, StoreBuyRequest, TokenBuyRequest,
+};
 
 use super::{npc, npc_row};
 use crate::features::testing::{character, frames, opcodes, row, send, shard, unnumbered};
@@ -13,14 +15,16 @@ const KEEPER: u32 = 2013;
 const BLADE: u32 = 107;
 /// Of which a slot holds 50.
 const HERB: u32 = 5;
+const COIN: u32 = 25834;
 
-/// Where the keeper sells the blade for gold alone, and the herb.
+/// Where the keeper sells the blade for arena coins and for gold alone, and the herb.
+const BLADES_FOR_COINS: u8 = 3;
 const BLADES: u8 = 4;
 const HERBS: u8 = 5;
 
 /// The keeper sells one blade in five packages, by the flag of what each costs
 /// besides 2,700,000 gold: 1000 honour points, as the honour blade does
-/// (refpricepolicyofitem.txt:9 and 10), as many guild points, tokens or arena
+/// (refpricepolicyofitem.txt:9 and 10), as many guild points, 3 tokens or 3 arena
 /// coins, and a price of 0, of which a vSRO server's own table is full
 /// (`docs/formats/shops.md`). A herb costs 9 gold.
 fn refdata() -> RefData {
@@ -32,11 +36,18 @@ fn refdata() -> RefData {
         .unwrap();
     let blade = [(1, "107"), (2, "BLADE"), (9, "3"), (10, "1"), (57, "1")];
     let herb = [(1, "5"), (2, "HERB"), (9, "3"), (10, "3"), (57, "50")];
-    for item in [blade, herb] {
+    let coin = [
+        (1, "25834"),
+        (2, "ITEM_ETC_ARENA_COIN"),
+        (9, "3"),
+        (10, "3"),
+        (57, "200"),
+    ];
+    for item in [blade, herb, coin] {
         refdata.add_items(&row(161, &item)).unwrap();
     }
     let packages = |line: fn(usize, u32, u32) -> String, herb: &str| {
-        let costs = [(32, 1000), (8, 1000), (64, 1000), (1024, 1000), (4, 0)];
+        let costs = [(32, 1000), (8, 1000), (64, 3), (1024, 3), (4, 0)];
         let costs = costs.into_iter().enumerate();
         let blades = costs.map(|(slot, (flag, price))| line(slot, flag, price));
         blades.chain([herb.into()]).collect::<Vec<_>>().join("\n")
@@ -99,13 +110,27 @@ impl Scene {
     }
 
     fn buy(&mut self, tab: u8, slot: u8, quantity: u16) -> Vec<(u16, Vec<u8>)> {
-        let request = StoreBuyRequest {
+        self.ask(InventoryOperationRequest::Buy, tab, slot, quantity)
+    }
+
+    fn buy_for_tokens(&mut self, slot: u8, quantity: u16) -> Vec<(u16, Vec<u8>)> {
+        let buy = |buy| InventoryOperationRequest::BuyForTokens(TokenBuyRequest(buy));
+        self.ask(buy, 0, slot, quantity)
+    }
+
+    fn ask(
+        &mut self,
+        buy: fn(StoreBuyRequest) -> InventoryOperationRequest,
+        tab: u8,
+        slot: u8,
+        quantity: u16,
+    ) -> Vec<(u16, Vec<u8>)> {
+        let request = buy(StoreBuyRequest {
             tab,
             slot,
             quantity,
             npc_unique_id: self.keeper,
-        };
-        let request = InventoryOperationRequest::Buy(request);
+        });
         send(&mut self.world, self.s, request);
         frames(&mut self.world, self.s)
     }
@@ -167,14 +192,51 @@ fn a_stack_comes_whole_and_blades_come_one_by_one() {
     assert_eq!(scene.has(), (599_820, [bag, new.to_vec()].concat()));
 }
 
-/// Who has the gold alone is refused with the original's code for what is
-/// missing [F OpenVSRO, e404152d5], and keeps gold and bag.
+/// Who has the gold but too little of what else a good costs is refused with the
+/// original's code for what is missing [F OpenVSRO, e404152d5], and keeps gold and
+/// bag.
 #[test]
-fn who_has_gold_alone_is_told_what_else_a_good_costs() {
-    let mut scene = Scene::new(3_000_000, vec![], 1);
+fn who_has_the_gold_is_told_what_else_a_good_costs() {
+    let bag = vec![Item::new(13, COIN, 2)];
+    let mut scene = Scene::new(3_000_000, bag.clone(), 2);
     scene.select();
-    for (slot, code) in [(0, 0x18D4), (1, 0x18C4), (2, 0x184A), (3, 0x184D)] {
+    for (slot, code) in [(0, 0x18D4), (1, 0x18C4)] {
         assert_eq!(scene.buy(0, slot, 1), refused(code), "slot {slot}");
     }
-    assert_eq!(scene.has(), (3_000_000, vec![]));
+    for (slot, code) in [(2, 0x184A), (BLADES_FOR_COINS, 0x184D)] {
+        let buy = scene.buy_for_tokens(slot, 1);
+        assert_eq!(buy, refused(code), "slot {slot}");
+    }
+    assert_eq!(scene.has(), (3_000_000, bag));
+}
+
+/// Arena coins are taken from the lowest slot on, and the answer tells what is left
+/// of each of their stacks. The blades lie in slots that were free before: the first
+/// stack of coins is gone only after them [F OpenVSRO, e404152d5].
+#[test]
+fn a_good_for_coins_takes_them_out_of_the_bag() {
+    let bag = vec![Item::new(15, COIN, 5), Item::new(13, COIN, 4)];
+    let mut scene = Scene::new(6_000_000, bag, 10);
+    scene.select();
+    let blades = scene.buy_for_tokens(BLADES_FOR_COINS, 2);
+    assert_eq!(opcodes(&blades), [0x304E, 0xB034]);
+    let bought = [1, 43, 0, BLADES_FOR_COINS, 2, 14, 16, 2, 0];
+    let left = [2, 13, 0, 0, 15, 3, 0];
+    assert_eq!(blades[1].1, [&bought[..], &left, &[0; 8]].concat());
+    let bag = vec![
+        Item::new(15, COIN, 3),
+        Item::one(14, BLADE),
+        Item::one(16, BLADE),
+    ];
+    assert_eq!(scene.has(), (600_000, bag));
+}
+
+/// What costs tokens is bought with the operation for them alone, and nothing else
+/// is [F OpenVSRO, e404152d5].
+#[test]
+fn tokens_have_a_buy_of_their_own() {
+    let mut scene = Scene::new(6_000_000, vec![Item::new(13, COIN, 9)], 10);
+    scene.select();
+    assert_eq!(scene.buy(0, BLADES_FOR_COINS, 1), refused(2));
+    assert_eq!(scene.buy_for_tokens(HERBS, 1), refused(2));
 }

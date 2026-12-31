@@ -1243,6 +1243,12 @@ impl RefData {
         self.battlefields.contains(&region)
     }
 
+    /// Whether `layer` is a copy of an arena of the Battle Arena.
+    pub(crate) fn is_arena(&self, layer: Layer) -> bool {
+        let mut arenas = self.arenas.values();
+        arenas.any(|arena| layer.world() == Some(arena.world))
+    }
+
     /// The climates, from the exported table.
     pub(crate) fn add_climates(&mut self, table: &str) -> Result<(), LoadError> {
         self.climates = Table::parse(table)?;

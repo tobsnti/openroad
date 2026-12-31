@@ -1,4 +1,4 @@
-//! Buying at an NPC's store (0x7034 op 8) the way the vSRO server sells.
+//! Buying at an NPC's store (0x7034 op 8, or 43 for tokens) the way the vSRO server sells.
 //!
 //! What a tab and slot sell, and for how much gold, comes from the user's
 //! ref-shop data, the same the client's store window reads; so the answer only
@@ -7,16 +7,19 @@
 //! (0x304E) and then the buy (0xB034). The one captured vSRO buy took exactly
 //! three times the price, in that order [V capture, peer vSRO].
 //!
-//! Some goods cost points or tokens besides the gold. The module that keeps them
-//! says who has enough, and takes them ([`Registrar::purse`]). What no module keeps
-//! yet nobody has: the server says that it is missing ([`too_little`]).
+//! Some goods cost points or tokens besides the gold. Tokens are items of the buyer's bag,
+//! and a good for them is bought with an operation of its own, whose answer tells what is
+//! left of their stacks [F OpenVSRO, e404152d5]. The module that keeps the points says who
+//! has enough, and takes them ([`Registrar::purse`]). What no module keeps yet nobody has:
+//! the server says that it is missing ([`too_little`]).
 
-use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest};
+use packets::agent::inventory::{InventoryOperationResult, StoreBuyRequest, TokenBuyRequest};
 use sro_textdata::shops::{ShopCurrency, ShopGood};
 
 use super::{character, trade};
 use crate::features::inventory::api::{
-    operation, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM, NO_SUCH_SLOT,
+    held, operation, take, tell_gold, NOTHING_THERE, NOT_ENOUGH_GOLD, NO_AMOUNT, NO_ROOM,
+    NO_SUCH_SLOT,
 };
 use crate::refdata::Good;
 use crate::registrar::Registrar;
@@ -25,7 +28,12 @@ use crate::talk::counter;
 use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
-    operation(r, buy);
+    operation(r, |world, uid, request: StoreBuyRequest| {
+        buy(world, uid, request, false)
+    });
+    operation(r, |world, uid, TokenBuyRequest(request)| {
+        buy(world, uid, request, true)
+    });
 }
 
 /// The talk option that opens a store: the captured vSRO buy came after a
@@ -36,6 +44,8 @@ pub(super) const STORE_OPTION: u8 = 0x01;
 
 /// More than one buy gives.
 const TOO_MANY_AT_ONCE: u16 = 2;
+/// Bought with the wrong one of the two operations.
+const OTHER_OPERATION: u16 = 2;
 
 /// Buys what the NPC's store sells at the tab and slot. The refusals come in
 /// the original's order, a full bag ahead of too little gold
@@ -47,6 +57,7 @@ fn buy(
     world: &mut World,
     uid: u32,
     request: StoreBuyRequest,
+    for_tokens: bool,
 ) -> Result<InventoryOperationResult, u16> {
     let StoreBuyRequest {
         tab,
@@ -78,10 +89,23 @@ fn buy(
     if cost > c.gold {
         return Err(NOT_ENOUGH_GOLD);
     }
+    let costs = good.besides.iter().filter(|(_, price)| *price > 0);
+    let (tokens, points): (Vec<_>, Vec<_>) = costs
+        .map(|(currency, price)| (*currency, price * u64::from(quantity)))
+        .partition(|(currency, _)| currency.token().is_some());
+    if tokens.is_empty() == for_tokens {
+        return Err(OTHER_OPERATION);
+    }
+    let mut coins = Vec::new();
+    for (currency, due) in tokens {
+        let token = currency.token().and_then(|name| refdata.item_named(name));
+        let paid = token.zip(u32::try_from(due).ok());
+        let paid = paid.filter(|(token, due)| held(&c.bag, *token) >= *due);
+        coins.push(paid.ok_or(too_little(currency))?);
+    }
     let mut dues = Vec::new();
-    for (currency, price) in good.besides.iter().filter(|(_, price)| *price > 0) {
-        let (may, pay) = world.purse(*currency).ok_or(too_little(*currency))?;
-        let due = price * u64::from(quantity);
+    for (currency, due) in points {
+        let (may, pay) = world.purse(currency).ok_or(too_little(currency))?;
         may(world, uid, due)?;
         dues.push((pay, due));
     }
@@ -94,7 +118,19 @@ fn buy(
     for (pay, due) in dues {
         pay(world, uid, due);
     }
-    Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity))
+    if !for_tokens {
+        return Ok(InventoryOperationResult::buy(tab, slot, &slots, quantity));
+    }
+    let left = coins
+        .into_iter()
+        .flat_map(|(token, due)| take(world, uid, token, due));
+    Ok(InventoryOperationResult::BuyForTokens {
+        tab,
+        slot,
+        destinations: slots,
+        quantity,
+        left: left.map(|stack| (stack.slot, stack.count)).collect(),
+    })
 }
 
 /// What the store of the NPC `npc` sells the character `uid` at the tab and slot.
@@ -105,15 +141,11 @@ pub(super) fn good_at(world: &World, uid: u32, npc: u32, tab: u8, slot: u8) -> R
     refdata.shop_good(goods, slot).ok_or(NOTHING_THERE)
 }
 
-/// The original's refusal of who has too little of `currency`, which no module
-/// keeps, for a token if it is none of the others [F OpenVSRO, e404152d5]. Guild
-/// points are only for the master of a guild, which is what everybody hears here.
-/// A master with too few of them hears 0x18C5 at the original; that comes with the
-/// guild points themselves.
+/// The original's refusal of who has too few of the tokens, or would pay with what no
+/// module keeps [F OpenVSRO, e404152d5].
 fn too_little(currency: ShopCurrency) -> u16 {
     match currency {
         ShopCurrency::Silk => 0x1880,
-        ShopCurrency::GuildPoints => 0x18C4,
         ShopCurrency::ArenaCoins => 0x184D,
         _ => 0x184A,
     }

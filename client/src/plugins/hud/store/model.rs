@@ -308,7 +308,8 @@ pub fn on_store_response(
             continue;
         };
         match operation {
-            op @ InventoryOperationResult::Buy { tail } => {
+            op @ (InventoryOperationResult::Buy { .. }
+            | InventoryOperationResult::BuyForTokens { .. }) => {
                 let Some(StoreOp::Buy {
                     ref_id, opt_level, ..
                 }) = pending.0.take()
@@ -318,9 +319,8 @@ pub fn on_store_response(
                 };
                 let Some((slots, quantity)) = op.bought() else {
                     warn!(
-                        "store: buy ack tail {} not understood — capture 0xB034 for decode \
-                         (inventory now stale until next login)",
-                        packets::hexdump(tail, 24)
+                        "store: {op:?} not understood — capture 0xB034 for decode \
+                         (inventory now stale until next login)"
                     );
                     continue;
                 };
@@ -345,6 +345,13 @@ pub fn on_store_response(
                             ref_id: ref_id as u32,
                             data: data.clone(),
                         });
+                    }
+                }
+                if let InventoryOperationResult::BuyForTokens { left, .. } = op {
+                    for mut inventory in inventories.iter_mut() {
+                        for &(slot, count) in left {
+                            inventory.set_stack_count(slot, count);
+                        }
                     }
                 }
             }
@@ -672,6 +679,26 @@ mod tests {
             potions(17, 7),
         ];
         assert_eq!(bag, bought.map(Some));
+    }
+
+    /// One stack of tokens is gone and one has three left.
+    #[test]
+    fn a_good_for_tokens_takes_them_out_of_the_bag() {
+        let mut app = app_with_bag(vec![Some(potions(13, 4)), Some(potions(14, 5))]);
+        let asked = StoreOp::Buy {
+            ref_id: BLADE as i32,
+            opt_level: 0,
+            quantity: 1,
+        };
+        let bought = InventoryOperationResult::BuyForTokens {
+            tab: 0,
+            slot: 0,
+            destinations: vec![15],
+            quantity: 1,
+            left: vec![(13, 0), (14, 3)],
+        };
+        let bag = bag_after(&mut app, Some(asked), bought);
+        assert_eq!(bag, [None, Some(potions(14, 3)), Some(blade(15, 42))]);
     }
 
     /// A worn blade and a part of a stack are sold and bought back: each comes

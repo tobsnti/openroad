@@ -429,6 +429,7 @@ pub fn on_inventory_operation_response(
             (
                 Some(
                     InventoryOperationResult::Buy { .. }
+                    | InventoryOperationResult::BuyForTokens { .. }
                     | InventoryOperationResult::Sell { .. }
                     | InventoryOperationResult::BuyBack { .. },
                 ),

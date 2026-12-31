@@ -157,6 +157,19 @@ impl ShopCurrency {
             Self::Other(_) => None,
         }
     }
+
+    /// The code name of the item a price of tokens is paid with, `None` for what is no item.
+    /// Only a buy of its own (op 43 of 0x7034) pays with tokens [F OpenVSRO, e404152d5].
+    pub fn token(&self) -> Option<&'static str> {
+        match self {
+            Self::CopperCoins => Some("ITEM_ETC_SD_TOKEN_01"),
+            Self::IronCoins => Some("ITEM_ETC_SD_TOKEN_02"),
+            Self::SilverCoins => Some("ITEM_ETC_SD_TOKEN_03"),
+            Self::GoldCoins => Some("ITEM_ETC_SD_TOKEN_04"),
+            Self::ArenaCoins => Some("ITEM_ETC_ARENA_COIN"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]

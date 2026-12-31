@@ -194,18 +194,22 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
 pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     let alive = world.player(uid).filter(|p| !p.dead);
-    let Some(session) = alive.map(|p| p.session) else {
+    let Some((session, layer)) = alive.map(|p| (p.session, p.character.position.layer)) else {
         return false;
     };
     if !matches!(world.phase(session), Some(Phase::Game { .. })) {
         return false;
     }
+    let in_arena = world.refdata().is_arena(layer);
     let player = world.player_mut(uid).expect("checked above");
     player.character.hp = 0;
     player.dead = true;
     player.walk = None;
-    let at = player.character.lasting_place();
-    player.character.died_at = Some(at.facing(0));
+    // Who dies in an arena still goes back to where it died before [F OpenVSRO, e404152d5].
+    if !in_arena {
+        let at = player.character.lasting_place();
+        player.character.died_at = Some(at.facing(0));
+    }
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);

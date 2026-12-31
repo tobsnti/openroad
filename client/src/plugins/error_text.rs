@@ -597,6 +597,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot summon a vehicle to move or transport in the dungeon.",
     },
     ErrorRow {
+        code: 0x187A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_USEITEM",
+        fallback: "The item cannot be used at the moment.",
+    },
+    ErrorRow {
         code: 0x1880,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_NOT_ENOUGH_SILK_TO_BUY_ITEM",
@@ -1534,6 +1540,12 @@ const FORTRESS_RETURN: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_01",
         fallback: "Cannot to return to the fortress yet.",
     },
+    ErrorRow {
+        code: 0x7C09,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
 ];
 
 /// Category 4 — a skill or attack refused, by the server's failed 0xB070 or by
@@ -2399,6 +2411,12 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
         fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x4C7A,
+        shown: Shown::Both,
+        key: "UIIT_MGS_ARENA_ERR_FREQUEST_WAR_IN_BATTLE_ARENA",
+        fallback: "Unable to register for guild war while in the Battle Arena.",
     },
     ErrorRow {
         code: 0x5008,
