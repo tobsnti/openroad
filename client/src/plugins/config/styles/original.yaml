@@ -39,6 +39,8 @@ hud:
   target_percent: false
   # a buff has the time gauge alone
   buff_time: false
+  # each title is over its stall, whatever it covers
+  spread_stall_titles: false
   # a window stays where it is let go
   window_snap: false
   # only its title bar brings a window to the front

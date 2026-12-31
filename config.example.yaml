@@ -677,6 +677,11 @@ hud:
   # its icon. The original has the time gauge alone; false gives that back. A
   # style key.
   # buff_time: true
+  # In a market street the titles of the stalls move up so that they do not cover
+  # each other, farther ones are smaller, and the one under the pointer lies on
+  # top. The original draws each over its stall, whatever it covers; false gives
+  # that back. A style key.
+  # spread_stall_titles: true
   # A window that is let go within 8 pixels of the edge of the screen or of
   # another window goes onto it; hold Shift to leave it where it is. The original
   # has no such thing; false gives that back. A style key.

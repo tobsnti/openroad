@@ -166,6 +166,9 @@ pub struct HudSettings {
     /// The time left of what works on the player stands as a short number under its icon
     /// (`hud::magic_state_board`). The original has the gauge alone.
     pub buff_time: bool,
+    /// The titles of the stalls that cover each other move apart, and farther ones are smaller
+    /// (`hud::nameplates`). The original's lie over each other.
+    pub spread_stall_titles: bool,
     /// A window that is let go within 8 pixels of the edge of the screen or of another
     /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
     /// stays where it is, which off gives back.
@@ -194,6 +197,7 @@ impl Default for HudSettings {
             window_fades: true,
             target_percent: true,
             buff_time: true,
+            spread_stall_titles: true,
             window_snap: true,
             raise_on_click: true,
             party: PartySettings::default(),
