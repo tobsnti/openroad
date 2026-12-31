@@ -25,6 +25,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     (0xB05B, "TransitionCastingCancelResponse"),
     (0xB059, "TeleportRecallResponse"),
     (0xB030, "RecallFailure"),
+    // It does not say who looks like itself again. That goes by the end of the skill behind the
+    // look, in the original too [F OpenVSRO, e404152d5].
+    (0x3208, "DisguiseEnded"),
     // Nothing that a player sees follows from it in the original: who is an enemy
     // comes in 0x3109 and 0x38F5 [F OpenVSRO, e404152d5].
     (0x30EF, "GuildRelationUpdate"),

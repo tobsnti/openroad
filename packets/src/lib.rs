@@ -573,6 +573,10 @@ packets! {
     0x30CE => MurdersTodayUpdate { s2c },
     0x30D3 => MurdersUpdate { s2c },
 
+    // Characters that look like somebody else (agent/disguise.rs).
+    0x3207 => DisguiseStarted { s2c },
+    0x3208 => DisguiseEnded { s2c },
+
     // The marks by a character's name (agent/name_flags.rs).
     0x7402 => NameFlagsRequest { c2s, rate: Action },
     0xB402 => NameFlagsUpdate { s2c },
