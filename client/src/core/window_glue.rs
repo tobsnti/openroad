@@ -57,7 +57,7 @@ fn put_on_the_interface(
 
 /// The layer a class stands on: the one its row names, a window if it names
 /// none or the class has no row.
-fn layer_of(class: Option<&str>) -> GlobalZIndex {
+pub(crate) fn layer_of(class: Option<&str>) -> GlobalZIndex {
     let row = class.and_then(|class| {
         let rows = read_class_layouts(CLASS_LAYOUTS).ok()?;
         rows.into_iter().find(|row| row.class == class)
