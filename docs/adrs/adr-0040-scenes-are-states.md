@@ -1,7 +1,7 @@
 # ADR 0040: Scenes are states, and leaving one cleans up
 
 Date: 2026-09-15 (first in this repository), written down 2026-12-31
-Status: Proposed
+Status: Accepted
 
 This ADR writes down what the client does; it decides nothing new.
 

@@ -1,7 +1,7 @@
 # ADR 0044: Texts and sounds come from the player's data
 
 Date: 2026-09-29 (sounds), 2026-11-12 (refusals)
-Status: Proposed
+Status: Accepted
 
 This ADR writes down what the client does; it decides nothing new. The places of
 windows follow the same idea and have their own decision,

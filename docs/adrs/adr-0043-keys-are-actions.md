@@ -1,7 +1,7 @@
 # ADR 0043: Keys are actions, and rest while a field has the keyboard
 
 Date: 2026-12-28
-Status: Proposed
+Status: Accepted
 
 This ADR writes down what the client does; it decides nothing new.
 

@@ -1,7 +1,7 @@
 # ADR 0041: A received packet becomes a message of its type
 
 Date: 2026-10-05 (one dispatcher), 2026-12-07 (unread packets), 2026-12-24 (one way out)
-Status: Proposed
+Status: Accepted
 
 This ADR writes down what the client does; it decides nothing new.
 
