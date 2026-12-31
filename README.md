@@ -3,35 +3,11 @@
 Rust-based, cross-platform **clone** of the Silkroad Online client, built with Bevy,
 and a server of its own to play on.
 
-<p align="center">
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/gameplay.webp" alt="OpenRoad in play" width="800"></a><br>
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/gameplay.mp4"><b>Watch the newest film</b></a>: ten minutes from the first login to the war for a fortress, with sound and music
-</p>
-<p align="center">
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><img src="https://raw.githubusercontent.com/tobsnti/openroad/media/settings.webp" alt="Every setting, side by side" width="560"></a><br>
-  <a href="https://github.com/tobsnti/openroad/releases/download/scenes/settings.mp4"><b>Every setting, side by side</b></a>: 17 comparisons in four minutes, from the grass and the water to names, bars and brightness
-</p>
-<p align="center">
-  <a href="https://github.com/tobsnti/openroad/tree/media#readme">Every scene by itself</a> ·
-  <a href="https://github.com/tobsnti/openroad/releases/tag/tour">The whole tour in a row</a> ·
-  <a href="CHANGELOG.md">What is new</a>
-</p>
+[What is new](CHANGELOG.md) · [How it is built](docs/README.md) · [Why it is built that way](docs/adrs/)
 
-| | | |
-|---|---|---|
-| ![Red against blue, 150 on each side](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/battle.jpg) | ![Three hundred players in the palace court](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/crowd.jpg) | ![A hundred thieves raid a caravan](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/raid.jpg) |
-| ![A caravan of a hundred camels](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/caravan.jpg) | ![Market day at the golden dragon](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/market.jpg) | ![Jangan at dusk](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/jangan.jpg) |
-| ![Creating a character](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/character.jpg) | ![A costume with wings](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/wings.jpg) | ![A new level](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/level-up.jpg) |
-| ![Robbers fall upon a transport](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/robbers.jpg) | ![Yetis in the snow](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/yetis.jpg) | ![A quest](https://raw.githubusercontent.com/tobsnti/openroad/media/pictures/quest.jpg) |
-
-Everything in the film is this client on this server, recorded in play with its own sound, up
-to a battle of three hundred. The players of a crowd are bots: they log in over the network,
-like a client. The art and the music come out of the player's own PK2 files; none of it is in
-the source. Films and pictures are renewed with every merge to `main`:
-[the `media` branch](https://github.com/tobsnti/openroad/tree/media) has the pictures and names the
-commit they show, the films are the files of two releases,
-[`scenes`](https://github.com/tobsnti/openroad/releases/tag/scenes) and
-[`tour`](https://github.com/tobsnti/openroad/releases/tag/tour).
+There are no pictures and no films of the game here. They would show the art and play the music of
+the original, and those belong to their owners. Openroad reads both out of the player's own files,
+see [Assets and Legal](#assets-and-legal).
 
 ## What works today
 
@@ -376,9 +352,8 @@ SCREENSHOT=/tmp/world.png SCREENSHOT_AFTER=25 SCENE=game cargo run -p client
   writable, `4` no frame came back within 30 s, `101` the client panicked.
 - **Do not commit the output to the source.** A screenshot of this client is the
   user's own PK2 art. A bare filename lands in the gitignored `screenshots/`
-  directory for that reason. The pictures at the top of this page are on the
-  `media` branch, the films in the releases `scenes` and `tour`. None of them has a
-  history, and all can be deleted at any time.
+  directory for that reason. The same holds for films, for releases and for other
+  branches of this repository.
 
 ## Assets and Legal
 Required PK2 files are expected under `SRO_PATH` or, if unset, `assets/`:
