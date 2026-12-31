@@ -18,7 +18,7 @@ use sro_textdata::characterdata::{
     StructureKind,
 };
 use sro_textdata::climate::RefClimate;
-use sro_textdata::collectionbook::CollectionBookTable;
+use sro_textdata::collectionbook::{CollectionBookTable, CollectionTheme};
 use sro_textdata::gameworld::{
     fortress_areas, fortress_of_world, EventZone, RefGameWorld, RefGameWorldNpc, RefStartPos,
     RefWorldGroup, Region, StructureUpgrade, WorldGroupSetting,
@@ -1069,13 +1069,21 @@ impl RefData {
         self.collection_book.place_of(code)
     }
 
+    /// The theme of the collection book with the number `number`.
+    pub(crate) fn theme(&self, number: u32) -> Option<&CollectionTheme> {
+        let mut themes = self.collection_book.themes.iter();
+        themes.find(|theme| theme.index == number)
+    }
+
     /// The quests of `lists`, [`quests::LISTS`] or others, from the eight tables of
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]), and so does where
-    /// they stand ([`RefData::add_npcs`]).
+    /// they stand ([`RefData::add_npcs`]), and the collection book
+    /// ([`RefData::add_collection_book`]).
     pub fn add_quests(&mut self, lists: quests::Lists, tables: [&str; 8]) -> Result<(), String> {
         let nests = &self.nests;
-        self.quests = quests::read(lists, tables, &self.characters, &self.items, nests)?;
+        let themes = &self.collection_book.themes;
+        self.quests = quests::read(lists, tables, &self.characters, &self.items, nests, themes)?;
         Ok(())
     }
 

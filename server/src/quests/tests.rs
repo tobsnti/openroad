@@ -161,6 +161,51 @@ pub(crate) fn given_again() -> RefData {
     with_seven_texts(tables, "1,7,2,3,4,0,5,6,0,0")
 }
 
+/// The same where the hunt for weasels can be done once a day.
+pub(crate) fn given_daily() -> RefData {
+    let mut tables = tables().map(|table| table.replace("Available 1 Time Only", "Can be repeat"));
+    let hunted = "Old Weasel/ Weasel";
+    let daily = format!("{hunted}<br><br>Repeatable quest (Restricted to once per day)");
+    tables[5] += &talk(WEASELS, 7..=7);
+    tables[6] = tables[6].replace(hunted, &daily);
+    refdata(tables).unwrap()
+}
+
+/// The talismans of the collection that [`given_collection`] has.
+pub(crate) const TALISMANS: [u32; 2] = [33893, 33895];
+
+/// The three where the soldier wants a collection of two talismans instead of weasels.
+pub(crate) fn given_collection() -> RefData {
+    with_collection("Complete the Weasels of Jangan collection").unwrap()
+}
+
+/// The three where the soldier's quest has the `line`. The collection book has one theme, with
+/// the number 2.
+fn with_collection(line: &str) -> Result<RefData, String> {
+    let mut data = known();
+    let kind = [(9, "3"), (10, "3"), (11, "12"), (12, "5")];
+    for (id, code) in TALISMANS.iter().zip(["TEARS", "MASK"]) {
+        let id = id.to_string();
+        let talisman = [&[(1, &*id), (2, code)], &kind[..]].concat();
+        data.add_items(&row(161, &talisman)).unwrap();
+    }
+    let book = [
+        "1\t2\tTHEME\tx\tSN_THEME\tx\t2",
+        "1\tTEARS\tx\tTHEME\t2\t1\tx\tx\n1\tMASK\tx\tTHEME\t2\t2\tx\tx",
+    ];
+    data.add_collection_book(book).unwrap();
+    let mut tables = tables();
+    tables[4] = tables[4].replace("Hunt 14 Weasel (%d)", line);
+    // The monsters that have the talismans go by another title than those of a hunt.
+    tables[6] = tables[6].replacen("• Monster<", "• Monsters<", 1);
+    tables[7] += &text("SN_THEME", "Jangan - The Weasels of Jangan");
+    let lists = Lists {
+        quests: THREE,
+        ..Lists::default()
+    };
+    with_quests(data, lists, tables)
+}
+
 /// The same where the hunt for weasels is for parties, as its NPC says with the text 7.
 pub(crate) fn given_to_parties() -> RefData {
     with_seven_texts(tables(), "1,1,2,3,4,0,5,6,0,7")
@@ -663,14 +708,14 @@ fn speech(code: &str, numbers: &[u8]) -> Speech {
 }
 
 /// Texts of the quest `code` that are said at once, by their numbers, 0 for none, and none of
-/// the three that only some quests have.
-fn said(code: &str, numbers: [u8; 10]) -> [Speech; 13] {
+/// the four that only some quests have.
+fn said(code: &str, numbers: [u8; 10]) -> [Speech; 14] {
     let [a, b, c, d, e, f, g, h, i, j] = numbers;
-    said_all(code, [a, b, c, d, e, f, g, h, i, j, 0, 0, 0])
+    said_all(code, [a, b, c, d, e, f, g, h, i, j, 0, 0, 0, 0])
 }
 
-/// The same with those three.
-fn said_all(code: &str, numbers: [u8; 13]) -> [Speech; 13] {
+/// The same with those four.
+fn said_all(code: &str, numbers: [u8; 14]) -> [Speech; 14] {
     numbers.map(|number| match number {
         0 => Speech::new(),
         number => speech(code, &[number]),
@@ -980,6 +1025,26 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
     }
 }
 
+/// A quest without a level for that is given from ten levels below its own on.
+#[test]
+fn the_files_or_the_list_say_from_which_level_on_a_quest_is_given() {
+    let from = |file: &str, list: &str| {
+        let mut tables = tables();
+        let keys = format!("SN_CON_{TIGERS}\t{}\t0\t", ["xxx"; 7].join("\t"));
+        tables[1] = tables[1].replace(&format!("{keys}xxx"), &format!("{keys}{file}"));
+        let takers = format!("{TIGERS}\t{list}\t-\t-\t-\n");
+        let lists = Lists {
+            quests: THREE,
+            takers: &takers,
+            ..Lists::default()
+        };
+        listed(lists, tables).unwrap().quests()[1].from
+    };
+    assert_eq!(from("xxx", "-"), 3);
+    assert_eq!(from("5", "-"), 5);
+    assert_eq!(from("5", "4"), 4);
+}
+
 /// The suit of one job, or anything but that.
 #[test]
 fn the_list_says_what_to_wear_for_a_quest() {
@@ -1231,7 +1296,7 @@ fn a_list_has_ten_texts_or_thirteen() {
         said(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0])
     );
     let more = read("1,1,2,3,4,0,5,6,0,0,7,8,9").unwrap();
-    let texts = said_all(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0, 7, 8, 9]);
+    let texts = said_all(WEASELS, [1, 1, 2, 3, 4, 0, 5, 6, 0, 0, 7, 8, 9, 0]);
     assert_eq!(more.quests()[0].texts, texts);
     for texts in [
         "1,1,2,3,4,0,5,6,0,0,7",
@@ -1304,7 +1369,7 @@ fn a_quest_can_send_with_a_box_and_ask_for_kills_besides() {
     };
     let kills = hunt(&line("_2"), &[1937, 1936], 20);
     assert_eq!(quest.goals, [errand, kills]);
-    let texts = said_all(WEASELS, [1, 1, 2, 3, 6, 8, 12, 13, 0, 0, 4, 5, 7]);
+    let texts = said_all(WEASELS, [1, 1, 2, 3, 6, 8, 12, 13, 0, 0, 4, 5, 7, 0]);
     assert_eq!(quest.texts, texts);
     assert_eq!(quest.items, [(4, 5)]);
 }
@@ -1536,10 +1601,17 @@ fn the_list_says_how_monsters_drop_something() {
     let data = read("MOB_CH_TIGER_CLON=40+MOB_CH_TIGER=1.5\tx").unwrap();
     let drops = Drops {
         chances: vec![(1946, 40.0), (1947, 1.5)],
+        others: None,
         several: true,
     };
     assert_eq!(data.quests()[1].drops, drops);
     assert_eq!(data.quests()[0].drops, Drops::default());
+    let data = read("MOB_CH_TIGER=40+1.5\t-").unwrap();
+    let drops = &data.quests()[1].drops;
+    assert_eq!(
+        (&drops.chances[..], drops.others),
+        (&[(1947, 40.0)][..], Some(1.5))
+    );
     for wrong in ["MOB_CH_TIGER", "MOB_CH_TIGER=x", "MOB_CH_NOBODY=1"] {
         assert!(read(&format!("{wrong}\t-")).is_err(), "{wrong}");
     }
@@ -1587,6 +1659,15 @@ fn the_list_says_what_a_trap_does() {
         let read = with_trap(&TRAP.replace(said, instead));
         assert!(read.is_err(), "{instead}");
     }
+}
+
+/// The line has the last part of what the book calls it.
+#[test]
+fn a_quest_can_ask_for_a_collection() {
+    let data = given_collection();
+    let goal = &data.quests()[0].goals[0];
+    assert_eq!((&goal.task, goal.count), (&Task::Collection(2), 1));
+    assert!(with_collection("Complete the Wolves of Jangan collection").is_err());
 }
 
 /// In the user's data some lines have a number in the one table that the other lacks.

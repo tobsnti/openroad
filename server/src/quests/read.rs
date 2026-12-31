@@ -5,6 +5,7 @@ use std::str::FromStr;
 
 use packets::agent::job::Job;
 use sro_textdata::characterdata::{CharacterData, CharacterDataRow};
+use sro_textdata::collectionbook::CollectionTheme;
 use sro_textdata::itemdata::{ItemData, ItemDataRow};
 use sro_textdata::names::TextdataNames;
 use sro_textdata::quest::{QuestRow, QuestTable};
@@ -20,9 +21,9 @@ use crate::nest::Nest;
 use crate::store::Position;
 use crate::tsv;
 
-/// How many levels below that of a quest a character can take it, if no list says
-/// something else. The original has a number for each quest, and this one for most of
-/// them [F OpenVSRO, e404152d5].
+/// How many levels below that of a quest a character can take it, if neither the user's files nor
+/// the list says something else. The original has a number for each quest, and this one for most of
+/// those that have none in the files [F OpenVSRO, e404152d5].
 const EARLY: u8 = 10;
 
 /// The quests of the `lists` that the tables have, and [`HEARTS`], by their numbers. A quest whose
@@ -33,6 +34,7 @@ pub(crate) fn read(
     characters: &CharacterData,
     items: &ItemData,
     nests: &[Nest],
+    themes: &[CollectionTheme],
 ) -> Result<Vec<Quest>, String> {
     let failed = |error: LoadError| error.to_string();
     let [quests, lines, rewards, reward_items, texts @ ..] = tables;
@@ -44,6 +46,7 @@ pub(crate) fn read(
         characters,
         items,
         nests,
+        themes,
         visits: BTreeMap::new(),
         trials: BTreeMap::new(),
         takers: BTreeMap::new(),
@@ -170,6 +173,7 @@ struct Tables<'a> {
     characters: &'a CharacterData,
     items: &'a ItemData,
     nests: &'a [Nest],
+    themes: &'a [CollectionTheme],
     /// The rows of the lists of visits, trials, takers, tools and catches, by the code
     /// names of the quests.
     visits: BTreeMap<&'a str, Vec<[&'a str; 8]>>,
@@ -188,8 +192,9 @@ impl Tables<'_> {
         let reward = self.rewards.get(id).ok_or("it has no reward")?;
         let often = self.text(row.times_key.as_deref())?;
         // Where the two texts differ, the description agrees with the original server.
-        let mut described = self.text(row.description_key.as_deref())?.split("<br>");
-        let times = described.find_map(times).or_else(|| times(often));
+        let described = self.text(row.description_key.as_deref())?;
+        let times = described.split("<br>").find_map(times);
+        let times = times.or_else(|| self::times(often));
         let exp = |amount| u32::try_from(amount).map_err(|_| "it gives too much experience");
         let contents = self.quests.contents(code).ok_or("it has no lines")?;
         let before = self.before(code);
@@ -210,8 +215,10 @@ impl Tables<'_> {
         let traps = self.traps(code)?.into_iter();
         let traps = traps.map(|(line, trap)| (line, Task::Catch(trap)));
         let kills = self.kills(row)?.map(|task| (1, task));
+        let collection = self.collection(&contents.objective_keys)?;
+        let collection = collection.map(|task| (1, task));
         let listed = trial.into_iter().chain(tools).chain(traps);
-        let mut tasks: BTreeMap<u8, Task> = listed.chain(kills).collect();
+        let mut tasks: BTreeMap<u8, Task> = listed.chain(kills).chain(collection).collect();
         // Without a monster it asks for the way to another NPC, who pays for it.
         let hunted = entry.monsters.or(self.hunted(row)?);
         if hunted.is_none() && visits.is_empty() && tasks.is_empty() {
@@ -227,10 +234,16 @@ impl Tables<'_> {
             visits.insert(1, visit);
         }
         let way = visits.values().find(|visit| visit.npc == payer);
-        let texts = self.talk(code, entry.texts, way)?;
+        let mut texts = self.talk(code, entry.texts, way)?;
+        if described.contains("(Restricted to once per day)") {
+            // The fifth of the seven is not for the full bag.
+            texts.swap(Text::NoRoom as usize, Text::Today as usize);
+        }
         let visits = visits.into_iter();
         tasks.extend(visits.map(|(line, visit)| (line, Task::Visit(visit))));
-        let taker = self.taker(row, &before)?;
+        let from = contents.least_level;
+        let from = from.unwrap_or(row.required_level.saturating_sub(EARLY));
+        let taker = self.taker(code, from, &before)?;
         let (limit, places) = self.times(code)?;
         let quest = Quest {
             id,
@@ -539,24 +552,24 @@ impl Tables<'_> {
         Ok(supply)
     }
 
-    /// Who can take the quest of `row`: everybody from ten levels below it on who did those
-    /// that lead to it, which are `before`, unless the list says something else.
-    fn taker(&self, row: &QuestRow, before: &BTreeSet<u32>) -> Result<Taker, String> {
+    /// Who can take the quest `code`: everybody with the level `from` who did those that lead to
+    /// it, which are `before`, unless the list says something else.
+    fn taker(&self, code: &str, from: u8, before: &BTreeSet<u32>) -> Result<Taker, String> {
         let mut taker = Taker {
-            from: row.required_level.saturating_sub(EARLY),
+            from,
             country: None,
             suit: None,
             after: before.iter().map(|id| (*id, 1)).collect(),
             instead: BTreeSet::new(),
         };
-        let Some([level, country, worn, after]) = self.takers.get(row.codename.as_str()) else {
+        let Some([level, country, worn, after]) = self.takers.get(code) else {
             return Ok(taker);
         };
         let number = |column: &str| {
             let number: Result<u8, _> = column.parse();
             number.map_err(|_| format!("who takes it is {column}"))
         };
-        taker.from = number(level)?;
+        taker.from = listed(level).map_or(Ok(from), number)?;
         taker.country = listed(country).map(number).transpose()?;
         taker.suit = listed(worn).map(suit).transpose()?;
         if let Some(after) = listed(after) {
@@ -834,6 +847,27 @@ impl Tables<'_> {
         }))
     }
 
+    /// The theme of the collection book that a quest with the lines `keys` asks for, if it does:
+    /// "Complete the Burning Abyss collection" is what the book calls "Flame Mountain - The
+    /// Burning Abyss".
+    fn collection(&self, keys: &[String]) -> Result<Option<Task>, String> {
+        let [key] = keys else {
+            return Ok(None);
+        };
+        let line = self.text(Some(self.line(key)?))?;
+        let name = line.strip_prefix("Complete the ");
+        let Some(name) = name.and_then(|name| name.strip_suffix(" collection")) else {
+            return Ok(None);
+        };
+        let called = |theme: &&CollectionTheme| {
+            let title = self.text(Some(&theme.name_key));
+            title.is_ok_and(|title| title.ends_with(name))
+        };
+        let theme = self.themes.iter().find(called);
+        let theme = theme.ok_or_else(|| format!("no collection is called {name:?}"))?;
+        Ok(Some(Task::Collection(theme.index)))
+    }
+
     /// The monsters that the description of the quest of `row` names, if it names some.
     fn hunted(&self, row: &QuestRow) -> Result<Option<&str>, String> {
         let described = self.text(row.description_key.as_deref())?;
@@ -869,7 +903,7 @@ impl Tables<'_> {
         code: &str,
         listed: Option<&str>,
         way: Option<&Visit>,
-    ) -> Result<[Speech; 13], String> {
+    ) -> Result<[Speech; 14], String> {
         if let Some(listed) = listed {
             let said = |(at, said): (usize, &str)| match said {
                 "0" => Ok(Speech::new()),
@@ -927,7 +961,10 @@ impl Tables<'_> {
             ..Default::default()
         };
         for drop in parts(chances, '+') {
-            let (code, chance) = drop.split_once('=').ok_or("a drop has no chance")?;
+            let Some((code, chance)) = drop.split_once('=') else {
+                drops.others = Some(whole(drop)?);
+                continue;
+            };
             let (monsters, chance) = (self.monster(code)?, whole(chance)?);
             let chances = monsters.into_iter().map(|monster| (monster, chance));
             drops.chances.extend(chances);
@@ -1026,11 +1063,12 @@ impl Tables<'_> {
 }
 
 /// The texts of a quest, which are the usual 10, or those and the 3 that only some have, in the
-/// order of [`Text`].
-fn widen(mut texts: Vec<Speech>) -> Option<[Speech; 13]> {
-    if texts.len() == 10 {
-        texts.resize(13, Speech::new());
+/// order of [`Text`]. None is [`Text::Today`].
+fn widen(mut texts: Vec<Speech>) -> Option<[Speech; 14]> {
+    if ![10, 13].contains(&texts.len()) {
+        return None;
     }
+    texts.resize(14, Speech::new());
     texts.try_into().ok()
 }
 

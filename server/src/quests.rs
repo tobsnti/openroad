@@ -35,10 +35,10 @@ pub const QUEST_FILES: [&str; 8] = [
 
 /// The quests that are given; where some of them send the character, if their texts do
 /// not say all of it; the trials of some; who can take those that are not for everybody
-/// from ten levels below, or not right after those before them; the tools of some; and what
+/// with their level, or not right after those before them; the tools of some; and what
 /// others have the character catch. Each asks for kills, for what monsters drop or a tool gives,
-/// for a way to other NPCs, for a trial or for a monster alive, pays in gold, experience, skill
-/// points, points for a shrine and items, none of them to choose from, and follows only quests
+/// for a way to other NPCs, for a trial, for a monster alive or for a collection, pays in gold,
+/// experience, skill points, points for a shrine and items, and follows only quests
 /// that are given, too: the user's files say so of every one. The last lists say how often
 /// monsters drop something, what a character can answer to an offer besides yes and no, and what
 /// is given only for a time or only to a few.
@@ -73,8 +73,8 @@ pub struct Lists<'a> {
 pub const HEARTS: &str = "QSP_ALL_POTION_1";
 
 /// A quest that asks for kills, for what monsters drop or a tool gives, for a way to other
-/// NPCs, for a trial or for a monster alive, and gives gold, experience, skill points, points
-/// for a shrine and items.
+/// NPCs, for a trial, for a monster alive or for a collection, and gives gold, experience, skill
+/// points, points for a shrine and items.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quest {
     pub id: u32,
@@ -106,7 +106,7 @@ pub struct Quest {
     /// character is sent to.
     pub payer: u32,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
-    pub texts: [Speech; 13],
+    pub texts: [Speech; 14],
     /// What the character can answer besides that to the first words of [`Text::Offer`].
     pub answers: Vec<Answer>,
     pub goals: Vec<Goal>,
@@ -238,6 +238,8 @@ pub enum Text {
     /// That the bag is too full for what the NPC hands over with the quest, where it has other
     /// words for that than for the reward.
     NoRoomParcel,
+    /// That the character did it today. Where this is said it can do the quest once a day.
+    Today,
 }
 
 /// A line of a quest.
@@ -274,6 +276,8 @@ pub enum Task {
     Trial(Trial),
     Tool(Tool),
     Catch(Trap),
+    /// Every talisman of the theme with this number in the collection book.
+    Collection(u32),
 }
 
 /// The way to an NPC that has something to say, takes something from the character or
@@ -357,6 +361,8 @@ pub struct Supply {
 pub struct Drops {
     /// How many of 100 of these monsters do.
     pub chances: Vec<(u32, f32)>,
+    /// How many of 100 of the others do.
+    pub others: Option<f32>,
     /// Whether one monster can drop several of these things.
     pub several: bool,
 }
@@ -511,6 +517,11 @@ impl Quest {
     /// What is said of it.
     pub fn text(&self, text: Text) -> &Speech {
         &self.texts[text as usize]
+    }
+
+    /// Whether a character can do it once a day.
+    pub fn is_daily(&self) -> bool {
+        !self.text(Text::Today).is_empty()
     }
 
     /// Whether it asks for anything else than a way.

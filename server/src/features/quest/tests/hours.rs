@@ -1,4 +1,4 @@
-//! What a character has only some time for, and what is given only to a few and by day.
+//! What a character has only some time for, and what is given only to a few, by day or once a day.
 
 use packets::agent::character_data::ActiveQuest;
 use packets::agent::ingame::ServerTime;
@@ -8,8 +8,8 @@ use packets::agent::quest::{
 use packets::agent::recall::{RecallAnswer, RecallAnswerAck};
 
 use super::{
-    ask, change, choose, frames, hero_among, hunt, last_word, limit, nothing, notice, offer, take,
-    take_from, talk, time_left, told, with_givers, MERCHANT,
+    ask, change, choose, claim, enter, frames, hero_among, hunt, kill, last_word, limit, nothing,
+    notice, offer, take, take_from, talk, time_left, told, with_givers, MERCHANT,
 };
 use crate::clock::GAME_MINUTE_STEPS;
 use crate::features::quest::journal::Journals;
@@ -18,7 +18,7 @@ use crate::features::testing::{
     self, character, loading, on_store, own_record, send, shard, steps, wire,
 };
 use crate::placed::Dropped;
-use crate::quests::tests::{given_molars_that_spoil, given_times};
+use crate::quests::tests::{given_daily, given_molars_that_spoil, given_times};
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::world::{SessionId, World};
@@ -177,4 +177,34 @@ fn what_a_quest_asks_for_can_spoil() {
     let character = world.player(uid).unwrap().character.id;
     let journal = world.state::<Journals>().0.get(character).unwrap();
     assert!(journal.taken.contains_key(&TIGERS));
+}
+
+/// The soldier says so to who did it today, also when the server starts again, and has it on
+/// another day.
+#[test]
+fn a_quest_can_be_done_once_a_day() {
+    let (mut world, s, uid) = hero_among(with_givers(given_daily()), 3);
+    take(&mut world, s);
+    for _ in 0..14 {
+        kill(&mut world, s, uid, 1936);
+    }
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    claim(&mut world, s, 5, vec![]);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("05")]);
+
+    world.disconnect(s);
+    let mut world = on_store(world.take_store(), with_givers(given_daily()), |_| {});
+    let (s, uid) = enter(&mut world, "Hero");
+    frames(&mut world, s);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [last_word("05")]);
+
+    choose(&mut world, s, 0);
+    let character = world.player(uid).unwrap().character.id;
+    let journal = world.state_mut::<Journals>().0.get_mut(character).unwrap();
+    journal.finished.get_mut(&5).unwrap().day -= 1;
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [offer()]);
 }

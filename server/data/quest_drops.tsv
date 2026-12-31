@@ -2,8 +2,9 @@
 # those of the original server whose number is known are here. For the others it is our own choice
 # (server/src/features/quest/gather.rs).
 #
-# drops: the monsters, with a + between them, and after a = how many of 100 of each do. What a
-#   tool calls is not here but in quest_tools.tsv.
+# drops: the monsters, with a + between them, and after a = how many of 100 of each do. A number
+#   without a monster is for all the others that the quest names. What a tool calls is not here but
+#   in quest_tools.tsv.
 # several: x if one monster can drop several of these things, - if it drops one at most.
 #
 # quest	drops	several
@@ -31,6 +32,47 @@ QNO_KT_ACCESSORY_3	MOB_TK_BONESOLDIER=20+MOB_TK_BONESOLDIER_CLON=20	-
 QNO_KT_SMITH_2	MOB_TK_DEVILEYE=20+MOB_TK_DEVILEYE_CLON=20	-
 QNO_KT_SMITH_3	MOB_TK_BONESOLDIER=20+MOB_TK_BONESOLDIER_CLON=20	-
 QNO_WC_PRIEST3_1	MOB_DH_NACHAL=20+MOB_DH_NACHAL_CLON=20	-
+QNO_FW_BA1_003	5	-
+QNO_FW_BA1_005	5	-
+QNO_FW_BA1_006	5	-
+QNO_FW_BA1_008	20	-
+QNO_FW_BA1_011	10	-
+QNO_FW_BA1_012	50	-
+QNO_FW_BA2_002	50	-
+QNO_FW_BA2_011	40	-
+QNO_FW_BA2_012	100	-
+QNO_FW_BA2_013	50	-
+QNO_FW_BA2_014	100	-
+QNO_FW_GS1_003	15	-
+QNO_FW_GS1_004	15	-
+QNO_FW_GS1_005	10	-
+QNO_FW_GS2_009	100	-
+QNO_FW_GS2_010	100	-
+QNO_FW_RB1_004	10	-
+QNO_FW_RB1_006	50	-
+QNO_FW_RB1_008	15	-
+QNO_FW_RB1_011	50	-
+QNO_FW_RB1_013	50	-
+QNO_FW_RB1_014	80	-
+QNO_FW_RB1_015	80	-
+QNO_FW_RB2_002	30	-
+QNO_FW_RB2_012	25	-
+QNO_FW_RB2_013	100	-
+QNO_FW_RB2_014	100	-
+QNO_FW_RB2_015	16	-
+QNO_FW_RB2_016	33	-
+QNO_FW_RB2_017	100	-
+QNO_FW_RB2_018	100	-
+QNO_FW_RS1_003	30	-
+QNO_FW_RS1_004	30	-
+QNO_FW_RS1_005	30	-
+QNO_FW_RS2_001	100	-
+QNO_FW_RS2_005	100	-
+QNO_FW_RS2_006	100	-
+QNO_FW_RS2_007	100	-
+QNO_FW_RS2_008	33	-
+QNO_FW_RS2_009	5	-
+QNO_FW_RS2_010	50	-
 #
 # These numbers are from an older version of that server, which asked for other counts of the same
 # things. The counts of today fit them: with both, thirteen of these quests take 500 monsters or 520.

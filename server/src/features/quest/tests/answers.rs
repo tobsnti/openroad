@@ -8,7 +8,7 @@ use packets::agent::quest::QuestAbandonRequest;
 use super::{
     ask, choose, hero_among, last_word, menu, nothing, talk, talk_to, with_givers, MERCHANT,
 };
-use crate::features::quest::journal::{Journal, Journals};
+use crate::features::quest::journal::{Finished, Journal, Journals};
 use crate::features::testing::npc;
 use crate::quests::tests::given_answers;
 use crate::world::{SessionId, World};
@@ -79,7 +79,7 @@ fn a_quest_can_wait_until_another_is_done_several_times() {
         let refdata = given_answers(texts, "", "QNO_CH_SOLDIER_EA1_1=3");
         let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
         let journal = Journal {
-            finished: BTreeMap::from([(5, times)]),
+            finished: BTreeMap::from([(5, Finished { times, day: 0 })]),
             ..Journal::default()
         };
         let character = world.player(uid).unwrap().character.id;
