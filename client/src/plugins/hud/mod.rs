@@ -52,6 +52,7 @@ pub mod focus;
 pub mod free_pvp;
 pub mod game_guide;
 pub mod game_window;
+pub mod gather;
 pub mod gauge;
 pub mod global_chat;
 pub mod gold_amount;

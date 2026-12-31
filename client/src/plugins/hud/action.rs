@@ -51,14 +51,18 @@ use packets::agent::wait::WaitUpdate;
 use sro_textdata::media_path;
 
 use crate::net::out::NetOut;
-use crate::plugins::combat::PickupOrder;
+use crate::plugins::combat::action_slot::drive_action_slot;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::Strikes;
 use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::exchange::ui::spawn_subframe;
+use crate::plugins::hud::focus::FocusSystems;
 use crate::plugins::hud::free_pvp::FreePvpState;
 use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_game_window};
+use crate::plugins::hud::gather::{
+    forget_gathering, gather, stop_gathering, stop_gathering_on_esc, GatherOrder, Gathering,
+};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::target_menu::{TargetAction, TargetMenuAction};
 use crate::plugins::hud::unavailable::Unavailable;
@@ -69,7 +73,7 @@ use crate::plugins::hud::underbar::menu_popup::{
 };
 use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::nav::ring::Ring;
-use crate::plugins::net::entities::{RemoteEntity, RemoteMovement};
+use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::motion_lock::MoveOrders;
@@ -397,8 +401,8 @@ pub const ACTION_COMMAND_EXCHANGE: u32 = 1006;
 /// 1007 `UIIT_STT_PARTY` — `0x7060`/`0x7062`, resolved against the roster by
 /// `PartyAction`'s sender.
 pub const ACTION_COMMAND_PARTY: u32 = 1007;
-/// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2 for the nearest item,
-/// through [`PickupOrder`] [F OpenVSRO, e404152d5].
+/// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2 for what lies around
+/// (`hud::gather`).
 pub const ACTION_COMMAND_AUTO_GET: u32 = 1008;
 /// 1015 `UIIT_STT_FORT_PORTALACTION` — `0x705D`, back to the fortress of the guild ([`WayBack`]).
 pub const ACTION_COMMAND_FORTRESS: u32 = 1015;
@@ -450,8 +454,8 @@ pub enum SelfVerb {
     SitStand,
     /// Ask for the gait we are *not* in.
     Gait,
-    /// Pick up the nearest item: `combat::PickupOrder` -> `action_slot` ->
-    /// `0x7074` discriminant 2.
+    /// Pick up what lies around: `hud::gather` -> `combat::PickupOrder` ->
+    /// `action_slot` -> `0x7074` discriminant 2.
     PickUp,
     /// Play one of the seven authored emotes (`0x3091`), by its wire code.
     Emote(u8),
@@ -550,22 +554,6 @@ fn on_slot_drag(
     if let Some(command) = slot.command_id {
         carry.lift(SlotAction::Action { command }, None, drag.pointer.position);
     }
-}
-
-/// How far from the character [`nearest_item`] looks [F OpenVSRO, e404152d5].
-const PICK_UP_RANGE: f32 = 50.0;
-
-/// The item nearest to `player`. Whether it may be taken is the server's to say.
-fn nearest_item<'a>(
-    player: &Transform,
-    things: impl Iterator<Item = (Entity, &'a RemoteEntity, &'a Transform)>,
-) -> Option<Entity> {
-    let items = things.filter(|(_, kind, _)| matches!(kind, RemoteEntity::Item));
-    let far = |at: &Transform| at.translation.distance(player.translation);
-    let items = items.map(|(item, _, at)| (far(at), item));
-    let near = items.filter(|(far, _)| *far < PICK_UP_RANGE);
-    let nearest = near.min_by(|(a, _), (b, _)| a.total_cmp(b));
-    nearest.map(|(_, item)| item)
 }
 
 /// The way back to the fortress that the player's guild holds.
@@ -671,9 +659,8 @@ fn carry_out(
     tables: Res<Tables>,
     selected: Res<SelectedEntity>,
     player: Query<(&Transform, Option<&RemoteMovement>), With<Player>>,
-    things: Query<(Entity, &RemoteEntity, &Transform), Without<Player>>,
     mut strikes: Strikes,
-    mut pickups: MessageWriter<PickupOrder>,
+    mut gathers: MessageWriter<GatherOrder>,
     mut actions: MessageWriter<TargetMenuAction>,
     mut pets: MessageWriter<CosOrder>,
     mut menu: MenuRowTargets,
@@ -703,9 +690,7 @@ fn carry_out(
                 continue;
             }
             SlotVerb::OnSelf(SelfVerb::PickUp) => {
-                let player = player.single().ok();
-                let item = player.and_then(|(at, _)| nearest_item(at, things.iter()));
-                pickups.write_batch(item.map(PickupOrder));
+                gathers.write(GatherOrder);
                 continue;
             }
             SlotVerb::OnSelf(SelfVerb::FreePvp) => {
@@ -899,7 +884,7 @@ mod test {
     use crate::plugins::hud::underbar::carry::SlotDrag;
     use crate::plugins::hud::underbar::menu_popup::test::init_row_targets;
     use crate::plugins::hud::window_smoke::hud_app;
-    use crate::plugins::net::entities::NetworkEntities;
+    use crate::plugins::net::entities::{NetworkEntities, RemoteEntity};
     use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
     use crate::plugins::settings::options::GameOptions;
     use crate::plugins::siege_sides::tests::at_peace;
@@ -1046,7 +1031,7 @@ mod test {
             .add_message::<ActionOrder>()
             .add_message::<TargetMenuAction>()
             .add_message::<AttackOrder>()
-            .add_message::<PickupOrder>()
+            .add_message::<GatherOrder>()
             .add_message::<Unavailable>()
             .add_message::<CosOrder>()
             .add_systems(Update, (on_fortress_wait, carry_out).chain());
@@ -1320,8 +1305,13 @@ impl Plugin for ActionPlugin {
             .init_resource::<FortressWait>()
             .add_key_action(ACTION_PANEL_KEY)
             .add_message::<ActionOrder>()
+            .init_resource::<Gathering>()
+            .add_message::<GatherOrder>()
             .add_systems(OnEnter(SceneState::GameWorld), spawn_action_window)
-            .add_systems(OnExit(SceneState::GameWorld), cleanup_action_window)
+            .add_systems(
+                OnExit(SceneState::GameWorld),
+                (cleanup_action_window, forget_gathering),
+            )
             // built on enter, shown on demand
             .add_systems(
                 Update,
@@ -1334,6 +1324,12 @@ impl Plugin for ActionPlugin {
                         count_fortress_wait,
                     )
                         .chain(),
+                    stop_gathering_on_esc.before(FocusSystems::Close),
+                    // The slot knows by then what the server has answered.
+                    (stop_gathering, gather)
+                        .chain()
+                        .after(carry_out)
+                        .after(drive_action_slot),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );

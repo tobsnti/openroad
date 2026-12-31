@@ -624,6 +624,11 @@ combat:
   # monsters and the enemy players in the picture, from the nearest on. The
   # original's finds enemy players only; false gives that back. A style key.
   # target_key_finds_monsters: true
+  # One press of the pickup key (G) takes one item after the other, until nothing
+  # is left around that is yours or nobody's. Walking, striking, casting or Escape
+  # ends it. The original's takes the nearest item only; false gives that back. A
+  # style key.
+  # gather_all: true
 hud:
   # skill window board from skilldata's native grid columns (vanilla
   # placement); false = the derived skillgroup.txt layout

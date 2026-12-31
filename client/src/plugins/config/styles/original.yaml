@@ -30,6 +30,8 @@ graphics:
 combat:
   # the key for the next enemy finds enemy players only [F OpenVSRO, e404152d5]
   target_key_finds_monsters: false
+  # one press of the pickup key takes the nearest item [F OpenVSRO, e404152d5]
+  gather_all: false
 hud:
   # windows open and close in one frame
   window_fades: false

@@ -80,8 +80,8 @@ pub fn toggle_windows(
     }
 }
 
-/// Order what a slot of the action window does: sit or stand, or pick up the
-/// nearest item.
+/// Order what a slot of the action window does: sit or stand, or pick up what
+/// lies around.
 pub fn order_actions(
     mut presses: MessageReader<KeyActionPressed>,
     mut orders: MessageWriter<ActionOrder>,

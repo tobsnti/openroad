@@ -54,6 +54,11 @@ pub struct CombatSettings {
     /// the picture and near. Off, it finds the enemy players alone, wherever they are, as the
     /// original's does [F OpenVSRO, e404152d5].
     pub target_key_finds_monsters: bool,
+
+    /// The key and the action for the pickup go on until nothing is left around that the
+    /// player may have. Off, they pick up the nearest item, as the original's do
+    /// [F OpenVSRO, e404152d5].
+    pub gather_all: bool,
 }
 
 impl Default for CombatSettings {
@@ -64,6 +69,7 @@ impl Default for CombatSettings {
             // longest authored chain clip (5.1 s) plus slack; see the docs.
             action_buffer_seconds: 5.5,
             target_key_finds_monsters: true,
+            gather_all: true,
         }
     }
 }
