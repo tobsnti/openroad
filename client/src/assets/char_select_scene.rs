@@ -3,7 +3,7 @@ use std::time::Duration;
 use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
-use bevy::math::Quat;
+use bevy::math::{EulerRot, Quat};
 use bevy::prelude::{Asset, TypePath, Vec3};
 use bevy_tweening::Sequence;
 use serde_derive::{Deserialize, Serialize};
@@ -20,7 +20,40 @@ pub struct CharSelectScene {
     char_end_offset: Vec3,
     initial_camera_transforms: Vec<CameraKeyframe>,
     select_camera_transforms: Vec<CameraKeyframe>,
+    region_camera_transforms: Vec<CameraKeyframe>,
     create_camera_transforms: Vec<CameraKeyframe>,
+}
+
+/// Where the camera is `secs` into a flight, in render space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlightKey {
+    pub secs: f32,
+    pub translation: Vec3,
+    pub rotation: Quat,
+}
+
+/// The same flight from its end to its start.
+pub fn backwards(keys: &[FlightKey]) -> Vec<FlightKey> {
+    let end = keys.last().map_or(0.0, |key| key.secs);
+    (keys.iter().rev())
+        .map(|key| FlightKey {
+            secs: end - key.secs,
+            ..*key
+        })
+        .collect()
+}
+
+pub fn flight_anim(keys: &[FlightKey]) -> Sequence {
+    Sequence::new(keys.windows(2).map(|pair| {
+        let (start, end) = (pair[0], pair[1]);
+        keyframe_tween(
+            start.translation,
+            end.translation,
+            start.rotation,
+            end.rotation,
+            Duration::from_secs_f32(end.secs - start.secs),
+        )
+    }))
 }
 
 #[derive(Error, Debug)]
@@ -107,6 +140,24 @@ impl CharSelectScene {
             .map(|kf| (kf.translation(origin), kf.rotation_without_y_offset()))
     }
 
+    /// The flight from the lineup's resting pose to the map table. Its keys
+    /// look down and sideways at once, so the yaw turns before the pitch, or
+    /// the horizon would tilt.
+    pub fn region_flight(&self, origin: Vec3) -> Vec<FlightKey> {
+        let rest = self.init_camera_end_pose(origin);
+        let rest = rest.map(|(translation, rotation)| FlightKey {
+            secs: 0.0,
+            translation,
+            rotation,
+        });
+        let keys = self.region_camera_transforms.iter().map(|key| FlightKey {
+            secs: key.frame,
+            translation: key.translation(origin),
+            rotation: Quat::from_euler(EulerRot::YXZ, key.rotation.y, key.rotation.x, 0.0),
+        });
+        rest.into_iter().chain(keys).collect()
+    }
+
     /// Held camera pose of the character-creation stage: the last (typically
     /// only) keyframe of `create_camera_transforms`. A single keyframe cannot
     /// form a tween, so creation sets this pose directly instead of replaying
@@ -142,7 +193,35 @@ impl CharSelectScene {
 
 #[cfg(test)]
 mod tests {
-    use crate::assets::char_select_scene::CharSelectScene;
+    use super::*;
+
+    fn shipped() -> CharSelectScene {
+        let yaml = include_str!("../../../assets/char_selects/constantinople.selection");
+        serde_yaml::from_str(yaml).unwrap()
+    }
+
+    /// Five seconds from the resting pose to a level look down on the table.
+    #[test]
+    fn the_flight_leaves_the_lineup_and_ends_over_the_table() {
+        let keys = shipped().region_flight(Vec3::ZERO);
+        let rest = shipped().init_camera_end_pose(Vec3::ZERO).unwrap();
+        assert_eq!((keys[0].translation, keys[0].rotation), rest);
+        let end = keys[3];
+        assert_eq!(end.secs, 5.0);
+        assert!((end.rotation * Vec3::X).y.abs() < 1e-5, "level horizon");
+        assert!((end.rotation * Vec3::NEG_Z).y < -0.5, "looks down");
+    }
+
+    /// The way back passes the same poses in turn, in the same time.
+    #[test]
+    fn the_flight_back_is_the_flight_turned_round() {
+        let there = shipped().region_flight(Vec3::ZERO);
+        let back = backwards(&there);
+        assert_eq!((back[0].secs, back[3].secs), (0.0, 5.0));
+        assert_eq!(back[0].translation, there[3].translation);
+        assert_eq!(back[3].rotation, there[0].rotation);
+        assert_eq!(back[1].secs, 5.0 - there[2].secs);
+    }
 
     #[test]
     fn rejects_empty_scene() {

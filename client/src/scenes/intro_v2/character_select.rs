@@ -38,8 +38,9 @@ use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
+use super::region_select::{BoardFlight, SelectTitle};
 use super::scene_data::ActiveCharSelectSceneV2;
-use super::IntroV2State;
+use super::{fill_placeholders, IntroV2State};
 
 /// Root marker of the button row window, for its fade-in.
 #[derive(Component, Default, Clone)]
@@ -85,6 +86,19 @@ pub struct PendingWorldJoin {
 #[derive(Resource, Clone)]
 pub struct JoiningCharacter(pub LobbyCharacter);
 
+/// How many characters the last list had, with or without a model here.
+#[derive(Resource)]
+pub struct RosterSize(usize);
+
+/// An account holds four characters [F original client, 1.188].
+const MAX_CHARACTERS: usize = 4;
+/// The lobby's own code for an account that is full.
+const ERROR_ROSTER_FULL: u16 = 0x0405;
+
+fn roster_full(characters: usize) -> bool {
+    characters >= MAX_CHARACTERS
+}
+
 /// Camera flight time when zooming onto or away from a character.
 const CAMERA_ZOOM_DURATION: Duration = Duration::from_millis(700);
 
@@ -99,10 +113,15 @@ const CHAR_FOCUS_HEIGHT: f32 = 14.0;
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
 
-/// `Activate` observer of Create: on to the region selection.
+/// `Activate` observer of Create: on to the region selection, or the
+/// original's notice when the account is full.
 pub fn on_create_activate(
     _activate: On<Activate>,
     fade_timer: Option<Res<FadeToBlackTimer>>,
+    flight: Option<Res<BoardFlight>>,
+    roster: Option<Res<RosterSize>>,
+    tables: Res<Tables>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
     mut commands: Commands,
 ) {
@@ -110,7 +129,14 @@ pub fn on_create_activate(
     // doesn't block picking, and the queued LoginForm switch would then fire
     // from inside CharacterCreate, skipping the CharacterList exit chain that
     // restores camera/origin/connection.
-    if fade_timer.is_some() {
+    if fade_timer.is_some() || flight.is_some() {
+        return;
+    }
+    if roster.is_some_and(|roster| roster_full(roster.0)) {
+        if let Some(line) = lobby_failure_line(&tables.ui_strings, ERROR_ROSTER_FULL) {
+            let line = fill_placeholders(&line, &[MAX_CHARACTERS as u32]);
+            info_text_writer.write(InfoTextV2Update(line));
+        }
         return;
     }
     // Keep the agent connection across the sub-state switch so
@@ -122,9 +148,13 @@ pub fn on_create_activate(
 /// `Activate` observer of Cancel in the character list: back to the login.
 pub fn on_back_activate(
     _activate: On<Activate>,
+    flight: Option<Res<BoardFlight>>,
     mut fade_writer: MessageWriter<FadeToBlack>,
     mut commands: Commands,
 ) {
+    if flight.is_some() {
+        return;
+    }
     fade_writer.write(FadeToBlack);
     commands.insert_resource(FadeToBlackTimer::to(IntroV2State::LoginForm));
 }
@@ -226,6 +256,7 @@ pub fn on_char_selection_action_response(
         let start =
             origin.to_render(char_select_scene.0.cam_base() * Vec3::new(-1.0, 1.0, 1.0)) + begin;
         if let Some(characters) = &res.characters {
+            commands.insert_resource(RosterSize(characters.characters.len()));
             // The server sends a list response more than once — a failed
             // action can arrive twice byte-identical, 20 ms apart, and the
             // packet model says so (`CharacterSelectionActionResponse`).
@@ -449,6 +480,7 @@ pub fn clear_highlights(tinted: Query<(Entity, &OriginalMaterial)>, mut commands
 pub fn on_character_clicked(
     click: On<PointerClick>,
     selected: Option<Res<SelectedCharacterV2>>,
+    flight: Option<Res<BoardFlight>>,
     transforms: Query<&Transform, With<SelectableCharacterV2>>,
     cam_query: Query<
         (Entity, &Transform),
@@ -456,7 +488,7 @@ pub fn on_character_clicked(
     >,
     mut commands: Commands,
 ) {
-    if selected.is_some() || click.button != PointerButton::Primary {
+    if selected.is_some() || flight.is_some() || click.button != PointerButton::Primary {
         return;
     }
 
@@ -820,8 +852,9 @@ pub fn despawn_selection_ui(mut windows: Windows, mut commands: Commands) {
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
-pub fn despawn_characters(
-    query: Query<Entity, With<SelectableCharacterV2>>,
+/// Takes the lineup away: the figures and the title over them.
+pub fn despawn_lineup(
+    query: Query<Entity, Or<(With<SelectableCharacterV2>, With<SelectTitle>)>>,
     mut commands: Commands,
 ) {
     for entity in query.iter() {
@@ -891,6 +924,12 @@ pub fn spawn_lobby_character(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fifth_character_has_no_place() {
+        assert!(!roster_full(3));
+        assert!(roster_full(4));
+    }
 
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
     #[test]

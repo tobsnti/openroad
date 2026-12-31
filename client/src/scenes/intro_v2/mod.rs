@@ -251,8 +251,11 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::start_camera_animation,
                     character_select::request_character_list,
                     character_select::open_char_buttons,
+                    region_select::spawn_select_title,
                 )
-                    .chain(),
+                    .chain()
+                    // back from the region board the lineup still stands
+                    .run_if(not(any_with_component::<CinematicCamera2>)),
             )
             .add_systems(
                 Update,
@@ -277,7 +280,7 @@ impl Plugin for IntroV2ScenePlugin {
                 OnExit(IntroV2State::CharacterList),
                 (
                     character_select::despawn_selection_ui,
-                    character_select::despawn_characters,
+                    character_select::despawn_lineup,
                     character_select::disconnect_from_agent_server,
                     despawn_cinematic_camera::<CinematicCamera2>,
                     enable_camera::<CinematicCamera>,
@@ -287,29 +290,36 @@ impl Plugin for IntroV2ScenePlugin {
                     set_origin_to_intro,
                     start_camera_animation,
                 )
-                    .chain(),
+                    .chain()
+                    .run_if(not(resource_exists::<
+                        character_create::EnteringCharacterCreate,
+                    >)),
             )
-            // The region-select board sits between the list and creation: race
-            // plates over the held creation camera pose; picking one cuts to
-            // the original loading screen and enters CharacterCreate. The
-            // agent connection is kept alive across the whole sub-flow (see
-            // `disconnect_from_agent_server`) so Create/CheckName can use it.
+            // The region-select board sits between the list and creation. Its
+            // Cancel flies back to the lineup, which therefore stays, with its
+            // camera and the agent connection, until creation takes over.
             .add_systems(
                 OnEnter(IntroV2State::RegionSelect),
-                (
-                    character_select::set_origin_to_char_select,
-                    disable_camera::<CinematicCamera>,
-                    spawn_cinematic_camera::<CinematicCamera2>,
-                    enable_camera::<CinematicCamera2>,
-                    character_create::set_create_camera_pose,
-                    region_select::enter_region_select,
-                )
-                    .chain(),
+                region_select::enter_region_select,
+            )
+            .add_systems(
+                Update,
+                region_select::land
+                    .run_if(in_state(IntroV2State::RegionSelect))
+                    .run_if(resource_exists::<region_select::BoardFlight>),
             )
             .add_systems(
                 OnExit(IntroV2State::RegionSelect),
+                region_select::despawn_region_select,
+            )
+            .add_systems(
+                OnTransition {
+                    exited: IntroV2State::RegionSelect,
+                    entered: IntroV2State::CharacterCreate,
+                },
                 (
-                    region_select::despawn_region_select,
+                    character_select::despawn_selection_ui,
+                    character_select::despawn_lineup,
                     despawn_cinematic_camera::<CinematicCamera2>,
                 ),
             )
@@ -481,6 +491,10 @@ impl Plugin for IntroV2ScenePlugin {
                 OnExit(SceneState::IntroV2),
                 (
                     disable_camera::<CinematicCamera>,
+                    // when the scene is left from the region board
+                    character_select::despawn_selection_ui,
+                    character_select::despawn_lineup,
+                    despawn_cinematic_camera::<CinematicCamera2>,
                     cleanup,
                     login_window::close_login,
                     server_select::close_server_select,
