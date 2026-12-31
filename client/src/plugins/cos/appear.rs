@@ -59,6 +59,7 @@ fn ring(emitter: Entity, tables: &Tables) -> Option<WorldSound> {
         emitter,
         path: row.path.clone(),
         volume: row.gain(),
+        varied: false,
     })
 }
 

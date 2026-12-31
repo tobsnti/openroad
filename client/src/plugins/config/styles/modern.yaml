@@ -43,6 +43,8 @@ audio:
   in_background: full
   # a whisper sounds, and calls are heard in the background
   call_sounds: true
+  # steps and hits differ a little in pitch
+  pitch_spread: 0.04
 scenes:
   soft_transitions: true
 fonts:

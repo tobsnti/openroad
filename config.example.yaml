@@ -831,6 +831,10 @@ selection:
   # in_background says. false: a whisper is silent, as in the original. A style
   # key.
   # call_sounds: true
+  # Steps and hits differ in pitch each time, by this share up or down at most
+  # (0.04 = 4%). 0.0: always the pitch of the file, as in the original. A style
+  # key.
+  # pitch_spread: 0.04
 
 # Mouse scheme for the follow camera.
 input:
