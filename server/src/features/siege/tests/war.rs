@@ -65,7 +65,7 @@ pub(super) fn comes_to_war(
 
 /// The character of `session` takes the last HP of `target`, once a swing at something else is
 /// over, and stands idle again.
-fn fells(world: &mut World, session: SessionId, target: u32) {
+pub(super) fn fells(world: &mut World, session: SessionId, target: u32) {
     world.monster_mut(target).unwrap().hp = 1;
     send(world, session, attack(target));
     steps(world, 4 * STEPS_PER_SECOND);

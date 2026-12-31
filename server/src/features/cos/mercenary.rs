@@ -393,16 +393,18 @@ fn foe_in_sight(world: &World, uid: u32) -> Option<u32> {
     let soldier = world.companion(uid)?;
     let (owner, here) = (soldier.owner, soldier.position);
     let sight = SIGHT + soldier.data.radius;
-    let squares = sight::around(here, sight);
-    let placed = squares.flat_map(|square| world.placed_in(square).iter().copied());
-    let players = world.players().map(|(player, _)| player);
-    let gaps = placed.chain(players).filter_map(|foe| {
-        let (at, _) = combat::stands(world, uid, foe)?;
-        let free = on_one_floor(here, at) && combat::barred(world, owner, Some(foe)).is_none();
-        free.then(|| (distance(here, at), foe))
+    let near = sight::around(here, sight).flat_map(|square| {
+        let placed = world.placed_in(square).iter().copied();
+        placed.chain(world.players_in(square).map(|(player, _)| player))
     });
-    let seen = gaps.filter(|(gap, _)| *gap <= sight);
-    seen.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, foe)| foe)
+    let foes = near.filter_map(|foe| {
+        let (at, _) = combat::stands(world, uid, foe)?;
+        let gap = distance(here, at);
+        let seen = gap <= sight && on_one_floor(here, at);
+        let free = seen && combat::barred(world, owner, Some(foe)).is_none();
+        free.then_some((gap, foe))
+    });
+    foes.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, foe)| foe)
 }
 
 /// Whether the foe `foe` of the soldier `uid` is more than [`PURSUIT`] from its owner.

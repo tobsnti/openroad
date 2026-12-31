@@ -1535,10 +1535,10 @@ pub fn sync_quantity_modal(
         let [label, unit] = words.unwrap_or_default();
         boxes.write(&drawn, PRICE_LABEL, label);
         boxes.write(&drawn, PRICE_UNIT, unit);
+        let due = due(one, priced, prompt.tax);
+        boxes.write(&drawn, PRICE, due.to_string());
         if let Some(&total) = drawn.text_by_id.get(&PRICE) {
-            let due = Text(due(one, priced, prompt.tax).to_string());
-            let line = (ModalTotalText(one), due);
-            boxes.commands.entity(total).insert(line);
+            boxes.commands.entity(total).insert(ModalTotalText(one));
         }
     }
     boxes.write(&goods, NAME, prompt.name.clone());
