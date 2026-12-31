@@ -4,7 +4,9 @@
 //! [V capture, peer vSRO]. A swing lasts its basic attack's
 //! Action_ActionDuration and three steps more, and the next one starts when it
 //! ends (the median time between two swings is that duration plus 94 to 118 ms,
-//! for the fist, the sword and the spear) [V capture, peer vSRO]. A request
+//! for the fist, the sword and the spear) [V capture, peer vSRO]. Staffs, wands
+//! and crossbows have an Action_CastingTime too, which comes on top [F OpenVSRO,
+//! e404152d5]. A request
 //! while a swing runs waits behind it: 0xB074 `01 02`, then `02 01` when the
 //! swing ends (`02 01` 1.07 to 1.57 s after the last sword swing, 65 times)
 //! [V capture, peer vSRO].
@@ -756,11 +758,13 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
     if skill.cast.casting_ms == 0 {
         complete(world, uid, attack, &skill, tolls);
     }
-    let lasts = match attack.skill {
-        None => ailment::steps_of(world, uid, skill.cast.duration_ms) + SWING_PAUSE,
-        Some(_) => ailment::steps_of(world, uid, skill.cast.lasts_ms()),
+    let lasts = ailment::steps_of(world, uid, skill.cast.lasts_ms());
+    let pause = if attack.skill.is_none() {
+        SWING_PAUSE
+    } else {
+        0
     };
-    attack.swing_ends = Some(now + lasts);
+    attack.swing_ends = Some(now + lasts + pause);
     occupy(world, uid, attack, &skill.cast);
     if attack.skill.is_some() {
         casting::cool(world, uid, &skill.cast);
