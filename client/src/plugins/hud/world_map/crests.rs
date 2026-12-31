@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use crate::assets::crb::CREST_SIDE;
 use crate::assets::textdata::worldmap::MapDef;
 use crate::plugins::hud::game_window::art_piece;
+use crate::plugins::hud::world_map::ui::map_part;
 use crate::plugins::net::guild::crest::CrestPictures;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::textdata::Tables;
@@ -56,9 +57,12 @@ pub(super) fn spawn_crests(
     let art = |image, rect| art_piece(image, NodeImageMode::Stretch, rect, s);
     for (at, crests) in crests(tables, holders, pictures, map) {
         let (path, width, height) = FRAMES[crests.len() - 1];
-        let frame = (at.x - width / 2.0, at.y, width, height);
+        // the frame keeps its size, so it hangs from a point that moves with the map
+        let point = map_part(at, Vec2::ZERO, Vec2::new(map.logical_w, map.logical_h));
+        let point = canvas.spawn((point, Pickable::IGNORE)).id();
+        let frame = (-width / 2.0, 0.0, width, height);
         let mut frame = canvas.spawn(art(asset_server.load(path), frame));
-        frame.with_children(|frame| {
+        frame.insert(ChildOf(point)).with_children(|frame| {
             let side = CREST_SIDE as f32;
             for (n, crest) in crests.into_iter().enumerate() {
                 let left = INSET + n as f32 * side;
