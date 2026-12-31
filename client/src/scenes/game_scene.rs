@@ -38,6 +38,7 @@ use packets::agent::character_data::{parse_character_info, EntityMovement, ItemC
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
+use crate::core::hands::hands_are_free;
 use crate::features::item_sets::SetPieces;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
@@ -169,7 +170,9 @@ impl Plugin for GameScenePlugin {
                     on_group_spawn,
                     on_single_spawn,
                     mark_item_drops_no_shadow,
-                    send_movement_request.run_if(not(player_sits)),
+                    send_movement_request
+                        .run_if(not(player_sits))
+                        .run_if(hands_are_free),
                     on_movement_response,
                     on_movement_position_update,
                     on_entity_position_update,

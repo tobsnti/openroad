@@ -26,7 +26,6 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::hud::death::player_is_dead;
-use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::map::objects::{SharedClips, SroAnimationClips};
 use crate::plugins::nav::{NavLocation, NavMeshRaycast, NavStep};
 use crate::plugins::net::character_info::MovementSpeed;
@@ -71,6 +70,7 @@ pub(crate) mod structure;
 use sit::{player_sits, Posture};
 
 use crate::core::animation::Gait;
+use crate::core::hands::hands_are_free;
 
 /// A player character's run speed as **characterdata** authors it
 /// (`CHAR_CH_MAN*` Speed2 = 50). Every other row shares this scale —
@@ -483,13 +483,14 @@ impl Plugin for PlayerPlugin {
             )
             // Optimistic: start moving on the click; the server response
             // reconciles (or a rejection stops the player) in game_scene. The
-            // server takes no step of who is dead, at a stall or sits.
+            // server takes no step of who is dead, at a stall or sits, and the original
+            // sends none while the hands are busy.
             .add_systems(
                 Update,
                 apply_local_move_order
                     .run_if(in_playable_world)
                     .run_if(not(player_is_dead))
-                    .run_if(not(is_at_a_stall))
+                    .run_if(hands_are_free)
                     .run_if(not(player_sits)),
             )
             .add_systems(

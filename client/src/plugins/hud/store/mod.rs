@@ -12,6 +12,7 @@ pub mod windows;
 use bevy::prelude::*;
 
 use super::npc_dialog::model::on_talk_response;
+use crate::core::hands::HandsAppExt;
 
 /// Self-registration for the NPC store + repair window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
@@ -36,6 +37,7 @@ impl Plugin for StorePlugin {
             .init_resource::<closing::BargainSale>()
             .init_resource::<sell_all::SaleOfAll>()
             .add_message::<quick::QuickTrade>()
+            .hold_hands_while(|state: Res<model::StoreState>| state.session.is_some())
             .add_observer(sell_all::wire_button)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)

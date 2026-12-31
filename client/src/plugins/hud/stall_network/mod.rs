@@ -4,6 +4,7 @@ pub mod ui;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
 use crate::plugins::hud::market_search;
 use crate::scenes::SceneState;
 
@@ -17,6 +18,7 @@ impl Plugin for StallNetworkPlugin {
         app.init_resource::<model::StallNetwork>()
             .init_resource::<purchase::Asked>()
             .add_message::<model::ToggleStallNetwork>()
+            .hold_hands_while(|state: Res<model::StallNetwork>| state.open)
             .add_systems(
                 Update,
                 (

@@ -43,6 +43,7 @@ use sro_ui::tooltip::{TipLine, TipText, Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::hands::hands_are_free;
 use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
 use packets::agent::siege_request::SiegeReturnRequest;
@@ -1327,7 +1328,12 @@ impl Plugin for ActionPlugin {
                 (
                     toggle_action_window,
                     apply_action_window_visibility,
-                    (on_fortress_wait, carry_out, count_fortress_wait).chain(),
+                    (
+                        on_fortress_wait,
+                        carry_out.run_if(hands_are_free),
+                        count_fortress_wait,
+                    )
+                        .chain(),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             );

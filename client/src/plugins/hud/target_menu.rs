@@ -48,6 +48,7 @@ use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::core::context::{
     ContextAppExt, ContextChosen, ContextEntries, ContextEntry, TargetKind,
 };
+use crate::core::hands::hands_are_free;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::pointer_over_ui;
@@ -656,7 +657,7 @@ impl Plugin for TargetMenuPlugin {
                     trade_by_chat,
                     send_target_menu_party_invite,
                     send_target_menu_exchange_invite,
-                    send_target_menu_trace,
+                    send_target_menu_trace.run_if(hands_are_free),
                     open_target_menu_whisper,
                     send_target_menu_friend_request,
                 )
