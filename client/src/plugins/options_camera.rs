@@ -27,6 +27,10 @@
 //! 2. The whole row is the click target, not the 16x16 box (WCAG 2.2 AA target
 //!    size; `docs/re/ui/options-camera.md` §8.6). No vanilla geometry moves.
 //!
+//! Below them stand three rows of ours ([`CAMERA_ROWS`]): how far a drag turns
+//! the camera, which way is up, and how far the wheel goes. The original has none
+//! of them; they look and work like our rows on the Video tab.
+//!
 //! The radio writes `GameOptions.camera.sight`, which `settings::persistence`
 //! already saves on change, and `camera::follow_player_camera` reads every
 //! frame — so it survives a restart *and* changes behaviour, which is the
@@ -38,6 +42,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::plugins::options_video::{spawn_extra_row, CAMERA_ROWS, ROW_H};
 use crate::plugins::settings::options::{GameOptions, SightMode};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::ClientUiStrings;
@@ -60,6 +65,11 @@ const ART_XY: [(f32, f32); 3] = [(12.0, 29.0), (12.0, 83.0), (12.0, 137.0)];
 const CAPTION_XY: [(f32, f32); 3] = [(57.0, 38.0), (57.0, 92.0), (57.0, 146.0)];
 const CAPTION_W: f32 = 282.0;
 const RADIO_SIZE: f32 = 16.0;
+/// The pane's height: the data's 212 (`ifoption.txt:129`), which has room for
+/// one row below the third illustration, and two rows more.
+pub(crate) const PANE_H: f32 = 212.0 + 2.0 * ROW_H;
+/// Where our rows begin: they end with the pane.
+const ROWS_Y: f32 = PANE_H - CAMERA_ROWS.len() as f32 * ROW_H;
 
 /// The caption's size is the tree's: the three `CIFPML` blocks carry
 /// `FontIndex=0` (`ifoption_camera.txt:12,31,50`, and so does every other block
@@ -274,6 +284,19 @@ pub(crate) fn spawn_camera_pane(
             }
         });
     }
+
+    pane.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            ..caption_node(ART_XY[0].0, ROWS_Y)
+        },
+        Pickable::IGNORE,
+    ))
+    .with_children(|list| {
+        for row in CAMERA_ROWS {
+            spawn_extra_row(list, font, row);
+        }
+    });
 }
 
 /// Line pitch inside a caption. Vanilla's `CIFPML` is 282x30 for a single
@@ -397,6 +420,8 @@ mod tests {
             let frame_edge = ART_XY[index].1 + 44.0;
             assert!(CAPTION_XY[index].1 + last_line <= frame_edge);
         }
+        // and our rows begin below the last frame
+        assert!(ART_XY[2].1 + 48.0 <= ROWS_Y);
     }
 
     /// The pane's three rows must be the three modes, in the tree's top-to-

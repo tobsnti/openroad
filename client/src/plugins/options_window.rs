@@ -33,7 +33,8 @@ use crate::plugins::options_game::{refresh_game_extras, refresh_game_toggles, sp
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
 use crate::plugins::options_video::{
     apply_bloom_option, apply_brightness_option, apply_config_rows, apply_profile_tab,
-    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane,
+    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, CAMERA_ROWS,
+    EXTRA_ROWS,
 };
 use crate::plugins::settings::edit_session::OptionsEditSession;
 use crate::plugins::settings::extras::apply_extras;
@@ -147,13 +148,13 @@ impl OptionsTab {
     /// The pane's own height from `ifoption.txt` — `GDR_OPTION_WND_*` are
     /// all `11,62,364,H` but H differs per pane: video `:167`, input `:110`
     /// and game `:91` are 313, audio `:148` is 219, camera `:129` is 212.
-    /// Audio carries one group of ours below the data's three, and is that much
-    /// taller (`options_audio::PANE_H`).
+    /// Audio and camera carry rows of ours below the data's, and are that much
+    /// taller (`options_audio::PANE_H`, `options_camera::PANE_H`).
     fn pane_height(self) -> f32 {
         match self {
             OptionsTab::Video | OptionsTab::Game | OptionsTab::Input => CONTENT_H,
             OptionsTab::Audio => crate::plugins::options_audio::PANE_H,
-            OptionsTab::Camera => 212.0,
+            OptionsTab::Camera => crate::plugins::options_camera::PANE_H,
         }
     }
 
@@ -183,7 +184,7 @@ impl OptionsTab {
                     active_profile: options.video.active_profile,
                     ..VideoOptions::default()
                 };
-                crate::plugins::options_video::reset_extras(options);
+                crate::plugins::options_video::reset_extras(options, &EXTRA_ROWS);
             }
             OptionsTab::Audio => options.audio = AudioOptions::default(),
             OptionsTab::Game => {
@@ -197,7 +198,10 @@ impl OptionsTab {
                 reset_all_bindings(options);
                 options.keymap.mouse_shortcut_swapped = false;
             }
-            OptionsTab::Camera => options.camera = CameraOptions::default(),
+            OptionsTab::Camera => {
+                options.camera = CameraOptions::default();
+                crate::plugins::options_video::reset_extras(options, &CAMERA_ROWS);
+            }
         }
     }
 
@@ -742,6 +746,9 @@ mod test {
         edited
             .extras
             .insert(Extra::RenderScale.key().to_string(), 1.5);
+        edited
+            .extras
+            .insert(Extra::CameraFarthest.key().to_string(), 150.0);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -769,6 +776,11 @@ mod test {
             assert_eq!(
                 kept(Extra::RenderScale),
                 tab != OptionsTab::Video,
+                "{tab:?}"
+            );
+            assert_eq!(
+                kept(Extra::CameraFarthest),
+                tab != OptionsTab::Camera,
                 "{tab:?}"
             );
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");
@@ -805,14 +817,15 @@ mod test {
     /// with H **per pane**: video `:167`, input `:110` and game `:91` are
     /// 313, audio `:148` is 219 and camera `:129` is 212. The shell used to
     /// apply 313 to all five, leaving the camera pane +101 too tall. Audio is
-    /// the data's 219 and the one group of ours.
+    /// the data's 219 and the one group of ours, camera the data's 212 and two
+    /// rows.
     #[test]
     fn each_options_pane_uses_its_own_ifoption_height() {
         assert_eq!(OptionsTab::Video.pane_height(), 313.0);
         assert_eq!(OptionsTab::Input.pane_height(), 313.0);
         assert_eq!(OptionsTab::Game.pane_height(), 313.0);
         assert_eq!(OptionsTab::Audio.pane_height(), 219.0 + 64.0);
-        assert_eq!(OptionsTab::Camera.pane_height(), 212.0);
+        assert_eq!(OptionsTab::Camera.pane_height(), 212.0 + 44.0);
     }
 
     /// Every pane starts at the shared origin and stays inside the hull:

@@ -336,7 +336,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         liveness: Liveness::Live,
         note: "camera::mouse_camera_roles reads config.input.mouse_scheme from \
                Res<ClientConfig> in the scroll/drag systems themselves, so a \
-               change lands on the next frame with no apply system needed",
+               change lands on the next frame with no apply system needed; the \
+               camera_* values are read the same way in follow_player_camera",
     },
     SettingsGroup {
         field: "fonts",

@@ -19,7 +19,7 @@ configures is in [`settings-live-apply.md`](settings-live-apply.md).
 | Audio | `options_audio.rs` | `audio`: the three volume groups, and a master of ours |
 | Setting | `options_game.rs`, `options_beginner_mark.rs` | `gameplay`: the switches, by their `SROptionSet` id; the HP and MP warnings (`extras`); the Beginner's Mark; the import button |
 | Key Map | `options_input_tab.rs` | `keymap`: the key of each shortcut action, and the mouse pair |
-| View | `options_camera.rs` | `camera`: the sight mode |
+| View | `options_camera.rs` | `camera`: the sight mode; how far a drag turns the camera, which way is up and how far the wheel goes (`extras`, rows of ours) |
 
 The modules are in `client/src/plugins/`, the model in `client/src/plugins/settings/`.
 `options_window.rs` builds the frame, the tab strip and the four buttons by hand, from
@@ -199,5 +199,6 @@ Cancel puts it back.
 | Volumes | A range of 0 to 100, and a master of ours that scales the three groups | The data has no range. At 100 the master leaves the three as the original plays them. | `options_audio.rs` |
 | HP and MP warnings | One level for both, which the player steps from off to 50 % | The original's level is not in its data | `options_game.rs` |
 | Mouse | `zoom_orbit` by default; the original's pair only with `vanilla` | The scheme our gameplay code is built around | `config/input.rs` |
+| Camera | The wheel goes out to 400 by default, the original's to 150; the player steps it, the speed and the direction of the drag | To see a siege or a large monster at once; the `original` style has the 150 | `config/input.rs` |
 | View tab | The mode's title and the original's two lines of description, not its caption markup; the whole row is the click target | No renderer for the caption markup; target size (WCAG 2.2 AA) | `options_camera.rs` |
 | Window positions | Right and top, in `user_settings.yaml`; the original keeps left and top in `wndpos.dat`. A restored window keeps its title bar on the screen. | Our windows stand by right and top, so the round trip is exact; we write no file of the original. A title bar off the screen cannot be dragged back. | `settings/window_positions.rs`, `hud/window_positions.rs` |

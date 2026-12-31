@@ -7,6 +7,8 @@
 //! (`isMouseShortcutSwapped`). openroad's own scheme is neither state: the
 //! wheel zooms, the right button orbits, and a click of the wheel uses the
 //! mouse's slot. This setting selects between our scheme and id 3101.
+//!
+//! Beside it: how the camera answers the mouse, which the View tab steps.
 
 use serde::Deserialize;
 
@@ -25,10 +27,31 @@ pub enum MouseScheme {
 }
 
 /// Input behaviour knobs.
-#[derive(Deserialize, Debug, Clone, Default)]
+#[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct InputSettings {
     /// See [`MouseScheme`]. `zoom_orbit` (default) keeps openroad's scheme;
     /// `vanilla` hands the wheel/right-button roles to option id 3101.
     pub mouse_scheme: MouseScheme,
+    /// How far a drag turns the camera: 1 is as far as in the original, 2 twice
+    /// as far.
+    pub camera_sensitivity: f32,
+    /// A drag down lowers the camera instead of raising it. The original has no
+    /// such choice.
+    pub camera_invert_y: bool,
+    /// How far from the character the wheel lets the camera go, in world units.
+    /// A style key: the original ends at 150 [F OpenVSRO, e404152d5]. 400 is
+    /// ours, to see a whole siege or a large monster at once.
+    pub camera_farthest: f32,
+}
+
+impl Default for InputSettings {
+    fn default() -> Self {
+        Self {
+            mouse_scheme: MouseScheme::default(),
+            camera_sensitivity: 1.0,
+            camera_invert_y: false,
+            camera_farthest: 400.0,
+        }
+    }
 }

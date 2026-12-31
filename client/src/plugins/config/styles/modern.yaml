@@ -35,6 +35,9 @@ hud:
   hide_statup_when_empty: true
   party:
     show_masteries: true
+input:
+  # the wheel lets the camera go this far
+  camera_farthest: 400.0
 scenes:
   soft_transitions: true
 fonts:

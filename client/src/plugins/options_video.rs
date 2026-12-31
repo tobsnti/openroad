@@ -71,7 +71,7 @@ const LIST_W: f32 = 336.0;
 const LIST_H: f32 = 191.0;
 /// Row pitch of the 4th-gen slot list; the classic tree carries no pitch, and
 /// the row inventory there is `[U]`.
-const ROW_H: f32 = 22.0;
+pub(crate) const ROW_H: f32 = 22.0;
 /// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
 /// (`ifverticalscroll.txt`).
 const BAR: f32 = 16.0;
@@ -902,7 +902,8 @@ pub(crate) fn spawn_video_pane(
 // — no restart, no scene reload.
 // ---------------------------------------------------------------------------
 
-/// openroad-added rows, drawn below the original's detail list.
+/// openroad-added rows, drawn below the original's detail list, or below the
+/// sight modes of the View tab ([`CAMERA_ROWS`]).
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ExtraRow {
     /// `graphics.foliage.mode`.
@@ -946,9 +947,22 @@ pub(crate) enum ExtraRow {
     /// The look (`style`), a layer under `config.yaml` like the preset and kept
     /// the same way, so it takes effect at the next start too.
     Style,
+    /// `input.camera_sensitivity`. Live.
+    CameraSensitivity,
+    /// `input.camera_invert_y`. Live.
+    CameraInvertY,
+    /// `input.camera_farthest`. Live.
+    CameraFarthest,
 }
 
-const EXTRA_ROWS: [ExtraRow; 12] = [
+/// Our rows of the View tab (`options_camera`).
+pub(crate) const CAMERA_ROWS: [ExtraRow; 3] = [
+    ExtraRow::CameraSensitivity,
+    ExtraRow::CameraInvertY,
+    ExtraRow::CameraFarthest,
+];
+
+pub(crate) const EXTRA_ROWS: [ExtraRow; 12] = [
     ExtraRow::Preset,
     ExtraRow::Style,
     ExtraRow::RenderScale,
@@ -999,6 +1013,9 @@ impl ExtraRow {
             ExtraRow::PictureBrightness => "Picture Brightness (openroad)",
             ExtraRow::PictureContrast => "Picture Contrast (openroad)",
             ExtraRow::PictureSaturation => "Picture Saturation (openroad)",
+            ExtraRow::CameraSensitivity => "Mouse Speed (openroad)",
+            ExtraRow::CameraInvertY => "Invert Up/Down (openroad)",
+            ExtraRow::CameraFarthest => "Farthest Zoom (openroad)",
         }
     }
 
@@ -1018,6 +1035,9 @@ impl ExtraRow {
             ExtraRow::FoliageMode => Some(Extra::FoliageMode),
             ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
             ExtraRow::FoliageSightRange => Some(Extra::FoliageSightRange),
+            ExtraRow::CameraSensitivity => Some(Extra::CameraSensitivity),
+            ExtraRow::CameraInvertY => Some(Extra::CameraInvertY),
+            ExtraRow::CameraFarthest => Some(Extra::CameraFarthest),
         }
     }
 
@@ -1076,6 +1096,15 @@ impl ExtraRow {
             ExtraRow::FoliageSightRange => {
                 "How far from the camera grass is drawn, in world units. Unlimited draws \
                  all of it and costs frames."
+            }
+            ExtraRow::CameraSensitivity => {
+                "How far the camera turns when you drag the mouse. 100% is the original's speed."
+            }
+            ExtraRow::CameraInvertY => {
+                "Off: dragging down raises the camera, as in the original. On: it lowers it."
+            }
+            ExtraRow::CameraFarthest => {
+                "How far away the wheel lets the camera go. The original ends at 150."
             }
         }
     }
@@ -1139,6 +1168,17 @@ impl ExtraRow {
                     "Unlimited".to_string()
                 }
             }
+            ExtraRow::CameraSensitivity => {
+                format!("{:.0}%", config.input.camera_sensitivity * 100.0)
+            }
+            ExtraRow::CameraInvertY => {
+                if config.input.camera_invert_y {
+                    "On".to_string()
+                } else {
+                    "Off".to_string()
+                }
+            }
+            ExtraRow::CameraFarthest => format!("{:.0}", config.input.camera_farthest),
             ExtraRow::Preset => {
                 let Some(resolved) = &config.graphics.resolved_preset else {
                     return "none".to_string();
@@ -1189,11 +1229,11 @@ fn next_step<T: Copy + PartialEq>(steps: &[T], current: T) -> T {
     steps[(at + 1) % steps.len()]
 }
 
-/// The Default button of this tab takes back the choices of these rows too. They
-/// are kept in `extras`, outside the `video` group the button replaces, so they
-/// would stand otherwise.
-pub(crate) fn reset_extras(options: &mut GameOptions) {
-    for extra in EXTRA_ROWS.into_iter().filter_map(ExtraRow::extra) {
+/// The Default button of a tab takes back the choices of its `rows` too. They
+/// are kept in `extras`, outside the group the button replaces, so they would
+/// stand otherwise.
+pub(crate) fn reset_extras(options: &mut GameOptions, rows: &[ExtraRow]) {
+    for extra in rows.iter().copied().filter_map(ExtraRow::extra) {
         options.extras.remove(extra.key());
     }
 }
@@ -1202,7 +1242,7 @@ pub(crate) fn reset_extras(options: &mut GameOptions) {
 /// *of the original's list*, so they take that list's `FontIndex` like the
 /// thirteen vanilla rows above them ([`TEXT_FONT_INDEX`]). Their colour and
 /// their "(openroad)" caption are what mark them as ours, not a second size.
-fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: ExtraRow) {
+pub(crate) fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: ExtraRow) {
     let mut entity = list.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -2289,7 +2329,7 @@ mod tests {
     /// have, so every extra row has to say "openroad" in its label.
     #[test]
     fn every_extra_row_declares_itself_an_openroad_addition() {
-        for row in EXTRA_ROWS {
+        for row in EXTRA_ROWS.into_iter().chain(CAMERA_ROWS) {
             assert!(
                 row.label().contains("openroad"),
                 "{row:?} does not mark itself as an addition: {:?}",
@@ -2297,7 +2337,7 @@ mod tests {
             );
         }
         // ...and none of them borrows an original row's caption.
-        for row in EXTRA_ROWS {
+        for row in EXTRA_ROWS.into_iter().chain(CAMERA_ROWS) {
             assert!(
                 !DETAIL_ROWS.iter().any(|d| d.english == row.label()),
                 "{row:?} reuses an original caption"
@@ -2309,7 +2349,7 @@ mod tests {
     /// past the value they wanted can never get back to it.
     #[test]
     fn every_extra_row_cycles_back_to_its_starting_value() {
-        for row in EXTRA_ROWS {
+        for row in EXTRA_ROWS.into_iter().chain(CAMERA_ROWS) {
             let mut app = settled();
             let steps = match row {
                 ExtraRow::Preset => PRESET_STEPS.len(),

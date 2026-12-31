@@ -52,7 +52,8 @@ pub struct PlayerCamera;
 
 /// Distance the follow camera starts at [F OpenVSRO, e404152d5: CCharacterDependentData].
 const CAMERA_START_DISTANCE: f32 = 40.0;
-/// Radians of rotation per pixel of mouse movement while orbiting (right button held).
+/// Radians of rotation per pixel of mouse movement while orbiting (right button held), as in
+/// the original on both axes [V original client]; `input.camera_sensitivity` multiplies it.
 const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
 /// Pitch (angle above the horizontal plane, radians) the camera starts at [F OpenVSRO,
 /// e404152d5: CCharacterDependentData].
@@ -1385,10 +1386,8 @@ fn follow_player_camera(
     // how high over the ground it looked in the last frame, and where it was from there
     mut last: Local<Option<(f32, CameraRig)>>,
 ) {
-    let roles = mouse_camera_roles(
-        config.input.mouse_scheme,
-        options.keymap.mouse_shortcut_swapped,
-    );
+    let input = &config.input;
+    let roles = mouse_camera_roles(input.mouse_scheme, options.keymap.mouse_shortcut_swapped);
 
     // The wheel over a list or over the system messages scrolls that, not the
     // camera.
@@ -1399,7 +1398,11 @@ fn follow_player_camera(
             continue;
         }
         // Scrolling up (positive) pulls the camera in.
-        rig.pull(notches(event, *pixels_per_line));
+        rig.pull(notches(event, *pixels_per_line), input.camera_farthest);
+    }
+    // The options may take the far end in while the camera is out there.
+    if rig.distance > input.camera_farthest {
+        rig.pull(0.0, input.camera_farthest);
     }
 
     // Orbit only while the right button is held (left click is move-to); when
@@ -1408,14 +1411,17 @@ fn follow_player_camera(
     // drag rather than banking it, so switching back to Free does not snap.
     let axes = sight_axes(options.camera.sight);
     if roles.right_button_changes_view && buttons.pressed(MouseButton::Right) {
-        let delta: Vec2 = motion.read().map(|m| m.delta).sum();
+        let mut turn: Vec2 = motion.read().map(|m| m.delta).sum();
+        turn *= CAMERA_ORBIT_SENSITIVITY * input.camera_sensitivity;
+        if input.camera_invert_y {
+            turn.y = -turn.y;
+        }
         if axes.yaw_is_free {
-            rig.yaw -= delta.x * CAMERA_ORBIT_SENSITIVITY;
+            rig.yaw -= turn.x;
         }
         if axes.pitch_is_free {
-            // Drag down (delta.y positive) tilts the camera overhead toward top-down.
-            rig.pitch = (rig.pitch + delta.y * CAMERA_ORBIT_SENSITIVITY)
-                .clamp(reach::LOWEST, reach::HIGHEST);
+            // Drag down (positive) tilts the camera overhead toward top-down.
+            rig.pitch = (rig.pitch + turn.y).clamp(reach::LOWEST, reach::HIGHEST);
         }
     } else {
         motion.clear();
@@ -1741,6 +1747,42 @@ mod test {
         });
         assert!(few.distance(many) < 0.01, "{few} and {many}");
         assert!(many.x < 0.0, "{many}");
+    }
+
+    /// The three rows of the View tab: how far a drag turns, which way is up, how far out.
+    #[test]
+    fn the_camera_follows_its_options() {
+        let drag = |sensitivity: f32, invert_y: bool| {
+            let (mut app, _) = following();
+            let world = app.world_mut();
+            let mut config = world.resource_mut::<ClientConfig>();
+            config.input.camera_sensitivity = sensitivity;
+            config.input.camera_invert_y = invert_y;
+            world
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(MouseButton::Right);
+            world.write_message(MouseMotion {
+                delta: Vec2::new(10.0, 20.0),
+            });
+            app.update();
+            let rig = app.world().resource::<CameraRig>();
+            [rig.yaw, rig.pitch - CAMERA_START_PITCH]
+        };
+        let near = |[yaw, pitch]: [f32; 2], [x, y]: [f32; 2]| {
+            assert!((yaw - x).abs() < 1e-5 && (pitch - y).abs() < 1e-5);
+        };
+        near(drag(1.0, false), [-0.05, 0.1]);
+        near(drag(2.0, false), [-0.1, 0.2]);
+        near(drag(1.0, true), [-0.05, -0.1]);
+
+        let (mut app, _) = following();
+        app.world_mut().resource_mut::<CameraRig>().distance = 400.0;
+        app.update();
+        assert_eq!(app.world().resource::<CameraRig>().distance, 400.0);
+        let mut config = app.world_mut().resource_mut::<ClientConfig>();
+        config.input.camera_farthest = 150.0;
+        app.update();
+        assert_eq!(app.world().resource::<CameraRig>().distance, 150.0);
     }
 
     /// Who gets into a saddle, or out of it, is there from one frame to the next.
