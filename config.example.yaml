@@ -855,6 +855,9 @@ selection:
   # (0.04 = 4%). 0.0: always the pitch of the file, as in the original. A style
   # key.
   # pitch_spread: 0.04
+  # The wind of one zone, or of the day, goes over into the next in 2.5 s.
+  # false: it is cut, as in the original. A style key.
+  # ambience_fades: true
 
 # Mouse scheme for the follow camera.
 input:

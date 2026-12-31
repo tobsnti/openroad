@@ -179,7 +179,9 @@ impl Plugin for AudioEventsPlugin {
             PreUpdate,
             follow_sound_pane.run_if(
                 crate::plugins::settings::live::options_changed
-                    .or_else(resource_changed::<GlobalVolume>),
+                    .or_else(resource_changed::<GlobalVolume>)
+                    // a bed of the ambience that fades
+                    .or_else(any_match_filter::<Changed<Looping>>),
             ),
         );
     }

@@ -20,6 +20,9 @@ pub struct AudioSettings {
     /// e404152d5]. 4% is our choice, under a semitone (6%): the same file many
     /// times in a row no longer sounds like a machine, and still like itself.
     pub pitch_spread: f32,
+    /// The ambience of one zone, or of day and night, goes over into the next.
+    /// The original stops the one and starts the other [F OpenVSRO, e404152d5].
+    pub ambience_fades: bool,
 }
 
 impl AudioSettings {
@@ -36,6 +39,7 @@ impl Default for AudioSettings {
             in_background: InBackground::default(),
             call_sounds: true,
             pitch_spread: 0.04,
+            ambience_fades: true,
         }
     }
 }
