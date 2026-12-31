@@ -115,17 +115,8 @@ impl AssetLoader for BsrLoaderV2 {
                 let Some((1, anim_type, group)) = raw.set else {
                     return None;
                 };
-                // 105 of the 1,896 corpus paths are authored with a leading
-                // `sound\` component that has no counterpart in Data.pk2 (the
-                // archive has no `sound/` directory); 104 of those resolve
-                // once it is dropped.
-                let normalized = raw.path.replace('\\', "/");
-                let path = normalized
-                    .strip_prefix("sound/")
-                    .unwrap_or(&normalized)
-                    .to_string();
                 Some(SoundModEntry {
-                    path,
+                    name: raw.event.to_ascii_uppercase(),
                     key_time_ms: raw.key_time_ms,
                     group,
                     anim_type,

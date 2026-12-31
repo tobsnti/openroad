@@ -877,6 +877,31 @@ impl ItemDataRow {
     // the rent column is [`Self::param`]`(1)`, the tier list is `Desc2_128`
     // split on commas.
 
+    /// The name that `effectsound.txt` has for the class of this weapon, `None` for what is no
+    /// weapon. The pairs are the original's own [F OpenVSRO, e404152d5]: a European one-handed
+    /// sword sounds like a Chinese one, and no row of the sheet has a blow of a glaive.
+    pub fn weapon_sound(&self) -> Option<&'static str> {
+        let [3, 1, 6, class] = self.type_ids else {
+            return None;
+        };
+        Some(match class {
+            2 | 7 => "SWORD",
+            3 => "BLADE",
+            4 => "SPEAR",
+            5 => "TBLADE", // the glaive
+            6 => "BOW",
+            8 => "TSWORD",
+            9 => "DUELAXE",
+            10 | 15 => "WAND",
+            11 => "STAFF",
+            12 => "CROSSBOW",
+            13 => "DAGGER",
+            14 => "HARP",
+            16 => "HAMMER",
+            _ => return None,
+        })
+    }
+
     /// Name of the character animation group that applies while this item
     /// is equipped, i.e. the weapon class of a weapon (`None` for
     /// non-weapon items). The names match the .bsr animation group names
@@ -1101,6 +1126,14 @@ mod test {
             .map(|(code, _)| code.as_str())
             .collect();
         assert_eq!(others, ["ITEM_ETC_SCROLL_RETURN_THIEFDEN_01"]);
+    }
+
+    #[test]
+    fn a_weapon_sounds_like_its_class() {
+        let sound = |class| typed_row((3, 1, 6, class)).weapon_sound();
+        assert_eq!([2, 7].map(sound), [Some("SWORD"); 2]);
+        assert_eq!([4, 5].map(sound), [Some("SPEAR"), Some("TBLADE")]);
+        assert_eq!(typed_row((3, 1, 1, 1)).weapon_sound(), None);
     }
 
     #[test]

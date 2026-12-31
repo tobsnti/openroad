@@ -26,8 +26,8 @@ use crate::commands::SkeletonBinding;
 use crate::core::keys::{KeyAction, KeyActionPressed};
 use crate::features::item_sets;
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, AttachmentRareAura, AttachmentShine, PendingItemAttachment, PendingRareAura,
-    PendingWeaponShine, PreferredAnimationGroup,
+    hang_item, Armed, AttachmentRareAura, AttachmentShine, HeldWeapon, PendingItemAttachment,
+    PendingRareAura, PendingWeaponShine, PreferredAnimationGroup,
 };
 use crate::plugins::error_text::Refusal;
 use crate::plugins::foes::WornSuit;
@@ -586,10 +586,8 @@ pub fn on_entity_equip(
             warn!("inventory: no itemdata for equipped item {}", msg.ref_id);
             continue;
         };
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(entity)
-                .insert(PreferredAnimationGroup(group.to_string()));
+        if let Some(armed) = Armed::with(item_row) {
+            commands.entity(entity).insert(armed);
         }
         if let Some(job) = item_row.suit().and_then(Job::from_wire) {
             commands.entity(entity).insert(WornSuit(job));
@@ -691,7 +689,8 @@ pub fn on_entity_unequip(
         if item_row.animation_group().is_some() {
             commands
                 .entity(entity)
-                .insert(PreferredAnimationGroup("default".to_string()));
+                .insert(PreferredAnimationGroup("default".to_string()))
+                .remove::<HeldWeapon>();
         }
         // Which of its two models hangs there is up to the rest of the set.
         if item_row.full_set_path().is_some() {

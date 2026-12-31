@@ -21,7 +21,7 @@ use crate::plugins::cursor::interactions::entity_select::{
     merged_subtree_bounds, HitProxyVolume, HIT_PROXY_MIN_EXTENT, HIT_PROXY_PADDING,
 };
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
+    hang_item, Armed, AttachmentShine, MirroredResource, UnloadedResource,
 };
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
@@ -405,10 +405,8 @@ pub(super) fn attach_equipment(
         };
         // the equipped weapon decides which animation set the character plays
         // (e.g. the spear or bow stance)
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(char_entity)
-                .insert(PreferredAnimationGroup(group.to_string()));
+        if let Some(armed) = Armed::with(item_row) {
+            commands.entity(char_entity).insert(armed);
         }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
         let Some(mut attachment) = hang_item(commands, asset_server, tables, char_entity, item_row)

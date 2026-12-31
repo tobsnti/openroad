@@ -1,21 +1,5 @@
-//! Animation-linked sound effects from the `.bsr` mod palette (Sound
-//! ModData, `0x0005 0000`).
-//!
-//! Idea: the original binds SFX to *animation keytimes*, not to gameplay
-//! events — a mob's death thud is "347 ms into the die clip of the default
-//! group", a footstep is "N ms into the run clip" (`docs/re/formats/
-//! moddata-unhandled.md` §3: 615 files, 45,086 tracks). The .bsr loader
-//! keeps those tracks per (group, animation type) in
-//! [`AnimationSounds`](crate::commands::AnimationSounds); this module is the
-//! player.
-//!
-//! Rather than scheduling timers when an animation starts (what the particle
-//! side does, [`sync_animation_effects`](crate::plugins::effects::spawn)),
-//! this samples the [`AnimationPlayer`]'s own seek time each frame and fires
-//! a track when the clip's playhead crosses its keytime. That is what makes
-//! a **looping** clip work: run/walk animations repeat, so their footsteps
-//! have to fire once per lap, and a one-shot timer at clip start would play
-//! them exactly once.
+//! What is heard from the characters and the creatures: the sounds of their
+//! animations ([`tracks`]), of the skills and of the blows ([`WorldSound`]).
 //!
 //! Playback is **positional** (#774): the sound entity is a child of the
 //! emitter, so it inherits its `GlobalTransform`, and it plays through
@@ -25,42 +9,34 @@
 //! as far away as everybody else's. The mixer only places a sound left or
 //! right; how loud it is comes from the original's own curve, [`rolloff`]:
 //! the original works the level out itself, not DirectSound
-//! [F OpenVSRO, e404152d5]. An emitter without a `GlobalTransform` falls back
-//! to the old non-positional spawn rather than warning once per sound.
+//! [F OpenVSRO, e404152d5].
 //!
-//! Two deviations (ADR-0009), both deliberate:
-//!
-//! * **Every animation sound is 3D, not just the flagged ones.** The original
-//!   marks only 533 of its 22,051 sound buffers `0x90` (CTRL3D|CTRLVOLUME);
-//!   the rest are `0xC0` (CTRLPAN|CTRLVOLUME, 2D). Those flags live in the
-//!   Sound entry's 11-dword config header, which our track scanner
-//!   (`assets::bsr::bsr::parse_sound_mods`) deliberately does not walk — it
-//!   anchors on the innermost track. Playing a mob's footstep from the mob is
-//!   what a player expects; honouring the per-entry flag needs the scanner to
-//!   retain the header first and is a follow-up, not a reason to stay flat.
-//! * **The volume is a share of the level, it does not squeeze the curve.** In
-//!   the original the volume slider and a sound's own volume squeeze the range
-//!   above −30 dB [F OpenVSRO, e404152d5]. Here they apply as to every sound
-//!   of the client, in one place ([`audio_events::spawn_sound`]).
+//! One deviation (ADR-0009), and deliberate: **the volume is a share of the
+//! level, it does not squeeze the curve.** In the original the volume slider
+//! and a sound's own volume squeeze the range above −30 dB
+//! [F OpenVSRO, e404152d5]. Here they apply as to every sound of the client,
+//! in one place ([`audio_events::spawn_sound`]).
 
-use bevy::animation::graph::AnimationNodeIndex;
-use bevy::animation::{ActiveAnimation, AnimationPlayer};
-use bevy::app::{App, Plugin, PostUpdate, Startup, Update};
+use bevy::app::{AnimationSystems, App, Plugin, PostUpdate, Startup, Update};
 use bevy::asset::AssetServer;
 use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, SpatialListener, SpatialScale, Volume};
 use bevy::ecs::hierarchy::ChildOf;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::{
-    Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message, MessageReader,
-    Name, Or, Query, Res, Single, Transform, With, Without,
+    resource_exists, Commands, Component, Entity, GlobalTransform, IntoScheduleConfigs, Message,
+    MessageReader, Name, Or, Query, Res, Single, Transform, With, Without,
 };
 use bevy::transform::TransformSystems;
 
-use crate::commands::{AnimationLibrary, AnimationSounds};
-use crate::plugins::animation_culling::PausedAnimationGraph;
 use crate::plugins::audio_events::{self, Channel};
 use crate::plugins::camera::{main_world_camera, WorldCameras};
 use crate::plugins::player::Player;
 use crate::plugins::settings::options::GameOptions;
+use crate::plugins::textdata::Tables;
+
+mod tracks;
+
+pub use tracks::AnimationSoundCursor;
 
 /// Up to this distance from the ear a sound plays at full level
 /// [F OpenVSRO, e404152d5].
@@ -88,7 +64,7 @@ pub const SPATIAL_SCALE: f32 = 1.0 / SOUND_CULL_DISTANCE;
 /// late is worse than one not heard.
 pub const MAX_ANIMATION_SOUNDS: usize = 32;
 
-/// A sound spawned by [`play_animation_sounds`], to count it against
+/// A sound spawned by [`play_sounds`], to count it against
 /// [`MAX_ANIMATION_SOUNDS`]. Holds its volume at the emitter, before the
 /// distance takes its share, and its emitter's [`SoundDistanceFactor`].
 #[derive(Component)]
@@ -122,17 +98,41 @@ pub fn rolloff(distance: f32) -> f32 {
     Volume::Decibels(SOUND_FLOOR_DB * share).to_linear()
 }
 
-/// The [`SoundDistanceFactor`] of `entity` or of the nearest of its parents
-/// that has one, else 1.0.
-fn distance_factor(
-    mut entity: Entity,
-    carriers: &Query<(Option<&SoundDistanceFactor>, Option<&ChildOf>)>,
-) -> f32 {
-    loop {
-        match carriers.get(entity) {
-            Ok((Some(factor), _)) => return factor.0,
-            Ok((None, Some(parent))) => entity = parent.parent(),
-            _ => return 1.0,
+/// How far away the sounds are.
+#[derive(SystemParam)]
+struct Hearing<'w, 's> {
+    ears: Query<'w, 's, &'static GlobalTransform, With<SpatialListener>>,
+    emitters: Query<'w, 's, &'static GlobalTransform>,
+    carriers: Query<
+        'w,
+        's,
+        (
+            Option<&'static SoundDistanceFactor>,
+            Option<&'static ChildOf>,
+        ),
+    >,
+}
+
+impl Hearing<'_, '_> {
+    /// How far from the ear the sounds of `emitter` are, with its
+    /// [`SoundDistanceFactor`], and that factor. `None` for who is gone.
+    fn of(&self, emitter: Entity) -> Option<(f32, f32)> {
+        let place = self.emitters.get(emitter).ok()?.translation();
+        let factor = self.factor(emitter);
+        let ear = self.ears.iter().next();
+        let distance = ear.map_or(0.0, |ear| ear.translation().distance(place));
+        Some((distance * factor, factor))
+    }
+
+    /// The [`SoundDistanceFactor`] of `entity` or of the nearest of its parents
+    /// that has one, else 1.0.
+    fn factor(&self, mut entity: Entity) -> f32 {
+        loop {
+            match self.carriers.get(entity) {
+                Ok((Some(factor), _)) => return factor.0,
+                Ok((None, Some(parent))) => entity = parent.parent(),
+                _ => return 1.0,
+            }
         }
     }
 }
@@ -182,35 +182,8 @@ fn follow_distance(
     }
 }
 
-/// Playhead bookkeeping for [`AnimationSounds`]: which clip was playing last
-/// frame and how far into it we already fired tracks.
-#[derive(Component, Default)]
-pub struct AnimationSoundCursor {
-    node: Option<AnimationNodeIndex>,
-    last_ms: u32,
-}
-
-/// Whether a track at `key_time_ms` becomes due this frame.
-///
-/// `previous_ms` is the playhead position the last frame fired up to, and
-/// `now_ms` the current one. A clip that just started (or changed) has no
-/// previous position and fires everything up to the current playhead, which
-/// is the 0 ms tracks in practice. A wrapped playhead (`now < previous`)
-/// means the clip looped, so the tail of the lap and the head of the new one
-/// are both due.
-pub fn sound_track_is_due(previous_ms: Option<u32>, now_ms: u32, key_time_ms: u32) -> bool {
-    match previous_ms {
-        None => key_time_ms <= now_ms,
-        Some(previous_ms) if now_ms >= previous_ms => {
-            key_time_ms > previous_ms && key_time_ms <= now_ms
-        }
-        Some(previous_ms) => key_time_ms > previous_ms || key_time_ms <= now_ms,
-    }
-}
-
-/// A sound that something in the world makes now and that none of its
-/// animations holds: that of a skill or of a blow. It wants a voice like the
-/// others.
+/// A sound that something in the world makes now. It wants one of the
+/// [`MAX_ANIMATION_SOUNDS`] voices.
 #[derive(Message, Clone)]
 pub struct WorldSound {
     pub emitter: Entity,
@@ -223,175 +196,69 @@ pub struct WorldSound {
 /// A sound that wants one of the [`MAX_ANIMATION_SOUNDS`] voices.
 enum Sound<'a> {
     Playing(Entity),
-    Due(Due<'a>),
+    /// One that begins, and its emitter's [`SoundDistanceFactor`].
+    Due(&'a WorldSound, f32),
 }
 
-/// A sound that begins this frame.
-struct Due<'a> {
-    emitter: Entity,
-    /// Whether the emitter has a place.
-    spatial: bool,
-    path: &'a str,
-    volume: f32,
-    /// Its emitter's [`SoundDistanceFactor`].
-    factor: f32,
-}
-
-/// Fires the tracks of the playing animation whose keytime the playhead
-/// crossed this frame. When there are more sounds than voices, the nearest are
-/// heard, and so always his own: he is where the ear is. The others do not
-/// start, or stop.
-#[allow(clippy::too_many_arguments)]
-pub fn play_animation_sounds(
+/// Gives the sounds their voices. When there are more of them than voices, the
+/// nearest are heard, and so always his own: he is where the ear is. The others
+/// do not start, or stop.
+fn play_sounds(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     options: Res<GameOptions>,
-    // `Without<PausedAnimationGraph>` is the same distance gate
-    // `AnimationCullingPlugin` applies to the animation itself. That plugin
-    // freezes a distant rig by removing its `AnimationGraphHandle`, but leaves
-    // `AnimationPlayer` in place — so without this filter the loop below still
-    // ran the `library.entries` scan, with an `is_playing_animation` lookup per
-    // entry, for every animated prop out to the terrain *unload* boundary, and
-    // found nothing every time. A culled rig is not animating, so it has no
-    // keytimes to cross.
-    mut wrappers: Query<
-        (
-            Entity,
-            &AnimationPlayer,
-            &AnimationLibrary,
-            &AnimationSounds,
-            &mut AnimationSoundCursor,
-            Option<&GlobalTransform>,
-        ),
-        Without<PausedAnimationGraph>,
-    >,
-    mut made: MessageReader<WorldSound>,
-    places: Query<&GlobalTransform>,
-    carriers: Query<(Option<&SoundDistanceFactor>, Option<&ChildOf>)>,
-    listeners: Query<&GlobalTransform, With<SpatialListener>>,
+    mut sounds: MessageReader<WorldSound>,
+    hearing: Hearing,
     // only voices actually playing: a sound whose file failed to load never
     // gets a sink, and must not hold a voice forever
     voices: Query<
-        (Entity, &GlobalTransform, &AnimationSoundVoice),
-        Or<(
-            With<bevy::audio::AudioSink>,
-            With<bevy::audio::SpatialAudioSink>,
-        )>,
+        Entity,
+        (
+            With<AnimationSoundVoice>,
+            Or<(
+                With<bevy::audio::AudioSink>,
+                With<bevy::audio::SpatialAudioSink>,
+            )>,
+        ),
     >,
 ) {
-    let playback = audio_events::playback(&options.audio, Channel::Effect, 1.0);
-    let listener = listeners.iter().next().map(GlobalTransform::translation);
-    let distance = |emitter: Option<&GlobalTransform>| match (listener, emitter) {
-        (Some(listener), Some(emitter)) => emitter.translation().distance(listener),
-        _ => 0.0,
+    let Some(playback) = audio_events::playback(&options.audio, Channel::Effect, 1.0) else {
+        return sounds.clear();
     };
-    let mut by_distance: Vec<(f32, Sound)> = voices
-        .iter()
-        .map(|(entity, emitter, voice)| {
-            let distance = distance(Some(emitter)) * voice.factor;
-            (distance, Sound::Playing(entity))
-        })
-        .collect();
-
-    for (entity, player, library, sounds, mut cursor, emitter_transform) in &mut wrappers {
-        let playing = library.showing(player);
-        let Some(entry) = playing else {
-            cursor.node = None;
-            continue;
-        };
-        let Some(active) = player.animation(entry.node) else {
-            cursor.node = None;
-            continue;
-        };
-
-        let now_ms = seek_time_ms(active);
-        let previous_ms = (cursor.node == Some(entry.node)).then_some(cursor.last_ms);
-        cursor.node = Some(entry.node);
-        cursor.last_ms = now_ms;
-
-        // muted FX still advances the cursor, so unmuting does not replay
-        // everything the clip passed while it was silent
-        if playback.is_none() {
-            continue;
-        }
-        let Some(tracks) = sounds.0.get(&(entry.group.clone(), entry.anim_type)) else {
-            continue;
-        };
-        let mut crossed = tracks
-            .iter()
-            .filter(|track| sound_track_is_due(previous_ms, now_ms, track.key_time_ms))
-            .peekable();
-        // the parents are looked up only for a track that is due
-        if crossed.peek().is_none() {
-            continue;
-        }
-        // too far to hear (the cursor above has still advanced)
-        let factor = distance_factor(entity, &carriers);
-        let distance = distance(emitter_transform) * factor;
-        if distance >= SOUND_CULL_DISTANCE {
-            continue;
-        }
-        for track in crossed {
-            let due = Due {
-                emitter: entity,
-                spatial: emitter_transform.is_some(),
-                path: &track.path,
-                volume: 1.0,
-                factor,
-            };
-            by_distance.push((distance, Sound::Due(due)));
-        }
-    }
-
-    for sound in made.read() {
-        // Who is gone makes no sound.
-        let Ok(place) = places.get(sound.emitter) else {
-            continue;
-        };
-        let factor = distance_factor(sound.emitter, &carriers);
-        let distance = distance(Some(place)) * factor;
-        if distance < SOUND_CULL_DISTANCE {
-            let due = Due {
-                emitter: sound.emitter,
-                spatial: true,
-                path: &sound.path,
-                volume: sound.volume,
-                factor,
-            };
-            by_distance.push((distance, Sound::Due(due)));
-        }
-    }
-
-    let Some(playback) = playback else { return };
+    let playing = voices.iter().filter_map(|voice| {
+        let (distance, _) = hearing.of(voice)?;
+        Some((distance, Sound::Playing(voice)))
+    });
+    // Who is gone makes no sound.
+    let due = sounds.read().filter_map(|sound| {
+        let (distance, factor) = hearing.of(sound.emitter)?;
+        (distance < SOUND_CULL_DISTANCE).then_some((distance, Sound::Due(sound, factor)))
+    });
+    let mut by_distance: Vec<(f32, Sound)> = playing.chain(due).collect();
     by_distance.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     for (place, (distance, sound)) in by_distance.into_iter().enumerate() {
         let heard = place < MAX_ANIMATION_SOUNDS;
         match sound {
             Sound::Playing(voice) if !heard => commands.entity(voice).try_despawn(),
-            Sound::Due(due) if heard => {
-                let volume = playback.volume * Volume::Linear(due.volume);
-                let path = due.path;
-                // Positional only when the emitter has a transform to inherit; the
-                // sound entity needs its own `Transform` for propagation to give it a
-                // `GlobalTransform` at all, and rodio warns and plays from the origin
-                // when a spatial source has none.
+            Sound::Due(sound, factor) if heard => {
+                let path = &sound.path;
                 let source = asset_server.load(format!("data://{path}"));
-                let due_sound = audio_events::Sound {
-                    gain: due.volume * rolloff(distance),
-                    spatial: due
-                        .spatial
-                        .then_some(SpatialScale::new(SPATIAL_SCALE * due.factor)),
+                let spatial = audio_events::Sound {
+                    gain: sound.volume * rolloff(distance),
+                    spatial: Some(SpatialScale::new(SPATIAL_SCALE * factor)),
                     ..audio_events::Sound::new(source, Channel::Effect)
                 };
-                let started = audio_events::spawn_sound(&mut commands, &options.audio, due_sound);
+                let started = audio_events::spawn_sound(&mut commands, &options.audio, spatial);
                 if let Some(mut voice) = started {
+                    // It needs its own `Transform` for the propagation to give it a
+                    // `GlobalTransform` at all, without which rodio plays it from the origin.
                     voice.insert((
                         Transform::default(),
                         Name::new(format!("anim sound: {path}")),
-                        ChildOf(due.emitter),
+                        ChildOf(sound.emitter),
                         AnimationSoundVoice {
-                            volume,
-                            factor: due.factor,
+                            volume: playback.volume * Volume::Linear(sound.volume),
+                            factor,
                         },
                     ));
                 }
@@ -401,18 +268,20 @@ pub fn play_animation_sounds(
     }
 }
 
-/// The active animation's playhead in milliseconds.
-fn seek_time_ms(active: &ActiveAnimation) -> u32 {
-    (active.seek_time().max(0.0) * 1000.0) as u32
-}
-
 pub struct AnimationSoundsPlugin;
 
 impl Plugin for AnimationSoundsPlugin {
     fn build(&self, app: &mut App) {
+        let sound_tracks = tracks::sound_tracks.run_if(resource_exists::<Tables>);
+        // Once the body has the clip of this frame.
+        let sounds = (sound_tracks, play_sounds)
+            .chain()
+            .after(AnimationSystems)
+            .before(TransformSystems::Propagate);
         app.add_message::<WorldSound>()
             .add_systems(Startup, spawn_ear)
-            .add_systems(Update, (play_animation_sounds, follow_distance))
+            .add_systems(Update, follow_distance)
+            .add_systems(PostUpdate, sounds)
             // with the character where he is this frame, as the camera follows him
             .add_systems(PostUpdate, place_ear.before(TransformSystems::Propagate));
     }
@@ -421,40 +290,12 @@ impl Plugin for AnimationSoundsPlugin {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::assets::bsr::resource::SoundModEntry;
-    use crate::commands::AnimationLibraryEntry;
     use bevy::audio::{AudioSink, AudioSource};
     use bevy::camera::{Camera, Camera3d, RenderTarget};
     use bevy::prelude::{AssetApp, AssetPlugin, MinimalPlugins, Vec3, World};
     use bevy::window::WindowRef;
     use rodio::buffer::SamplesBuffer;
     use rodio::source::Spatial;
-
-    /// A clip that just started fires its 0 ms tracks and nothing later.
-    #[test]
-    fn sound_track_fires_on_animation_start() {
-        assert!(sound_track_is_due(None, 0, 0));
-        assert!(!sound_track_is_due(None, 0, 347));
-        // a clip entered mid-way (blend/seek) does not replay its whole past
-        // twice: everything up to the playhead fires exactly once
-        assert!(sound_track_is_due(None, 400, 347));
-        assert!(!sound_track_is_due(Some(400), 500, 347));
-    }
-
-    /// The tombstone's death thud (347 ms) fires exactly once per lap of a
-    /// looping clip — the reason this is a playhead crossing and not a timer
-    /// started at clip start.
-    #[test]
-    fn sound_track_is_due_once_per_loop() {
-        assert!(!sound_track_is_due(Some(100), 300, 347));
-        assert!(sound_track_is_due(Some(300), 400, 347));
-        assert!(!sound_track_is_due(Some(400), 900, 347));
-        // playhead wrapped (1000 ms clip): the new lap crosses 347 again
-        assert!(sound_track_is_due(Some(900), 400, 347));
-        // ... and a track before the wrap point is not fired twice
-        assert!(!sound_track_is_due(Some(900), 100, 347));
-        assert!(sound_track_is_due(Some(900), 100, 950));
-    }
 
     fn decibels(gain: f32) -> f32 {
         Volume::Linear(gain).to_decibels()
@@ -537,34 +378,12 @@ mod test {
         assert!(ear.rotation.abs_diff_eq(view.rotation, 1e-3));
     }
 
-    /// Somebody whose clip starts this frame, with a sound at its start.
-    fn step(world: &mut World, path: &str, at: Vec3) {
-        let node = AnimationNodeIndex::new(1);
-        let mut player = AnimationPlayer::default();
-        player.play(node);
-        let entry = AnimationLibraryEntry {
-            group: String::new(),
-            anim_type: 0,
-            label: String::new(),
-            node,
-            events: Vec::new(),
-        };
-        let track = SoundModEntry {
-            path: path.into(),
-            key_time_ms: 0,
-            group: String::new(),
-            anim_type: 0,
-        };
-        let tracks = std::iter::once(((String::new(), 0), vec![track]));
-        world.spawn((
-            player,
-            AnimationLibrary {
-                entries: vec![entry],
-            },
-            AnimationSounds(tracks.collect()),
-            AnimationSoundCursor::default(),
-            GlobalTransform::from_translation(at),
-        ));
+    fn sound(emitter: Entity, path: &str) -> WorldSound {
+        WorldSound {
+            emitter,
+            path: path.to_string(),
+            volume: 1.0,
+        }
     }
 
     /// An app with an ear in it.
@@ -574,7 +393,7 @@ mod test {
             .init_asset::<AudioSource>()
             .init_resource::<GameOptions>()
             .add_message::<WorldSound>()
-            .add_systems(Update, play_animation_sounds);
+            .add_systems(Update, play_sounds);
         app.world_mut().spawn((ears(), GlobalTransform::default()));
         app
     }
@@ -593,11 +412,7 @@ mod test {
         let [here, gone] = [(); 2].map(|()| world.spawn(GlobalTransform::default()).id());
         world.despawn(gone);
         for (emitter, path) in [(here, "fire"), (gone, "ice")] {
-            world.write_message(WorldSound {
-                emitter,
-                path: path.to_string(),
-                volume: 1.0,
-            });
+            world.write_message(sound(emitter, path));
         }
         app.update();
         assert_eq!(started(&mut app), ["anim sound: fire"]);
@@ -620,8 +435,10 @@ mod test {
                 world.spawn((voice, sink, at)).id()
             })
             .collect();
-        step(world, "own", Vec3::ZERO);
-        step(world, "far", Vec3::X * 90.0);
+        for (path, at) in [("own", Vec3::ZERO), ("far", Vec3::X * 90.0)] {
+            let emitter = world.spawn(GlobalTransform::from_translation(at)).id();
+            world.write_message(sound(emitter, path));
+        }
         app.update();
 
         assert_eq!(started(&mut app), ["anim sound: own"]);
@@ -645,11 +462,7 @@ mod test {
             ("carried", world.spawn((at(590.0), ChildOf(carrier))).id()),
         ];
         for (path, emitter) in emitters {
-            world.write_message(WorldSound {
-                emitter,
-                path: path.to_string(),
-                volume: 1.0,
-            });
+            world.write_message(sound(emitter, path));
         }
         app.update();
         let mut started = started(&mut app);

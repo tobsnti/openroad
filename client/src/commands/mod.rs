@@ -287,7 +287,7 @@ pub struct AnimationEffects(pub HashMap<(String, u32), Vec<ParticleModEntry>>);
 
 /// Animation-linked sound tracks (Sound ModData owned by typ-1 mod sets),
 /// keyed by (animation group, animation type) exactly like
-/// [`AnimationEffects`]. Fired by `play_animation_sounds` at each track's
+/// [`AnimationEffects`]. Fired by `sound_tracks` at each track's
 /// keytime into the playing animation (e.g. the tombstone's death thud
 /// 347ms into "default"/4).
 #[derive(Component)]
