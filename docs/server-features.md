@@ -859,6 +859,11 @@ everyone who sees the character (0x30DF) and takes something off each hit on it 
 berserk. Two of a party that shares its EXP and its items hit harder still while they are close to
 each other, both in berserk and both with a level (`features/berserk/united.rs`).
 
+The Pharaoh's tombs open one after the other (`tombs.rs`): the first from level 100 on, the first two
+or all three for who finished a certain quest. The gate to them tells the client how many are open
+(`r.greeting`), and the client greys the other ways out. The server sends nobody into a tomb that is
+not open, either (`r.bars_gate`).
+
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have

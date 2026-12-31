@@ -109,8 +109,9 @@ const OPTION_COLOR: Color = Color::srgb_u8(0xEF, 0xDA, 0xA4);
 const OPTION_HOVER_COLOR: Color = Color::srgb_u8(0xFF, 0x8A, 0x00);
 /// A line this character may not take. A click tells it why.
 const OPTION_DISABLED_COLOR: Color = Color::srgb_u8(0xFF, 0x4A, 0x4A);
-/// **Ours**: the answers, once one is given.
-const ANSWERED_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
+/// A line that takes no click: the way into a tomb that is not open [F OpenVSRO, e404152d5] and,
+/// **ours**, the answers once one is given.
+const SHUT_COLOR: Color = Color::srgb_u8(0x96, 0x96, 0x96);
 /// What a line above the options tells [F OpenVSRO, e404152d5].
 const NOTE_COLOR: Color = Color::srgb_u8(214, 255, 126);
 const SAFE_TRADES: (&str, &str) = (
@@ -560,7 +561,8 @@ pub fn sync_dialog_window(
                     }
                     DialogPage::Teleport => {
                         let links = teleporter.map(|(_, links)| links).unwrap_or_default();
-                        lines.extend(destinations(links, &tables, tax.percent()));
+                        let is_open = |way| gates.is_open(codename, way);
+                        lines.extend(destinations(links, &tables, tax.percent(), is_open));
                     }
                     DialogPage::Menu(menu) => {
                         for (answer, key, fallback) in answers(menu) {
@@ -617,16 +619,14 @@ pub fn sync_dialog_window(
                 }
 
                 for (at, (label, action, is_open)) in lines.into_iter().enumerate() {
-                    let color = if is_open {
-                        OPTION_COLOR
-                    } else {
-                        OPTION_DISABLED_COLOR
+                    let enabled = is_open || !matches!(action, DialogAction::Teleport(_));
+                    let color = match (is_open, enabled) {
+                        (true, _) => OPTION_COLOR,
+                        (false, true) => OPTION_DISABLED_COLOR,
+                        (false, false) => SHUT_COLOR,
                     };
                     let mut line = content.spawn((
-                        DialogLine {
-                            enabled: true,
-                            color,
-                        },
+                        DialogLine { enabled, color },
                         action,
                         Button,
                         Hovered::default(),
@@ -641,14 +641,15 @@ pub fn sync_dialog_window(
     });
 }
 
-/// The places a teleporter leads to, and what that costs if it costs anything
-/// [F OpenVSRO, e404152d5: `CIF_NPCTalk::ShowTeleportList`].
+/// The places a teleporter leads to, what that costs if it costs anything, and whether the way,
+/// counted from 0 on, is open [F OpenVSRO, e404152d5: `CIF_NPCTalk::ShowTeleportList`].
 fn destinations(
     links: &[TeleportLink],
     tables: &Tables,
     tax: i16,
+    is_open: impl Fn(usize) -> bool,
 ) -> Vec<(String, DialogAction, bool)> {
-    let line = |link: &TeleportLink| {
+    let line = |(way, link): (usize, &TeleportLink)| {
         let place = tables.teleport.info(link.destination).map_or_else(
             || format!("Teleporter {}", link.destination),
             |info| {
@@ -664,9 +665,13 @@ fn destinations(
         let sentence = tables.ui_strings.get_or(key, fallback);
         let fee = with_tax(link.fee, tax).to_string();
         let label = format_template(sentence, &[&place, &fee]);
-        (label, DialogAction::Teleport(link.destination), true)
+        (
+            label,
+            DialogAction::Teleport(link.destination),
+            is_open(way),
+        )
     };
-    links.iter().map(line).collect()
+    links.iter().enumerate().map(line).collect()
 }
 
 /// The key of what the NPC says.
@@ -780,7 +785,7 @@ fn on_dialog_line(
                     destination_id: Some(destination),
                     extra: None,
                 });
-                *gates = GateUsers::default();
+                gates.way_chosen();
             }
         }
         DialogAction::Option(TalkOption::Storage) => {
@@ -854,7 +859,7 @@ fn on_dialog_line(
             out.send(TalkMenuAnswer { answer });
             for (_, mut line, mut color) in &mut lines {
                 line.enabled = false;
-                color.0 = ANSWERED_COLOR;
+                color.0 = SHUT_COLOR;
             }
         }
         DialogAction::EndConversation => end_talk(&out, &ids, &mut state),

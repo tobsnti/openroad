@@ -1,9 +1,10 @@
-//! What the gates of the temples of Egypt tell of the players there `[F OpenVSRO, e404152d5]`.
+//! What the gates of Egypt tell whoever selects them `[F OpenVSRO, e404152d5]`.
 //!
 //! Idea: a gate puts numbers in front of its options when the player selects it, and they are kept
-//! in [`GateUsers`] until the player takes the way. The window of the NPC reads them from there
-//! when it draws its lines, as it does for the safe trades of a trader. The gates of the desert tell
-//! how the players are split between the two sides, the gate of Seth how many are in its temple.
+//! in [`GateUsers`]. The window of the NPC reads them from there when it draws its lines, as it
+//! does for the safe trades of a trader. The gates of the desert tell how the players are split
+//! between the two sides, the gate of Seth how many are in its temple. The gate to the Pharaoh's
+//! tombs tells how many of them are open to the player, who cannot choose the others.
 
 use bevy::prelude::*;
 use packets::agent::ingame::{DesertGateUsers, SelectEntityResponse, SethGateUsers};
@@ -19,6 +20,7 @@ pub(super) const DESERT_GATES: [&str; 2] = [
     "STORE_DESERT_THIEF_GATE",
 ];
 pub(super) const SETH_GATE: &str = "INS_TEMPLE_SETH_TELEPORT";
+pub(super) const TOMB_GATE: &str = "STORE_TOMB_GATE_IN";
 
 /// From how many players on the desert gates tell how they are split `[F OpenVSRO, e404152d5]`.
 const SPLIT_FROM: u32 = 30;
@@ -36,6 +38,8 @@ const INSIDE: (&str, &str) = (
 pub struct GateUsers {
     desert: DesertGateUsers,
     seth: SethGateUsers,
+    /// How many of the tombs are open to the player.
+    tombs: u8,
 }
 
 impl GateUsers {
@@ -54,6 +58,21 @@ impl GateUsers {
             (SETH_GATE, DialogPage::Teleport) => inside(self.seth, strings),
             _ => None,
         }
+    }
+
+    /// Whether the player can choose the way `way`, from 0 on, of the gate with this code name.
+    /// The tombs open one after the other, and any other gate has all its ways open.
+    pub(in crate::plugins::hud) fn is_open(&self, code_name: Option<&str>, way: usize) -> bool {
+        code_name != Some(TOMB_GATE) || way < usize::from(self.tombs)
+    }
+
+    /// The player chose a way. What the gates told of others is gone, and the tombs stay open.
+    pub(in crate::plugins::hud) fn way_chosen(&mut self) {
+        let tombs = self.tombs;
+        *self = Self {
+            tombs,
+            ..Self::default()
+        };
     }
 }
 
@@ -103,6 +122,7 @@ pub(super) fn on_gate_answer(
                 told.desert = answer.desert_gate_users().unwrap_or(told.desert);
             }
             Some(SETH_GATE) => told.seth = answer.seth_gate_users().unwrap_or(told.seth),
+            Some(TOMB_GATE) => told.tombs = answer.open_tombs().unwrap_or(told.tombs),
             _ => {}
         }
         gates.set_if_neq(told);
