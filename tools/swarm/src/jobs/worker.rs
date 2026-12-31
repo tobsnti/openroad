@@ -7,6 +7,9 @@
 //! it. A hunter goes with a trader. Whom thieves and hunters strike the scene's fight has from
 //! [`Worker::foes`].
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

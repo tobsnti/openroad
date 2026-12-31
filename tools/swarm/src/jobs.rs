@@ -7,6 +7,8 @@
 //! (`jobs/worker.rs`). Where everybody is they know from the server's admin socket, and the rest
 //! from each other ([`Known`]). How each step came out is counted ([`Jobs::print`]).
 
+#[cfg(test)]
+mod tests;
 mod way;
 mod worker;
 

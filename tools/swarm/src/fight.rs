@@ -827,6 +827,30 @@ party = 3
     }
 
     #[test]
+    fn a_bot_with_a_job_strikes_whom_that_names_and_leaves_alone_whom_it_may_not() {
+        let now = Instant::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        let [_, mut bot, ..] = field(now);
+        let mut strikes = |seconds, foes: &[(u32, f64)]| {
+            let meets = bot.meets(at(seconds), foes.to_vec());
+            let frames = sends(&mut bot, at(seconds), Some(now));
+            let foe = frames
+                .last()
+                .map(|frame| frame[frame.len() - 8..].to_owned());
+            assert_eq!(meets, foe.is_some());
+            if seconds == 3 {
+                hears(&mut bot, at(seconds), 0xB070, &[&[2, 0x06, 0x30]]);
+            }
+            foe
+        };
+        let foes = [(7, 10.0), (8, 90.0)];
+        assert_eq!(strikes(3, &foes).as_deref(), Some("07000000"));
+        assert_eq!(strikes(6, &foes).as_deref(), Some("08000000"));
+        assert_eq!(strikes(9, &foes).as_deref(), Some("07000000"));
+        assert_eq!(strikes(12, &[]), None, "nobody of the other side");
+    }
+
+    #[test]
     fn who_leads_a_party_asks_the_others_in_and_they_come() {
         let now = Instant::now();
         let at = |ms| now + Duration::from_millis(ms);
