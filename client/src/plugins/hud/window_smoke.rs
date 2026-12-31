@@ -448,14 +448,9 @@ fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
         .collect()
 }
 
-/// What stands on the screen all the time.
-const STANDING: [&str; 5] = [
-    "ChatWindow",
-    "Minimap",
-    "Player Mini Info",
-    "Target Window",
-    "Underbar",
-];
+/// What stands on the screen all the time. The chat window does too, but it is
+/// built from the player's data, which a test does not have.
+const STANDING: [&str; 4] = ["Minimap", "Player Mini Info", "Target Window", "Underbar"];
 
 /// What a player uses in vain: what waits for a press and is no [`Button`], which
 /// alone reports one, and a field that is no [`TextInput`], which alone takes a

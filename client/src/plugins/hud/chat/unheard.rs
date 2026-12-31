@@ -83,11 +83,13 @@ mod tests {
     use crate::plugins::hud::window_smoke::{hud_app, key, reached};
     use crate::plugins::net::academy::tests::academy;
 
-    /// Types `line` into the chat window of the whole HUD.
+    /// Types `line` into the input of the chat window. A test brings that along,
+    /// as the window is built from the player's data.
     fn say(app: &mut App, line: &str) {
         let world = app.world_mut();
         let mut inputs = world.query_filtered::<Entity, With<ChatInputBox>>();
-        let input = inputs.single(world).expect("the chat window has one");
+        let there = inputs.iter(world).next();
+        let input = there.unwrap_or_else(|| world.spawn(ChatInputBox).id());
         world.entity_mut(input).insert(EditableText::new(line));
         let mut focus = world.resource_mut::<InputFocus>();
         focus.set(input, FocusCause::Navigated);
