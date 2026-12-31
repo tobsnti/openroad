@@ -44,6 +44,7 @@ pub(crate) fn register(r: &mut Registrar) {
         end(world, uid, |b| b.of.is_none() && b.buff.cast.skill == skill);
     });
     r.on_leave(|world, uid| {
+        leave_less(world, uid, |_| true);
         let running = world.state_mut::<Running>().0.remove(&uid);
         scroll::note(world, uid, &running.unwrap_or_default());
     });
@@ -51,6 +52,9 @@ pub(crate) fn register(r: &mut Registrar) {
 
 /// The 0x3057 source of the HP a skill gives [F OpenVSRO, e404152d5].
 pub(crate) const SOURCE_HEAL: u16 = 0x40;
+
+/// That of what a buff takes as it ends ([`leave_less`]) [F OpenVSRO, e404152d5].
+const NO_SOURCE: u16 = 0;
 
 /// Why a buff is refused for one that runs ([`place`]) [V original server].
 pub(super) const HELD: u16 = 0x300C;
@@ -215,6 +219,13 @@ pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32
 pub(crate) fn bestow(world: &mut World, by: u32, buff: &Buff, on: u32) {
     announce(world, by, buff, Some(on));
     give(world, by, buff, (on, 100), None);
+}
+
+/// The character `uid` has `buff` from here, as if it cast that on itself, whatever else it does.
+/// Nothing cools down.
+pub(crate) fn take_on(world: &mut World, uid: u32, buff: &Buff) {
+    let instance = announce(world, uid, buff, None);
+    finish(world, uid, buff, instance, Some(uid));
 }
 
 /// Who knows `uid` is told that it casts `buff`, and the instance of the cast, for [`finish`].
@@ -675,8 +686,10 @@ pub(crate) fn forget(world: &mut World, uid: u32) {
 }
 
 /// The buffs of `uid` that `ends` picks end, if any does, and who knows `uid` is
-/// told of all in one 0xB072 [F OpenVSRO, e404152d5].
+/// told of all in one 0xB072 [F OpenVSRO, e404152d5]. Before that it falls to what they leave
+/// it ([`Buff::leaves`]).
 pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
+    leave_less(world, uid, &ends);
     let Some(running) = world.state_mut::<Running>().0.get_mut(&uid) else {
         return;
     };
@@ -698,6 +711,21 @@ pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
     if ended.iter().any(|b| b.buff.masks.is_some()) {
         disguise::over(world, uid);
     }
+}
+
+/// `uid` keeps no more HP and MP than one of its buffs that `ends` picks leaves it
+/// ([`Buff::leaves`]), of the maxima that it has with that buff [F OpenVSRO, e404152d5].
+fn leave_less(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
+    let mut ended = running(world, uid).iter().filter(|b| ends(b));
+    let leaves = ended.find_map(|b| b.buff.leaves);
+    let (Some(leaves), Some(player)) = (leaves, world.player(uid)) else {
+        return;
+    };
+    let c = &player.character;
+    let (max_hp, max_mp) = values::maxima(c, &world.boosts(uid));
+    let over = |has: u32, max: u32, percent: u32| has.saturating_sub(max * percent / 100);
+    let over = (over(c.hp, max_hp, leaves[0]), over(c.mp, max_mp, leaves[1]));
+    values::consume(world, uid, over, NO_SOURCE);
 }
 
 /// Tells the speeds and the values of `uid` once a buff that adds `boosts` came

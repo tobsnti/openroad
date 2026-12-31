@@ -200,6 +200,7 @@ mod tests {
             bots: 3,
             per_square: 2,
             template: None,
+            jobs: None,
         };
         let world = lay_out(template, &options).unwrap();
         let level = |bot: &str| world[format!("charakter_schwarm{bot}")]["level"].clone();

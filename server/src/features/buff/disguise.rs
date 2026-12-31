@@ -60,6 +60,9 @@ const LAST_SHOWN: u8 = 8;
 struct Looks(BTreeMap<u32, Mask>);
 
 fn disguise(world: &World, uid: u32) -> Option<Disguise> {
+    if on(world, uid).any(|b| b.buff.beast) {
+        return Some(Disguise::Beast);
+    }
     on(world, uid).find_map(|b| b.buff.masks)?;
     let looks = world.state::<Looks>().0.get(&uid);
     Some(match looks {
