@@ -46,6 +46,9 @@ pub struct InputSettings {
     /// A left click uses a quickslot, as a right click does. A style key: the original's
     /// left button only drags what is on it [F OpenVSRO, e404152d5].
     pub left_click_uses_slot: bool,
+    /// A click on the ground leads around what stands in between. A style key: the original
+    /// walks straight on until a wall stops it [F OpenVSRO, e404152d5].
+    pub walk_around: bool,
 }
 
 impl Default for InputSettings {
@@ -56,6 +59,7 @@ impl Default for InputSettings {
             camera_invert_y: false,
             camera_farthest: 400.0,
             left_click_uses_slot: true,
+            walk_around: true,
         }
     }
 }

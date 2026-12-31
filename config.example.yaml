@@ -872,6 +872,9 @@ input:
   # A left click uses a quickslot, as a right click does. The original's left button
   # only drags what is on it; false gives that back. A style key.
   # left_click_uses_slot: true
+  # A click on the ground leads around walls and houses. The original walks straight on
+  # until a wall stops it; false gives that back. A style key.
+  # walk_around: true
 
 # fonts:
   # Which face the HUD draws with. A style key.

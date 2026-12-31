@@ -4,6 +4,7 @@ use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 
 use super::ring::{lay_ring, spawn_ring, Ring};
+use super::way::{end_way, go_on, SetOut, WayAround};
 use crate::core::hands::hands_are_free;
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
@@ -29,6 +30,7 @@ impl Plugin for NavMeshDecalPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::NavObjectGrid>()
             .init_resource::<Ring>()
+            .init_resource::<WayAround>()
             // PostUpdate: needs this frame's propagated GlobalTransforms.
             .add_systems(
                 PostUpdate,
@@ -36,9 +38,13 @@ impl Plugin for NavMeshDecalPlugin {
                     .after(bevy::transform::TransformSystems::Propagate),
             )
             .add_systems(Startup, spawn_ring)
-            .add_systems(OnExit(SceneState::GameWorld), |mut ring: ResMut<Ring>| {
-                *ring = Ring::Nowhere;
-            })
+            .add_systems(
+                OnExit(SceneState::GameWorld),
+                |mut ring: ResMut<Ring>, mut way: ResMut<WayAround>| {
+                    *ring = Ring::Nowhere;
+                    way.end();
+                },
+            )
             // Chained so draping sees the transform written this frame, not last
             // frame's — otherwise the heights would lag one click behind.
             .add_systems(
@@ -49,6 +55,9 @@ impl Plugin for NavMeshDecalPlugin {
                     place_decal_on_click
                         .run_if(not(player_is_dead))
                         .run_if(hands_are_free),
+                    (end_way, go_on)
+                        .chain()
+                        .run_if(in_state(SceneState::GameWorld)),
                     lay_ring,
                     drape_decals,
                 )
@@ -69,9 +78,9 @@ pub struct NavMeshDecal {
     pub size: f32,
 }
 
-/// On left click, sends the player to the cursor's nav mesh contact point, and the ring with
-/// it. A click where nobody can stand does nothing. One into the sky, or where no land is
-/// loaded, sends the player that way, and the ring is gone.
+/// On left click, sends the player to the cursor's nav mesh contact point, around what stands
+/// in between, and lays the ring there. A click where nobody can stand does nothing. One into
+/// the sky, or where no land is loaded, sends the player that way, and the ring is gone.
 fn place_decal_on_click(
     buttons: Res<ButtonInput<MouseButton>>,
     cursor_cameras: Query<&GameCursorCamera>,
@@ -79,7 +88,7 @@ fn place_decal_on_click(
     nav_raycast: NavMeshRaycast,
     carried: Query<(), With<Carried>>,
     mut put_down: RemovedComponents<Carried>,
-    mut move_orders: MoveOrders,
+    (mut move_orders, mut set_out): (MoveOrders, SetOut),
     players: Query<&Transform, With<Player>>,
     mut ring: ResMut<Ring>,
     mut began_taken: Local<bool>,
@@ -97,6 +106,7 @@ fn place_decal_on_click(
     };
     let Some(hit) = nav_raycast.cast(&ray) else {
         if let Ok(player) = players.single() {
+            set_out.way.end();
             move_orders.go_to(ahead(player.translation, *ray.direction));
             *ring = Ring::Nowhere;
         }
@@ -109,7 +119,7 @@ fn place_decal_on_click(
     // Whether it's applied locally (sandbox) or sent to the server (in-game) is
     // decided downstream. The ring moves mid-cast as well, so the player sees
     // the click was taken.
-    move_orders.go_to(hit.point);
+    move_orders.go_to(set_out.to(hit.point, &nav_raycast));
     *ring = Ring::Goal(hit.point);
 }
 
@@ -245,6 +255,7 @@ mod tests {
             .init_resource::<HoverMap>()
             .init_resource::<HoveredEntity>()
             .init_resource::<Ring>()
+            .init_resource::<WayAround>()
             .init_resource::<Time>()
             .add_systems(Update, place_decal_on_click);
         let world = app.world_mut();

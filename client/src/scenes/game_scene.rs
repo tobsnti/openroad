@@ -756,7 +756,7 @@ pub(crate) fn to_server_position(
 
 /// Whether the server lets one at `here` set out for `goal`: for a place in its own
 /// region or one of the eight around it. It does not answer for one further off.
-fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
+pub(crate) fn in_reach(here: Vec3, goal: Vec3, origin: &WorldOrigin) -> bool {
     let region = |at| (origin.to_sro(at).xz() / REGION_SIZE).floor();
     (region(here) - region(goal)).abs().max_element() <= 1.0
 }

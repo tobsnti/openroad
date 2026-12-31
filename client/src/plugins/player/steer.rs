@@ -58,12 +58,15 @@ pub struct Bound<'w, 's> {
 }
 
 impl Bound<'_, '_> {
-    fn goal(&self) -> Option<Vec3> {
-        let Some(mount) = self.rider.0 else {
+    pub(crate) fn goal(&self) -> Option<Vec3> {
+        if self.rider.0.is_none() {
             return self.commands.move_destination();
-        };
-        let mount = self.entities.get(mount)?;
-        self.movements.get(mount).ok()?.target
+        }
+        self.movements.get(self.mount()?).ok()?.target
+    }
+
+    pub(crate) fn mount(&self) -> Option<Entity> {
+        self.entities.get(self.rider.0?)
     }
 
     /// Whether it is on the way to `goal`, and nothing else was ordered since. A mount
