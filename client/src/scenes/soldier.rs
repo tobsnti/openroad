@@ -44,7 +44,6 @@ pub(super) fn wears(
         return Vec::new();
     };
     let europe = owner.country() == Some(1);
-    let people = if europe { "EU" } else { "CH" };
     let skill = row.default_skills().next();
     let skill = skill.and_then(|skill| tables.skill_data.get(&(skill as i32)));
     let weapon = skill.and_then(|skill| skill.required_weapons());
@@ -54,7 +53,25 @@ pub(super) fn wears(
         (true, 12 | 13) => "LIGHT",
         _ => "HEAVY",
     };
-    let sex = if owner.gender() == Some("Woman") {
+    gear(tables, owner, (weapon, armour), level, hat)
+}
+
+/// The ids of a weapon of the kind `weapon` and of armour of the kind `armour`, for who has the
+/// body of `body`, each of the highest degree there is up to that of `level`. A shield comes with
+/// the weapons that leave a hand free.
+pub(super) fn gear(
+    tables: &Tables,
+    body: &CharacterDataRow,
+    (weapon, armour): (u8, &str),
+    level: u32,
+    hat: bool,
+) -> Vec<u32> {
+    let people = if body.country() == Some(1) {
+        "EU"
+    } else {
+        "CH"
+    };
+    let sex = if body.gender() == Some("Woman") {
         "W"
     } else {
         "M"
