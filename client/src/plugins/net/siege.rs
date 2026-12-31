@@ -207,6 +207,11 @@ impl FortressWar {
         self.defenders.contains(&guild_id)
     }
 
+    /// Whether any guild does.
+    pub fn is_defended(&self) -> bool {
+        !self.defenders.is_empty()
+    }
+
     /// What stands at the place of the fortress, as the last list of its structures says.
     pub fn structure_at(&self, fortress_id: u32, place: u32) -> Option<&StructureStatus> {
         self.structures.get(&(fortress_id, place))
