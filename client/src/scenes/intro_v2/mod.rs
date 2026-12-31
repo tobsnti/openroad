@@ -326,6 +326,9 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 (
                     region_select::land.run_if(resource_exists::<region_select::BoardFlight>),
+                    region_select::wake_lizard
+                        .run_if(resource_removed::<region_select::BoardFlight>),
+                    region_select::calm_lizard,
                     region_select::show_plates,
                 )
                     .run_if(in_state(IntroV2State::RegionSelect)),

@@ -1,5 +1,4 @@
 use std::cmp::Reverse;
-use std::f32::consts::PI;
 use std::time::Duration;
 
 use bevy::camera::primitives::Aabb;
@@ -107,13 +106,17 @@ fn roster_full(characters: usize) -> bool {
     characters >= MAX_CHARACTERS
 }
 
-/// Camera flight time when zooming onto or away from a character.
-const CAMERA_ZOOM_SECS: f32 = 0.7;
+/// Camera flight time when zooming onto or away from a character
+/// [F OpenVSRO, e404152d5].
+const CAMERA_ZOOM_SECS: f32 = 2.0;
 /// The same when the selected one sits down or gets up [F OpenVSRO, e404152d5].
 const REFRAME_SECS: f32 = 1.0;
-/// How far the camera stops from the clicked character, in world units of an
-/// (unscaled) ~19-unit-tall model: torso and head fill the frame at fov 1.0.
-const CAMERA_ZOOM_DISTANCE: f32 = 14.0;
+/// The close-up: how far the camera stops from the point it looks at, where
+/// that is beside the character in the region, and by how much the camera stands
+/// aside of the character's front [F OpenVSRO, e404152d5].
+const CLOSE_UP_DISTANCE: f32 = 8.0;
+const CLOSE_UP_BESIDE: Vec3 = Vec3::new(2.0, 0.0, 2.0);
+const CLOSE_UP_ASIDE: f32 = 0.3925;
 
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
@@ -358,13 +361,14 @@ pub fn on_char_selection_action_response(
                     );
                     continue;
                 };
-                let offset = (dir / (characters.count as f32 + 1.0)) * (i as f32 + 1.0);
+                let share = (i as f32 + 1.0) / (characters.count as f32 + 1.0);
                 let char_entity = spawn_lobby_character(
                     &mut commands,
                     &asset_server,
                     char,
                     char_data.resource_path(),
-                    start + offset,
+                    start + dir * share,
+                    char_select_scene.0.char_turn(share),
                 );
 
                 attach_equipment(
@@ -577,23 +581,21 @@ pub fn on_character_clicked(
         return;
     };
 
-    if let Some(from) = camera.shot() {
-        let height = look_height_of(&info.0, char_transform, &tables);
-        let shot = close_up(char_transform, from.pose().translation, height);
-        camera.fly_to(shot, CAMERA_ZOOM_SECS);
-    }
+    let height = look_height_of(&info.0, char_transform, &tables);
+    camera.fly_to(close_up(char_transform, height), CAMERA_ZOOM_SECS);
     commands.insert_resource(SelectedCharacterV2(root));
 }
 
-/// The camera stops in front of the character, approaching from wherever it is,
-/// and looks at it level.
-fn close_up(character: &Transform, camera: Vec3, height: f32) -> CameraShot {
-    let toward_cam = camera - character.translation;
+/// The camera looks level past the character, which so stands at the side of the
+/// picture. It goes by the turn of its place, not by where it comes from.
+fn close_up(character: &Transform, height: f32) -> CameraShot {
+    let beside = CLOSE_UP_BESIDE * Vec3::new(-1.0, 1.0, 1.0);
+    let (turn, ..) = character.rotation.to_euler(EulerRot::YXZ);
     CameraShot {
-        point: character.translation + Vec3::Y * height,
+        point: character.translation + beside + Vec3::Y * height,
         pitch: 0.0,
-        yaw: toward_cam.x.atan2(-toward_cam.z),
-        distance: CAMERA_ZOOM_DISTANCE,
+        yaw: CLOSE_UP_ASIDE - turn,
+        distance: CLOSE_UP_DISTANCE,
     }
 }
 
@@ -988,9 +990,10 @@ pub fn spawn_lobby_character(
     character: &LobbyCharacter,
     resource_path: Option<String>,
     translation: Vec3,
+    turn: f32,
 ) -> Entity {
     let transform =
-        Transform::from_translation(translation).with_rotation(Quat::from_rotation_y(PI));
+        Transform::from_translation(translation).with_rotation(Quat::from_rotation_y(turn));
     let mut char_commands = commands.spawn((
         mirrored(transform),
         MirroredResource,
@@ -1021,14 +1024,22 @@ mod tests {
         assert!(roster_full(4));
     }
 
-    /// The camera ends up level, on the side it came from.
+    /// The camera ends up level before the character, whatever its turn, and the
+    /// character is in the picture, off its middle.
     #[test]
-    fn the_camera_stops_in_front_of_the_character() {
-        let character = Transform::from_xyz(3.0, 5.0, -2.0);
-        let pose = close_up(&character, Vec3::new(13.0, 40.0, -2.0), 15.0).pose();
-        let place = Vec3::new(3.0 + CAMERA_ZOOM_DISTANCE, 20.0, -2.0);
-        assert!(pose.translation.abs_diff_eq(place, 1e-4), "{pose:?}");
-        assert!(pose.forward().abs_diff_eq(Vec3::NEG_X, 1e-4));
+    fn the_camera_stops_before_the_front_of_the_character() {
+        for turn in [3.2, 3.35] {
+            let place = Transform::from_xyz(-60.0, 0.0, 650.0);
+            let place = place.with_rotation(Quat::from_rotation_y(turn));
+            let pose = close_up(&place, 15.0).pose();
+            assert!((pose.translation.y - 15.0).abs() < 1e-4);
+            let front = place.rotation * Vec3::NEG_Z;
+            let angle = front.angle_between(*pose.back());
+            assert!((angle - CLOSE_UP_ASIDE).abs() < 1e-3, "{angle}");
+            let to_character = (place.translation - pose.translation).with_y(0.0);
+            let off = to_character.angle_between(*pose.forward());
+            assert!((0.05..0.4).contains(&off), "{off}");
+        }
     }
 
     #[test]
