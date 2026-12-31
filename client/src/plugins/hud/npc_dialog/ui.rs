@@ -41,14 +41,15 @@ use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy, KeeperLines};
 use crate::plugins::hud::npc_dialog::arena::{self, ArenaLine, ArenaManager, ChooseArena};
+use crate::plugins::hud::npc_dialog::cave;
 use crate::plugins::hud::npc_dialog::flag_war::{self, ChooseFlagWar, FlagWarHost};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
-    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_AIDE,
-    FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD, MAGIC_OPTION,
-    ROBBED_GOODS, TALK, TRADE,
+    end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CAVE_EXIT, CONSIGNMENT,
+    FORTRESS_AIDE, FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD,
+    MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
 };
 use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
@@ -277,6 +278,9 @@ pub fn sync_dialog_window(
             mercenaries::speech(guild.map_or(0, |guild| guild.mercenary_attr), ui_strings)
         }
         DialogPage::Staff(_) => ui_strings.get_or(staff::WHO.0, staff::WHO.1).to_owned(),
+        DialogPage::Cave(cave) => {
+            cave::speech(&tables, place.fortress().unwrap_or_default(), *cave)
+        }
         DialogPage::Arena(round) => {
             let key = arena::rules(round.kind);
             speech.get(key).unwrap_or(key).to_owned()
@@ -488,6 +492,17 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Helpers { fortress_id });
                             let holds = holders.post(fortress_id, &roster, &vitals.name);
                             lines.push((ui(key, fallback), action, holds.is_some()));
+                            if cave::of(&tables, fortress_id).is_some() {
+                                let (key, fallback) = cave::CAVE;
+                                let action = DialogAction::Siege(SiegeAsk::Cave { fortress_id });
+                                lines.push((ui(key, fallback), action, true));
+                            }
+                        }
+                        if offers.contains(&CAVE_EXIT) {
+                            let (key, fallback) = cave::EXIT;
+                            let fortress_id = cave::left_by(&tables, &holders, &roster);
+                            let action = DialogAction::Siege(SiegeAsk::LeaveCave { fortress_id });
+                            lines.push((ui(key, fallback), action, true));
                         }
                         // The union of the guild that holds the fortress does not see these.
                         let post = |id| holders.post(id, &roster, &vitals.name);
@@ -573,6 +588,18 @@ pub fn sync_dialog_window(
                         for (label, hire) in staff::lines(&tables, fortress_id, *hired, is_master) {
                             let is_open = hire.is_some();
                             lines.push((label, DialogAction::Hire(hire), is_open));
+                        }
+                    }
+                    DialogPage::Cave(cave) => {
+                        let fortress_id = place.fortress().unwrap_or_default();
+                        let post = holders.battle_post(fortress_id, &roster, &vitals.name);
+                        let may_open = post == Some(true);
+                        for line in cave::lines(&tables, fortress_id, *cave, may_open) {
+                            let action = match line.question {
+                                Some(question) => DialogAction::Hire(Some((line.ask, question))),
+                                None => DialogAction::Siege(line.ask),
+                            };
+                            lines.push((line.label, action, line.is_open));
                         }
                     }
                     DialogPage::Arena(round) => {
@@ -894,6 +921,7 @@ pub fn cleanup_npc_dialog(
 #[cfg(test)]
 mod test {
     use packets::agent::siege_request::SiegeDone;
+    use sro_textdata::Table;
 
     use super::*;
     use packets::agent::barena::{ArenaGame, ArenaKind, ArenaOffer};
@@ -1243,8 +1271,10 @@ mod test {
         let at = Vec3::new(-168.5, 0.0, 98.5) * REGION_SIZE;
         let world = app.world_mut();
         world.spawn((Player, Transform::from_translation(at)));
-        world.resource_mut::<Tables>().fortress_places =
-            FortressPlaces::default().with_region(region_id(168, 98), 1);
+        let mut tables = world.resource_mut::<Tables>();
+        tables.fortress_places = FortressPlaces::default().with_region(region_id(168, 98), 1);
+        let cave = Table::parse("1\t1\t61\t2\t600000\t3000\t");
+        tables.fortress_caves = cave.expect("a row of the file");
         world.resource_mut::<GuildRoster>().data = Some(record());
         let npc = world.spawn(NetworkId(7)).id();
         world.insert_resource(SelectedEntity(Some(npc)));
@@ -1252,8 +1282,8 @@ mod test {
     }
 
     /// The lines of an NPC with this option in the fortress of Jangan, while others hold it and
-    /// while the player's guild does, and what the first of the latter sends.
-    fn asked_in_a_fortress(option: u8) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
+    /// while the player's guild does, and what this one of the latter sends.
+    fn asked_in_a_fortress(option: u8, line: usize) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
         let (mut app, npc) = in_a_fortress();
         let (connection, _peer) = SilkroadConnection::loopback();
         let agent = app.world_mut().spawn((connection, AgentConnection)).id();
@@ -1266,28 +1296,35 @@ mod test {
         };
         let (_, to_others) = offered("Others");
         let (options, to_own) = offered(&record().name);
-        app.world_mut().trigger(Activate { entity: options[0] });
+        let entity = options[line];
+        app.world_mut().trigger(Activate { entity });
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
         ([to_others, to_own], connection.queued())
     }
 
-    /// The guild that holds the fortress in which the manager stands gets to its taxes.
+    /// The guild that holds the fortress in which the manager stands gets to its taxes, to who
+    /// works there and to its cave.
     ///
-    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0 and
-    /// the fortress.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 0, 3 or
+    /// 29 and the fortress.
     #[test]
-    fn the_manager_of_a_fortress_is_asked_for_its_taxes() {
-        let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER);
-        assert_eq!(to_others, ["1. End conversation."]);
-        let [tax, hiring] = ["1. Tax management", "2. Employing fortress NPC"];
-        assert_eq!(to_own, [tax, hiring, "3. End conversation."]);
-        assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 0, 1, 0, 0, 0])]);
+    fn the_manager_of_a_fortress_is_asked_for_what_he_does() {
+        for (line, kind) in [(0, 0), (1, 3), (2, 29)] {
+            let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER, line);
+            assert_eq!(to_others, ["1. End conversation."]);
+            let own = [
+                "1. Tax management",
+                "2. Employing fortress NPC",
+                "3. Cave of Discipline (Fortress Instance Dungeon)",
+                "4. End conversation.",
+            ];
+            assert_eq!(to_own, own);
+            assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
+        }
     }
 
-    /// The answer of who works in the fortress opens the page of who can be hired. A line asks
-    /// the master first, and that of somebody who works there does nothing.
-    #[test]
-    fn the_master_is_asked_before_he_hires_somebody() {
+    /// The master of the guild that holds the fortress of Jangan talks to its manager.
+    fn at_the_manager() -> App {
         let (mut app, npc) = in_a_fortress();
         let mut guild = record();
         guild.members = vec![member("Master", true)];
@@ -1296,7 +1333,70 @@ mod test {
         app.world_mut().resource_mut::<PlayerVitals>().name = "Master".to_owned();
         let (page, offers) = (DialogPage::Options, vec![FORTRESS_MANAGER]);
         app.insert_resource(NpcDialogState::Open { npc, page, offers });
+        app
+    }
 
+    /// The master opens the cave at once, and is asked for the price before he goes in.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 30 and
+    /// the fortress.
+    #[test]
+    fn a_cave_is_opened_at_once_and_its_price_is_asked_for() {
+        let mut app = at_the_manager();
+        let (connection, _server) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
+        let is_shut = SiegeDone::Cave {
+            created: 1,
+            open: 0,
+            counter: None,
+            entry: 0,
+        };
+        hear(&mut app, is_shut);
+        let (options, texts) = lines(&mut app);
+        let page = [
+            "1. Generate Cave of Discipline (Fortress Instance Dungeon)",
+            "2. Enter Cave of Discipline (Fortress Instance Dungeon) (0/30)",
+            "3. End conversation.",
+        ];
+        assert_eq!(texts, page);
+        app.world_mut().trigger(Activate { entity: options[0] });
+        let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
+        assert_eq!(
+            connection.queued(),
+            [(0x705E, vec![7, 0, 0, 0, 30, 1, 0, 0, 0])]
+        );
+
+        hear(&mut app, SiegeDone::CaveOpened);
+        let (options, _) = lines(&mut app);
+        app.world_mut().trigger(Activate { entity: options[1] });
+        let asked = app.world_mut().resource_mut::<PendingPetition>().0.take();
+        let Some(Question::Fortress { request, lines }) = asked else {
+            panic!("the way in asks first");
+        };
+        let ask = SiegeAsk::EnterCave { fortress_id: 1 };
+        assert_eq!(request, SiegeRequest { target: 7, ask });
+        let price = "[600,000] Gold and [3000] GP are required to enter.";
+        assert_eq!(lines[1], price);
+    }
+
+    /// The teleporter in a cave takes out whoever is in it, of whatever guild.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 32 and
+    /// the fortress.
+    #[test]
+    fn the_teleporter_in_a_cave_takes_everybody_out() {
+        let ([to_others, to_own], asked) = asked_in_a_fortress(CAVE_EXIT, 0);
+        let exit = "1. Exit Fortress Instance Dungeon";
+        assert_eq!(to_own, [exit, "2. End conversation."]);
+        assert_eq!(to_others, to_own);
+        assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 32, 1, 0, 0, 0])]);
+    }
+
+    /// The answer of who works in the fortress opens the page of who can be hired. A line asks
+    /// the master first, and that of somebody who works there does nothing.
+    #[test]
+    fn the_master_is_asked_before_he_hires_somebody() {
+        let mut app = at_the_manager();
         let mut press = |done| {
             hear(&mut app, done);
             let (options, texts) = lines(&mut app);
@@ -1322,7 +1422,7 @@ mod test {
     /// the fortress.
     #[test]
     fn the_aide_of_a_fortress_is_asked_for_its_structures() {
-        let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_AIDE);
+        let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_AIDE, 0);
         assert_eq!(to_others, ["1. End conversation."]);
         assert_eq!(to_own, ["1. Structure management", "2. End conversation."]);
         assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 24, 1, 0, 0, 0])]);
@@ -1338,7 +1438,7 @@ mod test {
             (FORTRESS_SMITH, "1. Item production", 13),
             (FORTRESS_TRAINER, "1. Training", 17),
         ] {
-            let ([to_others, to_own], asked) = asked_in_a_fortress(option);
+            let ([to_others, to_own], asked) = asked_in_a_fortress(option, 0);
             assert_eq!(to_others, ["1. End conversation."]);
             assert_eq!(to_own, [line, "2. End conversation."]);
             assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);

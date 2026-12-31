@@ -310,6 +310,8 @@ pub const GP_FOR_FORGE: u8 = 4;
 pub const GP_FOR_LEVEL: u8 = 5;
 /// The master bought something in the store for guilds.
 pub const GP_FOR_GOODS: u8 = 6;
+/// The way into the cave of a fortress.
+pub const GP_FOR_CAVE: u8 = 7;
 
 /// 0xB501 — what the guild has spent its points on, the last first
 /// [V original handler].

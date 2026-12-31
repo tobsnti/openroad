@@ -1,6 +1,6 @@
 //! For which of the two teams of a fight a character is, as in the Battle Arena, and the dress that
 //! shows it. All wear one dress then, over whatever they have on, in the colour of their team
-//! [F OpenVSRO, e404152d5].
+//! [F OpenVSRO, e404152d5]. So does everybody in the war for a fortress, by [`SiegeSides`].
 //!
 //! The team comes with each character that comes into view, and with the own one at each arrival.
 //! [`Foes`](super::foes::Foes) reads it.
@@ -13,6 +13,7 @@ use crate::commands::SkeletonBinding;
 use crate::plugins::capes::CapeCut;
 use crate::plugins::dynamic_resource_loader::PendingItemAttachment;
 use crate::plugins::hud::inventory::model::{body_wrapper, remove_attached_item};
+use crate::plugins::siege_sides::SiegeSides;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
@@ -52,6 +53,7 @@ type Dressed<'a> = (
 
 fn show_dresses(
     characters: Query<Dressed>,
+    sides: SiegeSides,
     children: Query<&Children>,
     bodies: Query<(), With<SkeletonBinding>>,
     pending: Query<(Entity, &PendingItemAttachment, &ChildOf)>,
@@ -60,7 +62,7 @@ fn show_dresses(
     mut commands: Commands,
 ) {
     for (who, cut, team, shown) in &characters {
-        let dress = team.map(|team| team.dress());
+        let dress = team.map(|team| team.dress()).or_else(|| sides.dress(who));
         let shown = shown.map(|shown| shown.0);
         if dress == shown {
             continue;
@@ -108,6 +110,7 @@ mod tests {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::textdata::visualchange::AddedModels;
+    use crate::plugins::siege_sides::tests::{at_peace, go_to_war};
 
     #[test]
     fn who_changes_the_team_changes_the_dress() {
@@ -115,7 +118,7 @@ mod tests {
             let models = "res\\fort_man.bsr\tres\\fort_woman.bsr";
             format!("1\t1\tdress\t5\t1\t0\t0\t0\t0\txxx\txxx\txxx\txxx\t0\t0\t0\t40\t{set}\txxx\t{models}")
         };
-        let rows = [3, 4].map(dress).join("\r\n");
+        let rows = [0, 3, 4].map(dress).join("\r\n");
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -129,6 +132,7 @@ mod tests {
             added_models: AddedModels::parse(&rows).unwrap(),
             ..default()
         });
+        at_peace(&mut app);
         let who = app.world_mut().spawn(CapeCut { man: false }).id();
         let body = SkeletonBinding {
             bones: default(),
@@ -136,7 +140,7 @@ mod tests {
         };
         app.world_mut().spawn((body, ChildOf(who)));
 
-        let mut wears = |side| {
+        let wears = |app: &mut App, side| {
             join(&mut app.world_mut().commands(), who, side);
             app.update();
             let mut hung = app.world_mut().query::<(&Worn, &PendingItemAttachment)>();
@@ -147,8 +151,11 @@ mod tests {
             hung.collect::<Vec<_>>()
         };
         let woman = || String::from("data://res/fort_woman.bsr");
-        assert_eq!(wears(Some(ArenaSide::A)), [(Worn::Side(3), woman())]);
-        assert_eq!(wears(Some(ArenaSide::B)), [(Worn::Side(4), woman())]);
-        assert_eq!(wears(None), []);
+        let [a, b] = [ArenaSide::A, ArenaSide::B].map(Some);
+        assert_eq!(wears(&mut app, a), [(Worn::Side(3), woman())]);
+        assert_eq!(wears(&mut app, b), [(Worn::Side(4), woman())]);
+        assert_eq!(wears(&mut app, None), []);
+        go_to_war(app.world_mut(), &[]);
+        assert_eq!(wears(&mut app, None), [(Worn::Side(0), woman())]);
     }
 }

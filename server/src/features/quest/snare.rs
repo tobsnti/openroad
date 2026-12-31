@@ -71,6 +71,7 @@ pub(super) fn lay(world: &mut World, uid: u32, item: u32) -> bool {
     world.add_skill_object(SkillObject {
         skill,
         caster: uid,
+        guild: None,
         position: player.character.position,
         ends: world.steps() + steps(snare.lasts_ms),
         strikes_at: 0,

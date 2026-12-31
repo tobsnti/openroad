@@ -269,10 +269,11 @@ pub enum SiegeDone {
     BlessingBought,
     #[sro_packet(value = 29)]
     Cave {
-        /// How often it was opened.
+        /// How often it was opened today.
         created: u8,
         open: u8,
-        /// A counter of the open cave. What it counts is [U].
+        /// How often somebody went into the open cave, who came back counts again
+        /// [F OpenVSRO, e404152d5].
         #[sro_packet(when = "open == 1")]
         counter: Option<u8>,
         /// 1 when the player can go in without paying, 0 when it costs gold and guild points.

@@ -83,7 +83,7 @@ fn guarded() -> (World, [(SessionId, u32); 4], u32) {
 }
 
 /// Which of them lose HP within ten seconds.
-fn bitten<const N: usize>(world: &mut World, who: [(SessionId, u32); N]) -> [bool; N] {
+pub(super) fn bitten<const N: usize>(world: &mut World, who: [(SessionId, u32); N]) -> [bool; N] {
     let hp = |world: &World| who.map(|(_, uid)| world.player(uid).unwrap().character.hp);
     let (mut before, mut bitten) = (hp(world), [false; N]);
     for _ in 0..10 * STEPS_PER_SECOND {

@@ -1,5 +1,5 @@
 //! On whose side a guild is in the war for the fortress that the player stands in. By it goes
-//! whom the player fights there, and whom it can leave out of sight.
+//! whom the player fights there, whom it can leave out of sight, and what everybody wears.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -32,10 +32,9 @@ pub struct SiegeSides<'w, 's> {
 impl SiegeSides<'_, '_> {
     /// `None` where no war is, and if one of the two has no guild.
     pub fn of(&self, who: Entity) -> Option<Side> {
-        let own = self.roster.data.as_ref().filter(|_| self.war.on)?.guild_id;
+        let own = self.roster.data.as_ref().filter(|_| self.is_in_war())?;
+        let own = own.guild_id;
         let guild = self.guilds.get(who).ok()?.0;
-        let region = self.place.get()?.region;
-        self.tables.fortress_places.fortress_at(region)?;
         let mut union = self.roster.union.iter().flat_map(|union| &union.guilds);
         Some(
             match [own, guild].map(|guild| self.war.is_defended_by(guild)) {
@@ -47,6 +46,24 @@ impl SiegeSides<'_, '_> {
                 _ => Side::Enemy,
             },
         )
+    }
+
+    /// The dress that a character has on, by its material set. In the war everybody in the
+    /// fortress wears one [F OpenVSRO, e404152d5]: an enemy the red one, a rival the blue one,
+    /// and whoever is neither the green one. `None` where no war is.
+    pub fn dress(&self, who: Entity) -> Option<u32> {
+        self.is_in_war().then(|| match self.of(who) {
+            Some(Side::Enemy) => 3,
+            Some(Side::Rival) if self.war.is_defended() => 4,
+            _ => 0,
+        })
+    }
+
+    /// Whether the player is in a fortress while the war is on.
+    fn is_in_war(&self) -> bool {
+        let place = self.place.get().filter(|_| self.war.on);
+        let fortresses = &self.tables.fortress_places;
+        place.is_some_and(|place| fortresses.fortress_at(place.region).is_some())
     }
 }
 
@@ -125,6 +142,27 @@ pub mod tests {
         assert_eq!(sides(&mut world), [friend, enemy, friend, enemy]);
         go_to_war(&mut world, &[OWN, ALLY]);
         assert_eq!(sides(&mut world), [friend, friend, enemy, enemy]);
+    }
+
+    /// Who has no guild is green, and so are all while no guild defends the fortress.
+    #[test]
+    fn everybody_in_the_war_wears_the_dress_of_a_side() {
+        let mut world = World::new();
+        let mut worn = |defenders: Option<&[u32]>| {
+            go_to_war(&mut world, defenders.unwrap_or_default());
+            world.resource_mut::<FortressWar>().on = defenders.is_some();
+            [Some(ALLY), Some(3), Some(4), None].map(|guild| {
+                let who = world.spawn_empty().id();
+                if let Some(guild) = guild {
+                    world.entity_mut(who).insert(GuildNumber(guild));
+                }
+                let dress = move |sides: SiegeSides| sides.dress(who);
+                world.run_system_once(dress).unwrap()
+            })
+        };
+        assert_eq!(worn(Some(&[3])), [0, 3, 4, 0].map(Some));
+        assert_eq!(worn(Some(&[])), [Some(0); 4]);
+        assert_eq!(worn(None), [None; 4]);
     }
 
     #[test]

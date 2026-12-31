@@ -12,6 +12,7 @@ use super::death;
 use super::knockdown;
 use crate::boosts::{Returns, Value};
 use crate::features::buff::api as buff;
+use crate::monster::Monster;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
@@ -178,15 +179,15 @@ pub(super) fn aim(
 }
 
 /// Where `target` is, and the radius of its body, if `skill` of `uid` reaches it, whether
-/// that may attack it or not. A structure takes no skill [F OpenVSRO, e404152d5].
+/// that may attack it or not.
 fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, uid, target, skill)?;
-    let structure = world.monster(target).filter(|m| m.structure.is_some());
-    let position = match structure {
-        Some(structure) => {
-            let struck = skill.is_none() && structure.hp > 0;
-            struck.then_some(structure.position)?
-        }
+    let monster = world.monster(target);
+    if skill.is_some() && monster.is_some_and(Monster::takes_no_skill) {
+        return None;
+    }
+    let position = match monster.filter(|m| m.structure.is_some()) {
+        Some(structure) => (structure.hp > 0).then_some(structure.position)?,
         None => standing(world, target)?.0,
     };
     Some((position, radius(world, target)))

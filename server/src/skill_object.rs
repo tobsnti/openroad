@@ -25,8 +25,10 @@ struct SkillObjects(BTreeMap<u32, SkillObject>);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkillObject {
     pub skill: u32,
-    /// The character that cast it.
+    /// The character that cast it, or the flag or structure that has it.
     pub caster: u32,
+    /// The number of the guild that alone it is for, if it is of a flag or a structure.
+    pub guild: Option<u32>,
     pub position: Position,
     /// The step it goes at.
     pub ends: u64,
@@ -75,6 +77,14 @@ impl World {
         }
         for session in self.observers(uid) {
             self.hide(session, uid);
+        }
+    }
+
+    /// Its time is up from here.
+    pub(crate) fn end_skill_object(&mut self, uid: u32) {
+        let now = self.steps();
+        if let Some(object) = self.state_mut::<SkillObjects>().0.get_mut(&uid) {
+            object.ends = now;
         }
     }
 

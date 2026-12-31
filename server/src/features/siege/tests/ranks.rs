@@ -105,7 +105,7 @@ fn a_party_shares_its_kills() {
 
 /// Which packets have told `session` of buffs that begin (0xB0BD) and end (0xB072) since the
 /// last time, after `seconds` more.
-fn buffs(world: &mut World, session: SessionId, seconds: u64) -> Vec<u16> {
+pub(super) fn buffs(world: &mut World, session: SessionId, seconds: u64) -> Vec<u16> {
     steps(world, seconds * STEPS_PER_SECOND);
     let told = frames(world, session).into_iter().map(|(opcode, _)| opcode);
     told.filter(|opcode| [0xB0BD, 0xB072].contains(opcode))
