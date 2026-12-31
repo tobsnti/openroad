@@ -1,9 +1,9 @@
 //! Who is baited.
 
-use packets::agent::ingame::ObjectActionUpdate;
+use packets::agent::ingame::{ObjectActionUpdate, SelectEntityRequest};
 use packets::Packet;
 
-use super::foes::{crowd, BLUE, RED};
+use super::foes::{crowd, heard, BLUE, RED};
 use super::kill::levels;
 use super::skill::cast;
 use crate::features::testing::fight::{attack, learn_for, over, refused};
@@ -51,6 +51,13 @@ fn who_is_baited_aims_at_nobody_but_who_baits_it() {
     });
     assert_eq!(strikes.count(), 0);
     assert_eq!(refused(&mut world, other, attack(friend)), Some(0x3006));
+    let mut picks = |unique_id| {
+        heard(&mut world, other);
+        send(&mut world, other, SelectEntityRequest { unique_id });
+        heard(&mut world, other)
+    };
+    assert_eq!(picks(friend), [(0xB045, vec![2, 3, 0])]);
+    assert_eq!(picks(by)[0].1[0], 1);
     assert_eq!(refused(&mut world, s, attack(by)), None);
     steps(&mut world, 3 * STEPS_PER_SECOND);
     assert_eq!(refused(&mut world, other, attack(friend)), None);
