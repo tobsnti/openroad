@@ -1767,18 +1767,18 @@ pub(crate) fn end_carry(
 /// Ask the server to move the carried item. The inventory itself only changes
 /// when 0xB034 confirms (model.rs).
 fn send_move(source: u8, target: u8, inventories: &Query<&Inventory, With<Player>>, out: &NetOut) {
-    let amount = inventories
-        .single()
-        .ok()
-        .and_then(|inv| inv.get(source))
-        .and_then(|item| item.data.stack_count())
-        .unwrap_or(1);
+    let item = inventories.single().ok().and_then(|inv| inv.get(source));
+    out.send(move_request(source, target, item));
+}
+
+fn move_request(source: u8, target: u8, item: Option<&InventoryItem>) -> InventoryOperationRequest {
+    let amount = item.and_then(|item| item.data.stack_count()).unwrap_or(1);
     debug!("inventory: requesting move {source} -> {target} (x{amount})");
-    out.send(InventoryOperationRequest::Move(InventoryMoveRequest {
+    InventoryOperationRequest::Move(InventoryMoveRequest {
         source,
         target,
         amount,
-    }));
+    })
 }
 
 /// The "next click is the argument" modes a slot press has to check before it
@@ -1853,6 +1853,19 @@ fn right_click_action(
         Some((3, 3, 1, 6)) | Some((3, 3, 13, 8 | 11 | 12 | 15 | 16)) => RightClick::UseOnItem,
         Some(collection::TALISMAN) => RightClick::Collect,
         _ => RightClick::Use,
+    }
+}
+
+/// What asks to wear the item in `slot` of the bag, if it is one to wear.
+pub(crate) fn wear_request(
+    slot: u8,
+    type_ids: (u32, u32, u32, u32),
+    inventory: &Inventory,
+) -> Option<InventoryOperationRequest> {
+    match right_click_action(slot, Some(type_ids), inventory) {
+        RightClick::Move(target) => Some(move_request(slot, target, inventory.get(slot))),
+        RightClick::PutOn(kind) => Some(avatar::put_on(slot, Some(kind), inventory)),
+        _ => None,
     }
 }
 

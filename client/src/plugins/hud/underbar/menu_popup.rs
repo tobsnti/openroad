@@ -42,6 +42,7 @@ use sro_ui::windows::{popup_closes, popup_opens, Windows};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::hands::Hands;
 use crate::plugins::hud::academy::AcademyWindowState;
 use crate::plugins::hud::action::ActionWindowState;
 use crate::plugins::hud::alchemy::model::AlchemyState;
@@ -402,6 +403,7 @@ fn spawn_menu_popup(
 pub struct MenuRowTargets<'w> {
     academy: ResMut<'w, AcademyWindowState>,
     alchemy: ResMut<'w, AlchemyState>,
+    hands: Option<Res<'w, Hands>>,
     action: ResMut<'w, ActionWindowState>,
     collection: ResMut<'w, CollectionWindowState>,
     party: ResMut<'w, PartyWindowState>,
@@ -435,12 +437,7 @@ impl MenuRowTargets<'_> {
             AUTO_POTION_ROW_ID => toggle(&mut self.autopotion.open),
             QUEST_ROW_ID => toggle(&mut self.quest.open),
             ALCHEMY_ROW_ID => {
-                // the only toggle with a teardown: closing the box drops what
-                // was staged in it
-                self.alchemy.open = !self.alchemy.open;
-                if !self.alchemy.open {
-                    self.alchemy.clear();
-                }
+                self.alchemy.toggle(self.hands.as_deref());
                 true
             }
             STALL_ROW_ID => {
