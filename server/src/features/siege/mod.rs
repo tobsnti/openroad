@@ -10,12 +10,13 @@
 //! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
 //! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]),
 //! and those who work in it once they are hired ([`helpers`]), and its guild puts guards into it
-//! ([`guards`]).
+//! ([`guards`]) and opens its cave ([`cave`]).
 
 pub(crate) mod api;
 mod applications;
 mod build;
 mod calendar;
+mod cave;
 mod forge;
 mod guards;
 mod helpers;
@@ -45,6 +46,7 @@ pub(crate) fn register(r: &mut Registrar) {
     applications::register(r);
     build::register(r);
     calendar::register(r);
+    cave::register(r);
     forge::register(r);
     guards::register(r);
     helpers::register(r);

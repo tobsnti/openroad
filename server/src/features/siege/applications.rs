@@ -14,8 +14,8 @@ use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
 use super::{
-    calendar, forge, guards, helpers, holder, holds, kin, leads, structures, taxes, tell_everybody,
-    upgrade, winch,
+    calendar, cave, forge, guards, helpers, holder, holds, kin, leads, structures, taxes,
+    tell_everybody, upgrade, winch,
 };
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
@@ -195,6 +195,29 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
             let done = winch::take_down(world, uid, npc, fortress_id);
             answer(world, session, 23, done);
         }
+        SiegeAsk::Cave { fortress_id } => {
+            let done = cave::show(world, uid, npc, fortress_id);
+            answer(world, session, 29, done);
+        }
+        SiegeAsk::OpenCave { fortress_id } => {
+            let done = cave::open(world, uid, npc, fortress_id);
+            let opened = done.is_ok();
+            answer(world, session, 30, done.map(|()| SiegeDone::CaveOpened));
+            if let Some(guild) = world.guild_of(uid).filter(|_| opened) {
+                tell_union(world, guild, SiegeUpdate::CaveOpened);
+            }
+        }
+        // Whoever goes gets no answer.
+        SiegeAsk::EnterCave { fortress_id } => {
+            if let Err(error_code) = cave::enter(world, uid, npc, fortress_id) {
+                answer(world, session, 31, Err(error_code));
+            }
+        }
+        SiegeAsk::LeaveCave { .. } => {
+            if let Err(error_code) = cave::leave(world, uid, npc) {
+                answer(world, session, 32, Err(error_code));
+            }
+        }
         ask => {
             let (kind, done) = forge::asked(world, uid, npc, ask).ok_or(Reason::NotHandled)?;
             answer(world, session, kind, done);
@@ -236,6 +259,18 @@ fn enter(world: &mut World, guild: u32, fortress: u32, side: u8) {
 fn tell_guild(world: &mut World, guild: u32, update: SiegeUpdate) {
     let its = world.players();
     let its = its.filter(|(uid, _)| world.guild_of(*uid) == Some(guild));
+    let sessions: Vec<SessionId> = its.map(|(_, player)| player.session).collect();
+    world.broadcast(&sessions, Packet::SiegeUpdate(update));
+}
+
+/// The characters of the guild and of its union.
+pub(super) fn tell_union(world: &mut World, guild: u32, update: SiegeUpdate) {
+    let of = |uid| {
+        world
+            .guild_of(uid)
+            .is_some_and(|own| kin(world, own, guild))
+    };
+    let its = world.players().filter(|(uid, _)| of(*uid));
     let sessions: Vec<SessionId> = its.map(|(_, player)| player.session).collect();
     world.broadcast(&sessions, Packet::SiegeUpdate(update));
 }

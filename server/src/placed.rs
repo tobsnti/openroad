@@ -237,6 +237,8 @@ const GUIDE: u8 = 0x1E;
 /// The manager of the Battle Arena.
 pub(crate) const ARENA: u8 = SelectEntityResponse::ARENA;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
+/// Leads out of the cave of a fortress.
+pub(crate) const CAVE_EXIT: u8 = 0x28;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
 /// this one has no quest of theirs yet.
@@ -285,6 +287,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
+    }
+    if name == "NPC_SIEGE_DUNGEON_TELEPORT" {
+        options.push(CAVE_EXIT);
     }
     if name.contains("NPC_BATTLE_ARENA_MANAGER") {
         options.push(ARENA);

@@ -422,6 +422,10 @@ once its master has hired them at the manager (`siege/helpers.rs`). `talk::optio
 NPC offers a character, and asks `World::serves` for it. The module that has the fortresses
 answers with `r.fortress_npcs(percent, income, serves)`.
 
+That guild also opens the cave of the fortress at the manager, twice a day (`siege/cave.rs`). It is a
+copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of the guild or of its
+union goes in pays gold and points of the own guild once for each time that the cave is open.
+
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
 the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
