@@ -65,6 +65,7 @@ The events that play one (`AudioEventsPlugin`):
 | A potion is drunk | `SND_POTION` | a scroll is silent |
 | HP or MP falls to the warning | `SND_WARNING` | once per drop; `hud.low_vitals_caution_percent` sets the warning, `hud.low_vitals_caution_sound` mutes the beep |
 | The own character puts on a weapon or a job's suit | `ITEM / SND_EQUIP` | by weapon class or job; armour and accessories play nothing yet |
+| An item falls to the ground in sight | `ITEM / SND_DROPITEM` | gold, a rare find, an elixir or a stone of the alchemist; the rest has no row. As loud from afar as from near |
 
 A click on a window's button goes the same way: `sro_ui` writes `UiSound` and the
 client plays it through `audio_events::play` (see
