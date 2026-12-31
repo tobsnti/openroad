@@ -525,13 +525,12 @@ fn the_team_with_more_flags_wins() {
     let begins = vec![hears(ArenaNotice::AtFlagpole)];
     let expected = [begins, vec![], vec![], vec![]];
     assert_eq!(told_to_all(&mut world), expected);
-    seconds(&mut world, 5);
-    let ours = || vec![hears(ArenaNotice::FlagTaken { by: by.clone() })];
-    let theirs = || vec![hears(ArenaNotice::FoeTookFlag)];
-    let expected = [ours(), ours(), theirs(), theirs()];
-    assert_eq!(told_to_all(&mut world), expected);
-    seconds(&mut world, 1);
+    seconds(&mut world, 6);
     assert!(opcodes(&frames(&mut world, ada)).contains(&0xB0BD));
+    let ours = vec![hears(ArenaNotice::FlagTaken { by: by.clone() })];
+    let theirs = vec![hears(ArenaNotice::FoeTookFlag)];
+    let expected = [vec![], ours, theirs.clone(), theirs];
+    assert_eq!(told_to_all(&mut world), expected);
     click(&mut world, FLAG);
     assert_eq!(told(&mut world, ada), [hears(ArenaNotice::HasFlag)]);
 
