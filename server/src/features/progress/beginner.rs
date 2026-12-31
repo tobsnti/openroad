@@ -1,9 +1,10 @@
-//! The sprout by the name of a beginner: a character up to level 19 has it as long as its player
-//! wants it, and everyone sees it [F OpenVSRO, e404152d5].
+//! The marks that a character has as long as its player wants them, and that everyone sees: the
+//! sprout by the name of a beginner, for a character up to level 19, and the mark over the head
+//! of a helper, for anyone [F OpenVSRO, e404152d5].
 
 use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::name_flags::{
-    NameFlagsRequest, NameFlagsUpdate, BEGINNER_MAX_LEVEL, NAME_FLAG_BEGINNER,
+    NameFlagsRequest, NameFlagsUpdate, BEGINNER_MAX_LEVEL, NAME_FLAG_BEGINNER, NAME_FLAG_HELPER,
 };
 use packets::Packet;
 
@@ -12,7 +13,10 @@ use crate::registrar::{Phases, Registrar};
 use crate::world::{Reason, SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
-    let steps = &[include_str!("migrations/0001_beginner_marks.sql")];
+    let steps = &[
+        include_str!("migrations/0001_beginner_marks.sql"),
+        include_str!("migrations/0002_helper_marks.sql"),
+    ];
     r.persist::<Marks>("beginner_mark", steps);
     r.handle(request, Phases::GAME);
     r.look(look);
@@ -28,39 +32,50 @@ pub(super) fn register(r: &mut Registrar) {
 /// By the characters' ids in the store. Who has none has no entry.
 pub(super) struct Marks(pub Kept<Mark>);
 
+/// Which marks it is, as the packets have them.
 #[derive(Clone)]
-pub(super) struct Mark;
+pub(super) struct Mark(pub u8);
 
-/// 0x7402. What is refused or changes nothing is not answered.
+/// 0x7402. What is refused or changes nothing is not answered. Who may not have the sprout gets
+/// nothing of what it asks for along with it [F OpenVSRO, e404152d5].
 fn request(world: &mut World, session: SessionId, wish: NameFlagsRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
-    mark(world, uid, wish.name_flags & NAME_FLAG_BEGINNER != 0);
+    let wanted = wish.name_flags & (NAME_FLAG_BEGINNER | NAME_FLAG_HELPER);
+    if wanted & NAME_FLAG_BEGINNER == 0 || is_beginner(world, uid) {
+        mark(world, uid, wanted);
+    }
     Ok(())
 }
 
 /// The character `uid` rose to a level it never had: it may be no beginner any more.
 pub(super) fn rises(world: &mut World, uid: u32) {
-    let character = id(world, uid);
-    mark(world, uid, flags(world, character) != 0);
+    if !is_beginner(world, uid) {
+        let left = flags(world, id(world, uid)) & !NAME_FLAG_BEGINNER;
+        mark(world, uid, left);
+    }
 }
 
-/// The character `uid` has the mark from now on if it is `wanted` and the character still a
-/// beginner. Whoever sees it is told of a change.
-fn mark(world: &mut World, uid: u32, wanted: bool) {
-    let c = &world.player(uid).expect("in the game").character;
-    let (character, marked) = (c.id, wanted && c.max_level <= BEGINNER_MAX_LEVEL);
-    if marked == (flags(world, character) != 0) {
+fn is_beginner(world: &World, uid: u32) -> bool {
+    let player = world.player(uid).expect("in the game");
+    player.character.max_level <= BEGINNER_MAX_LEVEL
+}
+
+/// The character `uid` has the marks `name_flags` from now on. Whoever sees it is told of a
+/// change.
+fn mark(world: &mut World, uid: u32, name_flags: u8) {
+    let character = id(world, uid);
+    if name_flags == flags(world, character) {
         return;
     }
     let marks = &mut world.state_mut::<Marks>().0;
-    if marked {
-        marks.insert(character, Mark);
-    } else {
+    if name_flags == 0 {
         marks.remove(character);
+    } else {
+        marks.insert(character, Mark(name_flags));
     }
     let told = NameFlagsUpdate {
         unique_id: uid,
-        name_flags: flags(world, character),
+        name_flags,
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::NameFlagsUpdate(told));
@@ -69,7 +84,7 @@ fn mark(world: &mut World, uid: u32, wanted: bool) {
 /// What the records of the character with the id `character` have.
 fn flags(world: &World, character: u32) -> u8 {
     let mark = world.state::<Marks>().0.get(character);
-    mark.map_or(0, |_| NAME_FLAG_BEGINNER)
+    mark.map_or(0, |mark| mark.0)
 }
 
 fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {

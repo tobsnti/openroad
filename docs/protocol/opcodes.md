@@ -626,7 +626,7 @@ reads and builds them and the original server writes them [F OpenVSRO, e404152d5
 
 | opcode | type | dir | status | notes |
 |---|---|---|---|---|
-| `0x7402` | NameFlagsRequest | C→S | experimental | `u8`: the marks the player wants by its name, bit 0 the sprout of a beginner; from OpenVSRO, no capture |
+| `0x7402` | NameFlagsRequest | C→S | experimental | `u8`: the marks the player wants, bit 0 the sprout of a beginner by its name, bit 1 the mark of a helper over its head; from OpenVSRO, no capture |
 | `0xB402` | NameFlagsUpdate | S→C | experimental | `u32` unique id, `u8`: the marks the character has now, for everyone who sees it; from OpenVSRO, no capture |
 | `0x7516` | CapeRequest | C→S | experimental | `u8 cape`: 1 red, 2 gray, 3 blue, 4 white, 5 yellow. 0 takes the cape off, or calls off the change that is under way |
 | `0xB516` | CapeResponse | S→C | experimental | `01`, `u32` unique id, `u8 cape`: the change is over, for everyone who sees the character. `02` and a `u16` (`0x8006` to `0x800B`): refused, for who asked |
