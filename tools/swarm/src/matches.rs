@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::fight::place;
 
 /// A place in the game's units, across regions: east, up and north.
-type At = [f64; 3];
+pub type At = [f64; 3];
 
 /// How near a foe has to be for a bot to strike it, and how much higher or lower it may be:
 /// the maps have walls between what is above and what is below.
@@ -379,12 +379,12 @@ impl Map {
 }
 
 /// How far it is from `a` to `b` on the ground.
-fn apart(a: At, b: At) -> f64 {
+pub fn apart(a: At, b: At) -> f64 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
 
 /// The place on the straight way from `a` to `b` that is nearest to `at`.
-fn foot(a: At, b: At, at: At) -> At {
+pub fn foot(a: At, b: At, at: At) -> At {
     let way = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let long = way[0].powi(2) + way[2].powi(2);
     let part = ((at[0] - a[0]) * way[0] + (at[2] - a[2]) * way[2]) / long.max(1.0);
@@ -393,7 +393,7 @@ fn foot(a: At, b: At, at: At) -> At {
 }
 
 /// The one of `all` that is least `far`.
-fn nearest<T>(all: impl Iterator<Item = T>, far: impl Fn(&T) -> f64) -> Option<T> {
+pub fn nearest<T>(all: impl Iterator<Item = T>, far: impl Fn(&T) -> f64) -> Option<T> {
     all.min_by(|a, b| far(a).total_cmp(&far(b)))
 }
 
