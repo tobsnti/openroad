@@ -339,7 +339,7 @@ fn the_circle_of_a_monster_hits_those_around_its_target() {
 }
 
 /// The blows of the elders of Togui take a share of the most HP of whom they hit, besides
-/// what they deal: here half of 239.
+/// what they deal: here half of 239 with each hit, of which a blow has one or two.
 #[test]
 fn a_blow_can_take_a_share_of_the_most_hp() {
     let places = [(969.0, 1419.0), (969.0, 1500.0), (969.0, 1500.0)];
@@ -348,8 +348,7 @@ fn a_blow_can_take_a_share_of_the_most_hp() {
         blow(&mut world, cast[0].0, mob)[0].1
     };
     let (plain, more) = (takes(""), takes("1885629746 50"));
-    assert!((1..100).contains(&plain), "{plain}");
-    assert!((120..220).contains(&more), "{more}");
+    assert!([119, 2 * 119].contains(&(more - plain)), "{plain} {more}");
 }
 
 /// Who is out of the circle around a monster when its hits land is not hit, its target
