@@ -673,6 +673,10 @@ hud:
   # the bar, of a member of your party behind the name. The original has the bar
   # alone; false gives that back. A style key.
   # target_percent: true
+  # The time left of what works on you stands as a short number (45s, 12m) under
+  # its icon. The original has the time gauge alone; false gives that back. A
+  # style key.
+  # buff_time: true
   # A window that is let go within 8 pixels of the edge of the screen or of
   # another window goes onto it; hold Shift to leave it where it is. The original
   # has no such thing; false gives that back. A style key.

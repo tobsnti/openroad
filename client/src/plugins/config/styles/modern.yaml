@@ -36,6 +36,8 @@ hud:
   window_fades: true
   # the life of the target as a number, too
   target_percent: true
+  # the time left of a buff as a number, too
+  buff_time: true
   # a window let go near an edge goes onto it
   window_snap: true
   # a click anywhere in a window brings it to the front

@@ -37,6 +37,8 @@ hud:
   window_fades: false
   # the target window has the bar alone
   target_percent: false
+  # a buff has the time gauge alone
+  buff_time: false
   # a window stays where it is let go
   window_snap: false
   # only its title bar brings a window to the front
