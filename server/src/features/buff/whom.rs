@@ -6,7 +6,8 @@ use crate::walk::air_distance;
 use crate::world::World;
 
 /// Whom `buff` of the character `uid` is on, and what share of its fixed HP and MP
-/// each gets, in percent. Without an area that is `target`. An area takes in the
+/// each gets, in percent. Without an area that is `target`, but what makes `uid` look like that
+/// one is on `uid`. An area takes in the
 /// living, and the dead too if it raises them, of the party of `uid`, or of all where
 /// it takes in who is on its side, within its radius, which counts no bodies here, and
 /// `uid` only if it says so or nobody else is there. A circle is around `uid`, but for what
@@ -15,7 +16,8 @@ use crate::world::World;
 /// nearest to that one [F OpenVSRO, e404152d5].
 pub(super) fn whom(world: &World, uid: u32, buff: &Buff, target: u32) -> Vec<(u32, u32)> {
     let Some(area) = buff.area else {
-        return vec![(target, 100)];
+        let on = if buff.masks.is_some() { uid } else { target };
+        return vec![(on, 100)];
     };
     if buff.reveals.is_some() {
         return searched(world, uid, area, uid);

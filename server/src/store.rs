@@ -118,6 +118,9 @@ pub struct Item {
     /// When the time of an item that is awakened is over, in seconds since 1970
     /// ([`crate::spirit`]). 0 for one that never was.
     pub awake_until: u64,
+    /// The monster that who uses it goes about as, 0 for one that turns nobody into any
+    /// ([`Buff::captures`](crate::refdata::Buff::captures)).
+    pub mask: u32,
 }
 
 /// The storage of an account: its gold and its items. The vSRO database keeps
@@ -147,6 +150,7 @@ impl Item {
             blue: BlueValues::NONE,
             bought_by: 0,
             awake_until: 0,
+            mask: 0,
         }
     }
 

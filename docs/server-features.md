@@ -702,6 +702,21 @@ r.item_look(look); // fn(&World, &Item, &mut InventoryItem)
 
 - The item's `serial` tells it from every other one, also when it changes hands.
 
+### As whom it goes about
+
+A rogue goes about as a monster or as another character, and a warlock as somebody whom every
+client makes up by itself (`server/src/features/buff/disguise.rs`). Only the looks are somebody
+else's: whom it fights, who may strike it and what it earns go by the character it is. The core
+has three calls for it (`Registrar::disguise`):
+
+- `world.disguise(uid)` says that it goes about as somebody else, and whether as a monster.
+- `world.goes_as(uid)` names the model of that monster. Then the character has the speed and the
+  blow of that one, and casts no skill.
+- `world.unmask(uid)` makes it itself again.
+
+What an essence does is registered with `r.item_spent(kind, may, used)`: one of it is used up, and
+the functions get the item itself, which remembers of which monster it was made (`Item::mask`).
+
 ### Its guild
 
 A module that is not the guilds' own asks `world.guild_of(uid)` for the number of a character's
