@@ -23,7 +23,7 @@ https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVRES
 | Skeleton | optional `.bsk` path plus an attachment bone |
 | Animation | animation group table — group name, then per entry a `.ban` path and an animation type |
 | Mesh groups | named groups of mesh indices (`PrimitiveGroupData`) |
-| Animation groups | named groups of animation entries (`PrimitiveAnimationGroupData`) |
+| Animation groups | named groups of animation entries (`PrimitiveAnimationGroupData`), each with its events: a keytime in milliseconds, a type and two parameters. Type 1 is the hit of a blow, type 2 a foot that comes down, the right one if the second parameter is 1 [F OpenVSRO, e404152d5] |
 | Collision mesh | a `CollisionMesh` — see `bsr/collision_mesh.rs` |
 | Mod palette | the render modifiers below |
 

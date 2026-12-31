@@ -17,7 +17,7 @@ use crate::scenes::SceneState;
 /// so even a large decal stays smooth at this resolution.
 const DECAL_RESOLUTION: usize = 16;
 /// Lift above the nav mesh surface to avoid z-fighting with the terrain.
-const DECAL_LIFT: f32 = 0.3;
+pub const DECAL_LIFT: f32 = 0.3;
 /// How far a decal's target must move before the decal follows — draping
 /// re-projects the whole vertex grid on every transform write, so don't chase
 /// sub-unit jitter of a standing target.
