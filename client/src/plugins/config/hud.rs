@@ -163,6 +163,10 @@ pub struct HudSettings {
     /// The target window says the life of the target in percent, where the
     /// client knows it. The original has the bar alone.
     pub target_percent: bool,
+    /// A window that is let go within 8 pixels of the edge of the screen or of another
+    /// window goes onto it, unless Shift is held (`hud::window_positions`). The original's
+    /// stays where it is, which off gives back.
+    pub window_snap: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -183,6 +187,7 @@ impl Default for HudSettings {
             quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
             target_percent: true,
+            window_snap: true,
             party: PartySettings::default(),
         }
     }

@@ -187,6 +187,7 @@ mod tests {
             assert!(config.hud.window_fades, "{name}");
             assert_eq!(config.input.camera_farthest, 400.0, "{name}");
             assert!(config.hud.target_percent, "{name}");
+            assert!(config.hud.window_snap, "{name}");
             assert!(!config.hud.toast_original_warning_color, "{name}");
             assert!(config.hud.hide_statup_when_empty, "{name}");
             assert!(config.hud.party.show_masteries, "{name}");
@@ -255,6 +256,7 @@ mod tests {
         assert!(!config.hud.window_fades);
         assert_eq!(config.input.camera_farthest, 150.0);
         assert!(!config.hud.target_percent);
+        assert!(!config.hud.window_snap);
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);

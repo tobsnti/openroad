@@ -37,6 +37,8 @@ hud:
   window_fades: false
   # the target window has the bar alone
   target_percent: false
+  # a window stays where it is let go
+  window_snap: false
   # the warning toast has the colour of the quest update (255,119,119,251 ARGB)
   toast_original_warning_color: true
   # always drawn, grey without points (Style=0 and a _disable picture)
