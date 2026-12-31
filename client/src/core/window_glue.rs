@@ -52,7 +52,8 @@ fn put_on_the_interface(
     if let Some(camera) = cameras.iter().next() {
         root.insert(UiTargetCamera(camera));
     }
-    root.insert(layer_of(register.class_of(*id)));
+    // who opened it may have lifted it already, as a question over its scrim
+    root.insert_if_new(layer_of(register.class_of(*id)));
 }
 
 /// The layer a class stands on: the one its row names, a window if it names
@@ -154,6 +155,18 @@ mod tests {
         assert_eq!(layer_of(Some("CIFSystemWnd")), layer::SYSTEM);
         assert_eq!(layer_of(Some("CCountBox")), layer::WINDOW);
         assert_eq!(layer_of(None), layer::WINDOW);
+    }
+
+    /// Nobody can press a question that lies under its own scrim.
+    #[test]
+    fn a_window_that_was_lifted_keeps_its_layer() {
+        let mut world = World::new();
+        world.init_resource::<WindowRegister>();
+        world.add_observer(put_on_the_interface);
+        let lifted = (WindowRoot(SystemMenu::ID), layer::NOTICE);
+        let root = world.spawn(lifted).id();
+        world.flush();
+        assert_eq!(world.get::<GlobalZIndex>(root), Some(&layer::NOTICE));
     }
 
     /// A window the service built lies on the UI camera and on its layer, and
