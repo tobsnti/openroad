@@ -4,11 +4,12 @@ use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::math::{EulerRot, Quat};
-use bevy::prelude::{Asset, TypePath, Vec3};
+use bevy::prelude::{Asset, Transform, TypePath, Vec3};
 use bevy_tweening::Sequence;
 use serde_derive::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
 #[derive(TypePath, Asset, Serialize, Deserialize, Default, Debug, Clone)]
@@ -22,6 +23,26 @@ pub struct CharSelectScene {
     select_camera_transforms: Vec<CameraKeyframe>,
     region_camera_transforms: Vec<CameraKeyframe>,
     create_camera_transforms: Vec<CameraKeyframe>,
+    /// The table with its map, and what only lies on it.
+    pub region_props: Vec<StageModel>,
+    pub region_china: StageIdol,
+    pub region_europe: StageIdol,
+}
+
+/// A model of the stage: its place in the region of `cam_base`, and its turn
+/// around the vertical.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+pub struct StageModel {
+    pub model: String,
+    offset: Vec3,
+    turn: f32,
+}
+
+/// The idol that stands for a race, and where the camera goes when it is chosen.
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+pub struct StageIdol {
+    pub idol: StageModel,
+    camera: Vec3,
 }
 
 /// Where the camera is `secs` into a flight, in render space.
@@ -107,6 +128,22 @@ impl CharSelectScene {
     }
     pub fn char_end_offset(&self) -> Vec3 {
         self.char_end_offset
+    }
+
+    /// A place in the region of the stage, in render space.
+    fn place(&self, offset: Vec3, origin: Vec3) -> Vec3 {
+        (self.cam_base() + offset) * Vec3::new(-1.0, 1.0, 1.0) - origin
+    }
+
+    pub fn stage_transform(&self, model: &StageModel, origin: Vec3) -> Transform {
+        let place = Transform::from_translation(self.place(model.offset, origin));
+        mirrored(place.with_rotation(Quat::from_rotation_y(model.turn)))
+    }
+
+    /// Where the camera goes from the table when `idol` is chosen; it keeps its
+    /// direction.
+    pub fn idol_camera(&self, idol: &StageIdol, origin: Vec3) -> Vec3 {
+        self.place(idol.camera, origin)
     }
 
     pub fn get_init_camera_anim(&self, origin: Vec3) -> Sequence {
@@ -221,6 +258,23 @@ mod tests {
         assert_eq!(back[0].translation, there[3].translation);
         assert_eq!(back[3].rotation, there[0].rotation);
         assert_eq!(back[1].secs, 5.0 - there[2].secs);
+    }
+
+    /// The idols' models lie beside their own origin, so a wrong sense of turn
+    /// throws them off the table. The middles are those of the models' boxes.
+    #[test]
+    fn the_idols_stand_before_the_camera_that_goes_to_them() {
+        let scene = shipped();
+        let look = scene.region_flight(Vec3::ZERO)[3].rotation * Vec3::NEG_Z;
+        for (idol, middle) in [
+            (&scene.region_europe, Vec3::new(1.04, 1.11, -3.38)),
+            (&scene.region_china, Vec3::new(4.04, 1.0, -3.16)),
+        ] {
+            let stands = scene.stage_transform(&idol.idol, Vec3::ZERO) * middle;
+            let ahead = stands - scene.idol_camera(idol, Vec3::ZERO);
+            assert!(ahead.length() < 3.0, "{ahead}");
+            assert!(ahead.normalize().dot(look) > 0.8, "{ahead}");
+        }
     }
 
     #[test]

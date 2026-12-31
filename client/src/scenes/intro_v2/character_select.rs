@@ -38,7 +38,7 @@ use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
-use super::region_select::SelectTitle;
+use super::region_select::{Idol, StageProp};
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{fill_placeholders, IntroV2State};
 
@@ -378,7 +378,11 @@ pub struct PreviewHitProxy {
 /// previews, so this costs nothing worth tracking `Added<Aabb>` for.
 #[allow(clippy::type_complexity)]
 pub fn maintain_preview_hit_proxies(
-    roots: Query<(Entity, &GlobalTransform, Option<&PreviewHitProxy>), With<SelectableCharacterV2>>,
+    roots: Query<
+        (Entity, &GlobalTransform, Option<&PreviewHitProxy>),
+        Or<(With<SelectableCharacterV2>, With<Idol>)>,
+    >,
+    idols: Query<(), With<Idol>>,
     children: Query<&Children>,
     volumes: Query<(), With<HitProxyVolume>>,
     aabbs: Query<(&Aabb, &GlobalTransform)>,
@@ -399,7 +403,13 @@ pub fn maintain_preview_hit_proxies(
         let unit_cube = unit_cube
             .get_or_insert_with(|| meshes.add(Cuboid::new(1.0, 1.0, 1.0)))
             .clone();
-        let size = ((max - min) * HIT_PROXY_PADDING).max(Vec3::splat(HIT_PROXY_MIN_EXTENT));
+        // the idols are 2 high and stand side by side
+        let least = if idols.contains(root) {
+            0.0
+        } else {
+            HIT_PROXY_MIN_EXTENT
+        };
+        let size = ((max - min) * HIT_PROXY_PADDING).max(Vec3::splat(least));
         let center = (min + max) / 2.0;
         commands.entity(root).insert(PreviewHitProxy { sources });
         commands.entity(root).with_children(|parent| {
@@ -860,9 +870,9 @@ pub fn despawn_selection_ui(mut windows: Windows, mut commands: Commands) {
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
-/// Takes the lineup away: the figures and the title over them.
+/// Takes the lineup away: the figures, the title over them and the map table.
 pub fn despawn_lineup(
-    query: Query<Entity, Or<(With<SelectableCharacterV2>, With<SelectTitle>)>>,
+    query: Query<Entity, Or<(With<SelectableCharacterV2>, With<StageProp>)>>,
     mut commands: Commands,
 ) {
     for entity in query.iter() {

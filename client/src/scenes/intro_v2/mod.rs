@@ -252,6 +252,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::request_character_list,
                     character_select::open_char_buttons,
                     region_select::spawn_select_title,
+                    region_select::spawn_region_stage,
                 )
                     .chain()
                     // back from the region board the lineup still stands
@@ -261,7 +262,6 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 (
                     character_select::on_char_selection_action_response,
-                    character_select::maintain_preview_hit_proxies,
                     character_select::update_hover_highlight.run_if(not(resource_exists::<
                         character_select::SelectedCharacterV2,
                     >)),
@@ -275,6 +275,13 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::on_character_join_response,
                 )
                     .run_if(in_state(IntroV2State::CharacterList)),
+            )
+            .add_systems(
+                Update,
+                character_select::maintain_preview_hit_proxies.run_if(
+                    in_state(IntroV2State::CharacterList)
+                        .or_else(in_state(IntroV2State::RegionSelect)),
+                ),
             )
             .add_systems(
                 OnExit(IntroV2State::CharacterList),
@@ -304,9 +311,11 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 Update,
-                region_select::land
-                    .run_if(in_state(IntroV2State::RegionSelect))
-                    .run_if(resource_exists::<region_select::BoardFlight>),
+                (
+                    region_select::land.run_if(resource_exists::<region_select::BoardFlight>),
+                    region_select::show_plates,
+                )
+                    .run_if(in_state(IntroV2State::RegionSelect)),
             )
             .add_systems(
                 OnExit(IntroV2State::RegionSelect),
@@ -318,6 +327,7 @@ impl Plugin for IntroV2ScenePlugin {
                     entered: IntroV2State::CharacterCreate,
                 },
                 (
+                    region_select::cut_to_creation,
                     character_select::despawn_selection_ui,
                     character_select::despawn_lineup,
                     despawn_cinematic_camera::<CinematicCamera2>,
