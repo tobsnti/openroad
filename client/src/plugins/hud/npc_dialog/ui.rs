@@ -57,6 +57,7 @@ use crate::plugins::hud::npc_dialog::return_point::{ChooseReturnPoint, ReturnPoi
 use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
+use crate::plugins::hud::npc_dialog::ways::{self, GateWays};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -70,7 +71,7 @@ use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::window_positions::Stand;
 use crate::plugins::net::academy::AcademyRoster;
 use crate::plugins::net::character_info::CharacterInfo;
-use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId, NpcTalkOptions};
+use crate::plugins::net::entities::{CharacterRef, DisplayName, Gate, NetworkId, NpcTalkOptions};
 use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::siege::FortressHolders;
@@ -150,6 +151,8 @@ enum DialogAction {
     Option(TalkOption),
     /// Takes the character to the teleporter with this id.
     Teleport(u32),
+    /// Takes the way of a gate with this number, from 0 on.
+    Way(u8),
     Guild(GuildLine),
     Job(JobLine),
     Academy,
@@ -193,6 +196,7 @@ pub fn sync_dialog_window(
         Option<&DisplayName>,
         Option<&CharacterRef>,
         Option<&NpcTalkOptions>,
+        Option<&Gate>,
     )>,
     roster: Res<GuildRoster>,
     academy_roster: Res<AcademyRoster>,
@@ -204,7 +208,7 @@ pub fn sync_dialog_window(
         Res<ArenaManager>,
         Res<FlagWarHost>,
     ),
-    (gate, tax, place): (Res<WinchGate>, TownTax, PlayerPlace),
+    (gate, gate_ways, tax, place): (Res<WinchGate>, Res<GateWays>, TownTax, PlayerPlace),
     holders: Res<FortressHolders>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
@@ -232,6 +236,7 @@ pub fn sync_dialog_window(
         || academy_changed
         || tax.is_changed()
         || gates.is_changed()
+        || gate_ways.is_changed()
         || host.is_changed())
     {
         return;
@@ -259,7 +264,8 @@ pub fn sync_dialog_window(
     };
     let s = hud_scale();
 
-    let (display_name, char_ref, talk_options) = npcs.get(npc).unwrap_or((None, None, None));
+    let (display_name, char_ref, talk_options, passage) =
+        npcs.get(npc).unwrap_or((None, None, None, None));
     let name = display_name.map(|n| n.0.clone()).unwrap_or_default();
     let row = char_ref.and_then(|r| char_data.get(&(r.0 as i32)));
     // gate buildings have no characterdata row — their codename (the
@@ -397,11 +403,17 @@ pub fn sync_dialog_window(
                 let offered = has_shop && *page == DialogPage::Options;
                 let tax_note = tax.note(&tables).filter(|_| offered);
                 let gate_notes = gates.notes(codename, page, ui_strings);
-                for note in tax_note.into_iter().chain(gate_notes) {
+                let notes = tax_note.into_iter().chain(gate_notes);
+                let notes = notes.map(|note| (note, NOTE_COLOR));
+                let opened = passage.and_then(|gate| ways::words(gate.opened_with, &tables));
+                let opened = opened
+                    .into_iter()
+                    .flat_map(|[into, advice]| [(into, SPEECH_COLOR), (advice, NOTE_COLOR)]);
+                for (note, color) in opened.chain(notes) {
                     content.spawn((
                         Text::new(note),
                         font.clone(),
-                        TextColor(NOTE_COLOR),
+                        TextColor(color),
                         Node {
                             margin: UiRect::bottom(px(ROW * s)),
                             ..default()
@@ -590,6 +602,10 @@ pub fn sync_dialog_window(
                         if offers.contains(&WORLD_EXIT) {
                             let (key, fallback) = LEAVE_WORLD;
                             lines.push((ui(key, fallback), DialogAction::LeaveWorld, true));
+                        }
+                        for (number, way) in (0..).zip(gate_ways.of(npc)) {
+                            let label = ways::label(way, &tables);
+                            lines.push((label, DialogAction::Way(number), true));
                         }
                     }
                     DialogPage::Teleport => {
@@ -820,6 +836,18 @@ fn on_dialog_line(
                     extra: None,
                 });
                 gates.way_chosen();
+            }
+        }
+        // The original always says 0, as if there were one way at most.
+        DialogAction::Way(number) => {
+            if let Ok(id) = ids.get(npc) {
+                end_talk(&out, &ids, &mut state);
+                out.send(TeleportRequest {
+                    npc_unique_id: id.0,
+                    kind: 3,
+                    destination_id: None,
+                    extra: Some(number),
+                });
             }
         }
         DialogAction::Option(TalkOption::Storage) => {

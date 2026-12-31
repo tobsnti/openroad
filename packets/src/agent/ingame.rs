@@ -1223,6 +1223,25 @@ impl SelectEntityResponse {
         users.filter(|_| self.result == 1)
     }
 
+    /// The ways of a gate that says itself where it leads, in the order of its lines. `ahead` is
+    /// how many bytes this gate tells before its services, and `taxed` whether it stands in the
+    /// town of a fortress [F OpenVSRO, e404152d5].
+    pub fn gate_ways(&self, ahead: usize, taxed: bool) -> Vec<GateWay> {
+        let read = || {
+            let mut tail = Cursor::new(&self.tail, "ways of a gate");
+            tail.take(ahead)?;
+            let services = tail.u8()?;
+            tail.take(usize::from(services) + if taxed { 2 } else { 0 })?;
+            let ways = tail.u8()?;
+            let ways = (0..ways).map(|_| GateWay::read(&mut tail));
+            ways.collect::<Result<_, SerializationError>>()
+        };
+        match self.result {
+            1 => read().unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     /// What the gate of Seth told before its options, if it is that ([`SethGateUsers`]).
     pub fn seth_gate_users(&self) -> Option<SethGateUsers> {
         let users = SethGateUsers::read(&self.tail).ok();
@@ -1234,6 +1253,32 @@ impl SelectEntityResponse {
     pub fn open_tombs(&self) -> Option<u8> {
         let open = self.tail.first().filter(|_| self.result == 1);
         open.copied()
+    }
+}
+
+/// Where a way of a gate leads, as the gate names it [F OpenVSRO, e404152d5].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GateWay {
+    /// The place that the character came from.
+    LastPlace,
+    /// The key of the text that names it.
+    Named(String),
+    /// A point in this region.
+    Region(u16),
+}
+
+impl GateWay {
+    fn read(tail: &mut Cursor) -> Result<Self, SerializationError> {
+        match tail.u8()? {
+            0 => Ok(Self::LastPlace),
+            1 => Ok(Self::Named(tail.string()?)),
+            2 => {
+                let region = tail.u16()?;
+                tail.take(12)?;
+                Ok(Self::Region(region))
+            }
+            kind => Err(SerializationError::UnknownVariation(kind.into(), "GateWay")),
+        }
     }
 }
 
@@ -4941,6 +4986,29 @@ mod test {
             answer.open_tombs()
         };
         assert_eq!([told(1), told(0)], [Some(2), None]);
+    }
+
+    /// Witness: the client's reader of a selected gate [F OpenVSRO, e404152d5]. There is no
+    /// capture of one.
+    #[test]
+    fn a_selected_gate_tells_where_it_leads() {
+        let ways = |ahead, taxed, tail: &[u8]| {
+            let answer = SelectEntityResponse {
+                result: 1,
+                unique_id: 12,
+                tail: Bytes::copy_from_slice(tail),
+            };
+            answer.gate_ways(ahead, taxed)
+        };
+        let place = [2_u8, 0xE4, 0x7E, 39, 4, 0, 0, 0xB5, 2, 0, 0, 0x65, 4, 0, 0];
+        let hole = [&[1, 0x1C, 1][..], &place].concat();
+        assert_eq!(ways(0, false, &hole), [GateWay::Region(32484)]);
+        // Two bytes before the services, a tax behind them, and the other two kinds.
+        let more = [5, 32, 1, 0x1C, 10, 0, 2, 0, 1, 2, 0, b'S', b'N'];
+        let named = GateWay::Named("SN".into());
+        assert_eq!(ways(2, true, &more), [GateWay::LastPlace, named]);
+        // A gate of a town has only its services and the tax.
+        assert_eq!(ways(0, true, &[2, 7, 8, 0, 0]), []);
     }
 
     /// Real captured C->S frames, so the two discriminants this window now

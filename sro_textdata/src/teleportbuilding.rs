@@ -24,6 +24,9 @@ pub struct GateBuilding {
     /// `INS_QUEST_TELEPORT`). The vSRO server put the Jangan gate exactly
     /// there (`packet_dump/0x3019.log`) [V capture, peer vSRO].
     pub place: Option<(u16, Point)>,
+    /// The asset it is drawn with (col 52), of the few that do not stand on the map
+    /// [F OpenVSRO, e404152d5].
+    pub model: Option<String>,
     /// The fortress the building belongs to (col 55, `AssocFile1_128`, as on
     /// a characterdata row): `FORTRESS_JANGAN` on the Jangan gate, `None` for
     /// `xxx`. The original client reads two bytes more when a building of a
@@ -51,7 +54,9 @@ pub struct GateBuildingRow {
     x: Option<f32>,
     y: Option<f32>,
     z: Option<f32>,
-    #[row(skip = 9)]
+    #[row(skip = 6)]
+    model: Option<String>,
+    #[row(skip = 2)]
     fortress: Option<String>,
 }
 
@@ -67,15 +72,18 @@ pub fn buildings(table: Table<GateBuildingRow>) -> HashMap<i32, GateBuilding> {
                 }
                 _ => None,
             };
+            let named = |text: Option<String>| {
+                let text = text.map(|text| text.trim().to_owned());
+                text.filter(|text| text != "xxx")
+            };
             let building = GateBuilding {
                 codename: row.codename,
                 name_key: row.name_key,
                 kind: row.kind,
                 place,
-                fortress: row
-                    .fortress
-                    .map(|name| name.trim().to_owned())
-                    .filter(|name| name != "xxx"),
+                model: named(row.model)
+                    .map(|path| format!("data://res/{}", path.replace('\\', "/"))),
+                fortress: named(row.fortress),
             };
             (row.owner as i32, building)
         })
@@ -92,13 +100,18 @@ pub fn parse(content: &str) -> Result<HashMap<i32, GateBuilding>, LoadError> {
 mod test {
     use super::*;
 
-    /// A row with its place in cols 41 and 43-45 and its fortress in col 55,
-    /// as the user's data has them.
-    fn placed(owner: &str, codename: &str, place: [&str; 4], fortress: &str) -> String {
+    /// A row with its place in cols 41 and 43-45, its model in col 52 and its fortress in
+    /// col 55, as the user's data has them.
+    fn placed(
+        owner: &str,
+        codename: &str,
+        place: [&str; 4],
+        [model, fortress]: [&str; 2],
+    ) -> String {
         let mut row = vec!["0"; 56];
         (row[0], row[1], row[2], row[5]) = ("1", owner, codename, "SN_GATE");
         (row[41], row[43], row[44], row[45]) = (place[0], place[1], place[2], place[3]);
-        row[55] = fortress;
+        (row[52], row[55]) = (model, fortress);
         row.join("\t")
     }
 
@@ -111,6 +124,7 @@ mod test {
             name_key: "SN_NPC_CH_GATE".to_owned(),
             kind: 0,
             place: None,
+            model: None,
             fortress: None,
         };
         assert_eq!(parse(rows).unwrap(), HashMap::from([(2094, gate)]));
@@ -126,15 +140,20 @@ mod test {
                 "2094",
                 "STORE_CH_GATE",
                 ["25000", "1254", "-6", "1374"],
-                "FORTRESS_JANGAN",
+                ["xxx", "FORTRESS_JANGAN"],
             ),
             placed(
                 "22896",
                 "STORE_TQ_SNAKEGATE",
                 ["-32764", "-655", "7", "-172"],
-                "xxx",
+                ["xxx", "xxx"],
             ),
-            placed("19556", "INS_QUEST_TELEPORT", ["0", "0", "0", "0"], "xxx"),
+            placed(
+                "19556",
+                "INS_QUEST_TELEPORT",
+                ["0", "0", "0", "0"],
+                ["quest\\ins_quest_teleport.bsr", "xxx"],
+            ),
         ];
         let buildings = parse(&rows.join("\n")).unwrap();
         let place = |owner| buildings[&owner].place;
@@ -147,5 +166,9 @@ mod test {
         let fortress = |owner| buildings[&owner].fortress.clone();
         assert_eq!(fortress(2094).as_deref(), Some("FORTRESS_JANGAN"));
         assert_eq!(fortress(22896), None);
+        let model = |owner| buildings[&owner].model.clone();
+        assert_eq!(model(2094), None);
+        let hole = "data://res/quest/ins_quest_teleport.bsr";
+        assert_eq!(model(19556).as_deref(), Some(hole));
     }
 }

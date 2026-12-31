@@ -44,7 +44,7 @@ pub struct GateUsers {
 
 impl GateUsers {
     /// The words above the lines of the gate with this code name, if it has any: the desert gates
-    /// above their first page, the gate of Seth above the places it leads to.
+    /// and the gate of Seth above their first page.
     pub(in crate::plugins::hud) fn notes(
         &self,
         code_name: Option<&str>,
@@ -55,7 +55,7 @@ impl GateUsers {
             (code_name, DialogPage::Options) if DESERT_GATES.contains(&code_name) => {
                 split(self.desert, strings)
             }
-            (SETH_GATE, DialogPage::Teleport) => inside(self.seth, strings),
+            (SETH_GATE, DialogPage::Options) => inside(self.seth, strings),
             _ => None,
         }
     }
@@ -73,6 +73,16 @@ impl GateUsers {
             tombs,
             ..Self::default()
         };
+    }
+}
+
+/// How many bytes of its numbers the gate with this code name has before its services.
+pub(in crate::plugins::hud) fn told_ahead(code_name: Option<&str>) -> usize {
+    match code_name {
+        Some(code_name) if DESERT_GATES.contains(&code_name) => 4,
+        Some(SETH_GATE) => 2,
+        Some(TOMB_GATE) => 1,
+        _ => 0,
     }
 }
 
