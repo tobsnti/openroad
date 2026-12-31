@@ -373,15 +373,15 @@ mod tests {
         assert!(is_foe(&mut app, wolf));
     }
 
-    /// Whatever cape they wear, and in the party of the player too. Who is in no team is a foe
-    /// of both.
+    /// Whatever cape they wear, and in the party of the player too, and whomever it struck
+    /// before. Who is in no team is a foe of both.
     #[test]
     fn in_a_fight_of_teams_the_foe_is_the_other_team() {
         let mut app = app();
         let world = app.world_mut();
         let [red, blue] = [Cape::Red, Cape::Blue].map(WornCape);
         let [ours, theirs] = [ArenaSide::A, ArenaSide::B].map(Team);
-        world.spawn((Player, NetworkId(1), red, ours));
+        world.spawn((Player, NetworkId(1), red, ours, LastStruck::new(2)));
         let mate = world.spawn((NetworkId(2), blue, ours)).id();
         let name = DisplayName("Ann".into());
         let foe = world.spawn((NetworkId(3), red, theirs, name)).id();
