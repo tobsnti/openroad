@@ -52,7 +52,7 @@ use crate::plugins::hud::message_box::{read_number, write_number, MessageBoxes};
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, REPAIR};
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
 use crate::plugins::hud::store::goods::GoodsPrices;
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
@@ -354,6 +354,7 @@ struct BuybackSlotArt {
     /// `None` when itemdata does not know the sold ref id — the slot can still
     /// be clicked, it just has no picture.
     icon: Option<String>,
+    edge: SlotEdge,
     count: StackCount,
 }
 
@@ -363,10 +364,10 @@ fn buyback_strip(list: &[InventoryItem], item_data: &ClientItemData) -> Vec<(u8,
     let newest_first = list.iter().enumerate().rev();
     newest_first
         .map(|(index, item)| {
+            let row = item_data.get(&(item.ref_id as i32));
             let art = BuybackSlotArt {
-                icon: item_data
-                    .get(&(item.ref_id as i32))
-                    .and_then(|row| row.icon_path()),
+                icon: row.and_then(|row| row.icon_path()),
+                edge: SlotEdge::of(row, Some(item)),
                 count: StackCount::of(Some(item), item_data),
             };
             (index as u8, art)
@@ -533,10 +534,10 @@ pub fn sync_store_window(
                     ));
                     cell_cmd.observe(on_good_press);
                     if let Some(good) = good {
-                        let icon = item_index
+                        let row = item_index
                             .id(&good.item_codename)
-                            .and_then(|id| item_data.get(&id))
-                            .and_then(|row| row.icon_path());
+                            .and_then(|id| item_data.get(&id));
+                        let icon = row.and_then(|row| row.icon_path());
                         if let Some(icon) = icon {
                             cell_cmd.with_children(|slot| {
                                 slot.spawn((
@@ -548,6 +549,7 @@ pub fn sync_store_window(
                                     },
                                     Pickable::IGNORE,
                                 ));
+                                slot.spawn(SlotEdge::of(row, None));
                                 if good.opt_level > 0 {
                                     slot.spawn((
                                         Text::new(format!("+{}", good.opt_level)),
@@ -732,6 +734,7 @@ pub fn sync_store_window(
                         Pickable::IGNORE,
                     ));
                 }
+                slot.spawn(art.edge);
                 slot.spawn(art.count);
             });
         }
@@ -2173,6 +2176,7 @@ mod test {
         use crate::assets::textdata::itemdata::ItemData;
 
         let mut fields = vec![String::from("0"); 161];
+        fields[2] = String::from("ITEM_CH_SPEAR_11_A_RARE");
         fields[54] = String::from("item\\china\\weapon\\icon_spear.ddj");
         fields[57] = String::from("50");
         let rows = [(7, crate::assets::textdata::test_row(fields))];
@@ -2182,11 +2186,13 @@ mod test {
         let spear = "media://icon/item/china/weapon/icon_spear.ddj";
         let first = BuybackSlotArt {
             icon: Some(spear.to_string()),
+            edge: SlotEdge::Rare,
             count: StackCount(Some(1)),
         };
         // ref id 9 is not in itemdata: occupied, but no picture and no number
         let last = BuybackSlotArt {
             icon: None,
+            edge: SlotEdge::None,
             count: StackCount(None),
         };
         assert_eq!(strip, [(1, last), (0, first)]);

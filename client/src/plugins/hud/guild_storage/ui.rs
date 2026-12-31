@@ -47,7 +47,7 @@ use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::npc_dialog::model::{end_talk, NpcDialogState};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::storage::model::STORAGE_SLOTS_PER_PAGE;
@@ -295,6 +295,7 @@ pub fn sync_guild_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
+                        slot.spawn(SlotEdge::of(row, Some(item)));
                         slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((

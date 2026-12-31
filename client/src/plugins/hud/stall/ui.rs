@@ -63,6 +63,7 @@ use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::slot::{stretched, SlotEdge};
 use crate::plugins::hud::stall::chat::ChatPending;
 use crate::plugins::hud::stall::model::{StallState, StallTradingState};
 use crate::plugins::hud::stall::stock::{row_prompt, StockModal, StockModalRoot};
@@ -496,10 +497,8 @@ pub fn refresh_stall_window(
                     cell.insert(Pickable::IGNORE);
                 }
                 if let Some(row) = state.slots.get(index).and_then(Option::as_ref) {
-                    let icon = tables
-                        .item_data
-                        .get(&(row.item.ref_id as i32))
-                        .and_then(|item| item.icon_path());
+                    let item_row = tables.item_data.get(&(row.item.ref_id as i32));
+                    let icon = item_row.and_then(|item| item.icon_path());
                     if let Some(icon) = icon {
                         let (place, mut picture, pickable) = art(
                             (x + SLOT_ICON.0, y + SLOT_ICON.1, SLOT_ICON.2, SLOT_ICON.3),
@@ -510,7 +509,14 @@ pub fn refresh_stall_window(
                         if !state.owner && state.trading == StallTradingState::Modifying {
                             picture.color = Color::srgba(1.0, 1.0, 1.0, HALF_SEEN);
                         }
+                        let see_through = ImageNode {
+                            color: picture.color,
+                            ..stretched()
+                        };
+                        let edge = SlotEdge::of(item_row, Some(&row.item));
+                        let edge = (edge, place.clone(), see_through);
                         window.spawn((place, picture, pickable));
+                        window.spawn(edge);
                     }
                     window.spawn(label(
                         row.name.clone(),

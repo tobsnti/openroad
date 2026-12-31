@@ -35,7 +35,7 @@ use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, InventoryRoot};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{spawn_gold_row, GoldModal, GoldModalRoot, GoldMove};
 use crate::plugins::hud::storage::model::{HoverTeller, StorageState, STORAGE_SLOTS_PER_PAGE};
 use crate::plugins::hud::store::ui::{prompt_at_storage, QuantityModal};
@@ -278,6 +278,7 @@ pub fn sync_storage_window(
                             },
                             Pickable::IGNORE,
                         ));
+                        slot.spawn(SlotEdge::of(row, Some(item)));
                         slot.spawn(StackCount::of(Some(item), item_data));
                         if opt_level > 0 {
                             slot.spawn((

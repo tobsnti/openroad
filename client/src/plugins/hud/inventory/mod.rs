@@ -78,7 +78,6 @@ impl Plugin for InventoryPlugin {
                         (ui::refresh_inventory, wear::mark_slots)
                             .chain()
                             .run_if(ui::inventory_needs_refresh),
-                        ui::animate_slot_icon_effects,
                         tooltip::refresh_tooltip,
                         tooltip::position_tooltip,
                         paperdoll::maintain_paperdoll_clone,

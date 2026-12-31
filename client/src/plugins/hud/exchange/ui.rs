@@ -55,12 +55,12 @@ use crate::plugins::hud::exchange::model::{ExchangeSession, ExchangeState};
 use crate::plugins::hud::game_window::{self, abs_node, art_piece, text_line, tiles};
 use crate::plugins::hud::gold_amount::{format_thousands, gold_color};
 use crate::plugins::hud::scale::{hud_scale, text_px};
-use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
+use crate::plugins::hud::slot::{over_slot, SlotEdge, StackCount, SLOT_SIZE};
 use crate::plugins::hud::storage::gold::{GoldModal, GoldMove};
 use crate::plugins::hud::storage::model::HoverTeller;
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::settings::window_positions::WndPosSlot;
-use crate::plugins::textdata::{ClientUiStrings, Tables};
+use crate::plugins::textdata::Tables;
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// `ginterface.txt:525` — `Rect="200,200,254,361"`, read as (x, y, w, h).
@@ -312,7 +312,7 @@ pub fn sync_exchange_window(
                 spawn_pane(
                     body,
                     &asset_server,
-                    &ui_strings,
+                    &tables,
                     &text_font,
                     session,
                     side,
@@ -425,7 +425,7 @@ pub fn sync_exchange_window(
 fn spawn_pane(
     body: &mut ChildSpawnerCommands,
     asset_server: &AssetServer,
-    ui_strings: &ClientUiStrings,
+    tables: &Tables,
     text_font: &impl Fn(f32) -> TextFont,
     session: &ExchangeSession,
     side: ExchangeSide,
@@ -433,6 +433,7 @@ fn spawn_pane(
     gold: u64,
     s: f32,
 ) {
+    let ui_strings = &tables.ui_strings;
     let partner = side == ExchangeSide::Partner;
     let subframe = if partner { OTHER_SUBFRAME } else { MY_SUBFRAME };
     let outline = if partner { OTHER_OUTLINE } else { MY_OUTLINE };
@@ -481,7 +482,11 @@ fn spawn_pane(
         let Some(shown) = &cells[index] else {
             continue;
         };
-        let item = items.iter().find(|item| usize::from(item.slot) == index);
+        let item = items
+            .iter()
+            .find(|item| usize::from(item.slot) == index)
+            .copied();
+        let row = item.and_then(|item| tables.item_data.get(&(item.ref_id as i32)));
         let opt_level = match item.map(|item| &item.data) {
             Some(ItemTypeData::Equipment(equipment)) => equipment.opt_level,
             _ => 0,
@@ -496,6 +501,7 @@ fn spawn_pane(
                 },
                 Pickable::IGNORE,
             ));
+            slot.spawn(SlotEdge::of(row, item));
             slot.spawn(StackCount(shown.count.and_then(|n| u16::try_from(n).ok())));
             if opt_level > 0 {
                 slot.spawn((
