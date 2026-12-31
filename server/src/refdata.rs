@@ -573,6 +573,8 @@ pub struct Buff {
     /// The percent of the threat of whom it is on that counts for its caster instead
     /// (`'lkag'`) [F OpenVSRO, e404152d5].
     pub draws: Option<u32>,
+    /// What its caster gets of each hit of whom it is on.
+    pub feeds: Option<Feed>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     pub cures: Option<Cure>,
@@ -673,12 +675,20 @@ pub struct Revival {
 
 /// A buff that its caster holds together with whom it is on, or with what it laid: it ends for
 /// both once one of them lost it, or once they are further than `range` apart, if that is not
-/// 0. A caster holds `most` of one row, and none of another row of the same `kind`, unless
-/// that is 0 [F OpenVSRO, e404152d5].
+/// 0. A caster holds `most` of one row, or any number if that is 0, and none of another row
+/// of the same `kind`, unless that is 0 [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Link {
     pub kind: i64,
     pub range: f32,
+    pub most: u32,
+}
+
+/// The HP and MP that who holds a link gets of each hit of whom it is on, in percent of what
+/// that took, but no more than `most` of either (`'lkdh'`) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Feed {
+    pub percent: [u32; 2],
     pub most: u32,
 }
 
@@ -1543,7 +1553,7 @@ impl RefData {
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "dtnt" | "mwdt" => true,
-            "lnks" | "lkdd" | "lkdr" | "lkag" => true,
+            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
             // Only of an attack does the original ask what it says.
@@ -1652,9 +1662,11 @@ impl RefData {
             Some(_) => return None,
             None => None,
         };
+        // One that keeps to itself: no other has to give way to it, nor it to them.
+        let alone = row.carries("lks2");
         let link = match row.param("lnks") {
             Some(&[kind, range, most, ..]) => Some(Link {
-                kind,
+                kind: if alone { 0 } else { kind },
                 range: range as f32,
                 most: whole(most)?,
             }),
@@ -1667,6 +1679,13 @@ impl RefData {
             }
             Some(_) => return None,
             None => [0; 2],
+        };
+        let feeds = match row.param("lkdh") {
+            Some(&[hp, mp, most, ..]) => Some(Feed {
+                percent: [whole(hp)?, whole(mp)?],
+                most: whole(most)?,
+            }),
+            _ => None,
         };
         let wall = match row.param("pw") {
             Some(&[kinds, holds, defense, absorption, ..]) => Some(Wall {
@@ -1691,8 +1710,7 @@ impl RefData {
             _ => None,
         };
         let whose = row.targets_dead() == revives.is_some();
-        let friends = row.targets_ally() && !row.targets_enemy();
-        let others = (friends || row.ai_type() == b'D') && whose;
+        let others = (row.targets_ally() || row.ai_type() == b'D') && whose;
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }
@@ -1730,12 +1748,13 @@ impl RefData {
             divides: row.param_after("lkdd").and_then(whole),
             takes,
             draws: row.param_after("lkag").and_then(whole),
+            feeds,
             heal,
             revives,
             cures,
             calms,
             kept: row.param("cbuf").is_some(),
-            group_id: row.group_id(),
+            group_id: if alone { 0 } else { row.group_id() },
             level: row.basic_level(),
             places,
             wall,

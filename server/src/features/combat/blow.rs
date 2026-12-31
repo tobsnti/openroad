@@ -287,6 +287,8 @@ fn step(world: &mut World) {
 #[derive(Default)]
 pub(super) struct Toll {
     pub dealt: u32,
+    /// The HP it lost to them.
+    pub took: u32,
     /// What they threaten a monster with ([`AttackSkill::taunt`]).
     pub threat: u32,
     /// The MP they cost it ([`Shares::by_mp`]).
@@ -321,6 +323,7 @@ impl Toll {
         let part = |n: usize| (u64::from(dealt) * u64::from(skill.drains[n]) / 100) as u32;
         Toll {
             dealt,
+            took: dealt.min(had),
             threat: skill.taunt.threat(each.map(|value| value.amount)),
             counted: Hits::from(hits),
             mp: shares.paid,

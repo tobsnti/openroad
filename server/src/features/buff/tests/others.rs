@@ -155,7 +155,7 @@ fn pair(away: f32, wall: Option<f32>) -> (World, [SessionId; 2], [u32; 2]) {
 }
 
 /// The cast of `skill` on `target`.
-fn cast(skill: u32, target: u32) -> ObjectActionRequest {
+pub(super) fn cast(skill: u32, target: u32) -> ObjectActionRequest {
     ObjectActionRequest::Execute(ActionCommand::CastSkill {
         ref_skill_id: skill,
         target: ActionTarget::Entity { unique_id: target },

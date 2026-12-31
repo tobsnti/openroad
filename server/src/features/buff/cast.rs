@@ -25,7 +25,7 @@ use super::{ground, hidden, music, scroll, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
-use crate::refdata::{Buff, Falcon, Heal, Shape};
+use crate::refdata::{Buff, Falcon, Feed, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::sight::shown_name;
 use crate::spirit;
@@ -185,7 +185,7 @@ fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16
     if other || same.iter().any(|end| Some(end.2) == target) {
         return Some(HELD);
     }
-    (same.len() >= link.most as usize).then_some(TOO_MANY)
+    (link.most != 0 && same.len() >= link.most as usize).then_some(TOO_MANY)
 }
 
 /// `uid` starts to cast `buff`, on `target` if it is [`Buff::targeted`]. It cools
@@ -550,6 +550,21 @@ pub(crate) fn threats(world: &World, uid: u32, threat: u32) -> Vec<(u32, u32)> {
         .map(|(by, percent)| (by, threat * percent / 100));
     let rest = threat - drawn.map_or(0, |(_, part)| part);
     drawn.into_iter().chain([(uid, rest)]).collect()
+}
+
+/// One of `uid`'s hits `took` so many HP: who holds a link to it that feeds them gets a part
+/// of it ([`Buff::feeds`]), of which there are as many equal ones as such links
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn feed(world: &mut World, uid: u32, took: u32) {
+    let feeds = |b: &Active| Some((b.of?.0, b.buff.feeds?));
+    let fed: Vec<(u32, Feed)> = on(world, uid).filter_map(feeds).collect();
+    for (by, feed) in &fed {
+        if world.player(*by).is_some_and(|player| !player.dead) {
+            let part = took / fed.len() as u32;
+            let given = feed.percent.map(|n| (part * n / 100).min(feed.most));
+            values::heal(world, *by, given.into(), SOURCE_HEAL);
+        }
+    }
 }
 
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is
