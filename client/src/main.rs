@@ -418,13 +418,17 @@ fn main() {
     // Loaded before the App is built: plugin registration below is decided by
     // config values (`dev_tools`, network), and NetworkPlugin reads the
     // resource during Plugin::build.
-    // Read before the config, because the saved Graphics Preset row decides
-    // which preset layer goes *under* config.yaml while it is parsed.
+    // Read before the config, because the saved Style and Graphics Preset rows
+    // decide which layers go *under* config.yaml while it is parsed.
     let saved_options = plugins::settings::persistence::read_user_settings();
     let mut config = plugins::config::ClientConfig::load(
         saved_options
             .as_ref()
-            .and_then(|options| options.video.preset_override),
+            .map(|options| plugins::config::SavedLayers {
+                style: options.video.style_override,
+                preset: options.video.preset_override,
+            })
+            .unwrap_or_default(),
     );
     // The options window's saved graphics rows outrank config.yaml (as the
     // original's options file does), and some are read only while the app is

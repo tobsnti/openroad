@@ -104,7 +104,8 @@ window_settings:
 # commented out below with their modern values, so uncommenting one overrides the
 # style for that key alone. The quality preset below may switch off what costs too
 # much on a weak GPU, in modern; it never adds anything to original.
-# Restart to change it.
+# Restart to change it. The Video pane's "Style (openroad)" row sets the same thing
+# and outranks this key; one more click past `modern` hands the choice back.
 style: modern
 # Render quality. Bloom puts the main cameras on an HDR target, which is what
 # lets emissive props and the +N enhancement shine glow instead of clipping at

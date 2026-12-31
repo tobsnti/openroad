@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::sroptionset::{OptionRecord, OptionValue};
 use super::window_positions::WindowPositions;
 use crate::plugins::config::preset::QualityPreset;
+use crate::plugins::config::style::Style;
 
 /// One of the two graphics profiles the client stores (Graphic 1 / Graphic 2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,6 +185,10 @@ pub struct VideoOptions {
     /// "next start" and this field has to survive one.
     #[serde(default)]
     pub preset_override: Option<QualityPreset>,
+    /// The Video pane's Style row (`style`), kept and applied like
+    /// [`preset_override`](Self::preset_override).
+    #[serde(default)]
+    pub style_override: Option<Style>,
 }
 
 impl Default for VideoOptions {
@@ -193,6 +198,7 @@ impl Default for VideoOptions {
             graphic2: GraphicProfile::default(),
             window_mode_override: None,
             preset_override: None,
+            style_override: None,
         }
     }
 }

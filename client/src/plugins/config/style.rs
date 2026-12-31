@@ -55,7 +55,7 @@ mod tests {
     use crate::assets::m::block_splat_material::TerrainSlopeSampling;
     use crate::plugins::config::graphics::{Fireworks, TonemappingConfig};
     use crate::plugins::config::preset::{HostSummary, QualityPreset};
-    use crate::plugins::config::ClientConfig;
+    use crate::plugins::config::{ClientConfig, SavedLayers};
 
     const TIERS: [QualityPreset; 5] = [
         QualityPreset::Minimal,
@@ -89,6 +89,14 @@ mod tests {
 
     /// Loads the example config, with `edit` applied, on the preset `tier`.
     fn load(tier: QualityPreset, edit: impl FnOnce(&mut Value)) -> ClientConfig {
+        let saved = SavedLayers {
+            preset: Some(tier),
+            ..Default::default()
+        };
+        load_saved(saved, edit)
+    }
+
+    fn load_saved(saved: SavedLayers, edit: impl FnOnce(&mut Value)) -> ClientConfig {
         let example =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config.example.yaml");
         let text = std::fs::read_to_string(example).expect("config.example.yaml is readable");
@@ -106,10 +114,10 @@ mod tests {
             dir.join("config").to_str().expect("utf-8"),
             || None,
             HostSummary::UNCONSTRAINED,
-            Some(tier),
+            saved,
         );
         std::fs::remove_dir_all(&dir).ok();
-        loaded.unwrap_or_else(|err| panic!("{} loads: {err}", tier.name()))
+        loaded.expect("the edited example loads")
     }
 
     /// A key in one file only would keep the other style's value after a switch.
@@ -208,5 +216,19 @@ mod tests {
         assert!(config.fonts.pk2_faces);
         // what is no question of style stays the preset's
         assert_eq!(graphics.msaa.0, 4);
+    }
+
+    /// The options window's saved row outranks the file's `style`, and the
+    /// config says which style it was built with.
+    #[test]
+    fn a_saved_style_row_outranks_the_file() {
+        let saved = SavedLayers {
+            style: Some(Style::Original),
+            preset: Some(QualityPreset::High),
+        };
+        let config = load_saved(saved, |config| config["style"] = "modern".into());
+        assert_eq!(config.style, Style::Original);
+        assert!(!config.graphics.rim.enabled);
+        assert!(!config.hud.window_fades);
     }
 }
