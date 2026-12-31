@@ -4,9 +4,8 @@
 //! Idea: this is not its own window class. `targetmenu.2dt` is the *same*
 //! three-part construction as the under-bar's Menu flyout — a `CNIFrame` on
 //! `ub_new_wnd_`, a `com_bg_tile_u` fill at inset 20, rows of
-//! `ub_new_menu_button.ddj` — at a different size, and the recovered client
-//! module map homes that construction to `NIFUnderMenuBar.cpp` with no
-//! `NIFTargetMenu.cpp` anywhere in its 161 sources. So the widget lives in
+//! `ub_new_menu_button.ddj` — at a different size, and the original client
+//! builds it in the under-bar's code. So the widget lives in
 //! [`crate::plugins::hud::context_menu`] and this module is only the *item list*
 //! (`docs/re/ui/hud-target-menu.md` §3.3).
 //!

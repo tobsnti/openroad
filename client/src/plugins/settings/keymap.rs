@@ -177,9 +177,8 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
         // a full hwan gauge, pressing TAB in the world sends `c2s 0x70A7` with
         // the single action byte `01` — three presses, three frames; with the
         // gauge at 0 the same three presses send nothing. The binary agrees:
-        // `sro_client.exe@0x778ac0` is the handler for key code `0x09` (TAB),
-        // it gates on `cmp byte [character+0x886], 5` and its only call is the
-        // 0x70A7 builder at `0x81e690`. `textuisystem.txt` prints no letter for
+        // its handler for key code `0x09` (TAB) checks for a full gauge and
+        // calls only the 0x70A7 builder. `textuisystem.txt` prints no letter for
         // this action, so the client's own behaviour is the evidence.
         default_key: Some(KeyCode::Tab),
     },
@@ -887,9 +886,9 @@ pub(crate) mod tests {
     /// *behaviour*, not only by the option byte: the original client sends
     /// `c2s 0x70A7 01` when TAB is pressed with a full gauge (measured
     /// 2026-10-02 through a capturing proxy, three presses -> three frames),
-    /// and `sro_client.exe@0x778ac0` — the handler for key code `0x09` — is
-    /// what calls the 0x70A7 builder. Pinned so a later "no evidence for this
-    /// one" sweep does not silently unbind it.
+    /// and the original's handler for key code `0x09` is what calls the 0x70A7
+    /// builder. Pinned so a later "no evidence for this one" sweep does not
+    /// silently unbind it.
     #[test]
     fn the_berserk_key_defaults_to_the_original_s_tab() {
         let opts = GameOptions::default();

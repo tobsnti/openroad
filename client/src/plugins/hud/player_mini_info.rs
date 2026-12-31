@@ -1138,7 +1138,7 @@ pub fn refresh_mini_info(
 /// Swap the berserk button art on hover/press and send the activation request.
 ///
 /// The request is 0x70A7 with the single action byte the original's builder
-/// writes (`sro_client.exe@0081e690:21,30`); the server answers with 0xB0A7,
+/// writes; the server answers with 0xB0A7,
 /// handled by [`on_hwan_action_response`]. (`Button` has no bsn template
 /// support, so it is inserted here rather than in the scene.)
 ///
@@ -1970,8 +1970,7 @@ mod tests {
     const CAPTURED_REFUSAL: [u8; 3] = [0x02, 0x03, 0x00];
 
     /// A success body is a single byte — the error code is conditional
-    /// (`sro_client.exe@008a7a20` reads the `u16` only when the first byte is
-    /// not 1).
+    /// (the original reads the `u16` only when the first byte is not 1).
     const CAPTURED_SUCCESS_SHAPE: [u8; 1] = [0x01];
 
     fn told(app: &App) -> Vec<String> {
