@@ -256,7 +256,7 @@ fn enter(world: &mut World, guild: u32, fortress: u32, side: u8) {
     tell_guild(world, guild, SiegeUpdate::Applied { fortress_id, side });
 }
 
-fn tell_guild(world: &mut World, guild: u32, update: SiegeUpdate) {
+pub(super) fn tell_guild(world: &mut World, guild: u32, update: SiegeUpdate) {
     let its = world.players();
     let its = its.filter(|(uid, _)| world.guild_of(*uid) == Some(guild));
     let sessions: Vec<SessionId> = its.map(|(_, player)| player.session).collect();

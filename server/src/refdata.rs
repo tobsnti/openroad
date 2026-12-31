@@ -37,6 +37,7 @@ use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
 use sro_textdata::siegefortress::{
     BattleRankTable, ForgeWare, Fortress, FortressCave, FortressGuard,
 };
+use sro_textdata::siegereward::{RefSiegeFortressReward, RefSiegeQuest, RefSiegeQuestReward};
 use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
@@ -709,6 +710,15 @@ const MASTERIES: [&[u32]; 2] = [
     &[513, 514, 515, 516, 517, 518],
 ];
 
+/// What the war for the fortresses brings those who fight in it.
+#[derive(Default)]
+pub(crate) struct WarRewards {
+    /// The guild that holds a fortress after it.
+    pub(crate) holding: Table<RefSiegeFortressReward>,
+    pub(crate) deeds: Table<RefSiegeQuest>,
+    pub(crate) of_deeds: Table<RefSiegeQuestReward>,
+}
+
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
@@ -754,6 +764,7 @@ pub struct RefData {
     /// What the special traders pay for the goods of other towns, by the trader and
     /// the good.
     quotations: BTreeMap<(u32, u32), ItemQuotation>,
+    war_rewards: WarRewards,
     fortresses: Table<Fortress>,
     battle_ranks: BattleRankTable,
     forge_wares: Table<ForgeWare>,
@@ -812,6 +823,7 @@ impl Default for RefData {
             region_climates: HashMap::new(),
             climates: Table::default(),
             quotations: BTreeMap::new(),
+            war_rewards: WarRewards::default(),
             fortresses: Table::default(),
             battle_ranks: BattleRankTable::default(),
             forge_wares: Table::default(),
@@ -858,8 +870,8 @@ impl RefData {
     /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the
     /// nests ([`NEST_FILES`]), of the worlds with copies ([`gameworld::read`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
-    /// weather ([`RefClimate`]) and of what the special traders pay
-    /// ([`ItemQuotation`]).
+    /// weather ([`RefClimate`]), of what the special traders pay ([`ItemQuotation`]) and of what
+    /// a war for the fortresses brings ([`WarRewards`]).
     pub fn load(textdata: &Path) -> std::io::Result<RefData> {
         let mut data = RefData::default();
         let mut shops: [String; 7] = Default::default();
@@ -990,6 +1002,12 @@ impl RefData {
             .map_err(std::io::Error::other)?;
         data.add_quotations(exported(ItemQuotation::FILES[0]))
             .map_err(std::io::Error::other)?;
+        data.add_war_rewards([
+            exported(RefSiegeFortressReward::FILES[0]),
+            exported(RefSiegeQuest::FILES[0]),
+            exported(RefSiegeQuestReward::FILES[0]),
+        ])
+        .map_err(std::io::Error::other)?;
         Ok(data)
     }
 
@@ -1316,6 +1334,22 @@ impl RefData {
     pub(crate) fn quotations_of(&self, trader: u32) -> impl Iterator<Item = &ItemQuotation> {
         let its = self.quotations.range((trader, 0)..=(trader, u32::MAX));
         its.map(|(_, quotation)| quotation)
+    }
+
+    /// What the war for the fortresses brings, from the exported tables: what a fortress does,
+    /// the deeds, and what they do.
+    pub(crate) fn add_war_rewards(&mut self, tables: [&str; 3]) -> Result<(), LoadError> {
+        let [holding, deeds, of_deeds] = tables;
+        self.war_rewards = WarRewards {
+            holding: Table::parse(holding)?,
+            deeds: Table::parse(deeds)?,
+            of_deeds: Table::parse(of_deeds)?,
+        };
+        Ok(())
+    }
+
+    pub(crate) fn war_rewards(&self) -> &WarRewards {
+        &self.war_rewards
     }
 
     pub(crate) fn climates(&self) -> &[RefClimate] {

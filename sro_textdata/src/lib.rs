@@ -46,6 +46,7 @@ pub mod regiontitles;
 pub mod setitem;
 pub mod shops;
 pub mod siegefortress;
+pub mod siegereward;
 pub mod skillchange;
 pub mod skilldata;
 pub mod skilleffect;

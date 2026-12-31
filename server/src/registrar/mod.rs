@@ -80,7 +80,7 @@ pub struct Registrar {
     calms: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, Death)>,
-    strikes: Vec<fn(&mut World, u32, u32)>,
+    strikes: Vec<fn(&mut World, u32, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
     dismissals: Vec<Hook>,
     captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
@@ -737,9 +737,9 @@ impl Registrar {
     }
 
     /// Calls `hook` with the unique ids of two characters when an attack of the one took HP
-    /// off the other. The companion of either counts for it. Who died of it is dead by then,
-    /// and [`Registrar::on_death`] was called.
-    pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32)) {
+    /// off the other, and with how many. The companion of either counts for it. Who died of it
+    /// is dead by then, and [`Registrar::on_death`] was called.
+    pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32, damage: u32)) {
         self.strikes.push(hook);
     }
 
@@ -1149,8 +1149,8 @@ impl Registrar {
 
     /// The structures of the fortresses, for whoever strikes one: `barred` says why the character
     /// may not attack the structure, if it may not, and `struck` is called when a hit of the
-    /// character has taken HP of it, with how many. Both get the unique id of the character, then
-    /// that of the structure. One module says so.
+    /// character has taken HP of it, with how many, or has killed a guard. Both get the unique id
+    /// of the character, then that of the structure. One module says so.
     pub fn structures(&mut self, barred: StructureBar, struck: StructureStruck) {
         let other = self.structures.replace((barred, struck));
         assert!(other.is_none(), "two modules have the structures");
@@ -1570,12 +1570,12 @@ impl World {
         }
     }
 
-    /// Tells the modules that an attack of `by` took HP off the character `uid` or its
+    /// Tells the modules that an attack of `by` took `damage` HP off the character `uid` or its
     /// companion, unless `by` is no character ([`Registrar::on_strike`]).
-    pub(crate) fn struck(&mut self, by: u32, uid: u32) {
+    pub(crate) fn struck(&mut self, by: u32, uid: u32, damage: u32) {
         if self.player(by).is_some() && by != uid {
             for hook in &self.registrar().strikes {
-                hook(self, by, uid);
+                hook(self, by, uid, damage);
             }
         }
     }

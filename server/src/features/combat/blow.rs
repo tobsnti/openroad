@@ -541,7 +541,7 @@ pub(super) fn hurt(world: &mut World, uid: u32, skill: u32, toll: Toll, by: u32)
     let [striker, struck] = [by, uid].map(|uid| world.master(uid));
     suffer(world, uid, skill, toll, by);
     if dealt > 0 {
-        world.struck(striker, struck);
+        world.struck(striker, struck, dealt);
     }
 }
 
