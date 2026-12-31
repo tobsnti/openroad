@@ -263,6 +263,7 @@ impl Plugin for HudPlugin {
                 // The gauges that glide to their share.
                 gauge::GaugePlugin,
                 yes_no::YesNoPlugin,
+                marked::MarkedPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -299,7 +300,6 @@ impl Plugin for HudPlugin {
                 sro_ui::windows::WindowServicePlugin::<crate::plugins::textdata::Tables>::default(),
                 // Puts them on the UI camera and on the layer of their class.
                 crate::core::window_glue::WindowGluePlugin,
-                marked::MarkedPlugin,
             ),
         ));
     }

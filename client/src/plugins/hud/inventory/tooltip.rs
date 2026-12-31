@@ -48,7 +48,8 @@ use crate::plugins::hud::store::ui::priced;
 use crate::plugins::net::inventory::{max_durability, Inventory, BAG_FIRST_SLOT, SLOTS_PER_PAGE};
 use crate::plugins::player::Player;
 use crate::plugins::textdata::{
-    ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
+    ClientCharacterData, ClientItemData, ClientMagicOptions, ClientTextNames, ClientUiStrings,
+    Tables,
 };
 
 mod devil_spirit;

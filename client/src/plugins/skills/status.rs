@@ -254,6 +254,7 @@ fn sound_begin(skill: &str, tables: &Tables, body: Entity, commands: &mut Comman
             emitter: body,
             path: row.path.clone(),
             volume: row.gain(),
+            varied: false,
         };
         commands.spawn((DelayedSound::new(0.0, sound), ChildOf(body)));
     }

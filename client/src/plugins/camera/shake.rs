@@ -104,7 +104,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use crate::plugins::camera::tests::test_config;
+    use crate::plugins::camera::render_scale_tests::test_config;
     use crate::plugins::config::input::CameraShake;
 
     #[test]

@@ -563,7 +563,7 @@ pub fn write_rows(
     for (Picture(row), children, mut image, mut visibility) in &mut pictures {
         let good = rows.good(row);
         let good = good.and_then(|(_, line)| tables.item_data.get(&(line.ref_id as i32)));
-        if let Some(mut edge) = edges.iter_many_mut(children).fetch_next() {
+        if let Some(Ok(mut edge)) = edges.iter_many_mut(children).fetch_next() {
             edge.set_if_neq(SlotEdge::of(good, None));
         }
         let icon = good.and_then(|row| row.icon_path());

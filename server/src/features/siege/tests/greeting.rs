@@ -53,7 +53,7 @@ fn a_greeting_is_refused_for_the_first_thing_that_is_wrong() {
     drop_frames(&mut world, &[hero, kiro, zoe]);
     let long = "a".repeat(121);
     assert!(forbid_greeting(&mut world, 1, true));
-    let mut why = |world: &mut World, who: SessionId, ask| asks(world, who, MANAGER, ask);
+    let why = |world: &mut World, who: SessionId, ask| asks(world, who, MANAGER, ask);
     assert_eq!(why(&mut world, kiro.0, writes(3, &long)), refused(26, 3));
     let told = why(&mut world, kiro.0, writes(1, &long));
     assert_eq!(told, refused(26, 0x2806));
