@@ -15,7 +15,7 @@ configures is in [`settings-live-apply.md`](settings-live-apply.md).
 
 | Tab | Module | What it edits |
 |---|---|---|
-| Video | `options_video.rs` | `video`: the original's two graphics profiles (Graphic 1 and 2) with resolution, brightness and the quality rows; rows of ours |
+| Video | `options_video.rs` | `video`: the original's two graphics profiles (Graphic 1 and 2), which of them is in force (Default keeps it), with resolution, brightness and the quality rows; rows of ours |
 | Audio | `options_audio.rs` | `audio`: the three volume groups, and a master of ours |
 | Setting | `options_game.rs`, `options_beginner_mark.rs` | `gameplay`: the switches, by their `SROptionSet` id; the HP and MP warnings (`extras`); the Beginner's Mark; the import button |
 | Key Map | `options_input_tab.rs` | `keymap`: the key of each shortcut action, and the mouse pair |
