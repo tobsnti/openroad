@@ -513,6 +513,22 @@ pub struct GameOptions {
     /// in a file of their own beside its settings [F OpenVSRO, e404152d5].
     #[serde(default)]
     pub blocked_names: Vec<String>,
+    /// Which system messages show (`hud::system_message::filter`). A file of its own in the
+    /// original too, saved at every click [F OpenVSRO, e404152d5].
+    #[serde(default)]
+    pub message_filter: MessageFilter,
+}
+
+/// The five boxes of the message filter in their order on the board: acquisition, combat,
+/// status, party and game.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MessageFilter(pub [bool; 5]);
+
+impl Default for MessageFilter {
+    /// All but combat, as in the original without its file [F OpenVSRO, e404152d5].
+    fn default() -> Self {
+        Self([true, false, true, true, true])
+    }
 }
 
 impl GameOptions {

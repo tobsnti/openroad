@@ -1,9 +1,10 @@
 //! The system messages (`CIFSystemMessage`, id 68): `model` owns the log, the message classes and
 //! the printf-template formatter, `lines` composes what is told, `ui` is the window at the lower
-//! right. Whoever applies a packet pushes its line, or hands a refusal to `refusals`. What the
+//! right and `filter` the board on which the player picks the classes it shows. Whoever applies a packet pushes its line, or hands a refusal to `refusals`. What the
 //! player has to confirm stands in a box, which is `alarm`.
 
 pub mod alarm;
+pub mod filter;
 pub mod lines;
 pub mod model;
 pub mod refusals;
@@ -35,6 +36,7 @@ impl Plugin for SystemMessagePlugin {
                 (
                     (ui::build_window, ui::show_new_lines).chain(),
                     ui::show_chrome,
+                    (filter::fill_board, filter::show_ticks).chain(),
                     // a window that covers this one keeps the wheel
                     ui::scroll_lines.run_if(not(pointer_over_ui)),
                     alarm::draw_alarm,
