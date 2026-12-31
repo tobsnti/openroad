@@ -1360,9 +1360,9 @@ pub struct FoliageSettings {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct FoliageTintSettings {
-    /// 0..1: how much of the underlying tile's average color tints pack
-    /// tufts. The photoreal pack cards are neutral-colored scans; 1.0
-    /// grounds them fully in the local terrain palette.
+    /// 0..1: how far pack tufts take on the underlying tile's average color.
+    /// The cards are green scans, so their own mean color is divided out
+    /// first: at 1.0 a tuft's mean color is the tile's.
     pub tile_blend_pack: f32,
     /// Same for native grass — subtle by default, its textures are already
     /// SRO-authored to match the tiles they were placed on. 0.0 = faithful.
