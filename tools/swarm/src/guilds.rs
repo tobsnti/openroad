@@ -647,11 +647,8 @@ mod tests {
 
     #[test]
     fn a_guild_is_founded_at_the_npc_the_bot_selects_first() {
-        let [_, mut lead] = bots(&[]).map(|mut bot| {
-            bot.now.guild = None;
-            bot
-        });
-        lead.me = 0;
+        let [mut lead, _] = bots(&[]);
+        lead.now.guild = None;
         selects(&mut lead, GuildStep::Found(2021));
         let founds = sends(GuildCreateRequest {
             npc_unique_id: 70,
@@ -689,12 +686,8 @@ mod tests {
         let [_, mut asked] = bots(&[]);
         assert_eq!(asked.begin(&GuildStep::Joined(-1)), WAITS);
         hears(&mut asked, GuildDataBegin);
-        let record = GuildCreatedData {
-            data: Some(guild(&["a", "b"])),
-            ..founded()
-        };
-        let (_, body) = frame(record);
-        for data in [body.slice(1..20), body.slice(20..)] {
+        let record = Bytes::from(guild(&["a", "b"]));
+        for data in [record.slice(..20), record.slice(20..)] {
             assert_eq!(hears(&mut asked, GuildDataBody { data }), WAITS);
         }
         assert_eq!(hears(&mut asked, GuildDataEnd), Goes::Done);
