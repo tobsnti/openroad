@@ -76,8 +76,7 @@ pub struct AnimationSoundVoice {
 /// Lets the sounds of an entity and of all below it carry farther (below 1)
 /// or less far: their distance from the ear counts this many times, for the
 /// level, for [`SOUND_CULL_DISTANCE`] and for who has the voices. Without one
-/// it is 1.0, which the original gives the sounds of the skills; it keeps such
-/// a factor for each sound [F OpenVSRO, e404152d5].
+/// it is 1.0. The animations of a giant have one ([`tracks`]).
 #[derive(Component)]
 pub struct SoundDistanceFactor(pub f32);
 
@@ -274,7 +273,7 @@ impl Plugin for AnimationSoundsPlugin {
     fn build(&self, app: &mut App) {
         let sound_tracks = tracks::sound_tracks.run_if(resource_exists::<Tables>);
         // Once the body has the clip of this frame.
-        let sounds = (sound_tracks, play_sounds)
+        let sounds = (tracks::giants_carry_farther, sound_tracks, play_sounds)
             .chain()
             .after(AnimationSystems)
             .before(TransformSystems::Propagate);

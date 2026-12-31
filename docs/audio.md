@@ -137,8 +137,9 @@ sound left or right. How loud it is comes from the distance (`rolloff`), by the
 original's curve: full up to 100 units, then falling in decibels to 30 dB less at 300
 units. From there on no sound starts. A playing sound follows its distance
 (`follow_distance`). A `SoundDistanceFactor` on an entity makes its sounds carry
-farther. At most 32 of these sounds play at once, and the nearest have the voices
-(`MAX_ANIMATION_SOUNDS`). The decision and its deviations are
+farther. The animations of a giant have one: over a height of 200 units the distance
+counts 40 / height times [F OpenVSRO, e404152d5]. At most 32 of these sounds play at
+once, and the nearest have the voices (`MAX_ANIMATION_SOUNDS`). The decision and its deviations are
 [ADR 0021](adrs/adr-0021-positional-sound.md).
 
 ## Deviations from the original
@@ -161,7 +162,7 @@ farther. At most 32 of these sounds play at once, and the nearest have the voice
 | Module | What the tests hold |
 |---|---|
 | `audio_events` | A row's volume scales the channel; a muted row starts no one-shot and a paused loop; a handle without a row is silent; both clicks and all three repairs can be picked; the level-up rows agree; the warning beeps once per drop of each gauge; weapon classes and job suits find their equip row. |
-| `animation_sounds::tracks` | A track plays at the clip's start and once per lap; a player's blow sounds like the weapon, the skill or the berserk, a monster like its kind and its attack; a row rests for everybody; the lobby is silent. |
+| `animation_sounds::tracks` | A track plays at the clip's start and once per lap; a player's blow sounds like the weapon, the skill or the berserk, a monster like its kind and its attack; a row rests for everybody; a giant is heard from farther away; the lobby is silent. |
 | `animation_sounds` | A sound is full up to 100 units and 30 dB down at 300, and none starts from there on but what carries farther; what is on the right is heard on the right; the mixer leaves the level to the distance; the ear is at the character and looks with the camera; a skill keeps its voice while who uses it is there; the nearest sounds have the voices. |
 | `zone_bgm` | A step inside a zone keeps the track, a new zone swaps it; a zone without a track keeps the music. |
 | `zone_ambience` | A bed is never scheduled; a ranged entry is due only inside its window; a new zone and the dawn rebuild, a step does not; day and night follow the sun; a muted environment pauses the bed and drops the one-shots. |

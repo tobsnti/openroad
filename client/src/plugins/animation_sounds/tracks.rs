@@ -29,7 +29,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::Rng;
 
-use super::{Hearing, WorldSound};
+use super::{Hearing, SoundDistanceFactor, WorldSound};
 use crate::assets::textdata::effectsound::SoundAddress;
 use crate::commands::{AnimationLibrary, AnimationSounds};
 use crate::plugins::animation_culling::PausedAnimationGraph;
@@ -37,6 +37,7 @@ use crate::plugins::audio_events::pick_variant;
 use crate::plugins::combat::hit_sounds::{Fighter, PLAYER};
 use crate::plugins::combat::DamagePopup;
 use crate::plugins::dynamic_resource_loader::HeldWeapon;
+use crate::plugins::hud::head::{Head, ModelHeight};
 use crate::plugins::net::entities::CharacterRef;
 use crate::plugins::player::OneShotAttack;
 use crate::plugins::skills::cast::SkillSwingStarted;
@@ -45,6 +46,9 @@ use crate::plugins::textdata::Tables;
 /// Up to this distance from the ear a row is asked for, and counts its rests
 /// [F OpenVSRO, e404152d5].
 const ASKED_DISTANCE: f32 = 600.0;
+
+/// Who is taller than this is a giant [F OpenVSRO, e404152d5].
+const GIANT: f32 = 200.0;
 
 /// Playhead bookkeeping for [`AnimationSounds`]: which clip was playing last
 /// frame and how far into it we already fired tracks.
@@ -130,6 +134,24 @@ pub(super) fn sound_tracks(
         let distance = hearing.of(body).map(|(distance, _)| distance);
         if distance.is_some_and(|distance| distance <= ASKED_DISTANCE) {
             sounds.write_batch(crossed.filter_map(|track| names.sound(body, &track.name)));
+        }
+    }
+}
+
+/// The taller a giant, the farther away its animations are heard. Its skills and its blows
+/// are not [F OpenVSRO, e404152d5].
+pub(super) fn giants_carry_farther(
+    bodies: Query<Entity, Added<AnimationSounds>>,
+    parents: Query<&ChildOf>,
+    heads: Query<Head, With<ModelHeight>>,
+    mut commands: Commands,
+) {
+    for body in &bodies {
+        let mut above = parents.iter_ancestors(body);
+        let height = above.find_map(|above| Some(heads.get(above).ok()?.reach()));
+        if let Some(height) = height.filter(|height| *height > GIANT) {
+            let factor = SoundDistanceFactor(40.0 / height);
+            commands.entity(body).try_insert(factor);
         }
     }
 }
@@ -453,6 +475,23 @@ mod tests {
         let mount = app.world_mut().spawn(ChildOf(tiger)).id();
         let sounds = ["bite.wav", "roar.wav", "howl.wav", "paws.wav"];
         assert_eq!(heard(&mut app, mount, &tracks), sounds);
+    }
+
+    #[test]
+    fn the_steps_of_a_giant_carry_farther() {
+        let mut app = App::new();
+        app.add_systems(Update, giants_carry_farther);
+        let mut factor = |scale: f32| {
+            let place = GlobalTransform::from_scale(Vec3::splat(scale));
+            let who = app.world_mut().spawn((ModelHeight(200.0), place)).id();
+            let body = (AnimationSounds(HashMap::new()), ChildOf(who));
+            let body = app.world_mut().spawn(body).id();
+            app.update();
+            let factor = app.world().get::<SoundDistanceFactor>(body);
+            factor.map(|factor| factor.0)
+        };
+        assert_eq!(factor(1.0), None);
+        assert_eq!(factor(2.0), Some(0.1));
     }
 
     #[test]
