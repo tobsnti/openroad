@@ -230,18 +230,15 @@ pub(super) fn near(
     centre: Position,
     radius: f32,
 ) -> impl Iterator<Item = u32> + '_ {
-    let characters = world.players().map(|(character, _)| character);
-    let companions = world.companions().map(|(companion, _)| companion);
-    let squares = sight::around(centre, radius);
-    let placed = squares.flat_map(move |square| world.placed_in(square).iter().copied());
-    characters
-        .chain(companions)
-        .chain(placed)
-        .filter(move |other| {
-            let there = place(world, uid, *other, Some(skill));
-            there.is_some_and(|(at, _)| air_distance(centre, at) < radius)
-                && taken_in(world, uid, *other)
-        })
+    let near = sight::around(centre, radius).flat_map(move |square| {
+        let placed = world.placed_in(square).iter().copied();
+        placed.chain(world.players_in(square).map(|(character, _)| character))
+    });
+    near.filter(move |other| {
+        let there = place(world, uid, *other, Some(skill));
+        there.is_some_and(|(at, _)| air_distance(centre, at) < radius)
+            && taken_in(world, uid, *other)
+    })
 }
 
 /// The characters whose clients know the monster `uid`, one that hides from it too, and

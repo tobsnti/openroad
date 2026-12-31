@@ -3,6 +3,30 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-31 · [#613](https://github.com/tobsnti/openroad/pull/613) Europeans, arenas, and monsters that turn you to stone
+
+- **Europe:** you can create and play the 26 European characters, each people with its own starting towns, masteries and
+  first items. A new character starts at the map table: the camera flies there, and you choose the people by its idol.
+  A character you delete sits down and waits, with the time it has left, and gets up when you take it back. The lobby has
+  the original's field of view, so whoever you choose is seen whole. Seven test accounts hold 28 finished characters of
+  both peoples, from level 1 to 110.
+- **Arenas:** the Battle Arena and the flag war, from the registration with an NPC to the reward.
+- **Fortresses:** the guild master hires helpers for the war, a smith and a trainer. The smith makes what the war needs,
+  the trainer sells mounts and transports.
+- **Monsters:** some hit several players with one blow, throw them down, strengthen whoever stands near them, or drink
+  their blood. Some turn players into zombies, whom health potions hurt, and some turn them to stone.
+- **Fights:** arrows and spells hit when you see them fly, and staffs, wands and crossbows as fast as they swing. Seth, the
+  Roc and the undines aim at the spot where you stood as they drew breath, so step aside. A wizard teleports to where you
+  point, a warrior sprints to the enemy. Rogues hide, wizards turn invisible, and other skills uncover them. Who arrives in
+  the world is safe for a moment, and nobody hits the own party by accident.
+- **Quests:** 480 of them. Some run out of time, some come only by day or by night, and some answers change what follows.
+- **Items:** armour and jewels of the eleventh degree work as a set, and a whole set has its own look. The devil spirit
+  wakes, gives values and skills, and turns who wears it into a demon.
+- **Many players:** a connection needs no thread of its own any more, and the server says how long a step of the world takes.
+- **Playing:** the pointer shows what lies under it: a hand over loot, an amulet over a gate, a bag over a stall.
+  Ctrl and a click buy and sell at once, W goes to the next pet, the colour of a name tells friend from foe, and a ring lies
+  under whoever you chose. The camera circles the character.
+
 ## 2026-12-31 · [#610](https://github.com/tobsnti/openroad/pull/610) Taxes and upgrades of a fortress, scenes, and snow on the roofs
 
 - **Fortress war:** the towns pay taxes to their fortress; the master sets the rate and takes the gold. A guild

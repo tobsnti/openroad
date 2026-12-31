@@ -393,7 +393,8 @@ state says that it is destroyed. The module that has the structures says so with
 
 - `barred` gives the code a character is refused with that may not strike the structure, `None` if
   it may. It is asked before every basic attack.
-- `struck` is called when a hit has taken HP of the structure, with how many.
+- `struck` is called when a hit has taken HP of the structure, with how many, and when one has
+  killed a guard.
 
 Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
 fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
@@ -450,6 +451,14 @@ goes back to it from anywhere, once in ten minutes (0x705D, `siege/portal.rs`).
 Who kills others in the war gets ranks by it (`siege/ranks.rs`), as `siegefortressbattlerank.txt` has
 them, and with each the buff of its skill (`r.earned_buffs(skills, earned)`). Its party around it
 shares its kills. The ranks and the numbers of all kills and deaths end with the war.
+
+What a war brings is in three tables of the original's server database (`docs/shard-export.md`).
+Without them it brings nothing. Whoever has brought down so many towers, gates, hearts, flags,
+command posts, guards or characters gets an item or SP-EXP for it at once (`siege/deeds.rs`). It
+counts for the character that did the most damage, and its party around it shares in it. When the
+war ends, the guild that holds a fortress gets what there is for that one (`siege/reward.rs`): an
+item for its master, if that one is in the game, and SP-EXP for everybody of its union in the
+fortress.
 
 ## What the operator can do
 

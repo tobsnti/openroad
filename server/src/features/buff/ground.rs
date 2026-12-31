@@ -8,8 +8,11 @@
 //! strikes who comes near ([`Buff::strikes`]) gives them nothing: a fight says what it does
 //! [F OpenVSRO, e404152d5].
 
+use std::collections::BTreeMap;
+
 use super::cast::{all, end, give, place, running, tie, Active};
 use crate::refdata::Buff;
+use crate::sight;
 use crate::skill_object::{SkillObject, LOOKS};
 use crate::tick::steps;
 use crate::walk::air_distance;
@@ -39,6 +42,13 @@ pub(super) fn step(world: &mut World) {
     if !now.is_multiple_of(LOOKS) {
         return;
     }
+    // Whom each of them has its buff on.
+    let mut held: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for (who, buff) in all(world) {
+        if let Some((object, 0)) = buff.of {
+            held.entry(object).or_default().push(who);
+        }
+    }
     let objects = world.skill_objects().map(|(uid, object)| (uid, *object));
     for (uid, object) in objects.collect::<Vec<_>>() {
         let buff = world.refdata().buff(object.skill);
@@ -53,16 +63,20 @@ pub(super) fn step(world: &mut World) {
         let over = object.ends <= now || dead || loose;
         let gives = !over && !buff.strikes();
         let is_for = |who| object.guild.is_none() || world.guild_of(who) == object.guild;
-        let inside = world.players().filter(|(who, p)| {
-            let far = air_distance(object.position, p.character.position);
-            gives && p.character.hp > 0 && far <= area.radius && is_for(*who)
+        let squares = sight::around(object.position, area.radius);
+        let near = squares.flat_map(|square| world.players_in(square));
+        let inside = near.map(|(who, _)| who).filter(|who| {
+            let character = &world.player(*who).expect("it is there").character;
+            let far = air_distance(object.position, character.position);
+            gives && character.hp > 0 && far <= area.radius && is_for(*who)
         });
-        let inside: Vec<u32> = inside.map(|(who, _)| who).collect();
-        let of = Some((uid, 0));
-        let on = all(world).filter(|(_, b)| b.of == of).map(|(who, _)| who);
-        let (stay, gone): (Vec<u32>, Vec<u32>) = on.partition(|who| inside.contains(who));
+        let mut inside: Vec<u32> = inside.collect();
+        // If there is not room for all, the squares do not say who gets it.
+        inside.sort_unstable();
+        let held = held.remove(&uid).unwrap_or_default().into_iter();
+        let (stay, gone): (Vec<u32>, Vec<u32>) = held.partition(|who| inside.contains(who));
         for who in gone {
-            end(world, who, |b: &Active| b.of == of);
+            end(world, who, |b: &Active| b.of == Some((uid, 0)));
         }
         let mut left = area.most.saturating_sub(stay.len());
         for who in inside {
