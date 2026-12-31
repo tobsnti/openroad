@@ -26,10 +26,14 @@
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::AutoFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::{EditableText, LineHeight, TextCursorStyle};
-use bevy::ui_widgets::{Activate, Button, TextInput};
+use bevy::text::{
+    EditableText, EditableTextFilter, LineHeight, TextCursorStyle, TextEdit, TextEditChange,
+};
+use bevy::ui::InteractionDisabled;
+use bevy::ui_widgets::{Activate, Button, SelectAllOnFocus, TextInput};
 
 use packets::agent::party::{
     PartyMatchCreationRequest, PartyMatchEditedRequest, PartyMatchJoinResponse, PartySetup,
@@ -41,15 +45,19 @@ use crate::assets::FontAssets;
 use crate::net::out::NetOut;
 use crate::plugins::hud::community::page::text_font;
 use crate::plugins::hud::focus::{HudDialog, HudWindow};
-use crate::plugins::hud::game_window::{abs_node, box_ground, spawn_nine_slice, text_line};
+use crate::plugins::hud::game_window::{
+    abs_node, box_ground, spawn_blacksquare, spawn_nine_slice, text_line, tiles,
+};
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
 use crate::plugins::hud::layer;
+use crate::plugins::hud::message_box::{read_number, write_number};
 use crate::plugins::hud::modal_dialog::{modal_plate_node, modal_scrim_node, spawn_modal_frame};
 use crate::plugins::hud::party::model::effective_setup;
 use crate::plugins::hud::party::ui::PartyWindowRequest;
 use crate::plugins::hud::party_matching::auto::{AutoQueue, Wish};
 use crate::plugins::hud::party_matching::model::{
-    ask_next, MatchDialog, MatchForm, PartyMatchState, NO_RESULT, NO_TITLE,
+    ask_next, is_open, MatchDialog, MatchForm, PartyMatchState, HIGHEST_LEVEL, NO_RESULT, NO_TITLE,
+    PURPOSES, WRONG_LEVELS,
 };
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
@@ -82,34 +90,54 @@ const SECTION_FRAME_W: f32 = 287.0;
 const SECTION_FRAME_H: f32 = 38.0;
 /// Auto's third section is taller — it holds two radio groups, not two statics.
 const AUTO_SECTION3_H: f32 = 72.0;
-/// Its two pairs of radios sit 2 px in, 20 px apart, and a label has 20 px for the dot and 100
-/// for its words [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnCreate].
-const MODE_INSET: f32 = 2.0;
+/// It holds two boxes, each with a pair of radios 20 px apart
+/// [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnCreate].
+const MODE_BOXES: [(f32, f32, f32, f32); 2] =
+    [(23.0, 222.0, 128.0, 52.0), (160.0, 222.0, 128.0, 52.0)];
+const MODE_AT: [(f32, f32); 2] = [(30.0, 231.0), (167.0, 231.0)];
 const MODE_PITCH: f32 = 20.0;
-const MODE_W: f32 = 120.0;
 const CAPTION_RECT: (f32, f32, f32, f32) = (23.0, 0.0, 87.0, 11.0);
-const GROUP_RECT: (f32, f32, f32, f32) = (30.0, 77.0, 272.0, 16.0);
 
-/// Register section 2: the two level fields. `Min.`'s label and edit are
-/// authored; `Max.`'s rects are not, so they mirror the pair at the same offset
-/// — stated rather than presented as transcribed.
-const LEVEL_MIN_LABEL: (f32, f32, f32, f32) = (23.0, 154.0, 32.0, 11.0);
-const LEVEL_MIN_FIELD: (f32, f32, f32, f32) = (80.0, 152.0, 66.0, 15.0);
-const LEVEL_MAX_LABEL: (f32, f32, f32, f32) = (155.0, 154.0, 32.0, 11.0);
-const LEVEL_MAX_FIELD: (f32, f32, f32, f32) = (212.0, 152.0, 66.0, 15.0);
+/// The dot of a radio, and where the words of one stand beside it and how wide
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnCreate, CIFPartyMatchAuto::OnCreate].
+const DOT: f32 = 16.0;
+const CHOICE_WORDS: (f32, f32) = (22.0, 100.0);
+const RACE_WORDS: (f32, f32) = (22.0, 68.0);
+const MODE_WORDS: (f32, f32) = (20.0, 100.0);
+/// **Ours**: the original sets the four purposes in one row at 30,77, 66 px apart, where the
+/// words of the English textdata run into one another. Two rows of two hold them.
+const PURPOSE_AT: [(f32, f32); 4] = [(30.0, 69.0), (30.0, 85.0), (167.0, 69.0), (167.0, 85.0)];
+const RACE_AT: (f32, f32) = (30.0, 150.0);
+const RACE_PITCH: f32 = 91.0;
+
+/// Register section 2, for the lowest level and the highest: the words, the trim of the field,
+/// its ground, and the field itself.
+const LEVEL_LABELS: [(f32, f32, f32, f32); 2] =
+    [(23.0, 154.0, 32.0, 11.0), (161.0, 154.0, 32.0, 11.0)];
+const LEVEL_TRIMS: [(f32, f32, f32, f32); 2] =
+    [(62.0, 149.0, 90.0, 20.0), (200.0, 149.0, 90.0, 20.0)];
+const LEVEL_GROUNDS: [(f32, f32, f32, f32); 2] =
+    [(66.0, 153.0, 82.0, 12.0), (204.0, 153.0, 82.0, 12.0)];
+const LEVEL_FIELDS: [(f32, f32, f32, f32); 2] =
+    [(80.0, 152.0, 66.0, 15.0), (218.0, 152.0, 66.0, 15.0)];
+/// How many characters the fields take
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnCreate].
+const LONGEST_LEVEL: usize = 3;
+const LONGEST_TITLE: usize = 50;
 
 /// Register section 3 — two diamonds and two statics, no input control: the
 /// mode is chosen in `ifsetpartymode`, not here. Read-only is not fixed,
 /// though; the labels follow the byte (see [`sharing_labels`]).
 const EXP_DECO: (f32, f32, f32, f32) = (22.0, 226.0, 12.0, 12.0);
 const EXP_TEXT: (f32, f32, f32, f32) = (40.0, 226.0, 120.0, 11.0);
-const ITEM_DECO: (f32, f32, f32, f32) = (160.0, 226.0, 12.0, 12.0);
-const ITEM_TEXT: (f32, f32, f32, f32) = (178.0, 226.0, 120.0, 11.0);
+const ITEM_DECO: (f32, f32, f32, f32) = (159.0, 226.0, 12.0, 12.0);
+const ITEM_TEXT: (f32, f32, f32, f32) = (177.0, 226.0, 120.0, 11.0);
 
 /// Register section 4 — the title.
 const TITLE_CAPTION: (f32, f32, f32, f32) = (22.0, 266.0, 142.0, 11.0);
 const TITLE_FRAME: (f32, f32, f32, f32) = (12.0, 283.0, 287.0, 25.0);
-const TITLE_FIELD: (f32, f32, f32, f32) = (16.0, 287.0, 279.0, 17.0);
+const TITLE_GROUND: (f32, f32, f32, f32) = (16.0, 287.0, 279.0, 17.0);
+const TITLE_FIELD: (f32, f32, f32, f32) = (19.0, 288.0, 273.0, 15.0);
 
 const REGISTER_OK: (f32, f32, f32, f32) = (72.0, 329.0, 76.0, 24.0);
 const REGISTER_CANCEL: (f32, f32, f32, f32) = (167.0, 329.0, 76.0, 24.0);
@@ -153,6 +181,10 @@ const PROGRESS_BAR: (f32, f32, f32, f32) = (35.0, 104.0, 296.0, 12.0);
 pub(crate) const PROGRESS_TIMEOUT_SECS: f32 = 30.0;
 
 const LABEL_COLOR: Color = Color::srgb_u8(239, 218, 164);
+/// The words of a purpose that the suit does not allow
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnCreate].
+const CLOSED_COLOR: Color = Color::srgb_u8(0x99, 0x99, 0x99);
+const FIELD_GROUND: &str = "media://interface/ifcommon/bg_tile/com_bg_tile_e.ddj";
 
 #[derive(Component)]
 pub struct MatchDialogRoot;
@@ -223,12 +255,16 @@ impl FormChoice {
 #[derive(Component)]
 pub struct RadioDot(FormChoice);
 
-/// The register dialog's party-title input, so Register-OK can read it back.
-#[derive(Component)]
-struct PartyTitleInput;
+/// A field of the register dialog, for its OK to read.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum FormField {
+    LevelMin,
+    LevelMax,
+    Title,
+}
 
-/// Vertically centres the 12px title text in the 17px field.
-const TITLE_PAD_TOP: f32 = 2.5;
+/// Sets the 12 px text into the middle of the 15 px field.
+const FIELD_PAD_TOP: f32 = 1.5;
 
 /// The register dialog's read-only sharing row, made clickable.
 ///
@@ -445,28 +481,6 @@ pub fn refresh_join_progress(
     }
 }
 
-/// The three purposes the corpus actually names. `Quest` (wire value 1) is
-/// deliberately absent: no "Quest" string exists anywhere in textuisystem while
-/// two independent spec sources give the constant, so the conflict is left
-/// unresolved rather than papered over with an invented label.
-const PURPOSES: [(u8, &str, &str); 3] = [
-    (
-        PARTY_PURPOSE_HUNTING,
-        "UIIT_CTL_PARTYMATCH_PSEARCH_OBJECT_HUNT",
-        "Hunting",
-    ),
-    (
-        PARTY_PURPOSE_TRADER,
-        "UIIT_CTL_PARTYMATCH_PSEARCH_OBJECT_TRADE",
-        "Trade",
-    ),
-    (
-        PARTY_PURPOSE_THIEF,
-        "UIIT_CTL_PARTYMATCH_RECORD_OBJECT_THIEF",
-        "Thief Union",
-    ),
-];
-
 /// The `(key, fallback)` pair each half of the register dialog's section 3
 /// renders, chosen by the sharing byte.
 ///
@@ -509,6 +523,37 @@ fn default_title(purpose: u8, ui_strings: &ClientUiStrings) -> String {
     ui_strings.get_message_or(key, english)
 }
 
+/// A field for one line of up to `longest` characters, with `text` in it to type over.
+fn form_field(
+    fonts: &FontAssets,
+    rect: (f32, f32, f32, f32),
+    text: String,
+    longest: usize,
+    s: f32,
+) -> impl Bundle {
+    let mut node = abs_node(rect, s);
+    node.padding = UiRect::top(Val::Px(FIELD_PAD_TOP * s));
+    (
+        TextInput,
+        SelectAllOnFocus,
+        EditableText {
+            visible_lines: Some(1.0),
+            allow_newlines: false,
+            max_characters: Some(longest),
+            ..EditableText::new(text)
+        },
+        text_font(fonts, s),
+        LineHeight::Px(text_px(font_index_px(0), s)),
+        TextColor(Color::WHITE),
+        TargetColor(Srgba::WHITE),
+        TextCursorStyle {
+            color: Color::WHITE,
+            ..default()
+        },
+        node,
+    )
+}
+
 fn build_register(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -538,41 +583,39 @@ fn build_register(
     spawn_purpose_group(plate, asset_server, fonts, ui_strings, &state.form, s);
 
     // Section 2 — the level range.
-    for (label_rect, field_rect, key, fallback, value) in [
-        (
-            LEVEL_MIN_LABEL,
-            LEVEL_MIN_FIELD,
-            "UIIT_CTL_PARTYMATCH_RECORD_LIMITLEVEL_MIN",
-            "Min.",
-            state.form.level_min,
-        ),
-        (
-            LEVEL_MAX_LABEL,
-            LEVEL_MAX_FIELD,
-            "UIIT_CTL_PARTYMATCH_RECORD_LIMITLEVEL_MAX",
-            "Max.",
-            state.form.level_max,
-        ),
-    ] {
+    let labels = [
+        ("UIIT_CTL_PARTYMATCH_RECORD_LIMITLEVEL_MIN", "Min."),
+        ("UIIT_CTL_PARTYMATCH_RECORD_LIMITLEVEL_MAX", "Max."),
+    ];
+    let levels = [
+        (FormField::LevelMin, state.form.level_min),
+        (FormField::LevelMax, state.form.level_max),
+    ];
+    for (index, (key, fallback)) in labels.into_iter().enumerate() {
+        let (part, level) = levels[index];
         plate.spawn((
             Text::new(ui_strings.get_or(key, fallback)),
-            TextColor(LABEL_COLOR),
-            text_line(fonts, 0, Justify::Right, label_rect),
-        ));
-        plate.spawn((
-            abs_node(field_rect, s),
-            ImageNode {
-                image: asset_server.load(format!("{ART_COMMON}bg_tile/com_bg_tile_e.ddj")),
-                image_mode: NodeImageMode::Stretch,
-                ..default()
-            },
-            Pickable::IGNORE,
-        ));
-        plate.spawn((
-            Text::new(value.to_string()),
             TextColor(Color::WHITE),
-            text_line(fonts, 0, Justify::Center, field_rect),
+            text_line(fonts, 0, Justify::Right, LEVEL_LABELS[index]),
         ));
+        spawn_blacksquare(plate, asset_server, LEVEL_TRIMS[index], s);
+        plate.spawn(tiles(asset_server, LEVEL_GROUNDS[index], s, FIELD_GROUND));
+        let field = form_field(
+            fonts,
+            LEVEL_FIELDS[index],
+            level.to_string(),
+            LONGEST_LEVEL,
+            s,
+        );
+        plate
+            .spawn((
+                part,
+                field,
+                TabIndex(index as i32),
+                TextLayout::justify(Justify::Right),
+                EditableTextFilter::new(|c: char| c.is_ascii_digit()),
+            ))
+            .observe(keep_level);
     }
 
     // Section 3 — the sharing mode, two diamonds and two lines. The data declares
@@ -593,7 +636,7 @@ fn build_register(
         plate.spawn((
             SharingLine(line),
             Text::default(),
-            TextColor(LABEL_COLOR),
+            TextColor(Color::WHITE),
             text_line(fonts, 0, Justify::Left, text_rect),
         ));
     }
@@ -648,36 +691,12 @@ fn build_register(
     } else {
         default_title(state.form.purpose, ui_strings)
     };
-    // A real input, not a readout. This was a plain `Text`, so the party title
-    // could never be typed — which also made the Change-entry flow untestable,
-    // since there was nothing to edit. The component set is the one
-    // `ui_v2::widgets::text_input` defines; that helper is a BSN scene and this
-    // dialog is built with `commands.spawn`, so the components go on directly
-    // rather than through it, and the *set* is what must not diverge.
-    let mut field = abs_node(TITLE_FIELD, s);
-    field.padding = UiRect::top(Val::Px(TITLE_PAD_TOP * s));
+    plate.spawn(tiles(asset_server, TITLE_GROUND, s, FIELD_GROUND));
     plate.spawn((
-        PartyTitleInput,
-        TextInput,
-        // `EditableText` owns its own buffer, so the seed goes through `new`
-        // — a `Text` component alongside it would render nothing and the field
-        // would open blank on Change. This is what pre-fills the entry being
-        // edited (`MatchAction::Modify` has always seeded `state.form.title`).
-        EditableText {
-            visible_lines: Some(1.0),
-            allow_newlines: false,
-            ..EditableText::new(title)
-        },
-        text_font(fonts, s),
-        LineHeight::Px(text_px(font_index_px(0), s)),
-        TextColor(Color::WHITE),
-        TargetColor(Srgba::WHITE),
-        TextCursorStyle {
-            color: Color::WHITE,
-            ..default()
-        },
-        TabIndex(0),
-        field,
+        FormField::Title,
+        form_field(fonts, TITLE_FIELD, title, LONGEST_TITLE, s),
+        TabIndex(2),
+        AutoFocus,
     ));
 
     let ok_key = if editing {
@@ -745,54 +764,60 @@ fn build_auto(
         ("UIIT_CTL_PARTYMATCH_AUTOMATCH_RACE_EU", "EUR", Some(1)),
         ("UIIT_CTL_PARTYMATCH_AUTOMATCH_RACE_ANYTHING", "Open", None),
     ];
-    for (index, (key, fallback, value)) in races.iter().enumerate() {
-        let rect = (
-            GROUP_RECT.0 + index as f32 * 90.0,
-            150.0,
-            88.0,
-            GROUP_RECT.3,
-        );
-        let label = ui_strings.get_or(key, fallback);
-        let choice = FormChoice::Race(*value);
+    for (index, (key, fallback, race)) in races.into_iter().enumerate() {
         spawn_radio(
             plate,
             asset_server,
             fonts,
-            rect,
-            label,
-            choice,
+            (RACE_AT.0 + index as f32 * RACE_PITCH, RACE_AT.1),
+            RACE_WORDS,
+            ui_strings.get_or(key, fallback),
+            FormChoice::Race(race),
             &state.form,
             s,
         );
     }
 
     // Section 3 — what the party has to share, a pair of radios for the experience and a pair for
-    // the items, one over the other [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnCreate]. The data
-    // of this dialog is not at hand, so the pairs stand where the register dialog sets the two
-    // lines of its third section.
+    // the items, one over the other [F OpenVSRO, e404152d5: CIFPartyMatchAuto::OnCreate].
+    for rect in MODE_BOXES {
+        plate.spawn((
+            abs_node(rect, s),
+            ImageNode {
+                image: asset_server.load("media://interface/messagebox/msgbox_blackbox_03.ddj"),
+                image_mode: NodeImageMode::Stretch,
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    }
     let [exp_shared, item_shared] =
         sharing_labels(PartySetup::EXP_SHARED | PartySetup::ITEM_SHARED);
     let [exp_own, item_own] = sharing_labels(0);
     let modes = [
-        (EXP_DECO.0, FormChoice::ExpShared(true), exp_shared),
-        (EXP_DECO.0, FormChoice::ExpShared(false), exp_own),
-        (ITEM_DECO.0, FormChoice::ItemShared(true), item_shared),
-        (ITEM_DECO.0, FormChoice::ItemShared(false), item_own),
+        [
+            (FormChoice::ExpShared(true), exp_shared),
+            (FormChoice::ExpShared(false), exp_own),
+        ],
+        [
+            (FormChoice::ItemShared(true), item_shared),
+            (FormChoice::ItemShared(false), item_own),
+        ],
     ];
-    for (index, (x, choice, (key, fallback))) in modes.into_iter().enumerate() {
-        let y = EXP_DECO.1 + MODE_INSET + (index % 2) as f32 * MODE_PITCH;
-        let rect = (x + MODE_INSET, y, MODE_W, GROUP_RECT.3);
-        let label = ui_strings.get_or(key, fallback);
-        spawn_radio(
-            plate,
-            asset_server,
-            fonts,
-            rect,
-            label,
-            choice,
-            &state.form,
-            s,
-        );
+    for ((x, y), pair) in MODE_AT.into_iter().zip(modes) {
+        for (row, (choice, (key, fallback))) in pair.into_iter().enumerate() {
+            spawn_radio(
+                plate,
+                asset_server,
+                fonts,
+                (x, y + row as f32 * MODE_PITCH),
+                MODE_WORDS,
+                ui_strings.get_or(key, fallback),
+                choice,
+                &state.form,
+                s,
+            );
+        }
     }
 
     spawn_footer(
@@ -1077,7 +1102,7 @@ fn spawn_section(
     );
 }
 
-/// The purpose radio group: one container block in the data, three options.
+/// The four purposes.
 fn spawn_purpose_group(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
@@ -1086,37 +1111,51 @@ fn spawn_purpose_group(
     form: &MatchForm,
     s: f32,
 ) {
-    for (index, (value, key, fallback)) in PURPOSES.iter().enumerate() {
-        let rect = (
-            GROUP_RECT.0 + index as f32 * 90.0,
-            GROUP_RECT.1,
-            88.0,
-            GROUP_RECT.3,
-        );
+    for (purpose, ((key, fallback), at)) in (0..).zip(PURPOSES.into_iter().zip(PURPOSE_AT)) {
         let label = ui_strings.get_or(key, fallback);
-        let choice = FormChoice::Purpose(*value);
-        spawn_radio(plate, asset_server, fonts, rect, label, choice, form, s);
+        let choice = FormChoice::Purpose(purpose);
+        spawn_radio(
+            plate,
+            asset_server,
+            fonts,
+            at,
+            CHOICE_WORDS,
+            label,
+            choice,
+            form,
+            s,
+        );
     }
 }
 
-/// One radio: a button that holds its dot and its label, and picks `choice` in the form.
+/// One radio: a button that holds its dot and its words, and picks `choice` in the form. A
+/// purpose that the suit does not allow stands there grey and cannot be pressed.
 #[allow(clippy::too_many_arguments)]
 fn spawn_radio(
     plate: &mut RelatedSpawnerCommands<ChildOf>,
     asset_server: &AssetServer,
     fonts: &FontAssets,
-    rect: (f32, f32, f32, f32),
+    (x, y): (f32, f32),
+    (words_x, words_w): (f32, f32),
     label: &str,
     choice: FormChoice,
     form: &MatchForm,
     s: f32,
 ) {
-    let mut entity = plate.spawn((choice, Button, Hovered::default(), abs_node(rect, s)));
+    let node = abs_node((x, y, words_x + words_w, DOT), s);
+    let mut entity = plate.spawn((choice, Button, Hovered::default(), node));
+    let open = match choice {
+        FormChoice::Purpose(purpose) => is_open(purpose, form.suit),
+        _ => true,
+    };
+    if !open {
+        entity.insert(InteractionDisabled);
+    }
     entity.observe(on_form_choice);
     entity.with_children(|row| {
         row.spawn((
             RadioDot(choice),
-            abs_node((0.0, 0.0, 16.0, 16.0), s),
+            abs_node((0.0, 0.0, DOT, DOT), s),
             ImageNode {
                 image: asset_server.load(radio_art(choice.is_picked(form))),
                 image_mode: NodeImageMode::Stretch,
@@ -1126,8 +1165,8 @@ fn spawn_radio(
         ));
         row.spawn((
             Text::new(label),
-            TextColor(Color::WHITE),
-            text_line(fonts, 0, Justify::Left, (20.0, 0.0, rect.2 - 20.0, rect.3)),
+            TextColor(if open { Color::WHITE } else { CLOSED_COLOR }),
+            text_line(fonts, 0, Justify::Left, (words_x, 3.0, words_w, 12.0)),
         ));
     });
 }
@@ -1193,14 +1232,52 @@ fn on_open_party_mode(_: On<Activate>, mut requests: MessageWriter<PartyWindowRe
     requests.write(PartyWindowRequest::Setting);
 }
 
+/// Another purpose brings its own title into the field
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnPurposeChanged].
 fn on_form_choice(
     activate: On<Activate>,
     choices: Query<&FormChoice>,
     mut state: ResMut<PartyMatchState>,
+    mut fields: Query<(&FormField, &mut EditableText)>,
+    tables: Res<Tables>,
 ) {
-    if let Ok(choice) = choices.get(activate.entity) {
-        choice.pick(&mut state.form);
+    let Ok(choice) = choices.get(activate.entity) else {
+        return;
+    };
+    choice.pick(&mut state.form);
+    let FormChoice::Purpose(purpose) = *choice else {
+        return;
+    };
+    let mut fields = fields.iter_mut();
+    if let Some((_, mut title)) = fields.find(|(field, _)| **field == FormField::Title) {
+        let text = default_title(purpose, &tables.ui_strings);
+        title.queue_edit(TextEdit::SelectAll);
+        title.queue_edit(TextEdit::Insert(text.into()));
     }
+}
+
+/// A level above the highest becomes the highest, and 0 the lowest. An empty field stays empty
+/// [F OpenVSRO, e404152d5: CIFEdit::SetClampToMax].
+fn keep_level(change: On<TextEditChange>, mut fields: Query<&mut EditableText>) {
+    if let Ok(mut field) = fields.get_mut(change.event_target()) {
+        if read_number(field.reborrow(), HIGHEST_LEVEL.into()) == Some(0) {
+            write_number(&mut field, 1);
+        }
+    }
+}
+
+/// `form` as the fields say it. An empty level counts as 0
+/// [F OpenVSRO, e404152d5: CIFPartyMatchRegister::OnRegisterButton].
+fn typed_form(mut form: MatchForm, fields: &Query<(&FormField, &EditableText)>) -> MatchForm {
+    for (field, text) in fields {
+        let typed = text.value().to_string();
+        match field {
+            FormField::LevelMin => form.level_min = typed.parse().unwrap_or(0),
+            FormField::LevelMax => form.level_max = typed.parse().unwrap_or(0),
+            FormField::Title => form.title = typed.trim().to_string(),
+        }
+    }
+    form
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1213,7 +1290,7 @@ fn on_dialog_button(
     // does, and the headless netcheck harness builds neither resource.
     roster: Option<Res<PartyRoster>>,
     pending: Option<Res<PartyCreateSetup>>,
-    title: Query<&EditableText, With<PartyTitleInput>>,
+    fields: Query<(&FormField, &EditableText)>,
     tables: Res<Tables>,
     progress: Option<Res<PlayerProgress>>,
     mut log: Option<ResMut<SystemMessageLog>>,
@@ -1228,20 +1305,15 @@ fn on_dialog_button(
                 MatchDialog::Register { editing } => *editing,
                 _ => None,
             };
-            // Take the title from the field the player typed into, not from
-            // the form snapshot: the field owns the live value and the form
-            // only ever held the seed. Persisted back so a re-opened dialog
-            // (or a Change on the same entry) shows what was entered.
-            if let Ok(input) = title.single() {
-                let typed = input.value().to_string().trim().to_string();
-                if state.form.title != typed {
-                    state.form.title = typed;
-                }
-            }
-            let form = state.form.clone();
+            let form = typed_form(state.form.clone(), &fields);
+            let wrong = if form.level_min == 0 || form.level_min > form.level_max {
+                Some(WRONG_LEVELS)
+            } else {
+                form.title.is_empty().then_some(NO_TITLE)
+            };
             // The dialog stays up, as in the original, and nothing goes out.
-            if form.title.is_empty() {
-                report_of(&mut log, Some(ui_strings), NO_TITLE, &[]);
+            if let Some(wrong) = wrong {
+                report_of(&mut log, Some(ui_strings), wrong, &[]);
                 return;
             }
             let setup = effective_setup(
@@ -1317,6 +1389,9 @@ mod tests {
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::net::out::queued;
     use crate::plugins::hud::party_matching::model::AUTO_PROGRESS;
+    use crate::plugins::hud::window_smoke::{hud_app, layout_app};
+    use bevy::input_focus::InputFocus;
+    use packets::agent::job::Job;
     use packets::agent::party::{PartyData, PartyMatchEntry, PartyMemberCore, PartyMemberMask};
 
     /// The numbers of the keys do not follow the order of the purposes.
@@ -1338,29 +1413,128 @@ mod tests {
         assert_eq!(titles, ["one", "two", "three", "four"]);
     }
 
-    /// A party without a title is not put up: the player is told, and nothing goes out.
+    /// The register dialog's OK on these fields: what goes out, and what the log says.
+    fn registered(fields: [&str; 3]) -> (Vec<(u16, Vec<u8>)>, Vec<String>) {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .init_resource::<SystemMessageLog>()
+            .init_resource::<Tables>();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+        let parts = [FormField::LevelMin, FormField::LevelMax, FormField::Title];
+        for (part, typed) in parts.into_iter().zip(fields) {
+            app.world_mut().spawn((part, EditableText::new(typed)));
+        }
+        let ok = app
+            .world_mut()
+            .spawn(DialogButton::RegisterOk)
+            .observe(on_dialog_button)
+            .id();
+        app.world_mut().trigger(Activate { entity: ok });
+        let log = app.world().resource::<SystemMessageLog>();
+        let said = log.iter().map(|line| line.text.clone()).collect();
+        (queued::<AgentConnection>(app.world_mut()), said)
+    }
+
+    /// The party goes on the board with the levels and the title that stand in the fields.
     #[test]
-    fn a_party_without_a_title_is_not_put_up() {
-        let pressed = |typed: &str| {
-            let mut app = App::new();
-            app.init_resource::<PartyMatchState>()
-                .init_resource::<SystemMessageLog>()
-                .init_resource::<Tables>();
-            let (connection, _peer) = SilkroadConnection::loopback();
-            app.world_mut().spawn((connection, AgentConnection));
-            let field = (PartyTitleInput, EditableText::new(typed));
-            app.world_mut().spawn(field);
-            let ok = app
-                .world_mut()
-                .spawn(DialogButton::RegisterOk)
-                .observe(on_dialog_button)
-                .id();
-            app.world_mut().trigger(Activate { entity: ok });
-            let told = app.world().resource::<SystemMessageLog>().len();
-            (queued::<AgentConnection>(app.world_mut()).len(), told)
+    fn a_party_is_put_up_as_the_fields_say() {
+        let (sent, said) = registered(["10", "80", " Hunt "]);
+        let [(0x7069, body)] = &sent[..] else {
+            panic!("{sent:?}");
         };
-        assert_eq!(pressed(" "), (0, 1));
-        assert_eq!(pressed("Hunt"), (1, 0));
+        assert!(body.ends_with(b"\x0a\x50\x04\x00Hunt"), "{body:?}");
+        assert!(said.is_empty(), "{said:?}");
+    }
+
+    /// Levels that do not fit together and a missing title are told, the levels first, and
+    /// nothing goes out. An empty level is one that does not fit.
+    #[test]
+    fn a_party_with_wrong_fields_is_not_put_up() {
+        for (fields, line) in [
+            (["", "80", ""], WRONG_LEVELS.1),
+            (["10", "", "Hunt"], WRONG_LEVELS.1),
+            (["80", "10", "Hunt"], WRONG_LEVELS.1),
+            (["10", "80", " "], NO_TITLE.1),
+        ] {
+            let (sent, said) = registered(fields);
+            assert!(sent.is_empty(), "{fields:?}");
+            assert_eq!(said, [line], "{fields:?}");
+        }
+    }
+
+    /// The app has no font, and without one parley selects nothing: the edits are what there is
+    /// to look at, not the text they leave.
+    #[test]
+    fn a_level_stays_between_the_lowest_and_the_highest() {
+        let (mut app, _) = layout_app(UVec2::new(1440, 900));
+        let becomes = |level: &str| vec![TextEdit::SelectAll, TextEdit::Insert(level.into())];
+        for (typed, edits) in [
+            ("1", vec![]),
+            ("110", vec![]),
+            ("111", becomes("110")),
+            ("0", becomes("1")),
+        ] {
+            let mut text = EditableText::default();
+            text.queue_edit(TextEdit::Insert(typed.into()));
+            let field = app.world_mut().spawn(text).observe(keep_level).id();
+            app.update();
+            let text = app.world().get::<EditableText>(field).unwrap();
+            assert_eq!(text.pending_edits, edits, "{typed}");
+            app.world_mut().despawn(field);
+        }
+    }
+
+    /// In either dialog a trader has the trade and can press no other purpose.
+    #[test]
+    fn a_purpose_that_the_suit_closes_cannot_be_pressed() {
+        let mut app = hud_app();
+        let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+        state.form = MatchForm::new(Some(Job::Trader));
+        let others = [
+            PARTY_PURPOSE_HUNTING,
+            PARTY_PURPOSE_QUEST,
+            PARTY_PURPOSE_THIEF,
+        ];
+        for dialog in [MatchDialog::Auto, MatchDialog::Register { editing: None }] {
+            app.world_mut().resource_mut::<PartyMatchState>().dialog = dialog;
+            app.update();
+            let world = app.world_mut();
+            let mut closed = world.query_filtered::<&FormChoice, With<InteractionDisabled>>();
+            let closed: Vec<FormChoice> = closed.iter(world).copied().collect();
+            assert_eq!(closed, others.map(FormChoice::Purpose));
+        }
+    }
+
+    /// What a player types first is the title.
+    #[test]
+    fn a_new_party_opens_on_its_title() {
+        let mut app = hud_app();
+        let mut state = app.world_mut().resource_mut::<PartyMatchState>();
+        state.dialog = MatchDialog::Register { editing: None };
+        app.update();
+        let world = app.world();
+        let focus = world.resource::<InputFocus>().get();
+        let field = focus.and_then(|field| world.get::<FormField>(field));
+        assert_eq!(field, Some(&FormField::Title));
+    }
+
+    /// Another purpose brings its own title, whatever stands in the field.
+    #[test]
+    fn another_purpose_brings_its_own_title() {
+        let mut app = App::new();
+        app.init_resource::<PartyMatchState>()
+            .init_resource::<Tables>();
+        let world = app.world_mut();
+        let field = world.spawn((FormField::Title, EditableText::default())).id();
+        let quest = FormChoice::Purpose(PARTY_PURPOSE_QUEST);
+        let radio = world.spawn(quest).observe(on_form_choice).id();
+        world.trigger(Activate { entity: radio });
+        let title = world.get::<EditableText>(field).unwrap();
+        let typed = TextEdit::Insert("Let's do quests!".into());
+        assert_eq!(title.pending_edits, [TextEdit::SelectAll, typed]);
+        let form = &world.resource::<PartyMatchState>().form;
+        assert_eq!(form.purpose, PARTY_PURPOSE_QUEST);
     }
 
     fn roster_with(setup: u8) -> PartyRoster {
@@ -1580,22 +1754,13 @@ mod tests {
         assert_ne!(AUTO_OK.1, REGISTER_OK.1);
     }
 
-    /// Only the purposes the corpus names are offered. `Quest` (wire 1) has no
-    /// string anywhere, so it is not given an invented label.
-    #[test]
-    fn only_the_named_purposes_are_offered() {
-        assert_eq!(PURPOSES.len(), 3);
-        assert!(!PURPOSES
-            .iter()
-            .any(|(value, ..)| *value == packets::agent::party::PARTY_PURPOSE_QUEST));
-    }
-
     /// A radio picks its value of the form, and of its group it is the only one picked then.
     #[test]
     fn a_radio_is_the_only_one_of_its_group_that_is_picked() {
         let groups: [&[FormChoice]; 4] = [
             &[
                 FormChoice::Purpose(PARTY_PURPOSE_HUNTING),
+                FormChoice::Purpose(PARTY_PURPOSE_QUEST),
                 FormChoice::Purpose(PARTY_PURPOSE_TRADER),
                 FormChoice::Purpose(PARTY_PURPOSE_THIEF),
             ],
