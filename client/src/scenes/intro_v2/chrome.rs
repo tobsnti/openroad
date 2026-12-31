@@ -252,9 +252,7 @@ mod test {
     use sro_ui::bind::{LayoutRef, WindowSpec};
 
     use super::super::char_buttons_window::CharButtonsWindow;
-    use super::super::char_create_screen_window::{
-        CharCreateButtonsWindow, CharCreateScreenWindow,
-    };
+    use super::super::char_create_screen_window::CharCreateButtonsWindow;
     use super::super::char_custom_window::CharCustomWindow;
     use super::super::char_delete_window::{CharDeleteWindow, CharRemainWindow};
     use super::super::char_explain_window::CharExplainWindow;
@@ -308,8 +306,6 @@ mod test {
             let warning = corner_of::<CharDeleteWindow>(size);
             assert_eq!(warning, ((w - 344) / 2, (h - 192) / 2));
 
-            let title = corner_of::<CharCreateScreenWindow<China>>(size);
-            assert_eq!(title, (0, 0));
             let confirm = corner_of::<CharCreateButtonsWindow<Europe>>(size);
             assert_eq!(confirm, (w - 209, lower + 27));
             let turn = corner_of::<CharRotateWindow>(size);

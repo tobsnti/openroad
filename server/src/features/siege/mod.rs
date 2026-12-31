@@ -18,6 +18,7 @@ mod auras;
 mod build;
 mod calendar;
 mod cave;
+mod deeds;
 mod flags;
 mod forge;
 mod guards;
@@ -25,6 +26,7 @@ mod helpers;
 mod officers;
 mod portal;
 mod ranks;
+mod reward;
 mod rise;
 mod structures;
 mod tables;
@@ -61,6 +63,7 @@ pub(crate) fn register(r: &mut Registrar) {
     taxes::register(r);
     war::register(r);
     ranks::register(r);
+    deeds::register(r);
 }
 
 /// By the fortresses' ids. One that nobody holds has no entry.

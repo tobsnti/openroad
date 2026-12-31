@@ -96,10 +96,7 @@ fn think(world: &mut World) {
 /// others sleep and cost nothing: the AI's cost follows the characters, not
 /// the monsters of the user's data.
 fn awake(world: &World) -> Awake {
-    let players = world.players();
-    let at = players.map(|(uid, player)| (sight::square(player.character.position), uid));
-    let mut characters: Vec<(Square, u32)> = at.collect();
-    characters.sort_unstable();
+    let mut characters: Vec<(Square, u32)> = world.players_by_square().collect();
     let regions = characters.chunk_by(|a, b| a.0.region == b.0.region);
     let regions = regions.map(|here| here[0].0.region);
     let mut near: Vec<Region> = regions.flat_map(|at| sight::within(at, NEAR)).collect();
