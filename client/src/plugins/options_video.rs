@@ -182,11 +182,9 @@ impl ConfigRow {
 enum Requirement {
     /// Nothing outside the key refuses it.
     Always,
-    /// The Detail step of Shadow Detail: shadow maps are drawn in PBR lighting
-    /// only (`map::setup_lighting` sets `shadow_maps_enabled: is_pbr &&
-    /// shadows.enabled`), and `render_mode: vanilla` — the faithful default —
-    /// is the mode that draws none. The circles under the characters do not
-    /// need it.
+    /// The Detail step of Shadow Detail: `render_mode: vanilla` — the faithful
+    /// default — draws no shadow maps (`RenderMode::casts_shadows`). The circles
+    /// under the characters do not need any.
     PbrLighting,
     /// Only the high water tier reflects anything: the low tier's material
     /// drops the whole reflection term (`map::water_material`), so there is
@@ -203,7 +201,7 @@ impl Requirement {
     fn met(self, config: &ClientConfig) -> bool {
         match self {
             Requirement::Always => true,
-            Requirement::PbrLighting => config.graphics.render_mode == RenderMode::Pbr,
+            Requirement::PbrLighting => config.graphics.render_mode.casts_shadows(),
             Requirement::HighWater => config.graphics.water.quality == WaterQuality::High,
             Requirement::BloomSwitch => config.graphics.bloom.enabled,
         }
@@ -529,7 +527,7 @@ const DETAIL_ROWS: [DetailRow; 13] = [
     // (`config_row_step`). Circle is `shadow_circle::place_circles`, read every
     // frame; Detail is the Sun's cascaded shadow maps, which
     // `environment::options::apply_shadow_detail_option` follows from `enabled`
-    // while the game runs. PBR mode only: vanilla has no dynamic shadows, which
+    // while the game runs. Not in vanilla, which has no dynamic shadows; that
     // is what `Requirement::PbrLighting` says for Detail.
     DetailRow {
         id: 1,
@@ -2356,12 +2354,15 @@ mod tests {
             "the row has to name the condition"
         );
 
-        config.graphics.render_mode = RenderMode::Pbr;
-        let text = config_row_text(1, &config, &strings).expect("Shadow Detail is config-backed");
-        assert_eq!(
-            text, "Detail",
-            "with the condition met the row is live and has nothing to note"
-        );
+        for mode in [RenderMode::Pbr, RenderMode::Hybrid] {
+            config.graphics.render_mode = mode;
+            let text =
+                config_row_text(1, &config, &strings).expect("Shadow Detail is config-backed");
+            assert_eq!(
+                text, "Detail",
+                "with the condition met the row is live and has nothing to note"
+            );
+        }
     }
 
     /// Nothing and Circle work in every mode, because the circles are drawn

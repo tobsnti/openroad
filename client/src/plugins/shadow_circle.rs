@@ -1,4 +1,5 @@
-//! The original's round shadow under the characters (`graphics.shadows.circle`).
+//! Which characters have a shadow, and the original's round one
+//! (`graphics.shadows.circle`).
 //!
 //! Idea: the move circle already drapes a textured grid over the walkable
 //! surface (`nav::decal`); a shadow is the same decal with the map's
@@ -12,19 +13,29 @@
 //! The circles give way while a light casts shadow maps: those shadow the
 //! characters themselves, and the original's detailed shadows replace the
 //! circles too.
+//!
+//! In the hybrid render mode the same ten cast into the Sun's shadow maps, and
+//! nothing else does: the shadow of the world is in the baked light already.
+//! Bevy's list of what each cascade draws is cut down to them ([`cast_chosen`]).
+//! `NotShadowCaster` on the world would do too, but it means "never in the way"
+//! to the camera (`camera::obstacle`) and the nameplates, and would have to
+//! come and go with the mode; the cut touches no mesh, and bounds the cost.
 
-use bevy::camera::visibility::NoFrustumCulling;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
+use bevy::camera::visibility::{CascadesVisibleEntities, NoFrustumCulling};
+use bevy::ecs::entity::EntityHashSet;
+use bevy::light::{NotShadowCaster, NotShadowReceiver, SimulationLightSystems};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
+use crate::plugins::config::graphics::RenderMode;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::environment::{EnvironmentSettings, Sun};
 use crate::plugins::nav::decal::{decal_grid, NavMeshDecal, FOLLOW_EPSILON};
 use crate::plugins::net::entities::CharacterRef;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
 
-/// How many characters get a circle [F OpenVSRO, 4999d7a2b].
+/// How many characters get a shadow [F OpenVSRO, 4999d7a2b].
 const CIRCLES: usize = 10;
 /// Added to the BCRadius for the circle's edge [F OpenVSRO, 4999d7a2b].
 const MARGIN: u32 = 5;
@@ -39,20 +50,35 @@ pub struct ShadowCirclePlugin;
 
 impl Plugin for ShadowCirclePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_circles).add_systems(
-            PostUpdate,
-            // After the characters moved in `Update`, before their transforms
-            // propagate: a circle stands where its character is drawn.
-            place_circles.before(TransformSystems::Propagate),
-        );
+        app.init_resource::<Shadowed>()
+            .add_systems(Startup, spawn_circles)
+            .add_systems(
+                PostUpdate,
+                (
+                    // After the characters moved in `Update`, before their transforms
+                    // propagate: a circle stands where its character is drawn.
+                    (choose, place_circles)
+                        .chain()
+                        .before(TransformSystems::Propagate),
+                    cast_chosen
+                        .run_if(|settings: Res<EnvironmentSettings>| {
+                            settings.mode == RenderMode::Hybrid
+                        })
+                        .after(SimulationLightSystems::CheckLightVisibility),
+                ),
+            );
     }
 }
+
+/// The characters that have a shadow in this frame, the nearest first.
+#[derive(Resource, Default)]
+struct Shadowed(Vec<Candidate>);
 
 /// One of the ten decals, and the character it lies under.
 #[derive(Component, Default)]
 struct ShadowCircle(Option<Entity>);
 
-/// A character that may get a circle: where it stands, and its BCRadius.
+/// A character that may get a shadow: where it stands, and its BCRadius.
 struct Candidate {
     entity: Entity,
     at: Vec3,
@@ -90,29 +116,12 @@ fn spawn_circles(
     }
 }
 
-/// Lays the circles under the characters [`nearest`] chooses, as [`assign`]
-/// shares them out. A circle that stays with its character follows real moves
-/// only (`FOLLOW_EPSILON`); one that comes to a character is laid at once,
-/// which also drapes it there.
-#[allow(clippy::type_complexity)]
-fn place_circles(
-    config: Res<ClientConfig>,
+/// Has [`nearest`] choose among the visible characters.
+fn choose(
     tables: Res<Tables>,
-    lights: Query<&DirectionalLight>,
-    player: Query<
-        (Entity, &Transform, &InheritedVisibility),
-        (With<Player>, Without<ShadowCircle>),
-    >,
-    others: Query<
-        (Entity, &Transform, &InheritedVisibility, &CharacterRef),
-        (Without<Player>, Without<ShadowCircle>),
-    >,
-    mut circles: Query<(
-        &mut ShadowCircle,
-        &mut NavMeshDecal,
-        &mut Transform,
-        &mut Visibility,
-    )>,
+    player: Query<(Entity, &Transform, &InheritedVisibility), With<Player>>,
+    others: Query<(Entity, &Transform, &InheritedVisibility, &CharacterRef), Without<Player>>,
+    mut shadowed: ResMut<Shadowed>,
     mut own_radius: Local<Option<u32>>,
 ) {
     // The player carries no row of the table yet. Every CHAR_* row has the
@@ -126,10 +135,8 @@ fn place_circles(
         });
     }
 
-    let shown =
-        config.graphics.shadows.circle && !lights.iter().any(|light| light.shadow_maps_enabled);
-    let chosen = match player.single() {
-        Ok((me, own, visible)) if shown => {
+    shadowed.0 = match player.single() {
+        Ok((me, own, visible)) => {
             let radius = |character: &CharacterRef| {
                 let row = tables.character_data.get(&(character.0 as i32));
                 row.map_or(0, |row| row.radius())
@@ -152,11 +159,31 @@ fn place_circles(
             }
             nearest(own.translation, candidates)
         }
-        _ => Vec::new(),
+        Err(_) => Vec::new(),
     };
+}
+
+/// Lays the circles under the chosen characters, as [`assign`] shares them out.
+/// A circle that stays with its character follows real moves only
+/// (`FOLLOW_EPSILON`); one that comes to a character is laid at once, which
+/// also drapes it there.
+fn place_circles(
+    config: Res<ClientConfig>,
+    lights: Query<&DirectionalLight>,
+    shadowed: Res<Shadowed>,
+    mut circles: Query<(
+        &mut ShadowCircle,
+        &mut NavMeshDecal,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let shown =
+        config.graphics.shadows.circle && !lights.iter().any(|light| light.shadow_maps_enabled);
+    let chosen: &[Candidate] = if shown { &shadowed.0 } else { &[] };
 
     let owners: Vec<Option<Entity>> = circles.iter().map(|(circle, ..)| circle.0).collect();
-    let slots = assign(&owners, &chosen);
+    let slots = assign(&owners, chosen);
     for ((mut circle, mut decal, mut transform, mut visibility), slot) in
         circles.iter_mut().zip(slots)
     {
@@ -175,6 +202,25 @@ fn place_circles(
             transform.translation = character.at;
         }
         visibility.set_if_neq(Visibility::Visible);
+    }
+}
+
+/// Leaves the chosen characters, with all they wear and hold, as the only
+/// casters in the Sun's shadow maps.
+fn cast_chosen(
+    shadowed: Res<Shadowed>,
+    children: Query<&Children>,
+    mut sun: Query<&mut CascadesVisibleEntities, With<Sun>>,
+) {
+    let casters: EntityHashSet = shadowed
+        .0
+        .iter()
+        .flat_map(|c| std::iter::once(c.entity).chain(children.iter_descendants(c.entity)))
+        .collect();
+    for mut cascades in &mut sun {
+        for cascade in cascades.entities.values_mut().flatten() {
+            cascade.entities.retain(|mesh| casters.contains(mesh));
+        }
     }
 }
 
@@ -211,6 +257,7 @@ fn assign(owners: &[Option<Entity>], chosen: &[Candidate]) -> Vec<Option<usize>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::camera::visibility::VisibleMeshEntities;
 
     /// The ten nearest to the player hold the places, in whatever order they
     /// come. The one without a radius holds its place without a circle, which
@@ -231,6 +278,36 @@ mod tests {
             .map(|c| c.at.x)
             .collect();
         assert_eq!(xs, [0.0, 10.0, 20.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0]);
+    }
+
+    /// The sword in a chosen character's hand casts; a house and a character
+    /// that was not chosen do not.
+    #[test]
+    fn only_the_chosen_cast_into_the_shadow_maps() {
+        let mut app = App::new();
+        app.add_systems(Update, cast_chosen);
+        let world = app.world_mut();
+        let [view, chosen, other, house] = [(); 4].map(|()| world.spawn_empty().id());
+        let hand = world.spawn(ChildOf(chosen)).id();
+        let sword = world.spawn(ChildOf(hand)).id();
+        world.insert_resource(Shadowed(vec![Candidate {
+            entity: chosen,
+            at: Vec3::ZERO,
+            radius: 4,
+        }]));
+        let mut cascades = CascadesVisibleEntities::default();
+        let seen = VisibleMeshEntities {
+            entities: vec![house, sword, other, chosen],
+        };
+        cascades.entities.insert(view, vec![seen.clone(), seen]);
+        let sun = world.spawn((Sun, cascades)).id();
+
+        app.update();
+
+        let cascades = app.world().get::<CascadesVisibleEntities>(sun).unwrap();
+        for cascade in &cascades.entities[&view] {
+            assert_eq!(cascade.entities, [sword, chosen]);
+        }
     }
 
     /// Two characters that trade places in the order keep their circles, a

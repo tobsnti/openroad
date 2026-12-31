@@ -12,10 +12,11 @@
 // written here — the sun's illuminance scalar stays owned by `apply_render_mode`, and
 // `DistanceFog` presence (insert/remove) stays owned by `dev/render_debug.rs`. The graphs
 // drive both lighting models: `EnvironmentSettings.mode` (`RenderMode`, hotkey N) switches
-// the full vanilla/PBR render mode — the baked terrain lightmap and the Sun's directional
+// the full render mode — the baked terrain lightmap and the Sun's directional
 // light + shadow maps themselves (vanilla disables both outright; PBR lights and shadows
-// everything — see `apply_render_mode`) — while the graph colors/fog/sky and the ambient
-// brightness apply identically in both modes. The hardcoded defaults survive only as the
+// everything; hybrid keeps the lightmap and shadows the characters — see
+// `apply_render_mode`) — while the graph colors/fog/sky and the ambient
+// brightness apply identically in every mode. The hardcoded defaults survive only as the
 // pre-load fallback (no envi asset / no active profile yet).
 
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ use crate::assets::m::block_splat_material::TerrainAmbientRatio;
 use crate::assets::m::JMXVMAPM;
 use crate::plugins::config::graphics::RenderMode;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::environment::celestial::{CelestialMaterials, CelestialPlugin};
 use crate::plugins::environment::daylight::Daylight;
 use crate::plugins::map::assets::MapsAssets;
@@ -142,21 +144,22 @@ impl TimeOfDay {
 #[derive(Resource, Reflect, InspectorOptions)]
 #[reflect(Resource, InspectorOptions)]
 pub struct EnvironmentSettings {
-    /// Vanilla/PBR render-mode switch. Seeded from `graphics.render_mode` at
+    /// Render-mode switch. Seeded from `graphics.render_mode` at
     /// startup (`seed_environment_settings_from_config`); hotkey N flips it
     /// live for the session without touching config. `Vanilla` = SRO-faithful
     /// — the baked terrain lightmap on, the Sun's directional light and
     /// shadow maps both off. `Pbr` = lightmap off, the Sun lit and casting
-    /// cascaded shadows from everything (`apply_render_mode`). The environment
-    /// graphs (colors, fog, sky, sun animation) and `ambient_brightness` apply
-    /// in both modes.
+    /// cascaded shadows from everything (`apply_render_mode`). `Hybrid` = the
+    /// lightmap on, and a Sun without light, fixed where the baked shadows have
+    /// it, casts them from the characters. The environment graphs (colors, fog,
+    /// sky, sun animation) and `ambient_brightness` apply in every mode.
     pub mode: RenderMode,
     /// -1 = follow the camera's region; otherwise forces this profile id.
     pub profile_override: i32,
     /// Rotate the sun's pitch with the time of day. While on, this overwrites the
     /// dev U/I light-rotation hotkeys every frame.
     pub animate_sun_direction: bool,
-    /// Ambient illuminance, in both render modes. SRO lights a surface with
+    /// Ambient illuminance, in every render mode. SRO lights a surface with
     /// `ambient + diffuse * N·L` (the sum in `sro_daylight.wesl`), both colors
     /// from the environment.ifo profile on one scale, so the data sets the
     /// ratio of ambient to sun. Bevy's diffuse term (`Fd_Burley`) divides the
@@ -616,9 +619,7 @@ impl Plugin for EnvironmentPlugin {
                     .run_if(in_state(GameState::Game))
                     // Inside a dungeon the per-block DOF fog/ambient replaces
                     // the ENVI region profiles (ADR-0008).
-                    .run_if(not(
-                        resource_exists::<crate::plugins::dungeon::ActiveDungeon>,
-                    ))
+                    .run_if(not(resource_exists::<ActiveDungeon>))
                     // `world_debug` wants static, untinted lighting to isolate
                     // terrain's own rendering cost — no day/night cycle, no
                     // per-region ambient/fog/sky/water color shifts. Skipping
@@ -648,11 +649,13 @@ impl Plugin for EnvironmentPlugin {
             // `graphics.effect_quality`.
             .add_systems(
                 Update,
-                options::apply_shadow_detail_option.run_if(
-                    bevy::ecs::schedule::common_conditions::resource_exists_and_changed::<
-                        ClientConfig,
-                    >,
-                ),
+                options::apply_shadow_detail_option
+                    .run_if(
+                        resource_exists_and_changed::<ClientConfig>
+                            .or_else(resource_added::<ActiveDungeon>)
+                            .or_else(resource_removed::<ActiveDungeon>),
+                    )
+                    .after(apply_render_mode),
             );
 
         // Dev-tools gate (config.yaml `dev_tools`, inserted in main() before
@@ -724,23 +727,34 @@ fn apply_view_fog_settings(
     }
 }
 
-/// The Sun entity's visibility in a render mode. Vanilla lights nothing with it, and a
+/// The Sun entity's visibility in a render mode. Vanilla needs nothing of it, and a
 /// hidden directional light is skipped by Bevy's light extraction, which takes the
 /// directional-light loop out of every lit fragment. The fog's sun in-scattering
 /// (`graphics.fog.sun_scattering`, 0 by default) needs the light, so it only shows in PBR.
 pub fn sun_visibility(mode: RenderMode) -> Visibility {
     match mode {
         RenderMode::Vanilla => Visibility::Hidden,
-        RenderMode::Pbr => Visibility::Inherited,
+        RenderMode::Pbr | RenderMode::Hybrid => Visibility::Inherited,
     }
 }
 
-/// Wires the vanilla/PBR switch (`EnvironmentSettings.mode`, hotkey N) directly to the
+/// The Sun's illuminance in a render mode. At 0 Bevy still renders its shadow maps, and
+/// adds nothing to what it falls on: in the hybrid mode the characters, the grass and the
+/// water stay as bright as in vanilla.
+pub fn sun_illuminance(mode: RenderMode) -> f32 {
+    match mode {
+        RenderMode::Vanilla | RenderMode::Hybrid => 0.0,
+        RenderMode::Pbr => light_consts::lux::AMBIENT_DAYLIGHT,
+    }
+}
+
+/// Wires the render-mode switch (`EnvironmentSettings.mode`, hotkey N) directly to the
 /// Sun and the baked terrain lightmap. Vanilla: lightmap on, the Sun's directional light
 /// and shadow maps both off (`DirectionalLight::illuminance = 0`,
 /// `shadow_maps_enabled = false`) — ambient-only, SRO-faithful lighting, no shadow-cascade
 /// pass at all. PBR: lightmap off, the Sun lit at `AMBIENT_DAYLIGHT` and casting into the
-/// config-scoped cascaded shadows (`graphics.shadows`) from every caster. The Sun's
+/// config-scoped cascaded shadows (`graphics.shadows`) from every caster. Hybrid: vanilla
+/// plus those shadow maps, from the characters alone (`shadow_circle`). The Sun's
 /// `CascadeShadowConfig` itself belongs to `map` (`setup_lighting`) and is never
 /// touched here — vanilla no longer uses cascades at all, so there is nothing to rescope
 /// on a flip. Deliberately separate from `apply_environment`, which early-returns until
@@ -756,7 +770,7 @@ fn apply_render_mode(
     mut commands: Commands,
     mut last_mode: Local<Option<RenderMode>>,
 ) {
-    let lightmap_enabled = settings.mode == RenderMode::Vanilla;
+    let lightmap_enabled = settings.mode.baked();
     if let Some(mut params) = terrain_params {
         // Guarded write: don't dirty the extract/write_terrain_params chain when
         // another EnvironmentSettings field changed.
@@ -776,23 +790,24 @@ fn apply_render_mode(
         // directional light, so the shaders see no directional light at all
         // instead of evaluating one of zero intensity in every lit fragment.
         *visibility = sun_visibility(settings.mode);
-        match settings.mode {
-            RenderMode::Vanilla => {
-                light.illuminance = 0.0;
-                light.shadow_maps_enabled = false;
-                commands.entity(sun).remove::<PbrModeActive>();
-            }
-            RenderMode::Pbr => {
-                light.illuminance = light_consts::lux::AMBIENT_DAYLIGHT;
-                light.shadow_maps_enabled = config.graphics.shadows.enabled;
-                commands.entity(sun).insert(PbrModeActive);
-            }
+        light.illuminance = sun_illuminance(settings.mode);
+        light.shadow_maps_enabled =
+            settings.mode.casts_shadows() && config.graphics.shadows.enabled;
+        if settings.mode == RenderMode::Pbr {
+            commands.entity(sun).insert(PbrModeActive);
+        } else {
+            commands.entity(sun).remove::<PbrModeActive>();
         }
     }
     match settings.mode {
         RenderMode::Vanilla => info!(
             "render mode: vanilla (baked lightmap, ambient {} only, no directional \
              light or shadows)",
+            settings.ambient_brightness
+        ),
+        RenderMode::Hybrid => info!(
+            "render mode: hybrid (baked lightmap, ambient {}, shadow maps from the \
+             characters)",
             settings.ambient_brightness
         ),
         RenderMode::Pbr => info!(
@@ -946,14 +961,16 @@ fn apply_environment(
     daylight.set_if_neq(Daylight {
         sky: sample.ambient_color,
         sun: sample.sun_color,
-        baked: settings.mode == RenderMode::Vanilla,
+        baked: settings.mode.baked(),
     });
     ambient.color = srgb(sample.ambient_color);
     ambient.brightness = settings.ambient_brightness;
 
     for (mut light, mut transform) in &mut sun_query {
         light.color = srgb(sample.sun_color);
-        if settings.animate_sun_direction {
+        if settings.mode == RenderMode::Hybrid {
+            transform.set_if_neq(daylight::baked_sun());
+        } else if settings.animate_sun_direction {
             // The light's direction shares the sun disc's source of truth
             // (`celestial::sun_direction`: theta 0.25 = +Z horizon, 0.5 = zenith,
             // 0.75 = -Z horizon) — a fixed-azimuth light with a sweeping disc lit
@@ -1113,6 +1130,41 @@ mod tests {
         let mut tod = TimeOfDay::default();
         tod.set_clock(day, hour, 0);
         tod
+    }
+
+    /// What each mode makes of the Sun and of the lightmap: hybrid has the baked light of
+    /// vanilla and the shadow maps of PBR, and no light of its own.
+    #[test]
+    fn each_mode_sets_the_sun_and_the_lightmap() {
+        use crate::assets::m::block_splat_material::TerrainRenderParams;
+        let lux = light_consts::lux::AMBIENT_DAYLIGHT;
+        for (mode, lightmap, illuminance, shadows, visibility) in [
+            (RenderMode::Vanilla, true, 0.0, false, Visibility::Hidden),
+            (RenderMode::Pbr, false, lux, true, Visibility::Inherited),
+            (RenderMode::Hybrid, true, 0.0, true, Visibility::Inherited),
+        ] {
+            let mut app = App::new();
+            let mut config = crate::plugins::config::tests::example_config();
+            config.graphics.shadows.enabled = true;
+            app.insert_resource(config)
+                .insert_resource(EnvironmentSettings { mode, ..default() })
+                .init_resource::<TerrainRenderParams>()
+                .add_systems(Update, apply_render_mode);
+            let sun = (Sun, DirectionalLight::default(), Visibility::Inherited);
+            let sun = app.world_mut().spawn(sun).id();
+            app.update();
+
+            let world = app.world();
+            assert_eq!(
+                world.resource::<TerrainRenderParams>().lightmap_enabled,
+                lightmap,
+                "{mode:?}"
+            );
+            let light = world.get::<DirectionalLight>(sun).unwrap();
+            assert_eq!(light.illuminance, illuminance, "{mode:?}");
+            assert_eq!(light.shadow_maps_enabled, shadows, "{mode:?}");
+            assert_eq!(world.get::<Visibility>(sun), Some(&visibility), "{mode:?}");
+        }
     }
 
     #[test]

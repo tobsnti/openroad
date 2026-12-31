@@ -292,7 +292,7 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                render_mode does not move the live Sun. `shadows.enabled` is \
                the one field of that light which does follow the config: \
                environment::options::apply_shadow_detail_option carries it \
-               into the Sun on every change, in PBR mode only, which is what \
+               into the Sun on every change, except in vanilla, which is what \
                lets the Video pane's Shadow Detail row drop its restart note. \
                `shadows.circle` is live in every mode: \
                shadow_circle::place_circles reads it each frame, so the row's \

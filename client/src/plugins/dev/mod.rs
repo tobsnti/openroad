@@ -77,7 +77,7 @@ pub fn dev_windows_visible(visible: Res<DevWindowsVisible>) -> bool {
 /// | `U` | nav snapshot / light adjust | Community |
 /// | `I` | light adjust | Inventory (bound already) |
 /// | `Z` | light adjust (`dev::lighting::directional_adjusting_system`) | View Drop Item (3012, bound) |
-/// | `N` | vanilla/PBR switch (`dev::environment_keys`) | Sit/Stand (3014) |
+/// | `N` | render mode (`dev::environment_keys`) | Sit/Stand (3014) |
 /// | `L` | time-of-day scrub (`dev::environment_keys`) | Academy (3033) |
 ///
 /// The `I` row is the reason this is not theoretical: the inventory toggle
