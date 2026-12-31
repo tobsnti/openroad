@@ -296,6 +296,11 @@ The client writes what it resolved to the log on startup — the PK2 directory a
 the cutscene it picked are both printed there, which is usually enough to tell a
 path problem from a data problem.
 
+### Pictures of the game
+
+Print Screen saves what you see as a JPEG in `screenshots/`, next to `config.yaml`,
+named by the time in UTC. A line in the system messages says where it is.
+
 ### When the client crashes
 
 A crash leaves a report in `crash/`, next to `config.yaml` in the directory you

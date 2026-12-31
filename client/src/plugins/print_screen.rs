@@ -1,5 +1,6 @@
 //! Print Screen keeps a picture of the game, as in the original [F OpenVSRO, e404152d5]: a JPEG
-//! with the time in its name, next to what the `SCREENSHOT` run writes.
+//! with the time in its name, next to what the `SCREENSHOT` run writes. A system message says
+//! where it is, which the original leaves out: the player has no other way to know.
 //!
 //! The time is UTC's, for no crate here knows the zone of the player.
 
@@ -10,10 +11,13 @@ use std::time::SystemTime;
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-use bevy::tasks::IoTaskPool;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{IoTaskPool, Task};
 use image::codecs::jpeg::JpegEncoder;
-use image::RgbImage;
+use image::{DynamicImage, ImageResult};
+use sro_formats::pk2::CONFIG_FILE;
 
+use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::packet_dump::utc_millis;
 use crate::plugins::screenshot::SCREENSHOT_DIR;
 
@@ -24,9 +28,20 @@ pub struct PrintScreenPlugin;
 
 impl Plugin for PrintScreenPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, take_picture);
+        // Fixed at the start, when the working directory is the one of config.yaml.
+        let config = std::path::absolute(CONFIG_FILE).unwrap_or_else(|_| CONFIG_FILE.into());
+        app.insert_resource(PictureFolder(config.with_file_name(SCREENSHOT_DIR)))
+            .add_systems(Update, (take_picture, tell_the_player));
     }
 }
+
+/// Where the pictures go: beside `config.yaml`.
+#[derive(Resource)]
+struct PictureFolder(PathBuf);
+
+/// A picture on its way to the disk, and what to say about it then.
+#[derive(Component)]
+struct Writing(Task<String>);
 
 /// Reads the key itself, because a picture is taken while the player types too and Windows
 /// reports Print Screen only when it is let go, while the fixed keys wait out typing and
@@ -40,48 +55,101 @@ fn take_picture(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
 }
 
 /// The frame is back from the graphics card. Making a JPEG of it would hold up the next one.
-fn keep_picture(captured: On<ScreenshotCaptured>) {
-    let frame = match captured.image.clone().try_into_dynamic() {
-        // The alpha channel is no transparency (`plugins::screenshot`).
-        Ok(frame) => frame.to_rgb8(),
-        Err(why) => {
-            error!("print screen: unsupported frame format: {why}");
-            return;
+fn keep_picture(
+    captured: On<ScreenshotCaptured>,
+    folder: Res<PictureFolder>,
+    mut commands: Commands,
+) {
+    let path = folder.0.join(picture_name(SystemTime::now()));
+    let frame = captured.image.clone();
+    let writing = IoTaskPool::get().spawn(async move {
+        let written = match frame.try_into_dynamic() {
+            Ok(frame) => write(&path, frame).map_err(|why| why.to_string()),
+            Err(why) => Err(why.to_string()),
+        };
+        report(&path, written)
+    });
+    commands.spawn(Writing(writing));
+}
+
+fn tell_the_player(
+    mut commands: Commands,
+    mut pictures: Query<(Entity, &mut Writing)>,
+    mut log: ResMut<SystemMessageLog>,
+) {
+    for (picture, mut writing) in &mut pictures {
+        if let Some(line) = check_ready(&mut writing.0) {
+            info!("print screen: {line}");
+            log.tell(line);
+            commands.entity(picture).despawn();
         }
-    };
-    let path = picture_path(SystemTime::now());
-    let writing = async move {
-        match write(&path, &frame) {
-            Ok(()) => info!("print screen: wrote {}", path.display()),
-            Err(why) => error!("print screen: {} not written: {why}", path.display()),
-        }
-    };
-    IoTaskPool::get().spawn(writing).detach();
+    }
+}
+
+fn report(path: &Path, written: Result<(), String>) -> String {
+    match written {
+        Ok(()) => format!("Picture saved: {}", path.display()),
+        Err(why) => format!("Picture not saved: {} ({why})", path.display()),
+    }
 }
 
 /// `SRO[2026-12-28 18-45-01.250].jpg`: a colon is no letter for a file name everywhere.
-fn picture_path(at: SystemTime) -> PathBuf {
+fn picture_name(at: SystemTime) -> String {
     let time = utc_millis(at).replace('T', " ").replace(':', "-");
-    let name = format!("SRO[{}].jpg", time.trim_end_matches('Z'));
-    Path::new(SCREENSHOT_DIR).join(name)
+    format!("SRO[{}].jpg", time.trim_end_matches('Z'))
 }
 
-fn write(path: &Path, frame: &RgbImage) -> image::ImageResult<()> {
-    fs::create_dir_all(SCREENSHOT_DIR)?;
+fn write(path: &Path, frame: DynamicImage) -> ImageResult<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
     let file = BufWriter::new(fs::File::create(path)?);
-    JpegEncoder::new_with_quality(file, QUALITY).encode_image(frame)
+    // The alpha channel is no transparency (`plugins::screenshot`).
+    JpegEncoder::new_with_quality(file, QUALITY).encode_image(&frame.to_rgb8())
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
 
+    use bevy::tasks::TaskPool;
+
     use super::*;
 
     #[test]
     fn a_picture_is_named_after_its_time() {
         let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_794_499_509_250);
-        let path = Path::new(SCREENSHOT_DIR).join("SRO[2026-11-12 16-05-09.250].jpg");
-        assert_eq!(picture_path(at), path);
+        assert_eq!(picture_name(at), "SRO[2026-11-12 16-05-09.250].jpg");
+    }
+
+    /// The folder is made for the first picture, and the line names the file once it is there.
+    #[test]
+    fn the_player_is_told_where_the_picture_is() {
+        let folder = std::env::temp_dir().join(format!("openroad-picture-{}", std::process::id()));
+        let path = folder.join(SCREENSHOT_DIR).join("a.jpg");
+        write(&path, DynamicImage::new_rgba8(2, 2)).expect("written");
+        assert!(path.is_file());
+        fs::remove_dir_all(&folder).ok();
+
+        let line = report(&path, Ok(()));
+        assert!(line.contains(&path.display().to_string()), "{line}");
+
+        let mut app = App::new();
+        app.init_resource::<SystemMessageLog>()
+            .add_systems(Update, tell_the_player);
+        let told = line.clone();
+        let task = IoTaskPool::get_or_init(TaskPool::default).spawn(async move { told });
+        app.world_mut().spawn(Writing(task));
+        for _ in 0..1000 {
+            app.update();
+            if app.world().resource::<SystemMessageLog>().pushed() > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        app.update();
+        let log = app.world().resource::<SystemMessageLog>();
+        let lines: Vec<_> = log.after(0).map(|line| line.text.clone()).collect();
+        assert_eq!(lines, [line], "told once");
     }
 }
