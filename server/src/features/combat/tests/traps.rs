@@ -78,7 +78,7 @@ fn a_trap_goes_off_under_who_comes_near() {
         .map(|(_, packet)| packet);
     let blast = told.find(is_blast);
     let Some(Packet::SkillEvent(SkillEvent::Object { object, damage })) = &blast else {
-        panic!("{blast:?}");
+        panic!("the trap tells what it hit");
     };
     assert_eq!(*object, trap);
     let whole = damage.entities[0].hits[0].value().unwrap().amount as f32;
