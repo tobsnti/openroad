@@ -45,6 +45,8 @@ pub enum Asker {
     Arena,
     /// [`super::cos::unsummon_confirm`]: letting a transport go, which drops its goods.
     UnsummonTransport,
+    /// `features::forgotten_world`: coming when the leader of the party calls.
+    PartyCall,
 }
 
 impl Asker {

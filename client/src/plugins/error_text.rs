@@ -1022,8 +1022,8 @@ const NOT_TO_THE_ROC: &str =
     "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
 
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
-/// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
-/// the other side refuses. The rows are the codes with a text that the original
+/// (0x703E) and their kin, the question of the war for the shrines (0xB4DF) that an NPC of
+/// the other side refuses, and the yes to the call of a party's leader (0xB51C). The rows are the codes with a text that the original
 /// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
 /// `0x1C0F`) have none in the original either. The row `0x1C17` is a job request that
 /// a quest blocks [F OpenVSRO, e404152d5].
@@ -1045,6 +1045,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_NOT_ENOUGH_MONEY",
         fallback: "Not enough gold",
+    },
+    ErrorRow {
+        code: 0x1C0B,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_IM_BUSY",
+        fallback: "User is on other business.",
     },
     ErrorRow {
         code: 0x1C10,
