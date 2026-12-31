@@ -34,7 +34,7 @@ use crate::plugins::config::graphics::{BloomSettings, EdgeSmoothing};
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::RiderOf;
-use crate::plugins::cursor::{pointer_over_list, GameCursorCamera};
+use crate::plugins::cursor::{pointer_over_wheel_taker, GameCursorCamera, TakesWheel};
 use crate::plugins::environment::reflections::sky_reflection_env_light;
 use crate::plugins::hud::head::Head;
 use crate::plugins::hud::scroll_bar::notches;
@@ -1377,7 +1377,11 @@ fn follow_player_camera(
     player_query: Query<(&Transform, Option<&RiderOf>), (With<Player>, Without<PlayerCamera>)>,
     rides: Query<(&Transform, Head), Without<PlayerCamera>>,
     mut camera_query: Query<&mut Transform, With<PlayerCamera>>,
-    (hover_map, nodes, parents): (Res<HoverMap>, Query<&Node>, Query<&ChildOf>),
+    (hover_map, nodes, parents): (
+        Res<HoverMap>,
+        Query<(&Node, Has<TakesWheel>)>,
+        Query<&ChildOf>,
+    ),
     system_messages: Query<
         &bevy::ui::RelativeCursorPosition,
         With<crate::plugins::hud::system_message::ui::SystemMessageWindow>,
@@ -1389,16 +1393,19 @@ fn follow_player_camera(
     let input = &config.input;
     let roles = mouse_camera_roles(input.mouse_scheme, options.keymap.mouse_shortcut_swapped);
 
-    // The wheel over a list or over the system messages scrolls that, not the
+    // The wheel over a list, a map or the system messages moves that, not the
     // camera.
-    let over_list = pointer_over_list(hover_map, nodes, parents)
+    let is_taken = pointer_over_wheel_taker(hover_map, nodes, parents)
         || system_messages.iter().any(|cursor| cursor.cursor_over());
     for event in scroll.read() {
-        if over_list || !roles.wheel_changes_view {
+        if is_taken || !roles.wheel_changes_view {
             continue;
         }
         // Scrolling up (positive) pulls the camera in.
-        rig.pull(notches(event, *pixels_per_line), input.camera_farthest);
+        rig.pull(
+            notches(event.unit, event.y, *pixels_per_line),
+            input.camera_farthest,
+        );
     }
     // The options may take the far end in while the camera is out there.
     if rig.distance > input.camera_farthest {

@@ -12,12 +12,21 @@
 //! math). The window rebuilds on any state change (open/close/map switch);
 //! the arrow, auto-follow centering and the follow-label repaint run per
 //! frame. Corner controls: back-to-world (city maps) and the follow toggle.
+//!
+//! Ours: the wheel enlarges the map around the pointer ([`on_wheel`]). What lies
+//! on the canvas has its place in shares of it ([`on_map`]), so the canvas alone
+//! changes its size: the pictures of the data grow with it, names and signs keep
+//! theirs.
 
 use bevy::asset::LoadState;
+use bevy::input::mouse::MouseScrollPixelsPerLine;
+use bevy::picking::events::PointerScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::UiTransform;
+use bevy::ui::{UiGlobalTransform, UiTransform};
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::screen::UiScreen;
+use sro_ui::scroll_bar::notches;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use sro_textdata::media_path;
@@ -27,6 +36,7 @@ use crate::assets::textdata::worldmap::{
     dungeon_du, DungeonMapDef, MapDef, PoiKind, DU_PER_REGION,
 };
 use crate::assets::FontAssets;
+use crate::plugins::cursor::TakesWheel;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_positions::PersistedWindow;
@@ -86,6 +96,11 @@ const LOCATION_SIGN_FRAMES: f32 = 12.0;
 /// One frame: the strip divided by its frame count, and square.
 const LOCATION_SIGN_FRAME: f32 = LOCATION_SIGN_STRIP_WIDTH / LOCATION_SIGN_FRAMES;
 
+/// How much larger a notch of the wheel makes the map, and how large it gets. Ours: the original
+/// has the one size, which is also the smallest here. Beyond three times it the art is a blur.
+const ZOOM_NOTCH: f32 = 1.25;
+const ZOOM_MAX: f32 = 3.0;
+
 /// The source rect of the frame drawn for a generic location marker.
 fn location_sign_frame() -> Rect {
     Rect::new(0.0, 0.0, LOCATION_SIGN_FRAME, LOCATION_SIGN_FRAME)
@@ -97,8 +112,55 @@ pub struct WmWindowRoot;
 /// The pannable map canvas (child of the clipped viewport).
 #[derive(Component)]
 pub struct WmCanvas {
-    /// Canvas size in UI px (map px * scale).
-    pub size: Vec2,
+    /// Its size in UI px (map px * scale) in the size of the original.
+    whole: Vec2,
+    /// How much larger than that it is.
+    zoom: f32,
+    /// The map on it: [`WorldMapState::current_map`] and [`WorldMapState::dungeon_map`].
+    shows: (u32, Option<(u16, u32)>),
+}
+
+impl WmCanvas {
+    fn size(&self) -> Vec2 {
+        self.whole * self.zoom
+    }
+}
+
+/// A place on the map as `left` and `top` in shares of the `whole` map, both in the same pixels.
+fn on_map(place: Vec2, whole: Vec2) -> (Val, Val) {
+    let share = place / whole * 100.0;
+    (percent(share.x), percent(share.y))
+}
+
+/// A part of the map that grows with it.
+pub(super) fn map_part(place: Vec2, size: Vec2, whole: Vec2) -> Node {
+    let (left, top) = on_map(place, whole);
+    let (width, height) = on_map(size, whole);
+    Node {
+        position_type: PositionType::Absolute,
+        left,
+        top,
+        width,
+        height,
+        ..default()
+    }
+}
+
+/// A sign of the size `side` with its middle on a place of the map; it keeps its size.
+fn map_sign((left, top): (Val, Val), side: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left,
+        top,
+        width: px(side),
+        height: px(side),
+        margin: UiRect {
+            left: px(-side / 2.0),
+            top: px(-side / 2.0),
+            ..default()
+        },
+        ..default()
+    }
 }
 
 /// The clipped viewport the canvas pans inside.
@@ -157,6 +219,7 @@ pub struct WmFollowLabel;
 pub fn sync_world_map_window(
     state: Res<WorldMapState>,
     existing: Query<Entity, With<WmWindowRoot>>,
+    old_canvas: Query<(&WmCanvas, &Node)>,
     tables: Res<Tables>,
     markers: Res<MapMarkers>,
     holders: Res<FortressHolders>,
@@ -258,45 +321,46 @@ pub fn sync_world_map_window(
         (None, Some(map)) => Vec2::new(map.logical_w, map.logical_h) * s,
         (None, None) => unreachable!(),
     };
+    // a new marker builds the window anew, and the map stays where the player has it
+    let shows = (state.current_map, state.dungeon_map);
+    let old = old_canvas.iter().find(|(canvas, _)| canvas.shows == shows);
+    let (zoom, left, top) = old.map_or((1.0, Val::ZERO, Val::ZERO), |(canvas, node)| {
+        (canvas.zoom, node.left, node.top)
+    });
+    let canvas = WmCanvas {
+        whole: canvas_size,
+        zoom,
+        shows,
+    };
+    let canvas_node = Node {
+        position_type: PositionType::Absolute,
+        left,
+        top,
+        width: px(canvas.size().x),
+        height: px(canvas.size().y),
+        ..default()
+    };
 
     commands.entity(window.content).with_children(|content| {
         let mut viewport_node = abs_node((0.0, 0.0, CONTENT_W, CONTENT_H), s);
         viewport_node.overflow = Overflow::clip();
         content
-            .spawn((WmViewport, viewport_node, Hovered::default()))
+            .spawn((WmViewport, viewport_node, Hovered::default(), TakesWheel))
             .observe(on_pan_start)
             .observe(on_pan)
+            .observe(on_wheel)
             .with_children(|viewport| {
                 viewport
-                    .spawn((
-                        WmCanvas { size: canvas_size },
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(0.0),
-                            top: Val::Px(0.0),
-                            width: Val::Px(canvas_size.x),
-                            height: Val::Px(canvas_size.y),
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                    ))
+                    .spawn((canvas, canvas_node, Pickable::IGNORE))
                     .with_children(|canvas| {
                         match (dungeon, map) {
                             (Some((_, def)), _) => {
-                                spawn_dungeon_map_images(canvas, def, s, &asset_server);
+                                spawn_dungeon_map_images(canvas, def, &asset_server);
                             }
                             (None, Some(map)) => {
                                 let k = map.px_per_du();
-                                spawn_map_images(canvas, map, k, s, &asset_server);
-                                spawn_pois(
-                                    canvas,
-                                    &tables,
-                                    &holders,
-                                    map,
-                                    s,
-                                    &fonts,
-                                    &asset_server,
-                                );
+                                spawn_map_images(canvas, map, k, &asset_server);
+                                spawn_pois(canvas, &tables, &holders, map, &fonts, &asset_server);
                                 if map.tiled {
                                     let worn = (&*tables, &*holders, &*pictures);
                                     spawn_crests(canvas, worn, map, s, &asset_server);
@@ -305,7 +369,7 @@ pub fn sync_world_map_window(
                                 // marker layer (party/academy plug in later)
                                 for marker in &markers.0 {
                                     let (mx, mz) = world_to_du(marker.gx, marker.gz);
-                                    let px = map.project(mx, mz) * s;
+                                    let at = map.project(mx, mz) * s;
                                     let (sign, sign_rect) = match marker.kind {
                                         MarkerKind::Party => ("wmap_sign_party", None),
                                         // 16x16 single frame in the user's
@@ -325,14 +389,7 @@ pub fn sync_world_map_window(
                                             WmMarkerSign,
                                             Button,
                                             Hovered::default(),
-                                            Node {
-                                                position_type: PositionType::Absolute,
-                                                left: Val::Px(px.x - 8.0 * s),
-                                                top: Val::Px(px.y - 8.0 * s),
-                                                width: Val::Px(16.0 * s),
-                                                height: Val::Px(16.0 * s),
-                                                ..default()
-                                            },
+                                            map_sign(on_map(at, canvas_size), 16.0 * s),
                                             ImageNode {
                                                 image: asset_server.load(format!(
                                                     "media://interface/worldmap/{sign}.ddj"
@@ -354,7 +411,7 @@ pub fn sync_world_map_window(
                                             sign.spawn((
                                                 WmMarkerLabel,
                                                 Visibility::Hidden,
-                                                name_anchor(Vec2::new(8.0, -14.0) * s),
+                                                name_anchor((px(8.0 * s), px(-14.0 * s))),
                                             ))
                                             .with_child((
                                                 name_text(&fonts, &marker.name, FontWeight::NORMAL),
@@ -369,12 +426,7 @@ pub fn sync_world_map_window(
                         // player arrow on top
                         canvas.spawn((
                             WmArrow,
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width: Val::Px(ARROW_SIZE * s),
-                                height: Val::Px(ARROW_SIZE * s),
-                                ..default()
-                            },
+                            map_sign((Val::ZERO, Val::ZERO), ARROW_SIZE * s),
                             ImageNode {
                                 image: asset_server.load(ARROW_DDJ),
                                 image_mode: NodeImageMode::Stretch,
@@ -513,30 +565,23 @@ fn spawn_map_images(
     canvas: &mut ChildSpawnerCommands,
     map: &MapDef,
     k: f32,
-    s: f32,
     asset_server: &AssetServer,
 ) {
+    let whole = Vec2::new(map.logical_w, map.logical_h);
     if map.tiled {
         // tile files are named after their top-left region (min x, max z)
         // and cover 4x4 regions; grid positions without a file fail to load
         // and get hidden by `hide_failed_tiles`.
-        let tile_px = 4.0 * DU_PER_REGION * k * s;
+        let tile = Vec2::splat(4.0 * DU_PER_REGION * k);
         let mut tz = map.z2 + 3;
         while tz <= map.z1 {
             let mut tx = map.x1;
             while tx + 3 <= map.x2 {
                 let origin =
-                    map.project(tx as f32 * DU_PER_REGION, (tz + 1) as f32 * DU_PER_REGION) * s;
+                    map.project(tx as f32 * DU_PER_REGION, (tz + 1) as f32 * DU_PER_REGION);
                 canvas.spawn((
                     WmTile,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Px(origin.x),
-                        top: Val::Px(origin.y),
-                        width: Val::Px(tile_px),
-                        height: Val::Px(tile_px),
-                        ..default()
-                    },
+                    map_part(origin, tile, whole),
                     ImageNode {
                         image: asset_server
                             .load(media_path(&format!("{}{}x{}.ddj", map.texture, tx, tz))),
@@ -556,14 +601,7 @@ fn spawn_map_images(
         let full_w = map.tex_w * map.logical_w / map.used_w.max(1.0);
         let full_h = map.tex_h * map.logical_h / map.used_h.max(1.0);
         canvas.spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Px(full_w * s),
-                height: Val::Px(full_h * s),
-                ..default()
-            },
+            map_part(Vec2::ZERO, Vec2::new(full_w, full_h), whole),
             ImageNode {
                 image: asset_server.load(media_path(&map.texture)),
                 image_mode: NodeImageMode::Stretch,
@@ -580,25 +618,17 @@ fn spawn_map_images(
 fn spawn_dungeon_map_images(
     canvas: &mut ChildSpawnerCommands,
     def: &DungeonMapDef,
-    s: f32,
     asset_server: &AssetServer,
 ) {
     let k = def.px_per_du();
-    let tile_px = DU_PER_REGION * k * s;
+    let whole = Vec2::new(def.logical_w, def.logical_h);
+    let tile = Vec2::splat(DU_PER_REGION * k);
     for tz in def.z2..=def.z1 {
         for tx in def.x1..=def.x2 {
-            let origin =
-                def.project(tx as f32 * DU_PER_REGION, (tz + 1) as f32 * DU_PER_REGION) * s;
+            let origin = def.project(tx as f32 * DU_PER_REGION, (tz + 1) as f32 * DU_PER_REGION);
             canvas.spawn((
                 WmTile,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(origin.x),
-                    top: Val::Px(origin.y),
-                    width: Val::Px(tile_px),
-                    height: Val::Px(tile_px),
-                    ..default()
-                },
+                map_part(origin, tile, whole),
                 ImageNode {
                     image: asset_server
                         .load(media_path(&format!("{}{}x{}.ddj", def.tile_prefix, tx, tz))),
@@ -622,11 +652,11 @@ fn label_box(rect: (f32, f32, f32, f32)) -> Node {
 
 /// The point of the map a name hangs from by the middle of its upper edge.
 /// The point is 0 wide, so that the name stands over on both sides alike.
-fn name_anchor(point: Vec2) -> impl Bundle {
+fn name_anchor((left, top): (Val, Val)) -> impl Bundle {
     let node = Node {
         position_type: PositionType::Absolute,
-        left: Val::Px(point.x),
-        top: Val::Px(point.y),
+        left,
+        top,
         width: Val::ZERO,
         justify_content: JustifyContent::Center,
         ..default()
@@ -677,18 +707,18 @@ fn spawn_pois(
     tables: &Tables,
     holders: &FortressHolders,
     map: &MapDef,
-    s: f32,
     fonts: &FontAssets,
     asset_server: &AssetServer,
 ) {
     let Some(table) = tables.world_map.table() else {
         return;
     };
+    let whole = Vec2::new(map.logical_w, map.logical_h);
     let (labels, icons): (Vec<_>, Vec<_>) = table
         .pois_for(map.id)
         .partition(|poi| matches!(poi.kind, PoiKind::Label(_)));
     for poi in icons.into_iter().chain(labels) {
-        let px = poi.map_px(map) * s;
+        let at = poi.map_px(map);
         match &poi.kind {
             PoiKind::Label(key) => {
                 let Some(name) = tables.text_names.name(key) else {
@@ -700,7 +730,8 @@ fn spawn_pois(
                 } else {
                     FontWeight::NORMAL
                 };
-                canvas.spawn(name_anchor(px)).with_children(|anchor| {
+                let anchor = name_anchor(on_map(at, whole));
+                canvas.spawn(anchor).with_children(|anchor| {
                     let mut text = anchor.spawn(name_text(fonts, name, weight));
                     text.insert(TextColor(Color::srgb_u8(r, g, b)));
                     if poi.shadow {
@@ -712,20 +743,13 @@ fn spawn_pois(
                 });
             }
             PoiKind::Icon(path) => {
-                let (w, h) = if poi.w > 0.0 {
-                    (poi.w, poi.h)
+                let size = if poi.w > 0.0 {
+                    Vec2::new(poi.w, poi.h)
                 } else {
-                    (16.0, 16.0)
+                    Vec2::splat(16.0)
                 };
                 // top-left anchored at the data point
-                let node = Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(px.x),
-                    top: Val::Px(px.y),
-                    width: Val::Px(w * s),
-                    height: Val::Px(h * s),
-                    ..default()
-                };
+                let node = map_part(at, size, whole);
                 let image = ImageNode {
                     image: asset_server.load(media_path(path)),
                     image_mode: NodeImageMode::Stretch,
@@ -829,7 +853,7 @@ fn on_pan(
     starts: Query<&WmPanStart>,
     mut canvases: Query<(&WmCanvas, &mut Node)>,
     mut follow: ResMut<WorldMapFollow>,
-    screen: sro_ui::screen::UiScreen,
+    screen: UiScreen,
 ) {
     let Ok(start) = starts.get(drag.entity) else {
         return;
@@ -845,6 +869,50 @@ fn on_pan(
     apply_pan(canvas, &mut node, target);
 }
 
+/// Where the upper left corner of the canvas goes when it grows by `growth`, so that what is under
+/// the pointer stays there. Both places count from the corner of the viewport.
+fn zoomed_about(pointer: Vec2, corner: Vec2, growth: f32) -> Vec2 {
+    pointer - (pointer - corner) * growth
+}
+
+/// The wheel enlarges the map around the pointer.
+fn on_wheel(
+    mut wheel: On<PointerScroll>,
+    viewports: Query<(&ComputedNode, &UiGlobalTransform)>,
+    mut canvases: Query<(&mut WmCanvas, &mut Node)>,
+    mut follow: ResMut<WorldMapFollow>,
+    pixels_per_line: Res<MouseScrollPixelsPerLine>,
+    screen: UiScreen,
+) {
+    wheel.propagate(false);
+    let (Ok((view, place)), Ok((mut canvas, mut node)), Some(pointer)) = (
+        viewports.get(wheel.entity),
+        canvases.single_mut(),
+        screen.cursor(),
+    ) else {
+        return;
+    };
+    let (Val::Px(left), Val::Px(top)) = (node.left, node.top) else {
+        return;
+    };
+    let turned = notches(wheel.unit, wheel.y, *pixels_per_line);
+    let zoom = (canvas.zoom * ZOOM_NOTCH.powf(turned)).clamp(1.0, ZOOM_MAX);
+    if zoom == canvas.zoom {
+        return;
+    }
+    // like a pan, it takes over from auto-follow, which would put the player in the middle
+    if follow.0 {
+        follow.0 = false;
+    }
+    let view_corner = (place.translation - view.size() / 2.0) * view.inverse_scale_factor();
+    let growth = zoom / canvas.zoom;
+    let target = zoomed_about(pointer - view_corner, Vec2::new(left, top), growth);
+    canvas.zoom = zoom;
+    node.width = px(canvas.size().x);
+    node.height = px(canvas.size().y);
+    apply_pan(&canvas, &mut node, target);
+}
+
 /// Clamp the canvas offset so the viewport never shows past the map edge
 /// (small maps center instead).
 fn apply_pan(canvas: &WmCanvas, node: &mut Node, target: Vec2) {
@@ -857,8 +925,8 @@ fn apply_pan(canvas: &WmCanvas, node: &mut Node, target: Vec2) {
             value.clamp(view_extent - canvas_extent, 0.0)
         }
     };
-    node.left = Val::Px(clamp_axis(target.x, canvas.size.x, view.x));
-    node.top = Val::Px(clamp_axis(target.y, canvas.size.y, view.y));
+    node.left = Val::Px(clamp_axis(target.x, canvas.size().x, view.x));
+    node.top = Val::Px(clamp_axis(target.y, canvas.size().y, view.y));
 }
 
 /// Per-frame while open: place/rotate the player arrow and run the one-shot
@@ -882,12 +950,15 @@ pub fn update_world_map_arrow(
     let Ok((mut arrow_node, mut ui_transform, mut visibility)) = arrows.single_mut() else {
         return;
     };
+    let Ok((canvas, mut canvas_node)) = canvases.single_mut() else {
+        return;
+    };
     let s = hud_scale();
 
     let (gx, gz) = player_global_xz(&origin, player_tf);
     // Dungeon floor maps project the raw dungeon-local position through the
     // 128-centred sector space; overworld maps keep the du projection.
-    let (on_map, px) = if let Some((region, map_id)) = state.dungeon_map {
+    let (is_on_map, at) = if let Some((region, map_id)) = state.dungeon_map {
         let Some(def) = table
             .dungeon_floors(region)
             .iter()
@@ -902,19 +973,18 @@ pub fn update_world_map_arrow(
             return;
         };
         let (gx_du, gz_du) = world_to_du(gx, gz);
-        let on_map = gx_du >= map.left_du()
+        let is_on_map = gx_du >= map.left_du()
             && gx_du <= map.right_du()
             && gz_du >= map.bottom_du()
             && gz_du <= map.top_du();
-        (on_map, map.project(gx_du, gz_du) * s)
+        (is_on_map, map.project(gx_du, gz_du) * s)
     };
-    *visibility = if on_map {
+    *visibility = if is_on_map {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
-    arrow_node.left = Val::Px(px.x - ARROW_SIZE * 0.5 * s);
-    arrow_node.top = Val::Px(px.y - ARROW_SIZE * 0.5 * s);
+    (arrow_node.left, arrow_node.top) = on_map(at, canvas.whole);
 
     // same heading math as the minimap arrow (art points east at zero)
     let facing = player_tf.rotation * Vec3::NEG_Z;
@@ -927,13 +997,11 @@ pub fn update_world_map_arrow(
     // auto-follow keeps the player centered every frame; the one-shot
     // `center_on_player` covers open/map-switch jumps while in manual mode
     if follow.0 || state.center_on_player {
-        if let Ok((canvas, mut canvas_node)) = canvases.single_mut() {
-            let view = Vec2::new(CONTENT_W, CONTENT_H) * s;
-            apply_pan(canvas, &mut canvas_node, view * 0.5 - px);
-            // bypass_change_detection: this is a render-side one-shot, not a
-            // state change the rebuild system should react to
-            state.bypass_change_detection().center_on_player = false;
-        }
+        let view = Vec2::new(CONTENT_W, CONTENT_H) * s;
+        apply_pan(canvas, &mut canvas_node, view * 0.5 - at * canvas.zoom);
+        // bypass_change_detection: this is a render-side one-shot, not a
+        // state change the rebuild system should react to
+        state.bypass_change_detection().center_on_player = false;
     }
 }
 
@@ -991,6 +1059,18 @@ mod test {
         let says = "FORTRESS_A(Small)\nOccupying guild : Reds\nGuild Master: Hero";
         assert_eq!(reds, Some(Tooltip::plain(says)));
         assert_eq!(tip(default(), "SN_CITY"), None);
+    }
+
+    /// The place of the map under the pointer is still there after a turn of the wheel, and what
+    /// lies on the map keeps its share of it.
+    #[test]
+    fn the_wheel_enlarges_the_map_around_the_pointer() {
+        let (pointer, corner) = (Vec2::new(300.0, 100.0), Vec2::new(-200.0, -60.0));
+        let there = zoomed_about(pointer, corner, 2.0);
+        assert_eq!(there, Vec2::new(-700.0, -220.0));
+        assert_eq!((pointer - there) / 2.0, pointer - corner);
+        let place = on_map(Vec2::new(50.0, 30.0), Vec2::new(200.0, 40.0));
+        assert_eq!(place, (percent(25.0), percent(75.0)));
     }
 
     /// The generic location sign is a strip, not a single image: 432 = 12 * 36.

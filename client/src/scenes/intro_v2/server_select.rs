@@ -658,7 +658,7 @@ pub fn scroll_shard_list_with_wheel(
     let ceiling = max_scroll(shard_list.map_or(0, |list| list.0.shards.len()));
     for event in wheel.read() {
         // a trackpad tells a notch in many small pieces
-        *turned += notches(event, *pixels_per_line);
+        *turned += notches(event.unit, event.y, *pixels_per_line);
         let steps = turned.trunc();
         *turned -= steps;
         if steps == 0.0 {
