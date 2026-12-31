@@ -759,7 +759,8 @@ r.on_npcs(on_npcs); // fn(&mut World, uid: u32)
 What a quest asks and gives stands in the user's own files. `server/src/quests/read.rs` reads it,
 and `server/src/features/quest/` plays every quest by the same rules: no quest has code of its own.
 A line of its journal is a `Task`: kills of monsters or of characters, pieces of what monsters drop
-or of what the use of an item gives, a visit to an NPC, or a trial.
+or of what the use of an item gives, a monster to catch, a visit to an NPC, a trial, or a collection
+of talismans.
 
 To give another quest that asks for one of these:
 
@@ -876,6 +877,11 @@ bring it to the NPC. When the time is up, or one of the two dies, it is gone, an
 catch another. It does not come along to another place. Who has no traps left gets new ones, with
 some quests only once a day of the world.
 
+Some quests want a collection of talismans to be complete in the collection book. Their line names
+it: "Complete the Burning Abyss collection". The book alone keeps what is in it. The quest asks the
+module of the book (`r.collections`) and hears of a collection that is complete (`r.on_collected`).
+A character that has it already is done with the quest as soon as it takes it.
+
 In a party that shares its EXP and its items, the members near the killer take turns, for each quest
 on its own (`turns.rs`). A turn is over once a kill counted or a piece fell. Who needs nothing more
 is passed over. Some quests are only for such a party: their NPC says so (`Text::Alone`).
@@ -891,6 +897,11 @@ it goes out of the bag.
 How often a character can do a quest stands in its description, or else in a line of its own
 (`Quest::times`). The server keeps how often it was done and sends both with every record of the
 quest. Some NPCs offer a quest with other words to a character who has done it before.
+
+Many quests of the Forgotten World can be done again and again, but only once a day
+(`Quest::is_daily`). The server keeps the day on which each was last done, a day of the calendar in
+UTC. Until the next one the NPC says that it is enough for today (`Text::Today`). Who gives such a
+quest up can take it again at once.
 
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
