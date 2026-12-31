@@ -3,7 +3,7 @@
 Rust-based, cross-platform **clone** of the Silkroad Online client, built with Bevy,
 and a server of its own to play on.
 
-[What is new](CHANGELOG.md) · [How it is built](docs/README.md) · [Why it is built that way](docs/adrs/)
+[What is new](CHANGELOG.md) · [How it is built](docs/architecture/README.md) · [Why it is built that way](docs/adrs/)
 
 There are no pictures and no films of the game here. They would show the art and play the music of
 the original, and those belong to their owners. Openroad reads both out of the player's own files,
@@ -91,12 +91,12 @@ of [`server/src/main.rs`](server/src/main.rs); how a feature is built is in
 - `tools/` Command-line tools; `tools/shard_export/` writes tables of your own vSRO database.
 - `xtask/` Checks of the crate layers and the server's features.
 - `assets/` Local PK2 files and extracted runtime assets, not distributed.
-- `docs/` Architecture decision records and project documentation.
+- `docs/` Project documentation. [`docs/architecture/`](docs/architecture/README.md) is the way in,
+  `docs/adrs/` has the decisions.
 
 > **Cloned before 2026-09-01?** The history was rewritten twice that day, the
-> repository was replaced, and every commit hash changed. See
-> [`docs/MIGRATION-history-rewrite.md`](docs/MIGRATION-history-rewrite.md) before
-> you `git pull`.
+> repository was replaced, and every commit hash changed. Clone it again instead of
+> `git pull`; [`CONTRIBUTING.md`](CONTRIBUTING.md) says what to do with your own commits.
 
 ## Getting Started
 Requirements:
@@ -400,8 +400,9 @@ Third-party code and assets bundled here are recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
 ## ADRs
-Architecture decisions are recorded in [`docs/adrs/`](docs/adrs/); the documentation
-index is [`docs/README.md`](docs/README.md).
+Architecture decisions are recorded in [`docs/adrs/`](docs/adrs/). How the parts fit together
+is in [`docs/architecture/`](docs/architecture/README.md), and the index of all pages is
+[`docs/README.md`](docs/README.md).
 
 ## Contributing
 This is an open source project. Contributions are welcome.
