@@ -19,10 +19,11 @@
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
 //! stands the title of an open stall ([`StallOwner`]), which stays when the names
 //! are switched off [F OpenVSRO, e404152d5]; [`stall_titles`] moves those apart that cover
-//! each other. A beginner has a sprout left of its name ([`NameFlags`]), and
-//! who wears the suit of a job has the mark of it right of the name ([`WornSuit`]) and no guild over it. The own plate says the alias of the job then, in
-//! place of the name [F OpenVSRO, e404152d5]. Without a suit, a character with a level of the
-//! berserk has its title before the name ([`BerserkLevel`]).
+//! each other. A beginner has a sprout left of its name ([`NameFlags`]), and who wears the suit
+//! of a job has the mark of it right of the name ([`WornSuit`]) and no guild over it. The own
+//! plate says the alias of the job then, in place of the name [F OpenVSRO, e404152d5]. Without a
+//! suit, a character with a level of the berserk has its title before the name
+//! ([`BerserkLevel`]).
 
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::SystemParam;

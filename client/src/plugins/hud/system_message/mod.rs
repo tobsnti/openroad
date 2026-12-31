@@ -1,7 +1,8 @@
 //! The system messages (`CIFSystemMessage`, id 68): `model` owns the log, the message classes and
 //! the printf-template formatter, `lines` composes what is told, `ui` is the window at the lower
-//! right and `filter` the board on which the player picks the classes it shows. Whoever applies a packet pushes its line, or hands a refusal to `refusals`. What the
-//! player has to confirm stands in a box, which is `alarm`.
+//! right and `filter` the board on which the player picks the classes it shows. Whoever applies a
+//! packet pushes its line, or hands a refusal to `refusals`. What the player has to confirm stands
+//! in a box, which is `alarm`.
 
 pub mod alarm;
 pub mod filter;

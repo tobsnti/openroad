@@ -243,7 +243,7 @@ const BAR_MARGIN: i32 = 5;
 /// A grid of slot cells: its prefix names cell images, not a frame.
 const LATTICE_CLASS: &str = "CIFLattice";
 /// The art of a tick box that names none, as the five of the message filter
-/// [F OpenVSRO, e404152d5: `CIFCheckBox::OnCreate`].
+/// [F OpenVSRO, e404152d5].
 const CHECK_BOX_ART: &str = "interface\\ifcommon\\com_checkbutton_off.ddj";
 
 /// A resinfo `DDJ` value as an asset path, by the one rule of the data.

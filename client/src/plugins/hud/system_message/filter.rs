@@ -15,7 +15,6 @@ use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::cursor::TakesWheel;
 use crate::plugins::hud::layout::{section_with, spawn_controls, HudLayouts};
-use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 
@@ -26,19 +25,19 @@ const FIRST_BOX_ID: i32 = 10;
 #[derive(Component)]
 pub struct FilterBoard;
 
-/// On the board until its file has loaded.
+/// On the board until its file has loaded, with the scale of the window it belongs to.
 #[derive(Component)]
-pub struct BoardPending;
+pub struct BoardPending(f32);
 
 /// The box of a class.
 #[derive(Component)]
 pub struct FilterBox(SystemMessageClass);
 
 /// What makes the window's control the board. It keeps the clicks and the wheel from the world.
-pub fn closed_board() -> impl Bundle {
+pub fn closed_board(scale: f32) -> impl Bundle {
     (
         FilterBoard,
-        BoardPending,
+        BoardPending(scale),
         Visibility::Hidden,
         RelativeCursorPosition::default(),
         Pickable::default(),
@@ -53,9 +52,9 @@ pub fn fill_board(
     fonts: Res<FontAssets>,
     layouts: Res<HudLayouts>,
     files: Res<Assets<InterfaceTextAsset>>,
-    pending: Query<Entity, With<BoardPending>>,
+    pending: Query<(Entity, &BoardPending)>,
 ) {
-    let Ok(board) = pending.single() else {
+    let Ok((board, &BoardPending(scale))) = pending.single() else {
         return;
     };
     let Some(file) = layouts.get(LAYOUT_FILE, &files) else {
@@ -77,7 +76,7 @@ pub fn fill_board(
         &TextFont::from(fonts.nine.clone()),
         section.structs.iter(),
         board,
-        hud_scale(),
+        scale,
     );
     for (id, class) in (FIRST_BOX_ID..).zip(SystemMessageClass::ALL) {
         if let Some(&tick) = drawn.by_id.get(&id) {
@@ -200,7 +199,7 @@ mod tests {
         app.init_resource::<GameOptions>()
             .add_systems(Update, show_chrome);
         let world = app.world_mut();
-        let board = world.spawn(closed_board()).id();
+        let board = world.spawn(closed_board(1.0)).id();
         let entity = world.spawn_empty().observe(toggle_board).id();
         let point = |app: &mut App, cursor_over| {
             app.world_mut()

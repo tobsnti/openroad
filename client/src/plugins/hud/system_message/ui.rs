@@ -185,7 +185,7 @@ pub fn build_window(
     for (&id, &piece) in &chrome.by_id {
         let mut piece = commands.entity(piece);
         if id == BOARD_ID {
-            piece.insert(filter::closed_board());
+            piece.insert(filter::closed_board(s));
             continue;
         }
         piece.insert(Chrome);

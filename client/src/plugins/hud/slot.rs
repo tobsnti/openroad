@@ -93,8 +93,8 @@ fn write_stack_counts(
 }
 
 /// The light that runs along the edge of a picture, as a child of the slot over the picture. Every
-/// slot that holds an item has it `[F OpenVSRO, e404152d5: CIFSlotWithHelp::RenderItemOverlays]`,
-/// so what is rare in the bag is rare in a shop too.
+/// slot that holds an item has it [F OpenVSRO, e404152d5], so what is rare in the bag is rare in a
+/// shop too.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[require(
     Node = over_slot(),
