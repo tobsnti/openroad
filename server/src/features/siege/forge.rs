@@ -290,8 +290,8 @@ fn collect(world: &mut World, at: Counter, item: u32, count: u16) -> Result<Forg
     if order.done_at > unix_now() {
         return Err(NOT_DONE);
     }
-    let most = order.count.min(world.refdata().max_stack(item));
-    if !(1..=most).contains(&count) {
+    let most = u32::from(order.count).min(world.refdata().max_stack(item));
+    if !(1..=most).contains(&u32::from(count)) {
         return Err(NOT_SO_MANY);
     }
     give(world, at.uid, Item::new(0, item, count)).map_err(|_| NO_ROOM)?;

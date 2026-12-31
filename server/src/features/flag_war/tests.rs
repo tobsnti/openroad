@@ -348,11 +348,9 @@ fn a_key_opens_the_gate_of_who_finds_it() {
     let room = |x| Position::at(CAVE, x, 0.0, 200.0);
     let rooms = Ground::default().with_floor(room(1_560.0), 0.0, 8);
     let rooms = rooms.with_floor(room(1_600.0), 0.0, 8);
-    let ground = rooms.with_zone("structure_pos_event_gate_red_r00");
-    let (mut world, [ours, theirs]) = two_against_two(RefData {
-        ground,
-        ..refdata()
-    });
+    let mut refdata = refdata();
+    refdata.ground = rooms.with_zone("structure_pos_event_gate_red_r00");
+    let (mut world, [ours, theirs]) = two_against_two(refdata);
     let ((ada, _), (bela, _), (cleo, _)) = (ours[0], ours[1], theirs[0]);
     seconds(&mut world, 10);
     let through = |world: &mut World| {

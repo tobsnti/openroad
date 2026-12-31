@@ -343,7 +343,7 @@ fn the_circle_of_a_monster_hits_those_around_its_target() {
 #[test]
 fn a_blow_can_take_a_share_of_the_most_hp() {
     let places = [(969.0, 1419.0), (969.0, 1500.0), (969.0, 1500.0)];
-    let mut takes = |more| {
+    let takes = |more| {
         let (mut world, cast, mob) = swept(more, "0", places);
         blow(&mut world, cast[0].0, mob)[0].1
     };

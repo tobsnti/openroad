@@ -628,7 +628,9 @@ fn weakened(world: &World, uid: u32) -> Boosts {
         }
         Effect::Dulls => Boosts::percent(Value::Dealt, -(r.values[0] as f32)),
         Effect::Bares => Boosts::percent(Value::Suffered, r.values[0] as f32),
-        Effect::Takes(_) | Effect::Freezes | Effect::Slows(_) | Effect::Stuns => Boosts::default(),
+        Effect::Takes(_) | Effect::Freezes | Effect::Slows(_) | Effect::Stuns | Effect::Spoils => {
+            Boosts::default()
+        }
     };
     running(world, uid).map(loses).sum()
 }

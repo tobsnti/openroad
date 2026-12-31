@@ -112,7 +112,7 @@ fn can(world: &World, uid: u32, item: u32) -> Result<bool, &str> {
     if let Some((monsters, reach)) = &tool.on {
         let target = world.selected(player.session).ok_or(NO_TARGET)?;
         let monster = world.monster(target).ok_or(NO_TARGET)?.ref_id;
-        let (there, _) = stands(world, target).ok_or(NO_TARGET)?;
+        let (there, _) = stands(world, uid, target).ok_or(NO_TARGET)?;
         if distance(character.position, there) > *reach {
             return Err(CANNOT);
         }

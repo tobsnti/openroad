@@ -1064,10 +1064,8 @@ fn strike(
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     *target::hp(world, target) = hp;
-    let toll = Toll {
-        back,
-        ..Toll::new(dealt, &hits, shares, skill, had)
-    };
+    let mut toll = Toll::new(dealt, &hits, shares, skill, had);
+    toll.back = back;
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);

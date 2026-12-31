@@ -1484,7 +1484,7 @@ impl RefData {
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
-            "dtt" | "dttp" | "bbuf" => true,
+            "dtt" | "dttp" => true,
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
             "pdmg" => pulse.is_some(),

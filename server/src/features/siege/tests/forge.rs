@@ -33,8 +33,10 @@ fn refdata() -> RefData {
         refdata.add_npcs(&there).unwrap();
     }
     for (ware, kind) in [(BARS, "8"), (FLAG, "9"), (LIZARD, "2")] {
-        let columns = [(9, "3"), (10, "3"), (11, "3"), (12, kind), (57, "5")];
-        refdata.add_items(&row(ware, &columns)).unwrap();
+        let id = ware.to_string();
+        let kinds = [(9, "3"), (10, "3"), (11, "3"), (12, kind)];
+        let columns = [&[(1, id.as_str()), (57, "5")], &kinds[..]].concat();
+        refdata.add_items(&row(161, &columns)).unwrap();
     }
     refdata.add_forge_wares(WARES).unwrap();
     refdata
