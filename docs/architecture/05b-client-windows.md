@@ -180,7 +180,7 @@ controls of one section. A plain yes or no goes through
 
 ## Settings: which value wins
 
-`config.yaml` is written by hand and the client never changes it. `user_settings.yaml` is
+`config.yaml` is written by hand and the client never changes it (ADR 0047). `user_settings.yaml` is
 written by the client when the player changes an option. Between the built-in defaults and
 these files lie two layers: the *style* says how the client looks, the *preset* what the
 machine can carry.
@@ -200,7 +200,7 @@ Higher wins, key by key. Only one of the two styles is in the stack.
 - `modern` lies under the preset, so a preset for weak machines can switch an effect off.
   `original` lies over it, because it only takes additions away
   (ADR 0046,
-  ADR 0047).
+  [ADR 0012](../adrs/adr-0012-graphics-presets-and-view-range.md)).
 - Which style and preset are used is decided first: the saved choice, else
   `config.yaml`, else `modern` and `auto`. `auto` looks at the GPU, the cores and the memory
   ([`preset.rs`](../../client/src/plugins/config/preset.rs)).
