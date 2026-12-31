@@ -2,8 +2,8 @@
 # second in. The others come in through the board, one after another, since a leader is asked by one at a time. The last
 # one comes in at level 20, rises to 40 and graduates, for which the leader gets 40 - 20 points of honor. For the packets
 # 0x7470 to 0x747E and 0x3C80.
-# An academy holds who came in for a day and its founder for a week, so each bot goes through its steps once in a world
-# and then rests; that the server refuses who wants to go earlier is a step too.
+# An academy holds who came in for a day and its founder for a week, so each bot goes through its steps once in a world,
+# in half a minute (`--hold 60`), and then rests; that the server refuses who wants to go earlier is a step too.
 # It needs `--admin SOCKET`, which knows the storekeeper and gives the experience, and the world of
 # `swarm welt --bots 8 --per-square 8 --vorlage szenen/akademie.json`: a founder has level 60 and 100,000 gold and stands
 # at the storekeeper, a guardian has level 40 or more, and an apprentice less. For more than one academy put all bots in
