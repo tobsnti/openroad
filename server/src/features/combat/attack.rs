@@ -1165,12 +1165,14 @@ fn strike(
         ailment::rouse(world, target, dealt > 0 && magical);
     }
     let imbue = imbue.map(|imbue| imbue.skill);
+    let mut drawn = 0;
     for skill in imbue.into_iter().chain([skill.cast.skill]) {
         let walled = walled.as_ref();
         if !walled.is_some_and(|walled| walled.keeps_off(world.refdata(), skill)) {
-            ailment::bring(world, uid, target, skill, struck);
+            drawn |= ailment::bring(world, uid, target, skill, struck);
         }
     }
+    let hits = damage::with_states(hits, drawn);
     knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }
