@@ -39,10 +39,10 @@ GDR_STA_EXPLAIN:CIFStatic
 }
 }
 
-// The creation's screen: title and backdrop, counted from the upper left corner
-// of the screen. The original stretches neither, so they stand at the pixels its
-// data names on every screen (the backdrop is out of a narrow one). The blocks
-// are empty: each takes its control as it is. The first block lies on top.
+// The creation's screen: title and backdrop at their places on the original's
+// 1600x1200 screen. We scale both with the screen, as the bars are
+// (WindowPlace::Contain), or the title would lie on the edge of the upper one.
+// The blocks are empty: each takes its control as it is. The first lies on top.
 Section = Screen,"0,0,1600,1200","0"
 {
 GDR_STA_TITLE:CIFStatic
