@@ -284,7 +284,7 @@ fn a_pet_that_is_out_comes_wherever_its_owner_does() {
     assert_eq!(with(world, uid), [WOLF]);
     assert_eq!(
         opcodes(&frames(world, ada)),
-        [0x3016, 0x3016, 0x3015, 0x3015]
+        [0x3016, 0x3016, 0x3015, 0x30BF, 0x3015]
     );
     let sent = frames(world, hero);
     let data = |sent: &[(u16, Vec<u8>)]| {

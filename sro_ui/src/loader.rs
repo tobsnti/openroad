@@ -9,7 +9,7 @@ use sro_textdata::decode_textdata;
 use thiserror::Error;
 
 use sro_layout::preprocess::{Defines, PreprocessError};
-use sro_layout::resinfo::{InterfaceText, DEFINE_FILE};
+use sro_layout::resinfo::{InterfaceText, Value, DEFINE_FILE};
 
 use crate::layout::OWN_LAYOUT_DIR;
 
@@ -17,8 +17,17 @@ use crate::layout::OWN_LAYOUT_DIR;
 #[derive(Asset, TypePath, Deref, DerefMut)]
 pub struct InterfaceTextAsset(pub InterfaceText);
 
+/// The data has "0" and "L" as the text of some pictures. The original looks every text up by its
+/// key and shows nothing for one that it does not find, and no key in a layout is without a `_`.
 impl From<InterfaceText> for InterfaceTextAsset {
-    fn from(text: InterfaceText) -> Self {
+    fn from(mut text: InterfaceText) -> Self {
+        let sections = text.0.iter_mut();
+        for control in sections.flat_map(|section| &mut section.structs) {
+            let text = control.entries.get("Text");
+            if matches!(text, Some(Value::Str(text)) if !text.contains('_')) {
+                control.entries.remove("Text");
+            }
+        }
         Self(text)
     }
 }
@@ -83,5 +92,24 @@ impl AssetLoader for InterfaceTextLoader {
 
     fn extensions(&self) -> &[&str] {
         &["txt"]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_that_is_no_key_shows_nothing() {
+        let control =
+            |name: &str, text: &str| format!("{name}:CIFStatic\n{{\nText=STRING,\"{text}\"\n}}\n");
+        let controls = control("SPACER", "0") + &control("KIND", "UIIT_STT_KIND");
+        let file =
+            format!("Interface Text\nSection = Create,\"0,0,0,0\",\"0\"\n{{\n{controls}}}\n");
+        let text = read_resinfo_text(file.as_bytes(), &Defines::default()).unwrap();
+        let InterfaceTextAsset(InterfaceText(sections)) = text.into();
+        let texts = sections[0].structs.iter();
+        let texts: Vec<Option<&Value>> = texts.map(|one| one.entries.get("Text")).collect();
+        assert_eq!(texts, [None, Some(&Value::Str("UIIT_STT_KIND".into()))]);
     }
 }

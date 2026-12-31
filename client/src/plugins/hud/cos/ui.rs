@@ -373,7 +373,7 @@ mod test {
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::test_row;
-    use crate::plugins::cos::{ActiveCosList, CosStatus, RiderState};
+    use crate::plugins::cos::{ActiveCosList, CosStatus};
     use crate::plugins::hud::cos::info::test::wolf;
     use crate::plugins::hud::cos::state::{Cos, CosState};
     use crate::plugins::hud::cos_command::CosBarSubject;
@@ -415,7 +415,6 @@ mod test {
         let names = [(String::from("SN_COS"), String::from("Red Horse"))];
         let mut app = App::new();
         app.init_resource::<CosBarSubject>()
-            .init_resource::<RiderState>()
             .init_resource::<CosState>()
             .init_resource::<ActiveCosList>()
             .insert_resource(Tables {
@@ -460,7 +459,6 @@ mod test {
         let mut app = App::new();
         app.init_resource::<CosWindowState>()
             .init_resource::<CosBarSubject>()
-            .init_resource::<RiderState>()
             .init_resource::<CosState>()
             .init_resource::<ActiveCosList>()
             .add_systems(Update, follow_summon);

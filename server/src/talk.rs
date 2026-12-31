@@ -241,8 +241,18 @@ pub(crate) fn counter(world: &World, uid: u32, npc: u32, option: u8) -> Result<u
     if session.and_then(|session| world.selected(session)) != Some(npc) {
         return Err(NOT_TALKING);
     }
-    let offers = options(world.refdata(), ref_id).contains(&option);
+    let offers = options_for(world, uid, ref_id).contains(&option);
     offers.then_some(ref_id).ok_or(NO_NPC)
+}
+
+/// What an NPC of the model `ref_id` offers the character `uid`: one that does not work for it in
+/// a fortress offers it nothing at all, not even a repair [F OpenVSRO, e404152d5].
+pub(crate) fn options_for(world: &World, uid: u32, ref_id: u32) -> Vec<u8> {
+    let mut options = options(world.refdata(), ref_id);
+    if !options.iter().all(|option| world.serves(uid, *option)) {
+        options.clear();
+    }
+    options
 }
 
 /// The NPC the character `uid` talks to, about whatever.

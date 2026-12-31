@@ -6,8 +6,8 @@
 //! [F OpenVSRO, e404152d5: CIFCOSCommand::SetPet, CIFCOSCommand::AddCommandButton,
 //! CIFCOSCommand::ArrangeCommandButtons].
 //!
-//! The bar acts on one summon at a time: [`CosBarSubject`], switched by clicking a
-//! slot in the status stack.
+//! The bar acts on one summon at a time: [`CosBarSubject`], which the status stack
+//! switches.
 //!
 //! A cell can also be dragged to a quickslot ([`SlotAction::Companion`]). The slot keeps
 //! the cell's number and no summon: it does what that cell does for the summon the bar
@@ -27,6 +27,7 @@ use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::cos::pet::PetCommand;
 use crate::plugins::cos::{ActiveCosList, CosCommand, CosStatus, RiderState};
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
+use crate::plugins::foes::Foes;
 use crate::plugins::hud::cos::model::{CosPage, CosWindowState};
 use crate::plugins::hud::cos::state::CosState;
 use crate::plugins::hud::cos::unsummon_confirm::CosUnsummonConfirm;
@@ -39,7 +40,6 @@ use crate::plugins::hud::underbar::ui::{
 };
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::options_input_tab::key_caption;
-use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
     KEY_COS_AI_TYPE, KEY_COS_ATTACK, KEY_COS_FOLLOW, KEY_COS_INFO, KEY_COS_RELEASE, KEY_COS_RIDE,
 };
@@ -343,21 +343,13 @@ fn icon_art(asset_server: &AssetServer, face: Face) -> Handle<Image> {
 /// its own target. The status stack sets both — this one to switch the bar,
 /// `SelectedEntity` because clicking a slot also selects the creature.
 #[derive(Resource, Default)]
-pub struct CosBarSubject(pub Option<u32>);
+pub struct CosBarSubject(pub Option<CosKind>);
 
-/// The COS the bar acts on: the explicit pick, else the ridden mount, else the
-/// newest summon. A stale pick (the COS was unsummoned) falls through.
-pub fn bar_subject(
-    subject: &CosBarSubject,
-    list: &ActiveCosList,
-    rider: &RiderState,
-) -> Option<CosStatus> {
-    subject
-        .0
-        .and_then(|uid| list.get(uid))
-        .or_else(|| rider.0.and_then(|uid| list.get(uid)))
-        .or_else(|| list.0.last())
-        .cloned()
+/// The summon that the bar acts on: the one of the chosen kind, of mercenaries the first.
+/// Until one is chosen it is the newest.
+pub fn bar_subject(subject: &CosBarSubject, list: &ActiveCosList) -> Option<CosStatus> {
+    let chosen = list.0.iter().find(|cos| Some(cos.kind) == subject.0);
+    chosen.or(list.0.last()).cloned()
 }
 
 /// Whether the summon the bar shows is ridden, and whether it is offensive: what the faces of
@@ -385,7 +377,7 @@ pub struct BarLook<'w> {
 impl BarLook<'_> {
     /// The kind of that summon, whether it is ridden, whether it is offensive.
     fn shown(&self) -> Option<(CosKind, bool, bool)> {
-        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let status = bar_subject(&self.subject, &self.list)?;
         let state = self.state.as_deref();
         let (mounted, offensive) = cell_state(Some(&status), &self.rider, state);
         Some((status.kind, mounted, offensive))
@@ -432,7 +424,6 @@ pub struct CosBarToggle;
 /// Build the bar when the first summon appears, drop it when the last goes.
 pub fn sync_cos_command_bar(
     list: Res<ActiveCosList>,
-    rider: Res<RiderState>,
     subject: Res<CosBarSubject>,
     bars: Query<(Entity, &CosBarKind), With<CosCommandBar>>,
     cam_query: Query<Entity, With<Camera2d>>,
@@ -441,7 +432,7 @@ pub fn sync_cos_command_bar(
     mut commands: Commands,
 ) {
     let bar = bars.single();
-    let Some(status) = bar_subject(&subject, &list, &rider) else {
+    let Some(status) = bar_subject(&subject, &list) else {
         if let Ok((bar, _)) = bar {
             commands.entity(bar).despawn();
         }
@@ -698,7 +689,7 @@ pub struct CosBar<'w, 's> {
     state: Option<Res<'w, CosState>>,
     selected: Option<Res<'w, SelectedEntity>>,
     ids: Query<'w, 's, &'static NetworkId>,
-    players: Query<'w, 's, Entity, With<Player>>,
+    foes: Foes<'w, 's>,
     commands_out: MessageWriter<'w, CosCommand>,
     pet_out: MessageWriter<'w, PetCommand>,
     window: Option<ResMut<'w, CosWindowState>>,
@@ -708,12 +699,20 @@ pub struct CosBar<'w, 's> {
 impl CosBar<'_, '_> {
     /// The summon the bar shows, and whether it is in offensive mode.
     fn shown(&self) -> Option<(CosStatus, bool)> {
-        let status = bar_subject(&self.subject, &self.list, &self.rider)?;
+        let status = bar_subject(&self.subject, &self.list)?;
         let state = self.state.as_ref();
         let offensive = state
             .and_then(|state| state.get(status.unique_id))
             .is_some_and(|cos| AttackPetSettings(cos.settings()).is_offensive());
         Some((status, offensive))
+    }
+
+    /// Whom the pet is sent at: the selected one, if its owner may attack it. Of any other the
+    /// player reads nothing [F OpenVSRO, e404152d5].
+    fn victim(&self) -> Option<u32> {
+        let selected = self.selected.as_ref()?.0?;
+        let id = self.ids.get(selected).ok()?;
+        self.foes.contains(selected).then_some(id.0)
     }
 
     /// Does what `action` stands for, if the bar has that cell: PgDn on a horse
@@ -726,10 +725,9 @@ impl CosBar<'_, '_> {
         if !cells.any(|slot| slot.action == action) {
             return;
         }
-        let selected = self.selected.as_ref().and_then(|selected| selected.0);
         let mut ctx = DispatchCtx {
             mounted: self.rider.0 == Some(status.unique_id),
-            victim: attack_victim(selected, &self.ids, &self.players, &self.list),
+            victim: self.victim(),
             offensive,
             subject: Some(status),
             window: self.window.as_deref_mut(),
@@ -795,8 +793,7 @@ pub struct DispatchCtx<'a> {
     /// The COS the bar is showing — every cell acts on this one, since the
     /// cells themselves were chosen for its kind.
     pub subject: Option<CosStatus>,
-    /// A legal victim for the Attack cell, or `None` when the selection is
-    /// not something a pet may be sent at. See [`attack_victim`].
+    /// Whom the Attack cell sends the pet at ([`CosBar::victim`]).
     pub victim: Option<u32>,
     /// Whether the subject is currently in offensive mode — the AI cell sends
     /// the *other* mode. Read from `CosState`'s settings word by the caller,
@@ -807,26 +804,6 @@ pub struct DispatchCtx<'a> {
     /// tests and in the headless harness, and a missing window means only that
     /// the Info cell has nothing to open.
     pub window: Option<&'a mut CosWindowState>,
-}
-
-/// The selected entity's uid, if a pet may legally be sent at it.
-///
-/// Guarded because the status stack sets `SelectedEntity` too: clicking your
-/// own pet to bring up its Attack cell would otherwise aim the pet at itself.
-/// The player is excluded for the same reason.
-pub fn attack_victim(
-    selected: Option<Entity>,
-    ids: &Query<&NetworkId>,
-    players: &Query<Entity, With<Player>>,
-    list: &ActiveCosList,
-) -> Option<u32> {
-    let entity = selected?;
-    if players.get(entity).is_ok() {
-        return None;
-    }
-    let uid = ids.get(entity).ok()?.0;
-    // Our own summons are not targets.
-    (list.get(uid).is_none()).then_some(uid)
 }
 
 fn dispatch(
@@ -961,7 +938,7 @@ pub fn update_cos_command_bar(
     mut toggles: Query<(&mut ImageNode, &mut ImageButtonStyle), With<CosBarToggle>>,
     mut captions: Query<&mut Text, With<CosBarCaption>>,
 ) {
-    let status = bar_subject(&subject, &list, &rider);
+    let status = bar_subject(&subject, &list);
     let (mounted, offensive) = cell_state(status.as_ref(), &rider, state.as_deref());
 
     let mut hint = String::new();
@@ -1079,6 +1056,10 @@ impl Plugin for CosCommandPlugin {
 mod tests {
     use super::*;
     use crate::plugins::cos::CosStatus;
+    use crate::plugins::net::entities::{DisplayName, NetworkEntities, RemoteEntity};
+    use crate::plugins::net::party::tests::core;
+    use crate::plugins::net::party::PartyRoster;
+    use crate::plugins::siege_sides::tests::at_peace;
     use packets::agent::pet::CosKind;
 
     fn horse() -> CosStatus {
@@ -1178,36 +1159,31 @@ mod tests {
         assert_eq!((cos, sent.len()), (0, 0));
     }
 
-    /// `attack_victim` is the guard itself: it refuses the player and refuses
-    /// our own summons, and only then yields a uid.
+    /// A pet is sent at whom its owner may attack with a click of its own: at a monster, at
+    /// another player with Alt held only, and never at one of its party.
     #[test]
-    fn attack_victim_refuses_the_player_and_our_own_summons() {
-        let mut app = App::new();
-        app.init_resource::<ActiveCosList>();
-        app.world_mut().resource_mut::<ActiveCosList>().0 = vec![horse()];
-        let monster = app.world_mut().spawn(NetworkId(909)).id();
-        let own_cos = app.world_mut().spawn(NetworkId(7)).id();
-        let player = app.world_mut().spawn((NetworkId(42), Player)).id();
-
-        let mut system = IntoSystem::into_system(
-            move |list: Res<ActiveCosList>,
-                  ids: Query<&NetworkId>,
-                  players: Query<Entity, With<Player>>| {
-                (
-                    attack_victim(Some(monster), &ids, &players, &list),
-                    attack_victim(Some(own_cos), &ids, &players, &list),
-                    attack_victim(Some(player), &ids, &players, &list),
-                    attack_victim(None, &ids, &players, &list),
-                )
-            },
-        );
-        system.initialize(app.world_mut());
-        let (monster, own, player, none) = system.run((), app.world_mut()).unwrap();
-
-        assert_eq!(monster, Some(909), "an ordinary entity is a valid target");
-        assert_eq!(own, None, "our own horse is not");
-        assert_eq!(player, None, "nor is the player");
-        assert_eq!(none, None);
+    fn a_pet_is_sent_at_whom_its_owner_may_attack() {
+        let sent = |selected: RemoteEntity, alt: bool, comrade: bool| {
+            said(CosKind::GrowthPet, |world| {
+                let who = world.resource::<SelectedEntity>().0.unwrap();
+                let name = DisplayName("Ben".into());
+                world.entity_mut(who).insert((selected, name));
+                if alt {
+                    let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+                    keys.press(KeyCode::AltLeft);
+                }
+                if comrade {
+                    let mut party = world.resource_mut::<PartyRoster>();
+                    party.members = vec![core(2, "Ben", 25_000)];
+                }
+                world.write_message(CosOrder::Attack);
+            })
+        };
+        let attack = "Attack { unique_id: 11, target_unique_id: 909 }";
+        assert_eq!(sent(RemoteEntity::Monster, false, false), attack);
+        assert_eq!(sent(RemoteEntity::Player, false, false), "");
+        assert_eq!(sent(RemoteEntity::Player, true, false), attack);
+        assert_eq!(sent(RemoteEntity::Player, true, true), "");
     }
 
     /// Every cell acts on the bar's own subject, since the cells were chosen
@@ -1234,41 +1210,31 @@ mod tests {
         ));
     }
 
-    /// The bar's subject: the explicit pick, else the ridden mount, else the
-    /// newest summon — and a stale pick falls through rather than blanking it.
+    /// The bar acts on the summon of the chosen kind, and without one of that kind on the
+    /// newest.
     #[test]
-    fn the_bar_subject_falls_through_a_stale_pick() {
+    fn the_bar_acts_on_the_chosen_kind_and_else_on_the_newest() {
         let mut list = ActiveCosList::default();
         list.0 = vec![horse(), pet_status(CosKind::GrowthPet)];
-        let rider = RiderState::default();
-
-        // Nothing picked: the newest summon.
-        let kind = |subject: Option<u32>, rider: &RiderState| {
-            bar_subject(&CosBarSubject(subject), &list, rider).map(|s| s.kind)
-        };
-        assert_eq!(kind(None, &rider), Some(CosKind::GrowthPet));
-        // Picked the horse.
-        assert_eq!(kind(Some(7), &rider), Some(CosKind::Vehicle));
-        // A pick for a COS that is gone falls through to the newest.
-        assert_eq!(kind(Some(999), &rider), Some(CosKind::GrowthPet));
-        // Riding wins over the newest, but not over an explicit pick.
-        let mounted = RiderState(Some(7));
-        assert_eq!(kind(None, &mounted), Some(CosKind::Vehicle));
-        assert_eq!(kind(Some(11), &mounted), Some(CosKind::GrowthPet));
-
-        // No summons at all: no bar.
-        assert_eq!(
-            bar_subject(&CosBarSubject(None), &ActiveCosList::default(), &rider).map(|s| s.kind),
-            None
-        );
+        let acts_on = |chosen, list| bar_subject(&CosBarSubject(chosen), list).map(|cos| cos.kind);
+        for (chosen, kind) in [
+            (None, CosKind::GrowthPet),
+            (Some(CosKind::Vehicle), CosKind::Vehicle),
+            (Some(CosKind::GrabPet), CosKind::GrowthPet),
+        ] {
+            assert_eq!(acts_on(chosen, &list), Some(kind), "{chosen:?}");
+        }
+        assert_eq!(acts_on(None, &ActiveCosList::default()), None);
     }
 
     /// What reaches the network, is asked first or opens, when `act` is done with
     /// a summon of `kind` out and a monster selected.
     fn said(kind: CosKind, act: impl FnOnce(&mut World)) -> String {
         let mut app = App::new();
+        at_peace(&mut app);
         add_cos_keys(&mut app)
             .init_resource::<CosBarSubject>()
+            .init_resource::<NetworkEntities>()
             .init_resource::<RiderState>()
             .init_resource::<GameOptions>()
             .init_resource::<ButtonInput<KeyCode>>()
@@ -1284,7 +1250,7 @@ mod tests {
                 (cos_command_hotkeys, on_cos_order, on_companion_order),
             );
         let world = app.world_mut();
-        let monster = world.spawn(NetworkId(909)).id();
+        let monster = world.spawn((RemoteEntity::Monster, NetworkId(909))).id();
         world.insert_resource(SelectedEntity(Some(monster)));
         act(world);
         app.update();
@@ -1527,11 +1493,12 @@ mod tests {
     fn the_hint_tells_what_the_cell_does_and_its_key() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut app = App::new();
+        at_peace(&mut app);
         add_cos_keys(&mut app)
             .add_plugins(bevy::asset::AssetPlugin::default())
             .init_asset::<Image>()
             .init_resource::<CosBarSubject>()
-            .init_resource::<Tables>()
+            .init_resource::<NetworkEntities>()
             .init_resource::<GameOptions>()
             .init_resource::<ButtonInput<KeyCode>>()
             .insert_resource(ActiveCosList(vec![horse()]))

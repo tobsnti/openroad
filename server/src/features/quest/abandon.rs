@@ -5,7 +5,7 @@ use packets::agent::quest::{
 };
 
 use super::gather::{hand_in, things};
-use super::journal;
+use super::{hours, journal};
 use crate::registrar::{Phases, Registrar};
 use crate::talk;
 use crate::world::{Reason, SessionId, World};
@@ -34,8 +34,15 @@ fn abandon(
         session,
         QuestAbandonResponse::Abandoned { quest: id }.into(),
     );
+    give_up(world, uid, id);
+    hours::leave_place(world, id);
+    Ok(())
+}
+
+/// The quest `id` goes from the character `uid`, which is not done with it, and so does what the
+/// character has for it.
+pub(super) fn give_up(world: &mut World, uid: u32, id: u32) {
     let things = things(world, uid, id);
     hand_in(world, uid, &things);
     journal::leave(world, uid, id, QUEST_UPDATE_ABANDON);
-    Ok(())
 }

@@ -822,16 +822,13 @@ packets! {
     },
     0x34AA => MagicOptionGrantResponse { s2c },
 
-    // Battle Arena scheduler broadcast (agent/barena.rs,
-    // docs/re/systems/battle-arena.md §3a). Capture-verified for ops
-    // 02/03/05/0D/0E from our own packet_dump/0x34d2.log; the body is a tagged
-    // union whose length varies per op, so it is typed as {op, body} and read
-    // through accessors rather than a fixed derive.
-    //
-    // The C→S register/cancel request stays unwired: the catalog says 0x74D3
-    // and the wiki header says 0x74D2, and picking one without an outbound dump
-    // would be inventing the wire (battle-arena.md §9.1).
-    0x34D2 => BArenaOperation { s2c },
+    // Battle Arena (agent/barena.rs).
+    0x34D2 => ArenaUpdate { s2c },
+    0x74D3 => ArenaRequest { c2s, evidence: "built by the original client", rate: Action },
+
+    // Capture the Flag (agent/flagwar.rs).
+    0x34B1 => FlagWarUpdate { s2c },
+    0x74B2 => FlagWarRequest { c2s, evidence: "built by the original client", rate: Action },
 
     // Pet / COS wire family (see agent/pet.rs, docs/re/net/{inbound,outbound}/
     // pet-cos.md). Layouts come from the original client's own handlers and

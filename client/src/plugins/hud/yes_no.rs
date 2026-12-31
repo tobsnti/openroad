@@ -10,10 +10,13 @@
 use bevy::prelude::*;
 use bevy::text::{LineHeight, TextLayoutInfo};
 use bevy::ui_widgets::Activate;
+use sro_ui::fade::FadeOut;
+use sro_ui::windows::popup_closes;
 
 use crate::assets::resinfo::interface_text::{Element, Value};
 use crate::plugins::hud::message_box::{place, MessageBoxes};
 use crate::plugins::hud::modal_dialog::{text_size, MODAL_BOTTOM, MODAL_SIDE};
+use crate::plugins::hud::system_message::model::format_template;
 use crate::scenes::SceneState;
 
 /// `(key, shipped English)` of a row of words.
@@ -38,6 +41,21 @@ pub enum Asker {
     SaleForGood,
     /// [`super::store::closing`]: leaving the store that sells its bargain goods.
     LeavingSale,
+    /// `features::arena`: registering for a round.
+    Arena,
+    /// [`super::cos::unsummon_confirm`]: letting a transport go, which drops its goods.
+    UnsummonTransport,
+}
+
+impl Asker {
+    /// The title of its box. The original calls the transport's question an agreement
+    /// (`textuisystem.txt` L1056) [F OpenVSRO, e404152d5].
+    fn title(self) -> UiText {
+        match self {
+            Self::UnsummonTransport => ("UIIT_STT_AGREEMENT_BOX", "Agreement window"),
+            _ => TITLE,
+        }
+    }
 }
 
 /// The player's answer to the question of `asker`.
@@ -58,13 +76,20 @@ pub struct YesNo {
 struct Question {
     asker: Asker,
     rows: &'static [UiText],
+    /// What the words name, in the order of their `%s`.
+    names: Vec<String>,
 }
 
 impl YesNo {
     /// Ask the question in `rows`, a line of the box for each; the answer goes to `asker`.
     pub fn ask(&mut self, asker: Asker, rows: &'static [UiText]) {
+        self.ask_about(asker, rows, Vec::new());
+    }
+
+    /// The same for words that name something: `names` go where they have a `%s`.
+    pub fn ask_about(&mut self, asker: Asker, rows: &'static [UiText], names: Vec<String>) {
         *self = Self {
-            asked: Some(Question { asker, rows }),
+            asked: Some(Question { asker, rows, names }),
             lines: None,
         };
     }
@@ -156,10 +181,16 @@ fn measure(words: Query<(&TextLayoutInfo, &Words)>, mut question: ResMut<YesNo>)
     }
 }
 
-fn draw(question: Res<YesNo>, drawn: Query<Entity, With<YesNoBox>>, mut boxes: MessageBoxes) {
+/// A box that is answered, taken back or asked anew fades out, and its controls with it: a second
+/// Enter or click in that time answers nothing.
+fn draw(
+    question: Res<YesNo>,
+    drawn: Query<Entity, (With<YesNoBox>, Without<FadeOut>)>,
+    mut boxes: MessageBoxes,
+) {
     if question.is_changed() {
         for old in &drawn {
-            boxes.commands.entity(old).despawn();
+            boxes.commands.entity(old).queue(popup_closes);
         }
     } else if !drawn.is_empty() {
         return;
@@ -186,12 +217,13 @@ fn draw(question: Res<YesNo>, drawn: Query<Entity, With<YesNoBox>>, mut boxes: M
     };
     let gone_with = DespawnOnExit(SceneState::GameWorld);
     let root = (YesNoBox, shown, gone_with, Name::from("Yes No Box"));
-    let Some(on) = boxes.open(root, size, TITLE) else {
+    let Some(on) = boxes.open(root, size, asked.asker.title()) else {
         return;
     };
     let drawn = boxes.draw(&on, 0.0, &controls, |id| SHOWN.contains(&id));
     let words: Vec<String> = asked.rows.iter().map(|&row| boxes.word(row)).collect();
-    boxes.write(&drawn, WORDS, words.join("\n"));
+    let names: Vec<&str> = asked.names.iter().map(String::as_str).collect();
+    boxes.write(&drawn, WORDS, format_template(&words.join("\n"), &names));
     if let Some(&text) = drawn.text_by_id.get(&WORDS) {
         let line = text_size();
         let look = (TextLayout::justify(Justify::Center), LineHeight::Px(line));
@@ -286,6 +318,12 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use sro_ui::fade::FadePlugin;
+    use sro_ui::focus::{confirm_focused_dialog_on_enter, EnterConsumed};
+    use sro_ui::windows::WindowFades;
+
     use super::testing::{file_comes, the_box, GROUND_RECT, NO_RECT, WORDS_RECT, YES_RECT};
     use super::*;
     use crate::plugins::hud::message_box::testing::{box_app, control, text_on};
@@ -369,20 +407,86 @@ mod tests {
         app.world().get::<Node>(yes).map(|node| node.top)
     }
 
+    /// The words of the box come out `lines` lines high, and it is drawn again.
+    fn lay_out(app: &mut App, lines: f32) {
+        let mut words = app.world_mut().query::<(Entity, &Words)>();
+        let (words, &Words(line)) = words.single(app.world()).expect("the words");
+        let size = Vec2::new(200.0, lines * line);
+        let laid_out = TextLayoutInfo { size, ..default() };
+        app.world_mut().entity_mut(words).insert(laid_out);
+        app.update();
+    }
+
     /// Hidden while its words are not laid out, then drawn again as high as they are.
     #[test]
     fn the_box_shows_once_its_words_are_laid_out() {
         let mut app = asked();
         assert_eq!(shown(&mut app), Visibility::Hidden);
         let one_line = yes_at(&mut app);
-        let mut words = app.world_mut().query::<(Entity, &Words)>();
-        let (words, &Words(line)) = words.single(app.world()).expect("the words");
-        let size = Vec2::new(200.0, 3.0 * line);
-        let laid_out = TextLayoutInfo { size, ..default() };
-        app.world_mut().entity_mut(words).insert(laid_out);
-        app.update();
+        lay_out(&mut app, 3.0);
         assert_eq!(app.world().resource::<YesNo>().lines, Some(3));
         assert_eq!(shown(&mut app), Visibility::Inherited);
         assert_ne!(yes_at(&mut app), one_line, "the buttons come down");
+    }
+
+    /// With fades on, an answered box fades out: a second Enter finds no box to confirm, a click
+    /// lands on the cover above its buttons, and the answer goes once.
+    #[test]
+    fn a_box_that_fades_out_answers_once() {
+        #[derive(Resource, Default)]
+        struct Pressed(usize);
+
+        let mut app = asked();
+        app.insert_resource(WindowFades(true))
+            .init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<EnterConsumed>()
+            .init_resource::<Pressed>()
+            .add_plugins(FadePlugin)
+            .add_systems(Update, confirm_focused_dialog_on_enter.before(measure))
+            .add_observer(|_: On<Activate>, mut pressed: ResMut<Pressed>| pressed.0 += 1);
+        lay_out(&mut app, 1.0);
+        let pass = |app: &mut App, secs: f32| {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs_f32(secs));
+            app.update();
+        };
+        pass(&mut app, 1.0);
+        // no time passes from here, so the box stands while it fades out
+        pass(&mut app, 0.0);
+        let mut answers = Vec::new();
+        let mut enter = |app: &mut App| {
+            // a frame of its own, as the client clears the claim each frame
+            app.world_mut().resource_mut::<EnterConsumed>().0 = false;
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Enter);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::Enter);
+            keys.clear();
+            app.update();
+            let mut sent = app.world_mut().resource_mut::<Messages<Answered>>();
+            answers.extend(sent.drain());
+        };
+        enter(&mut app);
+        let mut boxes = app.world_mut().query_filtered::<Entity, With<YesNoBox>>();
+        let fading = boxes.single(app.world()).expect("the box fades out");
+        assert!(app.world().get::<FadeOut>(fading).is_some());
+        let cover = *app.world().get::<Children>(fading).unwrap().last().unwrap();
+        assert_eq!(app.world().get::<ZIndex>(cover), Some(&ZIndex(i32::MAX)));
+        assert!(app.world().get::<Pickable>(cover).is_none());
+
+        enter(&mut app);
+        assert_eq!(app.world().resource::<Pressed>().0, 1, "Enter finds no box");
+        let yes = control(app.world_mut(), YES).expect("its button fades with it");
+        app.world_mut().trigger(Activate { entity: yes });
+        app.update();
+        let mut sent = app.world_mut().resource_mut::<Messages<Answered>>();
+        answers.extend(sent.drain());
+        let asker = Asker::SaleForGood;
+        assert_eq!(answers, [Answered { asker, yes: true }]);
+
+        pass(&mut app, 1.0);
+        assert!(app.world().get_entity(fading).is_err());
     }
 }

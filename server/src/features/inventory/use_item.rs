@@ -41,6 +41,10 @@ const SITS: u16 = 5;
 /// The refusal of a return scroll while one works [F OpenVSRO, e404152d5].
 const SCROLL_WORKS: u16 = 0x185D;
 
+/// The refusal of a return scroll for who must walk ([`World::must_walk`])
+/// [F OpenVSRO, e404152d5].
+const MUST_WALK: u16 = 0x185F;
+
 /// The refusal of a return scroll for a murderer [F OpenVSRO, e404152d5].
 const MURDERER: u16 = 0x1875;
 
@@ -225,6 +229,7 @@ fn take(world: &mut World, uid: u32, request: &ItemUseRequest) -> Result<(u32, u
         .and_then(|row| u64::try_from(row.param(1)?).ok());
     let usage = match scroll {
         Some(_) if motion(world, uid) == Motion::Sits => return Err(SITS),
+        Some(_) if world.must_walk(uid) => return Err(MUST_WALK),
         Some(_) if travel::scroll_works(world, uid) => return Err(SCROLL_WORKS),
         Some(_) if world.is_murderer(uid) => return Err(MURDERER),
         Some(_) if world.in_war(uid) => return Err(IN_A_WAR),

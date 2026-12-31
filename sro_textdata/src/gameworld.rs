@@ -1,7 +1,7 @@
 //! The regions of the map (`refregion.txt`), the places of it that the server puts something at
 //! (`eventzonedata.txt`), and which world they are in (`gameworlddata.txt`,
 //! `gameworldconfigdata.txt`). A fortress is such a world: its gates, towers and heart stand at
-//! such places.
+//! such places. So is each arena of the Battle Arena.
 //!
 //! Idea: no row names the fortress of a place. A place names its world, the world its group, and
 //! a setting of the group the fortress, all by code names.
@@ -75,7 +75,7 @@ pub struct GameWorld {
 #[row(files = ["gameworldconfigdata.txt"], columns = 5)]
 pub struct WorldSetting {
     pub group: String,
-    /// `REF_SIEGE_FORTRESS` and others.
+    /// `REF_SIEGE_FORTRESS`, `BATTLE_ARENA_REWARD_WIN` and others.
     pub key: String,
     #[row(skip = 1)]
     pub value: String,
@@ -119,20 +119,27 @@ pub struct RefStartPos {
 }
 
 /// `_RefGameWorldNPC`, from there too: where something comes up in a world. In the group
-/// `INS_DEFAULT` it is a place for the helpers of Haroeris or Seth, as seen from who calls them
-/// [F OpenVSRO, e404152d5].
+/// `INS_DEFAULT` it is a place for the helpers of Haroeris or Seth, as seen from who calls them;
+/// in the world of an arena it is a monster or a flagpole there [F OpenVSRO, e404152d5].
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["refgameworldnpc.tsv"], columns = 17)]
 pub struct RefGameWorldNpc {
+    /// `INS_ARENA_SCORE_8`: the world, or the group.
     #[row(skip = 1)]
     pub group: String,
+    /// `MOB_WC_DEVILBUG`.
     pub name: String,
-    #[row(skip = 1)]
+    #[row(with = unsigned)]
+    pub region: u16,
     pub x: f32,
     pub y: f32,
     pub z: f32,
-    /// How far around that place helpers come up.
-    pub around: f32,
+    /// Those of its ten columns without a name in which anything stands. Of helpers the first
+    /// is how far around the place they come up. Of the monsters of an arena they are the
+    /// levels it has them for, 1 the lowest and 6 the highest, what a team gets for killing
+    /// one, how many there are, how many seconds after its death the next one comes, the rarity
+    /// and how far around the place they come up.
+    pub params: [u32; 6],
 }
 
 /// `_RefGameWorldBindGameWorldGroup`, from there too: which worlds belong together. Who was in
@@ -177,9 +184,14 @@ pub fn fortress_areas(settings: &Table<WorldSetting>) -> impl Iterator<Item = (&
 }
 
 fn fortress_of_group<'a>(settings: &'a Table<WorldSetting>, group: &str) -> Option<&'a str> {
+    setting(settings, group, "REF_SIEGE_FORTRESS")
+}
+
+/// What the setting `key` of the group `group` of worlds is.
+pub fn setting<'a>(settings: &'a Table<WorldSetting>, group: &str, key: &str) -> Option<&'a str> {
     let mut settings = settings.rows().iter();
-    let fortress = settings.find(|row| row.group == group && row.key == "REF_SIEGE_FORTRESS")?;
-    Some(&fortress.value)
+    let setting = settings.find(|row| row.group == group && row.key == key)?;
+    Some(&setting.value)
 }
 
 #[cfg(test)]
@@ -192,10 +204,11 @@ mod tests {
         let place = RefGameWorldNpc {
             group: "1".to_owned(),
             name: "2".to_owned(),
+            region: 3,
             x: 4.0,
             y: 5.0,
             z: 6.0,
-            around: 7.0,
+            params: [7, 8, 9, 10, 11, 12],
         };
         assert_eq!(numbered::<RefGameWorldNpc>(None).rows(), [place]);
     }

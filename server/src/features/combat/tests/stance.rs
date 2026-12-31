@@ -1,6 +1,7 @@
 //! The fight a character is in, as its client and the others see it.
 
 use packets::agent::entity_spawn::SpawnKind;
+use packets::agent::ingame::STATE_KIND_COMBAT;
 
 use crate::features::combat::api::engage;
 use crate::features::testing::{character, empty_shard, enter, frames, of, record, steps};
@@ -22,7 +23,9 @@ fn a_fight_lasts_until_the_twentieth_beat_after_the_last_hit() {
         [a, b].map(|session| {
             let states = frames(world, session).into_iter();
             let states = states.filter(|(opcode, _)| *opcode == 0x30BF);
-            states.map(|(_, body)| body).collect::<Vec<_>>()
+            let states = states.map(|(_, body)| body);
+            let of_fights = |body: &Vec<u8>| body[4] == STATE_KIND_COMBAT;
+            states.filter(of_fights).collect::<Vec<_>>()
         })
     };
     steps(&mut world, 10);

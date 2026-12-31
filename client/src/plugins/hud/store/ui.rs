@@ -24,6 +24,7 @@
 //! stack, and OK sends the 0x7168. The original wants the item dragged out of the
 //! strip for that `[F OpenVSRO, e404152d5]`.
 
+use bevy::ecs::system::SystemParam;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -55,6 +56,7 @@ use crate::plugins::hud::slot::{over_slot, StackCount, SLOT_SIZE};
 use crate::plugins::hud::store::for_good::SaleForGood;
 use crate::plugins::hud::store::goods::GoodsPrices;
 use crate::plugins::hud::store::model::{PendingStoreOp, StoreHover, StoreOp, StoreState};
+use crate::plugins::hud::store::quick::{QuickHand, QuickTrade};
 use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::inventory::{stack_count, Inventory};
@@ -1091,6 +1093,7 @@ fn on_good_press(
     cam_query: Query<Entity, With<Camera2d>>,
     mut carry: ResMut<StoreCarry>,
     asset_server: Res<AssetServer>,
+    mut quick: QuickHand,
     mut commands: Commands,
 ) {
     let item_index = &tables.item_index;
@@ -1120,7 +1123,8 @@ fn on_good_press(
         .and_then(|key| names.name(key))
         .unwrap_or(&good.item_codename)
         .to_string();
-    let max = match good.per_piece(item_data.item_class(ref_id as u32)) {
+    let per_piece = good.per_piece(item_data.item_class(ref_id as u32));
+    let max = match per_piece {
         true => ShopGood::MOST_PIECES,
         false => row
             .and_then(|row| row.max_stack())
@@ -1141,6 +1145,14 @@ fn on_good_press(
         max,
         npc_id: session.npc_id,
     };
+    let singly = per_piece || row.is_some_and(|row| row.is_cash());
+    let at_once = QuantityPrompt {
+        max: if singly { 1 } else { max },
+        ..prompt.clone()
+    };
+    if quick.takes(QuickTrade::Buy(at_once)) {
+        return;
+    }
 
     let mut ghost = commands.spawn((
         StoreGhost,
@@ -1242,14 +1254,10 @@ pub fn finish_store_carry(
 /// the click-carry's second click) opens the sell quantity modal. The
 /// inventory's own carry state (`InventoryState.drag`) and ghost are taken
 /// over here — no move request is sent for this drop.
-#[allow(clippy::too_many_arguments)]
 pub fn sell_drop_on_store(
     buttons: Res<ButtonInput<MouseButton>>,
-    store: Res<StoreState>,
+    till: Till,
     store_roots: Query<&Hovered, With<StoreWindowRoot>>,
-    inventories: Query<&Inventory, With<Player>>,
-    tables: Res<Tables>,
-    (prices, tax): (Res<GoodsPrices>, TownTax),
     ghosts: Query<Entity, With<crate::plugins::hud::inventory::ui::DragGhost>>,
     mut inv_state: ResMut<InventoryState>,
     (mut modal, mut sale): (ResMut<QuantityModal>, ResMut<SaleForGood>),
@@ -1258,9 +1266,9 @@ pub fn sell_drop_on_store(
     if !buttons.just_released(MouseButton::Left) && !buttons.just_pressed(MouseButton::Left) {
         return;
     }
-    let Some(session) = &store.session else {
+    if till.store.session.is_none() {
         return;
-    };
+    }
     let Some(slot) = inv_state.drag else {
         return;
     };
@@ -1271,28 +1279,53 @@ pub fn sell_drop_on_store(
     for ghost in ghosts.iter() {
         commands.entity(ghost).despawn();
     }
-    let Some(item) = inventories
-        .single()
-        .ok()
-        .and_then(|inv| inv.get(slot).cloned())
-    else {
+    let Some(item) = till.item(slot) else {
         return;
     };
-    let trade = Trade::Sell { slot };
-    let Some(prompt) = prompt_at_npc_price(trade, &item, &prices, session.npc_id, &tables) else {
+    let Some(prompt) = till.sale(item) else {
         info!("store: ref {} cannot be sold to NPCs", item.ref_id);
         return;
     };
-    let prompt = QuantityPrompt {
-        tax: -tax.percent(),
-        ..prompt
-    };
-    let is_rented = item.rent.rent_type != 0;
-    let row = tables.item_data.get(&(item.ref_id as i32));
-    if row.is_some_and(|row| row.can_be_bought_back()) && !is_rented {
+    if till.gives_back(item) {
         modal.prompt = Some(prompt);
     } else {
-        sale.0 = Some(prompt);
+        *sale = SaleForGood {
+            prompt: Some(prompt),
+            at_once: false,
+        };
+    }
+}
+
+/// What the open store takes from the player's own bag.
+#[derive(SystemParam)]
+pub struct Till<'w, 's> {
+    store: Res<'w, StoreState>,
+    inventories: Query<'w, 's, &'static Inventory, With<Player>>,
+    prices: Res<'w, GoodsPrices>,
+    tax: TownTax<'w>,
+    pub(super) tables: Res<'w, Tables>,
+}
+
+impl Till<'_, '_> {
+    pub(super) fn item(&self, slot: u8) -> Option<&InventoryItem> {
+        self.inventories.single().ok()?.get(slot)
+    }
+
+    /// The sale of `item`, or `None` if no NPC buys it.
+    pub(super) fn sale(&self, item: &InventoryItem) -> Option<QuantityPrompt> {
+        let npc_id = self.store.session.as_ref()?.npc_id;
+        let trade = Trade::Sell { slot: item.slot };
+        let prompt = prompt_at_npc_price(trade, item, &self.prices, npc_id, &self.tables)?;
+        Some(QuantityPrompt {
+            tax: -self.tax.percent(),
+            ..prompt
+        })
+    }
+
+    /// Whether the player can buy `item` back.
+    pub(super) fn gives_back(&self, item: &InventoryItem) -> bool {
+        let row = self.tables.item_data.get(&(item.ref_id as i32));
+        row.is_some_and(|row| row.can_be_bought_back()) && item.rent.rent_type == 0
     }
 }
 
@@ -1584,48 +1617,57 @@ fn on_modal_button(
             modal.prompt = None;
         }
         ModalButton::Ok => {
-            let quantity = amount.0;
-            let npc_unique_id = prompt.npc_id;
             modal.prompt = None;
-            info!("store: sending {:?} x{quantity}", prompt.trade);
-            match prompt.trade {
-                Trade::Buy {
-                    tab,
-                    slot,
-                    opt_level,
-                } => {
-                    pending.0 = Some(StoreOp::Buy {
-                        ref_id: prompt.ref_id,
-                        opt_level,
-                        quantity,
-                    });
-                    out.send(InventoryOperationRequest::Buy(StoreBuyRequest {
-                        tab,
-                        slot,
-                        quantity,
-                        npc_unique_id,
-                    }))
-                }
-                Trade::Sell { slot } => {
-                    pending.0 = Some(StoreOp::Sell { slot, quantity });
-                    out.send(InventoryOperationRequest::Sell(StoreSellRequest {
-                        slot,
-                        quantity,
-                        npc_unique_id,
-                    }))
-                }
-                Trade::BuyBack { index } => out.send(StoreBuyBackRequest {
-                    npc_unique_id,
-                    index,
-                }),
-                Trade::Deposit(request) => out.send(request),
-                Trade::Transport => out.send(TransportSellRequest {
-                    npc_unique_id,
-                    kind: SELLS_TRANSPORT,
-                }),
-            };
+            trade(prompt, amount.0, &out, &mut pending);
         }
     }
+}
+
+/// Asks the NPC for `quantity` pieces of what `prompt` is about.
+pub(super) fn trade(
+    prompt: QuantityPrompt,
+    quantity: u16,
+    out: &NetOut,
+    pending: &mut PendingStoreOp,
+) {
+    let npc_unique_id = prompt.npc_id;
+    info!("store: sending {:?} x{quantity}", prompt.trade);
+    match prompt.trade {
+        Trade::Buy {
+            tab,
+            slot,
+            opt_level,
+        } => {
+            pending.0 = Some(StoreOp::Buy {
+                ref_id: prompt.ref_id,
+                opt_level,
+                quantity,
+            });
+            out.send(InventoryOperationRequest::Buy(StoreBuyRequest {
+                tab,
+                slot,
+                quantity,
+                npc_unique_id,
+            }))
+        }
+        Trade::Sell { slot } => {
+            pending.0 = Some(StoreOp::Sell { slot, quantity });
+            out.send(InventoryOperationRequest::Sell(StoreSellRequest {
+                slot,
+                quantity,
+                npc_unique_id,
+            }))
+        }
+        Trade::BuyBack { index } => out.send(StoreBuyBackRequest {
+            npc_unique_id,
+            index,
+        }),
+        Trade::Deposit(request) => out.send(request),
+        Trade::Transport => out.send(TransportSellRequest {
+            npc_unique_id,
+            kind: SELLS_TRANSPORT,
+        }),
+    };
 }
 
 /// Parse the typed number into [`ModalAmount`] and repaint what is due for it. An empty field
@@ -1670,8 +1712,8 @@ pub fn clear_modal_with_talk(
     if is_over(&modal.prompt) {
         modal.prompt = None;
     }
-    if is_over(&sale.0) {
-        sale.0 = None;
+    if is_over(&sale.prompt) {
+        sale.prompt = None;
     }
 }
 
@@ -1703,6 +1745,7 @@ pub fn cleanup_store(
     mut state: ResMut<StoreState>,
     mut modal: ResMut<QuantityModal>,
     mut carry: ResMut<StoreCarry>,
+    mut pending: ResMut<PendingStoreOp>,
 ) {
     for entity in windows.iter() {
         commands.entity(entity).despawn();
@@ -1710,6 +1753,7 @@ pub fn cleanup_store(
     *state = StoreState::default();
     modal.prompt = None;
     carry.0 = None;
+    pending.0 = None;
 }
 
 /// What the tests of the shop share with those of the storages.
@@ -2059,11 +2103,14 @@ mod test {
                 None => NpcDialogState::Closed,
             });
             let asked = question(BUY, 50, &[(ShopCurrency::Gold, 30)]);
-            world.insert_resource(SaleForGood(asked.prompt.clone()));
+            world.insert_resource(SaleForGood {
+                prompt: asked.prompt.clone(),
+                at_once: false,
+            });
             world.insert_resource(asked);
             world.run_system_once(clear_modal_with_talk).unwrap();
             let asks = world.resource::<QuantityModal>().prompt.is_some();
-            let asks_first = world.resource::<SaleForGood>().0.is_some();
+            let asks_first = world.resource::<SaleForGood>().prompt.is_some();
             assert_eq!((asks, asks_first), (stays, stays), "talks to {talks_to:?}");
         }
     }

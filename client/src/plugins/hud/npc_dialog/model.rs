@@ -27,6 +27,8 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::error_text::Refusal;
+use crate::plugins::hud::npc_dialog::arena::{ArenaManager, ArenaRound};
+use crate::plugins::hud::npc_dialog::flag_war::FlagWarHost;
 use crate::plugins::hud::npc_dialog::taxes::NpcTax;
 use crate::plugins::hud::npc_dialog::winch::WinchGate;
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
@@ -55,8 +57,11 @@ pub const ROBBED_GOODS: u8 = 0x0D;
 /// [F OpenVSRO, e404152d5].
 pub const FORTRESS_OFFICIAL: u8 = 0x18;
 pub const FORTRESS_MANAGER: u8 = 0x17;
-/// The option of the war aide of a fortress [F OpenVSRO, e404152d5].
+/// The options of the war aide, the smith and the trainer of a fortress
+/// [F OpenVSRO, e404152d5].
 pub const FORTRESS_AIDE: u8 = 0x19;
+pub const FORTRESS_SMITH: u8 = 0x1A;
+pub const FORTRESS_TRAINER: u8 = 0x1B;
 /// The option of a smith who gives costumes magic options [F OpenVSRO, e404152d5].
 pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
@@ -75,6 +80,10 @@ pub enum DialogPage {
     Reward(u32),
     /// What the mercenaries of the player's guild are good at.
     Mercenaries,
+    /// Who can be hired to work in a fortress, and who does, a bit each.
+    Staff(u8),
+    /// The rules of a round of the Battle Arena, and to register for it.
+    Arena(ArenaRound),
 }
 
 #[derive(Resource, Default, Clone, Debug, PartialEq)]
@@ -150,9 +159,12 @@ pub fn on_talk_started(
     mut started: MessageReader<TalkStarted>,
     mut state: ResMut<NpcDialogState>,
     mut tax: ResMut<NpcTax>,
+    (mut arena, mut flag_war): (ResMut<ArenaManager>, ResMut<FlagWarHost>),
 ) {
     for msg in started.read() {
         tax.set_if_neq(NpcTax(None));
+        arena.set_if_neq(ArenaManager(None));
+        flag_war.set_if_neq(FlagWarHost(None));
         *state = NpcDialogState::Open {
             npc: msg.npc,
             page: DialogPage::Options,
@@ -169,6 +181,7 @@ pub fn on_select_answer(
     mut state: ResMut<NpcDialogState>,
     mut trade: ResMut<OwnTrade>,
     (mut gate, mut tax): (ResMut<WinchGate>, ResMut<NpcTax>),
+    (mut arena, mut flag_war): (ResMut<ArenaManager>, ResMut<FlagWarHost>),
 ) {
     for answer in answers.read() {
         let mut open = state.clone();
@@ -178,6 +191,8 @@ pub fn on_select_answer(
                 *offers = answer.talk_options().to_vec();
                 trade.safe_trades = answer.safe_trades();
                 gate.0 = answer.gate_state();
+                arena.0 = answer.arena();
+                flag_war.set_if_neq(FlagWarHost(answer.flag_war()));
                 let fortress = model.and_then(|model| tables.taxed_by(model.0 as i32));
                 let percent = answer.npc_tax_percent();
                 let percent = percent.or_else(|| answer.gate_tax_percent());
@@ -325,6 +340,7 @@ mod test {
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::siege::test::{jangan, NPC};
     use bytes::Bytes;
+    use packets::agent::flagwar::FlagWarOffer;
 
     /// An app in which the dialog of an NPC with the unique id 7 has opened.
     fn app() -> App {
@@ -339,6 +355,8 @@ mod test {
             .init_resource::<OwnTrade>()
             .init_resource::<WinchGate>()
             .init_resource::<NpcTax>()
+            .init_resource::<ArenaManager>()
+            .init_resource::<FlagWarHost>()
             .init_resource::<Tables>()
             .add_message::<TalkStarted>()
             .add_message::<SelectEntityResponse>()
@@ -371,6 +389,25 @@ mod test {
             };
             assert_eq!(read.contains(&TALK), offers, "{unique_id}: {options:?}");
         }
+    }
+
+    /// The byte behind the options. The next NPC has nothing of it before it says so itself.
+    #[test]
+    fn an_npc_says_what_it_has_of_capture_the_flag() {
+        let mut app = app();
+        let host = |app: &App| app.world().resource::<FlagWarHost>().0;
+        app.world_mut().write_message(SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(&[0, 1, 1, 1, 4, 0]),
+        });
+        app.update();
+        assert_eq!(host(&app), Some(FlagWarOffer::Register));
+
+        let npc = app.world_mut().spawn(NetworkId(8)).id();
+        app.world_mut().write_message(TalkStarted { npc });
+        app.update();
+        assert_eq!(host(&app), None);
     }
 
     /// Only an NPC with a fortress in its row says a tax.

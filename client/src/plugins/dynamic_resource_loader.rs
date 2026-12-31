@@ -18,6 +18,7 @@ use crate::assets::resinfo::item_rare::RareEffect;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::commands::outfit::{change_clothes, CostumeClips, Worn};
 use crate::commands::{MaterialSet, SkeletonBinding, SpawnedFromResource};
+use crate::features::item_sets;
 use crate::plugins::effects::EffectCommandsExt;
 use crate::plugins::player::Player;
 use crate::plugins::textdata::Tables;
@@ -98,6 +99,7 @@ pub fn hang_item<'a>(
     character: Entity,
     item: &ItemDataRow,
 ) -> Option<EntityCommands<'a>> {
+    item_sets::put_on(commands, character, item);
     let mut models = tables.models(item).into_iter().map(|model| {
         (
             PendingItemAttachment(asset_server.load(model)),

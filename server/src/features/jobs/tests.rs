@@ -722,19 +722,23 @@ fn the_best_of_a_job_are_listed_by_how_far_they_came() {
             let mut career = Career {
                 job: Some(job),
                 alias: alias.into(),
+                origin: u8::from(alias == "Fox"),
                 ..Career::default()
             };
             *career.progress_in(job) = progress;
             set_career(world, id, career);
         }
     });
-    let row = |rank, alias: &str, progress| JobLevelRow {
+    let row = |rank, alias: &str, progress, origin| JobLevelRow {
         rank,
         alias: alias.into(),
         progress,
-        origin: 0,
+        origin,
     };
-    let thieves = vec![row(1, "Rat", progress(2, 6)), row(2, "Fox", progress(2, 5))];
+    let thieves = vec![
+        row(1, "Rat", progress(2, 6), 0),
+        row(2, "Fox", progress(2, 5), 1),
+    ];
     let request = JobRankingRequest {
         npc_unique_id,
         job: Job::Thief as u8,

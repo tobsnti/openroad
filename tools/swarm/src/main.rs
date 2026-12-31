@@ -17,6 +17,7 @@
 //! each side stand. Bots that hunt learn from the server's admin socket where the
 //! monsters are. A SIGTERM ends it.
 
+mod ablauf;
 mod accounts;
 mod bot;
 mod fight;
@@ -30,17 +31,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ablauf::{Board, Runner};
 use accounts::Account;
 use bot::{Bot, Timings};
 use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 4] = [
+const SCENES: [(&str, &str); 5] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),
     ("menge", include_str!("../szenen/menge.toml")),
+    ("party", include_str!("../szenen/party.toml")),
 ];
 
 #[derive(Default)]
@@ -67,6 +70,8 @@ struct Options {
     /// What the bots of a fight know of each other.
     field: Option<Arc<Field>>,
     admin: Option<String>,
+    /// What the bots of an ablauf know of each other.
+    board: Option<Arc<Board>>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -125,6 +130,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     }
     let field = scene.fight.as_ref();
     let field = field.map(|rules| Arc::new(Field::new(rules, &accounts)));
+    let board = (!scene.ablauf.is_empty()).then(|| Arc::new(Board::new(accounts.len())));
     Ok(Options {
         address: SocketAddr::new(host, port),
         accounts,
@@ -133,6 +139,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         scene,
         field,
         admin,
+        board,
     })
 }
 
@@ -168,6 +175,8 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
     stats.timings.lock().expect("timings").push(bot.timings);
     let fight = scene.fight.as_ref().zip(options.field.as_ref());
     bot.fighter = fight.and_then(|(rules, field)| Fighter::new(rules, field, number, account));
+    let board = options.board.as_ref();
+    bot.ablauf = board.map(|board| Runner::new(scene, board, number, &bot.name));
     if let Err(why) = bot.start(scene) {
         fail(stats, &bot.name, why);
     }
@@ -181,6 +190,7 @@ fn run_bot(number: usize, options: &Options, stats: &Stats, until: Instant) {
             .play_probe(now)
             .and_then(|()| bot.play_script(now, scene, ready))
             .and_then(|()| bot.fight(now, scene, ready))
+            .and_then(|()| bot.play_ablauf(now, scene, ready))
         {
             fail(stats, &bot.name, why);
         }
@@ -251,6 +261,9 @@ fn run(options: Options) {
     }
     for thread in threads {
         let _ = thread.join();
+    }
+    if let Some(board) = &options.board {
+        board.print(&options.scene);
     }
     let _ = report;
     for failure in stats.failures.lock().expect("failures").iter().take(10) {

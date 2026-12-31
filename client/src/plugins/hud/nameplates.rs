@@ -12,7 +12,8 @@
 //!
 //! In a crowd larger than the pool the own name, the target's and those next to the
 //! own character are shown, the first two over the others. Who is shown keeps his
-//! node, whoever comes and goes.
+//! node, whoever comes and goes. With `scenes.soft_transitions` a name fades in and
+//! out, and who went keeps his node until his name has faded.
 //!
 //! A player's guild stands over the name. For the others it is the
 //! [`GuildTag`] on them, for the own character the [`GuildRoster`]. Over both
@@ -38,12 +39,11 @@ use crate::plugins::camera::PlayerCamera;
 use crate::plugins::config::nameplates::NameplateColors;
 use crate::plugins::cos::{CosEntity, CosOwner, RiderOf};
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
-use crate::plugins::foes::{Foes, Standing, WornSuit};
+use crate::plugins::foes::{Foes, Shade, WornSuit};
 use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::head::{Head, Rides};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::world_anchor::{move_ui_node, spawn_world_anchor_root, WorldAnchorRoot};
-use crate::plugins::murder::Marked;
 use crate::plugins::net::berserk::BerserkLevel;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::entities::{
@@ -59,8 +59,8 @@ use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 use crate::plugins::unseen::Unseen;
 use packets::agent::job::Job;
-use packets::agent::murder::Mark;
 use packets::agent::spawn_reader::GuildTag;
+use sro_ui::fade::FadeTo;
 
 /// Pooled nameplate nodes: this many labels are on screen at once, see
 /// [`Label::rank`] for who has one in a larger crowd.
@@ -88,6 +88,15 @@ const OCCLUSION_REFRESH_SECS: f32 = 0.15;
 /// Most line-of-sight checks in one frame. A full pool at 60 frames a second
 /// is checked every 0.2 s with it, and a larger crowd costs no more.
 const CHECKS_PER_FRAME: usize = 8;
+/// How long a name takes to come or go with `scenes.soft_transitions`: as long
+/// as a line-of-sight verdict holds, so a name that the edge of a pillar hides
+/// for one verdict dims instead of blinking. A stated deviation (ADR 0009): the
+/// original draws a name whole or not at all
+/// [F OpenVSRO, e404152d5: CICharactor::DrawNameLabels].
+const NAME_FADE_SECS: f32 = OCCLUSION_REFRESH_SECS;
+/// The same with the switch off: shorter than any frame, so that a name which
+/// was fading comes and goes at once, and `FadeTo` still gives its colours back.
+const NO_FADE_SECS: f32 = 1e-6;
 
 /// Per-entity line-of-sight verdicts and when each is next due for a re-cast.
 #[derive(Default)]
@@ -236,7 +245,6 @@ struct Label {
     at: Vec2,
     name: String,
     color: Color,
-    underlined: bool,
     /// The lines over the name, the lowest first: [`guild_line`], [`stall_line`] or that of a
     /// pet, [`owner_line`].
     above: Vec<(String, Color)>,
@@ -427,7 +435,7 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
         nickname => format!("[{} * {nickname}]", tag.name),
     };
     let mut allies = roster.union.iter().flat_map(|union| &union.guilds);
-    let color = if is_own_guild(tag, roster) {
+    let color = if roster.is_own(&tag.name) {
         colors.own_guild
     } else if allies.any(|guild| guild.name == tag.name) {
         colors.allied_guild
@@ -437,11 +445,6 @@ fn guild_line(tag: &GuildTag, roster: &GuildRoster, colors: &NameplateColors) ->
         colors.guild
     };
     (line, color)
-}
-
-fn is_own_guild(tag: &GuildTag, roster: &GuildRoster) -> bool {
-    let own = roster.data.as_ref();
-    own.is_some_and(|guild| guild.name == tag.name)
 }
 
 /// The title over who keeps a stall, `[Title]`, and its colour [F OpenVSRO,
@@ -457,47 +460,15 @@ fn owner_line(owner: &CosOwner, suit: Option<&WornSuit>) -> String {
     format!("{star}{}", owner.0)
 }
 
-/// The label colour per entity kind, from the configurable [`NameplateColors`].
-///
-/// Ground drops follow the same precedence the inventory tooltip uses for an
-/// item's name (`inventory/tooltip.rs`): gold for Seal-grade, else blue when
-/// the drop carries magic ("blue") options, else plain. The two inputs come
-/// from different places because a drop record has no item body —
-/// [`SealDrop`] is itemdata-derived (the `_RARE` code-name suffix, which also
-/// drives the sparkle pillar), [`DropRarity`] is the spawn packet's rarity
-/// byte.
-fn label_color(
-    colors: &NameplateColors,
-    kind: RemoteEntity,
-    unique: bool,
-    standing: Standing,
-    drop: Option<&DropRarity>,
-    seal: bool,
-) -> Color {
-    match kind {
-        RemoteEntity::Monster if unique => colors.unique_monster,
-        RemoteEntity::Monster => colors.monster,
-        RemoteEntity::Npc => colors.npc,
-        RemoteEntity::Player => player_color(colors, standing),
-        RemoteEntity::Item if seal => colors.item_rare,
-        RemoteEntity::Item if drop.is_some_and(DropRarity::has_options) => colors.item_magic,
-        RemoteEntity::Item => colors.item,
-    }
-}
-
-fn player_color(colors: &NameplateColors, standing: Standing) -> Color {
-    match standing {
-        Standing::Foe => colors.enemy,
-        Standing::Outlaw(mark) => mark_color(colors, mark),
-        Standing::Friend | Standing::Stranger => colors.player,
-    }
-}
-
-/// The colour of who struck or killed somebody that did nothing [F OpenVSRO, e404152d5].
-fn mark_color(colors: &NameplateColors, mark: Mark) -> Color {
-    match mark {
-        Mark::Murderer => colors.enemy,
-        Mark::Assaulter | Mark::None => colors.assaulter,
+/// The colour of a player's name by what it is to the player.
+fn player_color(colors: &NameplateColors, shade: Shade) -> Color {
+    match shade {
+        Shade::GameMaster => colors.game_master,
+        Shade::Comrade => colors.party,
+        Shade::Rival => colors.rival,
+        Shade::Foe => colors.enemy,
+        Shade::Assaulter => colors.assaulter,
+        Shade::Plain => colors.player,
     }
 }
 
@@ -682,7 +653,6 @@ pub fn update_nameplates(
             Head,
             &DisplayName,
             Option<&StallOwner>,
-            Option<&Marked>,
             Option<&NameFlags>,
             Option<&WornSuit>,
             Option<&CharacterInfo>,
@@ -703,7 +673,21 @@ pub fn update_nameplates(
         &mut Visibility,
         Has<Underline>,
     )>,
-    mut roots: Query<(&mut UiTransform, &mut GlobalZIndex, &mut ZIndex), With<WorldAnchorRoot>>,
+    mut roots: Query<
+        (
+            &mut UiTransform,
+            &mut GlobalZIndex,
+            &mut ZIndex,
+            Option<(&mut FadeTo, &Visibility)>,
+        ),
+        (
+            With<WorldAnchorRoot>,
+            Without<Nameplate>,
+            Without<NameplateSprout>,
+            Without<NameplateJobMark>,
+            Without<NameplateCrest>,
+        ),
+    >,
     mut commands: Commands,
 ) {
     // The World dev sandbox spawns both PlayerCamera and DebugCamera; only one
@@ -754,8 +738,7 @@ pub fn update_nameplates(
             .is_some_and(|(_, hit)| hit.distance + 1.0 < distance)
     };
 
-    // Underline the hovered and selected entities' labels.
-    let underlined = |entity: Entity| hovered.0 == Some(entity) || selected.0 == Some(entity);
+    let is_picked = |entity: Entity| hovered.0 == Some(entity) || selected.0 == Some(entity);
 
     let have_slot: EntityHashSet = plates
         .iter()
@@ -769,7 +752,7 @@ pub fn update_nameplates(
     let rank = |entity: Entity, world: Vec3| {
         let distance = world.distance(middle);
         match have_slot.contains(&entity) {
-            _ if underlined(entity) => 0.0,
+            _ if is_picked(entity) => 0.0,
             true => distance * KEEPS_SLOT,
             false => distance,
         }
@@ -777,7 +760,6 @@ pub fn update_nameplates(
 
     let show_guild = toggle_on(&options, OPT_GUILD_NAME);
     let show_dropped_items = input.held.holds(VIEW_DROP_ITEM);
-    let hover_bold = input.config.nameplates.hover_bold;
 
     // No mount is named while somebody rides it [F OpenVSRO, e404152d5].
     let ridden: EntityHashSet = riders.iter().map(|rider| rider.0).collect();
@@ -796,19 +778,15 @@ pub fn update_nameplates(
         })
     };
 
-    let own_color = |marked: Option<&Marked>| {
-        marked.map_or(colors.local_player, |marked| mark_color(&colors, marked.0))
+    let color_of = |player: Entity| match input.foes.shade(player) {
+        Shade::Plain if local.contains(player) => colors.local_player,
+        shade => player_color(&colors, shade),
     };
     // The owner of a pet has the colour of his own name there, and white out of sight
     // [F OpenVSRO, e404152d5].
     let owner_color = |owner: Option<u32>| {
-        let Some(owner) = owner.and_then(|uid| input.entities.get(uid)) else {
-            return Color::WHITE;
-        };
-        match local.get(owner) {
-            Ok((_, _, _, _, marked, ..)) => own_color(marked),
-            Err(_) => player_color(&colors, input.foes.standing(owner)),
-        }
+        let owner = owner.and_then(|uid| input.entities.get(uid));
+        owner.map_or(Color::WHITE, color_of)
     };
     let title_of = |level: Option<&BerserkLevel>, model: Option<u32>| {
         let title = level.zip(model);
@@ -845,7 +823,7 @@ pub fn update_nameplates(
         let is_on = toggle.is_none_or(|id| toggle_on(&options, id));
         // Whoever is under the cursor shows his name, and with the guild lines so do all the
         // members of the own guild [F OpenVSRO, e404152d5].
-        let is_member = show_guild && guild.is_some_and(|tag| is_own_guild(tag, &input.roster));
+        let is_member = show_guild && guild.is_some_and(|tag| input.roster.is_own(&tag.name));
         let shows_name = is_on || is_member || hovered.0 == Some(entity);
         let level = level.filter(|_| shows_name && worn.is_none());
         let owner = cos.filter(|_| is_on).and_then(|(pet, owner)| {
@@ -868,7 +846,7 @@ pub fn update_nameplates(
         } else {
             rides.label(&head, NAME_GAP)
         };
-        if world.distance(middle) > MAX_DISTANCE && !underlined(entity) {
+        if world.distance(middle) > MAX_DISTANCE && !is_picked(entity) {
             continue;
         }
         let Some(at) = project(world) else {
@@ -879,11 +857,17 @@ pub fn update_nameplates(
         } else {
             String::new()
         };
-        let color = if cos.is_some() {
-            colors.pet
-        } else {
-            let standing = input.foes.standing(entity);
-            label_color(&colors, *kind, unique, standing, drop, seal)
+        // A drop has the colour that its name has in the bag (`inventory/tooltip.rs`). That it
+        // is of a seal tells its item (`SealDrop`), that it has options its record.
+        let color = match kind {
+            _ if cos.is_some() => colors.pet,
+            RemoteEntity::Player => color_of(entity),
+            RemoteEntity::Monster if unique => colors.unique_monster,
+            RemoteEntity::Monster => colors.monster,
+            RemoteEntity::Npc => colors.npc,
+            RemoteEntity::Item if seal => colors.item_rare,
+            RemoteEntity::Item if drop.is_some_and(DropRarity::has_options) => colors.item_magic,
+            RemoteEntity::Item => colors.item,
         };
         labels.push(Label {
             entity,
@@ -892,7 +876,6 @@ pub fn update_nameplates(
             at,
             name,
             color,
-            underlined: underlined(entity),
             above,
             crests: crests_of(guild, crests),
             title: title_of(level, model.map(|model| model.0)),
@@ -901,7 +884,7 @@ pub fn update_nameplates(
         });
     }
     // our own character's plate (never a hover target)
-    if let Ok((entity, head, name, stall, marked, flags, suit, info, level)) = local.single() {
+    if let Ok((entity, head, name, stall, flags, suit, info, level)) = local.single() {
         let guild = input.roster.tag(&name.0).filter(|_| suit.is_none());
         let above = lines_above(guild.as_ref(), stall);
         let alias = info
@@ -925,8 +908,7 @@ pub fn update_nameplates(
                 head: world,
                 at,
                 name,
-                color: own_color(marked),
-                underlined: false,
+                color: color_of(entity),
                 above,
                 crests: crests_of(guild.as_ref(), None),
                 title: title_of(level, stats.map(|stats| stats.ref_id)),
@@ -951,12 +933,32 @@ pub fn update_nameplates(
         .partition(|(entity, _)| have_slot.contains(entity));
     let mut kept: EntityHashMap<Label> = kept.into_iter().collect();
     let mut new = new.into_iter().map(|(_, label)| label);
+    let soft = input.config.scenes.soft_transitions;
+    let secs = if soft { NAME_FADE_SECS } else { NO_FADE_SECS };
     for (slot, mut plate, mut text, mut font, mut color, mut visibility, has_underline) in
         plates.iter_mut()
     {
         let label = plate.of.and_then(|entity| kept.remove(&entity));
+        let mut fade = roots.get_mut(plate.anchor).ok().and_then(|(.., fade)| fade);
+        // Who went keeps his slot while his name fades out: in its place, with its
+        // text, and no other name comes up in it meanwhile.
+        if let Some((fade, root)) = &mut fade {
+            if soft && label.is_none() && plate.of.is_some() && **root != Visibility::Hidden {
+                fade.set_if_neq(FadeTo { shown: false, secs });
+                continue;
+            }
+        }
         let label = label.or_else(|| new.next());
         plate.of = label.as_ref().map(|label| label.entity);
+        let goal = FadeTo {
+            shown: label.is_some(),
+            secs,
+        };
+        if let Some((fade, _)) = &mut fade {
+            fade.set_if_neq(goal);
+        } else if soft {
+            commands.entity(plate.anchor).insert(goal);
+        }
         let Some(label) = label else {
             visibility.set_if_neq(Visibility::Hidden);
             if has_underline {
@@ -970,7 +972,7 @@ pub fn update_nameplates(
             lines.show_job_mark(plate.job_mark, None);
             continue;
         };
-        if let Ok((mut transform, mut z, mut order)) = roots.get_mut(plate.anchor) {
+        if let Ok((mut transform, mut z, mut order, _)) = roots.get_mut(plate.anchor) {
             move_ui_node(&mut transform, label.at);
             let first = label.rank == 0.0;
             z.set_if_neq(if first {
@@ -987,23 +989,15 @@ pub fn update_nameplates(
         }
         color.set_if_neq(TextColor(label.color));
         visibility.set_if_neq(Visibility::Inherited);
-        if label.underlined && !has_underline {
+        // The name under the cursor is underlined, and that of the target bold
+        // [F OpenVSRO, e404152d5].
+        let is_hovered = hovered.0 == Some(label.entity);
+        if is_hovered && !has_underline {
             commands.entity(slot).insert(Underline);
-        } else if !label.underlined && has_underline {
+        } else if !is_hovered && has_underline {
             commands.entity(slot).remove::<Underline>();
         }
-        // Deviation from the original: hovered/selected labels read
-        // bold. It is a readability improvement, config-gated per ADR
-        // 0009 (`nameplates.hover_bold`, default on). The underline in
-        // the same block is original-shaped and needs no flag.
-        //
-        // The weight rides the UI face's own `wght` axis rather than a
-        // second font file — the bundled Arimo is variable, so bold no
-        // longer means "a different typeface appears" (it used to swap
-        // to Fira Sans Bold beside a non-Fira body face). A PK2 face
-        // with no variable axis simply renders both states at its own
-        // single weight, which is the original's look anyway.
-        let wanted = if label.underlined && hover_bold {
+        let wanted = if selected.0 == Some(label.entity) {
             FontWeight::BOLD
         } else {
             FontWeight::NORMAL
@@ -1071,18 +1065,24 @@ mod tests {
     use super::*;
     use crate::assets::textdata::characterdata::CharacterData;
     use crate::assets::textdata::test_row;
-    use crate::plugins::config::nameplates::NameplateSettings;
     use crate::plugins::hud::community::guild::test::record;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::net::entities::NetworkId;
     use crate::plugins::net::guild::crest::tests::picture_of;
     use crate::plugins::net::guild::union::tests::guild;
     use crate::plugins::net::guild::war::War;
+    use crate::plugins::net::party::tests::core;
+    use crate::plugins::net::party::PartyRoster;
     use crate::plugins::textdata::{ClientCharacterData, ClientUiStrings};
 
-    /// The HUD with a camera that looks along -z, 50 ms a frame.
+    /// The HUD with a camera that looks along -z, 50 ms a frame, and names that
+    /// come and go at once.
     fn app() -> App {
         let mut app = hud_app();
+        let mut config = app
+            .world_mut()
+            .resource_mut::<crate::plugins::config::ClientConfig>();
+        config.scenes.soft_transitions = false;
         app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             50,
         )));
@@ -1152,6 +1152,43 @@ mod tests {
         let shown = names(&mut app);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown["second"], plate);
+    }
+
+    /// With soft transitions a name fades in and out. Who went keeps his slot until
+    /// his name has faded, and nobody else's name comes up in it meanwhile.
+    #[test]
+    fn with_soft_transitions_a_name_fades_out_in_its_slot() {
+        let mut app = app();
+        let mut config = app
+            .world_mut()
+            .resource_mut::<crate::plugins::config::ClientConfig>();
+        config.scenes.soft_transitions = true;
+        let first = stand(&mut app, "first", 100);
+        // by then the free slots have faded out
+        for _ in 0..4 {
+            app.update();
+        }
+        let slot = names(&mut app)["first"];
+        let alpha = |app: &App, slot| app.world().get::<TextColor>(slot).unwrap().0.alpha();
+        let full = alpha(&app, slot);
+
+        app.world_mut().entity_mut(first).despawn();
+        stand(&mut app, "second", 110);
+        app.update();
+        let shown = names(&mut app);
+        assert_eq!(shown["first"], slot);
+        assert_ne!(shown["second"], slot);
+        let out = alpha(&app, slot);
+        assert!(0.0 < out && out < full, "fades out: {out}");
+        assert!(alpha(&app, shown["second"]) < full, "fades in");
+
+        // NAME_FADE_SECS is three frames of 50 ms, with the rounding four; then the slot is
+        // free, one frame later
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(names(&mut app).into_keys().eq(["second"]));
+        assert_eq!(alpha(&app, shown["second"]), full);
     }
 
     /// The camera looks over the whole crowd at the character, who stands behind
@@ -1267,20 +1304,6 @@ mod tests {
             app.update();
         }
         assert_eq!(names(&mut app).len(), 0);
-    }
-
-    /// The bold hover face is a stated deviation (no bold cut in the PK2), so
-    /// it must be reachable from config — and default to on.
-    #[test]
-    fn hover_bold_is_config_reachable_and_defaults_on() {
-        assert!(NameplateSettings::default().hover_bold);
-        let off: NameplateSettings =
-            serde_yaml::from_str("hover_bold: false").expect("nameplate settings parse");
-        assert!(!off.hover_bold);
-        assert_eq!(
-            off.colors.player,
-            NameplateSettings::default().colors.player
-        );
     }
 
     /// Every name on screen with the lines over it, the lowest first.
@@ -1636,18 +1659,38 @@ mod tests {
         }
     }
 
+    /// The thief is under the cursor, and the friend is the target [F OpenVSRO, e404152d5].
     #[test]
-    fn a_name_says_what_its_bearer_is_to_the_player() {
+    fn a_name_has_the_colour_of_what_its_bearer_is_and_only_the_target_is_bold() {
+        let mut app = app();
+        let friend = stand(&mut app, "friend", 100);
+        let thief = stand(&mut app, "thief", 110);
+        stand(&mut app, "stranger", 120);
+        let world = app.world_mut();
+        world.entity_mut(thief).insert(WornSuit(Job::Thief));
+        let at = GlobalTransform::from_translation(Vec3::NEG_Z * 90.0);
+        let trader = WornSuit(Job::Trader);
+        world.spawn((Player, DisplayName("own".into()), at, trader));
+        let party = ["friend", "own"].map(|name| core(1, name, 25_000));
+        world.resource_mut::<PartyRoster>().members = party.into();
+        world.resource_mut::<HoveredEntity>().0 = Some(thief);
+        world.resource_mut::<SelectedEntity>().0 = Some(friend);
+        app.update();
+
         let colors = NameplateColors::default();
-        let [assaulter, murderer] = [Mark::Assaulter, Mark::Murderer].map(Standing::Outlaw);
-        for (standing, color) in [
-            (Standing::Stranger, colors.player),
-            (Standing::Foe, colors.enemy),
-            (assaulter, colors.assaulter),
-            (murderer, colors.enemy),
-        ] {
-            let shown = label_color(&colors, RemoteEntity::Player, false, standing, None, false);
-            assert_eq!(shown, color, "{standing:?}");
+        let expected = [
+            ("friend", colors.party, false, FontWeight::BOLD),
+            ("own", colors.party, false, FontWeight::NORMAL),
+            ("stranger", colors.player, false, FontWeight::NORMAL),
+            ("thief", colors.enemy, true, FontWeight::NORMAL),
+        ];
+        let shown = names(&mut app);
+        assert!(shown.keys().eq(expected.map(|(name, ..)| name)));
+        for (name, color, is_underlined, weight) in expected {
+            let slot = app.world().entity(shown[name]);
+            assert_eq!(slot.get::<TextColor>(), Some(&TextColor(color)), "{name}");
+            assert_eq!(slot.contains::<Underline>(), is_underlined, "{name}");
+            assert_eq!(slot.get::<TextFont>().expect("a font").weight, weight);
         }
     }
 

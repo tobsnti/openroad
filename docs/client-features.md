@@ -135,6 +135,6 @@ system behind a message (AGENTS.md).
   and the panic names the system.
 - The smoke `NETCHECK=1 cargo run -p client` (`make netcheck`, about 40 seconds) logs in
   and joins the world with no window, with the account of `dev_fast_login` in
-  `config.yaml`, and dumps every packet. AGENTS.md asks for it before a change to
-  systems, resources or a plugin list is merged; `NETCHECK_ACTIONS=1` adds the action
+  `config.yaml`, and dumps every packet. AGENTS.md asks for it before a change to the
+  net layer or the login/join path is merged; `NETCHECK_ACTIONS=1` adds the action
   path.

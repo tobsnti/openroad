@@ -1,10 +1,9 @@
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 
+use super::ring::{lay_ring, spawn_ring, Ring};
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::cursor::{pointer_over_ui, Carried, GameCursorCamera};
 use crate::plugins::hud::death::player_is_dead;
@@ -12,9 +11,8 @@ use crate::plugins::hud::stall::model::is_at_a_stall;
 use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::player::motion_lock::MoveOrders;
 use crate::plugins::player::{ahead, Player};
+use crate::scenes::SceneState;
 
-/// World-space edge length of the cursor decal.
-const CURSOR_DECAL_SIZE: f32 = 16.0;
 /// Quads per side of a decal grid. The nav height map samples every 20 units,
 /// so even a large decal stays smooth at this resolution.
 const DECAL_RESOLUTION: usize = 16;
@@ -30,13 +28,17 @@ pub struct NavMeshDecalPlugin;
 impl Plugin for NavMeshDecalPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::NavObjectGrid>()
+            .init_resource::<Ring>()
             // PostUpdate: needs this frame's propagated GlobalTransforms.
             .add_systems(
                 PostUpdate,
                 super::index::rebuild_nav_object_grid
                     .after(bevy::transform::TransformSystems::Propagate),
             )
-            .add_systems(Startup, spawn_cursor_decal)
+            .add_systems(Startup, spawn_ring)
+            .add_systems(OnExit(SceneState::GameWorld), |mut ring: ResMut<Ring>| {
+                *ring = Ring::Nowhere;
+            })
             // Chained so draping sees the transform written this frame, not last
             // frame's — otherwise the heights would lag one click behind.
             .add_systems(
@@ -47,6 +49,7 @@ impl Plugin for NavMeshDecalPlugin {
                     place_decal_on_click
                         .run_if(not(player_is_dead))
                         .run_if(not(is_at_a_stall)),
+                    lay_ring,
                     drape_decals,
                 )
                     .chain(),
@@ -66,44 +69,9 @@ pub struct NavMeshDecal {
     pub size: f32,
 }
 
-/// Marks the decal shown at the last clicked nav mesh point (the move-target
-/// circle). Hidden until the first click.
-#[derive(Component)]
-struct CursorDecal;
-
-fn spawn_cursor_decal(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    commands.spawn((
-        Name::from("Nav Mesh Cursor Decal"),
-        NavMeshDecal {
-            size: CURSOR_DECAL_SIZE,
-        },
-        CursorDecal,
-        Mesh3d(meshes.add(decal_mesh())),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color_texture: Some(asset_server.load("media://effect/select_01.ddj")),
-            unlit: true,
-            // Silkroad effect textures glow on a black background; switch to
-            // AlphaMode::Blend if the texture turns out to carry real alpha.
-            alpha_mode: AlphaMode::Add,
-            ..default()
-        })),
-        Transform::default(),
-        Visibility::Hidden,
-        // The mesh is rewritten every frame, so its baked Aabb is meaningless.
-        NoFrustumCulling,
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
-}
-
-/// On left click, sends the player to the cursor's nav mesh contact point, moves the decal
-/// there and shows it. A click where nobody can stand does nothing. One into the sky, or where
-/// no land is loaded, sends the player that way and leaves the decal where it was.
+/// On left click, sends the player to the cursor's nav mesh contact point, and the ring with
+/// it. A click where nobody can stand does nothing. One into the sky, or where no land is
+/// loaded, sends the player that way, and the ring is gone.
 fn place_decal_on_click(
     buttons: Res<ButtonInput<MouseButton>>,
     cursor_cameras: Query<&GameCursorCamera>,
@@ -112,8 +80,8 @@ fn place_decal_on_click(
     carried: Query<(), With<Carried>>,
     mut put_down: RemovedComponents<Carried>,
     mut move_orders: MoveOrders,
-    players: Query<&Transform, (With<Player>, Without<CursorDecal>)>,
-    mut decals: Query<(&mut Transform, &mut Visibility), With<CursorDecal>>,
+    players: Query<&Transform, With<Player>>,
+    mut ring: ResMut<Ring>,
     mut began_taken: Local<bool>,
 ) {
     // The window it came from may have put it down before this system ran.
@@ -130,6 +98,7 @@ fn place_decal_on_click(
     let Some(hit) = nav_raycast.cast(&ray) else {
         if let Ok(player) = players.single() {
             move_orders.go_to(ahead(player.translation, *ray.direction));
+            *ring = Ring::Nowhere;
         }
         return;
     };
@@ -138,14 +107,10 @@ fn place_decal_on_click(
     }
 
     // Whether it's applied locally (sandbox) or sent to the server (in-game) is
-    // decided downstream. The decal moves mid-cast as well, so the player sees
+    // decided downstream. The ring moves mid-cast as well, so the player sees
     // the click was taken.
     move_orders.go_to(hit.point);
-
-    for (mut transform, mut visibility) in decals.iter_mut() {
-        transform.translation = hit.point;
-        *visibility = Visibility::Visible;
-    }
+    *ring = Ring::Goal(hit.point);
 }
 
 /// Whether a left click on the ground ends this frame. `taken` says that the cursor is on an
@@ -279,6 +244,7 @@ mod tests {
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<HoverMap>()
             .init_resource::<HoveredEntity>()
+            .init_resource::<Ring>()
             .init_resource::<Time>()
             .add_systems(Update, place_decal_on_click);
         let world = app.world_mut();

@@ -139,7 +139,8 @@ pub struct RefObjChar {
     pub burn: u32,
     pub shock: u32,
     pub poison: u32,
-    #[row(skip = 3)]
+    pub zombie: u32,
+    #[row(skip = 2)]
     pub slow: u32,
     #[row(skip = 2)]
     pub bleeding: u32,
@@ -264,6 +265,7 @@ pub(crate) mod test {
             burn: 7,
             shock: 8,
             poison: 9,
+            zombie: 10,
             slow: 13,
             bleeding: 16,
             stun: 19,

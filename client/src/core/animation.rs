@@ -8,9 +8,12 @@
 //! engine, a type the preferred group (the class of the weapon) lacks comes
 //! from the group "default", the rule of `SroResource::find_animation`.
 
+use std::ops::RangeInclusive;
+
 use crate::assets::bsr::resource::{
-    ANIM_TYPE_ATTACKS, ANIM_TYPE_IDLE, ANIM_TYPE_RUN, ANIM_TYPE_SIT, ANIM_TYPE_SIT_DOWN,
-    ANIM_TYPE_STAND, ANIM_TYPE_STAND_UP, ANIM_TYPE_VENDOR, ANIM_TYPE_WALK,
+    ANIM_TYPE_ATTACKS, ANIM_TYPE_DAMAGE, ANIM_TYPE_EMOTE, ANIM_TYPE_IDLE, ANIM_TYPE_PICKUP,
+    ANIM_TYPE_RUN, ANIM_TYPE_SIT, ANIM_TYPE_SIT_DOWN, ANIM_TYPE_STAND, ANIM_TYPE_STAND_UP,
+    ANIM_TYPE_VENDOR, ANIM_TYPE_WALK,
 };
 use crate::commands::{AnimationLibrary, AnimationLibraryEntry};
 
@@ -22,6 +25,9 @@ pub enum Act {
     /// On its way: the run loop. Nothing stands in for it; a falcon flies with
     /// it (`plugins/skills/falcon.rs`).
     Run,
+    /// Going slowly. Nothing stands in for it; the lizard on the map table of
+    /// the lobby stirs with it (`scenes/intro_v2/region_select.rs`).
+    Walk,
     /// A blow of its own: the first swing of a basic attack. Nothing stands in
     /// for it either; a falcon strikes with it.
     Strike,
@@ -53,6 +59,7 @@ impl Act {
         let (first, instead) = match self {
             Act::Stand => (ANIM_TYPE_STAND, None),
             Act::Run => (ANIM_TYPE_RUN, None),
+            Act::Walk => (ANIM_TYPE_WALK, None),
             Act::Strike => (ANIM_TYPE_ATTACKS[0], None),
             Act::Follow(theirs) => (theirs, Some(ANIM_TYPE_STAND)),
             Act::Idle(pick) => (ANIM_TYPE_IDLE[pick % IDLE_MOVES], Some(ANIM_TYPE_IDLE[0])),
@@ -114,6 +121,23 @@ fn first_clip<'l>(
     }
 }
 
+/// The types of the gestures.
+const GESTURES: RangeInclusive<u32> = ANIM_TYPE_EMOTE..=ANIM_TYPE_EMOTE + 9;
+/// The one gesture with the weapon in the hand.
+const RUSH: u32 = ANIM_TYPE_EMOTE + 2;
+
+/// Whether a character puts away what it holds for a clip of this type, as for a gesture and to
+/// keep a stall [F OpenVSRO, e404152d5: CICharactor::ApplyActionFlagRule]. `None` leaves its hands
+/// as they are (`plugins/player/hands.rs`).
+pub(crate) fn empties_hands(anim_type: u32) -> Option<bool> {
+    match anim_type {
+        ANIM_TYPE_PICKUP => None,
+        flinch if ANIM_TYPE_DAMAGE.contains(&flinch) => None,
+        ANIM_TYPE_VENDOR => Some(true),
+        other => Some(GESTURES.contains(&other) && other != RUSH),
+    }
+}
+
 /// Which locomotion clip an entity should be playing, decided by its owner
 /// (input for the local player, the server's motion state for remotes) and
 /// resolved to an animation type by [`Gait::anim_type`].
@@ -138,6 +162,14 @@ impl Gait {
             Gait::Walking if has_walk => ANIM_TYPE_WALK,
             Gait::Walking | Gait::Running => ANIM_TYPE_RUN,
         }
+    }
+
+    /// The gait of a body that plays a clip of this type.
+    pub(crate) fn of(anim_type: u32) -> Option<Gait> {
+        let gaits = [Gait::Standing, Gait::Walking, Gait::Running];
+        gaits
+            .into_iter()
+            .find(|gait| gait.anim_type(true) == anim_type)
     }
 }
 
@@ -218,5 +250,12 @@ mod tests {
         assert_eq!(Gait::Walking.anim_type(false), ANIM_TYPE_RUN);
         assert_eq!(Gait::Running.anim_type(true), ANIM_TYPE_RUN);
         assert_eq!(Gait::Running.anim_type(false), ANIM_TYPE_RUN);
+    }
+
+    #[test]
+    fn a_clip_tells_the_gait_of_its_body() {
+        assert_eq!(Gait::of(ANIM_TYPE_RUN), Some(Gait::Running));
+        assert_eq!(Gait::of(ANIM_TYPE_WALK), Some(Gait::Walking));
+        assert_eq!(Gait::of(ANIM_TYPE_SIT), None);
     }
 }

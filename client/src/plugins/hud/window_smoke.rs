@@ -1,6 +1,7 @@
 //! Headless smoke test: every HUD window opens and closes without a panic.
 //!
-//! `make ci` never starts the app, so two crash classes reach a player
+//! `make ci` starts the app headless, but without game data and without a
+//! login, so no HUD window opens there and two crash classes reach a player
 //! unseen: a system taking a resource nobody registered (Bevy's parameter
 //! validation panics the schedule) and a spawn whose bundle carries one
 //! component twice (H-6, "Bundle … has duplicate components"). Both fire only
@@ -36,6 +37,8 @@ use bevy::ui::{RelativeCursorPosition, UiGlobalTransform, VisualBox};
 use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use sro_ui::bind::WindowSpec;
+use sro_ui::windows::{WindowLook, WindowRoot};
 
 use super::academy::AcademyWindowState;
 use super::buff_viewer::fill_viewers;
@@ -43,7 +46,7 @@ use super::community::letter_sub::LetterSubRoot;
 use super::community::model::{CommunityPage, CommunityState, LetterSubWindow, Receivers};
 use super::community::notice_write::{GuildNoticeWrite, GuildNoticeWriteRoot, NoticeOf};
 use super::context_menu::{ContextMenuOwner, ContextMenuRoot};
-use super::cos::unsummon_confirm::{CosUnsummonConfirm, CosUnsummonDialog};
+use super::cos::unsummon_confirm::CosUnsummonConfirm;
 use super::exchange::model::ExchangeState;
 use super::exchange::ui::ExchangeWindowRoot;
 use super::focus::{HudDialog, HudWindow};
@@ -67,7 +70,7 @@ use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, S
 use super::store::ui::RepairConfirmRoot;
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
-use super::target_window::{bind_target_effects, spawn_target_window, TwRarityRow};
+use super::target_window::{bind_target_effects, wire_target_window, TargetWindow, TwRarityRow};
 use super::toast::{ShowToast, Toast, ToastKind};
 use super::underbar::model::{PlayerProgress, QuickSlots};
 use super::underbar::ui::spawn_underbar;
@@ -86,7 +89,8 @@ use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus,
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
-use crate::plugins::gm::SlashCommand;
+use crate::plugins::gm::{GmState, SlashCommand};
+use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::net::plugin::NetworkCorePlugin;
@@ -236,6 +240,7 @@ pub(crate) fn hud_app() -> App {
         .init_resource::<GameOptions>()
         .init_resource::<HoveredEntity>()
         .init_resource::<SelectedEntity>()
+        .init_resource::<GmState>()
         .add_message::<TalkStarted>()
         .add_message::<SlashCommand>()
         // CameraPlugin
@@ -250,8 +255,9 @@ pub(crate) fn hud_app() -> App {
         .add_message::<PickupOrder>()
         .add_message::<DamagePopup>()
         .add_message::<LocalAttackLanded>()
-        // PlayerPlugin
+        // PlayerPlugin and NavPlugin
         .init_resource::<PlayerCommands>()
+        .init_resource::<Ring>()
         .add_message::<PlayerMoveOrder>()
         // cos::CosPlugin
         .init_resource::<ActiveCosList>()
@@ -449,8 +455,9 @@ fn shown_roots(app: &mut App) -> Vec<(String, i32)> {
 }
 
 /// What stands on the screen all the time. The chat window does too, but it is
-/// built from the player's data, which a test does not have.
-const STANDING: [&str; 4] = ["Minimap", "Player Mini Info", "Target Window", "Underbar"];
+/// built from the player's data, which a test does not have. The target window is
+/// on the same layer, but only while something is selected.
+const STANDING: [&str; 3] = ["Minimap", "Player Mini Info", "Underbar"];
 
 /// What a player uses in vain: what waits for a press and is no [`Button`], which
 /// alone reports one, and a field that is no [`TextInput`], which alone takes a
@@ -646,9 +653,10 @@ fn own_stall() {
     });
 }
 
-/// The unsummon confirm reads its rects from the player's resinfo. There is no
-/// PK2 here, so opening it takes the error path: no panic, no box, and the
-/// request still standing — the box was asked for and refused to invent one.
+/// The unsummon confirm asks the yes/no box, which reads its rects from the
+/// player's resinfo. There is no PK2 here, so opening it takes the error path:
+/// no panic, no box, and the request still standing — the box was asked for and
+/// refused to invent one.
 #[test]
 fn cos_unsummon_confirm_without_its_resinfo() {
     let mut app = hud_app();
@@ -667,8 +675,8 @@ fn cos_unsummon_confirm_without_its_resinfo() {
         app.update();
     }
     let world = app.world_mut();
-    let mut boxes = world.query::<&CosUnsummonDialog>();
-    assert_eq!(boxes.iter(world).count(), 0, "drawn without its resinfo");
+    let yes = super::message_box::testing::control(world, super::yes_no::testing::YES);
+    assert_eq!(yes, None, "drawn without its resinfo");
     assert_eq!(world.resource::<CosUnsummonConfirm>().pending, Some(7));
 }
 
@@ -1111,21 +1119,15 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
         .init_resource::<PlayerVitals>()
         .init_resource::<QuickSlots>()
         .init_resource::<Tables>()
+        .init_resource::<WindowLook>()
         .insert_resource(FontAssets {
             one: default(),
             two: default(),
             three: default(),
             nine: default(),
         })
-        .add_systems(
-            Startup,
-            (
-                spawn_mini_info,
-                spawn_minimap,
-                spawn_target_window,
-                spawn_underbar,
-            ),
-        )
+        .add_observer(wire_target_window)
+        .add_systems(Startup, (spawn_mini_info, spawn_minimap, spawn_underbar))
         .add_systems(
             Update,
             (
@@ -1147,6 +1149,14 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
     let target = (RemoteEntity::Monster, ActiveBuffs(vec![buff]));
     let target = world.spawn(target).id();
     world.insert_resource(SelectedEntity(Some(target)));
+    // the window itself is built from the player's data, which a test does not have
+    let plate = Node {
+        position_type: PositionType::Absolute,
+        width: px(196),
+        height: px(51),
+        ..default()
+    };
+    world.spawn((WindowRoot(TargetWindow::ID), plate));
     app.update();
     app.update();
 

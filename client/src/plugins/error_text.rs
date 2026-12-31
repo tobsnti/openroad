@@ -380,6 +380,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot teleport in the case of having already summoned a transport. (Can use a ferry)",
     },
     ErrorRow {
+        code: 0x185F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
+    },
+    ErrorRow {
         code: 0x1860,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_TRADER_CAN_BUY_SPECIALTY",
@@ -930,6 +936,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Cannot teleport through the dimensional gate with murderer status.",
     },
     ErrorRow {
+        code: 0x1C17,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL__REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
+    },
+    ErrorRow {
         code: 0x1C18,
         shown: Shown::Both,
         key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
@@ -1077,6 +1089,12 @@ const FORTRESS: &[ErrorRow] = &[
         fallback: "Business relevant to tax is not allowed in this period.",
     },
     ErrorRow {
+        code: 0x2809,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_EMPLOY_DUPLICATE",
+        fallback: "The NPC has already been employed.",
+    },
+    ErrorRow {
         code: 0x280B,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ETC_ERROR_NOTJOINGUILD",
@@ -1207,6 +1225,60 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ETC_ERROR_WRONGACTION_FORTWAR",
         fallback: "The action is not allowed during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x280A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_01",
+        fallback: "Production (training) of the items is already under progress.",
+    },
+    ErrorRow {
+        code: 0x280E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GP_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient GP.",
+    },
+    ErrorRow {
+        code: 0x2816,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_02",
+        fallback: "You applied too many number of the items for production/training.",
+    },
+    ErrorRow {
+        code: 0x2817,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x2819,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_03",
+        fallback: "There is no item under production.",
+    },
+    ErrorRow {
+        code: 0x281A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_04",
+        fallback: "Production of the item has not been completed.",
+    },
+    ErrorRow {
+        code: 0x281B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_05",
+        fallback: "You applied too many number of the items for acquiring.",
+    },
+    ErrorRow {
+        code: 0x281C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
+        fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x281D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_06",
+        fallback: "You have failed to receive the items.",
     },
     ErrorRow {
         code: 0x281E,

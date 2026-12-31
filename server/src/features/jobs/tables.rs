@@ -35,6 +35,7 @@ static CAREERS: Table = Table {
         "earned_this_week",
         "earned_last_week",
         "reward",
+        "origin",
     ],
     unique: &[], // not the alias, for many have none
 };
@@ -58,7 +59,7 @@ impl Record for Career {
             last_week,
         } = self.earnings;
         row.extend([week.into(), this_week.into(), last_week.into()]);
-        row.push(self.reward.into());
+        row.extend([self.reward.into(), self.origin.into()]);
         rows.add(&CAREERS, row);
     }
 }
@@ -88,6 +89,7 @@ impl Persist for Careers {
                 last_week: row.take()?,
             };
             career.reward = row.take()?;
+            career.origin = row.take()?;
             Ok((character, career))
         };
         let rows = store.read(&CAREERS, &[])?;

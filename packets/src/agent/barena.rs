@@ -1,422 +1,479 @@
-//! Battle Arena operation broadcast — `0x34D2` `SERVER_AGENT_BARENA_OPERATION`.
+//! Battle Arena: what the server tells everybody of its rounds and a player of its own part in
+//! them (0x34D2), and what a player asks for (0x74D3).
 //!
-//! Idea: this opcode is a **tagged union whose tag is one byte and whose body
-//! length changes per tag**, so it is decoded as `{op, body}` first and
-//! interpreted second. Everything the client needs (which phase the scheduler
-//! is broadcasting, and, inside the `0xFF` update sub-stream, the live score
-//! and rank rows) is read out of `body` by accessor methods that return
-//! `Option` rather than by a derive that would have to guess a fixed layout.
-//! That shape is what lets the ops we have never observed pass through intact
-//! instead of failing the whole packet.
-//!
-//! Evidence: `docs/re/systems/battle-arena.md` §3a. Ops `02/03/05/0D/0E` are
-//! **capture-verified** against our own `packet_dump/0x34d2.log` (10 lines,
-//! two complete 30-minute arena cycles, 2026-08-10) — the fixtures in the
-//! tests below are those exact byte strings. The remaining ops and the whole
-//! `0xFF` sub-stream are `[S]` from the SilkroadDoc wiki
-//! (`AGENT_BARENA_OPERATION.md`, `BArenaUpdate.md`; no-licence class — facts
-//! and field layouts only, no code or text copied) and are therefore decoded
-//! tolerantly: a short or surprising body yields `None`, never an error.
+//! The forms 2, 3, 5, 13, 14 and 15 of 0x34D2 are captured in rounds of all four kinds, and one
+//! refusal with its request [V capture, peer vSRO]. The other forms are as the original client
+//! reads and the original server writes them [F OpenVSRO, e404152d5].
 
 use crate::Message;
-use bytes::{BufMut, Bytes, BytesMut};
+use bytes::{Buf, BufMut, Bytes, BytesMut};
 
+use sro_macro::ByteSize;
+use sro_macro::Deserialize;
 use sro_macro::SerializationError;
+use sro_macro::Serialize;
+use sro_macro_derive::*;
 
-/// `BArenaMatchType` — which population the round is drawn from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BArenaMatchType {
+/// Who meets whom in a round.
+#[derive(
+    Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+pub enum ArenaKind {
+    /// Everybody registers alone, and the teams are drawn.
+    #[sro_packet(value = 0)]
     Random,
+    #[sro_packet(value = 1)]
     Party,
+    #[sro_packet(value = 2)]
     Guild,
+    /// Traders and hunters against thieves.
+    #[sro_packet(value = 3)]
     Job,
-    Disabled,
 }
 
-impl BArenaMatchType {
-    pub fn from_wire(byte: u8) -> Option<Self> {
-        match byte {
-            0 => Some(Self::Random),
-            1 => Some(Self::Party),
-            2 => Some(Self::Guild),
-            3 => Some(Self::Job),
-            4 => Some(Self::Disabled),
-            _ => None,
+/// What is played. The original has a third game, 0, which it never starts.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArenaGame {
+    /// Who kills gets points, and the team with more of them wins.
+    #[sro_packet(value = 1)]
+    Score,
+    /// The team with more flags at its poles wins.
+    #[sro_packet(value = 2)]
+    Flag,
+}
+
+impl ArenaGame {
+    pub const ALL: [Self; 2] = [Self::Score, Self::Flag];
+
+    /// Its bit in a set of games, as in [`ArenaUpdate::Opens`].
+    pub const fn bit(self) -> u16 {
+        match self {
+            Self::Score => 0x20,
+            Self::Flag => 0x40,
         }
     }
 }
 
-/// `BArenaGameTypeMask` — the game modes registration is open for. A mask, not
-/// an enum: `RegistrationBegin` advertises the set.
-pub const GAME_TYPE_MASK_CTF: u16 = 0x20;
-pub const GAME_TYPE_MASK_SCORE: u16 = 0x40;
-
-/// The two arena teams. The wire values are `Red = 0`, `Blue = 1`.
-///
-/// `[U]` which crest art belongs to which value: the arena ships
-/// `interface/guild/gil_arena_{tiger,dragon}_team.ddj`, and nothing in the
-/// data or in our capture ties tiger/dragon to red/blue. The mapping is
-/// deliberately absent here rather than guessed — resolving observation is one
-/// screenshot of a live arena rank board.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BArenaTeam {
-    Red,
-    Blue,
+/// What the manager of the arena says of the rounds to who clicks on it, a u16 in 0xB045
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArenaOffer {
+    /// There is no round that one could register for.
+    #[default]
+    None,
+    /// The player is registered and can take that back.
+    Registered,
+    /// Players may register for one of the `games` ([`ArenaGame::bit`]) of a round.
+    Open { kind: ArenaKind, games: u16 },
 }
 
-impl BArenaTeam {
-    pub fn from_wire(byte: u8) -> Option<Self> {
-        match byte {
-            0 => Some(Self::Red),
-            1 => Some(Self::Blue),
-            _ => None,
+impl ArenaOffer {
+    const REGISTERED: u16 = 0x8000;
+    const KINDS: [ArenaKind; 4] = [
+        ArenaKind::Random,
+        ArenaKind::Party,
+        ArenaKind::Guild,
+        ArenaKind::Job,
+    ];
+
+    pub fn word(self) -> u16 {
+        match self {
+            Self::None => Self::KINDS.len() as u16,
+            Self::Registered => Self::REGISTERED,
+            Self::Open { kind, games } => kind as u16 | games,
         }
+    }
+
+    pub fn from_word(word: u16) -> Self {
+        if word & Self::REGISTERED != 0 {
+            return Self::Registered;
+        }
+        let kind = Self::KINDS.get(usize::from(word & 0x0F));
+        kind.map_or(Self::None, |kind| Self::Open {
+            kind: *kind,
+            games: word & 0xF0,
+        })
     }
 }
 
-/// The operation byte. Named after the ops the spec declares; anything else
-/// keeps its raw value in [`BArenaOperation::op`] and is reported as `None`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BArenaOp {
-    /// 0x02 — registration is open, and the body names the modes.
-    RegistrationBegin,
-    /// 0x03 — registration closed.
-    RegistrationEnd,
-    /// 0x04 — the round is running.
-    GameStart,
-    /// 0x05 — the round is over. Two-byte body: match type only.
-    GameEnd,
-    /// 0x08 — the round's length in milliseconds.
-    GameStartTime,
-    /// 0x09 — win/lose/draw plus the Arena Coin and skill-exp reward.
-    GameResult,
-    /// 0x0D — "starts in 5 minutes".
-    GameStartAlarmIn5,
-    /// 0x0E — "starts in 1 minute".
-    GameStartAlarmIn1,
-    /// 0xFF — the in-match update sub-stream ([`BArenaUpdate`]).
-    Update,
+/// One of the two teams, by the gate it comes in at.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ArenaSide {
+    #[sro_packet(value = 0)]
+    A,
+    #[sro_packet(value = 1)]
+    B,
 }
 
-impl BArenaOp {
-    pub fn from_wire(byte: u8) -> Option<Self> {
+impl ArenaSide {
+    /// Its byte in the records of a character (0x3013, 0x3015), [`Self::NONE`] for who is in
+    /// no team.
+    pub const fn byte(side: Option<Self>) -> u8 {
+        match side {
+            Some(Self::A) => 0,
+            Some(Self::B) => 1,
+            None => Self::NONE,
+        }
+    }
+
+    pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
-            0x02 => Some(Self::RegistrationBegin),
-            0x03 => Some(Self::RegistrationEnd),
-            0x04 => Some(Self::GameStart),
-            0x05 => Some(Self::GameEnd),
-            0x08 => Some(Self::GameStartTime),
-            0x09 => Some(Self::GameResult),
-            0x0D => Some(Self::GameStartAlarmIn5),
-            0x0E => Some(Self::GameStartAlarmIn1),
-            0xFF => Some(Self::Update),
+            0 => Some(Self::A),
+            1 => Some(Self::B),
             _ => None,
         }
     }
+
+    const NONE: u8 = 0xFF;
 }
 
-/// One row of the `0x41` scoreboard: who, on which team, with how many points.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BArenaRankEntry {
-    pub team: Option<BArenaTeam>,
+/// How a fight ended for the player.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArenaOutcome {
+    #[sro_packet(value = 1)]
+    Won,
+    #[sro_packet(value = 2)]
+    Lost,
+    #[sro_packet(value = 3)]
+    Drawn,
+}
+
+/// 0x34D2 — server → client. What has a `kind` everybody in the game is told, the rest only
+/// who takes part.
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ArenaUpdate {
+    /// Players may register from now on, for the `games` ([`ArenaGame::bit`]).
+    #[sro_packet(value = 2)]
+    Opens { kind: ArenaKind, games: u16 },
+    /// Nobody may register any more. The last field is 0, as in the next two.
+    #[sro_packet(value = 3)]
+    Shuts { kind: ArenaKind, unused: u16 },
+    /// The teams come into the arena.
+    #[sro_packet(value = 4)]
+    Gathers { kind: ArenaKind, game: ArenaGame },
+    /// The round is over, and everybody leaves the arena.
+    #[sro_packet(value = 5)]
+    Ends { kind: ArenaKind },
+    /// The fight begins and takes this long.
+    #[sro_packet(value = 8)]
+    Fights { length_ms: u32 },
+    /// The fight is over, and this is what the player has of it.
+    #[sro_packet(value = 9)]
+    Rewards {
+        kind: ArenaKind,
+        outcome: ArenaOutcome,
+        coins: u8,
+        skill_exp: u32,
+    },
+    #[sro_packet(value = 13)]
+    InFiveMinutes { kind: ArenaKind, unused: u16 },
+    #[sro_packet(value = 14)]
+    InOneMinute { kind: ArenaKind, unused: u16 },
+    /// Players may still register: every ten minutes since [`Self::Opens`].
+    #[sro_packet(value = 15)]
+    StaysOpen { kind: ArenaKind, games: u16 },
+    #[sro_packet(value = 255)]
+    Notice { notice: ArenaNotice },
+}
+
+/// What [`ArenaUpdate::Notice`] says.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ArenaNotice {
+    #[sro_packet(value = 0)]
+    Registration { change: ArenaRegistration },
+    /// There is nothing to cancel, or the request made no sense. The original client says
+    /// nothing to it.
+    #[sro_packet(value = 1)]
+    Refused,
+    #[sro_packet(value = 2)]
+    AlreadyRegistered,
+    #[sro_packet(value = 3)]
+    NotRegistered,
+    /// Nobody may register now, or not for this game.
+    #[sro_packet(value = 4)]
+    Shut,
+    /// It never had level 20.
+    #[sro_packet(value = 5)]
+    LevelTooLow,
+    /// Too few have registered.
+    #[sro_packet(value = 6)]
+    TooFew,
+    /// It could not be brought into the arena.
+    #[sro_packet(value = 8)]
+    CannotEnter,
+    /// It is dead, not in a town, rides, trades or wears a cape.
+    #[sro_packet(value = 9)]
+    Busy,
+    /// Only the leader of a party registers it.
+    #[sro_packet(value = 11)]
+    NoLeader,
+    /// Only the master of a guild registers its members.
+    #[sro_packet(value = 12)]
+    NoMaster,
+    /// It wears the suit of a job where it may not, or none where it has to.
+    #[sro_packet(value = 13)]
+    WrongSuit,
+    /// The original client says nothing to this one and the next.
+    #[sro_packet(value = 14)]
+    PartyTooSmall,
+    #[sro_packet(value = 15)]
+    GuildTooSmall,
+    /// The points the player got for a kill.
+    #[sro_packet(value = 0x40)]
+    Points { points: u32 },
+    /// The points of the two teams, and who has most of them, the best first.
+    #[sro_packet(value = 0x41)]
+    Score {
+        a: u32,
+        b: u32,
+        #[sro_packet(max = none, reason = "s2c: only the server builds it")]
+        best: Vec<ArenaRank>,
+    },
+    /// One of the player's own team has got a flag.
+    #[sro_packet(value = 0x80)]
+    FlagTaken { by: String },
+    #[sro_packet(value = 0x81)]
+    FoeTookFlag,
+    /// The player begins to take or to place a flag, which holds it for five seconds.
+    #[sro_packet(value = 0x82)]
+    AtFlagpole,
+    #[sro_packet(value = 0x83)]
+    FlagDropped,
+    #[sro_packet(value = 0x84)]
+    FlagPlaced { side: ArenaSide, by: String },
+    /// Another player is taking that flag already.
+    #[sro_packet(value = 0x85)]
+    FlagIsTaken,
+    /// Another player is placing a flag there already.
+    #[sro_packet(value = 0x86)]
+    FlagIsPlaced,
+    /// Something is between the player and the flag on the ground.
+    #[sro_packet(value = 0x87)]
+    FlagOutOfReach,
+    /// As [`Self::Score`], in the game for flags.
+    #[sro_packet(value = 0x88)]
+    FlagScore { a: u32, b: u32 },
+    #[sro_packet(value = 0x89)]
+    HasFlag,
+    /// How long the fight takes and how much of that is over.
+    #[sro_packet(value = 0xF0)]
+    Clock {
+        length_ms: u32,
+        elapsed_ms: u32,
+        kind: ArenaKind,
+        game: ArenaGame,
+    },
+    /// The player gets up at the gate of its team in ten seconds.
+    #[sro_packet(value = 0xF1)]
+    BackToGate,
+    /// There is no place in its bag for its coins.
+    #[sro_packet(value = 0xF2)]
+    BagFull,
+}
+
+/// What became of a request.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub enum ArenaRegistration {
+    #[sro_packet(value = 1)]
+    Registered { kind: ArenaKind },
+    #[sro_packet(value = 2)]
+    Canceled { kind: ArenaKind },
+}
+
+/// One of the best in the game for points.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq, Eq)]
+pub struct ArenaRank {
+    /// The [`ArenaSide::byte`] of its team. Who left the game has none, and no name.
+    pub team: u8,
     pub name: String,
     pub points: u32,
 }
 
-/// The `0xFF` update sub-stream, keyed by its own second byte.
-#[derive(Clone, Debug, PartialEq)]
-pub enum BArenaUpdate {
-    /// `0x40` — points the local player just gained.
-    GainedPoints(u32),
-    /// `0x41` — the live scoreboard: both team totals plus the rank rows the
-    /// board displays.
-    Scoreboard {
-        total_red: u32,
-        total_blue: u32,
-        ranks: Vec<BArenaRankEntry>,
-    },
-    /// `0xF0` — the match clock, in milliseconds.
-    Countdown { max_time: u32, elapsed: u32 },
-    /// A sub-op we have neither captured nor decoded (the `0x80..=0x89` CTF
-    /// flag events, and anything else). Its bytes are kept rather than dropped.
-    Other { sub_op: u8, raw: Bytes },
-}
-
-/// 0x34D2 — the scheduler's arena broadcast.
-///
-/// `body` is everything after the op byte, kept verbatim so an unknown op
-/// survives the trip to the client (and to `packet_dump/0x34d2.log`).
+/// 0x74D3 — client → server.
 #[derive(Message, Clone, Debug, PartialEq)]
-pub struct BArenaOperation {
-    pub op: u8,
-    pub body: Bytes,
+pub enum ArenaRequest {
+    /// 1: the player registers itself, its party or its guild. For a guild its master names the
+    /// `members` that fight, by their ids in the store.
+    Register {
+        kind: ArenaKind,
+        game: ArenaGame,
+        members: Vec<u32>,
+    },
+    /// 2: it takes that back.
+    Cancel,
 }
 
-/// SRO's string form: a `u16` length in bytes, then the bytes themselves.
-fn read_string(raw: &[u8], at: usize) -> Option<(String, usize)> {
-    let len = u16::from_le_bytes(raw.get(at..at + 2)?.try_into().ok()?) as usize;
-    let start = at + 2;
-    let bytes = raw.get(start..start + len)?;
-    Some((String::from_utf8_lossy(bytes).into_owned(), start + len))
+impl ArenaRequest {
+    /// The most members of a guild that may fight.
+    pub const MOST_MEMBERS: usize = 16;
 }
 
-fn read_u32(raw: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(raw.get(at..at + 4)?.try_into().ok()?))
-}
-
-impl BArenaOperation {
-    /// The named operation, or `None` for a value the spec does not declare.
-    pub fn operation(&self) -> Option<BArenaOp> {
-        BArenaOp::from_wire(self.op)
-    }
-
-    /// The match type every scheduler op except the `0xFF` sub-stream carries
-    /// as its first body byte.
-    pub fn match_type(&self) -> Option<BArenaMatchType> {
-        if self.operation() == Some(BArenaOp::Update) {
-            return None;
-        }
-        BArenaMatchType::from_wire(*self.body.first()?)
-    }
-
-    /// The `RegistrationBegin` mode mask. Only that op carries it — this is
-    /// the difference our own capture shows between the 4-byte ops and the
-    /// 2-byte `GameEnd`.
-    pub fn game_type_mask(&self) -> Option<u16> {
-        if self.operation() != Some(BArenaOp::RegistrationBegin) {
-            return None;
-        }
-        Some(u16::from_le_bytes(self.body.get(1..3)?.try_into().ok()?))
-    }
-
-    /// The `0xFF` sub-stream, decoded. `None` for every other op, and for a
-    /// body too short to carry its own sub-op byte.
-    pub fn update(&self) -> Option<BArenaUpdate> {
-        if self.operation() != Some(BArenaOp::Update) {
-            return None;
-        }
-        let sub_op = *self.body.first()?;
-        let raw = &self.body[1..];
-        let unknown = || BArenaUpdate::Other {
-            sub_op,
-            raw: self.body.slice(1..),
-        };
-        Some(match sub_op {
-            0x40 => match read_u32(raw, 0) {
-                Some(points) => BArenaUpdate::GainedPoints(points),
-                None => unknown(),
-            },
-            0x41 => match Self::read_scoreboard(raw) {
-                Some(update) => update,
-                None => unknown(),
-            },
-            0xF0 => match (read_u32(raw, 0), read_u32(raw, 4)) {
-                (Some(max_time), Some(elapsed)) => BArenaUpdate::Countdown { max_time, elapsed },
-                _ => unknown(),
-            },
-            _ => unknown(),
-        })
-    }
-
-    /// `{TotalRed:u32, TotalBlue:u32, rankCount:u8, rank×{team:u8, name, points:u32}}`.
-    ///
-    /// A truncated row ends the list instead of failing the packet: the count
-    /// byte is uncaptured, so a miscount must not cost us the totals — the
-    /// half of this message the score strip needs.
-    fn read_scoreboard(raw: &[u8]) -> Option<BArenaUpdate> {
-        let total_red = read_u32(raw, 0)?;
-        let total_blue = read_u32(raw, 4)?;
-        let count = *raw.get(8)? as usize;
-        let mut at = 9;
-        let mut ranks = Vec::with_capacity(count.min(64));
-        for _ in 0..count {
-            let Some(&team) = raw.get(at) else { break };
-            let Some((name, next)) = read_string(raw, at + 1) else {
-                break;
-            };
-            let Some(points) = read_u32(raw, next) else {
-                break;
-            };
-            at = next + 4;
-            ranks.push(BArenaRankEntry {
-                team: BArenaTeam::from_wire(team),
-                name,
-                points,
-            });
-        }
-        Some(BArenaUpdate::Scoreboard {
-            total_red,
-            total_blue,
-            ranks,
-        })
-    }
-}
-
-impl TryFrom<Bytes> for BArenaOperation {
+/// No count comes ahead of the members: they take the rest of the frame.
+impl TryFrom<Bytes> for ArenaRequest {
     type Error = SerializationError;
-    fn try_from(value: Bytes) -> Result<Self, SerializationError> {
-        // An empty body is not a layout we can interpret, but it is also not a
-        // reason to drop the connection's packet stream: report it as op 0,
-        // which `operation()` reads as unknown.
-        match value.first() {
-            Some(&op) => Ok(BArenaOperation {
-                op,
-                body: value.slice(1..),
-            }),
-            None => Ok(BArenaOperation {
-                op: 0,
-                body: Bytes::new(),
-            }),
+
+    fn try_from(body: Bytes) -> Result<Self, Self::Error> {
+        let mut reader = body.reader();
+        match u8::read_from(&mut reader)? {
+            1 => {
+                let kind = ArenaKind::read_from(&mut reader)?;
+                let game = ArenaGame::read_from(&mut reader)?;
+                let mut members = Vec::new();
+                while reader.get_ref().has_remaining() {
+                    if members.len() == Self::MOST_MEMBERS {
+                        return Err(SerializationError::TooManyEntries {
+                            list: "members",
+                            max: Self::MOST_MEMBERS,
+                        });
+                    }
+                    members.push(u32::read_from(&mut reader)?);
+                }
+                Ok(Self::Register {
+                    kind,
+                    game,
+                    members,
+                })
+            }
+            2 => Ok(Self::Cancel),
+            other => Err(SerializationError::UnknownVariation(
+                other as usize,
+                "ArenaRequest",
+            )),
         }
     }
 }
 
-impl From<BArenaOperation> for Bytes {
-    fn from(p: BArenaOperation) -> Self {
-        let mut buf = BytesMut::with_capacity(1 + p.body.len());
-        buf.put_u8(p.op);
-        buf.extend_from_slice(&p.body);
-        buf.freeze()
+impl From<ArenaRequest> for Bytes {
+    fn from(request: ArenaRequest) -> Self {
+        let mut body = BytesMut::new();
+        match request {
+            ArenaRequest::Register {
+                kind,
+                game,
+                members,
+            } => {
+                body.put_u8(1);
+                kind.serialize_to(&mut body);
+                game.serialize_to(&mut body);
+                for member in members {
+                    body.put_u32_le(member);
+                }
+            }
+            ArenaRequest::Cancel => body.put_u8(2),
+        }
+        body.freeze()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::both_ways;
 
-    fn packet(hex: &str) -> BArenaOperation {
-        let bytes: Vec<u8> = (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-            .collect();
-        BArenaOperation::try_from(Bytes::from(bytes)).unwrap()
+    /// Rounds of all four kinds in `packet_dump/0x34d2.log`, all for flags. `0F 03` comes with
+    /// and without its games there [V capture, peer vSRO].
+    #[test]
+    fn the_captured_rounds_round_trip() {
+        let games = ArenaGame::Flag.bit();
+        let unused = 0;
+        let kind = ArenaKind::Random;
+        both_ways(ArenaUpdate::Opens { kind, games }, &[2, 0, 0x40, 0]);
+        both_ways(ArenaUpdate::Shuts { kind, unused }, &[3, 0, 0, 0]);
+        both_ways(ArenaUpdate::InFiveMinutes { kind, unused }, &[13, 0, 0, 0]);
+        both_ways(ArenaUpdate::InOneMinute { kind, unused }, &[14, 0, 0, 0]);
+        both_ways(ArenaUpdate::Ends { kind }, &[5, 0]);
+        let kind = ArenaKind::Party;
+        both_ways(ArenaUpdate::StaysOpen { kind, games }, &[15, 1, 0x40, 0]);
+        let kind = ArenaKind::Guild;
+        both_ways(ArenaUpdate::Opens { kind, games }, &[2, 2, 0x40, 0]);
+        let (kind, games) = (ArenaKind::Job, 0);
+        both_ways(ArenaUpdate::StaysOpen { kind, games }, &[15, 3, 0, 0]);
     }
 
-    /// The five lines of `packet_dump/0x34d2.log`, verbatim. This is the whole
-    /// capture-verified surface of the opcode: two 30-minute cycles broadcast
-    /// exactly these bodies, and the body length varies per op (4/4/4/4/2)
-    /// exactly as the spec says it does.
+    /// The answer to a player who canceled without being registered [V capture, peer vSRO].
     #[test]
-    fn the_captured_cycle_decodes_op_match_type_and_mask() {
-        let begin = packet("02004000");
-        assert_eq!(begin.operation(), Some(BArenaOp::RegistrationBegin));
-        assert_eq!(begin.match_type(), Some(BArenaMatchType::Random));
-        assert_eq!(begin.game_type_mask(), Some(GAME_TYPE_MASK_SCORE));
-
-        for (hex, op) in [
-            ("03000000", BArenaOp::RegistrationEnd),
-            ("0d000000", BArenaOp::GameStartAlarmIn5),
-            ("0e000000", BArenaOp::GameStartAlarmIn1),
-        ] {
-            let p = packet(hex);
-            assert_eq!(p.operation(), Some(op), "{hex}");
-            assert_eq!(p.match_type(), Some(BArenaMatchType::Random), "{hex}");
-            // only RegistrationBegin advertises a mode mask
-            assert_eq!(p.game_type_mask(), None, "{hex}");
-        }
-
-        // GameEnd is two bytes in the capture: match type and nothing else.
-        let end = packet("0500");
-        assert_eq!(end.operation(), Some(BArenaOp::GameEnd));
-        assert_eq!(end.match_type(), Some(BArenaMatchType::Random));
-        assert_eq!(end.body.len(), 1);
+    fn the_captured_refusal_round_trips() {
+        both_ways(ArenaRequest::Cancel, &[2]);
+        let notice = ArenaNotice::Refused;
+        both_ways(ArenaUpdate::Notice { notice }, &[0xFF, 1]);
     }
 
-    /// The `0x41` scoreboard is what feeds the score strip and the rank board.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn the_update_substream_reads_totals_and_rank_rows() {
-        let mut body = BytesMut::new();
-        body.put_u8(0xFF); // op: update sub-stream
-        body.put_u8(0x41); // sub-op: scoreboard
-        body.put_u32_le(17);
-        body.put_u32_le(9);
-        body.put_u8(2);
-        for (team, name, points) in [(0u8, "Kong", 11u32), (1, "Sura", 6)] {
-            body.put_u8(team);
-            body.put_u16_le(name.len() as u16);
-            body.put_slice(name.as_bytes());
-            body.put_u32_le(points);
-        }
-        let p = BArenaOperation::try_from(body.freeze()).unwrap();
-        assert_eq!(p.operation(), Some(BArenaOp::Update));
-        // the sub-stream is not a scheduler op: it carries no match type
-        assert_eq!(p.match_type(), None);
-        assert_eq!(
-            p.update(),
-            Some(BArenaUpdate::Scoreboard {
-                total_red: 17,
-                total_blue: 9,
-                ranks: vec![
-                    BArenaRankEntry {
-                        team: Some(BArenaTeam::Red),
-                        name: "Kong".into(),
-                        points: 11,
-                    },
-                    BArenaRankEntry {
-                        team: Some(BArenaTeam::Blue),
-                        name: "Sura".into(),
-                        points: 6,
-                    },
-                ],
-            })
+    fn a_fight_goes_from_its_gates_to_its_rewards() {
+        let (kind, game) = (ArenaKind::Random, ArenaGame::Score);
+        both_ways(ArenaUpdate::Gathers { kind, game }, &[4, 0, 1]);
+        let length_ms = 300_000;
+        both_ways(ArenaUpdate::Fights { length_ms }, &[8, 0xE0, 0x93, 4, 0]);
+        let outcome = ArenaOutcome::Drawn;
+        both_ways(
+            ArenaUpdate::Rewards {
+                kind,
+                outcome,
+                coins: 5,
+                skill_exp: 0x1234,
+            },
+            &[9, 0, 3, 5, 0x34, 0x12, 0, 0],
         );
     }
 
-    /// Nothing in this family is allowed to fail the packet: an uncaptured
-    /// sub-op, a truncated rank row and an empty body all degrade.
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn an_uncaptured_or_truncated_body_degrades_instead_of_erroring() {
-        // a CTF flag event (0x80..=0x89) — spec'd, never captured, kept raw
-        let flag = packet("ff8001");
-        assert!(matches!(
-            flag.update(),
-            Some(BArenaUpdate::Other { sub_op: 0x80, .. })
-        ));
-
-        // rankCount says 3, one and a half rows follow: the totals survive
-        let mut body = BytesMut::new();
-        body.put_u8(0xFF);
-        body.put_u8(0x41);
-        body.put_u32_le(4);
-        body.put_u32_le(5);
-        body.put_u8(3);
-        body.put_u8(0);
-        body.put_u16_le(4);
-        body.put_slice(b"Kong");
-        body.put_u32_le(1);
-        body.put_u8(1); // a second row that stops mid-record
-        let p = BArenaOperation::try_from(body.freeze()).unwrap();
-        match p.update() {
-            Some(BArenaUpdate::Scoreboard {
-                total_red,
-                total_blue,
-                ranks,
-            }) => {
-                assert_eq!((total_red, total_blue), (4, 5));
-                assert_eq!(ranks.len(), 1, "the truncated row is dropped, not faked");
-            }
-            other => panic!("expected a scoreboard, got {other:?}"),
+    fn a_player_is_told_of_its_own_part() {
+        fn told(notice: ArenaNotice, body: &'static [u8]) {
+            both_ways(ArenaUpdate::Notice { notice }, body);
         }
-
-        // an empty body is op 0 = unknown, and round-trips
-        let empty = BArenaOperation::try_from(Bytes::new()).unwrap();
-        assert_eq!(empty.operation(), None);
-        assert_eq!(empty.update(), None);
-        assert_eq!(empty.match_type(), None);
+        let (kind, game) = (ArenaKind::Job, ArenaGame::Flag);
+        let change = ArenaRegistration::Canceled { kind };
+        told(ArenaNotice::Registration { change }, &[0xFF, 0, 2, 3]);
+        told(ArenaNotice::BagFull, &[0xFF, 0xF2]);
+        let points = 6;
+        told(ArenaNotice::Points { points }, &[0xFF, 0x40, 6, 0, 0, 0]);
+        let best = ArenaRank {
+            team: ArenaSide::byte(Some(ArenaSide::B)),
+            name: "Ab".into(),
+            points,
+        };
+        let score = ArenaNotice::Score {
+            a: 1,
+            b: 2,
+            best: vec![best],
+        };
+        let body = &[
+            0xFF, 0x41, 1, 0, 0, 0, 2, 0, 0, 0, 1, 1, 2, 0, b'A', b'b', 6, 0, 0, 0,
+        ];
+        told(score, body);
+        let (side, by) = (ArenaSide::A, "Ab".to_string());
+        told(
+            ArenaNotice::FlagPlaced { side, by },
+            &[0xFF, 0x84, 0, 2, 0, b'A', b'b'],
+        );
+        let clock = ArenaNotice::Clock {
+            length_ms: 3,
+            elapsed_ms: 2,
+            kind,
+            game,
+        };
+        told(clock, &[0xFF, 0xF0, 3, 0, 0, 0, 2, 0, 0, 0, 3, 2]);
     }
 
-    /// Every captured line round-trips byte-for-byte, which is what keeps the
-    /// unknown ops honest: we re-emit what we received.
+    /// The master of a guild names who fights, up to 16. Witness: OpenVSRO alone,
+    /// `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
-    fn the_captured_lines_round_trip() {
-        for hex in ["02004000", "03000000", "0d000000", "0e000000", "0500"] {
-            let p = packet(hex);
-            let back: Bytes = p.into();
-            let expect: Vec<u8> = (0..hex.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                .collect();
-            assert_eq!(back.as_ref(), expect.as_slice(), "{hex}");
-        }
+    fn a_player_registers() {
+        let request = |kind, members| ArenaRequest::Register {
+            kind,
+            game: ArenaGame::Score,
+            members,
+        };
+        both_ways(request(ArenaKind::Random, Vec::new()), &[1, 0, 1]);
+        both_ways(
+            request(ArenaKind::Guild, vec![7, 0x0102]),
+            &[1, 2, 1, 7, 0, 0, 0, 2, 1, 0, 0],
+        );
+        let named = |members| Bytes::from(request(ArenaKind::Guild, vec![7; members]));
+        assert!(ArenaRequest::try_from(named(16)).is_ok());
+        assert!(ArenaRequest::try_from(named(17)).is_err());
+        assert!(ArenaRequest::try_from(named(1).slice(..5)).is_err());
     }
 }

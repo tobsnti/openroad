@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+use packets::agent::barena::ArenaGame;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{
-    hp_factor, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
+    hp_factor, parse_usable_ids, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
 };
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
@@ -26,17 +27,19 @@ use sro_textdata::leveldata::LevelData;
 use sro_textdata::magicoption::MagicOptionData;
 use sro_textdata::magicoptionassign::MagicOptionAssign;
 use sro_textdata::mall::MallTable;
-use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon};
+use sro_textdata::nest::{RefObjChar, RefObjCharExtraSkill, RefObjCommon, RefTactics};
 use sro_textdata::npcpos::NpcPos;
 use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
+use sro_textdata::setitem::{SetItem, SetItems};
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
-use sro_textdata::siegefortress::{BattleRankTable, Fortress};
-use sro_textdata::skilldata::{SkillData, SkillDataRow};
+use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress};
+use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
 use sro_textdata::{decode_textdata, LoadError, Row, Table};
 
+use crate::arena::{self, Arena};
 use crate::boosts::{Boosts, Value};
 use crate::drops::Drops;
 use crate::gameworld::{self, GameWorld};
@@ -200,8 +203,10 @@ impl MonsterRef {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cast {
     pub skill: u32,
-    /// Action_CastingTime, Action_ActionDuration and Action_ReuseDelay, in ms.
+    /// How long until it does what it does, in ms: Action_PreparingTime and
+    /// Action_CastingTime together [F OpenVSRO, e404152d5].
     pub casting_ms: u32,
+    /// Action_ActionDuration and Action_ReuseDelay, in ms.
     pub duration_ms: u32,
     pub reuse_ms: u32,
     /// The group it cools down with, 0 for none.
@@ -243,6 +248,10 @@ pub struct Passives {
     pub lasts: Option<&'static str>,
     /// How many percent less MP it costs.
     pub mp: Option<&'static str>,
+    /// What each hit adds to its attack if it comes out of stealth.
+    pub ambush: Option<&'static str>,
+    /// How much more it deals for sure ([`AttackSkill::sure`]).
+    pub sure: Option<&'static str>,
 }
 
 /// What a passive skill adds to the values of who learned it, as long as they wear what it
@@ -270,8 +279,20 @@ pub struct AttackSkill {
     /// The skill a chain casts next (Basic_ChainCode).
     pub chain: Option<u32>,
     pub hits: u8,
-    /// Whether its hits deal no damage, for it has no `'att'` [F OpenVSRO, e404152d5].
+    /// Whether it has no `'att'`: all that its hits deal is sure then, and none of them is
+    /// critical or blocked [F OpenVSRO, e404152d5].
+    pub bare: bool,
+    /// Whether its hits deal nothing at all. What an aura deals comes later
+    /// ([`RefData::pulse`]).
     pub harmless: bool,
+    /// What each hit deals besides, whatever the defenses of whom it is on: this much, less
+    /// for who is of a higher level (`'pdmg'`), or this percent of their most HP (`'pdm2'`)
+    /// [F OpenVSRO, e404152d5].
+    pub sure: u32,
+    pub of_most_hp: u32,
+    /// What percent of what its hits take who strikes gets as HP and as MP, but no more than
+    /// whom they are on had of it (`'dmgt'`) [F OpenVSRO, e404152d5].
+    pub drains: [u32; 2],
     /// Whether it calls helpers to the monster that casts it ([`SkillDataRow::helpers`]).
     pub calls: bool,
     /// Whether it is a [`Buff`] for the monster that casts it, or for its [`Buff::squad`]. It
@@ -290,6 +311,9 @@ pub struct AttackSkill {
     /// What it adds to the least and the most attack (`'att'`, third and
     /// fourth).
     pub adds: (f32, f32),
+    /// What it adds to both as it comes out of stealth ([`Passives::ambush`]), after all that
+    /// grows them [F OpenVSRO, e404152d5].
+    pub ambush: f32,
     /// Whether its hits can be critical: its `'att'` kind has 4 [V original
     /// server].
     pub critical: bool,
@@ -311,9 +335,11 @@ pub struct AttackSkill {
     pub weight: u32,
     /// Whether it is cast at a target. One that is not hits around its caster.
     pub targeted: bool,
-    /// How far it brings its caster at once, if it is cast at a place on the ground
-    /// (`'tele'`, second) [F OpenVSRO, e404152d5].
-    pub leaps: Option<f32>,
+    /// How it brings its caster to another place, if it does.
+    pub leaps: Option<Leap>,
+    /// Whether it goes the way its caster turned as the cast began, to where its target stood
+    /// then, and hits whoever stands there as it lands (`'fitp'`) [F OpenVSRO, e404152d5].
+    pub ahead: bool,
     /// Where it hits others than its target.
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
@@ -325,6 +351,29 @@ impl AttackSkill {
     pub fn is_for_itself(&self) -> bool {
         self.calls || self.turns.is_some()
     }
+
+    /// Whom it is after once it is cast at `target`: nobody, if it goes `ahead`.
+    pub fn follows(&self, target: u32) -> Option<u32> {
+        (!self.ahead).then_some(target)
+    }
+}
+
+/// How a skill brings its caster to another place at once, `far` units off at the most
+/// [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leap {
+    pub far: f32,
+    pub kind: LeapKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeapKind {
+    /// Along the ground to a place on it, as everyone sees (`'tele'`).
+    Run,
+    /// To a place on the ground, where it is seen at once (`'tel2'`).
+    Teleport,
+    /// Along the ground up to its target, which it hits (`'tel3'`).
+    Charge,
 }
 
 /// How much more an attack threatens a monster than its hits deal, by its `'tant'` or
@@ -350,12 +399,13 @@ impl Taunt {
 }
 
 /// How an attack goes on that hits nobody itself, but is on each of its targets from its cast
-/// on, for `'dura'`: with [`Turns`], or taking from what its target has
+/// on, for `'dura'`: with [`Turns`], turning it to [`Stone`], or taking from what it has
 /// ([`crate::boosts::Boosts::of`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Curse {
     pub lasts_ms: u32,
     pub turns: Option<Turns>,
+    pub stone: Option<Stone>,
 }
 
 /// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
@@ -365,6 +415,15 @@ pub struct Turns {
     pub every_ms: u32,
     /// How many different ones a caster may have on one target.
     pub most: usize,
+}
+
+/// What a curse takes off whom it turns to stone (`'stns'`): `percent` of its most HP, once
+/// `first_ms` have passed and then every `every_ms` [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stone {
+    pub first_ms: u32,
+    pub percent: u32,
+    pub every_ms: u32,
 }
 
 /// The monsters an attack hits besides its target, or the characters a heal is on.
@@ -404,9 +463,9 @@ pub struct Heal {
 /// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cure {
-    /// The points of its strength that a state loses, in the order of the `Param1..5` of a
+    /// The points of its strength that a state loses, in the order of the `Param1..6` of a
     /// pill: a skill has the same against each (`'curt'`).
-    pub points: [u32; 5],
+    pub points: [u32; 6],
     /// The bits of the states with a level that it ends (`'curl'`), by this chance in
     /// percent, which is divided by how many levels they are above its own.
     pub ends: u32,
@@ -482,6 +541,16 @@ pub struct Buff {
     /// The percent of the hits on its caster that end it (`'skc'`, which has the rest of
     /// them) [F OpenVSRO, e404152d5].
     pub breaks: u32,
+    /// Whether it ends when who has it strikes or casts (a bit of `'skc'`)
+    /// [F OpenVSRO, e404152d5].
+    pub ends_by_acts: bool,
+    /// How it hides whom it is on (`'hide'`), what those see through who have it (`'dtt'`),
+    /// and what all see through on whom it is (`'dttp'`) [F OpenVSRO, e404152d5].
+    pub hides: Option<Veil>,
+    pub sees: Option<Veil>,
+    pub reveals: Option<Veil>,
+    /// How many ms a passive skill lets it run longer, if one may ([`RefData::learned_buff`]).
+    pub longer_ms: Option<u32>,
     /// What ties its caster to whom it is on (`'lnks'`).
     pub link: Option<Link>,
     /// The percent of each hit that the party of whom it is on takes for them
@@ -507,6 +576,8 @@ pub struct Buff {
     pub places: [u8; 4],
     pub wall: Option<Wall>,
     pub falcon: Option<Falcon>,
+    /// Every how many ms it strikes the enemies around who has it ([`RefData::pulse`]).
+    pub pulse_ms: Option<u32>,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
@@ -592,6 +663,14 @@ pub struct Link {
 /// The country of the European player models ([`RefData::country`]).
 pub(crate) const EUROPE: u8 = 1;
 
+/// The masteries of a character of China and of Europe, by country: the ids of
+/// the weapon and magic schools in `skillmasterydata.txt` (257 to 276, 513 to 518)
+/// [V PK2].
+const MASTERIES: [&[u32]; 2] = [
+    &[257, 258, 259, 273, 274, 275, 276],
+    &[513, 514, 515, 516, 517, 518],
+];
+
 pub struct RefData {
     characters: CharacterData,
     /// What the server takes of the monster rows, read once: every step asks.
@@ -639,8 +718,11 @@ pub struct RefData {
     quotations: BTreeMap<(u32, u32), ItemQuotation>,
     fortresses: Table<Fortress>,
     battle_ranks: BattleRankTable,
+    forge_wares: Table<ForgeWare>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
+    /// The arenas, by the game and by how many characters a team may have in them.
+    pub(crate) arenas: HashMap<(ArenaGame, u8), Arena>,
     /// What each structure there is built up to, by its model.
     siege_steps: BTreeMap<u32, [Option<u32>; 4]>,
     /// Which fortress a region is of, if it is of one.
@@ -657,6 +739,7 @@ pub struct RefData {
     teleports: TeleportTable,
     collection_book: CollectionBookTable,
     opt_levels: OptLevelTable,
+    sets: SetItems,
     /// What the monsters stand on; the program reads it ([`Ground::read`]).
     pub ground: Ground,
     quests: Vec<Quest>,
@@ -689,7 +772,9 @@ impl Default for RefData {
             quotations: BTreeMap::new(),
             fortresses: Table::default(),
             battle_ranks: BattleRankTable::default(),
+            forge_wares: Table::default(),
             siege_places: Vec::new(),
+            arenas: HashMap::new(),
             siege_steps: BTreeMap::new(),
             fortress_regions: HashMap::new(),
             skills: SkillData(HashMap::new()),
@@ -704,6 +789,7 @@ impl Default for RefData {
             teleports: TeleportTable::default(),
             collection_book: CollectionBookTable::default(),
             opt_levels: OptLevelTable::default(),
+            sets: SetItems::default(),
             ground: Ground::default(),
             quests: Vec::new(),
             switches: Switches::default(),
@@ -714,13 +800,14 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `siegefortressbattlerank.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `siegefortressbattlerank.txt`, `siegefortressitemforge.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
     /// ([`TELEPORT_FILES`]), the two of the collection book
     /// ([`COLLECTION_FILES`]), the three of what items give for their plus
-    /// ([`OptLevelTable`]), the eight of the quests ([`QUEST_FILES`]), the three
+    /// ([`OptLevelTable`]), the two of the sets of items ([`SetItems`]), the eight of the quests
+    /// ([`QUEST_FILES`]), the three
     /// of the fortresses' places ([`SIEGE_FILES`]) and, if the user exported them, those of the
     /// nests ([`NEST_FILES`]), of the worlds with copies ([`gameworld::read`]), of what
     /// monsters drop ([`Drops`]), of what they resist ([`RefObjChar`]), of the
@@ -733,9 +820,11 @@ impl RefData {
         let mut teleports: [String; 3] = Default::default();
         let mut collection_book: [String; 2] = Default::default();
         let mut opt_levels: [String; 3] = Default::default();
+        let mut sets: [String; 2] = Default::default();
         let mut quests: [String; 8] = Default::default();
         let mut siege: [String; 4] = Default::default();
         let mut exported = HashMap::new();
+        let mut creatable = String::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -749,6 +838,8 @@ impl RefData {
             } else if name.starts_with("itemdata_") && name.ends_with(".txt") {
                 data.add_items(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
+            } else if name == "usableresobjiddata.txt" {
+                creatable = decode_textdata(&std::fs::read(&path)?);
             } else if name == "npcpos.txt" {
                 data.add_npcs(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -757,6 +848,9 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "siegefortressbattlerank.txt" {
                 data.add_battle_ranks(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
+            } else if name == "siegefortressitemforge.txt" {
+                data.add_forge_wares(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
             } else if name == "levelgold.txt" {
                 data.add_level_gold(&decode_textdata(&std::fs::read(&path)?));
@@ -787,6 +881,8 @@ impl RefData {
                 collection_book[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = OptLevelTable::FILES.iter().position(|file| *file == name) {
                 opt_levels[at] = decode_textdata(&std::fs::read(&path)?);
+            } else if let Some(at) = SetItems::FILES.iter().position(|file| *file == name) {
+                sets[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = QUEST_FILES.iter().position(|file| *file == name) {
                 quests[at] = decode_textdata(&std::fs::read(&path)?);
             } else if let Some(at) = SIEGE_FILES.iter().position(|file| *file == name) {
@@ -795,6 +891,9 @@ impl RefData {
                 exported.insert(name, decode_textdata(&std::fs::read(&path)?));
             }
         }
+        // The European models that the creation list names but the shards lack.
+        data.characters
+            .fill_european_players(&parse_usable_ids(&creatable));
         data.add_shops(shops.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_mall([&shops[0], &shops[1], &mall[0], &mall[1]])
@@ -804,6 +903,8 @@ impl RefData {
         data.add_collection_book(collection_book.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_opt_levels(opt_levels.each_ref().map(String::as_str))
+            .map_err(std::io::Error::other)?;
+        data.add_sets(sets.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
         data.add_quests(quests::LISTS, quests.each_ref().map(String::as_str))
             .map_err(std::io::Error::other)?;
@@ -816,6 +917,13 @@ impl RefData {
             &siege[2],
             exported(RefWorldGroup::FILES[0]),
             exported(WorldGroupSetting::FILES[0]),
+        ])
+        .map_err(std::io::Error::other)?;
+        data.add_arenas([
+            exported(RefGameWorld::FILES[0]),
+            &siege[2],
+            exported(RefGameWorldNpc::FILES[0]),
+            exported(RefTactics::FILES[0]),
         ])
         .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
@@ -863,6 +971,16 @@ impl RefData {
         self.opt_levels.of(item.ref_id, item.plus)
     }
 
+    /// The sets of items, from the two tables of [`SetItems::FILES`] in that order.
+    pub fn add_sets(&mut self, tables: [&str; 2]) -> Result<(), LoadError> {
+        self.sets = SetItems::parse(tables)?;
+        Ok(())
+    }
+
+    pub(crate) fn set(&self, id: u32) -> Option<&SetItem> {
+        self.sets.get(id)
+    }
+
     /// Where the talisman `ref_id` goes in the collection book: the number of its
     /// theme, and its slot there.
     pub(crate) fn talisman(&self, ref_id: u32) -> Option<(u32, u32)> {
@@ -874,7 +992,7 @@ impl RefData {
     /// [`QUEST_FILES`] in that order. The rows of the monsters, the NPCs and the items
     /// come before ([`RefData::add_characters`], [`RefData::add_items`]), and so does where
     /// they stand ([`RefData::add_npcs`]).
-    pub fn add_quests(&mut self, lists: [&str; 6], tables: [&str; 8]) -> Result<(), String> {
+    pub fn add_quests(&mut self, lists: quests::Lists, tables: [&str; 8]) -> Result<(), String> {
         let nests = &self.nests;
         self.quests = quests::read(lists, tables, &self.characters, &self.items, nests)?;
         Ok(())
@@ -1012,6 +1130,12 @@ impl RefData {
     /// The country of characterdata row `ref_id`: 0 China or [`EUROPE`].
     pub fn country(&self, ref_id: u32) -> Option<u8> {
         self.row(ref_id)?.country()?.try_into().ok()
+    }
+
+    /// The masteries of a character of the model `ref_id`: those of its country,
+    /// China's for a model without one.
+    pub fn masteries_of(&self, ref_id: u32) -> &'static [u32] {
+        MASTERIES[usize::from(self.country(ref_id).unwrap_or(0).min(EUROPE))]
     }
 
     /// The rows of one itemdata table.
@@ -1285,6 +1409,18 @@ impl RefData {
         attack(i32::try_from(id).ok()?, row, reach)
     }
 
+    /// What the aura `id` strikes the enemies around who has it with, if it does: again and
+    /// again while it runs ([`Buff::pulse_ms`]).
+    pub fn pulse(&self, id: u32) -> Option<AttackSkill> {
+        let (_, area) = pulse(self.skill(id)?)?;
+        let skill = self.attack_skill(id, None, &Boosts::default())?;
+        Some(AttackSkill {
+            harmless: false,
+            area: Some(area),
+            ..skill
+        })
+    }
+
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
     /// rarity, casts in a fight: its own skills that are attacks, that are for itself
     /// ([`AttackSkill::is_for_itself`]) or that help it, in the order of its row, but for
@@ -1338,8 +1474,7 @@ impl RefData {
     /// `'att'`; the user's skilldata has 553 rows), or one whose parameters are all
     /// read here, so that nobody pays for a skill that does less than its row says.
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
-    /// or links (560 rows of a character: 131 ask for a target, 44 go to the party around
-    /// the caster and 20 lie on the ground), [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
+    /// or links, [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
     /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
     /// monsters, 38 are for a [`Buff::squad`], and 12 for who killed it, an enemy
@@ -1349,32 +1484,50 @@ impl RefData {
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
+        let pulse = pulse(row);
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
+            // The client shows those among the curses, which are for a target.
+            "bbuf" => !row.target_required(),
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
+            "dtt" | "dttp" => true,
+            // Only of an attack does the original ask what it says.
+            "tnt2" => row.column_68() == 3,
+            "pdmg" => pulse.is_some(),
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
         let lies = !aura && matches!(row.param("efr"), Some(&[3, ..]));
         let kind = if lies { 3 } else { 1 + i64::from(aura) };
-        let area = area(row, kind);
+        let area = area(row, kind).map(|area| match aura {
+            true => Area {
+                most: usize::MAX,
+                ..area
+            },
+            false => area,
+        });
+        let whole = |n: i64| u32::try_from(n).ok();
+        let reveals = row.veil("dttp");
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster if lies => a.whom == 7,
+            Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
             _ => false,
         };
         let all_read = row.params().all(|(key, _)| read(key));
         let squad = matches!(row.param("efr"), Some(&[1, 7, _, _, _, 1]));
-        let near = row.param("efr").is_none() || squad || area.is_some_and(near);
+        // The area of what sees is how far its client shows the hidden.
+        let sees = row.veil("dtt");
+        let none = row.param("efr").is_none() || sees.is_some();
+        let near = none || squad || pulse.is_some() || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
-        let whole = |n: i64| u32::try_from(n).ok();
         let upkeep = match row.param("onff") {
             Some(&[every_ms, mp, ..]) => Some(Upkeep {
                 every_ms: whole(every_ms)?,
@@ -1384,7 +1537,7 @@ impl RefData {
         };
         let cures = match (row.param("curt"), row.param("curl")) {
             (Some(&[63, points, ..]), Some(&[ends, percent, level, ..])) => Some(Cure {
-                points: [whole(points)?; 5],
+                points: [whole(points)?; 6],
                 ends: whole(ends)?,
                 percent: whole(percent)?,
                 level: whole(level)?,
@@ -1409,10 +1562,13 @@ impl RefData {
             (None, Some(0x20)) => Some(Music::Dance),
             _ => return None,
         };
-        let breaks = match row.param("skc") {
-            Some(&[15, 0, kept, ..]) => 100u32.checked_sub(whole(kept)?)?,
+        // Nothing the original server does ends one by the bit 8 of its acts.
+        let (breaks, ends_by_acts) = match row.param("skc") {
+            Some(&[12 | 15, acts @ (0 | 2 | 10), kept, ..]) => {
+                (100u32.checked_sub(whole(kept)?)?, acts != 0)
+            }
             Some(_) => return None,
-            None => 0,
+            None => (0, false),
         };
         let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
         let revives = match (row.param("resu"), row.param("heal")) {
@@ -1502,6 +1658,11 @@ impl RefData {
             upkeep,
             music,
             breaks,
+            ends_by_acts,
+            hides: row.veil("hide"),
+            sees,
+            reveals,
+            longer_ms: row.carries("STDU").then_some(0),
             link,
             divides: row.param_after("lkdd").and_then(whole),
             takes,
@@ -1515,6 +1676,7 @@ impl RefData {
             places,
             wall,
             falcon,
+            pulse_ms: pulse.map(|(every_ms, _)| every_ms),
             curse: None,
             boosts: Boosts::of(row),
         })
@@ -1536,6 +1698,11 @@ impl RefData {
         if let Some(area) = &mut buff.area {
             area.radius += adds("MUER") + adds("DSER");
         }
+        if let Some(longer) = &mut buff.longer_ms {
+            *longer = adds("STDU") as u32;
+            buff.dura_ms = buff.dura_ms.map(|ms| ms + *longer);
+        }
+        buff.boosts.speed_up(adds("STSP"));
         let seldom = adds("MUCR") + adds("DSCR");
         buff.breaks = buff.breaks.saturating_sub(seldom as u32);
         for (value, name) in [
@@ -1625,6 +1792,21 @@ impl RefData {
     /// The worlds of which there are copies, from the tables of [`gameworld::read`].
     pub fn add_worlds(&mut self, tables: [&str; 5]) -> Result<(), LoadError> {
         self.worlds = gameworld::read(tables)?;
+        Ok(())
+    }
+
+    /// The arenas, from the tables of [`arena::read`]. The teleporters come before
+    /// ([`RefData::add_teleports`]), and the monsters ([`RefData::add_characters`]).
+    pub(crate) fn add_arenas(&mut self, tables: [&str; 4]) -> Result<(), LoadError> {
+        let gates = self.teleports.info.iter();
+        let gates = gates.map(|(id, gate)| (gate.codename.as_str(), *id));
+        let gates: HashMap<&str, u32> = gates.collect();
+        let monsters = self.monsters.keys();
+        let monsters = monsters.filter_map(|id| Some((self.code_name(*id)?, *id)));
+        let monsters: HashMap<&str, u32> = monsters.collect();
+        let gate = |name: &str| gates.get(name).copied();
+        let monster = |name: &str| monsters.get(name).copied();
+        self.arenas = arena::read(tables, gate, monster)?;
         Ok(())
     }
 
@@ -1828,6 +2010,18 @@ impl RefData {
         &self.battle_ranks
     }
 
+    /// The rows of `siegefortressitemforge.txt`.
+    pub fn add_forge_wares(&mut self, table: &str) -> Result<(), LoadError> {
+        self.forge_wares = Table::parse(table)?;
+        Ok(())
+    }
+
+    /// What the smith or the trainer of the fortress makes of this item.
+    pub fn forge_ware(&self, fortress_id: u32, item: u32) -> Option<&ForgeWare> {
+        let mut wares = self.forge_wares.rows().iter();
+        wares.find(|ware| (ware.fortress_id, ware.item) == (fortress_id, item))
+    }
+
     /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in
     /// that order. The rows of the fortresses, of the structures and of the regions come before
     /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
@@ -2024,7 +2218,7 @@ fn passive_boosts(row: &SkillDataRow) -> Option<(u32, PassiveBoosts)> {
 fn cast(skill: u32, row: &SkillDataRow) -> Cast {
     Cast {
         skill,
-        casting_ms: row.casting_time_ms(),
+        casting_ms: row.preparing_time_ms() + row.casting_time_ms(),
         duration_ms: row.action_duration_ms(),
         reuse_ms: row.reuse_delay_ms(),
         group: cooldown_group(row),
@@ -2057,17 +2251,27 @@ fn passives(row: &SkillDataRow) -> Passives {
         reach: named(&["CBRA", "WIRU"]),
         lasts: named(&["DTDR"]),
         mp: named(&["WIMD", "BDMD", "HLMD"]),
+        ambush: named(&["DGAA"]),
+        sure: named(&["SAAA"]),
     }
 }
 
 /// The attack `skill` of `row`, reaching `reach`.
 fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
-    let leaps = row.param_arg("tele", 1).map(|far| far as f32);
+    let leaps = leap(row);
+    let first = |key| u32::try_from(row.param_after(key).unwrap_or(0)).ok();
+    let (sure, of_most_hp) = (first("pdmg")?, first("pdm2")?);
+    let drains = |n| u32::try_from(row.param_arg("dmgt", n).unwrap_or(0)).unwrap_or(0);
+    let bare = row.param("att").is_none();
     Some(AttackSkill {
         cast: cast(u32::try_from(skill).ok()?, row),
         chain: row.chain_code().and_then(|next| u32::try_from(next).ok()),
         hits: row.hit_count(),
-        harmless: row.param("att").is_none(),
+        bare,
+        harmless: bare && (sure + of_most_hp == 0 || pulse(row).is_some()),
+        sure,
+        of_most_hp,
+        drains: [0, 1].map(drains),
         calls: row.helpers().next().is_some(),
         helps: false,
         shape: match row.ai_type() {
@@ -2080,6 +2284,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         taunt: taunt(row),
         percent: u16::try_from(row.attack_percent().unwrap_or(0)).ok()?,
         adds: attack_adds(row),
+        ambush: 0.0,
         critical: row.param_after("att").is_some_and(|kind| kind & 4 != 0),
         magical: row.param_after("att").is_some_and(|kind| kind & 8 != 0),
         dru: row.param_after("att").is_some_and(|kind| kind & 3 != 0),
@@ -2089,10 +2294,23 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         masteries: row.carries("MAAT").then(|| row.masteries()),
         reach,
         weight: row.ai_attack_chance(),
-        targeted: row.target_required() && leaps.is_none(),
+        targeted: row.target_required() && leaps.is_none_or(|leap| leap.kind == LeapKind::Charge),
         leaps,
+        ahead: row.carries("fitp"),
         area: area(row, 1),
         curse: curse(row),
+    })
+}
+
+fn leap(row: &SkillDataRow) -> Option<Leap> {
+    let kinds = [
+        ("tele", LeapKind::Run),
+        ("tel2", LeapKind::Teleport),
+        ("tel3", LeapKind::Charge),
+    ];
+    kinds.into_iter().find_map(|(key, kind)| {
+        let far = row.param_arg(key, 1)? as f32;
+        Some(Leap { far, kind })
     })
 }
 
@@ -2106,6 +2324,14 @@ fn taunt(row: &SkillDataRow) -> Taunt {
     }
 }
 
+/// Every how many ms an aura strikes and where, if it does: it has `'pdmg'` and an `'efr'` of
+/// kind 2.
+fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
+    let every_ms = u32::try_from(row.param_after("puls")?).ok()?;
+    let area = area(row, 2).filter(|_| row.carries("pdmg"))?;
+    Some((every_ms, area))
+}
+
 fn curse(row: &SkillDataRow) -> Option<Curse> {
     let turns = || {
         Some(Turns {
@@ -2115,8 +2341,20 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
     };
     let turns = turns().filter(|_| row.carries("lks2"));
     let takes = row.carries("terd") || row.carries("thrd");
-    let lasts_ms = row.duration_ms()?;
-    (turns.is_some() || takes).then_some(Curse { lasts_ms, turns })
+    let arg = |n| u32::try_from(row.param_arg("stns", n)?).ok();
+    let stone = || {
+        Some(Stone {
+            first_ms: arg(0)?,
+            percent: arg(1)?,
+            every_ms: arg(2)?,
+        })
+    };
+    let curse = Curse {
+        lasts_ms: row.duration_ms()?,
+        turns,
+        stone: stone(),
+    };
+    (takes || curse.turns.is_some() || curse.stone.is_some()).then_some(curse)
 }
 
 /// What a skill lays on the ground for a monster to step into.
@@ -2132,7 +2370,7 @@ pub(crate) struct Snare {
 }
 
 /// The area of a skill: its `'efr'` of `kind`, 1 (whom a hit or a cast takes in), 2 (an
-/// aura, whose number the original does not read) or 3 (what it leaves on the ground),
+/// aura, whose number counts only if it strikes) or 3 (what it leaves on the ground),
 /// with its shape, its radius, how many it hits with the target, 0 for any number, and
 /// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
@@ -2151,11 +2389,7 @@ pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
         _ => return None,
     };
     let most = usize::try_from(most).ok()?;
-    let most = if most == 0 || kind == 2 {
-        usize::MAX
-    } else {
-        most
-    };
+    let most = if most == 0 { usize::MAX } else { most };
     Some(Area {
         shape,
         radius: radius as f32,
@@ -2397,6 +2631,18 @@ mod tests {
         );
     }
 
+    /// SKILL_CH_BOW_POWER_A_01 of the user's data draws the bow for 670 ms and aims for 800: it
+    /// hits after both.
+    #[test]
+    fn a_cast_begins_with_its_preparing_time() {
+        let mut data = armoury();
+        let values = [(1, "87"), (8, "2"), (11, "670"), (12, "800"), (13, "530")];
+        data.add_skills(&row(119, &values)).unwrap();
+        let skill = data.attack_skill(87, None, &Boosts::default());
+        let cast = skill.expect("it is an attack").cast;
+        assert_eq!((cast.casting_ms, cast.lasts_ms()), (1470, 2000));
+    }
+
     /// The bench's weapons in the user's data: the sword
     /// (itemdata_5000.txt:1683, white attack 15..16 to 16..18) strikes with
     /// SKILL_CH_SWORD_BASE_01 (skilldata_5000.txt:2: 1200 ms, share 60 %,
@@ -2574,6 +2820,28 @@ mod tests {
         let data = RefData::load(Path::new(&dir)).unwrap();
         let speeds = data.character(1907).map(|c| (c.walk_speed, c.run_speed));
         assert_eq!(speeds, Some((16.0, 50.0)));
+    }
+
+    #[test]
+    fn a_character_has_the_masteries_of_its_country() {
+        let mut data = RefData::default();
+        data.add_characters(&row(105, &[(1, "1907"), (2, "CHAR_CH_MAN_A")]))
+            .unwrap();
+        data.add_characters(&row(105, &[(1, "14875"), (2, "CHAR_EU_MAN_A"), (14, "1")]))
+            .unwrap();
+        assert_eq!(data.masteries_of(1907), [257, 258, 259, 273, 274, 275, 276]);
+        assert_eq!(data.masteries_of(14875), [513, 514, 515, 516, 517, 518]);
+        assert_eq!(data.masteries_of(5), data.masteries_of(1907));
+    }
+
+    /// All 26 European models are there, whether or not the shards carry them.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_users_european_models_are_all_there() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let data = RefData::load(Path::new(&dir)).unwrap();
+        let european = (14875..=14900).filter(|id| data.country(*id) == Some(EUROPE));
+        assert_eq!(european.count(), 26);
     }
 
     /// What killing the bench's monsters gives, as the user's data says:

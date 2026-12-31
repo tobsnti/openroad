@@ -116,13 +116,14 @@ pub(crate) fn call(world: &mut World, uid: u32, called: &[u32], seconds: u32) {
 }
 
 /// 0x7031: a yes and a no are both answered `01`, or 0x18C1 for who trades, has a stall, is
-/// at an NPC, has a transport out or is a murderer. Then the question stays open. An answer
-/// to no question is a no.
+/// at an NPC, has a transport out, is a murderer or must walk. Then the question stays open. An
+/// answer to no question is a no.
 fn answer(world: &mut World, session: SessionId, answer: RecallAnswer) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let stays = world.occupation(uid) > ASKED_FOR_A_TRADE
         || world.cargo(uid).is_some()
-        || world.is_murderer(uid);
+        || world.is_murderer(uid)
+        || world.must_walk(uid);
     let error_code = stays.then_some(NOT_NOW);
     let ack = RecallAnswerAck {
         result: if stays { 2 } else { 1 },

@@ -35,6 +35,8 @@ const SCROLL_WORKS: u16 = 0x1C14;
 const OVER_LEVEL_20: u16 = 0x1C20;
 /// No gate building sends a murderer to another [F OpenVSRO, e404152d5].
 const MURDERER: u16 = 0x1C16;
+/// It must walk ([`World::must_walk`]) [F OpenVSRO, e404152d5].
+const MUST_WALK: u16 = 0x1C17;
 
 /// Up to this level a character is new to the original: a link costs it
 /// nothing, and it may go back to a saved point. Both compare the highest
@@ -83,7 +85,8 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// - Any other kind is 0x1C0F.
 ///
 /// Kinds 1, 3 and 5 are not for who has a transport out (0x1C10)
-/// [F OpenVSRO, e404152d5].
+/// [F OpenVSRO, e404152d5]. Before that, 3, 5 and at a gate building 2 are not for who must walk
+/// (0x1C17) [F OpenVSRO, e404152d5].
 ///
 /// A point that the user's data does not place is 2, as a missing target is
 /// in the original.
@@ -100,8 +103,8 @@ const RETURN_POINT_SERVICE: u8 = 0x07;
 /// ([`NEWBIE_LEVEL`]) with 0x1C20 [V original server], and kind 3 with a
 /// transport out or for who may not go into the world behind the gate
 /// ([`travel::may_enter`]) [F OpenVSRO, e404152d5]. Of its other checks there, a service
-/// of the character's own (3) and a quest's flag (0x1C17) have nothing to meet
-/// here, and the transport of the other kinds is refused with the rest.
+/// of the character's own (3) has nothing to meet here, and the transport of the other kinds
+/// is refused with the rest.
 fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
     let Some(teleporter) = teleporter(world, uid, request.npc_unique_id) else {
@@ -117,6 +120,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
     let barred = to.and_then(|to| world.gate_barred(uid, to));
     let gate = world.gate(request.npc_unique_id);
     let barred = barred.or((gate.is_some() && world.is_murderer(uid)).then_some(MURDERER));
+    let carries = matches!(request.kind, 3 | 5) || request.kind == 2 && gate.is_some();
     let leads = leads(world, uid, request.npc_unique_id, request.extra);
     let table = world.refdata().teleports();
     let model = teleporter.as_ref().map_or(0, |(ref_id, ..)| *ref_id);
@@ -127,6 +131,7 @@ fn request(world: &mut World, session: SessionId, request: TeleportRequest) -> R
         Some((.., services)) if !services.iter().any(|s| TELEPORT_SERVICES.contains(s)) => {
             Err(NO_TELEPORTER)
         }
+        Some(_) if carries && world.must_walk(uid) => Err(MUST_WALK),
         Some((ref_id, ..)) => {
             let from = point(table, ref_id);
             route(table, from, c, transport, barred, leads, &request)

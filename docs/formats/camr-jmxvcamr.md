@@ -47,10 +47,9 @@ roll. The basis is **left-handed (D3D)**, matching `D3DXMatrixLookAtLH`.
 (`client/src/plugins/camera.rs:104-106`): near 0.500 vs **1.0**, far 200000.0 vs
 **5500.0**, fov 1.0 rad (≈57.3°) vs **45°**. See EP-26 / #108.
 
-**What #108 adopted, and what it did not.** `near` is taken verbatim, and `fov`
-for the intro scenes only. The game itself has 60°, measured on a still of the
-original; the 45° are the editor's.
-`far` is **not**. By default our fog fades from 3840 to 5760, and Bevy's
+**What #108 adopted, and what it did not.** `near` is taken verbatim. `fov` is
+**not**: the original has 60°, measured on stills of the game and of its lobby;
+the 45° are the editor's. Neither is `far`. By default our fog fades from 3840 to 5760, and Bevy's
 linear fog is `alpha = (d − start) / (end − start)`, so at 5500 terrain is only
 ~86 % opaque. A 5500 far plane would clip partially transparent geometry out of
 the outer fog ring instead of letting it finish fading into the horizon-matched
@@ -76,9 +75,9 @@ projection triple is what the shipped gameplay camera used.
 > string table for `.ifo`/`.mfo` literals shows **`config.ifo` never appears** — the client does
 > not open it. So there is no second sample to come and no consumer whose behaviour could name the
 > remaining fields. **CAMR is `do-not-wire`**: close the open items rather than leaving them
-> waiting for a corpus that cannot grow. (The three projection constants already adopted under
-> #108 stand on their own — they were adopted for being *sourced values* against three unsourced
-> hardcodes, not for being the shipped camera's.) It is a single saved
+> waiting for a corpus that cannot grow. (The `near` adopted under #108 stands on its own — it was
+> adopted for being a *sourced value* against an unsourced hardcode, not for being the shipped
+> camera's.) It is a single saved
 editor viewpoint — which is also why only the projection transfers and the pose
 does not (`distance` 1353.94 is far outside our 10–400 clamp; `pitch` 0.9908 rad
 *is* inside `[-1.07, 1.45]`, so `distance` alone is what disqualifies the pose).

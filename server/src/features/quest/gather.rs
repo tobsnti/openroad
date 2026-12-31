@@ -5,9 +5,9 @@
 use packets::agent::inventory::InventoryOperationResult;
 
 use super::journal::{changed, open};
-use super::{quest, turns};
+use super::{hours, quest, turns};
 use crate::features::inventory::api::{answer, TAKEN};
-use crate::quests::{Goal, Task};
+use crate::quests::{Goal, Quest, Task};
 use crate::registrar::Registrar;
 use crate::store::Item;
 use crate::world::World;
@@ -18,44 +18,60 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_items(count);
 }
 
-/// How many of 100 monsters drop a piece or a tool. This is our own choice: the
-/// original's number is not known [U].
-const CHANCE: u8 = 50;
+/// How many of 100 monsters drop a piece or a tool where the original's number is not known.
+/// This is our own choice [U].
+const CHANCE: f32 = 50.0;
 
-/// What the monsters of the model `monster` drop for the `goal`, if they do, and how many
-/// of 100. Those that a tool calls have what there is with it.
-fn dropped(goal: &Goal, monster: u32) -> Option<(u32, u8)> {
+/// What the monsters of the model `monster` drop for the `goal`, if they do. Those that a tool
+/// calls have what there is with it, so many of 100 times.
+fn dropped(goal: &Goal, monster: u32) -> Option<(u32, Option<u8>)> {
     match &goal.task {
-        Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, CHANCE)),
-        Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, CHANCE)),
+        Task::Gather { monsters, item } => monsters.contains(&monster).then_some((*item, None)),
+        Task::Tool(tool) if tool.monsters.contains(&monster) => Some((tool.item, None)),
         Task::Tool(tool) => {
             let called = tool.calls.iter().any(|(called, _)| *called == monster);
-            called.then_some((tool.piece, tool.chance))
+            called.then_some((tool.piece, Some(tool.chance)))
         }
         _ => None,
     }
 }
 
-/// What `monster`, which the character `killer` killed, drops for quests: for each
-/// quest one piece for a goal at most, and for who is next in turn. Its turn is
-/// over once something fell.
+/// How many of 100 monsters of the model `monster` drop something for the `quest`.
+fn chance(quest: &Quest, monster: u32) -> f32 {
+    let mut known = quest.drops.chances.iter();
+    known
+        .find(|(model, _)| *model == monster)
+        .map_or(CHANCE, |(_, chance)| *chance)
+}
+
+/// What `monster`, which the character `killer` killed, drops for quests, and for who is next
+/// in turn. For a quest that is one piece at most, or one for each of its goals where the list
+/// of the [`Drops`](crate::quests::Drops) says so [F OpenVSRO, e404152d5]. The turn is over
+/// once something fell.
 fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
     let Some(monster) = world.monster(monster) else {
         return Vec::new();
     };
     let monster = monster.ref_id;
     let mut drops = Vec::new();
-    for (quest, hunters) in turns::in_turn(world, killer, |goal| dropped(goal, monster).is_some()) {
+    for (id, hunters) in turns::in_turn(world, killer, |goal| dropped(goal, monster).is_some()) {
         let uid = hunters[0];
-        let goals = open(world, uid).filter(|(open, _)| open.id == quest);
-        let mut items: Vec<_> = goals
-            .filter_map(|(_, goal)| dropped(goal, monster))
-            .collect();
-        items.retain(|(_, chance)| world.chance().u8(..100) < *chance);
-        if !items.is_empty() {
-            turns::had_turn(world, quest, uid);
+        let several = quest(world, id).is_some_and(|quest| quest.drops.several);
+        let goals = open(world, uid).filter(|(quest, _)| quest.id == id);
+        let items = goals.filter_map(|(quest, goal)| {
+            let (item, called) = dropped(goal, monster)?;
+            let known = || chance(quest, monster);
+            Some((item, called.map_or_else(known, f32::from)))
+        });
+        let items: Vec<_> = items.collect();
+        let most = if several { items.len() } else { 1 };
+        let fallen = items.into_iter();
+        let fallen = fallen.filter(|(_, chance)| world.chance().f32() * 100.0 < *chance);
+        let fallen: Vec<_> = fallen.map(|(item, _)| item).take(most).collect();
+        if !fallen.is_empty() {
+            turns::had_turn(world, id, uid);
         }
-        drops.extend(items.into_iter().map(|(item, _)| (uid, Item::one(0, item))));
+        drops.extend(fallen.into_iter().map(|item| (uid, Item::one(0, item))));
     }
     drops
 }
@@ -63,6 +79,9 @@ fn drops(world: &mut World, killer: u32, monster: u32) -> Vec<(u32, Item)> {
 /// The character `uid` has `more` of the item `ref_id` in its bag, or fewer. Its
 /// client is told how far its quests are now.
 fn count(world: &mut World, uid: u32, ref_id: u32, more: i32) {
+    if more > 0 {
+        hours::found(world, uid, ref_id);
+    }
     changed(world, uid, |goal, now| match goal.item() == Some(ref_id) {
         true => now.saturating_add_signed(-more),
         false => now,

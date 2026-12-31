@@ -1,0 +1,89 @@
+//! What comes before a quest, and what a character can answer to its offer besides yes and no.
+
+use std::collections::BTreeMap;
+
+use packets::agent::prelude::CloseTalkRequest;
+use packets::agent::quest::QuestAbandonRequest;
+
+use super::{
+    ask, choose, hero_among, last_word, menu, nothing, talk, talk_to, with_givers, MERCHANT,
+};
+use crate::features::quest::journal::{Journal, Journals};
+use crate::features::testing::npc;
+use crate::quests::tests::given_answers;
+use crate::world::{SessionId, World};
+
+/// Whether the merchant has something for the hero. The talk with him ends there.
+fn merchant_asks(world: &mut World, session: SessionId) -> bool {
+    let asks = talk_to(world, session, MERCHANT) != [nothing()];
+    let unique_id = npc(world, MERCHANT);
+    ask(world, session, CloseTalkRequest { unique_id }.into());
+    asks
+}
+
+/// What the soldier says first, and what the hero can answer to it.
+fn asked() -> (u16, Vec<u8>) {
+    let [words, one, other] =
+        ["01", "02", "04"].map(|n| format!("SN_TALK_QNO_CH_SOLDIER_EA1_1_{n}"));
+    menu(&words, &[&one, &other])
+}
+
+/// Both answers take the hunt, and each closes another quest. Who gives the hunt up can say
+/// the other one the next time, and that alone counts.
+#[test]
+fn an_answer_takes_the_quest_and_closes_another() {
+    let answers = "QNO_CH_SOLDIER_EA1_1\t2\t3\tQNO_CH_SPECIAL_1\n\
+                   QNO_CH_SOLDIER_EA1_1\t4\t5\tQNO_EU_CONS_5\n";
+    let refdata = given_answers("1,1,3,6,7,0,8,9,0,0", answers, "-");
+    let (mut world, s, _) = hero_among(with_givers(refdata), 5);
+    assert!(merchant_asks(&mut world, s));
+    for (answer, reply, open) in [(0, "03", false), (1, "05", true)] {
+        talk(&mut world, s);
+        assert_eq!(choose(&mut world, s, 0), [asked()]);
+        let told = choose(&mut world, s, answer);
+        assert_eq!(told.last(), Some(&last_word(reply)));
+        choose(&mut world, s, 0);
+        assert_eq!(merchant_asks(&mut world, s), open, "{reply}");
+        let given_up = ask(&mut world, s, QuestAbandonRequest { quest: 5 }.into());
+        assert_ne!(given_up, [], "{reply}");
+    }
+}
+
+/// The merchant asks only who told the soldier no with an answer that closes the hunt.
+#[test]
+fn an_answer_closes_the_quest_itself_for_another() {
+    let answers = "QNO_CH_SOLDIER_EA1_1\t4\t5\tQNO_CH_SOLDIER_EA1_1\n";
+    let texts = "1>2>3,1,6,7,8,0,9,9,0,0";
+    let refdata = given_answers(texts, answers, "!QNO_CH_SOLDIER_EA1_1");
+    let (mut world, s, _) = hero_among(with_givers(refdata), 5);
+    talk(&mut world, s);
+    assert_eq!(choose(&mut world, s, 0), [asked()]);
+    choose(&mut world, s, 0);
+    assert_eq!(choose(&mut world, s, 1), [last_word("07")]);
+    choose(&mut world, s, 0);
+    assert!(!merchant_asks(&mut world, s));
+
+    talk(&mut world, s);
+    choose(&mut world, s, 0);
+    assert_eq!(choose(&mut world, s, 1), [last_word("05")]);
+    choose(&mut world, s, 0);
+    assert_eq!(talk(&mut world, s), [nothing()]);
+    assert!(merchant_asks(&mut world, s));
+}
+
+/// The merchant asks who did the hunt three times.
+#[test]
+fn a_quest_can_wait_until_another_is_done_several_times() {
+    for (times, asks) in [(2, false), (3, true)] {
+        let texts = "1,1,3,6,7,0,8,9,0,0";
+        let refdata = given_answers(texts, "", "QNO_CH_SOLDIER_EA1_1=3");
+        let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
+        let journal = Journal {
+            finished: BTreeMap::from([(5, times)]),
+            ..Journal::default()
+        };
+        let character = world.player(uid).unwrap().character.id;
+        world.state_mut::<Journals>().0.insert(character, journal);
+        assert_eq!(merchant_asks(&mut world, s), asks, "{times}");
+    }
+}

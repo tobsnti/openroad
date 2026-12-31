@@ -1,6 +1,7 @@
-//! Whom the player does not want to see: by an option the grab pets of the others, and in the
-//! war for a fortress the friends or the foes, by a key each. They go on as they did, but nothing
-//! of them is drawn, and the pointer goes through them [F OpenVSRO, e404152d5].
+//! Whom the player does not see: who is hidden from it, and whom it does not want to see. Those
+//! are by an option the grab pets of the others, and in the war for a fortress the friends or the
+//! foes, by a key each. They go on as they did, but nothing of them is drawn, and the pointer
+//! goes through them [F OpenVSRO, e404152d5].
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -8,13 +9,15 @@ use packets::agent::pet::CosKind;
 
 use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
 use crate::plugins::cos::{CosEntity, RiderOf};
-use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::map::view_range::SightCulled;
+use crate::plugins::net::entities::{BodyState, NetworkEntities};
 use crate::plugins::net::guild::GuildNumber;
 use crate::plugins::options_game::toggle_on;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{KEY_HIDE_ENEMIES, KEY_HIDE_FRIENDS};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::siege_sides::{Side, SiegeSides};
+use crate::plugins::stealth::{Look, Stealth};
 use crate::scenes::SceneState;
 
 /// The option that hides the grab pets, `HideAbilityPetsCheckbox`.
@@ -58,9 +61,10 @@ fn turn_sides(mut presses: MessageReader<KeyActionPressed>, mut hidden: ResMut<H
     }
 }
 
-/// What tells whom the player does not want to see.
+/// What tells whom the player does not see.
 #[derive(SystemParam)]
 pub struct Unwanted<'w, 's> {
+    stealth: Stealth<'w, 's>,
     options: Res<'w, GameOptions>,
     hidden: Res<'w, HiddenSides>,
     sides: SiegeSides<'w, 's>,
@@ -71,7 +75,8 @@ pub struct Unwanted<'w, 's> {
 
 impl Unwanted<'_, '_> {
     /// An animal goes by its owner and a mount by who sits on it. While he is out of sight it
-    /// stays: nobody knows then whose it is [F OpenVSRO, e404152d5].
+    /// stays: nobody knows then whose it is. An animal whose owner is hidden is not
+    /// [F OpenVSRO, e404152d5].
     fn contains(&self, body: Entity, pet: Option<&CosEntity>) -> bool {
         let whose = match pet {
             None => Some(body),
@@ -84,8 +89,11 @@ impl Unwanted<'_, '_> {
         let Some(whose) = whose.filter(|whose| !self.own.contains(*whose)) else {
             return false;
         };
-        let is_grab_pet = pet.is_some_and(|pet| pet.kind == CosKind::GrabPet);
-        (is_grab_pet && toggle_on(&self.options, HIDE_GRAB_PETS)) || self.is_of_a_hidden_side(whose)
+        let is = |kind| pet.is_some_and(|pet| pet.kind == kind);
+        let hides_with_him = pet.is_none() || is(CosKind::Vehicle);
+        (hides_with_him && self.stealth.look(whose) == Look::Nothing)
+            || (is(CosKind::GrabPet) && toggle_on(&self.options, HIDE_GRAB_PETS))
+            || self.is_of_a_hidden_side(whose)
     }
 
     fn is_of_a_hidden_side(&self, who: Entity) -> bool {
@@ -94,22 +102,29 @@ impl Unwanted<'_, '_> {
         }
         match self.sides.of(who) {
             Some(Side::Friend) => self.hidden.friends,
-            Some(Side::Defender | Side::Attacker) => self.hidden.foes,
+            Some(Side::Rival | Side::Enemy) => self.hidden.foes,
             None => false,
         }
     }
 }
 
 /// Who can be hidden, or is.
-type Hideable = Or<(With<CosEntity>, With<GuildNumber>, With<Unseen>)>;
+type Hideable = Or<(
+    With<CosEntity>,
+    With<GuildNumber>,
+    With<BodyState>,
+    With<Unseen>,
+)>;
+
+type Hidden = (Has<Unseen>, Has<SightCulled>);
 
 /// Everybody is there or not by one word, whatever hides him.
 pub fn hide_unwanted(
     unwanted: Unwanted,
-    mut bodies: Query<(Entity, Option<&CosEntity>, &mut Visibility, Has<Unseen>), Hideable>,
+    mut bodies: Query<(Entity, Option<&CosEntity>, &mut Visibility, Hidden), Hideable>,
     mut commands: Commands,
 ) {
-    for (body, pet, mut visibility, is_unseen) in &mut bodies {
+    for (body, pet, mut visibility, (is_unseen, is_far)) in &mut bodies {
         let hide = unwanted.contains(body, pet);
         if hide == is_unseen {
             continue;
@@ -118,7 +133,9 @@ pub fn hide_unwanted(
             *visibility = Visibility::Hidden;
             commands.entity(body).insert(Unseen);
         } else {
-            *visibility = Visibility::Inherited;
+            if !is_far {
+                *visibility = Visibility::Inherited;
+            }
             commands.entity(body).remove::<Unseen>();
         }
     }
@@ -127,15 +144,24 @@ pub fn hide_unwanted(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId};
+    use crate::plugins::config::tests::example_config;
+    use crate::plugins::gm::GmState;
+    use crate::plugins::map::view_range::cull_distant_characters;
+    use crate::plugins::net::entities::{NetworkEntitiesPlugin, NetworkId, RemoteEntity};
+    use crate::plugins::net::party::PartyRoster;
     use crate::plugins::net::siege::FortressWar;
     use crate::plugins::siege_sides::tests::{at_peace, go_to_war, ALLY, OWN};
+    use bevy::camera::RenderTarget;
+    use bevy::window::WindowRef;
+    use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE};
 
     fn app() -> App {
         let mut app = App::new();
         at_peace(&mut app);
         app.add_plugins((NetworkEntitiesPlugin, UnseenPlugin))
             .init_resource::<GameOptions>()
+            .init_resource::<GmState>()
+            .init_resource::<PartyRoster>()
             .add_systems(Update, hide_unwanted);
         app
     }
@@ -218,5 +244,62 @@ mod tests {
         }
         app.world_mut().resource_mut::<FortressWar>().on = false;
         assert_eq!(hidden(&mut app, bodies), [false; 7]);
+    }
+
+    /// One whom the player cannot see is hidden, and the horse under him, but not his other
+    /// animals.
+    #[test]
+    fn who_is_invisible_takes_his_horse_along() {
+        let mut app = app();
+        let horse = pet(&mut app, CosKind::Vehicle, 2);
+        let invisible = (NetworkId(2), RiderOf(horse), Visibility::default());
+        let bodies = [
+            app.world_mut().spawn(invisible).id(),
+            horse,
+            pet(&mut app, CosKind::GrowthPet, 2),
+        ];
+        for (state, expected) in [
+            (BODY_STATE_GM_INVISIBLE, [true, true, false]),
+            (BODY_STATE_NONE, [false; 3]),
+        ] {
+            let body = (BodyState(state), GlobalTransform::default());
+            app.world_mut().entity_mut(bodies[0]).insert(body);
+            assert_eq!(hidden(&mut app, bodies), expected);
+        }
+    }
+
+    /// Who comes back into the sight range is drawn at once, and at no time who is invisible.
+    #[test]
+    fn the_sight_range_shows_only_whom_nothing_else_hides() {
+        let mut config = example_config();
+        config.graphics.view.character_distance = 1000.0;
+        let mut app = app();
+        app.insert_resource(config)
+            .add_systems(Update, cull_distant_characters.before(hide_unwanted));
+        let window = RenderTarget::Window(WindowRef::Primary);
+        let camera = (Camera3d::default(), window, GlobalTransform::default());
+        app.world_mut().spawn(camera);
+        let bodies = [(); 2].map(|()| {
+            let body = (RemoteEntity::Player, Visibility::default());
+            app.world_mut().spawn(body).id()
+        });
+        let (none, invisible) = (BODY_STATE_NONE, BODY_STATE_GM_INVISIBLE);
+        for (distance, states, drawn) in [
+            (2000.0, [none, invisible], [false, false]),
+            (2000.0, [none, invisible], [false, false]),
+            (500.0, [none, invisible], [true, false]),
+            (2000.0, [invisible, none], [false, false]),
+            (500.0, [invisible, none], [false, true]),
+        ] {
+            for (who, state) in bodies.into_iter().zip(states) {
+                let at = GlobalTransform::from_xyz(0.0, 0.0, distance);
+                app.world_mut()
+                    .entity_mut(who)
+                    .insert((BodyState(state), at));
+            }
+            app.update();
+            let is_drawn = |who| app.world().get::<Visibility>(who) == Some(&Visibility::Inherited);
+            assert_eq!(bodies.map(is_drawn), drawn, "at {distance}, {states:?}");
+        }
     }
 }

@@ -33,7 +33,7 @@ pub struct Place {
 }
 
 impl Place {
-    fn now(&self, places: &Query<&GlobalTransform>) -> Option<Vec3> {
+    pub(super) fn now(&self, places: &Query<&GlobalTransform>) -> Option<Vec3> {
         let mut offset = self.offset * SRO_MIRROR + Vec3::Y * self.lifted;
         if let Some(body) = self.of {
             let (size, rotation, _) = places.get(body).ok()?.to_scale_rotation_translation();

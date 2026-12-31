@@ -128,9 +128,10 @@ pub struct ItemDataRow {
     gender: u8,
     #[row(skip = 2)]
     item_class: u32,
+    /// The set it is a piece of, 0 for none.
+    set_id: u32,
     /// The white-stat bounds and `Range` (col 94), columns 63..=117: see
     /// [`StatRange`] and [`ItemDataRow::attack_reach`].
-    #[row(skip = 1)]
     stats: [f32; 55],
     /// RefItemData `Param<n>` / `Desc<n>_128`, the 20 pairs at 118..=157, in
     /// column order: `Param<n>` at `2 * (n - 1)`, its description after it.
@@ -347,7 +348,22 @@ impl ItemDataRow {
     /// Some items have no 3d resource (path is empty or a placeholder like
     /// "xxx"), in which case there is nothing to render.
     pub fn resource_path(&self) -> Option<String> {
-        Self::bsr_path(&self.resource_path)
+        self.resource_paths().next()
+    }
+
+    /// The model of a piece of a set while all of the set is worn, if it has another one then
+    /// [F OpenVSRO, e404152d5].
+    pub fn full_set_path(&self) -> Option<String> {
+        self.resource_paths().nth(1)
+    }
+
+    fn resource_paths(&self) -> impl Iterator<Item = String> + '_ {
+        self.resource_path.split(',').filter_map(Self::bsr_path)
+    }
+
+    /// The set it is a piece of, in `refsetitemgroup.txt`.
+    pub fn set_id(&self) -> Option<u32> {
+        (self.set_id != 0).then_some(self.set_id)
     }
 
     /// The ground-drop model (column 53): gold piles use the money models,
@@ -977,6 +993,18 @@ mod test {
             row("item\\china\\weapon\\sword_01.bsr").resource_path(),
             Some(String::from("data://res/item/china/weapon/sword_01.bsr"))
         );
+    }
+
+    #[test]
+    fn a_piece_of_a_set_has_another_model_for_the_whole_set() {
+        let piece = row("item\\set_ha.bsr,item\\set_ha_fullset.bsr");
+        let paths = [piece.resource_path(), piece.full_set_path()];
+        let expected = [
+            "data://res/item/set_ha.bsr",
+            "data://res/item/set_ha_fullset.bsr",
+        ];
+        assert_eq!(paths, expected.map(|path| Some(String::from(path))));
+        assert_eq!(row("item\\sword.bsr").full_set_path(), None);
     }
 
     #[test]

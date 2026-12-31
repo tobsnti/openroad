@@ -139,6 +139,27 @@ pub fn apply_water_flow_option(
     }
 }
 
+/// Registers the three systems above: on every config change, and once more
+/// on the frame `map::setup_terrain_mesh` adds the material. That happens at
+/// the end of loading, after the config's own change has been seen, so
+/// without the second condition the values in `config.yaml` would never reach
+/// the water. Boot and live edits share one function this way, and the
+/// builder stays free of option logic.
+pub(super) fn plugin(app: &mut App) {
+    app.add_systems(
+        Update,
+        (
+            apply_water_reflection_option,
+            apply_water_depth_options,
+            apply_water_flow_option,
+        )
+            .run_if(
+                resource_exists_and_changed::<ClientConfig>
+                    .or_else(resource_added::<WaterNormalMaterial>),
+            ),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,5 +383,58 @@ mod tests {
                 .is_empty(),
             "the low tier must not gain a high-quality material"
         );
+    }
+
+    /// The boot order the game runs: `ClientConfig` is there from the first
+    /// frame, the material only once `map::setup_terrain_mesh` has run at the
+    /// end of loading. The configured values must reach the material on the
+    /// frame it is added, and a later edit must still follow — both through
+    /// the registration the game uses.
+    #[test]
+    fn configured_values_reach_a_material_added_after_boot() {
+        let mut config = test_config();
+        config.graphics.water.reflection = false;
+        config.graphics.water.shore_fade = 12.0;
+        config.graphics.water.absorption = 0.5;
+        config.graphics.water.flow_speed = 0.5;
+        let mut app = App::new();
+        app.insert_resource(config)
+            .init_resource::<Assets<HighQualityWaterMaterial>>()
+            .add_plugins(plugin);
+        // the loading frames: the config is seen, there is no material yet
+        app.update();
+        app.update();
+
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<HighQualityWaterMaterial>>()
+            .add(HighQualityWaterMaterial {
+                base: StandardMaterial::default(),
+                extension: WaterExtension {
+                    settings: WaterHqSettings::default(),
+                    normal_map: Handle::default(),
+                },
+            });
+        app.insert_resource(WaterNormalMaterial(handle.clone()));
+        app.update();
+
+        let base = WaterHqSettings::default();
+        let materials = app.world().resource::<Assets<HighQualityWaterMaterial>>();
+        let material = materials.get(&handle).expect("the material is there");
+        let settings = material.extension.settings;
+        assert_eq!(settings.sky_tint.w, 0.0);
+        assert_eq!(settings.shore_fade, 12.0);
+        assert_eq!(
+            material.base.attenuation_distance,
+            ABSORPTION_FULL_DEPTH * 2.0
+        );
+        assert_eq!(
+            (settings.scroll_speed_a, settings.scroll_speed_b),
+            (base.scroll_speed_a * 0.5, base.scroll_speed_b * 0.5)
+        );
+
+        set_reflection(&mut app, true);
+        app.update();
+        assert_eq!(strength(&app), Some(reflection_strength()));
     }
 }

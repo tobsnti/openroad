@@ -28,6 +28,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::Button;
+use sro_ui::windows::{popup_closes, popup_opens};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -148,6 +149,7 @@ pub fn spawn_context_menu(
             layer::MENU,
             UiTargetCamera(camera),
         ))
+        .queue(popup_opens)
         .id();
 
     commands.entity(root).with_children(|popup| {
@@ -243,8 +245,8 @@ pub fn spawn_context_menu(
     root
 }
 
-/// Close every open context menu.
-/// Despawn the popup and release its ownership.
+/// Close every open context menu: it fades out and is no menu any more, so a
+/// new one can open meanwhile. And release its ownership.
 ///
 /// The owner is taken by `&mut` rather than left to the caller so that closing
 /// and disowning cannot come apart: a menu that is gone from the screen but
@@ -255,7 +257,10 @@ pub fn close_context_menus(
     owner: &mut ContextMenuOwner,
 ) {
     for root in roots.iter() {
-        commands.entity(root).despawn();
+        commands
+            .entity(root)
+            .remove::<ContextMenuRoot>()
+            .queue(popup_closes);
     }
     *owner = ContextMenuOwner::None;
 }

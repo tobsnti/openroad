@@ -29,6 +29,9 @@ pub(super) struct Member {
     pub level: u8,
     /// HP in the low half, MP in the high one.
     bars: u8,
+    /// The HP and MP that `bars` were counted from by [`Member::catch_up`], and whether it
+    /// was dead.
+    counted: Option<(u32, u32, bool)>,
     place: Place,
     pub guild: String,
     masteries: [u32; 2],
@@ -51,6 +54,7 @@ impl Member {
             model: c.ref_id,
             level: c.level,
             bars: hp | mp << 4,
+            counted: None,
             place: Place::of(c.position),
             guild: world.guild_name(c.id).to_owned(),
             masteries: masteries(c),
@@ -66,11 +70,24 @@ impl Member {
     /// The client takes one off HP either way, so to who came in full it is at
     /// 90 % by the first count and right by the second. The original corrects
     /// that with the member's next change, this server with the next step.
-    pub fn catch_up(&mut self, player: &Player, boosts: &Boosts, guild: &str) -> Vec<u8> {
+    ///
+    /// A maximum that changes alone is told with the next change of the HP or the MP
+    /// [F OpenVSRO, e404152d5], so the `boosts`, which are dear, are only asked for then.
+    pub fn catch_up(
+        &mut self,
+        player: &Player,
+        boosts: impl FnOnce() -> Boosts,
+        guild: &str,
+    ) -> Vec<u8> {
         let c = &player.character;
-        let (hp, mp) = tenths(c, boosts);
-        let hp = if player.dead { 0 } else { hp + 1 };
-        let bars = hp | mp << 4;
+        let counted = Some((c.hp, c.mp, player.dead));
+        let mut bars = self.bars;
+        if self.counted != counted {
+            let (hp, mp) = tenths(c, &boosts());
+            let hp = if player.dead { 0 } else { hp + 1 };
+            bars = hp | mp << 4;
+            self.counted = counted;
+        }
         let (place, masteries) = (Place::of(c.position), masteries(c));
         let mut parts = Vec::new();
         if self.model != c.ref_id {

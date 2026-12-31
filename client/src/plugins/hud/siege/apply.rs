@@ -17,11 +17,12 @@ use bevy::ui_widgets::Activate;
 use packets::agent::inventory::LastByte;
 use packets::agent::siege_request::{OwnApplication, PlanTime, SiegeAsk, SiegeRequest};
 
-use crate::assets::resinfo::interface_text::{Element, InterfaceTextAsset, Value};
+use crate::assets::resinfo::interface_text::{Element, InterfaceText, InterfaceTextAsset, Value};
 use crate::assets::FontAssets;
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::layout::{control_by_id, control_rect, spawn_controls, HudLayouts};
 use crate::plugins::hud::layout_window::{open_layout_window, LayoutWindow};
+use crate::plugins::hud::message_box::{change, place};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::net::entities::{CharacterRef, NetworkId};
@@ -51,6 +52,11 @@ const ROWS: usize = 8;
 const ROW_HEIGHT: i32 = 33;
 const ROW_STEP: i32 = 32;
 const ROW_ART: &str = "interface\\guild\\gil_bar02_deselect.ddj";
+
+/// The button of a row. The data has one of 76 there, and its English words stand over both ends of
+/// it. Ours is the widest of that kind, drawn as wide as the longest of them needs.
+const BUTTON_ART: &str = "interface\\ifcommon\\com_mid_button02.ddj";
+const BUTTON_SIZE: (i32, i32) = (146, 24);
 
 const TITLE: UiText = (
     "UIIT_PAG_FORT_OFFICIAL_WARAPPLY",
@@ -191,14 +197,17 @@ fn plate(at: usize, width: i32) -> Element {
     }
 }
 
-/// A control of a row, with `caption` where it is the button.
-fn captioned(control: &Element, caption: &str) -> Element {
-    let mut control = control.clone();
-    if matches!(control.entries.get("ID"), Some(Value::Integer(BUTTON))) {
-        let text = Value::Str(caption.to_owned());
-        control.entries.insert("Text".to_owned(), text);
+/// The controls of a row that is `width` wide, its button with `caption`.
+fn cells(tree: &InterfaceText, width: i32, caption: &str) -> Vec<Element> {
+    let controls = tree.0.iter().flat_map(|section| &section.structs);
+    let mut controls: Vec<Element> = controls.cloned().collect();
+    for (entry, words) in [("Text", caption), ("DDJ", BUTTON_ART)] {
+        change(&mut controls, BUTTON, entry, Value::Str(words.to_owned()));
     }
-    control
+    let (wide, high) = BUTTON_SIZE;
+    let top = (ROW_HEIGHT - high + 1) / 2;
+    place(&mut controls, BUTTON, [width - wide - 2, top, wide, high]);
+    controls
 }
 
 pub fn request_layouts(mut layouts: ResMut<HudLayouts>, asset_server: Res<AssetServer>) {
@@ -358,12 +367,7 @@ pub fn show_contents(
         let (row, column) = (usize::from(does.withdraw), usize::from(does.side != 0));
         let caption = CAPTIONS[row][column];
         let caption = ui.get_or(caption.0, caption.1);
-        let controls: Vec<Element> = tree
-            .0
-            .iter()
-            .flat_map(|section| &section.structs)
-            .map(|control| captioned(control, caption))
-            .collect();
+        let controls = cells(tree, *width, caption);
         let cells = spawn_controls(
             &mut commands,
             &asset_server,
@@ -535,6 +539,14 @@ mod tests {
         let times = |label: UiText, period| format!("{} : {period}", label.1);
         assert!(texts.contains(&times(APPLICATION_LABEL, "01-01 00:00 ~ 01-06  20:00")));
         assert!(texts.contains(&times(WAR_LABEL, "01-07 19:00 ~ 01-07  21:00")));
+
+        let mut controls = world.query::<(&Name, &Node)>();
+        let mut width = |of: &str| {
+            let mut controls = controls.iter(world);
+            let found = controls.find(|(name, _)| name.as_str() == of);
+            found.map(|(_, node)| node.width)
+        };
+        assert_ne!(width("BUTTON"), width("HOLDER"), "as wide as its words");
 
         assert_eq!(asks(&mut app), [apply(3, 1), apply(6, 0)]);
         let Question::Fortress { request, lines } = press(&mut app, &apply(3, 1)) else {

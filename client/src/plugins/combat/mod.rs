@@ -16,7 +16,7 @@ mod afterimage;
 mod hit_effects;
 mod hit_shakes;
 pub(crate) mod hit_sounds;
-mod leap;
+pub(crate) mod leap;
 mod orbs;
 
 use packets::agent::prelude::{
@@ -44,6 +44,7 @@ use crate::plugins::skills::cast::{
 };
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::Tables;
+use crate::scenes::game_scene::facing;
 use crate::scenes::SceneState;
 
 /// Order to start auto-attacking a world entity (double-click / re-click on
@@ -349,7 +350,7 @@ impl Plugin for CombatPlugin {
                     // server's absolute values or the prediction stacks on a
                     // number that already contains it — see `VitalsSet`.
                     on_object_action_update.in_set(VitalsSet::Predicted),
-                    (leap::run_leaps, leap::trail_leaps)
+                    (leap::run_leaps, leap::leave_trails)
                         .chain()
                         .after(on_object_action_update),
                     tell_refused_actions,
@@ -824,10 +825,7 @@ fn on_object_action_update(
             }
             continue;
         };
-        if let ActionKind::Attack {
-            damage: Some(damage),
-        } = kind
-        {
+        if let Some(damage) = kind.damage() {
             if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                 continue;
             }
@@ -849,7 +847,9 @@ fn on_object_action_update(
         );
         // Pin the attacker's facing on its victim (both directions: the
         // player attacking a strafing monster AND monsters circling us).
-        if let (Some(owner), Some(victim)) = (net.get(*source), net.get(*target)) {
+        if let (ActionKind::Ahead { angle }, Some(owner)) = (kind, net.get(*source)) {
+            look(&mut commands, owner, *angle);
+        } else if let (Some(owner), Some(victim)) = (net.get(*source), net.get(*target)) {
             if owner != victim {
                 commands.entity(owner).insert(FaceTarget(victim));
             }
@@ -866,6 +866,15 @@ fn on_object_action_update(
                 }
             }
         }
+        // A ghost walk shows what it does by itself ([`leap::run_leaps`]).
+        if let ActionKind::Leap {
+            runs: true,
+            damage: None,
+            ..
+        } = kind
+        {
+            continue;
+        }
         // Of an attack that the data has no look for a blow is seen all the same.
         let spec = resolve_online_swing(*skill_id, &skill_data, &skill_effects).or_else(|| {
             let blow = OnlineSwingSpec {
@@ -874,13 +883,9 @@ fn on_object_action_update(
             };
             matches!(kind, ActionKind::Attack { .. }).then_some(blow)
         });
-        let damage = match kind {
-            ActionKind::Attack { damage } => damage.as_ref(),
-            // kind-None cast starts (and self-buffs): skill presentation
-            // only, the damage follows in 0xB071. A leap has none
-            // ([`leap::run_leaps`]).
-            ActionKind::None | ActionKind::Teleport { .. } => None,
-        };
+        // kind-None cast starts (and self-buffs): skill presentation
+        // only, the damage follows in 0xB071.
+        let damage = kind.damage();
         // Our own attack: say how many instances it delivered, so the ammo
         // prediction can spend one arrow per arrow actually loosed. Taken here,
         // off the packet itself, rather than off the swing presentation — every
@@ -962,7 +967,7 @@ fn on_object_action_update(
             // bakes the wind-up in (its length is the sum of its
             // segments' preparing+casting+action), so those keep
             // no charge.
-            if !matches!(kind, ActionKind::None) {
+            if !matches!(kind, ActionKind::None | ActionKind::Ahead { .. }) {
                 swing.charge_secs = 0.0;
                 swing.preparing_secs = 0.0;
             }
@@ -1165,6 +1170,15 @@ fn on_character_died(
     }
 }
 
+/// `body` looks along `angle` at once and turns after nobody: its blow goes that way, whoever
+/// steps out of it, as in the original client [F OpenVSRO, e404152d5].
+fn look(commands: &mut Commands, body: Entity, angle: f32) {
+    let mut body = commands.entity(body);
+    body.try_remove::<FaceTarget>();
+    body.entry::<Transform>()
+        .and_modify(move |mut at| at.rotation = facing(angle));
+}
+
 /// Slerp each [`FaceTarget`] holder's yaw toward its victim whenever it isn't
 /// actively path-following (walking rotation wins while moving). Ends when
 /// the victim despawns or one of the two dies.
@@ -1335,10 +1349,7 @@ fn on_skill_end(
                 target,
                 kind,
             } => {
-                if let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                {
+                if let Some(damage) = kind.damage() {
                     if hold_for_unindexed_targets(&mut held, msg, age, damage, &net) {
                         continue;
                     }
@@ -1349,10 +1360,7 @@ fn on_skill_end(
                 if local_uid.is_some() && info.as_ref().map(|i| i.source) == local_uid {
                     local_ends.write(LocalCastEnded);
                 }
-                let ActionKind::Attack {
-                    damage: Some(damage),
-                } = kind
-                else {
+                let Some(damage) = kind.damage() else {
                     continue;
                 };
                 let queued = queue_damage_popups(
@@ -2048,20 +2056,59 @@ mod tests {
     }
 
     /// The wait is for the unknown only: a target already in the index pops in
-    /// the frame its hit arrives, not one later.
+    /// the frame its hit arrives, not one later, be it the hit of a charge.
     #[test]
     fn a_hit_on_a_monster_already_in_view_pops_in_its_own_frame() {
         let mut app = damage_app(true);
         app.world_mut().write_message(Appears(MONSTER));
         app.update();
 
-        app.world_mut().write_message(swing_on(MONSTER, 42));
+        let swing = swing_on(MONSTER, 42);
+        let mut charge = swing.clone();
+        if let ObjectActionUpdate::Success { kind, .. } = &mut charge {
+            let to = packets::agent::ingame::HitPosition {
+                region: 25000,
+                x: 0,
+                y: 0,
+                z: 0,
+            };
+            *kind = ActionKind::Leap {
+                to,
+                runs: true,
+                damage: kind.damage().cloned(),
+            };
+        }
+        for hit in [swing, charge] {
+            app.world_mut().write_message(hit);
+            app.update();
+            assert_eq!(
+                popups_raised(&mut app).len(),
+                1,
+                "a hit on a known monster waited for a later frame"
+            );
+        }
+    }
+
+    /// A monster whose blow goes ahead looks the way the server says, and no longer after whom it
+    /// was after.
+    #[test]
+    fn a_blow_that_goes_ahead_holds_the_look() {
+        let mut app = damage_app(true);
+        app.world_mut().write_message(Appears(MONSTER));
         app.update();
-        assert_eq!(
-            popups_raised(&mut app).len(),
-            1,
-            "a hit on a known monster waited for a later frame"
-        );
+        let mut begins = swing_on(MONSTER, 0);
+        if let ObjectActionUpdate::Success { source, kind, .. } = &mut begins {
+            (*source, *kind) = (MONSTER, ActionKind::Ahead { angle: 1.0 });
+        }
+        let body = app.world().resource::<NetworkEntities>().get(MONSTER);
+        let body = body.expect("it has appeared");
+        let after = (FaceTarget(body), Transform::default());
+        app.world_mut().entity_mut(body).insert(after);
+        app.world_mut().write_message(begins);
+        app.update();
+        let body = app.world().entity(body);
+        assert!(!body.contains::<FaceTarget>());
+        assert_eq!(body.get::<Transform>().unwrap().rotation, facing(1.0));
     }
 
     /// `residual_delay` should hand back the wait still remaining until the

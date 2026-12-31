@@ -10,7 +10,7 @@ use packets::agent::ingame::{CharacterStatsUpdate, SilkUpdate};
 use packets::agent::prelude::LobbyItem;
 
 use crate::features::testing::{
-    character, choosing, empty_shard, frames, listed, loading, opcodes, own_record, teleport,
+    character, choosing, empty_shard, frames, listed, loading, of, opcodes, own_record, teleport,
     unnumbered, wire, REGION,
 };
 use crate::ground::Ground;
@@ -83,8 +83,8 @@ fn sent(refdata: RefData, hero: Character) -> (World, SessionId, Vec<(u16, Vec<u
 /// The record parses as the client reads it, carries the stored level the
 /// lobby shows too, and nothing follows it until the client's 0x3012: a chat
 /// frame in that window crashes the original client. Then the character's
-/// values follow, without which the original shows HP and MP as 0/0, and the
-/// list of its friends.
+/// values follow, without which the original shows HP and MP as 0/0, that it is
+/// untouchable, and the list of its friends.
 #[test]
 fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
     let (mut world, s, out) = sent(RefData::default(), hero());
@@ -128,7 +128,8 @@ fn a_character_enters_the_world_and_nothing_follows_until_game_ready() {
         gift: 0,
         point: 0,
     };
-    let told = [wire(values), wire(friends), wire(silk)];
+    let untouchable = (0x30BF, of(uid, &[4, 2]));
+    let told = [wire(values), untouchable, wire(friends), wire(silk)];
     assert_eq!(frames(&mut world, s), told);
     assert!(matches!(world.phase(s), Some(Phase::Game { uid: u, .. }) if u == uid));
     assert_eq!(world.take_events(), [Event::Joined { session: s, uid }]);

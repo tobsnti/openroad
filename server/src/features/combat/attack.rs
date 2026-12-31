@@ -4,7 +4,9 @@
 //! [V capture, peer vSRO]. A swing lasts its basic attack's
 //! Action_ActionDuration and three steps more, and the next one starts when it
 //! ends (the median time between two swings is that duration plus 94 to 118 ms,
-//! for the fist, the sword and the spear) [V capture, peer vSRO]. A request
+//! for the fist, the sword and the spear) [V capture, peer vSRO]. Staffs, wands
+//! and crossbows have an Action_CastingTime too, which comes on top [F OpenVSRO,
+//! e404152d5]. A request
 //! while a swing runs waits behind it: 0xB074 `01 02`, then `02 01` when the
 //! swing ends (`02 01` 1.07 to 1.57 s after the last sword swing, 65 times)
 //! [V capture, peer vSRO].
@@ -29,19 +31,20 @@
 //! business: it is told of its hurt ([`Registrar::on_hurt`]).
 
 use std::collections::{BTreeMap, HashMap};
+use std::mem;
 
 use packets::agent::ingame::{
     ActionCommand, ActionKind, ActionTarget, DamageContent, EntityBarsUpdate, EntityStateUpdate,
-    HitEffect, HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
-    PerEntityDamage, SkillEnd, SkillPartDamage, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP,
-    BARS_SOURCE_BAD_STATUS, BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, LIFE_STATE_DEAD,
-    STATE_KIND_LIFE,
+    HitPosition, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate, PerEntityDamage,
+    SkillEnd, BARS_FLAG_BAD_STATUS, BARS_FLAG_HP, BARS_FLAG_MP, BARS_SOURCE_BAD_STATUS,
+    BARS_SOURCE_DAMAGE, BODY_STATE_BERSERK, BODY_STATE_STEALTH, LIFE_STATE_DEAD, STATE_KIND_LIFE,
 };
 use packets::Packet;
 
 use super::ailment;
 use super::batter;
 use super::blow::{self, Shares, Toll};
+use super::curse;
 use super::damage::{self, Dice};
 use super::death;
 use super::falcon;
@@ -62,7 +65,7 @@ use crate::sight;
 use crate::store::Position;
 use crate::tick::Stage;
 use crate::values::{weapon, weapon_threat};
-use crate::walk::{apart, distance, in_world, on_one_floor, short_of, span, Point};
+use crate::walk::{ahead, apart, distance, in_world, on_one_floor, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -110,10 +113,13 @@ struct Attack {
     /// The monster, or the character a buff is for ([`Buff::targeted`]); `None`
     /// for any other buff and for an attack around the caster.
     target: Option<u32>,
-    /// Where on the ground it is cast at, which a leap alone asks for ([`leap`]).
+    /// Where on the ground it is cast at, which only leaps ask for ([`leap`]).
     place: Option<HitPosition>,
     /// The skill it casts, `None` for the weapon's basic attack.
     skill: Option<u32>,
+    /// Whether it was asked for in stealth ([`refdata::Passives::ambush`]). If it casts no
+    /// skill, only its first swing comes out of that [F OpenVSRO, e404152d5].
+    from_stealth: bool,
     /// Whether it passed the checks of its start ([`refusal_at_start`]).
     started: bool,
     /// The step its running swing or cast ends; `None` before the first.
@@ -138,8 +144,12 @@ pub(crate) fn actions(world: &World, uid: u32) -> u8 {
 }
 
 /// Whether `uid` is in the middle of a cast: its hits are still to land, or a
-/// step of its chain is still to come. A swing is none [F OpenVSRO, e404152d5].
+/// step of its chain is still to come. A swing is none, and a stone counts as one who casts
+/// [F OpenVSRO, e404152d5].
 pub(crate) fn casts(world: &World, uid: u32) -> bool {
+    if buff::petrified(world, uid) {
+        return true;
+    }
     let fighter = world.state::<Fighters>().0.get(&uid);
     let Some(attack) = fighter.and_then(|f| f.attack) else {
         return false;
@@ -204,6 +214,7 @@ pub(super) const SWING_WORD: u16 = 0x3002;
 /// Why an attack is refused whose target is dead or gone when it starts (0xB070
 /// `02 <code>`) [V capture, peer vSRO].
 pub(super) const NO_TARGET: u16 = 0x3006;
+const IN_A_FIGHT: u16 = 0x3028;
 
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
@@ -284,7 +295,7 @@ fn request(
 /// The answers to `uid`'s request to attack `target` with `skill`, `None` for
 /// the basic attack, or to cast the buff `skill` ([`start_buff`]). A skill that
 /// needs no target drops the one it is asked for with, and an attack then hits
-/// around `uid` [F OpenVSRO, e404152d5]. While `uid` is frozen all are refused.
+/// around `uid` [F OpenVSRO, e404152d5]. While `uid` is frozen or a stone all are refused.
 fn start(
     world: &mut World,
     session: SessionId,
@@ -297,7 +308,8 @@ fn start(
         ActionTarget::Entity { unique_id } => (Some(unique_id), None),
         ActionTarget::Ground { place } => (None, Some(place)),
     };
-    if ailment::helpless(world, uid) || knockdown::lies(world, uid) {
+    let down = ailment::helpless(world, uid) || knockdown::lies(world, uid);
+    if down || buff::petrified(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
@@ -353,7 +365,7 @@ fn start_buff(
         return Err(Reason::NotHandled);
     }
     let queue_len = actions(world, uid);
-    if let Some(error) = buff::refusal(world, uid, buff) {
+    if let Some(error) = buff_refusal(world, uid, buff) {
         return Ok(casting::refused(error, queue_len).into());
     }
     if !buff.at_once {
@@ -375,12 +387,14 @@ fn queue(
     place: Option<HitPosition>,
     skill: Option<u32>,
 ) -> Packet {
+    let from_stealth = world.body_state(uid) == BODY_STATE_STEALTH;
     let f = fighter(world, uid);
     f.pickup = None;
     let attack = Attack {
         target,
         place,
         skill,
+        from_stealth,
         started: false,
         swing_ends: None,
         hits_at: None,
@@ -396,9 +410,13 @@ fn queue(
     Packet::ObjectActionResponse(ObjectActionResponse::Started { queue_len })
 }
 
-/// Whether `uid`, which is no monster, can do nothing now: it is frozen, thaws, is stunned or
-/// was thrown.
+/// Whether `uid`, which is no monster, can do nothing now: it is [`numb`] or a stone.
 pub(crate) fn held(world: &World, uid: u32) -> bool {
+    numb(world, uid) || buff::petrified(world, uid)
+}
+
+/// Whether `uid`, which is no monster, is frozen, thaws, is stunned or was thrown.
+pub(super) fn numb(world: &World, uid: u32) -> bool {
     ailment::still(world, uid) || knockdown::thrown(world, uid).is_some()
 }
 
@@ -447,9 +465,11 @@ fn attack(world: &mut World, uid: u32) {
         land(world, uid, attack, instance);
     }
     // A weapon that breaks ends the attack in the middle of the swing (2 of 2)
-    // [V capture, peer vSRO].
-    let skill = resolve(world, uid, attack.skill).filter(|_| attack.started);
-    if skill.is_some_and(|skill| casting::weapon_broke(world, uid, &skill.cast)) {
+    // [V capture, peer vSRO]. This runs in every step of a swing, and to look the skill up
+    // costs more than all the rest of the step.
+    let broken = attack.started && casting::holds_broken_weapon(world, uid);
+    let skill = broken.then(|| resolve(world, uid, attack.skill)).flatten();
+    if skill.is_some_and(|skill| skill.cast.weapons.is_some()) {
         refuse(world, uid, casting::BROKEN_WEAPON);
         return;
     }
@@ -477,6 +497,8 @@ fn attack(world: &mut World, uid: u32) {
     } else if ended && attack.skill.is_some() {
         end(world, uid);
         return;
+    } else if ended {
+        attack.from_stealth = false;
     }
     let starts = !attack.started;
     if starts {
@@ -579,7 +601,8 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
 /// shun ([`World::shuns`], but a game master shuns nobody) unless it wants one of the party,
 /// but `uid` only for a buff that goes on its caster. What raises the dead may be aimed at the
-/// living too, for nothing [F OpenVSRO, e404152d5].
+/// living too, for nothing. The hidden have to be found ([`buff::finds`])
+/// [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
@@ -589,7 +612,16 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
     let able = character.hp > 0 || buff.revives.is_some();
+    let able = able && buff::finds(world, uid, target);
     (able && theirs).then_some((character.position, 2.0 * CHARACTER_RADIUS))
+}
+
+/// Why `uid` may not cast `buff` now, if it may not ([`buff::refusal`]): nobody hides in a
+/// fight either [F OpenVSRO, e404152d5].
+fn buff_refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
+    let fights = buff.hides.is_some() && stance::fights(world, uid);
+    let refusal = buff::refusal(world, uid, buff);
+    refusal.or(fights.then_some(IN_A_FIGHT))
 }
 
 /// Why `uid`'s attack may not start, if it may not. The original checks an
@@ -603,12 +635,12 @@ fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
-        Some(buff) => buff::refusal(world, uid, buff),
+        Some(buff) => buff_refusal(world, uid, buff),
         None => {
             let skill = resolve(world, uid, attack.skill);
             let refusal = skill.and_then(|skill| casting::refusal(world, uid, &skill.cast));
             refusal.or_else(|| match skill.and_then(|skill| skill.leaps) {
-                Some(_) => leap::refusal(world, uid, attack.place),
+                Some(leap) => leap::refusal(world, uid, leap, attack.target, attack.place),
                 None => target::barred(world, uid, attack.target),
             })
         }
@@ -681,6 +713,7 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
 /// chain's next step without one under that of the step before
 /// [F OpenVSRO, e404152d5].
 fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
+    world.deed(uid);
     let now = world.steps();
     let instance = world.next_action();
     let chained = attack.imbue.filter(|_| attack.skill.is_some());
@@ -689,9 +722,10 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         falcon::shows(world, uid, target);
     }
     let mut tolls = Vec::new();
-    let leap = leap::end(world, uid, &skill, attack.place);
-    let kind = if let Some(to) = leap {
-        ActionKind::Teleport { to: leap::told(to) }
+    let end = leap::end(world, uid, &skill, attack.target, attack.place);
+    let leap = skill.leaps.zip(end);
+    let mut kind = if leap.is_some() && skill.harmless {
+        ActionKind::None
     } else if skill.cast.casting_ms == 0 {
         let kind;
         (kind, tolls) = struck(world, uid, attack, &skill);
@@ -703,6 +737,9 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         ));
         ActionKind::None
     };
+    if let Some((leap, to)) = leap {
+        kind = leap::kind(leap, to, &kind);
+    }
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
         skill_id: skill.cast.skill,
@@ -711,19 +748,23 @@ fn cast(world: &mut World, uid: u32, mut attack: Attack, skill: AttackSkill) {
         target: attack.target.map_or(0, |target| world.mover(target)),
         kind,
     };
-    let both = seeing_both(world, uid, attack.target);
-    world.broadcast(&both, Packet::ObjectActionUpdate(update));
-    if let Some(to) = leap {
+    // Who does not see the target has to know where a leap ends too.
+    let other = attack.target.filter(|_| leap.is_none());
+    let told = seeing_both(world, uid, other);
+    world.broadcast(&told, Packet::ObjectActionUpdate(update));
+    if let Some((_, to)) = leap {
         sight::put(world, uid, to);
     }
     if skill.cast.casting_ms == 0 {
         complete(world, uid, attack, &skill, tolls);
     }
-    let lasts = match attack.skill {
-        None => ailment::steps_of(world, uid, skill.cast.duration_ms) + SWING_PAUSE,
-        Some(_) => ailment::steps_of(world, uid, skill.cast.lasts_ms()),
+    let lasts = ailment::steps_of(world, uid, skill.cast.lasts_ms());
+    let pause = if attack.skill.is_none() {
+        SWING_PAUSE
+    } else {
+        0
     };
-    attack.swing_ends = Some(now + lasts);
+    attack.swing_ends = Some(now + lasts + pause);
     occupy(world, uid, attack, &skill.cast);
     if attack.skill.is_some() {
         casting::cool(world, uid, &skill.cast);
@@ -772,7 +813,7 @@ fn land(world: &mut World, uid: u32, attack: Attack, instance: u32) {
     }
     let aim = |t| target::aim(world, uid, t, attack.skill);
     let there = |t| world.monster(t).is_some() || aim(t).is_some();
-    let there = |t| there(t) && knockdown::taken(world, t, attack.skill).is_some();
+    let there = |t| there(t) && knockdown::taken(world, uid, t, attack.skill).is_some();
     let there = attack.target.is_none_or(there);
     let Some(skill) = resolve(world, uid, attack.skill).filter(|_| there) else {
         return;
@@ -799,13 +840,22 @@ fn struck(
     if skill.curse.is_some() {
         return (ActionKind::None, Vec::new());
     }
-    let (damage, tolls) = hits(world, uid, attack.target, skill, attack.imbue);
+    let mut skill = *skill;
+    if attack.from_stealth {
+        let learned = &world
+            .player(uid)
+            .expect("an attacker is a player")
+            .character
+            .skills;
+        skill.ambush = world.refdata().passive(learned, skill.cast.passives.ambush);
+    }
+    let (damage, tolls) = hits(world, uid, attack.target, &skill, attack.imbue);
     let damage = Some(damage);
     (ActionKind::Attack { damage }, tolls)
 }
 
 /// After the frame of `uid`'s `attack` with `skill`: what its hits did ([`landed`]), the
-/// curse comes on all it reaches ([`buff::curse`]), whom it threatens if it hits nobody ever,
+/// curse comes on all it reaches ([`curse::lay`]), whom it threatens if it hits nobody ever,
 /// and `uid` pays the MP of the skill once ([`casting::pay`]).
 fn complete(
     world: &mut World,
@@ -815,13 +865,10 @@ fn complete(
     tolls: Vec<(u32, Toll)>,
 ) {
     landed(world, uid, skill, tolls);
-    if skill.curse.is_some() {
-        for (on, ..) in reached(world, uid, attack.target, skill, None) {
-            buff::curse(world, uid, skill, on);
-            if skill.harmless && world.monster(on).is_some() {
-                stance::engage(world, uid);
-                threaten(world, uid, on, skill.taunt.threat([0]));
-            }
+    for on in curse::lay(world, uid, attack.target, skill) {
+        if skill.harmless && world.monster(on).is_some() {
+            stance::engage(world, uid);
+            threaten(world, uid, on, skill.taunt.threat([0]));
         }
     }
     casting::pay(world, uid, &skill.cast);
@@ -839,14 +886,21 @@ pub(super) fn seeing_both(world: &World, uid: u32, other: Option<u32>) -> Vec<Se
 /// in percent, and whether the hit only jumped there: the target, then who stands
 /// in the skill's area ([`around`]), of whom the first takes less even without a
 /// target, then who stands in that of `imbue`, which lightning's alone has. A
-/// chain goes on only from one who is hit alone [F OpenVSRO, e404152d5].
-fn reached(
+/// chain goes on only from one who is hit alone. The circle around a monster misses
+/// its target too, once that is out of it [F OpenVSRO, e404152d5].
+pub(super) fn reached(
     world: &World,
     uid: u32,
     target: Option<u32>,
     skill: &AttackSkill,
     imbue: Option<Imbue>,
 ) -> Vec<(u32, u32, bool)> {
+    let circle = skill
+        .area
+        .filter(|area| area.shape == Shape::CircleAroundCaster && world.monster(uid).is_some());
+    let target = target.filter(|target| {
+        circle.is_none_or(|area| around(world, uid, None, &area, skill).contains(target))
+    });
     let mut reached: Vec<_> = target.into_iter().map(|uid| (uid, 100, false)).collect();
     let jump = imbue.and_then(|imbue| refdata::area(world.refdata().skill(imbue.skill)?, 1));
     for (area, jumped) in [(skill.area, false), (jump, true)] {
@@ -867,7 +921,8 @@ fn reached(
 }
 
 /// Whom an attack of `uid` takes in ([`target::taken_in`]) in `area` ([`covers`]) of `skill`,
-/// which it casts on `target`, nobody once that is dead. Another floor shelters them, a wall
+/// which it casts on `target`, nobody once that is dead, or [`AttackSkill::ahead`] as far as it
+/// reaches. Another floor shelters them, a wall
 /// does not: the original looks for one only on the way to the target, before the cast. A chain takes the nearest first. Otherwise the original goes
 /// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
 /// more stand in the area than the skill hits, it may hit others.
@@ -879,17 +934,22 @@ fn around(
     skill: &AttackSkill,
 ) -> Vec<u32> {
     let used = Some(skill.cast.skill);
-    let player = world.player(uid).expect("an attacker is a player");
-    let from = player.character.position;
-    let centre = target.map_or(Some(from), |t| Some(target::aim(world, uid, t, used)?.0));
+    let (from, _) = target::at(world, uid).expect("an attacker is there");
+    let own = blow::radius(world, uid);
+    let here = in_world(from);
+    let centre = match target {
+        Some(target) => target::aim(world, uid, target, used).map(|(at, _)| in_world(at)),
+        None if skill.ahead => Some(ahead(here, from.heading, skill.reach)),
+        None => Some(here),
+    };
     let Some(centre) = centre else {
         return Vec::new();
     };
-    let way = [from, centre].map(in_world);
-    let around = target::known(world, player.session, used).filter(|&(other, at, radius)| {
+    let way = [here, centre];
+    let around = target::known(world, uid, used).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)
-            && covers(area, skill.reach, way, in_world(at), radius)
+            && covers(area, skill.reach, way, in_world(at), [own, radius])
             // Asked last: it goes through the party of `uid`.
             && target::taken_in(world, uid, other)
     });
@@ -901,13 +961,19 @@ fn around(
     around.into_iter().map(|(other, ..)| other).collect()
 }
 
-/// Whether `area` takes in a body at `at` that measures `radius`, for a skill
-/// that reaches `reach` far and is cast from the first point at the second. A
+/// Whether `area` takes in a body at `at` that measures `radius`, for a skill of one that
+/// measures `own`, reaches `reach` far and is cast from the first point at the second. A
 /// circle counts the height and the bodies, a chain the height alone. A line is
 /// measured on the ground and by nothing but the distance to it, so it takes in
 /// who stands behind the caster too [F OpenVSRO, e404152d5].
-fn covers(area: &Area, reach: f32, [from, to]: [Point; 2], at: Point, radius: f32) -> bool {
-    let bodies = CHARACTER_RADIUS + radius;
+fn covers(
+    area: &Area,
+    reach: f32,
+    [from, to]: [Point; 2],
+    at: Point,
+    [own, radius]: [f32; 2],
+) -> bool {
+    let bodies = own + radius;
     let (length, reach) = match area.shape {
         Shape::Circle => return apart(to, at) <= area.radius + bodies,
         Shape::CircleAroundCaster => return apart(from, at) <= area.radius + bodies,
@@ -970,10 +1036,11 @@ fn strike(
     let own = part(skill);
     if let Some(force) = batter::force(world, uid, target, own.0.attack) {
         let shares = Shares::of(world, target, skill);
-        let mut hp = *target::hp(world, target);
+        let had = *target::hp(world, target);
+        let mut hp = had;
         let (hits, dealt) = batter::hits(force, skill.hits, &mut hp, world.chance());
         *target::hp(world, target) = hp;
-        let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+        let toll = Toll::new(dealt, &hits, shares, skill, had);
         return (wall::told(world.mover(target), hits, None), toll);
     }
     let mut parts = vec![own];
@@ -984,17 +1051,19 @@ fn strike(
     if !jumped {
         parts[0].1.falls = knockdown::fall(world, uid, target, skill.cast.skill);
     }
-    let lying = knockdown::taken(world, target, Some(skill.cast.skill)).unwrap_or(0);
+    parts[0].1.returns = target::returns(world, uid, target);
+    let lying = knockdown::taken(world, uid, target, Some(skill.cast.skill)).unwrap_or(0);
     let ailing = ailment::taken(world, target, skill.cast.skill);
     for (_, guard) in &mut parts {
         guard.taken *= (lying * ailing) as f32 / 10_000.0;
     }
     let mut shares = Shares::of(world, target, skill);
-    let mut hp = *target::hp(world, target);
+    let had = *target::hp(world, target);
+    let mut hp = had;
     let dice = fighter(world, uid).dice.get(&skill.cast.skill).copied();
     let mut dice = dice.unwrap_or_default();
     let walled = wall::takes(world, target, skill, &mut parts, &mut dice);
-    let (hits, dealt) = damage::roll(
+    let (hits, dealt, back) = damage::roll(
         &parts[0],
         parts.get(1),
         skill,
@@ -1005,7 +1074,8 @@ fn strike(
     );
     fighter(world, uid).dice.insert(skill.cast.skill, dice);
     *target::hp(world, target) = hp;
-    let toll = Toll::new(dealt, &hits, shares, skill.taunt);
+    let mut toll = Toll::new(dealt, &hits, shares, skill, had);
+    toll.back = back;
     let struck = toll.counted.struck;
     if dealt > 0 {
         ailment::rouse(world, target, struck);
@@ -1017,10 +1087,7 @@ fn strike(
             ailment::bring(world, uid, target, skill, struck);
         }
     }
-    let down = |hit: &SkillPartDamage| matches!(hit.effect, HitEffect::Displaced { .. });
-    if let Some(fall) = parts[0].1.falls.filter(|_| hits.iter().any(down)) {
-        knockdown::fell(world, target, fall);
-    }
+    knockdown::throw(world, target, parts[0].1.falls, &hits);
     (wall::told(world.mover(target), hits, walled), toll)
 }
 
@@ -1071,7 +1138,7 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
 
 /// After `uid`'s hits, with what they did to each target: `uid`'s weapon may lose a point,
 /// it is in a fight if there are any, and the damage is told, for a monster by [`lost`] and
-/// for a character by [`blow::hurt`].
+/// for a character by [`blow::hurt`]. In the end it takes what they give back of it.
 pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Toll)>) {
     wear::weapon(
         world,
@@ -1082,7 +1149,10 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
         stance::engage(world, uid);
         world.stir(uid);
     }
-    for (target, toll) in tolls {
+    blow::drain(world, uid, &tolls);
+    let mut given = Vec::new();
+    for (target, mut toll) in tolls {
+        given.push((target, mem::take(&mut toll.back)));
         if skill.harmless {
             // It tells the states, which else go with what a hit took.
             let struck = world.mover(target);
@@ -1095,6 +1165,9 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
         } else if toll.dealt > 0 {
             lost(world, uid, target, &toll, BARS_SOURCE_DAMAGE);
         }
+    }
+    for (target, back) in given {
+        blow::give_back(world, uid, skill.cast.skill, &back, target);
     }
 }
 

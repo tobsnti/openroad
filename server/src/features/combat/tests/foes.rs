@@ -236,6 +236,32 @@ fn an_area_takes_in_foes_and_monsters() {
     assert_eq!(hit, [mangnyang, cast[1].1, cast[2].1]);
 }
 
+/// A bard gets what its noise deals as MP, but no more than whom it strikes has, who keeps
+/// them. A monster has none [F OpenVSRO, e404152d5].
+#[test]
+fn a_noise_gives_the_bard_mp() {
+    let left = |part: u32, foes: Option<u32>| {
+        let mut refdata = levels();
+        let noise = format!("11421 712 1 2 0 2000 2500 0 29 pdmg 130 dmgt 0 {part}");
+        let noise = learn_one(&mut refdata, &noise, true);
+        let (mut world, cast) = crowd(refdata, &[noise], &[RED, BLUE]);
+        let mangnyang = world.monsters().next().unwrap().0;
+        let [bard, foe] = [cast[0].1, cast[1].1];
+        for (uid, mp) in [(bard, 40), (foe, foes.unwrap_or(0))] {
+            world.player_mut(uid).unwrap().character.mp = mp;
+        }
+        let struck = foes.map_or(mangnyang, |_| foe);
+        send(&mut world, cast[0].0, cast_on(noise, struck));
+        steps(&mut world, 5);
+        [bard, foe].map(|uid| world.player(uid).unwrap().character.mp)
+    };
+    for (foes, gained) in [(Some(100), 100), (Some(200), 130), (None, 0)] {
+        let [plain, drained] = [0, 100].map(|part| left(part, foes));
+        assert!(plain[0] < 40, "it costs MP: {plain:?}");
+        assert_eq!(drained, [plain[0] + gained, plain[1]], "{foes:?}");
+    }
+}
+
 /// A heal is refused for a foe, and for who wears no cape by who wears one, but not for one of
 /// the party nor by a game master. One that goes on to others leaves a foe out
 /// [F OpenVSRO, e404152d5].

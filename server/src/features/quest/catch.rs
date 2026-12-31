@@ -28,7 +28,7 @@ pub(super) fn register(r: &mut Registrar) {
 }
 
 /// What the client shows of a trap that is thrown at nothing, or too far [V PK2].
-const NO_TARGET: &str = "UIIT_SKILL_USE_FAIL_NONESELECTETARGET";
+pub(super) const NO_TARGET: &str = "UIIT_SKILL_USE_FAIL_NONESELECTETARGET";
 const TOO_FAR: &str = "UIIT_MSG_QUEST_ERR_TOO_FAR_FROM_CATCH_MONSTER";
 
 const MINUTE: u64 = 60 * STEPS_PER_SECOND;

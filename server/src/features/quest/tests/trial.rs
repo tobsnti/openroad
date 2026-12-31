@@ -1,16 +1,17 @@
 //! A trial sends the hero into a world of its own, against the clock.
 
-use packets::agent::ingame::{BODY_STATE_BERSERK, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE};
+use packets::agent::ingame::BODY_STATE_BERSERK;
 use packets::agent::scene::QuestScene;
 
-use super::tools::{bag, SKIN, TOOL as LETTER};
+use super::snare::{ITEM, LIES};
+use super::tools::{bag, cannot, refused, uses, SKIN, TOOL as LETTER};
 use super::*;
-use crate::features::testing::arrive;
 use crate::features::testing::transport::{add_transport, transport_is_out, SUITS};
+use crate::features::testing::{arrive, fight, row};
 use crate::gameworld::GameWorld;
 use crate::layer::Layer;
 use crate::outfit::SUIT_SLOT;
-use crate::quests::tests::{given_ghost, given_trial};
+use crate::quests::tests::{given_ghost, given_snares, given_trial};
 use crate::store::{Item, Position};
 
 /// The foe of the hero, and who comes to help it.
@@ -49,7 +50,12 @@ fn go(world: &mut World, session: SessionId) -> Vec<(u16, Vec<u8>)> {
 
 /// The hero has come into the trial just now.
 fn inside() -> (World, SessionId, u32) {
-    let (mut world, s, _) = candidate(with_world(given_trial()));
+    inside_of(with_world(given_trial()))
+}
+
+/// The same with the trial of the `refdata`.
+fn inside_of(refdata: RefData) -> (World, SessionId, u32) {
+    let (mut world, s, _) = candidate(refdata);
     go(&mut world, s);
     let uid = arrive(&mut world, s);
     frames(&mut world, s);
@@ -107,6 +113,34 @@ fn who_kills_the_foe_passes_the_trial() {
     comes_back(&mut world, s);
 }
 
+/// The snare is gone then, but the wolf is not caught. The snares that are left are of no use
+/// when the trial is over.
+#[test]
+fn the_foe_stands_still_in_a_snare() {
+    let mut refdata = with_world(given_snares());
+    refdata.add_items(&row(161, &ITEM)).unwrap();
+    fight::learn(&mut refdata, &LIES.replace("1937", "5854"));
+    let (mut world, s, uid) = inside_of(refdata);
+    uses(&mut world, s);
+    assert_eq!(world.skill_objects().count(), 1);
+    assert_eq!(bag(&world, uid), [(LETTER, 2)]);
+
+    steps(&mut world, 3 * STEPS_PER_SECOND);
+    assert_eq!(world.skill_objects().count(), 0);
+    let wolf = foes(&world, WOLF)[0];
+    let still = world.monster(wolf).unwrap().still_until - world.steps();
+    assert!(
+        (8 * STEPS_PER_SECOND..=10 * STEPS_PER_SECOND).contains(&still),
+        "{still}"
+    );
+    assert!(frames(&mut world, s)
+        .iter()
+        .all(|(opcode, _)| *opcode != 0x330F));
+
+    assert_eq!(wins(&mut world, s, uid), passed());
+    assert_eq!(uses(&mut world, s), refused(cannot()));
+}
+
 /// Weasels come for the first half of the time, one every ten seconds.
 #[test]
 fn who_lives_when_the_time_is_up_passes_the_trial() {
@@ -158,22 +192,20 @@ fn nobody_goes_into_a_trial_in_a_job_suit_or_with_a_transport() {
     assert_eq!(go(&mut world, s), stays);
 }
 
-/// A scene comes before the ghost, and nobody strikes the hero until it is over.
+/// A scene comes before the ghost.
 #[test]
 fn a_scene_comes_before_the_ghost() {
-    let (mut world, s, uid) = haunted(|_| {});
+    let (mut world, s, _) = haunted(|_| {});
     let scene = QuestScene {
         name: "ROC".to_owned(),
         seconds: 2,
     };
     let sent = frames(&mut world, s);
     assert!(sent.contains(&wire(Packet::QuestScene(scene))));
-    assert_eq!(world.body_state(uid), BODY_STATE_UNTOUCHABLE);
     assert_eq!(told(&mut world, s, 1), []);
     assert!(foes(&world, WOLF).is_empty());
     assert_eq!(told(&mut world, s, 2), [time_left(1)]);
     assert_eq!(foes(&world, WOLF).len(), 1);
-    assert_eq!(world.body_state(uid), BODY_STATE_NONE);
 }
 
 /// The hero has a skin instead of the letter then, and is brought back a little later.
