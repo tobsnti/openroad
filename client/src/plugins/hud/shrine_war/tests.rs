@@ -213,7 +213,8 @@ fn gates_in_data(app: &mut App) {
     for (id, (owner, code_name)) in (1..).zip(gates) {
         teleporters += &teleporter(id, code_name, owner);
         links += &link(id);
-        buildings += &format!("1\t{owner}\t{code_name}\t????\txxx\tSN_{code_name}\txxx\t0\n");
+        buildings +=
+            &format!("1\t{owner}\t{code_name}\t????\txxx\tSN_{code_name}\txxx\t0\t0\t0\t0\t0\t0\n");
     }
     let table = TeleportTable::parse(&teleporters, &links, &buildings).expect("rows");
     app.world_mut().resource_mut::<Tables>().teleport = ClientTeleport::from_table(table);

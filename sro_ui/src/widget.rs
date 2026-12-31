@@ -273,7 +273,7 @@ mod test {
                 ("Check", 48),
                 ("Close", 6),
                 ("DropDown", 2),
-                ("Edit", 69),
+                ("Edit", 84),
                 ("Gauge", 63),
                 ("Radio", 11)
             ]

@@ -332,6 +332,8 @@ mod tests {
             let wolf = body(&app, PET);
             let mut movement = app.world_mut().get_mut::<RemoteMovement>(wolf).unwrap();
             movement.target = None;
+            // The clock starts when the pet is seen to stand.
+            app.update();
             goes_by(&mut app, 2.0);
             if strikes {
                 uses(&mut app, PET, BLOW, TIGER, 0.5);
