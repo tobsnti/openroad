@@ -87,7 +87,6 @@ pub(super) fn begin(
     let rules = Rules {
         gates: [a?, b?],
         fights: began + PAUSE..ends - PAUSE,
-        safe: 62 * STEPS_PER_SECOND / 10,
         back: 10 * STEPS_PER_SECOND,
         last_back: ends - 25 * STEPS_PER_SECOND,
         comes_back: Packet::ArenaUpdate(ArenaUpdate::Notice {

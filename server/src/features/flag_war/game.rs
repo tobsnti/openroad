@@ -100,7 +100,6 @@ fn layers(world: &World) -> Vec<Layer> {
 pub(super) fn begin(world: &mut World, teams: Teams, fights: Range<u64>) -> Option<()> {
     let rules = Rules {
         gates: CAMPS.map(|camp| (camp, 0.0)),
-        safe: 6 * STEPS_PER_SECOND,
         back: 30 * STEPS_PER_SECOND,
         last_back: fights.end,
         fights,
