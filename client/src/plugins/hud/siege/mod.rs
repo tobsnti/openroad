@@ -9,6 +9,7 @@ mod apply;
 mod barricade;
 mod countdown;
 pub(super) mod forge;
+pub(super) mod guards;
 mod news;
 mod plan;
 mod rank;
@@ -64,6 +65,7 @@ impl Plugin for SiegeHudPlugin {
             // A structure that is built up is told by the name that it had before.
             news::tell_answers.before(on_war_update),
             barricade::show_button,
+            guards::post_guards,
             countdown::tell_countdowns,
             countdown::spawn_icons,
             countdown::show_icon,

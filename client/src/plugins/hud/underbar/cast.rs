@@ -38,6 +38,7 @@ use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
 use crate::plugins::hud::cos_command::{bar_subject, CompanionOrder, CosBarSubject};
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
 use crate::plugins::hud::item_waits::ItemWaits;
+use crate::plugins::hud::siege::guards::GUARD;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
@@ -255,7 +256,7 @@ pub fn dispatch_item_use(
         if is_used_here(row.code_name())
             || matches!(
                 type_ids,
-                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM | DEVIL_SPIRIT
+                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM | DEVIL_SPIRIT | GUARD
             )
         {
             continue;

@@ -1,9 +1,10 @@
 //! The button in the window of the target with which the guild of a fortress takes a barricade
-//! down.
+//! down or sends a guard away.
 //!
 //! Idea: the window of the target is one for all, and the button hangs on it only while the
-//! target is a barricade that the player may take down: in the war, with a post for the battle in
-//! the guild that holds the fortress [F OpenVSRO, e404152d5]. The server checks that for itself.
+//! target is one that the player may remove: a barricade in the war, with a post for the battle
+//! in the guild that holds the fortress, or a guard of his guild outside the war, as the master
+//! or the administrator of the battle [F OpenVSRO, e404152d5]. The server checks that for itself.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -17,11 +18,13 @@ use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::system_message::model::format_template;
 use crate::plugins::hud::target_window::TargetWindowRoot;
 use crate::plugins::net::entities::{DisplayName, NetworkId};
-use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::guild::{GuildNumber, GuildRoster};
 use crate::plugins::net::siege::{FortressHolders, FortressWar};
-use crate::plugins::player::structure::SiegeStructure;
+use crate::plugins::player::structure::{PostedGuard, SiegeStructure};
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::textdata::Tables;
 
+use super::plan::POSTS;
 use super::{on_press, Ask, UiText};
 
 /// `GDR_TWFS_D_BUTTON` in `iftw_fortressstructure.txt`: beside the plate.
@@ -37,16 +40,23 @@ const QUESTION: UiText = (
 #[derive(Component)]
 pub(super) struct TakeDown;
 
+/// What the target is, if the button can hang on its window.
+type Removable = (
+    Option<&'static SiegeStructure>,
+    Option<(&'static PostedGuard, &'static GuildNumber)>,
+);
+
 /// What the player is in the war.
 #[derive(SystemParam)]
-pub(super) struct Battle<'w> {
+pub(super) struct Battle<'w, 's> {
     war: Res<'w, FortressWar>,
+    place: PlayerPlace<'w, 's>,
     holders: Res<'w, FortressHolders>,
     roster: Res<'w, GuildRoster>,
     vitals: Res<'w, PlayerVitals>,
 }
 
-impl Battle<'_> {
+impl Battle<'_, '_> {
     /// The request that takes the barricade on this place down, if the player may send it.
     fn take_down(&self, target: u32, place: u32, tables: &Tables) -> Option<SiegeRequest> {
         let mut places = tables.fortress_places.of_kind(StructureKind::Barricade);
@@ -56,19 +66,34 @@ impl Battle<'_> {
         let ask = SiegeAsk::RemoveBarricade { fortress_id };
         (self.war.on && post == Some(true)).then_some(SiegeRequest { target, ask })
     }
+
+    /// The request that sends the guard of the guild with this number away, if the player may
+    /// send it.
+    fn send_away(&self, target: u32, guild: u32) -> Option<SiegeRequest> {
+        let fortress_id = self.place.fortress()?;
+        let is_own = self.roster.data.as_ref()?.guild_id == guild;
+        let name = &self.vitals.name;
+        let post = self.holders.post(fortress_id, &self.roster, name)?;
+        let ask = SiegeAsk::RemoveGuard { fortress_id };
+        (!self.war.on && is_own && post & POSTS != 0).then_some(SiegeRequest { target, ask })
+    }
 }
 
 pub(super) fn show_button(
     selected: Res<SelectedEntity>,
-    structures: Query<(&NetworkId, &SiegeStructure, &DisplayName)>,
+    removable: Query<(&NetworkId, &DisplayName, Removable)>,
     battle: Battle,
     windows: Query<Entity, With<TargetWindowRoot>>,
     buttons: Query<(Entity, &Ask), With<TakeDown>>,
     mut boxes: MessageBoxes,
 ) {
-    let target = selected.0.and_then(|target| structures.get(target).ok());
-    let wanted = target.and_then(|(uid, structure, name)| {
-        let request = battle.take_down(uid.0, structure.place(), &boxes.tables)?;
+    let target = selected.0.and_then(|target| removable.get(target).ok());
+    let wanted = target.and_then(|(uid, name, (structure, guard))| {
+        let request = match (structure, guard) {
+            (Some(structure), _) => battle.take_down(uid.0, structure.place(), &boxes.tables)?,
+            (_, Some((_, guild))) => battle.send_away(uid.0, guild.0)?,
+            _ => return None,
+        };
         let lines = vec![format_template(&boxes.word(QUESTION), &[&name.0])];
         Some(Ask { request, lines })
     });
@@ -100,6 +125,9 @@ mod tests {
     use crate::plugins::hud::community::guild::test::{member, record};
     use crate::plugins::hud::petition::{PendingPetition, Question};
     use crate::plugins::hud::window_smoke::hud_app;
+    use crate::plugins::player::Player;
+    use crate::plugins::world_origin::WorldOrigin;
+    use crate::scenes::game_scene::to_server_position;
 
     /// The war is on, the player is the master of the guild that holds the fortress 1, and the
     /// barricade on the place 42 there is the target.
@@ -128,6 +156,40 @@ mod tests {
         let target = world.spawn((NetworkId(7), barricade, name)).id();
         app.insert_resource(SelectedEntity(Some(target)));
         app
+    }
+
+    /// The player has this post in the guild that holds the fortress, and there is a war or
+    /// not. Whether the window of a guard of this guild has the button.
+    fn sends_away(post: u8, is_war: bool, guild: u32) -> bool {
+        let mut app = hud();
+        let (region, ..) = to_server_position(Vec3::ZERO, &WorldOrigin::default(), None);
+        let world = app.world_mut();
+        world.resource_mut::<FortressWar>().on = is_war;
+        world.resource_mut::<Tables>().fortress_places =
+            FortressPlaces::default().with_region(region, 1);
+        let mut roster = world.resource_mut::<GuildRoster>();
+        roster.data.as_mut().unwrap().members[0].fortress_position = post;
+        world.spawn((Player, Transform::default()));
+        let name = DisplayName("Spear Guard".to_owned());
+        let guard = world.spawn((NetworkId(8), PostedGuard, GuildNumber(guild), name));
+        let guard = guard.id();
+        app.insert_resource(SelectedEntity(Some(guard)));
+        let Some(button) = button(&mut app) else {
+            return false;
+        };
+        let request = app.world().get::<Ask>(button).unwrap().request.clone();
+        let ask = SiegeAsk::RemoveGuard { fortress_id: 1 };
+        assert_eq!(request, SiegeRequest { target: 8, ask });
+        true
+    }
+
+    #[test]
+    fn a_guard_is_sent_away_by_its_guild_outside_the_war() {
+        let own = record().guild_id;
+        assert!(sends_away(1, false, own) && sends_away(4, false, own));
+        assert!(!sends_away(2, false, own));
+        assert!(!sends_away(4, true, own));
+        assert!(!sends_away(4, false, own + 1));
     }
 
     fn button(app: &mut App) -> Option<Entity> {

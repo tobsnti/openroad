@@ -7,9 +7,13 @@
 //! builds, which nothing stands on, within the item's reach, and the nearest of them. The
 //! original shows every such place and has the player click one; this takes the nearest.
 //!
+//! A guard has no such place, but stands on any spot of the fortress. The original shows it under
+//! the pointer until the player clicks; this takes the spot that the pointer is on already.
+//!
 //! [`FortressPlaces`]: crate::assets::textdata::siegeplaces::FortressPlaces
 
 use bevy::ecs::system::SystemParam;
+use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
 
 use super::structure::SiegeStructure;
@@ -17,11 +21,13 @@ use super::Player;
 use crate::assets::textdata::characterdata::StructureKind;
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::assets::textdata::siegeplaces::BuildPlace;
+use crate::plugins::cursor::{pointer_over_ui, GameCursorCamera};
 use crate::plugins::error_text::Refusal;
+use crate::plugins::nav::NavMeshRaycast;
 use crate::plugins::net::entities::EntityVitals;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
-use crate::scenes::game_scene::server_position_to_sro;
+use crate::scenes::game_scene::{server_position_to_sro, to_server_position};
 
 /// What an item that builds is refused with where no free place of its kind is in its reach
 /// [F OpenVSRO, e404152d5].
@@ -57,6 +63,32 @@ impl FreePlaces<'_, '_> {
         let standing = self.structures.iter();
         let mut on_it = standing.filter(|(structure, _)| structure.place() == place.id);
         on_it.all(|(structure, vitals)| is_open(structure, vitals))
+    }
+}
+
+/// What tells the spot in the world that the player means.
+#[derive(SystemParam)]
+pub struct MeantSpot<'w, 's> {
+    origin: Res<'w, WorldOrigin>,
+    player: Query<'w, 's, &'static Transform, With<Player>>,
+    cameras: Query<'w, 's, &'static GameCursorCamera>,
+    ground: NavMeshRaycast<'w, 's>,
+    hovered: Res<'w, HoverMap>,
+    nodes: Query<'w, 's, (), With<Node>>,
+}
+
+impl MeantSpot<'_, '_> {
+    /// The region and the spot in it that the pointer is on, or that the player stands on while
+    /// the pointer is over a window, as when he uses an item in his bag.
+    pub fn get(&self) -> Option<(u16, [f32; 3])> {
+        let ray = self.cameras.iter().find_map(|camera| camera.cursor_ray);
+        let ray = ray.filter(|_| !pointer_over_ui(Res::clone(&self.hovered), self.nodes));
+        let spot = match ray.and_then(|ray| self.ground.cast(&ray)) {
+            Some(hit) => hit.point,
+            None => self.player.single().ok()?.translation,
+        };
+        let (region, x, y, z) = to_server_position(spot, &self.origin, None);
+        Some((region, [x, y, z]))
     }
 }
 

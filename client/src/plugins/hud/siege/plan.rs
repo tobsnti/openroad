@@ -82,8 +82,9 @@ const FENCES: [(&str, Rect); 2] = [
     ),
 ];
 
-/// The posts that the aide serves, a bit each: the master and the administrator of the battle.
-const POSTS: u8 = 1 | 4;
+/// The posts that the aide serves and that send a guard away, a bit each: the master and the
+/// administrator of the battle.
+pub(super) const POSTS: u8 = 1 | 4;
 
 /// The tag of the question for the kind of a tower, and its texts in the order of the choices.
 const TOWER: &str = "fortress tower";

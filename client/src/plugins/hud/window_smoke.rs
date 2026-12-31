@@ -73,8 +73,10 @@ use super::toast::{ShowToast, Toast, ToastKind};
 use super::underbar::model::{PlayerProgress, QuickSlots};
 use super::underbar::ui::spawn_underbar;
 use super::HudPlugin;
+use crate::assets::bms::BmsAsset;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::dof::DofAsset;
+use crate::assets::nvm::NvmAsset;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceText, InterfaceTextAsset};
 use crate::assets::twodt::TwoDtAsset;
 use crate::assets::FontAssets;
@@ -219,6 +221,9 @@ pub(crate) fn hud_app() -> App {
         .init_asset::<DofAsset>()
         .init_asset::<SroResource>()
         .init_asset::<InterfaceTextAsset>()
+        // what the ray to the ground looks at
+        .init_asset::<BmsAsset>()
+        .init_asset::<NvmAsset>()
         // InputDispatchPlugin
         .init_resource::<InputFocus>()
         // PickingPlugin
