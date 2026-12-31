@@ -8,7 +8,8 @@ use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeResponse};
 use super::applications::{answered, asks, joins, refused};
 use super::taxes::town;
 use super::*;
-use crate::features::siege::{forbid_greeting, status};
+use crate::features::siege::api::forbid_greeting;
+use crate::features::siege::status;
 
 fn writes(fortress_id: u32, text: &str) -> SiegeAsk {
     let text = text.to_owned();

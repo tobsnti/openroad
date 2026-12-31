@@ -162,7 +162,7 @@ fn somebody(tables: &Tables, seed: u64, most: u8) -> Option<Mask> {
         ref_id: *id as u32,
         figure: Some(Figure {
             scale: BodyShape::default().0,
-            items: soldier::gear(tables, body, (weapon, armour), level, hat),
+            worn: soldier::gear(tables, body, (weapon, armour), level, hat),
         }),
     })
 }
@@ -278,14 +278,14 @@ fn dress(
     mask: &Mask,
 ) {
     let mut body = commands.entity(character);
-    let Some(Figure { scale, items }) = &mask.figure else {
+    let Some(Figure { scale, worn }) = &mask.figure else {
         let bare = PreferredAnimationGroup("default".to_string());
         body.insert((Turning, bare, BodyShape::default()));
         return;
     };
     let stance = PreferredAnimationGroup("sword".to_string());
     body.insert((Turning, stance, BodyShape(*scale)));
-    for item in items {
+    for item in worn {
         let Some(item) = tables.item_data.get(&(*item as i32)) else {
             continue;
         };

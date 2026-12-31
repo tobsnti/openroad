@@ -31,7 +31,7 @@ pub struct Mask {
 pub struct Figure {
     pub scale: u8,
     #[sro_packet(max = none, reason = "s2c: only the server builds it")]
-    pub items: Vec<u32>,
+    pub worn: Vec<u32>,
 }
 
 /// As the last thing of a body, where a figure is all that can follow the model.
@@ -72,7 +72,7 @@ pub struct DisguiseStarted {
 /// 0x3208 — server → client, empty: somebody looks like itself again. Whose turn it was is
 /// not in it: the original client does not read it and goes by the end of the skill
 /// ([`BuffRemove`](crate::agent::ingame::BuffRemove)).
-#[derive(Message, Clone, Debug, Default)]
+#[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
 pub struct DisguiseEnded;
 
 #[cfg(test)]
@@ -90,10 +90,10 @@ mod tests {
         };
         both_ways(looks_like(monster), &[5, 0, 0, 0, 0x8D, 7, 0, 0]);
 
-        let items = vec![10, 20];
+        let worn = vec![10, 20];
         let player = Mask {
             ref_id: 1907,
-            figure: Some(Figure { scale: 34, items }),
+            figure: Some(Figure { scale: 34, worn }),
         };
         let body = [
             &[5, 0, 0, 0, 0x73, 7, 0, 0][..],

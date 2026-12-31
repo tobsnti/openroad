@@ -162,7 +162,7 @@ pub(super) fn looks_of(world: &World, uid: u32) -> Option<Mask> {
         ref_id: character.ref_id,
         figure: Some(Figure {
             scale: character.scale,
-            items: worn.into_iter().map(|item| item.ref_id).collect(),
+            worn: worn.into_iter().map(|item| item.ref_id).collect(),
         }),
     })
 }

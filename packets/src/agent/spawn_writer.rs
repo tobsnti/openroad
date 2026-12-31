@@ -98,8 +98,8 @@ impl Writer {
         if resolver.resolve(mask.ref_id) == RefType::Player {
             let figure = mask.figure.as_ref()?;
             self.u8(figure.scale);
-            self.u8(figure.items.len() as u8);
-            for item in &figure.items {
+            self.u8(figure.worn.len() as u8);
+            for item in &figure.worn {
                 self.u32(*item);
             }
         }

@@ -868,8 +868,8 @@ fn read_mask(r: &mut Reader, resolver: &impl RefResolver) -> Option<Option<Mask>
     let figure = if resolver.resolve(ref_id) == RefType::Player {
         let scale = r.u8()?;
         let count = r.u8()?;
-        let items = (0..count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
-        Some(Figure { scale, items })
+        let worn = (0..count).map(|_| r.u32()).collect::<Option<Vec<_>>>()?;
+        Some(Figure { scale, worn })
     } else {
         None
     };
@@ -2447,7 +2447,7 @@ mod test {
             ref_id: PLAYER_REF,
             figure: Some(Figure {
                 scale: 3,
-                items: vec![10, 20],
+                worn: vec![10, 20],
             }),
         };
         let title = ("Cheap".to_owned(), 77);

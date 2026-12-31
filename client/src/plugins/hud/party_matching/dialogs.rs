@@ -1526,7 +1526,9 @@ mod tests {
         app.init_resource::<PartyMatchState>()
             .init_resource::<Tables>();
         let world = app.world_mut();
-        let field = world.spawn((FormField::Title, EditableText::default())).id();
+        let field = world
+            .spawn((FormField::Title, EditableText::default()))
+            .id();
         let quest = FormChoice::Purpose(PARTY_PURPOSE_QUEST);
         let radio = world.spawn(quest).observe(on_form_choice).id();
         world.trigger(Activate { entity: radio });

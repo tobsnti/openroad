@@ -270,7 +270,16 @@ fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Resul
     if here {
         let (max_hp, max_mp) = values::maxima(c, &world.boosts(uid));
         let [hp, mp] = [max_hp, max_mp].map(|max| max * ON_THE_SPOT / 100);
-        stand_up(world, uid, Offer { hp, mp, exp: 0 });
+        stand_up(
+            world,
+            uid,
+            Offer {
+                hp,
+                mp,
+                exp: 0,
+                then: None,
+            },
+        );
         return Ok(());
     }
     if request.option != GetUpRequest::RETURN_TO_TOWN || !comes_back(world, uid) {

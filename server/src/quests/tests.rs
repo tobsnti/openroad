@@ -862,7 +862,7 @@ fn the_users_quests_can_be_given() {
             let (monsters, rarity) = match &goal.task {
                 Task::Hunt { monsters, rarity } => (monsters, rarity.unwrap_or(0)),
                 Task::Gather { monsters, .. } => (monsters, 0),
-                Task::Slay { .. } => continue,
+                Task::Slay { .. } | Task::Collection(_) => continue,
                 Task::Visit(visit) => {
                     assert!(placed(&visit.npc), "{code} sends to nobody");
                     continue;

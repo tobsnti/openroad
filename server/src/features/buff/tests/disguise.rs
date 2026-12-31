@@ -229,7 +229,7 @@ fn a_rogue_goes_about_as_another_until_he_strikes() {
     let other = &world.player(foe).unwrap().character;
     let figure = Figure {
         scale: other.scale,
-        items: other.equipment.iter().map(|item| item.ref_id).collect(),
+        worn: other.equipment.iter().map(|item| item.ref_id).collect(),
     };
     let mask = Mask {
         ref_id: other.ref_id,
