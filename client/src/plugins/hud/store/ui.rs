@@ -1186,13 +1186,13 @@ fn on_good_press(
 
 /// Cursor-follow for the buy-carry ghost (same as the inventory's).
 pub fn update_store_ghost(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
     mut ghosts: Query<&mut Node, With<StoreGhost>>,
 ) {
     if ghosts.is_empty() {
         return;
     }
-    let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+    let Some(cursor) = screen.cursor() else {
         return;
     };
     let size = SLOT_SIZE * hud_scale();

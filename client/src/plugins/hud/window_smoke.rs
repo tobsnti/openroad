@@ -223,6 +223,8 @@ pub(crate) fn hud_app() -> App {
         .init_resource::<InputFocus>()
         // PickingPlugin
         .init_resource::<HoverMap>()
+        // UiPlugin: `hud::window_positions` measures the screen in UI pixels
+        .init_resource::<bevy::ui::UiScale>()
         // main.rs inserts the config before any plugin is built
         .insert_resource(config)
         // SceneManagerPlugin; the fonts are its `Loading` collection

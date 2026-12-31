@@ -347,11 +347,12 @@ fn spawn_slider(
     slider.observe(
         move |drag: On<PointerDrag>,
               starts: Query<&DragStartVolume>,
-              mut options: ResMut<GameOptions>| {
+              mut options: ResMut<GameOptions>,
+              screen: sro_ui::screen::UiScreen| {
             let Ok(start) = starts.get(drag.entity) else {
                 return;
             };
-            let travelled = drag.distance.x / SLIDER_XYWH.2 * VOLUME_MAX;
+            let travelled = screen.ui(drag.distance).x / SLIDER_XYWH.2 * VOLUME_MAX;
             let next = (start.0 as f32 + travelled).clamp(0.0, VOLUME_MAX);
             channel.set_volume(&mut options.audio, next.round() as u32);
         },

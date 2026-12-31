@@ -18,6 +18,7 @@ use bevy::text::{LineHeight, TextLayoutInfo};
 use bevy::ui::{UiTransform, Val2};
 
 use packets::agent::chat::ChatUpdate;
+use sro_ui::screen::UiScreen;
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -310,6 +311,7 @@ pub fn update_chat_bubbles(
     children: Query<&Children>,
     mut labels: LabelQuery,
     mut slices: SliceQuery,
+    screen: UiScreen,
 ) {
     let Some(assets) = assets else {
         updates.clear();
@@ -434,7 +436,7 @@ pub fn update_chat_bubbles(
             node.height = height;
         }
         if let Ok(mut transform) = roots.get_mut(root.parent()) {
-            move_ui_node(&mut transform, px);
+            move_ui_node(&mut transform, screen.ui(px));
         }
         if *visibility != Visibility::Inherited {
             *visibility = Visibility::Inherited;

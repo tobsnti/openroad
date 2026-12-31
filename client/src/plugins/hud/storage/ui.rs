@@ -18,6 +18,7 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::screen::UiScreen;
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{
@@ -510,14 +511,11 @@ fn on_storage_slot_press(
 }
 
 /// Cursor-follow for the storage-carry ghost.
-pub fn update_storage_ghost(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut ghosts: Query<&mut Node, With<StorageGhost>>,
-) {
+pub fn update_storage_ghost(screen: UiScreen, mut ghosts: Query<&mut Node, With<StorageGhost>>) {
     if ghosts.is_empty() {
         return;
     }
-    let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+    let Some(cursor) = screen.cursor() else {
         return;
     };
     let size = SLOT_SIZE * hud_scale();

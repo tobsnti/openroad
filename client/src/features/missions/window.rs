@@ -10,6 +10,7 @@ use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
 use sro_layout::tree::LayoutDoc;
 use sro_ui::gauge::Gauge;
+use sro_ui::screen::UiScreen;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use super::{name_key, Missions};
@@ -144,13 +145,18 @@ pub fn open(
     commands.entity(window).insert(parts);
 }
 
-fn on_drag(drag: On<PointerDrag>, mut windows: Query<&mut Node, With<MissionWindow>>) {
+fn on_drag(
+    drag: On<PointerDrag>,
+    mut windows: Query<&mut Node, With<MissionWindow>>,
+    screen: UiScreen,
+) {
     let Ok(mut node) = windows.get_mut(drag.entity) else {
         return;
     };
     if let Some((right, top)) = anchor_of(&node) {
-        node.right = px(right - drag.delta.x);
-        node.top = px(top + drag.delta.y);
+        let by = screen.ui(drag.delta);
+        node.right = px(right - by.x);
+        node.top = px(top + by.y);
     }
 }
 

@@ -11,6 +11,7 @@
 use bevy::prelude::*;
 use bevy::ui::{UiTargetCamera, UiTransform};
 use bevy::window::PrimaryWindow;
+use sro_ui::screen::UiScreen;
 
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
@@ -328,6 +329,7 @@ fn move_numbers(
     )>,
     mut images: Query<&mut ImageNode>,
     mut commands: Commands,
+    screen: UiScreen,
 ) {
     let stretch = window.size().y / SCREEN.y;
     let camera = cameras.iter().find(|(camera, _)| camera.is_active);
@@ -344,7 +346,7 @@ fn move_numbers(
         if let Some(point) = point {
             let up = if number.sinks { -1.0 } else { 1.0 };
             let way = Vec2::Y * up * number.height() * stretch;
-            move_ui_node(&mut place, point - way);
+            move_ui_node(&mut place, screen.ui(point - way));
         }
         for &picture in pictures {
             // Bevy lays an image out again whenever it is written.

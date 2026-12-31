@@ -28,6 +28,7 @@ use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
 use bevy::ui_widgets::{Activate, Button};
+use sro_ui::screen::UiScreen;
 
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::prelude::{
@@ -539,13 +540,13 @@ fn on_guild_slot_press(
 
 /// Cursor-follow for the guild-carry ghost.
 pub fn update_guild_storage_ghost(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    screen: UiScreen,
     mut ghosts: Query<&mut Node, With<GuildStorageGhost>>,
 ) {
     if ghosts.is_empty() {
         return;
     }
-    let Some(cursor) = windows.single().ok().and_then(|w| w.cursor_position()) else {
+    let Some(cursor) = screen.cursor() else {
         return;
     };
     let size = SLOT_SIZE * hud_scale();

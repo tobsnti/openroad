@@ -28,6 +28,7 @@ use bevy::ui::{InteractionDisabled, Overflow, ScrollPosition, VisualBox};
 use bevy::ui_widgets::{Activate, Button};
 use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
+use sro_ui::screen::UiScreen;
 use sro_ui::windows::{WindowLook, WindowRoot, Windows};
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -973,6 +974,7 @@ fn drag_thumb(
     track: Query<&ComputedNode, With<ChatScrollTrack>>,
     mut list: Query<(&mut ScrollPosition, &ComputedNode), With<ChatMessageList>>,
     mut state: ResMut<ChatState>,
+    screen: UiScreen,
 ) {
     let Ok(ChatThumbDrag(start)) = starts.get(drag.entity) else {
         return;
@@ -986,7 +988,7 @@ fn drag_thumb(
     }
     let content_h = computed.content_size.y * computed.inverse_scale_factor;
     // thumb px -> scroll px: linear with ratio content/track
-    let delta = drag.distance.y * content_h / track_h;
+    let delta = screen.ui(drag.distance).y * content_h / track_h;
     scroll_list_to(&mut pos, computed, &mut state, start + delta);
 }
 

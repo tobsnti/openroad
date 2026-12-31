@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use bevy::ui::Overflow;
 use bevy::ui_widgets::Activate;
 use sro_ui::fade::FadeTo;
+use sro_ui::screen::UiScreen;
 
 use crate::assets::char_select_scene::{backwards, FlightKey, StageIdol, StageModel};
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -598,6 +599,7 @@ pub fn show_plates(
     children: Query<&Children>,
     volumes: Query<(), With<HitProxyVolume>>,
     aabbs: Query<(&Aabb, &GlobalTransform)>,
+    screen: UiScreen,
 ) {
     for (plate, mut fade, mut transform) in &mut plates {
         let Some((idol, place, _, hovered)) = idols.iter().find(|idol| idol.2 .0 == plate.0) else {
@@ -612,7 +614,7 @@ pub fn show_plates(
         let (_, min, max) = merged_subtree_bounds(idol, place, &children, &volumes, &aabbs);
         let middle = place.transform_point((min + max) / 2.0);
         if let Some(middle) = project_world_anchor(eye.0, eye.1, middle) {
-            move_ui_node(&mut transform, plate_place(middle));
+            move_ui_node(&mut transform, plate_place(screen.ui(middle)));
         }
     }
 }

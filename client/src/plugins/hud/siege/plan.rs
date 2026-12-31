@@ -13,6 +13,7 @@ use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 use sro_textdata::media_path;
 use sro_textdata::worldmap::MapDef;
+use sro_ui::screen::UiScreen;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeRequest, SiegeResponse};
@@ -432,9 +433,13 @@ pub fn show_window(
 }
 
 /// The map is larger than the window and is pulled about in it.
-fn drag_map(drag: On<PointerDrag>, mut views: Query<(&mut ScrollPosition, &ComputedNode)>) {
+fn drag_map(
+    drag: On<PointerDrag>,
+    mut views: Query<(&mut ScrollPosition, &ComputedNode)>,
+    screen: UiScreen,
+) {
     if let Ok((mut scroll, node)) = views.get_mut(drag.entity) {
-        scroll.0 = node.scroll_position * node.inverse_scale_factor() - drag.delta;
+        scroll.0 = node.scroll_position * node.inverse_scale_factor() - screen.ui(drag.delta);
     }
 }
 
