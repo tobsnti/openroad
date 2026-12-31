@@ -6,7 +6,7 @@
 //! for it.
 
 use packets::agent::ingame::{
-    EntityBarsUpdate, ObjectActionResponse, ObjectActionUpdate, BARS_FLAG_MP,
+    EntityBarsUpdate, ObjectActionResponse, ObjectActionUpdate, SkillEnd, BARS_FLAG_MP,
 };
 use packets::Packet;
 
@@ -50,6 +50,14 @@ pub(crate) fn failed(queue_len: u8) -> Packet {
         queue_len,
         error: REFUSED,
     })
+}
+
+/// Who knows `uid` is told that its cast `instance` comes to nothing (0xB071 `02`, without a
+/// code) [F OpenVSRO, e404152d5].
+pub(crate) fn fizzle(world: &mut World, uid: u32, instance: u32) {
+    let observers = world.observers(uid);
+    let fizzled = SkillEnd::Failure { error: 0, instance };
+    world.broadcast(&observers, Packet::SkillEnd(fizzled));
 }
 
 /// Why `uid` may not cast `skill` now, if it may not, in the order the
