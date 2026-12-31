@@ -390,6 +390,9 @@ impl Runner {
             return out;
         }
         let step = self.next;
+        if step == 0 {
+            self.group.starts_over();
+        }
         self.next = (step + 1) % role.steps.len();
         self.due = Some(now);
         let (asked, refusal) = match &role.steps[step] {
@@ -607,20 +610,45 @@ mod tests {
         Scene::parse(include_str!("../szenen/flaggenkrieg.toml")).unwrap();
     }
 
-    #[test]
-    fn a_step_that_is_to_be_refused_is_done_when_the_server_refuses_it_with_that_code() {
-        let scene = r#"
-            name = "stays"
+    /// A scene of one role that takes this step over and over.
+    fn over_and_over(step: &str) -> Scene {
+        let scene = format!(
+            r#"
+            name = "one step"
             region = 25000
             x = 969
             y = 0
             z = 1419
 
             [[ablauf]]
-            name = "new"
-            steps = [{ refused = { code = 0x6821, step = { academy = "leave" } } }]
-        "#;
-        let scene = Scene::parse(scene).unwrap();
+            name = "all"
+            steps = [{step}]
+            "#
+        );
+        Scene::parse(&scene).unwrap()
+    }
+
+    #[test]
+    fn what_the_server_said_in_one_round_does_not_count_in_the_next() {
+        let scene = over_and_over("{ party = { holds = 0 } }");
+        let board = Arc::new(Board::new(1));
+        let mut bot = bot(&scene, &board, 0);
+        let now = Instant::now();
+        bot.act(now, &scene, Some(now));
+        // The party is over.
+        bot.hear(now, 0x3864, &[1, 11, 0]);
+        for at in [now, now + WITHIN] {
+            bot.act(at, &scene, Some(now));
+        }
+        let counts = board.counts.lock().unwrap();
+        assert_eq!(counts[&(0, 0)].done.len(), 1);
+        assert_eq!(counts[&(0, 0)].not_done["no answer"], 1);
+    }
+
+    #[test]
+    fn a_step_that_is_to_be_refused_is_done_when_the_server_refuses_it_with_that_code() {
+        let step = r#"{ refused = { code = 0x6821, step = { academy = "leave" } } }"#;
+        let scene = over_and_over(step);
         let board = Arc::new(Board::new(1));
         let mut new = bot(&scene, &board, 0);
         let now = Instant::now();
