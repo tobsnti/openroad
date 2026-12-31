@@ -577,6 +577,11 @@ pub struct Buff {
     pub reveals: Option<Veil>,
     /// As whom who has it goes about.
     pub masks: Option<Masks>,
+    /// Whether who has it is in the form of a beast, which changes no looks (`'msch'` 4).
+    pub beast: bool,
+    /// The percent of its maxima that who has it keeps of its HP and of its MP at most when it
+    /// ends (`'chcr'`, `'cmcr'`) [F OpenVSRO, e404152d5].
+    pub leaves: Option<[u32; 2]>,
     /// What it makes of the dead monster it is cast on, instead of a buff (`'mcap'`).
     pub captures: Option<Capture>,
     /// How many ms a passive skill lets it run longer, if one may ([`RefData::learned_buff`]).
@@ -702,6 +707,8 @@ pub struct Revival {
     /// The HP and MP it stands up with, and those in percent of its maxima (`'heal'`).
     pub fixed: [u32; 2],
     pub of_max: [u32; 2],
+    /// The buff that it takes on once it stands (`'rmut'`).
+    pub then: Option<u32>,
 }
 
 /// A buff that its caster holds together with whom it is on, or with what it laid: it ends for
@@ -1638,6 +1645,7 @@ impl RefData {
         let pulse = pulse(row);
         let traps = trap(row).is_some();
         let masks = row.masks();
+        let beast = row.param_after("msch") == Some(4);
         let captures = capture(row);
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
@@ -1651,8 +1659,11 @@ impl RefData {
             "st" => row.param("abnb").is_some(),
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
+            "msch" => masks.is_some() || beast,
             // What the illusions add to the threat of who has them is 0 percent in every row.
-            "msch" | "tant" => masks.is_some(),
+            "tant" => masks.is_some(),
+            "rmut" => row.param("resu").is_some(),
+            "chcr" | "cmcr" => true,
             "mcap" => captures.is_some(),
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
@@ -1748,8 +1759,13 @@ impl RefData {
                 exp: whole(exp)?,
                 fixed: [whole(hp)?, whole(mp)?],
                 of_max: [whole(of_hp)?, whole(of_mp)?],
+                then: row.param_after("rmut").and_then(whole),
             }),
             _ => None,
+        };
+        let leaves = match row.param_after("chcr").zip(row.param_after("cmcr")) {
+            Some((hp, mp)) => Some([whole(hp)?, whole(mp)?]),
+            None => None,
         };
         let heal = match row.param("heal").filter(|_| revives.is_none()) {
             Some(&[hp, of_hp, mp, of_mp]) => Some(Heal {
@@ -1838,6 +1854,8 @@ impl RefData {
             sees,
             reveals,
             masks,
+            beast,
+            leaves,
             captures,
             longer_ms: (row.carries("STDU") || row.carries("RPBU")).then_some(0),
             link,

@@ -1,8 +1,8 @@
-//! A skill raises the dead: whom it may be cast on, what they are asked (0x3080 4) and
-//! what their answer does.
+//! A skill raises the dead: whom it may be cast on, what they are asked (0x3080 4 or 8)
+//! and what their answer does.
 
 use bytes::Bytes;
-use packets::agent::ingame::{GetUpRequest, ReceiveExperience};
+use packets::agent::ingame::{GetUpRequest, HwanActionRequest, ReceiveExperience};
 use packets::agent::prelude::ItemUseRequest;
 
 use super::skill::cast;
@@ -22,6 +22,12 @@ const RAISE: &str = "152 299 1 2 2000 1000 4000 0 137 heal 0 10 0 10 resu 27 1";
 /// SKILL_EU_CLERIC_REBIRTHA_GROUP_A_01, here without its weapon and for 1 MP.
 const RAISE_PARTY: &str = "11812 788 1 2 2668 1166 120000 0 1 efr 1 1 250 8 0 4 \
     heal 763 0 763 0 resu 60 10";
+
+/// SKILL_EU_CLERIC_REBIRTHA_SPECIAL_A_01, here without its weapon and for 1 MP, and the buff
+/// that it raises the dead with, SKILL_EU_CLERIC_REBIRTHA_SPECIAL_A_BUFF_01.
+const REBIRTH: &str = "11819 790 1 2 0 500 10000 0 1 rmut 11824 heal 0 100 0 0 resu 60 10";
+const BEAST: &str = "11824 791 1 2 2668 1166 300000 17722 0 dura 120000 hpi 0 45 odar 12 45 \
+    chcr 20 cmcr 20 msch 4 0 pmdg 120000 50 50 2";
 
 /// ITEM_MALL_RESURRECTION_60P_SCROLL and ITEM_MALL_RESURRECTION_100P_SCROLL of the user's
 /// data, which give back 60 and 100 percent of the EXP, one of ours that gives 50 HP and
@@ -61,8 +67,8 @@ fn items() -> String {
     rows.join("\n")
 }
 
-/// The world is Hero's, who learned [`RAISE`], and Second's, 20 units east of him, whom
-/// the Mangnyang killed at `level` with `exp` EXP: their sessions and uids.
+/// The world is Hero's, who learned [`RAISE`] and [`REBIRTH`], and Second's, 20 units east of
+/// him, whom the Mangnyang killed at `level` with `exp` EXP: their sessions and uids.
 fn fallen(level: u8, exp: u64) -> (World, [SessionId; 2], [u32; 2]) {
     let mut refdata = lair(MANGNYANG, "0");
     let levels = ["16\t127840\t1\t0\t0\t376", "17\t161798\t1\t0\t0\t400"];
@@ -70,8 +76,10 @@ fn fallen(level: u8, exp: u64) -> (World, [SessionId; 2], [u32; 2]) {
     let gate = "1\t1\tGATE_CH\t2094\tSN_ZONE_22001\t25000\t969\t0\t1369\t150\t1\t0\t1\n";
     refdata.add_teleports([gate, "", ""]).unwrap();
     refdata.add_items(&items()).unwrap();
+    learn_one(&mut refdata, BEAST, false);
+    let skills = [RAISE, REBIRTH].map(|skill| learn_aid(&mut refdata, skill, false));
     let hero = Character {
-        skills: vec![learn_aid(&mut refdata, RAISE, false)],
+        skills: skills.to_vec(),
         ..armed(character("Hero", 969.0, 1419.0))
     };
     let second = Character {
@@ -239,6 +247,58 @@ fn a_party_is_raised_at_once() {
         told.iter().any(|frame| frame.0 == 0x3080)
     });
     assert_eq!(Vec::from_iter(asked), [false, true, false, false]);
+}
+
+/// Hero raises Second by [`REBIRTH`], who says yes: the world, Second's session and the uids of
+/// the two. What his client is told of that is not read yet.
+fn reborn() -> (World, SessionId, [u32; 2]) {
+    let (mut world, [a, b], uids) = fallen(10, 0);
+    send(&mut world, a, cast(11819, uids[1]));
+    steps(&mut world, 5);
+    world.receive(b, 0x3080, Bytes::from_static(&[1, 1]));
+    (world, b, uids)
+}
+
+/// Second is asked another question then, and his yes gives him all his 239 HP and no MP. He has
+/// the buff at once, which gives him room for 45 % more HP, and cannot go berserk while it
+/// lasts [F OpenVSRO, e404152d5].
+#[test]
+fn who_is_reborn_stands_up_as_a_beast() {
+    let (mut world, b, [hero, second]) = reborn();
+    let told = frames(&mut world, b);
+    let asked = [0xB070, 0xB0BD, 0x3080];
+    let risen = [0x30BF, 0x30BF, 0x3057];
+    let beast = [0xB070, 0xB071, 0xB0BD, 0x303D];
+    assert_eq!(opcodes(&told), [&asked[..], &risen, &beast].concat());
+    assert_eq!(told[2].1, [&[8][..], &hero.to_le_bytes()].concat());
+    let c = player(&mut world, second).character.clone();
+    assert_eq!((c.hp, c.mp), (239, 1));
+    assert_eq!(values::maxima(&c, &world.boosts(second)), (346, 239));
+
+    steps(&mut world, 186);
+    frames(&mut world, b);
+    send(&mut world, b, HwanActionRequest::berserk());
+    assert_eq!(frames(&mut world, b), [(0xB0A7, vec![2, 5, 0])]);
+}
+
+/// When the buff ends, a fifth of those 346 HP and 239 MP is left at most, which is told before
+/// its end. Who leaves the world with it keeps no more.
+#[test]
+fn a_beast_keeps_a_fifth_when_it_ends() {
+    let (mut world, b, [_, second]) = reborn();
+    steps(&mut world, 3_595);
+    let c = &mut player(&mut world, second).character;
+    (c.hp, c.mp) = (346, 239);
+    frames(&mut world, b);
+    steps(&mut world, 10);
+    let told = frames(&mut world, b);
+    let left = (0x3057, of(second, &[0, 0, 3, 69, 0, 0, 0, 47, 0, 0, 0]));
+    let at = told.iter().position(|frame| *frame == left);
+    assert_eq!(told[at.expect("it is told") + 1].0, 0xB072);
+
+    let (mut world, _, [_, second]) = reborn();
+    world.leave(second);
+    assert_eq!(player(&mut world, second).character.hp, 69);
 }
 
 /// Second reads a scroll: it is used up, and he stands up where he lies as after a skill,
