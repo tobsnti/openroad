@@ -1,7 +1,7 @@
 //! The buffs a character casts with 0x7074 `01 04 <id> 00`, or `01 <uid>` at the
 //! end for one on another, how long they run, and what they add to the values and
-//! the hits of whom they are on meanwhile. What heals is cast the same way, but
-//! works once and does not run.
+//! the hits of whom they are on meanwhile. What heals or calms monsters is cast the
+//! same way, but works once and does not run.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -233,7 +233,9 @@ pub(super) fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<
 /// cast, and ends the buff that gives way when the cast begins. Of the buffs cast
 /// here only FRENZYA_DAMAGE has both a casting time, 500 ms, and one that gives way.
 ///
-/// Whom it was on, for what else it does to them ([`Buff::revives`], [`Buff::cures`]).
+/// The monsters that it calms feel less threatened by whom it was cast on ([`Buff::calms`]),
+/// and it is seen on each of them. Whom it was on, for what else it does to them
+/// ([`Buff::revives`], [`Buff::cures`]).
 pub(crate) fn finish(
     world: &mut World,
     uid: u32,
@@ -247,12 +249,12 @@ pub(crate) fn finish(
         casting::fizzle(world, uid, instance);
         return Vec::new();
     }
-    let on = on.unwrap_or(uid);
+    let target = on.unwrap_or(uid);
     let heals = !buff.runs();
     if !heals || buff.cast.casting_ms > 0 {
         let ended = SkillEnd::Success {
             instance,
-            target: if heals && buff.targeted { on } else { 0 },
+            target: if heals && buff.targeted { target } else { 0 },
             kind: ActionKind::None,
         };
         let observers = world.observers(uid);
@@ -260,11 +262,17 @@ pub(crate) fn finish(
     }
     let on = match buff.aura || buff.lies {
         true => vec![(uid, 100)],
-        false => whom(world, uid, buff, on),
+        false => whom(world, uid, buff, target),
     };
     match buff.lies {
         true => ground::lay(world, uid, buff),
         false => on.iter().for_each(|on| give(world, uid, buff, *on, None)),
+    }
+    if let Some(calm) = &buff.calms {
+        let less = calm.fixed + values::weapon_magic(world, uid, calm.of_weapon);
+        for (monster, _) in &on {
+            world.calmed(target, *monster, less);
+        }
     }
     casting::pay(world, uid, &buff.cast);
     on.into_iter().map(|(uid, _)| uid).collect()
@@ -412,7 +420,7 @@ fn holder(buff: &Buff, of: Option<(u32, u32)>) -> Option<u8> {
 fn amounts(world: &World, by: u32, uid: u32, heal: &Heal, share: u32) -> (u32, u32) {
     let of_weapon = heal.of_weapon.map(|part| match part {
         0 => 0,
-        part => values::weapon_heal(world, by, part),
+        part => values::weapon_magic(world, by, part),
     });
     let max = world.player(uid).map_or((0, 0), |player| {
         values::maxima(&player.character, &world.boosts(uid))

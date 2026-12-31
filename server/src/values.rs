@@ -229,10 +229,10 @@ pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
     (intellect / due).clamp(0.0, 1.2)
 }
 
-/// The HP that `percent` of the weapon of the character `uid` heals: of the
-/// middle of the magical attack it has without the INT of who holds it, times
-/// their INT balance. Bare hands heal nothing [F OpenVSRO, e404152d5].
-pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
+/// The HP that `percent` of the weapon of the character `uid` heals, and how much less it
+/// lets one threaten a monster: of the middle of the magical attack it has without the INT of
+/// who holds it, times their INT balance. Bare hands do nothing [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_magic(world: &World, uid: u32, percent: u32) -> u32 {
     let c = &world.player(uid).expect("a player").character;
     let (_, intellect) = stats(c, &world.boosts(uid));
     let balance = int_balance(f32::from(intellect), c.max_level);

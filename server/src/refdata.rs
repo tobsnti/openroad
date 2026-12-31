@@ -450,7 +450,7 @@ pub struct Heal {
     /// The percent of the maxima of whom it heals that it gives besides.
     pub of_max: [u32; 2],
     /// The percent of its caster's weapon it gives besides
-    /// ([`crate::values::weapon_heal`], `'mwhh'` and `'mwmh'`).
+    /// ([`crate::values::weapon_magic`], `'mwhh'` and `'mwmh'`).
     pub of_weapon: [u32; 2],
     /// How long until it gives them again, while it runs (`'puls'`).
     pub every_ms: Option<u32>,
@@ -474,6 +474,16 @@ pub struct Cure {
     pub level: u32,
     /// How many states it is for (`'rcur'`).
     pub most: usize,
+}
+
+/// How much less a skill lets the monsters in its area feel threatened by whom it is on
+/// ([`Registrar::on_calm`](crate::registrar::Registrar::on_calm)) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Calm {
+    /// So much (`'dtnt'`). Its percents are 0 in all 26 rows of the user's skilldata.
+    pub fixed: u32,
+    /// The percent of its caster's weapon besides ([`crate::values::weapon_magic`], `'mwdt'`).
+    pub of_weapon: u32,
 }
 
 /// Where the others stand that an attack hits.
@@ -530,8 +540,8 @@ pub struct Buff {
     /// it takes from this, and how many it adds to their physical attack (`'spda'`)
     /// [F OpenVSRO, e404152d5].
     pub of_shield: Option<[u32; 2]>,
-    /// `None` for a heal that works once, and for what has an [`Upkeep`] or only ends when
-    /// who gave it takes it back.
+    /// `None` for what works once, and for what has an [`Upkeep`] or only ends when who gave it
+    /// takes it back.
     pub dura_ms: Option<u32>,
     /// Whether it goes on through a death, and its wearer cannot end it (`'nbuf'`)
     /// [F OpenVSRO, e404152d5].
@@ -566,6 +576,7 @@ pub struct Buff {
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     pub cures: Option<Cure>,
+    pub calms: Option<Calm>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -1514,9 +1525,9 @@ impl RefData {
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links, [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
-    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
-    /// monsters, 38 are for a [`Buff::squad`], and 12 for who killed it, an enemy
-    /// ([`Self::last_skills`]).
+    /// heal (181: 84 and 49), a cure (59: 44 and 15) or a [`Calm`] (26)
+    /// [F OpenVSRO, e404152d5]. Of those of monsters, 38 are for a [`Buff::squad`], and 12 for
+    /// who killed it, an enemy ([`Self::last_skills`]).
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
@@ -1531,6 +1542,7 @@ impl RefData {
             "bbuf" => !row.target_required(),
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
+            "dtnt" | "mwdt" => true,
             "lnks" | "lkdd" | "lkdr" | "lkag" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
@@ -1552,7 +1564,17 @@ impl RefData {
         });
         let whole = |n: i64| u32::try_from(n).ok();
         let reveals = row.veil("dttp");
+        let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
+        let calms = match row.param("dtnt") {
+            Some(&[fixed, 0, ..]) => Some(Calm {
+                fixed: whole(fixed)?,
+                of_weapon: of_weapon("mwdt")?,
+            }),
+            Some(_) => return None,
+            None => None,
+        };
         let near = |a: Area| match a.shape {
+            Shape::CircleAroundCaster | Shape::Circle if calms.is_some() => a.whom == 16,
             Shape::CircleAroundCaster if lies => a.whom == 7,
             Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
@@ -1593,7 +1615,7 @@ impl RefData {
             3 if upkeep.is_some() => None,
             3 if stays => row.duration_ms(),
             3 => Some(falcon_ms.or(row.duration_ms())?),
-            0 if heals || cures.is_some() => None,
+            0 if heals || cures.is_some() || calms.is_some() => None,
             _ => return None,
         };
         let music = match (row.param_after("scls"), row.param_after("reqc")) {
@@ -1610,7 +1632,6 @@ impl RefData {
             Some(_) => return None,
             None => (0, false),
         };
-        let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
         let revives = match (row.param("resu"), row.param("heal")) {
             (Some(&[level, exp, ..]), Some(&[hp, of_hp, mp, of_mp])) => Some(Revival {
                 most_level: u8::try_from(level).ok()?,
@@ -1712,6 +1733,7 @@ impl RefData {
             heal,
             revives,
             cures,
+            calms,
             kept: row.param("cbuf").is_some(),
             group_id: row.group_id(),
             level: row.basic_level(),

@@ -36,6 +36,7 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<Fights>();
     r.on_hurt(hurt);
     r.on_heal(healed);
+    r.on_calm(calmed);
     r.on_kill(|world, _, uid| end(world, uid));
 }
 
@@ -206,6 +207,23 @@ fn healed(world: &mut World, by: u32, uid: u32, hp: u32) {
     let hunting: Vec<u32> = world.state::<Fights>().hunting(uid).collect();
     for monster in hunting {
         threaten(world, by, monster, (hp / 2) as f32);
+    }
+}
+
+/// Character `by` threatens monster `uid` by so much `less`. That one fights nobody any more
+/// once its target does not threaten it, and else turns to its second only when that hits it
+/// again ([`threaten`]) [F OpenVSRO, e404152d5].
+fn calmed(world: &mut World, by: u32, uid: u32, less: u32) {
+    let Some(fight) = world.state_mut::<Fights>().of.get_mut(&uid) else {
+        return;
+    };
+    let foes = [Some(&mut fight.target), fight.second.as_mut()];
+    let Some(foe) = foes.into_iter().flatten().find(|foe| foe.uid == by) else {
+        return;
+    };
+    foe.threat = (foe.threat - less as f32).max(0.0);
+    if fight.target.uid == by && fight.target.threat == 0.0 {
+        let_go(world, uid);
     }
 }
 
