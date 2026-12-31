@@ -37,7 +37,10 @@ The three offsets and the yaw are written as the **hex bit patterns of f32
 values**, not as decimals — they must be reinterpreted, not parsed as integers.
 
 `MapUniqueID` is only unique within its own region, which is why the region id is
-packed alongside it.
+packed alongside it. An object that reaches into several regions has 0xFFFF there
+and a number of its own (95 of the 189 rows of the user's file `[V PK2]`): which
+region its offsets count from is only in `XSec` and `YSec`. In every other row the
+two say the same.
 
 ## objext.ifo
 

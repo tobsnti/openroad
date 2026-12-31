@@ -165,10 +165,9 @@ impl Ground {
         let named = archive.read_file_bytes(Path::new("navmesh/objectstring.ifo"));
         let named = decode_textdata(&named.ok_or("navmesh/objectstring.ifo is missing")?);
         for object in named.lines().filter_map(NamedObject::parse) {
-            let placed = placed.get(&(object.region, object.number as i16));
             let named = Named {
                 at: place_of(&object),
-                object: placed.copied().flatten(),
+                object: placed.get(&object.key).copied().flatten(),
             };
             ground.named.insert(object.name, named);
         }
@@ -886,7 +885,7 @@ mod tests {
         let turned = |yaw| NamedObject {
             name: String::new(),
             region: REGION,
-            number: 1,
+            key: (REGION, 1),
             position: [960.0, 0.0, 960.0],
             yaw,
         };
