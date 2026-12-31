@@ -16,7 +16,7 @@ use crate::arena::{Arena, ArenaMonsters};
 use crate::features::combat::api::slay;
 use crate::features::jobs::goes_by;
 use crate::features::testing::client::select;
-use crate::features::testing::fight::{self, armed, attack, over, refused};
+use crate::features::testing::fight::{self, armed, attack, over, refused, untouchable_for};
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     arrive, character, enter, found_party, frames, npc, npc_row, opcodes, own_record, row, send,
@@ -348,8 +348,7 @@ fn the_manager_says_what_one_can_register_for() {
     assert_eq!(says(&mut world, MANAGER), Some(ArenaOffer::Registered));
 }
 
-/// Who came in is safe for a moment, and everybody until the fight begins. Nobody ever strikes
-/// one of its own team.
+/// Everybody is safe until the fight begins, and nobody ever strikes one of its own team.
 #[test]
 fn the_teams_fight_for_so_long_and_no_longer() {
     let (mut world, [first, second]) = two_against_two();
@@ -365,7 +364,7 @@ fn the_teams_fight_for_so_long_and_no_longer() {
         send(world, ada, ObjectActionRequest::Cancel);
         refusal
     };
-    assert_eq!(strikes(&mut world, foe), Some(0x3020));
+    assert_eq!(strikes(&mut world, foe), Some(0x3006));
     assert_eq!(strikes(&mut world, mob), Some(0x3006));
     seconds(&mut world, 11);
     assert_eq!(strikes(&mut world, foe), Some(0x3006));
@@ -480,12 +479,12 @@ fn who_falls_comes_back_at_its_gate() {
     seconds(&mut world, 9);
     assert!(world.player(b).unwrap().dead);
     seconds(&mut world, 2);
-    let b = arrive(&mut world, bela);
+    assert_eq!(untouchable_for(&mut world, bela), 186);
+    let b = world.uid(bela).unwrap();
     assert_eq!(place(&world, b), gate);
     assert!(!world.player(b).unwrap().dead);
-    assert_eq!(refused(&mut world, ada, attack(b)), Some(0x3020));
 
-    seconds(&mut world, 300 - 25 - 16 - 13);
+    seconds(&mut world, 300 - 25 - 16 - 13 - 6);
     kills(&mut world, ada, b);
     assert_eq!(back(&mut world), []);
 }

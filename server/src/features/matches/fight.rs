@@ -12,7 +12,7 @@ use packets::agent::entity_spawn::{SpawnKind, SpawnedEntity};
 use packets::agent::ingame::CharacterDied;
 use packets::Packet;
 
-use crate::features::combat::api::{rise_at, spare};
+use crate::features::combat::api::rise_at;
 use crate::features::party::api as party;
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
@@ -26,7 +26,6 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tick);
     r.foes(CharacterDied::FREE_BATTLE, foes);
     r.matches(in_match, raises);
-    r.on_enter(comes_in);
     r.on_leave(leaves);
     r.on_close(|world, layer| {
         world.state_mut::<Matches>().0.remove(&layer);
@@ -56,8 +55,6 @@ pub(crate) struct Rules {
     pub(crate) gates: [(Position, f32); 2],
     /// When they fight.
     pub(crate) fights: Range<u64>,
-    /// How long who comes in is safe.
-    pub(crate) safe: u64,
     /// How long it takes who fell to come back, and when that may be at the latest.
     pub(crate) back: u64,
     pub(crate) last_back: u64,
@@ -175,14 +172,6 @@ fn gate(world: &mut World, layer: Layer, side: ArenaSide) -> Position {
     let its = &world.state::<Matches>().0[&layer];
     let (at, radius) = its.rules.gates[side as usize];
     near(world, at.in_layer(layer), radius)
-}
-
-/// Whoever comes into a match is safe for a moment, as after a death.
-fn comes_in(world: &mut World, uid: u32) {
-    if let Some((layer, _)) = side(world, uid) {
-        let safe = world.state::<Matches>().0[&layer].rules.safe;
-        spare(world, uid, safe);
-    }
 }
 
 /// Who logs out is in no team any more, but who only goes to another place is.
