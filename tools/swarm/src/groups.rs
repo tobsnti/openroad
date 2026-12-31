@@ -184,6 +184,8 @@ pub struct Group {
     entry: Option<u32>,
     /// Who went last, and why.
     went: Option<(u32, u8)>,
+    /// Whether the server has said that the party it was in is over for it.
+    out: bool,
     /// The monsters it struck.
     struck: HashSet<u32>,
     /// The monsters that brought it experience, the last one last.
@@ -211,6 +213,7 @@ impl Group {
             leader: None,
             entry: None,
             went: None,
+            out: false,
             struck: HashSet::new(),
             fell: Vec::new(),
             got: HashSet::new(),
@@ -255,7 +258,10 @@ impl Group {
                 None => Goes::Not("no entry".to_owned()),
             },
             PartyStep::Apply(k) => match self.name(*k) {
-                Some(_) => sends(PartyMatchListRequest { page_index: 0 }),
+                Some(_) => {
+                    (self.went, self.out) = (None, false);
+                    sends(PartyMatchListRequest { page_index: 0 })
+                }
                 None => Goes::Not("no such bot".to_owned()),
             },
             PartyStep::Expel(k) => match self.id(*k) {
@@ -279,6 +285,7 @@ impl Group {
         let (got, members) = (self.got.len(), self.members.len());
         let again = self.again.take();
         Some(match self.doing.take()? {
+            PartyStep::Holds(0) if members == 0 => "in no party so far".to_owned(),
             PartyStep::Holds(_) => format!("{members} in the party"),
             PartyStep::Gains(_) => format!("{} monsters", self.helped()),
             PartyStep::Shares => format!("{got} of {members} got something"),
@@ -342,10 +349,11 @@ impl Group {
         match step {
             PartyStep::Post(_) | PartyStep::TakeDown => false,
             PartyStep::Apply(k) => self.accepted && self.is_so(&PartyStep::Leads(*k)),
+            PartyStep::Holds(0) => self.out,
             PartyStep::Holds(count) => self.members.len() == *count,
             PartyStep::Leads(k) => self.leader.is_some() && self.leader == self.id(*k),
             PartyStep::Expel(_) => self.target.map(|id| (id, EXPELLED)) == self.went,
-            PartyStep::Expelled => self.members.is_empty() && self.was_expelled(),
+            PartyStep::Expelled => self.out && self.was_expelled(),
             PartyStep::Gains(count) => self.helped() >= *count,
             PartyStep::Shares => !self.members.is_empty() && self.members.iter().all(has_got),
             PartyStep::Gets => self.id(0).is_some_and(|own| self.got.contains(&own)),
@@ -398,7 +406,7 @@ impl Group {
                 if party.has_roster() {
                     self.members = party.members.into_iter().filter_map(listed).collect();
                 }
-                self.went = None;
+                (self.went, self.out) = (None, false);
                 WAITS
             }
             (Packet::PartyUpdate(update), _) => {
@@ -473,12 +481,12 @@ impl Group {
         let own = self.id(0);
         match update.update_type {
             // The party is over.
-            1 => (self.members, self.leader) = (Vec::new(), None),
+            1 => (self.members, self.leader, self.out) = (Vec::new(), None, true),
             2 => self.members.extend(update.joined.and_then(listed)),
             3 => {
                 self.went = update.member_id.zip(update.removal_code);
                 if update.member_id == own {
-                    (self.members, self.leader) = (Vec::new(), None);
+                    (self.members, self.leader, self.out) = (Vec::new(), None, true);
                 }
                 self.members.retain(|(id, _)| Some(*id) != update.member_id);
             }
@@ -654,6 +662,25 @@ mod tests {
         assert_eq!(hears(&mut last, update(3, 13)), Goes::Done);
         assert_eq!(last.begin(now, &PartyStep::Holds(3)), WAITS);
         assert_eq!(last.gives_up().as_deref(), Some("0 in the party"));
+    }
+
+    #[test]
+    fn a_party_is_over_only_for_who_was_in_it() {
+        let [_, mut bot, _] = bots();
+        let now = Instant::now();
+        assert_eq!(bot.begin(now, &PartyStep::Holds(0)), WAITS);
+        assert_eq!(bot.gives_up().as_deref(), Some("in no party so far"));
+        assert_eq!(hears(&mut bot, party(2)), WAITS);
+        assert_eq!(bot.begin(now, &PartyStep::Holds(0)), WAITS);
+        assert_eq!(hears(&mut bot, update(1, 11)), Goes::Done);
+        assert_eq!(hears(&mut bot, party(2)), WAITS);
+        assert_eq!(hears(&mut bot, update(3, 12)), WAITS);
+        bot.begin(now, &PartyStep::Apply(-1));
+        assert_eq!(
+            bot.begin(now, &PartyStep::Expelled),
+            WAITS,
+            "that was before"
+        );
     }
 
     #[test]
