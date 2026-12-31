@@ -10,8 +10,9 @@
 //! since the server answers a founding itself but an invitation only by telling
 //! the party who came. Steps name other bots by their distance in the order of
 //! the accounts; the unique ids and names are in one table that all bots share
-//! ([`Board`]). Asked into a party or an academy a bot says yes, to any other question no. What
-//! else a bot does in a party is in [`crate::groups`], in an academy in [`crate::academies`].
+//! ([`Board`]). Asked into a party, an academy, a guild, a union or a war a bot says yes, to any
+//! other question no. What else a bot does in a party is in [`crate::groups`], in an academy in
+//! [`crate::academies`], in a guild in [`crate::guilds`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -23,7 +24,8 @@ use packets::agent::chat::{chat_type, ChatRequest};
 use packets::agent::flagwar::FlagWarRequest;
 use packets::agent::ingame::{
     InviteResponse, PartyInviteRequest, PARTY_SETUP_EXP_SHARED, PARTY_SETUP_ITEM_SHARED,
-    PETITION_ACADEMY, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
+    PETITION_ACADEMY, PETITION_GUILD, PETITION_GUILD_WAR, PETITION_PARTY_CREATION,
+    PETITION_PARTY_INVITATION, PETITION_UNION,
 };
 use packets::agent::party::{PartyCreationRequest, PartyLeave};
 use packets::Packet;
@@ -31,6 +33,7 @@ use serde::Deserialize;
 
 use crate::academies::{AcademyStep, Membership};
 use crate::groups::{Admin, Goes, Group, PartyStep, WAITS};
+use crate::guilds::{Guild, GuildStep};
 use crate::scene::{picks, Scene};
 
 /// Leads with the bot's own unique id; it comes right after the world
@@ -53,8 +56,8 @@ const ANY: &[u8] = &[];
 const NOTICE: &[u8] = &[0xFF];
 const ARENA: Done = (0x34D2, NOTICE);
 const FLAG_WAR: Done = (0x34B1, NOTICE);
-/// No packet says so: [`Group`] or [`Membership`] says whether a step in a party or in an academy is
-/// done.
+/// No packet says so: [`Group`], [`Membership`] or [`Guild`] says whether a step in a party, in an
+/// academy or in a guild is done.
 const GROUP: Done = (0, ANY);
 /// Longer than the server lets a question wait (30 s, `server/src/question.rs`),
 /// so that its refusal is still counted.
@@ -129,8 +132,11 @@ pub enum Step {
         within: f64,
     },
     SayAcademy(String),
+    SayGuild(String),
+    SayUnion(String),
     Party(PartyStep),
     Academy(AcademyStep),
+    Guild(GuildStep),
     /// The admin socket gives the bot so much experience.
     Exp(u32),
     /// The step is done when the server refuses it with this code.
@@ -174,6 +180,7 @@ impl Step {
         match self {
             Step::Party(PartyStep::Shares) | Step::Academy(AcademyStep::Found(_)) => true,
             Step::Exp(_) => true,
+            Step::Guild(step) => step.needs_admin(),
             Step::Refused { step, .. } => step.needs_admin(),
             _ => false,
         }
@@ -265,6 +272,7 @@ pub struct Runner {
     chat_index: u8,
     group: Group,
     academy: Membership,
+    guild: Guild,
 }
 
 /// The answer that `step`, taken at `since`, waits for: what says it is done,
@@ -297,6 +305,7 @@ impl Runner {
             chat_index: 0,
             group: Group::new(me, board),
             academy: Membership::new(me, board),
+            guild: Guild::new(me, board),
         }
     }
 
@@ -323,7 +332,8 @@ impl Runner {
         }
         let party = self.group.hear(now, opcode, data);
         let academy = self.academy.hear(now, opcode, data);
-        self.goes(now, [party, academy]);
+        let guild = self.guild.hear(opcode, data);
+        self.goes(now, [party, academy, guild]);
         match (opcode, data) {
             (OWN_ID, [a, b, c, d, ..]) => {
                 let id = u32::from_le_bytes([*a, *b, *c, *d]);
@@ -331,7 +341,12 @@ impl Runner {
             }
             (
                 PETITION,
-                [PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION | PETITION_ACADEMY, ..],
+                [PETITION_PARTY_CREATION
+                | PETITION_PARTY_INVITATION
+                | PETITION_ACADEMY
+                | PETITION_GUILD
+                | PETITION_UNION
+                | PETITION_GUILD_WAR, ..],
             ) => self.answers.push(frame(InviteResponse::ACCEPT)),
             (PETITION, _) => self.answers.push(frame(InviteResponse::DECLINE)),
             _ => {}
@@ -356,6 +371,7 @@ impl Runner {
             }
             let why = self.group.gives_up();
             let why = why.or_else(|| self.academy.gives_up());
+            let why = why.or_else(|| self.guild.gives_up());
             self.settle(now, Err(why.unwrap_or_else(|| "no answer".to_owned())));
         }
         if now < due {
@@ -374,7 +390,7 @@ impl Runner {
                 return out;
             }
             Step::Wait(opcode) | Step::Until { opcode, .. } => ((*opcode, ANY), None),
-            Step::Party(_) | Step::Academy(_) => (GROUP, None),
+            Step::Party(_) | Step::Academy(_) | Step::Guild(_) => (GROUP, None),
             Step::Exp(experience) => {
                 let own = self.board.after(self.me, 0).and_then(|(id, _)| id);
                 let own = own.ok_or_else(|| "not in the world".to_owned());
@@ -397,6 +413,7 @@ impl Runner {
         let (lead, within) = match asked {
             Step::Until { lead, within, .. } => (lead.clone(), Duration::from_secs_f64(*within)),
             Step::Party(step) => (Vec::new(), step.within()),
+            Step::Guild(step) => (Vec::new(), step.within()),
             _ => (Vec::new(), WITHIN),
         };
         self.waits = Some(Waiting {
@@ -411,6 +428,7 @@ impl Runner {
         let goes = match asked {
             Step::Party(step) => self.group.begin(now, step),
             Step::Academy(step) => self.academy.begin(step),
+            Step::Guild(step) => self.guild.begin(step),
             _ => WAITS,
         };
         self.goes(now, [goes]);
@@ -418,7 +436,7 @@ impl Runner {
         out
     }
 
-    /// The step in its party or in its academy goes on, or ends.
+    /// The step in its party, in its academy or in its guild goes on, or ends.
     fn goes(&mut self, now: Instant, goes: impl IntoIterator<Item = Goes>) {
         for goes in goes {
             match goes {
@@ -456,6 +474,8 @@ impl Runner {
             Step::Say(line) => (chat_type::ALL, None, line),
             Step::SayParty(line) => (chat_type::PARTY, None, line),
             Step::SayAcademy(line) => (chat_type::ACADEMY, None, line),
+            Step::SayGuild(line) => (chat_type::GUILD, None, line),
+            Step::SayUnion(line) => (chat_type::UNION, None, line),
             Step::Whisper { to, say } => (chat_type::PM, Some(who(*to)?.1), say),
             _ => return None,
         };
@@ -487,7 +507,7 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use packets::agent::academy::AcademyLeaveRequest;
-    use packets::agent::ingame::PETITION_GUILD_WAR;
+    use packets::agent::ingame::PETITION_EXCHANGE;
 
     use super::*;
 
@@ -514,7 +534,7 @@ mod tests {
         assert_eq!(act(&mut lead, t), [frame(found)]);
         assert!(act(&mut lead, t).is_empty(), "it waits");
         asked.hear(now, PETITION, &[PETITION_PARTY_CREATION, 1, 0, 0, 0]);
-        asked.hear(now, PETITION, &[PETITION_GUILD_WAR, 1, 0, 0, 0]);
+        asked.hear(now, PETITION, &[PETITION_EXCHANGE, 1, 0, 0, 0]);
         let answers = act(&mut asked, now);
         assert_eq!(answers[0], frame(InviteResponse::ACCEPT));
         assert_eq!(answers[1..], [frame(InviteResponse::DECLINE)]);

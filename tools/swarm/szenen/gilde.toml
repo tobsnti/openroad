@@ -1,0 +1,141 @@
+# Two guilds of four bots each: the first and the fifth of each eight found one at the guild manager of Jangan and ask
+# the next three in. The guilds get their skill points, rise to level 2 and are in a union for a moment. Then the first
+# declares war on the other, gives it up, and the other fetches the prize a minute later. On the way there are a notice,
+# rights, a post, lines to the guild and to the union, one who is thrown out, one who leaves, and four things that the
+# server has to refuse. For the packets 0x70F0, 0x70F2 to 0x70F4, 0x70F9 to 0x70FC, 0x70FF, 0x7104, 0x7110, 0x7112 to
+# 0x7114 and 0x7258.
+# Who has left a guild comes into no other one for three days, so each bot goes through its steps once in a world and
+# then rests.
+# It needs `--admin SOCKET`, which knows the guild manager, and the world of
+# `swarm welt --bots 8 --per-square 8 --vorlage szenen/gilde.json`: level 20 and 500,000 gold to found a guild, 5400
+# skill points of its members and 3,000,000 gold to raise it. Those who deal with the guild manager stand at his side;
+# the two masters have to stand within 300 units of each other for a war.
+name = "gilde"
+region = 25255
+x = 1010
+y = 0
+z = 585
+
+[[ablauf]]
+name = "master"
+every = 8
+each = 0.1
+steps = [
+    { guild = { found = 2021 } },
+    { guild = { invite = 1 } },
+    { guild = { invite = 2 } },
+    { guild = { notice = "Give what you can" } },
+    { guild = { rights = { of = 1, are = 5 } } },
+    { guild = { post = { to = 1, post = 2 } } },
+    { refused = { code = 0x4C5A, step = { guild = { post = { to = 1, post = 32 } } } } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { members = 4, points = 5400 } } },
+    { guild = { rise = 2021 } },
+    { pause = 1.0 },
+    { say_guild = "We have risen" },
+    { pause = 5.0 },
+    { guild = { ally = 4 } },
+    { until = { opcode = 0x3026, lead = [11], within = 35.0 } },
+    { refused = { code = 0x4C41, step = { guild = { war = { on = 4, goal = 1, stake = 1000 } } } } },
+    { guild = "leave_union" },
+    { guild = { war = { on = 4, goal = 1, stake = 1000 } } },
+    { guild = { expel = 3 } },
+    { refused = { code = 0x4C3D, step = { guild = { invite = 3 } } } },
+    { guild = { yield = 4 } },
+    { guild = { lost = 4 } },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "right hand"
+every = 8
+from = 1
+each = 0.1
+steps = [
+    { guild = { joined = -1 } },
+    { guild = { sees = { rights = 5, post = 2 } } },
+    { guild = { reads = "Give what you can" } },
+    { guild = { invite = 2 } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { level = 2 } } },
+    { until = { opcode = 0x3026, lead = [5], within = 35.0 } },
+    { guild = { sees = { allies = 2 } } },
+    { pause = 1.0 },
+    { say_union = "Hello to you all" },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "member"
+every = 4
+from = 2
+each = 0.1
+steps = [
+    { guild = { joined = -2 } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { level = 2 } } },
+    { guild = { sees = { allies = 2 } } },
+    { refused = { code = 0x200E, step = { say_union = "Hello" } } },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "thrown out"
+every = 8
+from = 3
+each = 0.1
+steps = [
+    { guild = { joined = -3 } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { level = 2 } } },
+    { guild = { sees = { wars = 1 } } },
+    { guild = { sees = { members = 0 } } },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "rival"
+every = 8
+from = 4
+each = 0.1
+steps = [
+    { guild = { found = 2021 } },
+    { guild = { invite = 1 } },
+    { guild = { invite = 2 } },
+    { guild = { invite = 3 } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { members = 4, points = 5400 } } },
+    { guild = { rise = 2021 } },
+    { guild = { sees = { allies = 2 } } },
+    { guild = { sees = { allies = 0 } } },
+    { guild = { sees = { wars = 1 } } },
+    { guild = { won = -4 } },
+    { guild = { prize = 2021 } },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "hears the union"
+every = 8
+from = 5
+each = 0.1
+steps = [
+    { guild = { joined = -1 } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { level = 2 } } },
+    { until = { opcode = 0x3026, lead = [11], within = 35.0 } },
+    { pause = 86400.0 },
+]
+
+[[ablauf]]
+name = "leaves"
+every = 8
+from = 7
+each = 0.1
+steps = [
+    { guild = { joined = -3 } },
+    { guild = { donate = 1350 } },
+    { guild = { sees = { level = 2 } } },
+    { guild = { leave = 2021 } },
+    { pause = 86400.0 },
+]

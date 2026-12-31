@@ -24,6 +24,7 @@ mod accounts;
 mod bot;
 mod fight;
 mod groups;
+mod guilds;
 mod link;
 mod matches;
 mod probe;
@@ -43,7 +44,7 @@ use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 8] = [
+const SCENES: [(&str, &str); 9] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),
@@ -52,6 +53,7 @@ const SCENES: [(&str, &str); 8] = [
     ("gruppen", include_str!("../szenen/gruppen.toml")),
     ("jagdgruppe", include_str!("../szenen/jagdgruppe.toml")),
     ("akademie", include_str!("../szenen/akademie.toml")),
+    ("gilde", include_str!("../szenen/gilde.toml")),
 ];
 
 #[derive(Default)]
