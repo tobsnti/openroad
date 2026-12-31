@@ -160,6 +160,9 @@ pub struct HudSettings {
     /// (`sro_ui::windows::WindowFades`). The original's appear and vanish at
     /// once, which off gives back; on is what was asked for.
     pub window_fades: bool,
+    /// The target window says the life of the target in percent, where the
+    /// client knows it. The original has the bar alone.
+    pub target_percent: bool,
     /// Party-surface knobs. See [`PartySettings`].
     pub party: PartySettings,
 }
@@ -179,6 +182,7 @@ impl Default for HudSettings {
             quickslot_arm_hold_seconds: 0.0,
             quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
+            target_percent: true,
             party: PartySettings::default(),
         }
     }
