@@ -13,6 +13,7 @@ mod party;
 mod shrine;
 mod slain;
 mod snare;
+mod tombs;
 mod tools;
 mod trade;
 mod trial;

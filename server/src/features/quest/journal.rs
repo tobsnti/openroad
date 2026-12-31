@@ -194,18 +194,20 @@ pub(super) const TAKEN: u8 = 1;
 pub(super) const RUNNING: u8 = 7;
 pub(super) const DONE: u8 = 8;
 
+/// How often the character `uid` finished the quest with the code name `code`, if this server
+/// gives it.
+pub(super) fn times(world: &World, uid: u32, code: &str) -> Option<u32> {
+    let mut quests = world.refdata().quests().iter();
+    let quest = quests.find(|quest| quest.code == code)?;
+    let character = &world.player(uid)?.character;
+    let journal = world.state::<Journals>().0.get(character.id);
+    Some(journal.map_or(0, |journal| journal.times(quest.id)))
+}
+
 /// Whether the character `uid` has the quest with the code name `code` to do, for those who ask
-/// by name ([`Registrar::quest_to_do`]): this server gives it, and the character did not finish
-/// it.
+/// by name ([`Registrar::quest_to_do`]).
 fn to_do(world: &World, uid: u32, code: &str) -> bool {
-    let unfinished = || {
-        let quests = world.refdata().quests();
-        let quest = quests.iter().find(|quest| quest.code == code)?;
-        let character = &world.player(uid)?.character;
-        let journal = world.state::<Journals>().0.get(character.id);
-        Some(journal.is_none_or(|journal| journal.times(quest.id) == 0))
-    };
-    unfinished().unwrap_or(false)
+    times(world, uid, code) == Some(0)
 }
 
 /// Whether the character `uid` took a quest that gives points for a shrine

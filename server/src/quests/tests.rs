@@ -571,6 +571,16 @@ pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
     refdata(tables().map(|table| table.replace(said, instead))).unwrap()
 }
 
+/// The three where the hunts for weasels and for wolves have other code names.
+pub(crate) fn given_named(weasels: &str, wolves: &str) -> RefData {
+    let named = |text: &str| text.replace(WEASELS, weasels).replace(WOLVES, wolves);
+    let lists = Lists {
+        quests: &named(THREE),
+        ..Lists::default()
+    };
+    listed(lists, tables().map(|table| named(&table))).unwrap()
+}
+
 /// The three where the soldier asks for traders and hunters instead of weasels.
 pub(crate) fn given_a_war() -> RefData {
     let mut tables = tables();

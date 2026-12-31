@@ -76,6 +76,12 @@ impl Gate {
         offered.extend(self.opened.as_ref().map(|_| PASSAGE));
         offered
     }
+
+    /// The code name of its building.
+    pub(crate) fn code_name<'a>(&self, table: &'a TeleportTable) -> Option<&'a str> {
+        let building = table.buildings.get(&i32::try_from(self.ref_id).ok()?)?;
+        Some(&building.codename)
+    }
 }
 
 /// For whom an item on the ground is kept, and how long.
