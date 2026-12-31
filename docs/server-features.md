@@ -302,10 +302,12 @@ a module that name the character (`REFERENCES characters`) have to go in the fun
 that is left the store refuses the change set, and the server ends
 (`server/src/features/lobby/mod.rs`).
 
-`member_class` says what a character is in a group that it has to leave before it can be deleted,
-by its `id`: 0 nothing, 1 a member, 2 who leads it. The lobby shows it in its list and refuses to
-delete whoever is in one (`server/src/features/guild/leave.rs`,
-`server/src/features/academy/roster.rs`).
+`member_class` says what a character is in a guild, an academy or a party, by its `id`: 0 nothing,
+1 a member, 2 who leads it. The lobby shows it in its list for a guild and an academy, and refuses
+to delete whoever is in one (`server/src/features/guild/leave.rs`,
+`server/src/features/academy/roster.rs`). A party keeps nobody from being deleted. The arena asks
+who leads one, as only that character may register it
+(`server/src/features/arena/battle/entry.rs`).
 
 A character need not be in the game to be found by its name: `World::character_named` gives its
 `id` until it is erased. The lobby goes by it, so that no name is given twice
@@ -358,10 +360,13 @@ of the EXP each of them has, for a feature that gives EXP to something of theirs
 
 Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`.
 Each module that has a strife says who is in it and who is whose enemy there: the war for a fortress
-(`server/src/features/siege/war.rs`), the capes (`server/src/features/capes/mod.rs`), the job suits,
-a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and two guilds at
-war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do not share the
-strife. Of all that two share only the strongest counts, in this order. Who is on one side in it is
+(`server/src/features/siege/war.rs`), the matches of two teams
+(`server/src/features/arena/matches/fight.rs`), the capes (`server/src/features/capes/mod.rs`), the
+job suits, a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and
+two guilds at war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do
+not share the strife. Of all that two share only the strongest counts, in this order. The matches
+and the capes have the same `cause`, free battle. There the module that registers first counts, so
+`arena` stands before `capes` in `server/src/features/mod.rs`. Who is on one side in it is
 not attacked, and two whose own strongest strifes differ do not help each other outside of a party
 (`world.shuns(a, b)`), as one in a suit and one without. `cause` is what one dies of by the other,
 as 0x3011 calls it, and what `on_death` gets.
@@ -376,7 +381,8 @@ from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that 
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
 with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
 data asks of who goes there (`LinkRestriction`: a level, an item, no suit, no transport) comes on
-top, and is checked in `server/src/features/travel/teleport.rs`.
+top, and is checked in `server/src/features/travel/teleport.rs`. One that keeps it out of the
+matches of two teams says so with `r.bars_match(barred)`, as a cape does, and a war of its guild.
 
 ### The structures of a fortress
 
@@ -446,6 +452,8 @@ mission <number> <uid>
 scene <uid> <name> <seconds>
 berserk <uid> <level>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
+arena <random|party|guild|job> [now]
+flagwar [now]
 ```
 
 `notice` is read by everyone in the game, as a game master's notice is.
@@ -503,6 +511,10 @@ takes it away with 0.
 - `world.silenced(uid)` is for words that come along with something else. The stall opens with a
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
+
+`arena` opens a round of that kind of the Battle Arena outside its hours, and `flagwar` one of
+Capture the Flag. With `now` the round that is open takes no more players, and its teams come in a
+minute later.
 
 ## The sale of the special goods
 
@@ -574,6 +586,41 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   `r.on_shrine_points(credit)` gets the points of a quest that is paid,
   `r.on_shrine_quest(show_sign)` is called when a character took such a quest or has it no more,
   and `r.shrine_quest(has)` says whether it has one. Who has one cannot leave its guild (0x482E).
+
+## The Battle Arena and Capture the Flag
+
+In both games two teams meet in a copy of a world of their own. They are one feature with three
+parts, `server/src/features/arena/`:
+
+- `battle/` is the Battle Arena. `server/data/arena_rounds.tsv` says when a round of each kind
+  opens every day, in UTC. The teams are drawn by lot, or they are two parties, two guilds, or the
+  two sides of the jobs. Players register at the Arena Manager (`entry.rs`). Then the teams are
+  made up of characters of about the same level (`teams.rs`), and each two of them have an arena
+  (`game.rs`). They get points for monsters and for each other, and Arena Coins at the end
+  (`reward.rs`).
+- `flag_war/` is Capture the Flag, every two hours and from level 20 on. The team wins whose
+  flagpole has the flag at the end.
+- `matches/` is what both have in common: who is in a match and in which team, who is a foe of whom
+  there, and where those who fell come back (`fight.rs`). The flags are there too: the flagpoles,
+  who carries a flag, and the one on the ground (`flags.rs`). It knows nothing of rounds or rewards.
+
+A game of two teams more has its own rounds and `Rules`, and uses three functions of `matches`:
+`open` takes a copy of the world for the two teams, `gather` brings them there, and `close` sends
+everybody back to where it was.
+
+What the arena has to know of the other features they say through the registrar:
+
+- `r.bars_match(barred)` keeps a character out of a match as long as it is at something else that
+  is a fight: it wears a cape (`server/src/features/capes/mod.rs`), or its guild is at war
+  (`server/src/features/guild/war/mod.rs`). It hears that it is busy.
+- `r.on_draft(hook)` is called before a character comes into a match in a team that was drawn. That
+  is how it leaves its party (`server/src/features/party/leave.rs`).
+- The buff of who carries a flag is one of `r.earned_buffs(skills, earned)`. That is looked at once
+  a second, so the buff comes and goes up to a second after the flag.
+
+Nothing of a round is stored. A restart of the server ends the matches, and who was in one is back
+where it came from. The worlds are those of the user's data (`docs/shard-export.md`). Without them
+no round opens.
 
 ## Items for a quest or an event
 
