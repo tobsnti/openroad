@@ -64,7 +64,8 @@ mod tests {
     use super::super::char_info_window::tests::{our_section, placed_in_the_players_file};
     use super::*;
 
-    const NAMES: [&str; 3] = [ART, "GDR_LOADINGFRAME", "GDR_LOADING_STA"];
+    /// The first lies on top, the full-screen art under all.
+    const NAMES: [&str; 3] = ["GDR_LOADING_STA", "GDR_LOADINGFRAME", ART];
 
     /// Our layout file builds without the player's data: the original's
     /// screen, and blocks that take its controls as they are.
