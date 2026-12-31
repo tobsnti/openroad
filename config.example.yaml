@@ -667,6 +667,11 @@ hud:
   # The original opens and closes them at once; false gives that back. A style
   # key.
   # window_fades: true
+  # The bars of the target and of the members of your party glide to a new value,
+  # and what is lost stays pale for a moment, so that a hard hit is seen. In the
+  # original only your own bars and those of your pets do; false gives that back.
+  # A style key.
+  # gauge_glide: true
   # The target window says the life of the target in percent: of a monster on
   # the bar, of a member of your party behind the name. The original has the bar
   # alone; false gives that back. A style key.

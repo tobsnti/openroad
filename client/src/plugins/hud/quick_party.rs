@@ -64,7 +64,7 @@ use crate::plugins::hud::context_menu::{
 };
 use crate::plugins::hud::flipbook::Flipbook;
 use crate::plugins::hud::game_window::{abs_node, text_line};
-use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width};
+use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, Glide};
 use crate::plugins::hud::layer;
 use crate::plugins::hud::magic_state_board::ailment_icon;
 use crate::plugins::hud::party::model::{
@@ -388,7 +388,8 @@ fn spawn_slot_children(
         slot.spawn((track, Pickable::IGNORE))
             .with_children(|track| {
                 let crop = (
-                    gauge_crop_node(gauge_fill_width(1.0, w), h),
+                    Glide::default(),
+                    gauge_crop_node(px(0.0), h),
                     Pickable::IGNORE,
                 );
                 let mut entity = if marker_hp {
@@ -635,8 +636,9 @@ pub fn refresh_quick_party(
     asset_server: Res<AssetServer>,
     mut slots: Query<(&QuickPartySlot, &mut Visibility)>,
     mut names: Query<(&QuickName, &mut Text)>,
-    mut hp: Query<(&QuickHpFill, &mut Node)>,
-    mut mp: Query<(&QuickMpFill, &mut Node), Without<QuickHpFill>>,
+    config: Option<Res<ClientConfig>>,
+    mut hp: Query<(&QuickHpFill, &mut Glide)>,
+    mut mp: Query<(&QuickMpFill, &mut Glide), Without<QuickHpFill>>,
     mut portraits: Query<
         (&QuickPortrait, &mut ImageNode, &mut Visibility),
         Without<QuickPartySlot>,
@@ -673,7 +675,6 @@ pub fn refresh_quick_party(
         ),
     >,
 ) {
-    let s = hud_scale();
     let view = |row: usize| views.0.get(row).and_then(|view| view.as_ref());
 
     // Every write below is compared first. This system cannot take a
@@ -694,17 +695,17 @@ pub fn refresh_quick_party(
             text.0 = name.to_string();
         }
     }
-    for (marker, mut node) in hp.iter_mut() {
-        let width = gauge_fill_width(view(marker.0).map(|v| v.hp).unwrap_or(0.0), Q_HP.2 * s);
-        if node.width != width {
-            node.width = width;
-        }
+    let glides = config.is_some_and(|config| config.hud.gauge_glide);
+    let next = |row: usize, gauge: Glide, share: fn(&SlotView) -> f32| {
+        let view = view(row);
+        let whose = view.and_then(|view| view.member_id).map(u64::from);
+        gauge.follow(whose, view.map_or(0.0, share), glides)
+    };
+    for (marker, mut gauge) in hp.iter_mut() {
+        gauge.set_if_neq(next(marker.0, *gauge, |view| view.hp));
     }
-    for (marker, mut node) in mp.iter_mut() {
-        let width = gauge_fill_width(view(marker.0).map(|v| v.mp).unwrap_or(0.0), Q_MP.2 * s);
-        if node.width != width {
-            node.width = width;
-        }
+    for (marker, mut gauge) in mp.iter_mut() {
+        gauge.set_if_neq(next(marker.0, *gauge, |view| view.mp));
     }
     for (marker, mut image, mut visibility) in portraits.iter_mut() {
         match view(marker.0) {

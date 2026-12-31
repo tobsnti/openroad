@@ -61,11 +61,14 @@ const BETWEEN: f32 = 96.0 / 255.0;
 /// it and of the pictures of the companions, the skill experience, and the player's own row in the
 /// party window. The target, the other members, the bars over the heads and all others jump
 /// [F OpenVSRO, e404152d5: CIFPlayerMiniInfo, CIFPetMiniInfo, CIFCOSStatus, CNIFUnderMenuBar,
-/// CIFPartySlot].
+/// CIFPartySlot]. With `hud.gauge_glide` the target and the other members glide too
+/// ([`Glide::follow`]).
 #[derive(Component, Debug, Clone, Copy, Default, PartialEq)]
 pub struct Glide {
     target: f32,
     shown: f32,
+    /// Whose share it is, on a gauge that shows one after another.
+    whose: Option<u64>,
 }
 
 impl Glide {
@@ -75,6 +78,7 @@ impl Glide {
         Self {
             target: share,
             shown: share,
+            whose: None,
         }
     }
 
@@ -84,6 +88,17 @@ impl Glide {
             target: share.clamp(0.0, 1.0),
             ..self
         }
+    }
+
+    /// On to `share` if the gauge `glides` and showed the share of the same one before; what
+    /// another had is no loss of this one, so for that the gauge is there at once.
+    pub fn follow(self, whose: Option<u64>, share: f32, glides: bool) -> Self {
+        let same = whose.is_some() && whose == self.whose;
+        let next = match glides && same {
+            true => self.to(share),
+            false => Self::at(share),
+        };
+        Self { whose, ..next }
     }
 }
 
@@ -113,7 +128,8 @@ fn lay_under(
         let Some((art, image)) = parts.iter().find_map(|part| arts.get(part).ok()) else {
             continue;
         };
-        let Val::Px(width) = art.width else {
+        // the art of a layout has no size until its picture is there
+        let Val::Px(width @ 1.0..) = art.width else {
             continue;
         };
         let image = ImageNode {
@@ -140,12 +156,12 @@ fn lay_under(
 /// left alone, so the layout of the window runs only for one that moves.
 fn glide(
     time: Res<Time>,
-    mut gauges: Query<(&mut Glide, &Under, &mut Node)>,
+    mut gauges: Query<(&mut Glide, Ref<Under>, &mut Node)>,
     mut bars: Query<&mut Node, Without<Under>>,
 ) {
     let left = (1.0 - STEP).powf(time.delta_secs() * STEPS_PER_SECOND);
     for (mut gauge, under, mut crop) in &mut gauges {
-        if gauge.shown == gauge.target && !gauge.is_changed() {
+        if gauge.shown == gauge.target && !gauge.is_changed() && !under.is_added() {
             continue;
         }
         let target = gauge.target;
@@ -250,6 +266,21 @@ mod tests {
         assert_eq!(widths(&app, gauge), (px(55), px(100)));
         arrive(&mut app);
         assert_eq!(widths(&app, gauge), (px(100), px(0)));
+    }
+
+    #[test]
+    fn a_gauge_jumps_to_the_share_of_another() {
+        let full = Glide::default().follow(Some(1), 1.0, true);
+        assert_eq!((full.shown, full.target), (1.0, 1.0));
+        let hit = full.follow(Some(1), 0.4, true);
+        assert_eq!((hit.shown, hit.target), (1.0, 0.4));
+        for next in [
+            hit.follow(Some(2), 0.6, true),
+            hit.follow(None, 0.6, true),
+            hit.follow(Some(1), 0.6, false),
+        ] {
+            assert_eq!((next.shown, next.target), (0.6, 0.6));
+        }
     }
 
     /// Nothing is written for a gauge that has arrived, so no window is laid out for it.

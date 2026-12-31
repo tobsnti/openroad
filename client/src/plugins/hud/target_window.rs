@@ -35,7 +35,7 @@ use bevy::ui_widgets::Activate;
 use sro_layout::tree::{Art, IRect, LayoutNode};
 use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
-use sro_ui::gauge::Gauge;
+use sro_ui::gauge::GaugeParts;
 use sro_ui::skin::ImageButtonStyle;
 use sro_ui::windows::{UiAppExt, WindowLook, WindowRoot, Windows};
 
@@ -52,6 +52,7 @@ use crate::plugins::foes::WornSuit;
 use crate::plugins::hud::buff_viewer::{BuffViewer, Grid};
 use crate::plugins::hud::file_window::FileWindows;
 use crate::plugins::hud::game_window::scaled;
+use crate::plugins::hud::gauge::Glide;
 use crate::plugins::hud::layout::{control_by_id, section_with, HudLayouts};
 use crate::plugins::hud::magic_state_board::Bearer;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
@@ -536,7 +537,7 @@ fn shown_as(shown: bool) -> Visibility {
 }
 
 /// Drive the window from the selection: the plate of the target, its name, gem,
-/// class and gauge, refreshed in place. All writes compare first, so a still
+/// and class, refreshed in place. All writes compare first, so a still
 /// target costs a handful of equality checks.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_target_window(
@@ -548,7 +549,6 @@ pub fn update_target_window(
         &DisplayName,
         &RemoteEntity,
         Option<&MonsterRarity>,
-        Option<&EntityVitals>,
         Option<&CharacterRef>,
         Has<CosEntity>,
         Option<&WornSuit>,
@@ -556,17 +556,8 @@ pub fn update_target_window(
     mut root: Query<&mut Node, (With<TargetWindowRoot>, Without<TwPlate>)>,
     mut plates: Query<(&TwPlate, &Node, &mut Visibility), Without<TargetWindowRoot>>,
     mut texts: Query<&mut Text, (With<TwNameText>, Without<TwRarityText>)>,
-    mut fills: Query<
-        (Entity, &mut Gauge, &mut Visibility),
-        (With<TwBarFill>, Without<TwPlate>, Without<TwRarityRow>),
-    >,
-    kids: Query<&Children>,
-    mut bar_art: Query<&mut ImageNode, (Without<TwGemIcon>, Without<TwRarityIcon>)>,
     mut gems: Query<&mut ImageNode, (With<TwGemIcon>, Without<TwRarityIcon>)>,
-    mut rarity_rows: Query<
-        &mut Visibility,
-        (With<TwRarityRow>, Without<TwPlate>, Without<TwBarFill>),
-    >,
+    mut rarity_rows: Query<&mut Visibility, (With<TwRarityRow>, Without<TwPlate>)>,
     mut rarity_icons: Query<&mut ImageNode, (With<TwRarityIcon>, Without<TwGemIcon>)>,
     mut rarity_texts: Query<&mut Text, With<TwRarityText>>,
     jobs: Query<(), With<TwJobPage>>,
@@ -577,7 +568,7 @@ pub fn update_target_window(
         return;
     };
 
-    let Some((name, kind, rarity, vitals, char_ref, is_cos, suit)) =
+    let Some((name, kind, rarity, char_ref, is_cos, suit)) =
         selected.0.and_then(|entity| targets.get(entity).ok())
     else {
         return;
@@ -658,32 +649,59 @@ pub fn update_target_window(
             }
         }
     }
+}
 
-    // --- HP line ---
-    if let Ok((track, mut gauge, mut fill_visibility)) = fills.single_mut() {
-        // The player plate has no gauge at all — no gauge control in
-        // `iftw_player.txt`, no trough in the art — and remote player HP is not
-        // on the wire either, so it is hidden rather than drawn full. A COS
-        // follows: its HP is on the wire, but the groove (y 37..41 in
-        // `iftw_commonenemy.txt`) would hang off the 36 px player plate.
-        let shown = !interacts_as_character(kind, is_cos);
-        fill_visibility.set_if_neq(shown_as(shown));
-        if shown {
-            let art = if matches!(kind, RemoteEntity::Npc) {
-                &assets.hp_npc
-            } else {
-                &assets.hp
-            };
-            // the gauge's track holds its crop, the crop its art
-            let crop = kids.get(track).ok().and_then(|kids| kids.first().copied());
-            let image = crop.and_then(|crop| kids.get(crop).ok()?.first().copied());
-            if let Some(mut image) = image.and_then(|image| bar_art.get_mut(image).ok()) {
-                if image.image != *art {
-                    image.image = art.clone();
-                }
+/// The gauge: a monster has its life on it, an NPC is static and shows it full. It glides with
+/// `hud.gauge_glide`, but not from one target to the next.
+fn update_target_gauge(
+    selected: Res<SelectedEntity>,
+    assets: Option<Res<TargetWindowAssets>>,
+    config: Option<Res<ClientConfig>>,
+    targets: Query<(&RemoteEntity, Option<&EntityVitals>, Has<CosEntity>)>,
+    mut tracks: Query<(Entity, &GaugeParts, &mut Visibility), With<TwBarFill>>,
+    mut gauges: Query<&mut Glide>,
+    kids: Query<&Children>,
+    mut arts: Query<&mut ImageNode>,
+    mut commands: Commands,
+) {
+    let target = selected.0.and_then(|target| targets.get(target).ok());
+    let (Some(assets), Some((kind, vitals, is_cos)), Ok((track, parts, mut visibility))) =
+        (assets, target, tracks.single_mut())
+    else {
+        return;
+    };
+    // The player plate has no gauge at all — no gauge control in
+    // `iftw_player.txt`, no trough in the art — and remote player HP is not
+    // on the wire either, so it is hidden rather than drawn full. A COS
+    // follows: its HP is on the wire, but the groove (y 37..41 in
+    // `iftw_commonenemy.txt`) would hang off the 36 px player plate.
+    let shown = !interacts_as_character(kind, is_cos);
+    visibility.set_if_neq(shown_as(shown));
+    if !shown {
+        return;
+    }
+    let art = match kind {
+        RemoteEntity::Npc => &assets.hp_npc,
+        _ => &assets.hp,
+    };
+    // of the bar and of the pale one under it
+    for part in kids.iter_descendants(track) {
+        if let Ok(mut image) = arts.get_mut(part) {
+            if image.image != *art {
+                image.image = art.clone();
             }
-            // Monsters have live vitals; NPCs are static and show a full bar.
-            gauge.set_if_neq(Gauge(vitals.map_or(1.0, EntityVitals::fill)));
+        }
+    }
+    let glides = config.is_some_and(|config| config.hud.gauge_glide);
+    let share = vitals.map_or(1.0, EntityVitals::fill);
+    // a life that is told late is no loss either
+    let whose = selected.0.filter(|_| vitals.is_some()).map(Entity::to_bits);
+    match gauges.get_mut(parts.crop()) {
+        Ok(mut gauge) => {
+            gauge.set_if_neq(gauge.follow(whose, share, glides));
+        }
+        Err(_) => {
+            commands.entity(parts.crop()).insert(Glide::at(share));
         }
     }
 }
@@ -1352,7 +1370,7 @@ mod tests {
         app.init_resource::<SelectedEntity>()
             .init_resource::<PlayerVitals>()
             .init_resource::<crate::plugins::textdata::Tables>()
-            .add_systems(Update, update_target_window);
+            .add_systems(Update, (update_target_window, update_target_gauge));
         app.update();
     }
 }
@@ -1379,6 +1397,7 @@ impl Plugin for TargetWindowPlugin {
                     build_enemy_page,
                     wire_close_button,
                     update_target_window,
+                    update_target_gauge,
                     update_target_percent,
                     bind_target_effects,
                     (remember_job_level, build_job_page, update_job_page).chain(),

@@ -34,6 +34,8 @@ combat:
   gather_all: true
 hud:
   window_fades: true
+  # the bars of the target and of the party glide as the own ones do
+  gauge_glide: true
   # the life of the target as a number, too
   target_percent: true
   # the time left of a buff as a number, too

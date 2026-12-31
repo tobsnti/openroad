@@ -51,6 +51,7 @@ impl Default for Left {
 /// Fades a UI root in or out over `secs` and keeps it: hidden at the end of the
 /// way out, shown again on the way in. Turned around in the middle, it runs
 /// back from where it stands. For roots that come and go often, as in a pool.
+/// With no `secs` it is at its end in the next frame.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 #[require(Shown, Visibility)]
 pub struct FadeTo {
@@ -125,7 +126,11 @@ fn fade_to(
         if shown.0 == goal {
             continue;
         }
-        let step = time.delta_secs() / fade.secs;
+        let step = if fade.secs > 0.0 {
+            time.delta_secs() / fade.secs
+        } else {
+            1.0
+        };
         shown.0 = (shown.0 + step.copysign(goal - shown.0)).clamp(0.0, 1.0);
         if fade.shown && *visibility == Visibility::Hidden {
             *visibility = Visibility::Inherited;

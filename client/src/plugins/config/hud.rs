@@ -156,6 +156,10 @@ pub struct HudSettings {
     /// (`sro_ui::windows::WindowFades`). The original's appear and vanish at
     /// once, which off gives back; on is what was asked for.
     pub window_fades: bool,
+    /// The bars of the target and of the members of the party glide to a new value
+    /// too, and what is lost stays pale for a moment. In the original only the own
+    /// bars and those of the pets do.
+    pub gauge_glide: bool,
     /// The target window says the life of the target in percent, where the
     /// client knows it. The original has the bar alone.
     pub target_percent: bool,
@@ -191,6 +195,7 @@ impl Default for HudSettings {
             quickslot_arm_hold_seconds: 0.0,
             quickslot_arm_fade_seconds: 4.0,
             window_fades: true,
+            gauge_glide: true,
             target_percent: true,
             buff_time: true,
             spread_stall_titles: true,
