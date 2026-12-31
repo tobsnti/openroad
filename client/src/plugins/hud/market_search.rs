@@ -10,10 +10,22 @@ use bevy::prelude::*;
 use sro_textdata::itemkinds::ItemKindRow;
 
 use crate::plugins::hud::combo_box::{spawn_combo_box, ComboBox};
-use crate::plugins::textdata::Tables;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// The original asks again only after so many seconds.
 pub const SEARCH_REST: u64 = 10;
+
+/// What the player hears when no kind of item is picked. The original says so at the consignment
+/// merchant `[F OpenVSRO, e404152d5: CNIFOpenMarketSearchWnd::OnSearchClicked]`.
+const NOTHING_PICKED: (&str, &str) = (
+    "UIIT_STT_OPEN_MARKET_FIND_ERROR",
+    "Invalid search criteria.  Cannot search items.",
+);
+/// And when a search finds nothing. The original leaves the list empty without a word, though its
+/// files have this line.
+const NOTHING_FOUND: (&str, &str) = ("UIIT_MSG_PARTYMATCH_LISTSEARCH_NORESULT", "No lists found.");
+
 /// How wide the fields for the kind of item, its part and its grade are.
 const WIDTHS: [f32; 3] = [160.0, 120.0, 90.0];
 const HEIGHT: f32 = 20.0;
@@ -221,6 +233,13 @@ impl<G> Search<G> {
         }
     }
 
+    /// Tell the player when there is nothing at all of what was looked for.
+    pub fn tell_if_empty(&self, log: &mut SystemMessageLog, strings: &ClientUiStrings) {
+        if self.found.values().all(Vec::is_empty) {
+            log.tell(strings.get_or(NOTHING_FOUND.0, NOTHING_FOUND.1));
+        }
+    }
+
     /// What was found goes. The next search is still not the first.
     pub fn clear(&mut self) {
         *self = Self {
@@ -235,6 +254,11 @@ impl<G> Search<G> {
             page.retain(&stays);
         }
     }
+}
+
+/// Tell the player that nothing is picked to look for.
+pub fn tell_nothing_picked(log: &mut SystemMessageLog, strings: &ClientUiStrings) {
+    log.tell(strings.get_or(NOTHING_PICKED.0, NOTHING_PICKED.1));
 }
 
 #[cfg(test)]
@@ -302,6 +326,25 @@ mod tests {
         search.look_for(34, 0);
         assert_eq!(search.next_inquiry(), inquiry(Step::Again, 0, 34, 0));
         assert!(search.shown().is_empty());
+    }
+
+    #[test]
+    fn a_search_says_when_it_found_nothing() {
+        let mut search = Search::default();
+        let mut log = SystemMessageLog::default();
+        let mut lines = |page, goods| {
+            match page {
+                0 => search.look_for(33, 7),
+                _ => search.page = page,
+            }
+            search.next_inquiry().expect("a question");
+            search.answered(Some(2), goods);
+            search.tell_if_empty(&mut log, &ClientUiStrings::default());
+            log.len()
+        };
+        assert_eq!(lines(0, vec!["first"]), 0);
+        assert_eq!(lines(1, vec![]), 0, "only this page is empty");
+        assert_eq!(lines(0, vec![]), 1);
     }
 
     #[test]
