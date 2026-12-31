@@ -19,7 +19,7 @@ use crate::world::{SessionId, World};
 /// MSKILL_TQ_WHITESNAKE_ATTACK03, by which White Snake turns those around her to stone, but for
 /// four seconds, and it takes a tenth of their HP after one and after three.
 const STONE: u32 = 12294;
-const STONES: &str = "12294 0 1 2 0 1000 2000 0 0 att 10 1300 12633 13983 100 \
+const STONES: &str = "12294 0 1 2 1000 1000 2000 0 0 att 10 1300 12633 13983 100 \
     efr 1 1 250 20 0 24 dura 4000 stns 1000 10 2000 nbuf";
 
 /// Hero next to a Mangnyang that begins to cast [`STONES`] on him, on a horse or not: the
