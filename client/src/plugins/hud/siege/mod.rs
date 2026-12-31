@@ -73,7 +73,11 @@ impl Plugin for SiegeHudPlugin {
         );
         let applying = (apply::show_window, apply::show_contents).chain();
         let taxes = (taxes::show_window, taxes::show_contents).chain();
-        let forge = (forge::show_window, forge::show_job, forge::watch_number).chain();
+        let forge = (
+            (forge::show_window, forge::show_job).chain(),
+            forge::ask_how_many,
+            forge::watch_number,
+        );
         let plan = (
             (plan::show_window, plan::show_contents).chain(),
             plan::on_tower_chosen,
