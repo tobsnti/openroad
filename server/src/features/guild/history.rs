@@ -80,12 +80,16 @@ fn list(
     Ok(())
 }
 
-/// The last first.
 fn entries(world: &World, uid: u32, npc: u32) -> Result<Vec<GuildGpHistoryEntry>, u16> {
     if counter(world, uid, npc, GUILD_OPTION).is_err() {
         return Err(WRONG_NPC);
     }
     let (number, _) = guild_of(world, uid).ok_or(NOT_IN_A_GUILD)?;
+    Ok(spent(world, number))
+}
+
+/// For [`Registrar::guilds`]. The last first.
+pub(super) fn spent(world: &World, number: u32) -> Vec<GuildGpHistoryEntry> {
     let spent = guild(world, number).spent.iter().rev();
     let entry = |spending: &Spending| GuildGpHistoryEntry {
         timestamp: spending.at as u32,
@@ -93,5 +97,5 @@ fn entries(world: &World, uid: u32, npc: u32) -> Result<Vec<GuildGpHistoryEntry>
         gp: spending.points,
         reason: spending.reason,
     };
-    Ok(spent.filter(|s| is_kept(s)).map(entry).collect())
+    spent.filter(|s| is_kept(s)).map(entry).collect()
 }

@@ -27,6 +27,7 @@ use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::guild::GuildMember;
+use packets::agent::guild_leadership::GuildGpHistoryEntry;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
 use packets::agent::murder::Mark;
@@ -150,7 +151,7 @@ pub struct Registrar {
     gainers: Option<Gainers>,
     kill_bonuses: Vec<BonusOf>,
     gm_level: Option<GmLevel>,
-    guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
+    guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints, SpentPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
     matches: Option<(InMatch, Raises)>,
@@ -197,6 +198,7 @@ type GuildOf = fn(&World, u32) -> Option<u32>;
 type KnownGuildOf = fn(&World, u32) -> Option<KnownGuild<'_>>;
 type SetPost = fn(&mut World, u32, u32, u8);
 type SpendPoints = fn(&mut World, u32, u32, u32, u8);
+type SpentPoints = fn(&World, u32) -> Vec<GuildGpHistoryEntry>;
 type StructureBar = fn(&World, u32, u32) -> Option<u16>;
 type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
@@ -1128,15 +1130,16 @@ impl Registrar {
     /// guild with a number, or `None` if it is no more. `set_post` gives the member with a
     /// character id a post in the war for a fortress, or 0, and tells the guild. `spend` takes
     /// points of the guild that the character `uid` spends, tells the guild and notes it in its
-    /// history. One module says so.
+    /// history, and `spent` gives that history. One module says so.
     pub fn guilds(
         &mut self,
         of: GuildOf,
         known: KnownGuildOf,
         set_post: SetPost,
         spend: SpendPoints,
+        spent: SpentPoints,
     ) {
-        let other = self.guilds.replace((of, known, set_post, spend));
+        let other = self.guilds.replace((of, known, set_post, spend, spent));
         assert!(other.is_none(), "two modules have the guilds");
     }
 
@@ -1978,7 +1981,7 @@ impl World {
     /// The member `character` of the guild `number` has the `post` in the war for a fortress
     /// from now on, none if 0 ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn set_siege_post(&mut self, number: u32, character: u32, post: u8) {
-        if let Some((_, _, set_post, _)) = self.registrar().guilds {
+        if let Some((_, _, set_post, ..)) = self.registrar().guilds {
             set_post(self, number, character, post);
         }
     }
@@ -1987,9 +1990,16 @@ impl World {
     /// `reason` (`packets::agent::guild_leadership::GuildGpHistoryEntry::reason`)
     /// ([`Registrar::guilds`]). For the fortresses.
     pub(crate) fn spend_guild_points(&mut self, number: u32, uid: u32, points: u32, reason: u8) {
-        if let Some((.., spend)) = self.registrar().guilds {
+        if let Some((.., spend, _)) = self.registrar().guilds {
             spend(self, number, uid, points, reason);
         }
+    }
+
+    /// What the points of the guild `number` went for, the last first ([`Registrar::guilds`]).
+    /// For the fortresses.
+    pub(crate) fn spent_guild_points(&self, number: u32) -> Vec<GuildGpHistoryEntry> {
+        let guilds = self.registrar().guilds;
+        guilds.map_or(Vec::new(), |(.., spent)| spent(self, number))
     }
 
     /// Why the character `uid` may not attack `structure`, if it may not

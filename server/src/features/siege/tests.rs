@@ -7,6 +7,7 @@ mod cave;
 mod deeds;
 mod flags;
 mod forge;
+mod greeting;
 mod guards;
 mod helpers;
 mod officers;
