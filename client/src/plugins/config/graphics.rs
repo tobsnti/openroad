@@ -879,7 +879,8 @@ pub struct ObjectLodSettings {
     /// Floor on that distance: nothing closer than this is ever part-culled,
     /// so small props stay visible in the immediate area regardless of size.
     pub min_distance: f32,
-    /// Width of the dither/crossfade band before the cull distance. Every
+    /// Largest width of the dither/crossfade band before the cull distance; a
+    /// near one gets less, see [`FADE_SHARE`](Self::FADE_SHARE). Every
     /// material a mesh part can carry honours it: bevy's own fragment entry
     /// for [`StandardMaterial`], and `sro_rim`/`sro_sheen`/`sro_uv_scroll`
     /// through the same `visibility_range_dither` call.
@@ -951,9 +952,15 @@ impl Default for AnimationLodSettings {
 }
 
 impl ObjectLodSettings {
+    /// The part of the cull distance the fade band may take. A band of fixed width
+    /// covered three quarters of a tree's range in `minimal`, which then looked
+    /// dotted at almost any distance. The original has no part LOD, so the share is
+    /// ours: 0.15 leaves the band at its full 600 from 4000 on.
+    const FADE_SHARE: f32 = 0.15;
+
     /// The cull range of a mesh part whose largest dimension is `extent`.
     /// It is fully visible up to the size-scaled distance, then dithered out
-    /// over `fade` — in every material a part can carry (see [`fade`]).
+    /// over at most `fade` — in every material a part can carry (see [`fade`]).
     ///
     /// [`fade`]: ObjectLodSettings::fade
     ///
@@ -975,9 +982,10 @@ impl ObjectLodSettings {
             ceiling
         };
         let cull = (extent.max(0.0) * self.factor).clamp(self.min_distance.min(max), max);
+        let fade = self.fade.min(cull * Self::FADE_SHARE);
         bevy::camera::visibility::VisibilityRange {
             start_margin: 0.0..0.0,
-            end_margin: (cull - self.fade).max(0.0)..cull,
+            end_margin: cull - fade..cull,
             use_aabb: false,
         }
     }

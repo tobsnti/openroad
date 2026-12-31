@@ -328,7 +328,8 @@ graphics:
   # Per-part distance LOD for map objects (props, buildings, rocks). A part
   # whose largest dimension is S stops being drawn past roughly S * factor —
   # the "constant screen size" heuristic — with `min_distance` as a floor so
-  # nothing close is ever culled, and `fade` the dither band before the cut.
+  # nothing close is ever culled, and `fade` the largest dither band before the cut
+  # (a part takes at most 15% of its own range).
   # The ceiling is always the cull distance (view.fog_cull_distance, by
   # default the fully-fogged distance), so this only trims parts the
   # whole-object fog cull was still drawing.
