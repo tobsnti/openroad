@@ -12,7 +12,7 @@
 //! tab bodies live in their own modules — #195 video, #196 audio, #197
 //! keybinds, #198 gameplay and #379 camera. All five are built.
 //!
-//! Esc-priority contract: while this window is open, Esc closes it and does
+//! Esc-priority contract: while this window is open, Esc cancels it and does
 //! nothing else — `toggle_system_window` early-returns on an open options
 //! window, and the shared `Closing`/PostUpdate teardown keeps button clicks
 //! from falling through to a move order (see `system_window.rs`).
@@ -515,18 +515,7 @@ pub(crate) fn spawn_options_window(
                                     commands.entity(entity).insert(Closing);
                                 }
                             }
-                            BottomAction::Cancel => {
-                                // `set_if_neq`-style guard: reverting an
-                                // untouched set would still flag the resource
-                                // changed and re-run every apply/persist
-                                // system for nothing.
-                                if session.is_dirty(&options) {
-                                    session.revert(&mut options);
-                                }
-                                for (entity, _) in window.iter() {
-                                    commands.entity(entity).insert(Closing);
-                                }
-                            }
+                            BottomAction::Cancel => commands.run_system_cached(cancel),
                             BottomAction::Default => {
                                 let Some(active) = window.iter().next().map(|(_, w)| w.active)
                                 else {
@@ -605,36 +594,72 @@ fn apply_active_tab(
     }
 }
 
-/// Esc closes the options window (before the Esc menu logic runs —
-/// `toggle_system_window` early-returns while this window exists).
-fn close_on_esc(
-    keys: crate::plugins::hud::focus::FocusKeys,
-    chat: Res<crate::plugins::hud::chat::model::ChatState>,
+/// Cancel, the X and Esc: puts the edits back and closes the window.
+///
+/// The original's X discards as well [F OpenVSRO, e404152d5]. Ours has to put the
+/// options back for that, because the rows write each change at once.
+fn cancel(
     window: Query<Entity, With<OptionsWindow>>,
+    mut options: ResMut<GameOptions>,
+    session: Res<OptionsEditSession>,
     mut commands: Commands,
 ) {
-    if !keys.esc() || chat.input_open {
-        return;
+    // Reverting an untouched set would still flag the resource changed and
+    // re-run every apply and persist system for nothing.
+    if session.is_dirty(&options) {
+        session.revert(&mut options);
     }
     for entity in window.iter() {
         commands.entity(entity).insert(Closing);
     }
 }
 
-fn on_close(
-    _activate: On<Activate>,
-    window: Query<Entity, With<OptionsWindow>>,
+/// Esc cancels the options window (before the Esc menu logic runs —
+/// `toggle_system_window` early-returns while this window exists).
+fn close_on_esc(
+    keys: crate::plugins::hud::focus::FocusKeys,
+    chat: Res<crate::plugins::hud::chat::model::ChatState>,
+    window: Query<(), With<OptionsWindow>>,
     mut commands: Commands,
 ) {
-    for entity in window.iter() {
-        commands.entity(entity).insert(Closing);
+    if !keys.esc() || chat.input_open || window.is_empty() {
+        return;
     }
+    commands.run_system_cached(cancel);
+}
+
+fn on_close(_activate: On<Activate>, mut commands: Commands) {
+    commands.run_system_cached(cancel);
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
     use crate::plugins::settings::extras::Extra;
+
+    /// The rows write each change at once, so a window that only closed on the X
+    /// kept what the player did not confirm.
+    #[test]
+    fn the_x_puts_the_edits_back_and_closes() {
+        let mut app = App::new();
+        let confirmed = GameOptions::default();
+        let mut session = OptionsEditSession::default();
+        session.begin(&confirmed);
+        app.insert_resource(session).insert_resource(confirmed);
+        let window = app.world_mut().spawn(OptionsWindow::default()).id();
+        let entity = app.world_mut().spawn_empty().observe(on_close).id();
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .audio
+            .bgm_volume = 7;
+
+        app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
+
+        let options = app.world().resource::<GameOptions>();
+        assert_eq!(options.audio, AudioOptions::default());
+        assert!(app.world().get::<Closing>(window).is_some());
+    }
 
     /// The title and the footer take their size from the two blocks this file
     /// already transcribes: `GDR_OPTION:CIFOption` and
