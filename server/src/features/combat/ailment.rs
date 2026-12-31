@@ -10,10 +10,11 @@
 
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
-    Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, StateBoard, StateSlot,
-    BARS_SOURCE_AILMENT,
+    Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, SelectEntityRequest,
+    SelectEntityResponse, StateBoard, StateSlot, BARS_SOURCE_AILMENT,
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
@@ -37,6 +38,16 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Ailments>();
     r.timer(Stage::Combat, step);
     r.boosts(weakened);
+    r.roots(rooted);
+    r.bars_request::<SelectEntityRequest>(|world, uid, request| {
+        let refused = SelectEntityResponse {
+            result: 2,
+            unique_id: 0,
+            tail: Bytes::from_static(&[FEARED]),
+        };
+        let fears = fears(world, uid, request.unique_id);
+        fears.then(|| vec![Packet::SelectEntityResponse(refused)])
+    });
     r.dimension("restraint", |world, uid| motion(world, uid).unwrap_or(0));
     r.look(shows);
     r.companion_look(shows);
@@ -61,6 +72,9 @@ fn shows(world: &World, uid: u32, shown: &mut SpawnedEntity) {
         state.hwan_speed = 100.0 * pace.lasts;
     }
 }
+
+/// Why a character cannot pick whom it fears (0xB045) [F OpenVSRO, e404152d5].
+const FEARED: u8 = 3;
 
 /// The motions of who is frozen or thaws, of who is stunned and of who sleeps, by their numbers
 /// in 0x3015 and in the dimension `restraint` of `server/data/msgfilter.tsv`.
@@ -117,10 +131,10 @@ enum Effect {
     /// Any state comes onto it more often, by its value in percent, and as if it had one more
     /// level ([`bring`]).
     Sickens,
-    /// Of the most HP or MP it can have, this value, it has less, by its value in percent, and
-    /// it regains less by its second one. Every [`TICK`] it loses a part of what is left of
-    /// them, by its third one ([`drain`]).
-    Drains(Value),
+    /// The first value is the most HP or MP it can have, of which it has less, by its value in
+    /// percent, and the second one what it regains of them, less by its second one. Every
+    /// [`TICK`] it loses a part of the most it can have now, by its third one ([`drain`]).
+    Drains([Value; 2]),
     /// It has less of this defense, by its value, but at most by [`spare`].
     Lowers(Value),
     /// Its hits deal less, by its value in percent.
@@ -217,7 +231,7 @@ static KINDS: [Kind; 21] = [
         ailment: Ailment::ShortSight,
         resist: |monster| monster.myopia,
         runs: Runs::Level,
-        effect: Effect::Loses(Value::Reach),
+        effect: Effect::Loses(Value::Range),
     },
     Kind {
         key: "bl",
@@ -280,14 +294,14 @@ static KINDS: [Kind; 21] = [
         ailment: Ailment::Panic,
         resist: |monster| monster.panic,
         runs: Runs::Level,
-        effect: Effect::Drains(Value::MaxHp),
+        effect: Effect::Drains([Value::MaxHp, Value::HpRegained]),
     },
     Kind {
         key: "csmp",
         ailment: Ailment::Combustion,
         resist: |monster| monster.combustion,
         runs: Runs::Level,
-        effect: Effect::Drains(Value::MaxMp),
+        effect: Effect::Drains([Value::MaxMp, Value::MpRegained]),
     },
 ];
 
@@ -498,25 +512,30 @@ pub(super) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Ailments>().counters.remove(&uid);
 }
 
-/// `struck` hits took HP off `uid`, or off the mount under it: if that is stunned, each may
-/// wake it.
-pub(super) fn rouse(world: &mut World, uid: u32, struck: u32) {
+/// Hits came upon `uid`, or on the mount under it, `struck` of them unblocked. Any wakes who
+/// sleeps, each unblocked one may wake who is stunned, and what is `magical` in them ends a root
+/// [F OpenVSRO, e404152d5].
+pub(super) fn rouse(world: &mut World, uid: u32, struck: u32, magical: bool) {
     let uid = world.mover(uid);
-    if !stunned(world, uid) || !draws(world, (uid, "wakes"), WAKES, struck) {
-        return;
-    }
+    let wakes = stunned(world, uid) && draws(world, (uid, "wakes"), WAKES, struck);
     let now = world.steps();
-    let sufferer = world.state_mut::<Ailments>().of.get_mut(&uid);
+    let Some(sufferer) = world.state_mut::<Ailments>().of.get_mut(&uid) else {
+        return;
+    };
+    let mut woken = false;
     let mut until = now;
-    // [`step`] tells that it ends.
-    for r in &mut sufferer.expect("it suffers").running {
+    // [`step`] tells of those that end.
+    for r in &mut sufferer.running {
         match r.kind.effect {
-            Effect::Stuns => r.ends = now,
-            Effect::Freezes => until = r.ends + THAW,
+            Effect::Stuns if wakes => (r.ends, woken) = (now, true),
+            Effect::Sleeps => (r.ends, woken) = (now, true),
+            Effect::Roots if magical => r.ends = now,
+            Effect::Stuns => until = until.max(r.ends),
+            Effect::Freezes => until = until.max(r.ends + THAW),
             _ => {}
         }
     }
-    if let Some(monster) = world.monster_mut(uid) {
+    if let Some(monster) = world.monster_mut(uid).filter(|_| woken) {
         monster.still_until = until;
     }
 }
@@ -680,7 +699,7 @@ fn rooted(world: &World, uid: u32) -> bool {
 }
 
 /// Whether `uid` is afraid of `other`: it neither picks nor attacks it [F OpenVSRO, e404152d5].
-pub(crate) fn fears(world: &World, uid: u32, other: u32) -> bool {
+pub(super) fn fears(world: &World, uid: u32, other: u32) -> bool {
     running(world, uid).any(|r| matches!(r.kind.effect, Effect::Scares) && r.by == other)
 }
 
@@ -724,7 +743,11 @@ fn weakened(world: &World, uid: u32) -> Boosts {
         }
         Effect::Loses(value) => Boosts::losing(value, r.values[0]),
         Effect::Blinds => Boosts::percent(Value::Hit, -(r.values[0] as f32)),
-        Effect::Drains(most) => Boosts::losing(most, r.values[0].min(99)),
+        Effect::Drains([most, regained]) => {
+            let less = Boosts::losing(most, r.values[0].min(99));
+            let regains = Boosts::losing(regained, r.values[1]);
+            [less, regains].into_iter().sum()
+        }
         Effect::Bleeds => {
             let defenses = [Value::PhyDefense, Value::MagDefense];
             let less = -(r.values[1] as f32);
@@ -828,6 +851,7 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     let takes: fn(u32, f32, u32) -> u32 = match state.kind.effect {
         Effect::Takes(takes) => takes,
         Effect::Bleeds => |damage, _, _| damage,
+        Effect::Drains([most, _]) => return drain(world, uid, most, state.values[2]),
         _ => return,
     };
     // A mount that died of another one is gone.
@@ -867,6 +891,35 @@ fn take(world: &mut World, uid: u32, state: &Running) {
         );
     } else {
         tell_hp(world, uid, BARS_SOURCE_AILMENT);
+    }
+}
+
+/// `uid`, if it still lives, loses `percent` of the most HP or MP, by `most`, that it can have
+/// now, and what it has above that, but never its last HP. No hit does so, so it counts for
+/// nobody and wakes nobody [F OpenVSRO, e404152d5].
+fn drain(world: &mut World, uid: u32, most: Value, percent: u32) {
+    if !lives(world, uid) {
+        return;
+    }
+    let left = |has: u32, most: u32| {
+        let taken = (u64::from(most) * u64::from(percent) / 100) as u32;
+        has.saturating_sub(taken).min(most)
+    };
+    if let Some(player) = world.player(uid) {
+        let c = &player.character;
+        let (max_hp, max_mp) = values::maxima(c, &world.boosts(uid));
+        let taken = match most {
+            Value::MaxHp => (c.hp - left(c.hp, max_hp), 0),
+            _ => (0, c.mp - left(c.mp, max_mp)),
+        };
+        values::consume(world, uid, taken, BARS_SOURCE_AILMENT);
+    } else if most == Value::MaxHp {
+        let most = target::most_own_hp(world, uid);
+        let hp = target::own_hp(world, uid);
+        let had = std::mem::replace(hp, left(*hp, most).max(1));
+        if had != *hp {
+            tell_hp(world, uid, BARS_SOURCE_AILMENT);
+        }
     }
 }
 

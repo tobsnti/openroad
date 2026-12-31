@@ -260,10 +260,12 @@ fn of_weapon((least, most): (f32, f32), balance: f32, percent: u32) -> u32 {
     ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
 }
 
-/// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
-/// it what changed, as 0x3057 from `source`.
+/// Adds `hp` and `mp` to `uid`'s, less what a state takes off them, up to its maxima, and tells
+/// whoever sees it what changed, as 0x3057 from `source`.
 pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     let boosts = world.boosts(uid);
+    let hp = boosts.on(Value::HpRegained, hp as f32) as u32;
+    let mp = boosts.on(Value::MpRegained, mp as f32) as u32;
     let c = &mut world.player_mut(uid).expect("a player").character;
     let (max_hp, max_mp) = maxima(c, &boosts);
     let mut flag = 0;
@@ -278,14 +280,20 @@ pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u1
     }
 }
 
-/// Takes `hp` off `uid`, but never the last, and tells whoever sees it what is left, as
-/// 0x3057 from `source`.
-pub(crate) fn consume(world: &mut World, uid: u32, hp: u32, source: u16) {
+/// Takes `hp` and `mp` off `uid`, but never its last HP, and tells whoever sees it what is
+/// left, as 0x3057 from `source`.
+pub(crate) fn consume(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     let c = &mut world.player_mut(uid).expect("a player").character;
-    let taken = hp.min(c.hp.saturating_sub(1));
-    if taken > 0 {
-        c.hp -= taken;
-        tell_bars(world, uid, source, BARS_FLAG_HP);
+    let mut flag = 0;
+    for (has, taken, bit) in [
+        (&mut c.hp, hp.min(c.hp.saturating_sub(1)), BARS_FLAG_HP),
+        (&mut c.mp, mp.min(c.mp), BARS_FLAG_MP),
+    ] {
+        *has -= taken;
+        flag |= if taken > 0 { bit } else { 0 };
+    }
+    if flag != 0 {
+        tell_bars(world, uid, source, flag);
     }
 }
 

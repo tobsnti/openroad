@@ -32,7 +32,7 @@ use crate::world::{SessionId, World};
 
 /// Red and Blue, foes 5 units apart who can use the imbue `line`, which is the skill: the
 /// world, their sessions and uids, and the skill.
-fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
+pub(super) fn foes(line: &str) -> (World, [(SessionId, u32); 2], u32) {
     let (world, cast, imbue) = camps(line, &[RED, BLUE]);
     (world, [cast[0], cast[1]], imbue)
 }

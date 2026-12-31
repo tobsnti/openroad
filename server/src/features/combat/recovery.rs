@@ -24,8 +24,9 @@ use packets::agent::ingame::BARS_SOURCE_REGEN;
 use sro_textdata::itemdata::Waiting;
 
 use super::ailment;
-use super::attack::numb;
+use super::attack::{numb, tell_hp};
 use super::blow::guard_strikes;
+use super::target::{most_own_hp, own_hp};
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
 use crate::refdata::{Cure, EUROPE};
@@ -192,7 +193,7 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: Waiting) {
         waits::begin(world, uid, kind, reuse_ms(at_once, european));
     }
     if ailment::zombie(world, uid) {
-        values::consume(world, uid, hp, SOURCE_POTION);
+        values::consume(world, uid, (hp, 0), SOURCE_POTION);
         heal(world, uid, (0, mp), SOURCE_POTION);
         return;
     }
@@ -200,6 +201,16 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: Waiting) {
     let hp = on_hp.add(hp, at_once, lacking.0);
     let mp = on_mp.add(mp, at_once, lacking.1);
     heal(world, uid, (hp, mp), SOURCE_POTION);
+}
+
+/// `uid`, which is no character, gets `hp` back, less what a state takes off them, up to the
+/// most it can have now, and who has selected it is told (0x3057 from `source`).
+pub(crate) fn mend(world: &mut World, uid: u32, hp: u32, source: u16) {
+    let regained = world.boosts(uid).on(Value::HpRegained, hp as f32) as u32;
+    let most = most_own_hp(world, uid);
+    let has = own_hp(world, uid);
+    *has = has.saturating_add(regained).min(most);
+    tell_hp(world, uid, source);
 }
 
 /// The character or COS `uid` was given the pill `ref_id`.

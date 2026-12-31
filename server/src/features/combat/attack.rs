@@ -52,7 +52,7 @@ use super::stance;
 use super::target;
 use super::wall;
 use super::wear;
-use crate::boosts::Imbue;
+use crate::boosts::{Imbue, Value};
 use crate::casting;
 use crate::features::buff::api as buff;
 use crate::features::movement::api::{approach, halt};
@@ -532,6 +532,7 @@ fn attack(world: &mut World, uid: u32) {
         return;
     }
     let reach = batter::reach(world, uid, attack.target, reach);
+    let reach = world.boosts(uid).on(Value::Range, reach);
     // Between the centres, so past both bodies [F OpenVSRO, e404152d5].
     let far = target.map(|(at, bodies)| (at, reach + bodies));
     let far = far.filter(|&(at, reach)| distance(here, at) > reach);
@@ -1067,8 +1068,9 @@ fn strike(
     let mut toll = Toll::new(dealt, &hits, shares, skill, had);
     toll.back = back;
     let struck = toll.counted.struck;
-    if dealt > 0 {
-        ailment::rouse(world, target, struck);
+    if walled.is_none() || dealt > 0 {
+        let magical = skill.magical || parts.len() > 1;
+        ailment::rouse(world, target, struck, dealt > 0 && magical);
     }
     let imbue = imbue.map(|imbue| imbue.skill);
     for skill in imbue.into_iter().chain([skill.cast.skill]) {

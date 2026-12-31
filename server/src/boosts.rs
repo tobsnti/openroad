@@ -27,6 +27,8 @@ pub enum Value {
     Parry,
     /// How far the weapon reaches, for an attack whose own row does not say.
     Reach,
+    /// How far all reaches that it attacks with or casts on another.
+    Range,
     /// The percent the damage of a hit grows by.
     PhyDamage,
     MagDamage,
@@ -45,9 +47,12 @@ pub enum Value {
     /// The most HP and MP the character can have.
     MaxHp,
     MaxMp,
-    /// How much of these it regains.
+    /// How much of these it regains by itself.
     HpRegen,
     MpRegen,
+    /// What it gets of the HP and MP that anything gives it.
+    HpRegained,
+    MpRegained,
     /// The percent by which the HP and MP grow that its heals give, but for what they
     /// have of its weapon.
     HealHp,
@@ -375,6 +380,11 @@ impl Boosts {
         let mut boosts = Boosts::default();
         boosts.lost[value as usize] = percent.min(100) as f32;
         boosts
+    }
+
+    /// The percent of `value` that is lost.
+    pub fn lost(&self, value: Value) -> u32 {
+        self.lost[value as usize] as u32
     }
 
     /// Whom they slow down is faster by `percent` of what that leaves them.

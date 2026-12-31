@@ -365,8 +365,11 @@ impl World {
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
     /// `speed`, facing there; the clients that know it are told where (0xB021),
     /// as for a character (4417 of 18164 monster moves carry no start position)
-    /// [V capture, peer vSRO]. False when there is no such monster.
+    /// [V capture, peer vSRO]. False when there is no such monster, or if it is rooted.
     pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
+        if self.rooted(uid) {
+            return false;
+        }
         let Some(monster) = self.monsters.get_mut(&uid) else {
             return false;
         };

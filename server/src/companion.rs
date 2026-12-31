@@ -156,8 +156,12 @@ impl World {
 
     /// The companion `uid` runs to `goal` at `speed`, or up to the first wall on
     /// the way. Whoever sees it is told a new speed (0x30D0) and the whole way, as
-    /// with a monster. At a wall it stands until there is a way.
+    /// with a monster. At a wall it stands until there is a way, and it goes nowhere while it
+    /// is rooted.
     pub(crate) fn send_companion(&mut self, uid: u32, goal: Point, speed: f32) {
+        if self.rooted(uid) {
+            return;
+        }
         let companion = self.companion(uid).expect("whoever sends one has it");
         let ground = &self.refdata().ground;
         let at = ground.place(companion.walk, companion.position);
