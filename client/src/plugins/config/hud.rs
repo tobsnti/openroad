@@ -146,11 +146,7 @@ pub struct HudSettings {
     /// and fades it out from that moment, linearly over 4 s, with no hold
     /// [F OpenVSRO, e404152d5: CIFUnderBar::ShowQuickSlotHighlight,
     /// CTextBoard::SetFadeElapsed]. `0` disarms as soon as the fade completes;
-    /// a negative value is refused in favour of the default.
-    ///
-    /// Note this is not purely cosmetic: arming is also what a second mouse
-    /// press casts from, so once it expires a click on that slot arms again
-    /// rather than firing. Ring and behaviour deliberately expire together.
+    /// a negative value keeps the ring.
     pub quickslot_arm_hold_seconds: f32,
     /// Seconds the arm indicator takes to fade out once
     /// [`Self::quickslot_arm_hold_seconds`] has elapsed: 4 in the original (see

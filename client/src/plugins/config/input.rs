@@ -43,6 +43,9 @@ pub struct InputSettings {
     /// A style key: the original ends at 150 [F OpenVSRO, e404152d5]. 400 is
     /// ours, to see a whole siege or a large monster at once.
     pub camera_farthest: f32,
+    /// A left click uses a quickslot, as a right click does. A style key: the original's
+    /// left button only drags what is on it [F OpenVSRO, e404152d5].
+    pub left_click_uses_slot: bool,
 }
 
 impl Default for InputSettings {
@@ -52,6 +55,7 @@ impl Default for InputSettings {
             camera_sensitivity: 1.0,
             camera_invert_y: false,
             camera_farthest: 400.0,
+            left_click_uses_slot: true,
         }
     }
 }

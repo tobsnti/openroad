@@ -49,6 +49,8 @@ hud:
 input:
   # the wheel lets the camera go this far
   camera_farthest: 400.0
+  # a left click uses a quickslot, too
+  left_click_uses_slot: true
 audio:
   # the sound goes on without the focus
   in_background: full
