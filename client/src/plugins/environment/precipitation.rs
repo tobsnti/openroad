@@ -27,6 +27,7 @@ use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::effects::material::SroEffectMaterial;
 use crate::plugins::hud::layer;
 use crate::plugins::player::Player;
+use crate::plugins::presence::Presence;
 use crate::plugins::settings::options::GameOptions;
 use crate::scenes::SceneState;
 
@@ -96,6 +97,10 @@ const DEPTH: f32 = 60.0;
 
 /// How far the nine of one are apart.
 const APART: f32 = 50.0;
+
+/// The intensity in the storm that a creature brings, whatever the server's is. There is no
+/// lightning in it, unless it rains anyway.
+const STORM: u8 = 10;
 
 /// How long the intensity takes to follow the server's.
 const FOLLOWS: f32 = 5.0;
@@ -273,7 +278,7 @@ fn set_up(
 
 fn fall(
     time: Res<Time>,
-    weather: Res<Weather>,
+    (weather, presence): (Res<Weather>, Res<Presence>),
     dungeon: Option<Res<ActiveDungeon>>,
     players: Query<&GlobalTransform, With<Player>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
@@ -288,13 +293,16 @@ fn fall(
         return;
     };
     let dt = time.delta_secs();
-    *intensity += (f32::from(weather.intensity) - *intensity) * (dt / FOLLOWS).min(1.0);
+    let storm = presence.storm;
+    let there = if storm { STORM } else { weather.intensity };
+    *intensity += (f32::from(there) - *intensity) * (dt / FOLLOWS).min(1.0);
     let focus = player.translation();
     for (mut falling, mut place, mut visibility) in &mut all {
         if dungeon.is_some() {
             falling.bits.clear();
         } else {
-            let comes = falling.kind.weather == weather.kind;
+            let kind = falling.kind.weather;
+            let comes = kind == weather.kind || storm && kind == WEATHER_RAIN;
             let intensity = if comes { *intensity } else { 0.0 };
             // Only drops leave rings.
             let mut water = Vec::new();

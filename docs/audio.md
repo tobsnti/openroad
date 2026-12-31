@@ -114,7 +114,9 @@ sounds like (`assets/textdata/zonesound.rs`,
 - Music (`zone_bgm.rs`): the zone's track from `Music.pk2` on the music channel. It
   is keyed by the zone's name, so a step into the next sector of the same zone keeps
   the track, and a new zone swaps it. A zone without a track keeps the one that
-  plays, and says so once in the log.
+  plays, and says so once in the log. A creature can bring the music of its fight, as
+  the Roc does: it plays as long as he is in sight (`presence.rs`), and then the zone's
+  track begins anew.
 - Ambience (`zone_ambience.rs`): the zone's day or night list on the environment
   channel. An entry `0~0` is a bed that loops; any other range `a~b` is a one-shot
   every `a` to `b` seconds. Day and night come from the world clock the sky uses. A
@@ -163,7 +165,7 @@ once, and the nearest have the voices (`MAX_ANIMATION_SOUNDS`). The decision and
 | `audio_events` | A row's volume scales the channel; a muted row starts no one-shot and a paused loop; a handle without a row is silent; both clicks and all three repairs can be picked; the level-up rows agree; the warning beeps once per drop of each gauge; weapon classes and job suits find their equip row. |
 | `animation_sounds::tracks` | A track plays at the clip's start and once per lap; a player's step sounds like the ground, his blow like the weapon, the skill or the berserk, a monster like its kind and its attack; a row rests for everybody; a giant is heard from farther away; the lobby is silent. |
 | `animation_sounds` | A sound is full up to 100 units and 30 dB down at 300, and none starts from there on but what carries farther; what is on the right is heard on the right; the mixer leaves the level to the distance; the ear is at the character and looks with the camera; a skill keeps its voice while who uses it is there; the nearest sounds have the voices. |
-| `zone_bgm` | A step inside a zone keeps the track, a new zone swaps it; a zone without a track keeps the music. |
+| `zone_bgm` | A step inside a zone keeps the track, a new zone swaps it; a zone without a track keeps the music. The music of a fight is heard as long as who brings it is there. |
 | `zone_ambience` | A bed is never scheduled; a ranged entry is due only inside its window; a new zone and the dawn rebuild, a step does not; day and night follow the sun; a muted environment pauses the bed and drops the one-shots. |
 | `options_audio` | Three channels and no voice channel; each reads and writes its own field; muting one leaves the others playing; the master is a fourth group without a mute. |
 | `combat::hit_sounds` | A player sounds like what it strikes with, a monster like its kind and its attack; a shield and a wall are heard at who is hit; a blow on many is heard once. |

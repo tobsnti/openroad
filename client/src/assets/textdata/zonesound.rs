@@ -104,15 +104,18 @@ pub struct ZoneSound {
     pub night: Vec<Ambient>,
 }
 
+/// Asset path of a track in the mounted `music://` source. PK2 lookups are case-insensitive;
+/// the archive stores the tracks lowercase.
+pub fn music_path(track: &str) -> String {
+    format!("music://{}", track.to_lowercase())
+}
+
 // Read by the playback half (#771); the loader itself only builds the table.
 #[allow(dead_code)]
 impl ZoneSound {
-    /// Asset path of the BGM track in the mounted `music://` source. PK2
-    /// lookups are case-insensitive; the archive stores the tracks lowercase.
+    /// Asset path of the BGM track.
     pub fn bgm_asset_path(&self) -> Option<String> {
-        self.bgm
-            .as_ref()
-            .map(|f| format!("music://{}", f.to_lowercase()))
+        self.bgm.as_deref().map(music_path)
     }
 
     pub fn ambients(&self, when: TimeOfDay) -> &[Ambient] {
