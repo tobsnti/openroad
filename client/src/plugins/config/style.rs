@@ -187,6 +187,8 @@ mod tests {
             assert!(config.hud.window_fades, "{name}");
             assert_eq!(config.input.camera_farthest, 400.0, "{name}");
             assert!(config.hud.target_percent, "{name}");
+            assert!(config.hud.buff_time, "{name}");
+            assert!(config.hud.spread_stall_titles, "{name}");
             assert!(config.hud.window_snap, "{name}");
             assert!(config.hud.raise_on_click, "{name}");
             assert!(!config.hud.toast_original_warning_color, "{name}");
@@ -259,6 +261,8 @@ mod tests {
         assert!(!config.hud.window_fades);
         assert_eq!(config.input.camera_farthest, 150.0);
         assert!(!config.hud.target_percent);
+        assert!(!config.hud.buff_time);
+        assert!(!config.hud.spread_stall_titles);
         assert!(!config.hud.window_snap);
         assert!(!config.hud.raise_on_click);
         assert!(config.hud.toast_original_warning_color);

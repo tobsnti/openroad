@@ -78,6 +78,14 @@ pub struct BuffInstance {
     pub partner: Option<Partner>,
 }
 
+impl BuffInstance {
+    /// `None` for a buff without an end of its own.
+    pub fn seconds_left(&self) -> Option<f32> {
+        let is_endless = self.timer.duration().as_secs_f32() == PERMANENT_BUFF_SECS;
+        (!is_endless).then(|| self.timer.remaining_secs())
+    }
+}
+
 /// What a link holds: a character, or a trap, which has no name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Partner {
@@ -389,7 +397,7 @@ pub(crate) fn push_buff_instance(
 /// (`packet_dump/0x3206.log`, 20898000…256516000 ms = 5.80 h…71.25 h) exactly
 /// one sits within 1% of 24 h. It now only covers the gap until a refresh
 /// arrives.
-const PERMANENT_BUFF_SECS: f32 = 24.0 * 3600.0;
+pub const PERMANENT_BUFF_SECS: f32 = 24.0 * 3600.0;
 
 /// A buff's time, from its 0x3206 or its row, as Timer seconds.
 ///
