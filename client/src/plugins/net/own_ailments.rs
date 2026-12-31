@@ -116,8 +116,8 @@ const OVER: &str = "UIIT_MSG_STATE_SKILL_CURSING_RELEASE_";
 const NAME: &str = "PARAM_";
 const EFFECT: &str = "DE_UIIT_MSG_STATE_SKILL_CURSING_";
 
-/// How `textuisystem.txt` calls an ailment [F OpenVSRO, e404152d5].
-fn key_part(ailment: Ailment) -> &'static str {
+/// How `textuisystem.txt` and `skilleffect.txt` call an ailment [F OpenVSRO, e404152d5].
+pub(crate) fn key_part(ailment: Ailment) -> &'static str {
     match ailment {
         Ailment::Freezing => "FZ",
         Ailment::Frostbite => "FB",

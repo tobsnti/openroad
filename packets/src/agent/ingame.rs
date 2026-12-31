@@ -852,62 +852,6 @@ impl Ailment {
         }
     }
 
-    /// The archive's own name for this ailment's authored debuff effect, as
-    /// `battle/status_bad_<name>.efp`.
-    ///
-    /// **Every name below is a real file**, enumerated from the user's
-    /// `Particles.pk2` (26 `battle/status_bad_*` entries). Six are additionally
-    /// corroborated by the matching `status_cure_*` set documented in
-    /// `docs/re/notes/item-use.md` (`blind`, `burn`, `eshock`, `frostbite`,
-    /// `poison`, `zombie`).
-    ///
-    /// The bit → file pairing is an inference over two independent naming
-    /// schemes (the SPEC enum's English names vs. the artists' filenames) and
-    /// is **not capture-verified for any bit except Burn**. Where the pairing
-    /// is not obvious it returns `None` and that ailment plays no effect —
-    /// borrowing a neighbouring file's art would be exactly the unsourced
-    /// invention ADR-0009 forbids. Unpaired files, kept here so the next person
-    /// does not re-derive the list: `control`, `hide`, `temptation`,
-    /// `dark_blaze`, `dark_toxin`, the `_off` counterparts (`icing_off`,
-    /// `stone_off` — almost certainly the *removal* animations) and the `_b`/
-    /// `_m` icing size variants. A parallel `monster/status_bad_*` set exists
-    /// for 8 of these; which set the original picks per entity kind is UNKNOWN,
-    /// so only `battle/` is used.
-    pub fn archive_name(self) -> Option<&'static str> {
-        Some(match self {
-            // "icing" is the archive's freeze family; frostbite is its own
-            // file, matching the enum's two distinct cold states.
-            Ailment::Freezing => "icing_on",
-            Ailment::Frostbite => "frostbite",
-            Ailment::ElectricShock => "eshock",
-            Ailment::Burn => "burn",
-            Ailment::Poison => "poison",
-            Ailment::Zombie => "zombie",
-            Ailment::Sleep => "sleep",
-            Ailment::Bind => "root",
-            Ailment::Dull => "blunt",
-            Ailment::ShortSight => "myopia",
-            Ailment::Bleed => "bleeding",
-            Ailment::Petrify => "stone_on",
-            Ailment::Darkness => "blind",
-            Ailment::Stun => "stun",
-            Ailment::Disease => "disease",
-            Ailment::Confusion => "confusion",
-            // The icon set has a separate `s_fear_icon` AND `s_panic_icon`, so
-            // this file is not the one of Fear.
-            Ailment::Panic => "panic",
-            // No `status_bad_` file reads as fear, as one of the four curses of
-            // values, as combustion or as a bomb.
-            Ailment::Fear
-            | Ailment::Decay
-            | Ailment::Weaken
-            | Ailment::Impotent
-            | Ailment::Division
-            | Ailment::Combustion
-            | Ailment::TimeBomb => return None,
-        })
-    }
-
     /// The authored HUD icon for this ailment, under `icon/StateOdd/`.
     ///
     /// **Every name is a real file**, enumerated from the user's `Media.pk2`,

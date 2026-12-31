@@ -25,8 +25,6 @@ fn ailment_pulse(ailment: Ailment) -> Option<Pulse> {
         Ailment::Burn => ([[255, 80, 80], [255, 144, 32]], 1.0),
         Ailment::Poison => ([[28, 50, 16], [64, 91, 45]], 1.0),
         Ailment::Zombie => ([[104, 80, 255], [80, 48, 154]], 1.0),
-        // The row `PARAM_STONE` of `skilleffect.txt`.
-        Ailment::Petrify => ([[89, 89, 89], [74, 69, 42]], 2.0),
         _ => return None,
     };
     let colors = colors.map(|color| color.map(f32::from));
