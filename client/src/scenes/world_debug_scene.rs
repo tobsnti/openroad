@@ -25,7 +25,7 @@ use bevy::light::light_consts;
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::time::common_conditions::on_timer;
-use bevy::window::{Window, WindowPlugin};
+use bevy::window::{PresentMode, Window, WindowPlugin};
 use bevy_asset_loader::prelude::{
     ConfigureLoadingState, LoadingState, LoadingStateAppExt, LoadingStateConfig,
 };
@@ -66,7 +66,8 @@ pub fn run_terrain_benchmark(
     assets_dir: PathBuf,
 ) -> AppExit {
     let material_defaults = config.graphics.to_material_defaults();
-    let present_mode = config.window_settings.present_mode.to_present_mode();
+    // a benchmark: VSync would make it measure the display
+    let present_mode = PresentMode::Immediate;
     let desired_maximum_frame_latency = config.window_settings.frame_latency();
     // the same draw-path choice the full client makes in MapPlugin
     let terrain_pipeline = config.graphics.terrain.pipeline;

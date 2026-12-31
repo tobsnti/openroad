@@ -436,6 +436,7 @@ fn main() -> AppExit {
             .unwrap_or_default(),
     )
     .unwrap_or_else(|error| start_error::leave(error));
+    config.window_settings.uncapped = plugins::config::window::uncapped_run();
     // The options window's saved graphics rows outrank config.yaml (as the
     // original's options file does), and some are read only while the app is
     // built (the sampler, the sheen materials): lay them over it now, not on
@@ -475,7 +476,7 @@ fn main() -> AppExit {
     // read by the spawn path when it builds rim/sheen material variants
     // (`SroMaterialVariants`)
     let material_defaults = config.graphics.to_material_defaults();
-    let present_mode = config.window_settings.present_mode.to_present_mode();
+    let present_mode = config.window_settings.present_mode();
     let desired_maximum_frame_latency = config.window_settings.frame_latency();
     let render = render_plugin(
         &config.graphics,
@@ -540,9 +541,7 @@ fn main() -> AppExit {
                 })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        // Both come from `window_settings` and both default to
-                        // what this shipped with (Immediate, and wgpu's own
-                        // swapchain depth). They live here rather than in the
+                        // Both come from `window_settings`. They live here rather than in the
                         // window plugin's later apply because bevy reads
                         // `desired_maximum_frame_latency` once, when it creates
                         // the surface -- setting it afterwards is silently

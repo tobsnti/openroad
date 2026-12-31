@@ -54,14 +54,13 @@ window_settings:
   # How finished frames reach the display - this is the VSync switch, and it
   # applies live.
   #
-  #   immediate     present as soon as a frame is ready; may tear. The default,
-  #                 and the only mode that reports a true throughput number,
-  #                 which is why every reading in docs/perf-baselines.md uses it.
+  #   immediate     present as soon as a frame is ready; may tear. The only mode
+  #                 that reports a true throughput number.
   #   fifo          wait for vblank. Ordinary VSync.
   #   fifo_relaxed  like fifo, but a late frame presents immediately instead of
   #                 waiting for the next refresh - less stutter, some tearing.
   #   mailbox       replace the queued frame instead of blocking.
-  #   auto_vsync    fifo_relaxed if available, else fifo.
+  #   auto_vsync    fifo_relaxed if available, else fifo. The default.
   #   auto_no_vsync immediate, else mailbox, else fifo.
   #
   # NOTE: this is a request, not a guarantee. Bevy falls back when the surface
@@ -69,7 +68,7 @@ window_settings:
   # info line ("PresentMode Immediate requested but not available"). The auto_*
   # modes fall back without a line. Behaviour tells too: on a 75 Hz display,
   # fifo caps the frame at 13.33 ms and immediate does not.
-  present_mode: immediate
+  # present_mode: auto_vsync
   # Swapchain depth: how many frames the GPU may have in flight before the
   # renderer must wait for one to finish presenting. Unset uses the driver
   # default (2).
@@ -90,9 +89,10 @@ window_settings:
   # sleep at the end of each frame, so it works with every present_mode.
   # unfocused_fps_limit applies while the window is in the background (0 =
   # the engine's own ~60 Hz background rate).
-  # Both apply live. Leave them 0 while measuring (docs/perf-remote.md).
+  # Both apply live. To measure, start with OPENROAD_UNCAPPED=1, which switches
+  # VSync and both caps off for that run (docs/perf-remote.md).
   fps_limit: 0
-  unfocused_fps_limit: 0
+  # unfocused_fps_limit: 30
 # How the client looks: modern | original.
 #
 #   modern    our own look, the default: rim light, tonemapping, soft shores,

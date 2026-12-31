@@ -126,7 +126,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                `unfocused_fps_limit` are live via \
                frame_pacing::apply_frame_pacing, and `present_mode` (VSync) \
                via config::window::apply_present_mode, kept out of the \
-               WindowIntent so a VSync change never re-asserts the size",
+               WindowIntent so a VSync change never re-asserts the size. \
+               `OPENROAD_UNCAPPED=1` switches all three off for the run",
     },
     SettingsGroup {
         field: "style",

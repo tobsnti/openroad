@@ -88,6 +88,12 @@ fn log_startup_config(config: Res<ClientConfig>) {
         "style: {}; keys set in config.yaml override it",
         config.style.name()
     );
+    let window = &config.window_settings;
+    let (focused, unfocused) = window.fps_caps();
+    info!(
+        "frame rate: present mode {:?}, cap {focused} fps, {unfocused} in the background (0 = none)",
+        window.present_mode()
+    );
     if let Some(preset) = &config.graphics.resolved_preset {
         info!(
             "graphics preset: {} (requested {}; {}); keys set in config.yaml override it",
