@@ -285,8 +285,7 @@ Until a size is chosen, the pane shows the size the window has.
 
 | Symptom | Cause |
 |---|---|
-| Exits immediately, message about a PK2 key | no `pk2:` block in `config.yaml` and no `SRO_PK2_KEY`/`SRO_PK2_SALT` |
-| `failed to open archive …` | one of the five PK2 files is missing from the folder it resolved to |
+| A small window "OpenRoad cannot start" | `config.yaml`, one of the five PK2 files or the key is missing or does not fit; the window says which, where it looked and what to do |
 | Loading screen forever, log says `Path not found: …/assets/fonts/…` | started from a directory that has no `assets/` — `cd` into the unzipped folder |
 | `internal error: entered unreachable code` | a `config.yaml` from an older version; start again from `config.example.yaml` |
 | Starts, but a few frames per second | no working Vulkan driver, so rendering fell back to the CPU |

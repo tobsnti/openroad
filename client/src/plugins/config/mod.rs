@@ -13,6 +13,7 @@ use bevy::app::App;
 use bevy::prelude::*;
 use config::Config;
 use serde::Deserialize;
+use sro_formats::pk2::CONFIG_FILE;
 use std::panic::AssertUnwindSafe;
 
 use crate::plugins::config::chat::ChatSettings;
@@ -26,6 +27,7 @@ use crate::plugins::config::network::NetworkSettings;
 use crate::plugins::config::scene::SceneSettings;
 use crate::plugins::config::selection::SelectionSettings;
 use crate::plugins::config::window::WindowSettings;
+use crate::start_error::StartError;
 
 pub mod chat;
 pub mod combat;
@@ -200,17 +202,29 @@ impl ClientConfig {
     /// through an apply system: their layers are merged while the file is read,
     /// and they decide values nothing re-reads later (the requested wgpu
     /// features, the image sampler).
-    pub fn load(saved: SavedLayers) -> Self {
-        // A readable message, not a bare `unwrap`: this runs before the window
-        // exists, so this string is the only thing a user with a broken
-        // `config.yaml` ever sees (#539).
-        let loaded =
-            Self::from_file_with_preset("config", gpu_probe::probe, gpu_probe::host(), saved);
-        loaded.unwrap_or_else(|err| {
-            panic!(
-                "failed to load config.yaml: {err}\nsee config.example.yaml for the expected shape"
-            )
-        })
+    pub fn load(saved: SavedLayers) -> Result<Self, StartError> {
+        Self::from_file_with_preset("config", gpu_probe::probe, gpu_probe::host(), saved).map_err(
+            |why| {
+                let file = std::path::absolute(CONFIG_FILE).unwrap_or_else(|_| CONFIG_FILE.into());
+                let (what, help) = if file.exists() {
+                    (
+                        format!("{CONFIG_FILE} cannot be read: {why}"),
+                        "Compare it with config.example.yaml, which shows the expected shape.",
+                    )
+                } else {
+                    (
+                        format!("There is no {CONFIG_FILE}."),
+                        "Copy config.example.yaml to config.yaml, fill it in, and start the \
+                         client from the folder that holds it.",
+                    )
+                };
+                StartError {
+                    what,
+                    looked_in: file,
+                    help: help.into(),
+                }
+            },
+        )
     }
 
     /// Load and deserialize one config file (name without extension, as

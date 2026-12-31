@@ -86,7 +86,7 @@ impl Header {
 
         for i in 0..3 {
             if encrypted_checksum[i] != self.checksum[i] {
-                return Err(InvalidHeader("Checksum is invalid"));
+                return Err(Error::WrongKey);
             }
         }
 
