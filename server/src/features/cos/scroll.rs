@@ -65,8 +65,10 @@ pub(super) fn may_call(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> 
 }
 
 /// The character `uid` used the scroll `ref_id`: it is in the saddle of what that
-/// calls, which is unhurt. An attack that has not hit yet is broken off [U].
+/// calls, which is unhurt. An attack that has not hit yet is broken off [U]. Who goes about as
+/// somebody else is itself again [F OpenVSRO, e404152d5].
 fn call(world: &mut World, uid: u32, ref_id: u32) {
+    world.unmask(uid);
     let called = called(world, uid, ref_id).expect("it was asked whether the scroll calls");
     let model = world.refdata().mount(called);
     let hp = model.expect("a scroll calls a mount's model").max_hp;

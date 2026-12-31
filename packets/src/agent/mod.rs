@@ -8,6 +8,7 @@ pub mod character_data;
 pub mod chat;
 pub mod consignment;
 pub(crate) mod cursor;
+pub mod disguise;
 pub mod entity_spawn;
 pub mod exchange;
 pub mod flagwar;
@@ -68,6 +69,7 @@ pub mod prelude {
     pub use crate::agent::character_data::ClientSettingsSave;
     pub use crate::agent::chat::*;
     pub use crate::agent::consignment::*;
+    pub use crate::agent::disguise::*;
     pub use crate::agent::exchange::*;
     pub use crate::agent::flagwar::*;
     pub use crate::agent::friend::*;

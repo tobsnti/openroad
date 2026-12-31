@@ -21,7 +21,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{ground, hidden, music, scroll, trace, wall};
+use super::{disguise, ground, hidden, music, scroll, trace, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
@@ -137,21 +137,29 @@ pub(super) fn all(world: &World) -> impl Iterator<Item = (u32, &Active)> {
     running.flat_map(|(uid, buffs)| buffs.iter().map(|b| (*uid, b)))
 }
 
-/// The buff `id` as `uid` casts it, if they learned it or their devil's spirit lends it.
+/// The buff `id` as `uid` casts it, if they learned it or their devil's spirit lends it. One for
+/// a target whose row names no range reaches as far as their weapon [F OpenVSRO, e404152d5].
 pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
     let (c, refdata) = (&world.player(uid)?.character, world.refdata());
     let learned = refdata.learned_buff(&c.skills, id);
-    learned.or_else(|| refdata.learned_buff(spirit::skills(c, refdata), id))
+    let lent = || refdata.learned_buff(spirit::skills(c, refdata), id);
+    let mut buff = learned.or_else(lent)?;
+    if buff.targeted && buff.reach == 0.0 {
+        buff.reach = refdata.reach(values::weapon(c), &world.boosts(uid));
+    }
+    Some(buff)
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
-/// ([`casting::refusal`]), one that hides ([`hidden::refusal`]), a dance without a song
+/// ([`casting::refusal`]), one that hides ([`hidden::refusal`]) or makes it look like somebody
+/// else ([`disguise::refusal`]), a dance without a song
 /// ([`music::refusal`]), a wall behind another ([`wall::refusal`]), and then for the buffs
 /// that run ([`place`]), as the original checks [V original server]. One for a target is
 /// [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
     let refusal = refusal.or_else(|| hidden::refusal(world, uid, buff));
+    let refusal = refusal.or_else(|| disguise::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| music::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| wall::refusal(world, uid, buff));
     let held = || tied(world, uid, buff, None).or(place(world, uid, buff).err());
@@ -159,12 +167,20 @@ pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 }
 
 /// Why `uid` may not start to cast `buff` on `target`, if it may not: it does not raise
-/// one of their level, no link may tie the two ([`tied`]), or the buffs that run there leave
-/// it no place ([`place`]) [F OpenVSRO, e404152d5].
+/// one of their level, it is not to look like them ([`disguise::barred`]), it gets no essence of
+/// that monster ([`disguise::keeps_its`]), no link may tie the
+/// two ([`tied`]), or the buffs that run there leave it no place ([`place`])
+/// [F OpenVSRO, e404152d5].
 pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Option<u16> {
+    if let Some(capture) = &buff.captures {
+        return disguise::keeps_its(world, capture, target);
+    }
     let level = world.player(target)?.character.level;
     if buff.revives.is_some_and(|r| level > r.most_level) {
         return Some(TOO_HIGH);
+    }
+    if buff.masks.is_some() {
+        return disguise::barred(world, buff, target).or_else(|| place(world, uid, buff).err());
     }
     let tied = tied(world, uid, buff, Some(target));
     tied.or_else(|| place(world, target, buff).err())
@@ -257,6 +273,13 @@ pub(crate) fn finish(
         let observers = world.observers(uid);
         world.broadcast(&observers, Packet::SkillEnd(ended));
     }
+    if let Some(capture) = &buff.captures {
+        disguise::capture(world, uid, target, capture);
+        casting::pay(world, uid, &buff.cast);
+        return Vec::new();
+    }
+    let looks = buff.masks.filter(|_| buff.targeted);
+    let looks = looks.and_then(|_| disguise::looks_of(world, target));
     let on = match buff.aura || buff.lies {
         true => vec![(uid, 100)],
         false => whom(world, uid, buff, target),
@@ -264,6 +287,9 @@ pub(crate) fn finish(
     match buff.lies {
         true => ground::lay(world, uid, buff),
         false => on.iter().for_each(|on| give(world, uid, buff, *on, None)),
+    }
+    if let Some(looks) = looks {
+        disguise::begins(world, uid, looks);
     }
     if let Some(calm) = &buff.calms {
         let less = calm.fixed + values::weapon_magic(world, uid, calm.of_weapon);
@@ -668,6 +694,9 @@ pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
     changed(world, uid, &boosts);
     if ended.iter().any(|b| b.buff.hides.is_some()) {
         hidden::tell(world, uid);
+    }
+    if ended.iter().any(|b| b.buff.masks.is_some()) {
+        disguise::over(world, uid);
     }
 }
 
