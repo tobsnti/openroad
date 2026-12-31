@@ -94,7 +94,8 @@ The root of a built window carries `WindowRoot(id)`. The client gives it its
 place in the order of the open windows. The window's first close button
 (`CIFCloseButton`) closes it, and Escape presses that button while the window
 is the foremost one (`sro_ui::focus::HudWindow`); the window writes no code for
-either. Enter (`HudDialog`) and a remembered position (`PersistedWindow`) are
+either. A left click anywhere in a window brings it to the front
+(`hud.raise_on_click`). Enter (`HudDialog`) and a remembered position (`PersistedWindow`) are
 opted into per window, as for every other window.
 
 ## Where a window stands
