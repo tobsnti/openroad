@@ -1,9 +1,11 @@
-//! The in-game system window (Esc menu), the logout flow behind its
-//! Exit/Restart buttons, and the box a dropped connection ends the session in.
+//! The in-game system menu (Esc), the logout flow behind its Exit/Restart
+//! buttons, and the box a dropped connection ends the session in.
 //!
-//! Idea: pressing Esc in `GameWorld` toggles a small centered window (layout
-//! transcribed from `Media.pk2/resinfo/ifsystemwnd.txt`) with Option / Help /
-//! Restart / Exit. Restart and Exit don't act immediately — they drive the SRO
+//! Idea: pressing Esc in `GameWorld` toggles the menu, a window of the window
+//! service: the player's `ifsystemwnd.txt` (class `CIFSystemWnd`) places its
+//! buttons with their art and labels, and `ginterface.txt` gives the frame, the
+//! title and the place. What is left here is what a press does, read from
+//! `UiCommand`. Restart and Exit don't act immediately — they drive the SRO
 //! logout handshake: the button sends a `LogoutRequest` (mode Exit/Restart), the
 //! server replies with a countdown, and the authoritative `LogoutSuccess`
 //! (0x300A) triggers the actual quit (`AppExit`) or restart (disconnect + back
@@ -11,15 +13,10 @@
 //! in a box of its own and with a yes takes the way of Exit. Both
 //! countdown texts are the vanilla `UIIT_MSG_LOGOUT_REMAIN_TIME*` strings, which
 //! are mode-agnostic — one message for Exit and Restart alike.
-//!
-//! The window uses the vanilla art: a 9-slice `mframe_wnd_*` frame, `sys_button`
-//! for the buttons (with focus/press states) and `com_windowclose` for the X.
 
 use std::time::Duration;
 
 use bevy::app::AppExit;
-use bevy::ecs::relationship::RelatedSpawnerCommands;
-use bevy::ecs::system::IntoObserverSystem;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
@@ -31,6 +28,9 @@ use packets::agent::prelude::{
     LogoutCancelRequest, LogoutCancelResponse, LogoutRequest, LogoutResponse, LogoutSuccess,
     LOGOUT_MODE_EXIT, LOGOUT_MODE_RESTART,
 };
+use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
+use sro_ui::command::{for_window, Btn, UiArt, UiCommand, WindowId};
+use sro_ui::windows::{UiAppExt, Windows};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
@@ -49,40 +49,16 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::toast::{ShowToast, ToastKind};
 use crate::plugins::net::plugin::AgentConnectionDisconnected;
 use crate::plugins::player::PlayerMoveOrder;
-use crate::plugins::small_popup::spawn_small_popup;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
-use crate::plugins::ui_v2::style::ImageButtonStyle;
 use crate::scenes::SceneState;
 
-// Button rects from `resinfo/ifsystemwnd.txt` `Section = Create`: all five share
-// x=31 and carry `0,0` sizes, so the extent is `sys_button.ddj`'s own 152x24.
-// The layout confirms the width independently — 214 - (31 + 152) = 31 leaves a
-// symmetric right margin. `GDR_SYSTEM_BTN_CAS_HELP` (:44, ID 12, y=125, "Help
-// Request") is deliberately not built: the customer-service flow behind it is
-// unreachable for us today — whether it is protocol-blocked or merely unbuilt is
-// unresolved (docs/re/ui/system-window.md §9-U5) — so its slot stays empty
-// rather than being stubbed.
-const BTN_X: f32 = 31.0;
-const BTN_W: f32 = 152.0;
-const BTN_H: f32 = 24.0;
-/// All eight blocks of `ifsystemwnd.txt` carry `FontIndex=0` = 12 px
-/// ([`font_index_px`]), the five buttons included (indices on
-/// `:12,31,50,69,88`). Same number the literal had — the label now reads its
-/// size out of the same file as its rect and its colour.
-const BTN_FONT_INDEX: usize = 0;
-const BTN_Y_OPTION: f32 = 58.0;
-const BTN_Y_HELP: f32 = 92.0;
-const BTN_Y_RESTART: f32 = 159.0;
-const BTN_Y_QUIT: f32 = 192.0;
-
-/// Button label colour, uniform across all five buttons
-/// (`ifsystemwnd.txt:11,30,49,68,87` `FontColor=COLOR,"255,254,251,216"`).
-/// Read as ARGB that is an opaque pale cream, not a translucent white.
+/// The label colour of the original's buttons: `FontColor=COLOR,"255,254,251,216"`
+/// (`ifsystemwnd.txt:11,30,49,68,87`, and the message box's button the same).
+/// Read as ARGB that is an opaque pale cream, not a translucent white. The
+/// menu's own buttons take theirs from the layout; this one is the
+/// disconnect box's.
 const BTN_LABEL_COLOR: Color = Color::srgb_u8(254, 251, 216);
 
-const SYS_BUTTON_DDJ: &str = "media://interface/system/sys_button.ddj";
-const SYS_BUTTON_FOCUS_DDJ: &str = "media://interface/system/sys_button_focus.ddj";
-const SYS_BUTTON_PRESS_DDJ: &str = "media://interface/system/sys_button_press.ddj";
 const BUTTON_FONT: &str = crate::assets::BUNDLED_FALLBACK_FACE;
 
 // The vanilla logout messages, `server_dep/silkroad/textdata/textuisystem.txt`
@@ -119,13 +95,9 @@ const NET_OFF_BUTTON: (f32, f32, f32, f32) = (112.0, 99.0, 76.0, 24.0);
 const NET_OFF_TITLE: (f32, f32, f32, f32) = (0.0, 11.0, NET_OFF_PLATE.0, 12.0);
 const NET_OFF_BUTTON_DDJ: &str = "media://interface/ifcommon/com_button.ddj";
 
-/// Root marker of the system window.
-#[derive(Component)]
-pub(crate) struct SystemWindow;
-
 /// Marks a window scheduled to be despawned in `PostUpdate` (see
 /// `despawn_closing_windows`), so it outlives the click that closed it.
-/// `pub(crate)`: the options window shares this teardown path.
+/// `pub(crate)`: the options window uses this teardown path.
 #[derive(Component)]
 pub(crate) struct Closing;
 
@@ -162,32 +134,67 @@ const QUIT_PLAN: BoxPlan = BoxPlan {
 const QUIT_LINE: Area = (30.0, 54.0, 300.0, 14.0);
 const QUIT_QUESTION: &str = "Do you want to leave the game?";
 
+/// The controls of `ifsystemwnd.txt` the menu acts on, by their NAME.
+const OPTION: &str = "GDR_SYSTEM_BTN_OPTION";
+const HELP: &str = "GDR_SYSTEM_BTN_HELP";
+const RESTART: &str = "GDR_SYSTEM_BTN_RESTART";
+const QUIT: &str = "GDR_SYSTEM_BTN_QUIT";
+/// "Help Request" is deliberately not shown: the customer-service flow behind
+/// it is unreachable for us today — whether it is protocol-blocked or merely
+/// unbuilt is unresolved (docs/re/ui/system-window.md §9-U5) — so its slot
+/// stays empty rather than stubbed.
+const HELP_REQUEST: &str = "GDR_SYSTEM_BTN_CAS_HELP";
+
+/// The system menu: its layout, art and labels are the player's own, so the
+/// window has no state to show beyond the one button it hides.
+pub struct SystemMenu;
+
+#[derive(Resource, Default)]
+pub struct SystemMenuState;
+
+impl WindowSpec for SystemMenu {
+    const ID: WindowId = WindowId("system");
+    const LAYOUT: LayoutRef = LayoutRef::Class("CIFSystemWnd");
+    type Zustand = SystemMenuState;
+
+    fn bind(_: &SystemMenuState, b: &mut Bind) {
+        b.visible(HELP_REQUEST, false);
+    }
+}
+
 pub struct SystemWindowPlugin;
 
 impl Plugin for SystemWindowPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (
-                toggle_system_window,
-                cancel_logout_on_move,
-                on_logout_response,
-                tick_logout_countdown,
-                on_logout_success,
-                on_logout_cancel_response,
-                notify_lost_connection,
-                ask_to_quit,
+        app.add_window::<SystemMenu>()
+            .init_resource::<SystemMenuState>()
+            .add_systems(
+                Update,
+                (
+                    toggle_system_window,
+                    on_settings,
+                    on_help,
+                    on_restart,
+                    on_quit,
+                    cancel_logout_on_move,
+                    on_logout_response,
+                    tick_logout_countdown,
+                    on_logout_success,
+                    on_logout_cancel_response,
+                    notify_lost_connection,
+                    ask_to_quit,
+                )
+                    .run_if(in_state(SceneState::GameWorld)),
             )
-                .run_if(in_state(SceneState::GameWorld)),
-        )
-        // Deferred so a button that closes the window still exists during this
-        // frame's Update (the click-to-move gate reads it); despawning it in the
-        // click observer would let the click fall through to a movement order.
-        .add_systems(PostUpdate, despawn_closing_windows);
+            // Deferred so a button that closes the options window still exists
+            // during this frame's Update (the click-to-move gate reads it);
+            // despawning it in the click observer would let the click fall
+            // through to a movement order.
+            .add_systems(PostUpdate, despawn_closing_windows);
     }
 }
 
-/// Esc toggles the window; Esc while a logout is counting down cancels it.
+/// Esc toggles the menu; Esc while a logout is counting down cancels it.
 /// `pub(crate)` so the chat input's Esc handling can order itself after it.
 pub(crate) fn toggle_system_window(
     keys: crate::plugins::hud::focus::FocusKeys,
@@ -196,14 +203,9 @@ pub(crate) fn toggle_system_window(
     chat: Res<crate::plugins::hud::chat::model::ChatState>,
     mut selected: ResMut<crate::plugins::cursor::interactions::entity_select::SelectedEntity>,
     out: NetOut,
-    window: Query<Entity, With<SystemWindow>>,
+    mut windows: Windows,
     options: Query<(), With<crate::plugins::options_window::OptionsWindow>>,
-    cameras: Query<Entity, With<Camera2d>>,
-    asset_server: Res<AssetServer>,
-    tables: Res<Tables>,
-    mut commands: Commands,
 ) {
-    let ui_strings = &tables.ui_strings;
     if !keys.esc() {
         return;
     }
@@ -229,131 +231,14 @@ pub(crate) fn toggle_system_window(
         out.send(LogoutCancelRequest);
         return;
     }
-    if let Ok(open) = window.single() {
-        commands.entity(open).despawn();
+    if windows.is_open(SystemMenu::ID) {
+        windows.close(SystemMenu::ID);
     } else if selected.0.is_some() {
         // Esc drops the current target (closing the target window) first;
         // the next Esc opens the menu.
         selected.0 = None;
-    } else if let Some(camera) = cameras.iter().next() {
-        spawn_system_window(&mut commands, &asset_server, &ui_strings, camera);
     } else {
-        warn!("system window: no 2d camera to target");
-    }
-}
-
-/// `pub(crate)` so the underbar's Option button can open the window too.
-pub(crate) fn spawn_system_window(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    ui_strings: &ClientUiStrings,
-    camera: Entity,
-) {
-    let font = asset_server.load::<Font>(BUTTON_FONT);
-    let button_style = ImageButtonStyle {
-        normal: asset_server.load(SYS_BUTTON_DDJ),
-        hover: asset_server.load(SYS_BUTTON_FOCUS_DDJ),
-        press: asset_server.load(SYS_BUTTON_PRESS_DDJ),
-        ..Default::default()
-    };
-
-    // The shell is not this window's: it is the copied small-popup template
-    // (see `plugins::small_popup`), and the System window is its first user.
-    let popup = spawn_small_popup(
-        commands,
-        asset_server,
-        camera,
-        ui_strings.get_or("UIIT_PAG_SYSTEM", "System"),
-        &font,
-    );
-    commands.entity(popup.close_button).observe(on_close);
-    commands
-        .entity(popup.root)
-        .insert(SystemWindow)
-        .with_children(|w| {
-            spawn_button(
-                w,
-                ui_strings.get_or("UIIT_CTL_OPTION", "Option"),
-                BTN_Y_OPTION,
-                &button_style,
-                &font,
-                on_settings,
-            );
-            spawn_button(
-                w,
-                ui_strings.get_or("UIIT_STT_HELP", "Help"),
-                BTN_Y_HELP,
-                &button_style,
-                &font,
-                on_help,
-            );
-            spawn_button(
-                w,
-                ui_strings.get_or("UIIT_CTL_RESTART", "Restart"),
-                BTN_Y_RESTART,
-                &button_style,
-                &font,
-                on_restart,
-            );
-            spawn_button(
-                w,
-                ui_strings.get_or("UIIT_CTL_GAMEEXIT", "Exit"),
-                BTN_Y_QUIT,
-                &button_style,
-                &font,
-                on_quit,
-            );
-        });
-}
-
-/// Spawn one labelled button at the given y offset, wired to `observer`. The
-/// button swaps its texture on hover/press via `sro_ui::skin`.
-fn spawn_button<M: Send + Sync + 'static>(
-    parent: &mut RelatedSpawnerCommands<ChildOf>,
-    text: &str,
-    y: f32,
-    style: &ImageButtonStyle,
-    font: &Handle<Font>,
-    observer: impl IntoObserverSystem<Activate, M>,
-) {
-    let label = text.to_string();
-    let font = font.clone();
-    parent
-        .spawn((
-            Button,
-            Hovered::default(),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(BTN_X),
-                top: Val::Px(y),
-                width: Val::Px(BTN_W),
-                height: Val::Px(BTN_H),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            ImageNode::new(style.normal.clone()),
-            style.clone(),
-        ))
-        .observe(observer)
-        .with_children(|b| {
-            b.spawn((
-                Text::new(label),
-                TextFont {
-                    font: font.into(),
-                    font_size: FontSize::Px(font_index_px(BTN_FONT_INDEX)),
-                    ..default()
-                },
-                TextColor(BTN_LABEL_COLOR),
-                Pickable::IGNORE,
-            ));
-        });
-}
-
-/// Mark the window for deferred despawn (see `despawn_closing_windows`).
-fn despawn_window(commands: &mut Commands, window: &Query<Entity, With<SystemWindow>>) {
-    for w in window.iter() {
-        commands.entity(w).insert(Closing);
+        windows.open(SystemMenu::ID);
     }
 }
 
@@ -363,17 +248,32 @@ fn despawn_closing_windows(closing: Query<Entity, With<Closing>>, mut commands: 
     }
 }
 
-// --- Button observers -------------------------------------------------------
+// --- The menu's buttons ----------------------------------------------------
+
+/// Whether the menu's button `key` was pressed since this reader last ran. All
+/// commands are read, so none is left for the next frame.
+fn pressed(reader: &mut MessageReader<UiCommand>, key: &str) -> bool {
+    let click = UiArt::Click {
+        button: Btn::Left,
+        count: 1,
+    };
+    for_window(reader, SystemMenu::ID)
+        .filter(|command| command.ui.key.0 == key && command.art == click)
+        .count()
+        > 0
+}
 
 fn on_quit(
-    _activate: On<Activate>,
+    mut reader: MessageReader<UiCommand>,
     out: NetOut,
-    window: Query<Entity, With<SystemWindow>>,
+    mut windows: Windows,
     mut exit: MessageWriter<AppExit>,
-    mut commands: Commands,
 ) {
+    if !pressed(&mut reader, QUIT) {
+        return;
+    }
     quit(&out, &mut exit);
-    despawn_window(&mut commands, &window);
+    windows.close(SystemMenu::ID);
 }
 
 fn quit(out: &NetOut, exit: &mut MessageWriter<AppExit>) {
@@ -421,40 +321,43 @@ fn answer_quit(
     }
 }
 
-fn on_restart(
-    _activate: On<Activate>,
-    out: NetOut,
-    window: Query<Entity, With<SystemWindow>>,
-    mut commands: Commands,
-) {
+fn on_restart(mut reader: MessageReader<UiCommand>, out: NetOut, mut windows: Windows) {
+    if !pressed(&mut reader, RESTART) {
+        return;
+    }
     out.send(LogoutRequest {
         mode: LOGOUT_MODE_RESTART,
     });
-    despawn_window(&mut commands, &window);
+    windows.close(SystemMenu::ID);
 }
 
 /// The System window's Help button opens the in-game help book (#575) — the
 /// same `UIIT_STT_HELP` string titles both, and `GDR_GAMEGUIDE` is the only
 /// window the original's help entry points at.
 fn on_help(
-    _activate: On<Activate>,
-    window: Query<Entity, With<SystemWindow>>,
+    mut reader: MessageReader<UiCommand>,
     mut guide: ResMut<crate::plugins::hud::game_guide::GameGuideWindowState>,
-    mut commands: Commands,
+    mut windows: Windows,
 ) {
+    if !pressed(&mut reader, HELP) {
+        return;
+    }
     guide.open = true;
-    despawn_window(&mut commands, &window);
+    windows.close(SystemMenu::ID);
 }
 
 fn on_settings(
-    _activate: On<Activate>,
-    window: Query<Entity, With<SystemWindow>>,
+    mut reader: MessageReader<UiCommand>,
     cameras: Query<Entity, With<Camera2d>>,
     asset_server: Res<AssetServer>,
     tables: Res<Tables>,
     options: Res<crate::plugins::settings::options::GameOptions>,
+    mut windows: Windows,
     mut commands: Commands,
 ) {
+    if !pressed(&mut reader, OPTION) {
+        return;
+    }
     let ui_strings = &tables.ui_strings;
     let Some(camera) = cameras.iter().next() else {
         warn!("options window: no 2d camera to target");
@@ -467,15 +370,7 @@ fn on_settings(
         &options,
         camera,
     );
-    despawn_window(&mut commands, &window);
-}
-
-fn on_close(
-    _activate: On<Activate>,
-    window: Query<Entity, With<SystemWindow>>,
-    mut commands: Commands,
-) {
-    despawn_window(&mut commands, &window);
+    windows.close(SystemMenu::ID);
 }
 
 // --- Logout flow ------------------------------------------------------------
@@ -486,7 +381,7 @@ fn on_logout_response(
     asset_server: Res<AssetServer>,
     tables: Res<Tables>,
     cameras: Query<Entity, With<Camera2d>>,
-    window: Query<Entity, With<SystemWindow>>,
+    mut windows: Windows,
     overlay: Query<Entity, With<LogoutCountdown>>,
     mut refusals: MessageWriter<Refusal>,
     mut commands: Commands,
@@ -507,7 +402,7 @@ fn on_logout_response(
             mode,
             seconds_left: seconds as f32,
         });
-        despawn_window(&mut commands, &window);
+        windows.close(SystemMenu::ID);
         if overlay.is_empty() {
             if let Some(camera) = cameras.iter().next() {
                 let text = logout_countdown_text(
@@ -562,9 +457,9 @@ fn spawn_countdown_overlay(
                     // 22 px is **ours**. The original ships the sentence
                     // (`UIIT_MSG_LOGOUT_REMAIN_TIME`, "It will take %d seconds
                     // to close the game.") but no control for it: there is no
-                    // countdown block in `ifsystemwnd.txt` — all eight are the
-                    // window, its five buttons and the close box — so there is
-                    // no `FontIndex` to read. This is a centred full-screen
+                    // countdown block in `ifsystemwnd.txt` — its eight blocks
+                    // are the five buttons, the two frame layers and the
+                    // OptionWnd shell — so there is no `FontIndex` to read. This is a centred full-screen
                     // overlay of our own, sized to be read across the screen
                     // rather than inside a 24 px button.
                     font_size: FontSize::Px(22.0),
@@ -822,42 +717,108 @@ fn quit_on_confirm(_activate: On<Activate>, mut exit: MessageWriter<AppExit>) {
 mod tests {
     use super::*;
     use crate::net::connection::SilkroadConnection;
+    use crate::net::out::queued;
     use crate::plugins::error_text::refusals_told;
+    use crate::plugins::hud::game_guide::GameGuideWindowState;
     use crate::plugins::hud::message_box::testing::box_app;
     use crate::plugins::hud::modal_dialog::press;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::state::app::StatesPlugin;
     use bevy::time::TimeUpdateStrategy;
-    // The shell's own extent constants are only read here now: the window
-    // takes its size from the shell, and the test is what pins that the two
-    // still agree.
-    use crate::plugins::small_popup::{WINDOW_H, WINDOW_RECT, WINDOW_W};
+    use sro_layout::tree::CtlKey;
+    use sro_ui::bind::{Op, Target};
+    use sro_ui::command::UiRef;
+    use sro_ui::windows::WindowStack;
 
-    /// The extent is a transcription of the v1.188 resinfo, so pin it to the
-    /// cited bytes: it had drifted to a hand-picked 200x260 (issue #311). The
-    /// shell itself now lives in `plugins::small_popup`; what this test still
-    /// owns is the button column, which is the System window's *own* second
-    /// witness for the same 214.
+    /// The one control the menu binds is the "Help Request" button, hidden.
     #[test]
-    fn window_extent_matches_the_ginterface_rect() {
-        // resinfo/ginterface.txt:306 — GDR_SYSTEM:CIFSystemWnd, ID 98 (:305).
-        assert_eq!(WINDOW_RECT, (300.0, 200.0, 214.0, 245.0));
-        assert_eq!((WINDOW_W, WINDOW_H), (214.0, 245.0));
-        assert_eq!(BTN_X + BTN_W + BTN_X, WINDOW_W);
+    fn the_menu_hides_the_help_request_and_binds_nothing_else() {
+        let mut b = Bind::default();
+        SystemMenu::bind(&SystemMenuState, &mut b);
+        let hidden = (Target::Ctl(CtlKey(HELP_REQUEST.into())), Op::Visible(false));
+        assert_eq!(b.ops(), [hidden]);
     }
 
-    /// Every button rect is byte-exact against `resinfo/ifsystemwnd.txt`; the
-    /// cited line is the element's `Rect`.
+    /// The menu's keys are controls of the player's `ifsystemwnd.txt`.
+    /// Run with `SRO_MEDIA_DIR=<dir> cargo test -p client system_window -- --ignored`.
     #[test]
-    fn button_rects_match_ifsystemwnd() {
-        assert_eq!(BTN_X, 31.0); // shared by all five buttons
-        assert_eq!((BTN_W, BTN_H), (152.0, 24.0)); // sys_button.ddj's own size
-        assert_eq!(BTN_Y_OPTION, 58.0); // :91  GDR_SYSTEM_BTN_OPTION
-        assert_eq!(BTN_Y_HELP, 92.0); // :72  GDR_SYSTEM_BTN_HELP
-        assert_eq!(BTN_Y_RESTART, 159.0); // :34  GDR_SYSTEM_BTN_RESTART
-        assert_eq!(BTN_Y_QUIT, 192.0); // :15  GDR_SYSTEM_BTN_QUIT
-                                       // GDR_SYSTEM_BTN_CAS_HELP (:53, y=125) is deliberately not built, so
-                                       // Help->Restart spans 67px where every built neighbour pair spans 33-34.
-        assert_eq!(BTN_Y_RESTART - BTN_Y_HELP, 67.0);
+    #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
+    fn the_menus_keys_are_in_the_players_layout() {
+        use sro_layout::preprocess::Defines;
+        use sro_layout::resinfo::DEFINE_FILE;
+        use sro_layout::tree::read_resinfo;
+        use sro_textdata::decode_textdata;
+        use sro_ui::bind::missing_keys;
+
+        let media =
+            std::path::PathBuf::from(std::env::var("SRO_MEDIA_DIR").expect("SRO_MEDIA_DIR"));
+        let defines = Defines::parse(&decode_textdata(
+            &std::fs::read(media.join(DEFINE_FILE)).unwrap(),
+        ));
+        let bytes = std::fs::read(media.join("resinfo/ifsystemwnd.txt")).unwrap();
+        let doc = read_resinfo("ifsystemwnd.txt", &bytes, &defines).unwrap();
+        let create = doc.windows.iter().find(|w| w.section == "Create").unwrap();
+        let mut b = Bind::default();
+        SystemMenu::bind(&SystemMenuState, &mut b);
+        assert_eq!(missing_keys(&b, create), Vec::<&Target>::new());
+        for key in [OPTION, HELP, RESTART, QUIT] {
+            assert!(create.root.iter().any(|node| node.name == key), "{key}");
+        }
+    }
+
+    /// Opens the menu, presses `key` of `window` and tells whether the menu is
+    /// still open afterwards.
+    fn press_button(app: &mut App, window: WindowId, key: &str) -> bool {
+        app.world_mut()
+            .run_system_once(|mut windows: Windows| windows.open(SystemMenu::ID))
+            .unwrap();
+        app.world_mut().write_message(UiCommand {
+            ui: UiRef {
+                window,
+                key: CtlKey(key.into()),
+                cell: None,
+            },
+            art: UiArt::Click {
+                button: Btn::Left,
+                count: 1,
+            },
+        });
+        app.update();
+        app.world_mut()
+            .run_system_once(|windows: Windows| windows.is_open(SystemMenu::ID))
+            .unwrap()
+    }
+
+    /// A press of the menu's own button does what the button says and closes
+    /// the menu; the hidden Help Request, and a button of another window with
+    /// the same name, do nothing.
+    #[test]
+    fn a_press_does_what_its_button_says_and_closes_the_menu() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .add_message::<UiCommand>()
+            .init_resource::<WindowStack>()
+            .init_resource::<SystemMenuState>()
+            .init_resource::<GameGuideWindowState>()
+            .add_window::<SystemMenu>()
+            .add_systems(Update, (on_help, on_restart, on_quit));
+        let (connection, _peer) = SilkroadConnection::loopback();
+        app.world_mut().spawn((connection, AgentConnection));
+
+        assert!(press_button(&mut app, SystemMenu::ID, HELP_REQUEST));
+        assert!(press_button(&mut app, WindowId("other"), RESTART));
+        assert!(queued::<AgentConnection>(app.world_mut()).is_empty());
+        assert!(!app.world().resource::<GameGuideWindowState>().open);
+
+        assert!(!press_button(&mut app, SystemMenu::ID, HELP));
+        assert!(app.world().resource::<GameGuideWindowState>().open);
+        assert!(!press_button(&mut app, SystemMenu::ID, RESTART));
+        assert!(!press_button(&mut app, SystemMenu::ID, QUIT));
+        let sent = [
+            (0x7005, vec![LOGOUT_MODE_RESTART]),
+            (0x7005, vec![LOGOUT_MODE_EXIT]),
+        ];
+        assert_eq!(queued::<AgentConnection>(app.world_mut()), sent);
     }
 
     /// resinfo colours are ARGB, so `255,254,251,216` is an opaque cream rather
