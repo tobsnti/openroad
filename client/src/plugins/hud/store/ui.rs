@@ -1536,6 +1536,12 @@ pub fn sync_quantity_modal(
         let [label, unit] = words.unwrap_or_default();
         boxes.write(&drawn, PRICE_LABEL, label);
         boxes.write(&drawn, PRICE_UNIT, unit);
+        // The control is narrower than its word, and in its middle the word would touch the amount.
+        if let Some(&unit) = drawn.by_id.get(&PRICE_UNIT) {
+            let mut unit = boxes.commands.entity(unit);
+            unit.entry::<Node>()
+                .and_modify(|mut node| node.justify_content = JustifyContent::FlexStart);
+        }
         let due = due(one, priced, prompt.tax);
         boxes.write(&drawn, PRICE, due.to_string());
         if let Some(&total) = drawn.text_by_id.get(&PRICE) {

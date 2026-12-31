@@ -14,7 +14,9 @@ use crate::plugins::hud::chat::model::ChatState;
 use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::combo_box::ComboBox;
 use crate::plugins::hud::file_window::small_font;
-use crate::plugins::hud::market_search::{spawn_field, Field, Picked, SEARCH_REST};
+use crate::plugins::hud::market_search::{
+    spawn_field, tell_nothing_picked, Field, Picked, SEARCH_REST,
+};
 use crate::plugins::hud::page_strip::{PageStrip, TurnTo};
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::textdata::Tables;
@@ -95,10 +97,7 @@ fn on_search(
         let rest = Rest::seconds(SEARCH_REST);
         commands.entity(activate.entity).insert(rest);
     } else {
-        log.tell(tables.ui_strings.get_or(
-            "UIIT_STT_OPEN_MARKET_FIND_ERROR",
-            "Invalid search criteria.  Cannot search items.",
-        ));
+        tell_nothing_picked(&mut log, &tables.ui_strings);
     }
 }
 
