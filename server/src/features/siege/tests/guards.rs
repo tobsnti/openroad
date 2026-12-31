@@ -31,7 +31,9 @@ const ENGINEER: u8 = 32;
 fn with_guards() -> RefData {
     let mut refdata = fortress();
     let kind = [(9, "3"), (10, "3"), (11, "3"), (12, "7")];
-    let what = [(1, "10589"), (94, "100"), (119, KIND), (126, "5")];
+    // Column 122 is 2 for an item that is only for the time without war.
+    let time = (122, "2");
+    let what = [(1, "10589"), (94, "100"), (119, KIND), time, (126, "5")];
     let item = row(161, &[&what[..], &kind].concat());
     refdata.add_items(&item).unwrap();
     add_bites(&mut refdata, "0", "");
