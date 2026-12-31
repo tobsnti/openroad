@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use packets::agent::barena::ArenaSide;
 use packets::agent::ingame::{
-    ActionCommand, MovementRequest, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
+    ActionCommand, ObjectActionRequest, ObjectActionResponse, ObjectActionUpdate,
 };
 use packets::Packet;
 
@@ -37,8 +37,8 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_close(|world, layer| {
         world.state_mut::<Fields>().0.remove(&layer);
     });
-    r.bars_request::<MovementRequest>(|world, uid, _| stands(world, uid).then(Vec::new));
-    r.bars_request::<ObjectActionRequest>(no_action);
+    r.dimension("flagpole", |world, uid| u8::from(stands(world, uid)));
+    r.bars_request::<ObjectActionRequest>(no_fight);
 }
 
 /// What there is of flags in the matches, by the layers of these until they close.
@@ -176,7 +176,7 @@ fn field(world: &mut World, layer: Layer) -> &mut Field {
     its.expect("the flags go as the match closes")
 }
 
-/// Whether the character `uid` takes or places a flag right now.
+/// Whether the character `uid` takes or places a flag right now. It does nothing else then.
 fn stands(world: &World, uid: u32) -> bool {
     let mut poles = world
         .state::<Fields>()
@@ -186,15 +186,15 @@ fn stands(world: &World, uid: u32) -> bool {
     poles.any(|pole| pole.busy.is_some_and(|(by, _)| by == uid))
 }
 
-/// Who takes or places a flag does nothing else, and who carries one neither attacks nor casts.
-fn no_action(world: &World, uid: u32, request: &ObjectActionRequest) -> Option<Vec<Packet>> {
+/// Who carries a flag neither attacks nor casts.
+fn no_fight(world: &World, uid: u32, request: &ObjectActionRequest) -> Option<Vec<Packet>> {
     use ActionCommand::{Attack, CastSkill};
     const CANNOT: u16 = 0x3006;
     let fights = matches!(
         request,
         ObjectActionRequest::Execute(Attack(_) | CastSkill { .. })
     );
-    (fights && carries(world, uid).is_some() || stands(world, uid)).then(|| {
+    (fights && carries(world, uid).is_some()).then(|| {
         vec![
             Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error: CANNOT }),
             Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 }),
@@ -215,7 +215,7 @@ fn clicked(world: &mut World, uid: u32, npc: u32) {
         return;
     }
     let dead = world.player(uid).is_none_or(|player| player.dead);
-    if dead || held(world, uid) || stands(world, uid) || !runs(world, layer) {
+    if dead || held(world, uid) || !runs(world, layer) {
         return;
     }
     let carries = its.carriers.contains_key(&uid);

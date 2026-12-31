@@ -641,9 +641,11 @@ What the arena has to know of the other features they say through the registrar:
 - The buff of who carries a flag is one of `r.earned_buffs(skills, earned)`. That is looked at once
   a second, so the buff comes and goes up to a second after the flag.
 
-What who is in a match may not do meanwhile stands in `bars.rs` alone: the registrar asks there
+What who is in a match may not do meanwhile stands in `bars.rs`: the registrar asks there
 before the handler of such a request (`r.bars_request`). `refdata.is_arena(layer)` says whether a
-place is in the Battle Arena.
+place is in the Battle Arena. Only what a flag forbids stands in `flags.rs`: who carries one
+neither attacks nor casts, and who takes or places one does nothing else. The latter is a
+dimension of its state (`flagpole`).
 
 Nothing of a round is stored. A restart of the server ends the matches, and who was in one is back
 where it came from. The worlds are those of the user's data (`docs/shard-export.md`). Without them
