@@ -18,6 +18,13 @@ use crate::commands::{SkeletonBinding, SpawnedFromResource};
 #[require(Grown)]
 pub struct BodyShape(pub u8);
 
+impl BodyShape {
+    /// How tall the body is, as a share of the model's height.
+    pub fn height(self) -> f32 {
+        figure::height(self.0)
+    }
+}
+
 /// How many times its own height a character has grown to by a skill.
 #[derive(Component)]
 pub struct Grown {
@@ -60,7 +67,7 @@ fn scale_body(
     >,
 ) {
     for (shape, grown, mut transform) in &mut bodies {
-        transform.scale = transform.scale.signum() * figure::height(shape.0) * grown.times;
+        transform.scale = transform.scale.signum() * shape.height() * grown.times;
     }
 }
 

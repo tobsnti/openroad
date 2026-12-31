@@ -117,7 +117,9 @@ pub enum CameraLayers {
     Portrait = 1,
     /// Offscreen full-body player view for the inventory equipment panel.
     PaperDoll = 2,
-    // 3-6 free
+    /// The character in the creation, over the world.
+    Creation = 3,
+    // 4-6 free
     // 7-10 reserved for UI Stuff
     Ui = 8,
     LoadingScreen = 9,
@@ -184,7 +186,8 @@ impl From<Layer> for CameraLayers {
         match item {
             0 => CameraLayers::Main,
             1 => CameraLayers::Portrait,
-            //2..7 => CameraLayers::xxx,
+            3 => CameraLayers::Creation,
+            //2, 4..7 => CameraLayers::xxx,
             8 => CameraLayers::Ui,
             9 => CameraLayers::LoadingScreen,
             10 => CameraLayers::Debug,
@@ -747,7 +750,7 @@ fn fit_to_texture_limit(window_physical: UVec2, scale: f32) -> f32 {
 /// `Projection` change detection is another of those conditions, and it is the
 /// one thing here we own, so touching it is how this code says "my target's
 /// dimensions moved". Pinned by `restoring_to_native_must_notify_the_camera`.
-fn retarget_notify(projection: &mut Mut<Projection>) {
+pub(crate) fn retarget_notify(projection: &mut Mut<Projection>) {
     projection.set_changed();
 }
 
@@ -1074,7 +1077,7 @@ fn render_scale_image(size: UVec2, hdr: bool) -> Image {
 /// Unlike `Msaa` these need no cross-camera agreement — they do not participate
 /// in the shared main texture's `(target, usage, format, msaa)` key — so they
 /// are inserted at the spawn sites rather than driven by a system.
-fn main_view_render_settings(
+pub(crate) fn main_view_render_settings(
     config: &ClientConfig,
 ) -> (
     bevy::light::ShadowFilteringMethod,

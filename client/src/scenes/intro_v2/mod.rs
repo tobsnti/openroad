@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::{ConfigureLoadingState, LoadingStateAppExt, LoadingStateConfig};
 use bevy_tweening::TweenAnim;
@@ -11,10 +12,11 @@ use crate::assets::intro_scene::{
 use crate::assets::textdata::decode::decode_textdata;
 use crate::plugins::assets::sro::MediaArchive;
 use crate::plugins::camera::{
-    despawn_cinematic_camera, disable_camera, enable_camera, spawn_cinematic_camera,
+    despawn_cinematic_camera, disable_camera, enable_camera, spawn_cinematic_camera, CameraLayers,
     CinematicCamera, CinematicCamera2,
 };
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::inventory::paperdoll::tag_meshes;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::net::gateway::shard_list::ShardList;
 use crate::plugins::settings::options::GameOptions;
@@ -39,6 +41,7 @@ pub mod char_delete_window;
 pub mod char_explain_window;
 pub mod char_info_window;
 pub mod char_loading_window;
+pub mod char_preview;
 pub mod char_rotate_window;
 pub mod character_create;
 pub mod character_select;
@@ -106,6 +109,7 @@ pub struct IntroV2ScenePlugin;
 impl Plugin for IntroV2ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiV2Plugin)
+            .add_plugins(UiMaterialPlugin::<char_preview::PreviewPicture>::default())
             .register_type::<IntroV2State>()
             .add_sub_state::<IntroV2State>()
             .add_message::<fade::FadeToBlack>()
@@ -287,7 +291,6 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 (
                     character_select::maintain_preview_hit_proxies,
-                    camera_flight::fly_camera,
                     pose::pose_figures,
                     pose::thin_waiting,
                 )
@@ -358,6 +361,7 @@ impl Plugin for IntroV2ScenePlugin {
                     enable_camera::<CinematicCamera2>,
                     character_create::set_create_camera_pose,
                     character_create::enter_character_create,
+                    char_preview::open_preview,
                 )
                     .chain(),
             )
@@ -377,22 +381,35 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_exists::<character_create::CharCreateFocus>),
                     character_create::update_slider_thumbs
                         .run_if(resource_exists::<character_create::CharCreateSelection>),
-                    // `Section = Rotate`: yaw + zoom are applied whenever the
-                    // view state changes (and once on enter, via the added
-                    // resource), so the preview keeps them across re-spawns.
-                    character_create::apply_preview_view.run_if(
-                        resource_exists_and_changed::<character_create::CharCreatePreviewView>,
-                    ),
+                    char_rotate_window::show_zoom_face,
+                    char_preview::turn_preview,
+                    char_preview::aim_preview,
+                    char_preview::fit_picture,
                     character_create::on_check_name_response,
                     character_create::on_character_create_response,
                     region_select::tick_loading_cut,
                 )
                     .run_if(in_state(IntroV2State::CharacterCreate)),
             )
+            // Before the first picture of a new mesh, or it flashes up in the world.
+            .add_systems(
+                PostUpdate,
+                tag_meshes::<
+                    character_create::CharCreatePreview,
+                    { CameraLayers::Creation as usize },
+                >
+                    .before(VisibilitySystems::CheckVisibility)
+                    .run_if(in_state(IntroV2State::CharacterCreate)),
+            )
+            .add_systems(
+                Update,
+                camera_flight::fly_camera.run_if(in_state(SceneState::IntroV2)),
+            )
             .add_systems(
                 OnExit(IntroV2State::CharacterCreate),
                 (
                     character_create::despawn_character_create,
+                    char_preview::close_preview,
                     region_select::despawn_loading_cut,
                     despawn_cinematic_camera::<CinematicCamera2>,
                 ),

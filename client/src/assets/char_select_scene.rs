@@ -1,6 +1,5 @@
 use std::f32::consts::PI;
 
-use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::math::{EulerRot, Quat};
@@ -20,7 +19,6 @@ pub struct CharSelectScene {
     char_end_turn: f32,
     row_camera: Vec<FlightKey>,
     region_camera: Vec<FlightKey>,
-    create_camera_transforms: Vec<CameraKeyframe>,
     /// The table with its map, and what only lies on it.
     pub region_props: Vec<StageModel>,
     pub region_lizard: StageModel,
@@ -179,16 +177,6 @@ impl CharSelectScene {
     /// The flight from the lineup to the map table.
     pub fn region_flight(&self, origin: Vec3) -> Vec<FlightKey> {
         self.flight(&self.region_camera, origin)
-    }
-
-    /// Held camera pose of the character-creation stage: the last (typically
-    /// only) keyframe of `create_camera_transforms`. A single keyframe cannot
-    /// form a tween, so creation sets this pose directly instead of replaying
-    /// the char-select fly-in.
-    pub fn create_camera_pose(&self, origin: Vec3) -> Option<(Vec3, Quat)> {
-        self.create_camera_transforms
-            .last()
-            .map(|kf| (kf.translation(origin), kf.rotation_without_y_offset()))
     }
 }
 
