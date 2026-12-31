@@ -11,7 +11,9 @@ use std::collections::HashMap;
 use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::pbr::MaterialPlugin;
 use bevy::prelude::*;
+use bevy::render::extract_resource::ExtractResource;
 use bevy::render::storage::ShaderBuffer;
+use bevy::render::RenderApp;
 
 use crate::assets::bms::LightPicture;
 use crate::assets::bmt::daylight::{DaylightExtension, SroDaylightMaterial};
@@ -32,8 +34,10 @@ pub fn baked_sun() -> Transform {
     Transform::default().looking_to(-TO_SUN, Vec3::Y)
 }
 
-/// The light of the hour, in the colour values of the profile.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+/// The light of the hour, in the colour values of the profile. The ground gets its colours too
+/// (`write_terrain_daylight`), for the shadows of the characters.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ExtractResource)]
+#[extract_app(RenderApp)]
 pub struct Daylight {
     /// On every side.
     pub sky: Vec3,
@@ -44,6 +48,11 @@ pub struct Daylight {
 }
 
 impl Daylight {
+    /// Sky and sun as the ground's shader reads them (`terrain_params[4]` and `[5]`).
+    pub fn colors(&self) -> [[f32; 4]; 2] {
+        [self.sky, self.sun].map(|color| color.extend(0.0).to_array())
+    }
+
     /// Must match the struct of the same name in `sro_daylight.wesl`; `snow` is the ground's
     /// [`TerrainSnowCover::amount`].
     fn to_buffer(self, snow: f32) -> ShaderBuffer {
