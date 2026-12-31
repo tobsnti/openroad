@@ -8,9 +8,13 @@
 //! What a step costs in work does not vary: the allocations it makes and the
 //! frames it queues. The wall clock is printed, with a warning above
 //! [`Budget::p99_us`], and never fails the test.
+//!
+//! `scale` is a measurement and no gate: how the step, the memory and the bytes
+//! grow with the players, as far as the machine goes.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,9 +25,12 @@ use packets::agent::prelude::{AgentLoginRequest, CharacterJoinRequest, MovementR
 use packets::region::is_dungeon;
 use packets::Packet;
 use server::ground::Ground;
+use server::outbox::Frame;
+use server::persist::rows::{Change, Row, Table, Value};
 use server::refdata::RefData;
-use server::store::{login, Character, MemoryStore, Position};
-use server::world::{Phase, SessionId, World};
+use server::store::{AccountId, Character, MemoryStore, Position, Storage, Store};
+use server::tick::STEPS_PER_SECOND;
+use server::world::{Event, Phase, SessionId, World};
 
 mod common;
 use common::level_10;
@@ -49,6 +56,8 @@ struct Load {
     regions: Vec<u16>,
     /// How many regions to the east of its own a character walks to.
     east: u16,
+    /// Where in that region, along x and along z.
+    reach: Range<i32>,
     chance: fastrand::Rng,
 }
 
@@ -62,21 +71,27 @@ struct Budget {
     p99_us: u64,
 }
 
-/// The system allocator, counting the allocations made.
+/// The system allocator, counting the allocations made and the bytes held.
 struct Counting;
 
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+/// The bytes allocated and not yet freed.
+static LIVE: AtomicU64 = AtomicU64::new(0);
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        LIVE.fetch_add(layout.size() as u64, Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        LIVE.fetch_add(new_size as u64, Ordering::Relaxed);
+        LIVE.fetch_sub(layout.size() as u64, Ordering::Relaxed);
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -100,6 +115,40 @@ fn character(name: &str, region: u16) -> Character {
         position,
         hp,
         ..new
+    }
+}
+
+/// The accounts `u0`, `u1`, … of [`Load::later`], each with a character in one
+/// of the regions, made when the world asks; what is written it drops. So the
+/// store adds next to nothing to a login, where a [`MemoryStore`] hashes each
+/// password (tens of milliseconds) and copies all its rows at every write.
+struct Made(Vec<u16>);
+
+impl Store for Made {
+    fn read(&self, _: &'static Table, _: &[(&'static str, Value)]) -> Result<Vec<Row>, String> {
+        Ok(Vec::new())
+    }
+
+    fn write(&self, _: &[Change]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn account(&self, username: &str) -> Result<Option<(AccountId, String)>, String> {
+        let n: Option<u32> = username.strip_prefix('u').and_then(|n| n.parse().ok());
+        Ok(n.map(|n| (AccountId(n + 1), String::new())))
+    }
+
+    fn characters(&self, account: AccountId) -> Result<Vec<Character>, String> {
+        let n = account.0 as usize - 1;
+        let made = character(&format!("P{n}"), self.0[n % self.0.len()]);
+        Ok(vec![Character {
+            id: account.0,
+            ..made
+        }])
+    }
+
+    fn storage(&self, _: AccountId) -> Result<Storage, String> {
+        Ok(Storage::default())
     }
 }
 
@@ -129,9 +178,9 @@ fn send(world: &mut World, session: SessionId, packet: Packet) {
 
 /// Account `n`'s character in the game, as its client gets it there, and what
 /// [`Load::arrivals`] holds of it.
-fn enter(world: &mut World, store: &MemoryStore, n: usize) -> (SessionId, u64) {
+fn enter(world: &mut World, store: &dyn Store, n: usize) -> (SessionId, u64) {
     let user = format!("u{n}");
-    let account = login(store, &user, &user).unwrap();
+    let (account, _) = store.account(&user).unwrap().expect("an account u<n>");
     let token = world.admit(account, &user).unwrap();
     let s = world.connect();
     let login = AgentLoginRequest {
@@ -155,9 +204,10 @@ fn enter(world: &mut World, store: &MemoryStore, n: usize) -> (SessionId, u64) {
 }
 
 impl Load {
-    /// A world with `characters` in the game and no monsters yet. A login takes
-    /// tens of milliseconds, so a test logs them in once. They came all in the same step,
-    /// and here the one is over in which nobody is untouchable any more.
+    /// A world with `characters` in the game and no monsters yet. An account
+    /// takes tens of milliseconds to seed, so a test logs them in once. They came
+    /// all in the same step, and here the one is over in which nobody is
+    /// untouchable any more.
     fn new(characters: usize, regions: Vec<u16>, east: u16) -> Self {
         let mut load = Self::later(0, refdata(), characters, regions, east);
         (0..200).for_each(|_| load.world.step());
@@ -179,11 +229,34 @@ impl Load {
             let home = regions[n % regions.len()];
             store.add_account(&user, &user, vec![character(&format!("P{n}"), home)]);
         }
-        let store = Arc::new(store);
+        Self::on(Arc::new(store), age, refdata, characters, regions, east)
+    }
+
+    /// The same on `store`, which has the accounts.
+    fn on(
+        store: Arc<dyn Store + Send + Sync>,
+        age: usize,
+        refdata: RefData,
+        characters: usize,
+        regions: Vec<u16>,
+        east: u16,
+    ) -> Self {
         let mut world = World::seeded(store.clone(), refdata, 1);
         (0..age).for_each(|_| world.step());
-        let enter = |n| enter(&mut world, &store, n);
-        let (sessions, arrivals) = (0..characters).map(enter).unzip();
+        let (mut sessions, mut arrivals) = (Vec::new(), Vec::new());
+        for n in 0..characters {
+            let (session, arrival) = enter(&mut world, &*store, n);
+            sessions.push(session);
+            arrivals.push(arrival);
+            // Whoever sees an arrival gets a frame of it, and a session 4,096
+            // frames behind is cut off (`outbox::CAPACITY`): in a crowd the
+            // clients read now and then.
+            if n % 1024 == 1023 || n + 1 == characters {
+                for &s in &sessions {
+                    world.take_frames(s);
+                }
+            }
+        }
         // As on a server: the step gives its orders and does not do them.
         world.take_store();
         Load {
@@ -192,6 +265,7 @@ impl Load {
             arrivals,
             regions,
             east,
+            reach: 100..1800,
             chance: fastrand::Rng::with_seed(2),
         }
     }
@@ -212,25 +286,52 @@ impl Load {
 
     /// Takes `steps` steps and holds what each cost against `budget`.
     fn check(&mut self, steps: usize, budget: &Budget) {
-        let mut times = Vec::with_capacity(steps);
-        let mut allocations = Vec::with_capacity(steps);
-        let mut frames = Vec::with_capacity(steps);
+        let run = self.take(steps);
+        let (p99_us, _) = spread("wall clock us", run.times);
+        if p99_us > budget.p99_us {
+            eprintln!("  WARNING the 99th percentile is over {} us", budget.p99_us);
+        }
+        let within = |cost: (u64, u64), most: (u64, u64)| cost.0 <= most.0 && cost.1 <= most.1;
+        let allocations = spread("allocations", run.allocations);
+        let frames = spread("frames", run.frames);
+        assert!(within(allocations, budget.allocations), "allocations");
+        assert!(within(frames, budget.frames), "frames");
+    }
+
+    /// Takes `steps` steps, in which the characters set out by turns.
+    fn take(&mut self, steps: usize) -> Run {
+        let mut run = Run {
+            times: Vec::with_capacity(steps),
+            allocations: Vec::with_capacity(steps),
+            frames: Vec::with_capacity(steps),
+            bytes: 0,
+            cut_off: 0,
+        };
         for step in 0..steps {
             for n in 0..self.sessions.len() {
                 if step % WALK_EVERY == n % WALK_EVERY {
                     self.walk_on(self.sessions[n]);
                 }
-                self.world.take_frames(self.sessions[n]);
+                run.bytes += wire_bytes(&self.world.take_frames(self.sessions[n]));
             }
             let before = ALLOCATIONS.load(Ordering::Relaxed);
             let started = Instant::now();
             self.world.step();
-            times.push(started.elapsed().as_micros() as u64);
-            allocations.push(ALLOCATIONS.load(Ordering::Relaxed) - before);
-            let sent = self.sessions.iter();
-            let sent = sent.map(|&s| self.world.take_frames(s).len() as u64);
-            frames.push(sent.sum());
-            self.world.take_events();
+            run.times.push(started.elapsed().as_micros() as u64);
+            let allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
+            run.allocations.push(allocated);
+            let mut frames = 0;
+            for &s in &self.sessions {
+                let sent = self.world.take_frames(s);
+                // A notice (0x300C) goes to everybody at some times of the day, whatever the load.
+                let of_the_load = sent.iter().filter(|frame| frame.opcode != 0x300C);
+                frames += of_the_load.count() as u64;
+                run.bytes += wire_bytes(&sent);
+            }
+            run.frames.push(frames);
+            let events = self.world.take_events();
+            let cut_off = events.iter().filter(|e| matches!(e, Event::Overflowed(_)));
+            run.cut_off += cut_off.count();
             self.world.take_orders();
         }
         eprintln!(
@@ -238,15 +339,7 @@ impl Load {
             self.sessions.len(),
             self.world.monsters().count()
         );
-        let (p99_us, _) = spread("wall clock us", times);
-        if p99_us > budget.p99_us {
-            eprintln!("  WARNING the 99th percentile is over {} us", budget.p99_us);
-        }
-        let within = |cost: (u64, u64), most: (u64, u64)| cost.0 <= most.0 && cost.1 <= most.1;
-        let allocations = spread("allocations", allocations);
-        let frames = spread("frames", frames);
-        assert!(within(allocations, budget.allocations), "allocations");
-        assert!(within(frames, budget.frames), "frames");
+        run
     }
 
     /// The character of `session` sets out for a place [`Load::east`] of its
@@ -258,20 +351,39 @@ impl Load {
         let at = self.world.player(uid).unwrap().character.position.region;
         let walk = MovementRequest::ToLocation {
             region: at + self.east,
-            x: self.chance.i32(100..1800),
+            x: self.chance.i32(self.reach.clone()),
             y: 0,
-            z: self.chance.i32(100..1800),
+            z: self.chance.i32(self.reach.clone()),
         };
         send(&mut self.world, session, Packet::MovementRequest(walk));
     }
 }
 
-/// Prints the spread of `cost` over the steps; its 99th percentile and the most.
+/// What each of a run of steps cost: its wall clock in µs, its allocations and
+/// the frames it queued. Of the whole run: the bytes of all frames, the answers
+/// to the walks among them, and the sessions cut off.
+struct Run {
+    times: Vec<u64>,
+    allocations: Vec<u64>,
+    frames: Vec<u64>,
+    bytes: u64,
+    cut_off: usize,
+}
+
+/// What `frames` take on the wire before encryption: each body with its header
+/// of 6 bytes.
+fn wire_bytes(frames: &[Frame]) -> u64 {
+    frames.iter().map(|frame| frame.body.len() as u64 + 6).sum()
+}
+
+/// Prints the spread of `cost` over the steps and its mean; its 99th percentile
+/// and the most.
 fn spread(name: &str, mut cost: Vec<u64>) -> (u64, u64) {
     cost.sort_unstable();
     let percentile = |p: usize| cost[(cost.len() * p / 100).min(cost.len() - 1)];
     let (p50, p99, max) = (percentile(50), percentile(99), percentile(100));
-    eprintln!("  {name}: p50 {p50} p99 {p99} max {max}");
+    let mean = cost.iter().sum::<u64>() / cost.len() as u64;
+    eprintln!("  {name}: p50 {p50} p99 {p99} max {max} mean {mean}");
     (p99, max)
 }
 
@@ -370,4 +482,58 @@ fn a_sleeping_monster_costs_nothing() {
     let mut times: Vec<Duration> = (0..100).map(step).collect();
     times.sort_unstable();
     assert!(times[50] < Duration::from_micros(200), "{:?}", times[50]);
+}
+
+/// How the step grows with the players, with no gate. `STEP_SCALE` of them
+/// (1,000 unless set) walk over the world of
+/// `the_step_of_the_whole_world_stays_within_its_budget` among its 12,110
+/// monsters; then `STEP_CROWD` (500 unless set) arrive in one square, where each
+/// sees every other, and walk in it; 0 leaves one out. For each it prints what
+/// the logins took, what a player holds in the world, the spread of a step, the
+/// bytes a player gets a second and the sessions cut off.
+#[test]
+#[ignore = "a measurement: STEP_SCALE=10000 STEP_CROWD=0 cargo test --release -p server --test step_budget scale -- --ignored --nocapture"]
+fn scale() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let number = |name: &str, unset: usize| {
+        std::env::var(name).map_or(unset, |n| n.parse().expect("a number of players"))
+    };
+    let whole = regions(REGION - 20 * 256, 40, 35);
+    // In the crowd they all arrive at 969, 969, at the corner of a square, and
+    // walk only in it.
+    let apart = (number("STEP_SCALE", 1_000), whole, 1, 12_110, 100..1800);
+    let crowd = (number("STEP_CROWD", 500), vec![REGION], 0, 0, 980..1260);
+    for (name, arrangement) in [("spread", apart), ("crowd", crowd)] {
+        let (players, regions, east, monsters, reach) = arrangement;
+        if players == 0 {
+            continue;
+        }
+        let store = Arc::new(Made(regions.clone()));
+        let (heap, started) = (LIVE.load(Ordering::Relaxed), Instant::now());
+        let mut load = Load::on(store, 0, refdata(), players, regions, east);
+        let login_s = started.elapsed().as_secs_f64();
+        let heap_per_player = (LIVE.load(Ordering::Relaxed) - heap) / players as u64;
+        spread("allocations of an arrival", load.arrivals.clone());
+        load.place(monsters);
+        load.reach = reach;
+        // The first step shows the monsters to whoever stands near them: that
+        // comes once and is not what a player gets a second.
+        load.world.step();
+        for &s in &load.sessions {
+            load.world.take_frames(s);
+        }
+        let seconds = 30;
+        let run = load.take((seconds * STEPS_PER_SECOND) as usize);
+        spread("wall clock us", run.times);
+        spread("allocations", run.allocations);
+        spread("frames", run.frames);
+        let bytes_per_player_s = run.bytes / seconds / players as u64;
+        let heap_mib = (LIVE.load(Ordering::Relaxed) - heap) >> 20;
+        eprintln!(
+            "scale: {name} players={players} monsters={monsters} login_s={login_s:.1} \
+             heap_per_player={heap_per_player} heap_mib={heap_mib} \
+             bytes_per_player_s={bytes_per_player_s} cut_off={}",
+            run.cut_off
+        );
+    }
 }

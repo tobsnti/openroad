@@ -14,8 +14,17 @@ pub(super) use self::fight::{
 };
 pub(super) use self::flags::{carried, placed, raise, reaches, Kit, News};
 use crate::registrar::Registrar;
+use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     fight::register(r);
     flags::register(r);
+}
+
+/// The numbers of the match that the character `uid` fights in now and of its team, and whether
+/// it carries a flag, for who runs the server.
+pub fn team_in_match(world: &World, uid: u32) -> Option<[u32; 3]> {
+    let (layer, side) = side(world, uid).filter(|(layer, _)| runs(world, *layer))?;
+    let carries = !carried(world, uid).is_empty();
+    Some([layer.told(), side as u32, carries.into()])
 }

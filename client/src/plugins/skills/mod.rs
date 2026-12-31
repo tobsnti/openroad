@@ -21,6 +21,7 @@ use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
 pub mod berserk;
+mod blast;
 pub mod body;
 pub mod book;
 pub mod cast;
@@ -210,8 +211,9 @@ impl Plugin for SkillsPlugin {
                     ground::show_skill_objects,
                     item_use::show_used_items,
                     item_use::show_worn_items,
-                    // The despawn of the monster comes in the same frame.
+                    // The despawn of the monster, or of the trap, comes in the same frame.
                     catch::show_catches.before_ignore_deferred(on_single_spawn),
+                    blast::show_blasts.before_ignore_deferred(on_single_spawn),
                     firework::go_off,
                 )
                     .run_if(in_state(SceneState::GameWorld)),

@@ -51,6 +51,24 @@ impl StackCount {
     }
 }
 
+/// What a cell shows of an item: the picture as `ItemDataRow::icon_path` spells it, and the number
+/// of its pieces. The one place that works out the two, so the views of the storage, the trade and
+/// the like never spell them twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownItem {
+    pub icon: String,
+    pub count: Option<u32>,
+}
+
+impl ShownItem {
+    /// `None` where the tables have no row or no picture for the item: its cell shows empty.
+    pub fn of(item: &InventoryItem, items: &ClientItemData) -> Option<Self> {
+        let icon = items.get(&(item.ref_id as i32))?.icon_path()?;
+        let count = StackCount::of(Some(item), items).0.map(u32::from);
+        Some(Self { icon, count })
+    }
+}
+
 /// Writes the numbers that are new or have changed.
 fn write_stack_counts(
     counts: Query<(Entity, &StackCount), Changed<StackCount>>,
@@ -234,6 +252,37 @@ mod tests {
         assert_eq!(number(Some(stack(7, 1))), Some(1));
         assert_eq!(number(Some(stack(8, 1))), None);
         assert_eq!(number(None), None);
+    }
+
+    /// Item 7 is a coin in stacks of up to 50, item 8 a key that lies alone, item 9 has no picture.
+    #[test]
+    fn a_cell_shows_the_picture_of_its_item_and_the_pieces_where_they_lie_together() {
+        let row = |icon: &str, most: &str| {
+            let mut fields = vec![String::from("0"); 161];
+            fields[54] = String::from(icon);
+            fields[57] = String::from(most);
+            test_row(fields)
+        };
+        let items = ClientItemData::from_data(ItemData(
+            [
+                (7, row("item\\etc\\coin.ddj", "50")),
+                (8, row("item\\etc\\key.ddj", "1")),
+                (9, row("0", "1")),
+            ]
+            .into(),
+        ));
+        let shown = |ref_id, pieces| ShownItem::of(&stack(ref_id, pieces), &items);
+        let at = |icon: &str, count| {
+            Some(ShownItem {
+                icon: icon.into(),
+                count,
+            })
+        };
+        assert_eq!(shown(7, 12), at("media://icon/item/etc/coin.ddj", Some(12)));
+        assert_eq!(shown(8, 1), at("media://icon/item/etc/key.ddj", None));
+        // no picture in the table, or no row at all
+        assert_eq!(shown(9, 1), None);
+        assert_eq!(shown(99, 1), None);
     }
 
     #[test]

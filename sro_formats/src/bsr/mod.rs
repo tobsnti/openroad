@@ -769,8 +769,8 @@ pub struct RawSoundMod {
     /// animation's first frame; corpus max 5,856 ms).
     pub key_time_ms: u32,
     /// The track's event name (`snd_swing_s1`, `voc_shout2`, `snd_run`, ...),
-    /// empty on 602 of the 45,086 corpus tracks. Not a trigger — the keytime
-    /// is — but it names what the track is and is kept for diagnostics.
+    /// empty on 602 of the 45,086 corpus tracks: what is heard at the keytime,
+    /// by the rows of `effectsound.txt`.
     pub event: String,
     /// Owning mod set `(typ, animation_type, name)`, if a valid set header
     /// precedes the entry. See [`scan_mod_set_headers`] for the semantics.

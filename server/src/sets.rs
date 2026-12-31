@@ -134,7 +134,7 @@ pub(crate) mod tests {
         assert_eq!(counts_with(&[HELMET; 6]), [5; 6]);
     }
 
-    /// From four pieces on the set of armor is against nine states.
+    /// From four pieces on the set of armor is against ten states.
     #[test]
     fn a_set_makes_states_weaker() {
         let refdata = refdata();
@@ -143,6 +143,6 @@ pub(crate) mod tests {
             let left = Ailment::ALL.map(|state| boosts.weakened(100, state));
             left.into_iter().filter(|left| *left == 90).count()
         };
-        assert_eq!([3, 4, 6].map(left), [0, 9, 9]);
+        assert_eq!([3, 4, 6].map(left), [0, 10, 10]);
     }
 }

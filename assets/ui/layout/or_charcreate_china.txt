@@ -1,0 +1,13 @@
+Interface Text
+// China's own place in the character creation; the others are in
+// or_charcreate.txt, which says how to read this file.
+
+// The description box, counted from the right edge at the top of the lower bar.
+// Herkunft: [F OpenVSRO, e404152d5].
+Section = Explain,"-224,-288,212,180","0"
+{
+// pscharactercreatechina.txt CreateChina has it at 0,0,212,180 (explain-window.ddj).
+GDR_STA_EXPLAIN:CIFStatic
+{
+}
+}

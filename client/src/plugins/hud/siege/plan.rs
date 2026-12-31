@@ -13,6 +13,7 @@ use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 use sro_textdata::media_path;
 use sro_textdata::worldmap::MapDef;
+use sro_ui::screen::UiScreen;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeRequest, SiegeResponse};
@@ -82,8 +83,9 @@ const FENCES: [(&str, Rect); 2] = [
     ),
 ];
 
-/// The posts that the aide serves, a bit each: the master and the administrator of the battle.
-const POSTS: u8 = 1 | 4;
+/// The posts that the aide serves and that send a guard away, a bit each: the master and the
+/// administrator of the battle.
+pub(super) const POSTS: u8 = 1 | 4;
 
 /// The tag of the question for the kind of a tower, and its texts in the order of the choices.
 const TOWER: &str = "fortress tower";
@@ -432,9 +434,13 @@ pub fn show_window(
 }
 
 /// The map is larger than the window and is pulled about in it.
-fn drag_map(drag: On<PointerDrag>, mut views: Query<(&mut ScrollPosition, &ComputedNode)>) {
+fn drag_map(
+    drag: On<PointerDrag>,
+    mut views: Query<(&mut ScrollPosition, &ComputedNode)>,
+    screen: UiScreen,
+) {
     if let Ok((mut scroll, node)) = views.get_mut(drag.entity) {
-        scroll.0 = node.scroll_position * node.inverse_scale_factor() - drag.delta;
+        scroll.0 = node.scroll_position * node.inverse_scale_factor() - screen.ui(drag.delta);
     }
 }
 

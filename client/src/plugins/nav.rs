@@ -3,6 +3,7 @@
 
 pub mod decal;
 pub mod dungeon;
+pub mod ground;
 pub mod index;
 pub mod location;
 mod raycast;

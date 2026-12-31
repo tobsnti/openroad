@@ -25,7 +25,7 @@ fn ranked() -> RefData {
 }
 
 /// The character of `session` kills `uid`, whom one blow is enough for.
-fn slays(world: &mut World, session: SessionId, uid: u32) {
+pub(super) fn slays(world: &mut World, session: SessionId, uid: u32) {
     let own = world.uid(session).unwrap();
     let own = &mut world.player_mut(own).unwrap().character;
     *own = armed(own.clone());
@@ -105,7 +105,7 @@ fn a_party_shares_its_kills() {
 
 /// Which packets have told `session` of buffs that begin (0xB0BD) and end (0xB072) since the
 /// last time, after `seconds` more.
-fn buffs(world: &mut World, session: SessionId, seconds: u64) -> Vec<u16> {
+pub(super) fn buffs(world: &mut World, session: SessionId, seconds: u64) -> Vec<u16> {
     steps(world, seconds * STEPS_PER_SECOND);
     let told = frames(world, session).into_iter().map(|(opcode, _)| opcode);
     told.filter(|opcode| [0xB0BD, 0xB072].contains(opcode))

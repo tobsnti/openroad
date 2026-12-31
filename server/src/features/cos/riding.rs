@@ -173,14 +173,12 @@ fn recover(world: &mut World) {
     let now = world.steps();
     let players = world.players();
     let standing = players.filter(|(_, p)| p.walk.is_none() && fires(now - p.beat, EVERY));
-    let mounts = standing.filter_map(|(uid, _)| Some((uid, world.mount(uid)?)));
-    for (uid, mount) in mounts.collect::<Vec<_>>() {
+    let mounts = standing.filter_map(|(uid, _)| world.mount(uid));
+    for mount in mounts.collect::<Vec<_>>() {
         let row = world.refdata().mount(mount.ref_id);
         let max = row.expect("a mount has its row").max_hp;
         if mount.hp < max {
-            let hp = max.min(mount.hp + max * 16 / 1000);
-            world.mount_mut(uid).expect("listed above").hp = hp;
-            combat::tell_hp(world, mount.uid, BARS_SOURCE_REGEN);
+            combat::mend(world, mount.uid, max * 16 / 1000, BARS_SOURCE_REGEN);
         }
     }
 }

@@ -278,9 +278,12 @@ impl SkillDataRow {
         self.target_group_self != 0
     }
 
-    /// Whether the skill applies to hostile monsters or players (cols 29/30).
+    /// Whether the skill applies to hostile monsters or players (cols 29/30). The 18 rows with
+    /// `'lkdh'` name both beside friends, but as they do no harm the original refuses them on
+    /// who may be attacked [F OpenVSRO, e404152d5].
     pub fn targets_enemy(&self) -> bool {
-        self.target_group_enemy_monster != 0 || self.target_group_enemy_player != 0
+        let enemy = self.target_group_enemy_monster != 0 || self.target_group_enemy_player != 0;
+        enemy && !self.carries("lkdh")
     }
 
     /// Whether the skill lands on friendly characters (cols 27/28,

@@ -106,6 +106,8 @@ pub enum InventoryOperationRequest {
     AvatarToInventory(CostumeOffRequest),
     #[sro_packet(value = 36)]
     InventoryToAvatar(CostumeOnRequest),
+    #[sro_packet(value = 43)]
+    BuyForTokens(TokenBuyRequest),
 }
 
 /// Op 35 of 0x7034: take off the costume in avatar slot `source`. The server
@@ -177,6 +179,17 @@ pub struct StoreBuyRequest {
 impl SubKind for StoreBuyRequest {
     type Whole = InventoryOperationRequest;
     const KIND: u8 = 8;
+}
+
+/// Op 43 of 0x7034: [`StoreBuyRequest`] for a good that costs tokens, which are items of the
+/// buyer's bag. The client tells the two apart by the good's prices `[F OpenVSRO, e404152d5]`. No
+/// capture holds one.
+#[derive(Serialize, Deserialize, ByteSize, Clone, Debug, PartialEq)]
+pub struct TokenBuyRequest(pub StoreBuyRequest);
+
+impl SubKind for TokenBuyRequest {
+    type Whole = InventoryOperationRequest;
+    const KIND: u8 = 43;
 }
 
 /// Op 9 of 0x7034: sell `quantity` of what lies in inventory `slot` to the NPC
@@ -612,6 +625,7 @@ pub struct StoreBuyBackResponse {
 /// | [`Self::WithName`] | `len u16 LE` + `len` ASCII bytes | the name builder (TypeID mask `0xf800 == 0x2800`) |
 /// | [`Self::WithCrest`] | 256 bytes | the general builder, for the items that register a crest |
 /// | [`Self::WithPlace`] | `fortress u32 LE`, `place u32 LE` | [F OpenVSRO, e404152d5] |
+/// | [`Self::WithSpot`] | `fortress u32 LE`, `region u16 LE`, 3 x `f32 LE` | [F OpenVSRO, e404152d5] |
 /// | [`Self::WithLooks`] | `model u32 LE` + `scale u8` | the window for other looks |
 ///
 /// The name builder writes the string as a `u16` length and then that many
@@ -634,9 +648,10 @@ pub struct StoreBuyBackResponse {
 /// 7 bytes `WithTarget`, otherwise a `WithName` whose `u16` length must account for
 /// exactly the rest of the body. Two letters make a name as long as a target: 7 bytes
 /// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others. Three
-/// letters make one as long as looks, six as long as a place, 254 as long as a crest: 8 bytes
-/// are looks if the type is that of the item for [`OTHER_LOOKS`], 11 bytes a place if it is one
-/// of [`BUILDS`], 259 bytes a crest if it is that of a [`CREST`], and a name for all others.
+/// letters make one as long as looks, six as long as a place, 16 as long as a spot, 254 as long
+/// as a crest: 8 bytes are looks if the type is that of the item for [`OTHER_LOOKS`], 11 bytes a
+/// place if it is one of [`BUILDS`], 21 bytes a spot if it is one of [`SUMMONS`], 259 bytes a
+/// crest if it is that of a [`CREST`], and a name for all others.
 /// UNVERIFIED by capture — group C still has no `0x704C`/`0xB04C` line.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseRequest {
@@ -683,6 +698,15 @@ pub enum ItemUseRequest {
         fortress: u32,
         place: u32,
     },
+    /// What puts a guard, a monster or a flag of the guild into a fortress ([`SUMMONS`]): the id
+    /// of the fortress and where it is to stand, in units from the corner of its region.
+    WithSpot {
+        slot: u8,
+        type_id: u16,
+        fortress: u32,
+        region: u16,
+        spot: [f32; 3],
+    },
     /// The item that gives the character other looks (TID `3,3,13,9`): the characterdata row
     /// of its new model, and its height in the low half of a byte with its volume in the high
     /// one, as the lobby makes one [F OpenVSRO, e404152d5].
@@ -703,6 +727,10 @@ const OTHER_LOOKS: u16 = 0x4EEC;
 /// The same of the items that build a command post or a barricade (TID `3,3,3,8`).
 const BUILDS: u16 = 0x41EC;
 
+/// The same of the items that bring a monster (TID `3,3,3,6`), a guard (`3,3,3,7`) or a flag
+/// (`3,3,3,9`) into a fortress.
+const SUMMONS: [u16; 3] = [0x31EC, 0x39EC, 0x49EC];
+
 /// The same of the items that register a crest or delete one (TID `3,3,12,2`).
 const CREST: u16 = 0x166C;
 
@@ -716,6 +744,7 @@ impl ItemUseRequest {
             | ItemUseRequest::WithName { slot, .. }
             | ItemUseRequest::WithCrest { slot, .. }
             | ItemUseRequest::WithPlace { slot, .. }
+            | ItemUseRequest::WithSpot { slot, .. }
             | ItemUseRequest::WithLooks { slot, .. } => *slot,
         }
     }
@@ -729,6 +758,7 @@ impl ItemUseRequest {
             | ItemUseRequest::WithName { type_id, .. }
             | ItemUseRequest::WithCrest { type_id, .. }
             | ItemUseRequest::WithPlace { type_id, .. }
+            | ItemUseRequest::WithSpot { type_id, .. }
             | ItemUseRequest::WithLooks { type_id, .. } => *type_id,
         }
     }
@@ -786,6 +816,14 @@ impl TryFrom<Bytes> for ItemUseRequest {
                 fortress: u32::from_le_bytes(value[3..7].try_into().unwrap()),
                 place: u32::from_le_bytes(value[7..11].try_into().unwrap()),
             }),
+            21 if SUMMONS.contains(&(type_id & !3)) => Ok(ItemUseRequest::WithSpot {
+                slot,
+                type_id,
+                fortress: u32::from_le_bytes(value[3..7].try_into().unwrap()),
+                region: u16::from_le_bytes(value[7..9].try_into().unwrap()),
+                spot: [9, 13, 17]
+                    .map(|at| f32::from_le_bytes(value[at..at + 4].try_into().unwrap())),
+            }),
             8 if type_id & !3 == OTHER_LOOKS => Ok(ItemUseRequest::WithLooks {
                 slot,
                 type_id,
@@ -828,6 +866,16 @@ impl From<ItemUseRequest> for Bytes {
             } => {
                 buf.put_u32_le(fortress);
                 buf.put_u32_le(place);
+            }
+            ItemUseRequest::WithSpot {
+                fortress,
+                region,
+                spot,
+                ..
+            } => {
+                buf.put_u32_le(fortress);
+                buf.put_u16_le(region);
+                spot.map(|at| buf.put_f32_le(at));
             }
             ItemUseRequest::WithTarget { target, .. } => buf.put_u32_le(target),
             ItemUseRequest::WithSlot { target_slot, .. } => buf.put_u8(target_slot),
@@ -971,6 +1019,26 @@ fn put_chained(buf: &mut BytesMut, chained: &[ChainedMove]) {
         buf.put_slice(&[record.op, record.source, record.target]);
         buf.put_u16_le(record.amount);
     }
+}
+
+/// The `body` of op 43 up to its rents, `None` if it is shorter than it says.
+fn read_token_buy(body: &[u8]) -> Option<InventoryOperationResult> {
+    let [tab, slot, count, rest @ ..] = body else {
+        return None;
+    };
+    let (destinations, rest) = rest.split_at_checked(usize::from(*count))?;
+    let [low, high, count, rest @ ..] = rest else {
+        return None;
+    };
+    let stacks = rest.get(..3 * usize::from(*count))?.chunks_exact(3);
+    let left = |stack: &[u8]| (stack[0], u16::from_le_bytes([stack[1], stack[2]]));
+    Some(InventoryOperationResult::BuyForTokens {
+        tab: *tab,
+        slot: *slot,
+        destinations: destinations.to_vec(),
+        quantity: u16::from_le_bytes([*low, *high]),
+        left: stacks.map(left).collect(),
+    })
 }
 
 /// The per-operation payload of a successful [`InventoryOperationResponse`].
@@ -1180,6 +1248,16 @@ pub enum InventoryOperationResult {
         amount: u16,
         chained: Vec<ChainedMove>,
     },
+    /// Op 43 — what op 8 has, the answer to a [`TokenBuyRequest`]. Before the rents stands what
+    /// is `left` of each stack of tokens that paid: its slot and its count, 0 if it is gone
+    /// `[F OpenVSRO, e404152d5]`. No capture holds one.
+    BuyForTokens {
+        tab: u8,
+        slot: u8,
+        destinations: Vec<u8>,
+        quantity: u16,
+        left: Vec<(u8, u16)>,
+    },
     /// Op 28 — a pet picked something up for the character's inventory:
     /// `cosUid:u32`, then what op 6 has, for gold too (slot 0xFE, amount `u32`)
     /// `[F OpenVSRO, e404152d5]`. xBot reads nothing behind slot 0xFE.
@@ -1218,8 +1296,14 @@ impl InventoryOperationResult {
     /// quantity u16, unk u32 (0)` — e.g. `02 00 01 33 fa00 00000000` =
     /// store tab 2 slot 0 landed as 250 pieces in bag slot 0x33.
     pub fn bought(&self) -> Option<(Vec<u8>, u16)> {
-        let InventoryOperationResult::Buy { tail } = self else {
-            return None;
+        let tail = match self {
+            InventoryOperationResult::Buy { tail } => tail,
+            InventoryOperationResult::BuyForTokens {
+                destinations,
+                quantity,
+                ..
+            } => return Some((destinations.clone(), *quantity)),
+            _ => return None,
         };
         let count = *tail.get(2)? as usize;
         let slots = tail.get(3..3 + count)?.to_vec();
@@ -1424,6 +1508,10 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
             });
         }
         let op = *value.get(1).ok_or_else(short)?;
+        let unknown = || InventoryOperationResult::Unknown {
+            op,
+            tail: value.slice(2..),
+        };
         let operation = match op {
             0 | 35 | 36 if value.len() >= 7 => {
                 let (source, target) = (value[2], value[3]);
@@ -1589,10 +1677,8 @@ impl TryFrom<Bytes> for InventoryOperationResponse {
                 slot: value[6],
                 tail: value.slice(7..),
             },
-            _ => InventoryOperationResult::Unknown {
-                op,
-                tail: value.slice(2..),
-            },
+            43 => read_token_buy(&value[2..]).unwrap_or_else(unknown),
+            _ => unknown(),
         };
         Ok(InventoryOperationResponse {
             result,
@@ -1788,6 +1874,23 @@ impl From<InventoryOperationResponse> for Bytes {
                 buf.put_slice(&[shop, tab, slot, destinations.len() as u8]);
                 buf.put_slice(&destinations);
                 buf.put_u16_le(quantity);
+                buf.put_bytes(0, 4 * destinations.len());
+            }
+            Some(InventoryOperationResult::BuyForTokens {
+                tab,
+                slot,
+                destinations,
+                quantity,
+                left,
+            }) => {
+                buf.put_slice(&[43, tab, slot, destinations.len() as u8]);
+                buf.put_slice(&destinations);
+                buf.put_u16_le(quantity);
+                buf.put_u8(left.len() as u8);
+                for (slot, count) in left {
+                    buf.put_u8(slot);
+                    buf.put_u16_le(count);
+                }
                 buf.put_bytes(0, 4 * destinations.len());
             }
             Some(InventoryOperationResult::SellFromPet {
@@ -2909,6 +3012,27 @@ mod tests {
         assert_eq!(ItemUseRequest::try_from(body).unwrap(), request);
     }
 
+    /// Witness: the original's server reads these behind the type [F OpenVSRO, e404152d5]. With
+    /// the fortress 16 the body is as long as that of a name of 16 letters.
+    #[test]
+    fn an_item_that_brings_a_guard_names_a_spot() {
+        for type_id in SUMMONS {
+            let request = ItemUseRequest::WithSpot {
+                slot: 14,
+                type_id,
+                fortress: 16,
+                region: 0x60A8,
+                spot: [1.0, -2.0, 0.5],
+            };
+            let body = Bytes::from(request.clone());
+            let [low, high] = type_id.to_le_bytes();
+            let mut wire = vec![14, low, high, 16, 0, 0, 0, 0xA8, 0x60];
+            wire.extend([0, 0, 0x80, 0x3F, 0, 0, 0, 0xC0, 0, 0, 0, 0x3F]);
+            assert_eq!(body.as_ref(), wire);
+            assert_eq!(ItemUseRequest::try_from(body).unwrap(), request);
+        }
+    }
+
     /// Three letters behind another type are still a name.
     ///
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
@@ -3456,5 +3580,38 @@ mod tests {
             number: 1,
         };
         both_ways(answer(sold), &[1, 20, 2, 1, 0, 0, 7, 200, 0, 4, 3, 0, 0, 1]);
+    }
+
+    /// Two goods land in two slots, and of two stacks of tokens one is gone. Witness: OpenVSRO
+    /// alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_good_is_bought_for_tokens() {
+        use crate::agent::both_ways;
+        let (tab, slot, quantity) = (1, 3, 2);
+        let buy = InventoryOperationRequest::BuyForTokens(TokenBuyRequest(StoreBuyRequest {
+            tab,
+            slot,
+            quantity,
+            npc_unique_id: 0x0304,
+        }));
+        both_ways(buy, &[43, 1, 3, 2, 0, 4, 3, 0, 0]);
+
+        let bought = InventoryOperationResult::BuyForTokens {
+            tab,
+            slot,
+            destinations: vec![20, 21],
+            quantity,
+            left: vec![(14, 0), (17, 0x0102)],
+        };
+        assert_eq!(bought.bought(), Some((vec![20, 21], 2)));
+        let answer = InventoryOperationResponse {
+            result: 1,
+            operation: Some(bought),
+            error: None,
+        };
+        let tokens_and_rents = &[
+            1, 43, 1, 3, 2, 20, 21, 2, 0, 2, 14, 0, 0, 17, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        both_ways(answer, tokens_and_rents);
     }
 }

@@ -1,5 +1,7 @@
 pub mod model;
 pub mod ui;
+pub mod view;
+pub mod windows;
 
 use bevy::prelude::*;
 
@@ -29,6 +31,7 @@ impl Plugin for GuildStoragePlugin {
                     ui::deposit_drop_on_guild_storage,
                     ui::clear_carry_with_guild_storage,
                     ui::track_guild_storage_hover,
+                    view::refresh_shown,
                     // chained for the same reason the personal storage push
                     // is: begin/chunk/end usually land in ONE frame, and an
                     // unordered tuple lets `end` parse an empty buffer

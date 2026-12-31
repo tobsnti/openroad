@@ -229,10 +229,10 @@ pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
     (intellect / due).clamp(0.0, 1.2)
 }
 
-/// The HP that `percent` of the weapon of the character `uid` heals: of the
-/// middle of the magical attack it has without the INT of who holds it, times
-/// their INT balance. Bare hands heal nothing [F OpenVSRO, e404152d5].
-pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
+/// The HP that `percent` of the weapon of the character `uid` heals, and how much less it
+/// lets one threaten a monster: of the middle of the magical attack it has without the INT of
+/// who holds it, times their INT balance. Bare hands do nothing [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_magic(world: &World, uid: u32, percent: u32) -> u32 {
     let c = &world.player(uid).expect("a player").character;
     let (_, intellect) = stats(c, &world.boosts(uid));
     let balance = int_balance(f32::from(intellect), c.max_level);
@@ -260,10 +260,12 @@ fn of_weapon((least, most): (f32, f32), balance: f32, percent: u32) -> u32 {
     ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
 }
 
-/// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
-/// it what changed, as 0x3057 from `source`.
+/// Adds `hp` and `mp` to `uid`'s, less what a state takes off them, up to its maxima, and tells
+/// whoever sees it what changed, as 0x3057 from `source`.
 pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     let boosts = world.boosts(uid);
+    let hp = boosts.on(Value::HpRegained, hp as f32) as u32;
+    let mp = boosts.on(Value::MpRegained, mp as f32) as u32;
     let c = &mut world.player_mut(uid).expect("a player").character;
     let (max_hp, max_mp) = maxima(c, &boosts);
     let mut flag = 0;
@@ -278,14 +280,22 @@ pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u1
     }
 }
 
-/// Takes `hp` off `uid`, but never the last, and tells whoever sees it what is left, as
-/// 0x3057 from `source`.
-pub(crate) fn consume(world: &mut World, uid: u32, hp: u32, source: u16) {
+/// Takes `hp` and `mp` off `uid`, but never its last HP, and tells whoever sees it what is
+/// left, as 0x3057 from `source`.
+pub(crate) fn consume(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     let c = &mut world.player_mut(uid).expect("a player").character;
-    let taken = hp.min(c.hp.saturating_sub(1));
-    if taken > 0 {
-        c.hp -= taken;
-        tell_bars(world, uid, source, BARS_FLAG_HP);
+    let (hp, mp) = (hp.min(c.hp.saturating_sub(1)), mp.min(c.mp));
+    c.hp -= hp;
+    c.mp -= mp;
+    let mut flag = 0;
+    if hp > 0 {
+        flag |= BARS_FLAG_HP;
+    }
+    if mp > 0 {
+        flag |= BARS_FLAG_MP;
+    }
+    if flag != 0 {
+        tell_bars(world, uid, source, flag);
     }
 }
 

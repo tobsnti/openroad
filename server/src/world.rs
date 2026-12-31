@@ -365,8 +365,11 @@ impl World {
     /// Sends monster `uid` walking to `to`, a point in world coordinates, at
     /// `speed`, facing there; the clients that know it are told where (0xB021),
     /// as for a character (4417 of 18164 monster moves carry no start position)
-    /// [V capture, peer vSRO]. False when there is no such monster.
+    /// [V capture, peer vSRO]. False when there is no such monster, or if it is rooted.
     pub fn walk_monster(&mut self, uid: u32, to: Point, speed: f32) -> bool {
+        if self.rooted(uid) {
+            return false;
+        }
         let Some(monster) = self.monsters.get_mut(&uid) else {
             return false;
         };
@@ -655,6 +658,7 @@ impl World {
             .map(|(uid, _)| *uid)
             .collect();
         for uid in &gone {
+            self.players.set_in_game(*uid, false);
             self.leave(*uid);
             self.saving.touch_whole(*uid);
         }
@@ -1023,11 +1027,17 @@ impl World {
     }
 
     pub(crate) fn enter(&mut self, session: SessionId, phase: Phase) {
-        if let Some(s) = self.sessions.get_mut(&session) {
-            s.phase = phase;
-            if phase == Phase::Closed {
-                self.events.push(Event::Closed(session));
+        let Some(s) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        let earlier = std::mem::replace(&mut s.phase, phase);
+        for (phase, in_game) in [(earlier, false), (phase, true)] {
+            if let Phase::Game { uid, .. } = phase {
+                self.players.set_in_game(uid, in_game);
             }
+        }
+        if phase == Phase::Closed {
+            self.events.push(Event::Closed(session));
         }
     }
 
@@ -1077,11 +1087,27 @@ impl World {
 
     /// The characters in the game, by unique id.
     pub fn players(&self) -> impl Iterator<Item = (u32, &Player)> {
-        let in_game = |p: &Player| matches!(self.phase(p.session), Some(Phase::Game { .. }));
-        self.players
-            .iter()
-            .filter(move |(_, p)| in_game(p))
-            .map(|(uid, p)| (*uid, p))
+        self.players.in_game()
+    }
+
+    /// The characters in the game that are in `square`, with their sessions.
+    pub(crate) fn players_in(&self, square: Square) -> impl Iterator<Item = (u32, SessionId)> + '_ {
+        self.players.in_square(square)
+    }
+
+    /// The square that others see the character `uid` in, if it is in the game.
+    pub(crate) fn seen_in(&self, uid: u32) -> Option<Square> {
+        self.players.seen_in(uid)
+    }
+
+    /// The characters in the game, each after its square and in the order of these.
+    pub(crate) fn players_by_square(&self) -> impl Iterator<Item = (Square, u32)> + '_ {
+        self.players.by_square()
+    }
+
+    /// The character `uid` is somewhere else, for those who look around. For sight.
+    pub(crate) fn player_moved(&mut self, uid: u32) {
+        self.players.moved(uid);
     }
 
     pub fn player(&self, uid: u32) -> Option<&Player> {
@@ -1179,7 +1205,7 @@ impl World {
         guild: u32,
         (serial, ref_id, amount): (u64, u32, u64),
     ) {
-        let id = |uid| self.players[&uid].character.id;
+        let id = |uid| self.players.get(&uid).expect("it is there").character.id;
         self.saving.log(Passed {
             operation,
             character: id(who.0),
@@ -1219,8 +1245,8 @@ impl World {
         self.session_on(account).is_some() || self.sessions.values().any(loading)
     }
 
-    /// The session that is logged in to `account`. For the penalties and the goods with the
-    /// merchant.
+    /// The session that is logged in to `account`. For the penalties, the goods with the
+    /// merchant and the loot.
     pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
         self.saving.holder(account)
     }

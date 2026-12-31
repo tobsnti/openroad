@@ -90,8 +90,8 @@ pub(super) fn compose(
     }
     let own = window.rect;
     window.rect = place(block.map(|block| block.rect), own);
-    if counted_from == WindowPlace::ScreenCenter {
-        // `0,0` is the middle of the screen there, not a place left open
+    if counted_from != WindowPlace::Design {
+        // `0,0` is the point itself there, not a place left open
         (window.rect.x, window.rect.y) = (own.x, own.y);
     }
     let mut root = block
@@ -307,14 +307,18 @@ mod tests {
         assert_eq!(window.rect, rect(200, 200, 254, 361));
     }
 
-    /// A window counted from the middle of the screen stands in it at `0,0`: neither the
+    /// A window counted from a point of the screen stands at it with `0,0`: neither the
     /// middle of the design space nor its register's place is added to that.
     #[test]
-    fn nought_is_the_middle_of_the_screen() {
+    fn nought_is_the_point_of_the_screen() {
         let register = ginterface();
-        for class in ["CIFExchange", "CIFSystemMessage"] {
+        let corner = WindowPlace::ScreenPoint(1.0, 0.0);
+        for (class, counted_from) in [
+            ("CIFExchange", WindowPlace::ScreenCenter),
+            ("CIFSystemMessage", corner),
+        ] {
             let window = Wanted {
-                counted_from: WindowPlace::ScreenCenter,
+                counted_from,
                 ..wanted(Some(class), None)
             };
             let (window, _) = compose(&window, layout_doc(), None, Some(&register)).unwrap();

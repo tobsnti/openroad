@@ -4,6 +4,7 @@
 
 use packets::agent::pet::CosKind;
 
+use super::ailment;
 use super::attack::{CHARACTER_RADIUS, NO_TARGET};
 use super::blow::{radius, striker};
 use super::damage::{self, Guard};
@@ -11,12 +12,14 @@ use super::death;
 use super::knockdown;
 use crate::boosts::{Returns, Value};
 use crate::features::buff::api as buff;
+use crate::monster::Monster;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
+use crate::sight;
 use crate::store::Position;
 use crate::values;
-use crate::walk::distance;
+use crate::walk::{air_distance, distance};
 use crate::world::{Player, World};
 
 /// One of the two is in a town.
@@ -31,8 +34,8 @@ const SAME_PARTY: u16 = 0x3022;
 /// of the towns and in no party together. A companion that lives counts as its owner, a dead
 /// one too, but nobody may attack a grab pet. Around itself, which has no `target`, it may not
 /// strike in a town [F OpenVSRO, e404152d5]. A monster of a match may not be attacked before
-/// that has begun ([`World::in_match`]), and of a structure the war for its fortress says it
-/// ([`World::structure_barred`]). Nobody may attack who is hidden from it ([`buff::sees`]).
+/// that has begun ([`World::in_match`]), and of a structure or a guard the war for its fortress
+/// says it ([`World::structure_barred`]). Nobody may attack whom it cannot aim at ([`aims`]).
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
@@ -46,9 +49,15 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         if monster.structure.is_some() {
             return world.structure_barred(uid, target);
         }
+        if let Some(code) = monster
+            .guard
+            .and_then(|_| world.structure_barred(uid, target))
+        {
+            return Some(code);
+        }
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
         let may = monster.data.side.is_none_or(is_foe)
-            && buff::sees(world, uid, target)
+            && aims(world, uid, target)
             && world.in_match(target) != Some(false);
         return (!may).then_some(NO_TARGET);
     }
@@ -62,7 +71,7 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
         Some(NO_TARGET)
     } else if !death::attackable(world, target) {
         Some(SPARED)
-    } else if !buff::sees(world, uid, target) {
+    } else if !aims(world, uid, target) {
         Some(NO_TARGET)
     } else if in_town(own) || in_town(other) {
         Some(TOWN)
@@ -82,11 +91,12 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
 }
 
 /// Whether an attack of `uid` that hits more than its target takes in `other` of those that
-/// it may hit ([`known`]): a monster's does. That of a character or its companion takes in one
-/// that the character may attack ([`barred`]), but no character that has to be aimed at.
+/// it may hit ([`known`]): a monster's does, if it is a foe ([`is_foe`]) that it does not fear.
+/// That of a character or its companion takes in one that the character may attack ([`barred`]),
+/// but no character that has to be aimed at.
 pub(super) fn taken_in(world: &World, uid: u32, other: u32) -> bool {
     if world.monster(uid).is_some() {
-        return true;
+        return is_foe(world, uid, other) && !ailment::fears(world, uid, other);
     }
     let [uid, owner] = [uid, other].map(|uid| world.master(uid));
     let aimed = || world.player(owner).is_some() && !world.foes(uid, owner);
@@ -107,10 +117,15 @@ pub(super) fn at(world: &World, uid: u32) -> Option<(Position, bool)> {
     Some((position, walk.is_some()))
 }
 
-/// Where `uid` is and whether it walks, if it can be struck ([`standing`]) and is not hidden from
-/// `by` ([`buff::sees`]).
+/// Where `uid` is and whether it walks, if it can be struck ([`standing`]) and `by` can aim at it
+/// ([`aims`]).
 pub(crate) fn stands(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
-    standing(world, uid).filter(|_| buff::sees(world, by, uid))
+    standing(world, uid).filter(|_| aims(world, by, uid))
+}
+
+/// Whether `by` sees `uid` ([`buff::sees`]) and is not afraid of it ([`ailment::fears`]).
+fn aims(world: &World, by: u32, uid: u32) -> bool {
+    buff::sees(world, by, uid) && !ailment::fears(world, by, uid)
 }
 
 /// Where `uid` is and whether it walks ([`at`]), if it can be struck ([`death::attackable`]). Not
@@ -121,9 +136,21 @@ fn standing(world: &World, uid: u32) -> Option<(Position, bool)> {
 }
 
 /// Where `uid` is and whether it walks, if the monster `by` strikes it ([`stands`]): no character
-/// that is a stone [F OpenVSRO, e404152d5].
+/// that is a stone, and only its foes ([`is_foe`]) [F OpenVSRO, e404152d5].
 pub(crate) fn exposed(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
-    stands(world, by, uid).filter(|_| !is_statue(world, uid))
+    stands(world, by, uid).filter(|_| !is_statue(world, uid) && is_foe(world, by, uid))
+}
+
+/// Whether the monster `by` would strike `uid`: another monster only if one of both is confused,
+/// and a guard of a fortress only a character that may strike it too, or a companion of such a
+/// one.
+fn is_foe(world: &World, by: u32, uid: u32) -> bool {
+    if world.monster(uid).is_some() {
+        let confused = |uid| ailment::confused(world, uid).is_some();
+        return confused(by) || confused(uid);
+    }
+    let is_guard = world.monster(by).is_some_and(|its| its.guard.is_some());
+    !is_guard || world.structure_barred(world.master(uid), by).is_none()
 }
 
 fn is_statue(world: &World, uid: u32) -> bool {
@@ -152,15 +179,15 @@ pub(super) fn aim(
 }
 
 /// Where `target` is, and the radius of its body, if `skill` of `uid` reaches it, whether
-/// that may attack it or not. A structure takes no skill [F OpenVSRO, e404152d5].
+/// that may attack it or not.
 fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, uid, target, skill)?;
-    let structure = world.monster(target).filter(|m| m.structure.is_some());
-    let position = match structure {
-        Some(structure) => {
-            let struck = skill.is_none() && structure.hp > 0;
-            struck.then_some(structure.position)?
-        }
+    let monster = world.monster(target);
+    if skill.is_some() && monster.is_some_and(Monster::takes_no_skill) {
+        return None;
+    }
+    let position = match monster.filter(|m| m.structure.is_some()) {
+        Some(structure) => (structure.hp > 0).then_some(structure.position)?,
         None => standing(world, target)?.0,
     };
     Some((position, radius(world, target)))
@@ -182,6 +209,27 @@ pub(super) fn known(
     known.into_iter().filter_map(move |target| {
         let (at, radius) = place(world, uid, target, skill)?;
         Some((target, at, radius))
+    })
+}
+
+/// Whom `skill` of the character `uid` may hit less than `radius` away from `centre`, where it
+/// lies: whom that one may attack ([`taken_in`]), whether its client knows them or not. No body
+/// counts [F OpenVSRO, e404152d5].
+pub(super) fn near(
+    world: &World,
+    uid: u32,
+    skill: u32,
+    centre: Position,
+    radius: f32,
+) -> impl Iterator<Item = u32> + '_ {
+    let near = sight::around(centre, radius).flat_map(move |square| {
+        let placed = world.placed_in(square).iter().copied();
+        placed.chain(world.players_in(square).map(|(character, _)| character))
+    });
+    near.filter(move |other| {
+        let there = place(world, uid, *other, Some(skill));
+        there.is_some_and(|(at, _)| air_distance(centre, at) < radius)
+            && taken_in(world, uid, *other)
     })
 }
 
@@ -248,11 +296,17 @@ pub(super) fn guard(world: &World, uid: u32, skill: &AttackSkill) -> Guard {
 
 /// The most HP of `uid`, or of the mount under it.
 pub(super) fn most_hp(world: &World, uid: u32) -> u32 {
-    let uid = world.mover(uid);
-    match world.player(uid) {
-        Some(player) => values::maxima(&player.character, &world.boosts(uid)).0,
-        None => creature(world, uid).map_or(0, |creature| creature.max_hp),
+    most_own_hp(world, world.mover(uid))
+}
+
+/// The most HP of `uid` itself, in the saddle too.
+pub(super) fn most_own_hp(world: &World, uid: u32) -> u32 {
+    let boosts = world.boosts(uid);
+    if let Some(player) = world.player(uid) {
+        return values::maxima(&player.character, &boosts).0;
     }
+    let most = creature(world, uid).map_or(0, |creature| creature.max_hp);
+    (u64::from(most) * u64::from(100 - boosts.lost(Value::MaxHp)) / 100) as u32
 }
 
 /// The HP that hits on `uid` are taken off.

@@ -39,32 +39,46 @@ pub(super) fn with_items(mut refdata: RefData) -> RefData {
     refdata
 }
 
-/// What the character is sent who has one such item and uses it at the place.
-pub(super) fn builds(
+/// What the character is sent who has one such item in slot 13 and uses it so.
+pub(super) fn uses(
     world: &mut World,
     who: (SessionId, u32),
     item: u32,
-    at: (u32, u32),
+    request: ItemUseRequest,
 ) -> Vec<(u16, Vec<u8>)> {
     let bag = &mut world.player_mut(who.1).unwrap().character.bag;
     bag.retain(|item| item.slot != 13);
     bag.push(Item::one(13, item));
     frames(world, who.0);
-    let (fortress, place) = at;
-    let uses = ItemUseRequest::WithPlace {
+    send(world, who.0, request);
+    frames(world, who.0)
+}
+
+/// The same with an item for a place.
+pub(super) fn builds(
+    world: &mut World,
+    who: (SessionId, u32),
+    item: u32,
+    (fortress, place): (u32, u32),
+) -> Vec<(u16, Vec<u8>)> {
+    let request = ItemUseRequest::WithPlace {
         slot: 13,
         type_id: 0x41EC,
         fortress,
         place,
     };
-    send(world, who.0, uses);
-    frames(world, who.0)
+    uses(world, who, item, request)
 }
 
 /// Why the item cannot be used there.
 fn refusal(world: &mut World, who: (SessionId, u32), item: u32, at: (u32, u32)) -> u16 {
     let answers = builds(world, who, item, at);
-    let bag = &world.player(who.1).unwrap().character.bag;
+    reason(world, who.1, &answers)
+}
+
+/// The code in what the character `uid` was sent, who has the item still.
+pub(super) fn reason(world: &World, uid: u32, answers: &[(u16, Vec<u8>)]) -> u16 {
+    let bag = &world.player(uid).unwrap().character.bag;
     assert!(bag.iter().any(|kept| kept.slot == 13), "it is used up");
     match answers
         .iter()

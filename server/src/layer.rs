@@ -33,7 +33,7 @@ impl Layer {
     /// of it that is in the high one [F OpenVSRO, e404152d5]. The world that all
     /// share is the first one, `INS_DEFAULT`, which has one copy: 0x00010001 in
     /// every captured record of a party's member [V capture, peer vSRO].
-    pub(crate) fn told(self) -> u32 {
+    pub fn told(self) -> u32 {
         match self {
             Layer::SHARED => 0x0001_0001,
             Layer(copy) => copy,

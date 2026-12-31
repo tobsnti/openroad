@@ -33,6 +33,8 @@ use crate::store::{Character, Item, Position};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
 
+mod bars;
+
 type Cast = Vec<(SessionId, u32)>;
 
 const GAME: ArenaGame = ArenaGame::Score;
@@ -199,11 +201,17 @@ fn round(world: &mut World, kind: ArenaKind, by: &[(SessionId, u32)], named: &[u
     }
 }
 
-/// The teams of the round of `kind` come in, and their clients load the arena: who of `cast`
-/// is in which of the two, with their new unique ids. A second of the round is over then.
+/// The teams of the round of `kind` come in, as in [`arrivals`]. A second of the round is over
+/// then.
 fn come_in(world: &mut World, kind: ArenaKind, cast: &[(SessionId, u32)]) -> [Cast; 2] {
     assert!(hurry(world, kind));
     seconds(world, 61);
+    arrivals(world, cast)
+}
+
+/// The clients of the teams load the arena: who of `cast` is in which of the two, with their new
+/// unique ids.
+fn arrivals(world: &mut World, cast: &[(SessionId, u32)]) -> [Cast; 2] {
     let mut teams = [vec![], vec![]];
     for (session, _) in cast {
         if opcodes(&frames(world, *session)).contains(&0x34B5) {

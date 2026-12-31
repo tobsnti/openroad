@@ -13,8 +13,12 @@ use packets::Packet;
 use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
-use super::{announce, applications, are_kin, defenders, defends, fortress_of, hold, holder};
-use super::{ranks, rise, status, structures, tell_all, tell_everybody, tell_those_in, those_in};
+use super::{
+    announce, applications, are_kin, deeds, defenders, defends, fortress_of, hold, holder,
+};
+use super::{
+    kin, ranks, reward, rise, status, structures, tell_all, tell_everybody, tell_those_in, those_in,
+};
 use crate::features::combat::api::rise_at;
 use crate::features::travel::api::{arrival, start_teleport};
 use crate::outfit::in_suit;
@@ -130,10 +134,12 @@ pub fn end(world: &mut World) -> bool {
         } else {
             super::renew(world, fortress);
         }
+        reward::pay(world, fortress);
         oust(world, fortress, defends, in_town);
     }
     applications::clear(world);
     ranks::forget(world);
+    deeds::forget(world);
     let taken = war
         .fronts
         .iter()
@@ -197,12 +203,20 @@ fn tick(world: &mut World) {
     }
 }
 
-/// Why the character `uid` may not attack the structure `target`, if it may not.
+/// Why the character `uid` may not attack `target`, a structure or a guard, if it may not. A
+/// guard is the foe of everybody who is not of its guild or its union, of no guild at all too
+/// [F OpenVSRO, e404152d5].
 fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
     if !is_on(world) {
         return Some(NO_WAR);
     }
     let monster = world.monster(target)?;
+    if let Some(guard) = monster.guard {
+        let own = world
+            .guild_of(uid)
+            .is_some_and(|own| kin(world, own, guard.guild));
+        return own.then_some(KIN);
+    }
     let structure = monster.structure?;
     let own = defends(world, uid, structure.fortress);
     match structure.kind {
@@ -220,12 +234,15 @@ fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
     }
 }
 
-/// A hit of the character `by` took `damage` HP of the structure `uid`. All that a guild does to
-/// the heart counts for it [F OpenVSRO, e404152d5].
+/// A hit of the character `by` took `damage` HP of the structure `uid`, or killed the guard `uid`.
+/// All that a guild does to the heart counts for it [F OpenVSRO, e404152d5].
 fn struck(world: &mut World, by: u32, uid: u32, damage: u32) {
     let monster = world.monster(uid).expect("it was just struck");
-    let is_destroyed = monster.hp == 0;
-    let Some(structure) = monster.structure else {
+    let (is_destroyed, structure) = (monster.hp == 0, monster.structure);
+    if is_destroyed && is_on(world) {
+        deeds::brought_down(world, by, uid);
+    }
+    let Some(structure) = structure else {
         return;
     };
     let (guild, now) = (world.guild_of(by), world.steps());

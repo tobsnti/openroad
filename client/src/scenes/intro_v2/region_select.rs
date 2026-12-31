@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use bevy::ui::Overflow;
 use bevy::ui_widgets::Activate;
 use sro_ui::fade::FadeTo;
+use sro_ui::screen::UiScreen;
 
 use crate::assets::char_select_scene::{backwards, FlightKey, StageIdol, StageModel};
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -321,8 +322,10 @@ pub fn enter_region_select(
             Node {
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Row,
-                bottom: percent(7.5),
-                right: percent(1),
+                // where Cancel is in the lineup's row [F OpenVSRO, e404152d5]
+                left: percent(100),
+                top: percent(100.0 * super::chrome::LOWER_BAR),
+                margin: {UiRect::new(px(-105), px(0), px(27), px(0))},
             }
             Children [
                 @image_button(main_button_style(&assets), 91.0, 41.0)
@@ -601,6 +604,7 @@ pub fn show_plates(
     children: Query<&Children>,
     volumes: Query<(), With<HitProxyVolume>>,
     aabbs: Query<(&Aabb, &GlobalTransform)>,
+    screen: UiScreen,
 ) {
     for (plate, mut fade, mut transform) in &mut plates {
         let Some((idol, place, _, hovered)) = idols.iter().find(|idol| idol.2 .0 == plate.0) else {
@@ -615,7 +619,7 @@ pub fn show_plates(
         let (_, min, max) = merged_subtree_bounds(idol, place, &children, &volumes, &aabbs);
         let middle = place.transform_point((min + max) / 2.0);
         if let Some(middle) = project_world_anchor(eye.0, eye.1, middle) {
-            move_ui_node(&mut transform, plate_place(middle));
+            move_ui_node(&mut transform, plate_place(screen.ui(middle)));
         }
     }
 }

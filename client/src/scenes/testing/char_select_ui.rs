@@ -149,10 +149,8 @@ fn spawn_preview_figure(
 /// Frame the single figure the way the live scene frames a clicked one.
 ///
 /// The eye sits on **+Z**: the preview turns the character by `PI`
-/// about Y, so a camera on -Z photographs its back. The distance is the live
-/// scene's own zoom (`CAMERA_ZOOM_DISTANCE`), pulled back by the figure's own
-/// height so the whole character stands in the plate rather than its torso
-/// filling it — the selection screen shows the figure, the zoom shows the face.
+/// about Y, so a camera on -Z photographs its back. It stands far enough off
+/// for the whole character; the live scene's zoom shows the face.
 fn frame_figure(mut cameras: Query<&mut Transform, Or<(With<PlayerCamera>, With<DebugCamera>)>>) {
     let look_at = Vec3::new(0.0, 11.0, 0.0);
     let eye = Vec3::new(0.0, 13.0, 34.0);

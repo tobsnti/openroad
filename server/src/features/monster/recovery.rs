@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 use packets::agent::ingame::BARS_SOURCE_REGEN;
 
-use crate::features::combat::api::tell_hp;
+use crate::features::combat::api::mend;
+use crate::monster::Monster;
 use crate::registrar::Registrar;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::world::World;
@@ -35,19 +36,15 @@ fn recover(world: &mut World) {
     let hurt = world.state::<Hurt>().0.iter().copied();
     let beating = hurt.filter(|uid| fires(now + u64::from(*uid), RECOVERY_STEPS));
     for uid in beating.collect::<Vec<_>>() {
-        let Some(monster) = world.monster_mut(uid).filter(|m| m.hp > 0) else {
+        let hurt = |monster: &&Monster| (1..monster.data.max_hp).contains(&monster.hp);
+        let Some(monster) = world.monster(uid).filter(hurt) else {
             world.state_mut::<Hurt>().0.remove(&uid);
             continue;
         };
-        let data = monster.data;
+        let regained = monster.data.regeneration;
         let stands = monster.walk.is_none() && monster.still_until <= now;
-        if !stands || data.regeneration == 0 {
-            continue;
+        if stands && regained > 0 {
+            mend(world, uid, regained, BARS_SOURCE_REGEN);
         }
-        monster.hp = (monster.hp + data.regeneration).min(data.max_hp);
-        if monster.hp == data.max_hp {
-            world.state_mut::<Hurt>().0.remove(&uid);
-        }
-        tell_hp(world, uid, BARS_SOURCE_REGEN);
     }
 }

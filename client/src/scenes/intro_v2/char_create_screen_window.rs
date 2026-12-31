@@ -2,14 +2,12 @@
 //! per people ([`People`]), from the screen's section `CreateChina` or
 //! `CreateEurope` of the player's `pscharactercreate*.txt`:
 //! - the screen: the title `GDR_STA_TITLE` and the backdrop
-//!   `GDR_STA_BACKIMAGE`, at their places on the original's 1600x1200 screen,
-//!   scaled until all of it fits (China's backdrop is calligraphy, Europe's
-//!   file names none);
-//! - the buttons Confirm and Cancel, which the original places by program.
-//!   They are a window of their own in the middle of the screen, not part of
-//!   the scaled one: with its scale (the smaller ratio) they would be 46x20
-//!   on 800x600, where the buttons of the character selection measure 92x41
-//!   (capture-orig).
+//!   `GDR_STA_BACKIMAGE` (China's is calligraphy, Europe's file names none),
+//!   at their places on the original's 1600x1200 screen, scaled until all of it
+//!   fits. The original leaves them at those pixels [F OpenVSRO, e404152d5],
+//!   where the title lies on the edge of the upper bar on a screen of 1440x900;
+//! - the buttons Confirm and Cancel, which the original places by program, in
+//!   the lower bar at the right edge of the screen.
 
 use std::marker::PhantomData;
 
@@ -24,6 +22,7 @@ use crate::plugins::ui_v2::style::ButtonSound;
 
 use super::assets::IntroV2Assets;
 use super::character_create::on_create_activate;
+use super::chrome::LOWER_BAR;
 use super::people::{China, Europe, People};
 use super::IntroV2State;
 
@@ -58,7 +57,7 @@ impl<P: People> WindowSpec for CharCreateButtonsWindow<P> {
         section: "Buttons",
     };
     const PLACES: Option<&'static str> = Some("or_charcreate.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(1.0, LOWER_BAR);
     type Zustand = CharCreateScreen;
 
     fn bind(_: &CharCreateScreen, _: &mut Bind) {}

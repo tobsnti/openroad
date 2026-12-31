@@ -14,7 +14,7 @@ use packets::agent::ingame::{
     BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, MOTION_STATE_RUN, MOTION_STATE_WALK,
 };
 use packets::agent::prelude::SelectEntityResponse;
-use sro_textdata::characterdata::StructureKind;
+use sro_textdata::characterdata::{GuardKind, StructureKind};
 
 use crate::nest::Tactics;
 use crate::refdata::MonsterRef;
@@ -75,6 +75,8 @@ pub struct Monster {
     pub hurt_by: Vec<(u32, u32)>,
     /// What it is besides, if it is a structure of a fortress.
     pub structure: Option<Structure>,
+    /// The same, if a guild has put it into a fortress.
+    pub guard: Option<Guard>,
 }
 
 /// The gate that the winch `ref_id` moves, with its unique id.
@@ -102,6 +104,18 @@ pub struct Structure {
     pub guild: u32,
 }
 
+/// A guard, or a monster or a flag, that a guild has put into a fortress. It goes for whoever may
+/// attack it ([`World::structure_barred`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Guard {
+    pub kind: GuardKind,
+    pub fortress: u32,
+    /// The number of the guild.
+    pub guild: u32,
+    /// Its own number among those that stand there over a restart too, if it is one of them.
+    pub number: Option<u32>,
+}
+
 impl Monster {
     /// One of the model `ref_id` that stands at `position`, at its full HP.
     pub(crate) fn new(ref_id: u32, data: MonsterRef, position: Position) -> Monster {
@@ -123,7 +137,15 @@ impl Monster {
             untouchable: false,
             hurt_by: Vec::new(),
             structure: None,
+            guard: None,
         }
+    }
+
+    /// Whether only a plain attack hurts it, no skill: a structure or a flag of a fortress
+    /// [F OpenVSRO, e404152d5].
+    pub(crate) fn takes_no_skill(&self) -> bool {
+        let is_flag = |its: Guard| its.kind == GuardKind::Flag;
+        self.structure.is_some() || self.guard.is_some_and(is_flag)
     }
 
     /// Whether it is a gate that is open or destroyed, or a place where nothing is built yet:
@@ -166,11 +188,11 @@ pub(crate) fn rest(chance: &mut fastrand::Rng) -> u64 {
 /// [V capture, peer vSRO]. Its meaning and source are open [U].
 const OPTIONS: [u8; 1] = [0x05];
 
-/// [`OPTIONS`], but none of a structure.
+/// [`OPTIONS`], but none of a structure or a guard.
 fn options(monster: &Monster) -> &'static [u8] {
-    match monster.structure {
-        Some(_) => &[],
-        None => &OPTIONS,
+    match (monster.structure, monster.guard) {
+        (None, None) => &OPTIONS,
+        _ => &[],
     }
 }
 
@@ -195,8 +217,15 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
         Some(walk) => sight::walking(walk, u8::from(monster.running)),
         None => sight::standing(monster.position.heading),
     };
-    let (spawn_rarity, kind) = match monster.structure {
-        Some(structure) => {
+    let (spawn_rarity, kind) = match (monster.structure, monster.guard) {
+        (_, Some(guard)) => {
+            let name = world
+                .known_guild(guard.guild)
+                .map(|its| its.name.to_owned());
+            let guild = name.map_or_else(Default::default, |name| (guard.guild, name));
+            (None, SpawnKind::Guard { guild })
+        }
+        (Some(structure), _) => {
             // Only a command post says whose it is.
             let named = structure.kind == StructureKind::CommandPost;
             let guild = world.known_guild(structure.guild).filter(|_| named);
@@ -208,7 +237,7 @@ pub(crate) fn entity(uid: u32, monster: &Monster, world: &World) -> SpawnedEntit
             };
             (None, kind)
         }
-        None => {
+        _ => {
             // By this byte a client chooses whom a robber looks like.
             let extra = monster.data.side.map(|_| uid as u8);
             (Some(monster.data.rarity), SpawnKind::Monster { extra })

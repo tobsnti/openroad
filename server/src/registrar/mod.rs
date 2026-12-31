@@ -77,9 +77,10 @@ pub struct Registrar {
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
+    calms: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, Death)>,
-    strikes: Vec<fn(&mut World, u32, u32)>,
+    strikes: Vec<fn(&mut World, u32, u32, u32)>,
     companion_deaths: Vec<fn(&mut World, u32, u32)>,
     dismissals: Vec<Hook>,
     captive_losses: Vec<fn(&mut World, u32, u32, CaptiveLost)>,
@@ -91,6 +92,7 @@ pub struct Registrar {
     selects: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
+    levels: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     suits: Vec<fn(&mut World, u32)>,
     drafts: Vec<Hook>,
@@ -132,6 +134,7 @@ pub struct Registrar {
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
+    rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     hang_up: Option<fn(&mut World, u32)>,
@@ -712,6 +715,12 @@ impl Registrar {
         self.heals.push(hook);
     }
 
+    /// Calls `hook` with the unique ids of a character and of a monster that a skill lets feel
+    /// less threatened by it, and by how much. The monster may fight nobody, or others.
+    pub fn on_calm(&mut self, hook: fn(&mut World, by: u32, monster: u32, less: u32)) {
+        self.calms.push(hook);
+    }
+
     /// Calls `hook` with the unique ids of a character and of the monster that
     /// its last hit killed. The monster is still in the world, with whom it was
     /// hurt by, and who sees it was told that it died. No order is promised
@@ -728,9 +737,9 @@ impl Registrar {
     }
 
     /// Calls `hook` with the unique ids of two characters when an attack of the one took HP
-    /// off the other. The companion of either counts for it. Who died of it is dead by then,
-    /// and [`Registrar::on_death`] was called.
-    pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32)) {
+    /// off the other, and with how many. The companion of either counts for it. Who died of it
+    /// is dead by then, and [`Registrar::on_death`] was called.
+    pub fn on_strike(&mut self, hook: fn(&mut World, by: u32, uid: u32, damage: u32)) {
         self.strikes.push(hook);
     }
 
@@ -766,6 +775,12 @@ impl Registrar {
     /// a quest gives as they are do not count.
     pub fn on_earn(&mut self, hook: fn(&mut World, uid: u32, points: u32)) {
         self.earns.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character that has another level: it rose, or its
+    /// death cost it one. Its client was told.
+    pub fn on_level(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.levels.push(hook);
     }
 
     /// Calls `hook` with the unique id of a character that rose above the highest level it
@@ -958,6 +973,13 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who must walk");
     }
 
+    /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
+    /// character on foot, a mount, a companion or a monster. One module says so.
+    pub fn roots(&mut self, rooted: fn(&World, uid: u32) -> bool) {
+        let other = self.rooted.replace(rooted);
+        assert!(other.is_none(), "two modules say who goes nowhere");
+    }
+
     /// `barred` says why the character `by` may not attack the character `target` now, a foe
     /// or not, if it may not: the code its attack is refused with.
     pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
@@ -1127,8 +1149,8 @@ impl Registrar {
 
     /// The structures of the fortresses, for whoever strikes one: `barred` says why the character
     /// may not attack the structure, if it may not, and `struck` is called when a hit of the
-    /// character has taken HP of it, with how many. Both get the unique id of the character, then
-    /// that of the structure. One module says so.
+    /// character has taken HP of it, with how many, or has killed a guard. Both get the unique id
+    /// of the character, then that of the structure. One module says so.
     pub fn structures(&mut self, barred: StructureBar, struck: StructureStruck) {
         let other = self.structures.replace((barred, struck));
         assert!(other.is_none(), "two modules have the structures");
@@ -1518,6 +1540,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `by` threatens `monster` by so much `less`
+    /// ([`Registrar::on_calm`]).
+    pub(crate) fn calmed(&mut self, by: u32, monster: u32, less: u32) {
+        for hook in &self.registrar().calms {
+            hook(self, by, monster, less);
+        }
+    }
+
     /// Tells the modules that the last hit of the character `killer` killed
     /// `monster` ([`Registrar::on_kill`]).
     pub(crate) fn killed(&mut self, killer: u32, monster: u32) {
@@ -1540,12 +1570,12 @@ impl World {
         }
     }
 
-    /// Tells the modules that an attack of `by` took HP off the character `uid` or its
+    /// Tells the modules that an attack of `by` took `damage` HP off the character `uid` or its
     /// companion, unless `by` is no character ([`Registrar::on_strike`]).
-    pub(crate) fn struck(&mut self, by: u32, uid: u32) {
+    pub(crate) fn struck(&mut self, by: u32, uid: u32, damage: u32) {
         if self.player(by).is_some() && by != uid {
             for hook in &self.registrar().strikes {
-                hook(self, by, uid);
+                hook(self, by, uid, damage);
             }
         }
     }
@@ -1586,6 +1616,13 @@ impl World {
     pub(crate) fn earned(&mut self, uid: u32, points: u32) {
         for hook in &self.registrar().earns {
             hook(self, uid, points);
+        }
+    }
+
+    /// Tells the modules that the character `uid` has another level ([`Registrar::on_level`]).
+    pub(crate) fn changed_level(&mut self, uid: u32) {
+        for hook in &self.registrar().levels {
+            hook(self, uid);
         }
     }
 
@@ -1794,6 +1831,12 @@ impl World {
     pub(crate) fn must_walk(&self, uid: u32) -> bool {
         let must_walk = self.registrar().must_walk;
         must_walk.is_some_and(|must_walk| must_walk(self, uid))
+    }
+
+    /// Whether something holds `uid` where it stands ([`Registrar::roots`]).
+    pub(crate) fn rooted(&self, uid: u32) -> bool {
+        let rooted = self.registrar().rooted;
+        rooted.is_some_and(|rooted| rooted(self, uid))
     }
 
     /// Why the character `by` may not attack the character `target` now, if a module minds

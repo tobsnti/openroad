@@ -111,6 +111,28 @@ pub struct ForgeWare {
     pub minutes: u32,
 }
 
+/// A row of `siegefortressguard.txt`: a guard or a monster that may stand in the fortress.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["siegefortressguard.txt"], columns = 3, service)]
+pub struct FortressGuard {
+    pub fortress_id: u32,
+    pub model: u32,
+}
+
+/// A row of `refsiegedungeon.txt`: the cave that the guild of a fortress may open.
+#[derive(Debug, Clone, PartialEq, Eq, Row)]
+#[row(files = ["refsiegedungeon.txt"], columns = 6, service)]
+pub struct FortressCave {
+    pub fortress_id: u32,
+    /// The world that each cave is a copy of.
+    pub world: u16,
+    /// How often it may be opened in a day, 0 for as often as they like.
+    pub openings: u8,
+    /// What it costs to go in: gold of the character, and points of its guild.
+    pub gold: u64,
+    pub guild_points: u32,
+}
+
 /// A row of `siegefortressreward.txt`; the file's own header names the
 /// columns (`FortressCodeName DependentCityRegionCodeName RGx RGy PosX PosY`).
 #[derive(Debug, Clone, PartialEq, Eq, Row)]

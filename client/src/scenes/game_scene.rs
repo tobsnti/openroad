@@ -53,7 +53,7 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, load_creature, AttachmentRareAura, AttachmentShine, MirroredResource,
+    hang_item, load_creature, Armed, AttachmentRareAura, AttachmentShine, MirroredResource,
     PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
@@ -82,7 +82,7 @@ use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::shapes;
 use crate::plugins::player::sit::{player_sits, Posture};
-use crate::plugins::player::structure::SiegeStructure;
+use crate::plugins::player::structure::{PostedGuard, SiegeStructure};
 use crate::plugins::player::{
     ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -303,6 +303,7 @@ fn spawn_selected_player(
     let mut player = commands.spawn((
         Name::new(char.name.clone()),
         DisplayName(char.name.clone()),
+        CharacterRef(char.ref_obj_id),
         Player::new(),
         GameCursorTarget::default(),
         // Default stance in case the character carries no weapon; the
@@ -399,10 +400,8 @@ fn attach_character_equipment(
             continue;
         };
         // the equipped weapon decides which animation set the character plays
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(parent)
-                .insert(PreferredAnimationGroup(group.to_string()));
+        if let Some(armed) = Armed::with(item_row) {
+            commands.entity(parent).insert(armed);
         }
         if let Some(job) = item_row.suit().and_then(Job::from_wire) {
             commands.entity(parent).insert(WornSuit(job));
@@ -1886,7 +1885,10 @@ fn spawn_remote_entity(
                 transform,
             ));
         }
-        SpawnKind::Npc | SpawnKind::Monster { .. } | SpawnKind::SiegeStructure { .. } => {
+        SpawnKind::Npc
+        | SpawnKind::Monster { .. }
+        | SpawnKind::SiegeStructure { .. }
+        | SpawnKind::Guard { .. } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
                 warn!(
                     "network: no characterdata for remote entity ref {}",
@@ -1899,6 +1901,7 @@ fn spawn_remote_entity(
                 // A structure of a fortress is struck like a monster: click, cursor, name
                 // plate, map and target window go by the marker.
                 SpawnKind::SiegeStructure { .. } => (RemoteEntity::Monster, "structure"),
+                SpawnKind::Guard { .. } => (RemoteEntity::Monster, "guard"),
                 _ => (RemoteEntity::Monster, "monster"),
             };
             // Localized display name from characterdata (SN_* key → textdataname),
@@ -1992,6 +1995,16 @@ fn spawn_remote_entity(
                 (&entity.kind, row.structure_kind())
             {
                 cmd.insert(SiegeStructure::new(*place, *state, kind));
+            }
+            if let SpawnKind::Guard {
+                guild: (number, name),
+            } = &entity.kind
+            {
+                let tag = GuildTag {
+                    name: name.clone(),
+                    granted_nick: String::new(),
+                };
+                cmd.insert((PostedGuard, tag, GuildNumber(*number)));
             }
             if let Some(dress) = dress {
                 // default stance; a weapon overrides it

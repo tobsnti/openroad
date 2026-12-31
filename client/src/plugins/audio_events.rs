@@ -598,44 +598,6 @@ fn play_caution_sound(
     );
 }
 
-/// `event1` of the `ITEM / SND_EQUIP` rows for a weapon, from its `TypeID4`.
-///
-/// **Ours, and the reason is written down**: the table keys its 38 equip rows
-/// by class *names* (`SWORD`, `TSWORD`, `DUELAXE`, …) while the item table
-/// keys the same classes by `TypeID4` numbers. Nothing in the shipped data
-/// joins the two — the join lives in the original's code. What *is* already
-/// committed here is the `TypeID4` legend of the weapon classes
-/// (`sro_textdata/src/itemdata.rs:442-454`, itself derived from the animation
-/// group names in the `.bsr` resources), so this maps legend name to the
-/// table's own spelling of the same class and goes no further: armour,
-/// accessories and the non-weapon rows (`HELM`, `RING`, `POTION`, …) are
-/// deliberately left unmapped, because `TypeID3` for those is not covered by
-/// any legend we own. An unmapped item simply plays nothing, which is the
-/// same answer the data gives for a missing row.
-fn equip_event1(type_ids: (u32, u32, u32, u32)) -> Option<&'static str> {
-    let (t1, t2, t3, t4) = type_ids;
-    if (t1, t2, t3) != (3, 1, 6) {
-        return None;
-    }
-    match t4 {
-        2 => Some("SWORD"),     // CH sword
-        3 => Some("BLADE"),     // CH blade
-        4 => Some("SPEAR"),     // CH spear
-        5 => Some("SPEAR"),     // CH glaive — polearm, no own row
-        6 => Some("BOW"),       // CH bow
-        7 => Some("SWORD"),     // EU one-handed sword
-        8 => Some("TSWORD"),    // EU two-handed sword
-        9 => Some("DUELAXE"),   // EU dual axes
-        10 => Some("WAND"),     // EU warlock rod
-        11 => Some("STAFF"),    // EU staff
-        12 => Some("CROSSBOW"), // EU crossbow
-        13 => Some("DAGGER"),   // EU dagger
-        14 => Some("HARP"),     // EU harp
-        15 => Some("WAND"),     // EU cleric rod
-        _ => None,
-    }
-}
-
 /// `event1` of the `ITEM / SND_EQUIP` row of a worn item: the class of a weapon, or for the suit of
 /// a job the piece of clothes that the table has it ring as: the trader's the shoes, the thief's
 /// the robe, the hunter's the gauntlet [V PK2, effectsound.txt].
@@ -644,7 +606,7 @@ fn equip_kind(row: &ItemDataRow) -> Option<&'static str> {
         Some(1) => Some("TRADER"),
         Some(2) => Some("THIEF"),
         Some(3) => Some("HUNTER"),
-        _ => equip_event1(row.type_ids()?),
+        _ => row.weapon_sound(),
     }
 }
 
@@ -743,6 +705,7 @@ mod test {
         let row = EffectSound {
             path: String::from("prim/snd/ui/x.wav"),
             volume: None,
+            rests: 0,
         };
         let folded = playback(&fx_at(75), Channel::Effect, row.gain()).expect("FX is on");
         assert!((folded.volume.to_linear() - 0.75).abs() < 1e-6);
@@ -983,26 +946,6 @@ mod test {
         let wanted = ["itshoes", "itrobe", "itgauntlet", "itpolearm"];
         let wanted = wanted.map(|name| Some(format!("prim/snd/ui/{name}.wav")));
         assert_eq!(files, wanted);
-    }
-
-    #[test]
-    fn equip_maps_the_weapon_classes_it_claims() {
-        assert_eq!(equip_event1((3, 1, 6, 8)), Some("TSWORD"));
-        assert_eq!(equip_event1((3, 1, 6, 2)), Some("SWORD"));
-        // not a weapon (3/1/6): deliberately unmapped, plays nothing
-        assert_eq!(equip_event1((3, 1, 1, 1)), None);
-        assert_eq!(equip_event1((3, 3, 1, 1)), None);
-        // and the mapped class does resolve in the table
-        let t = table();
-        let addr = SoundAddress::new("ITEM", "SND_EQUIP").with_events([
-            equip_event1((3, 1, 6, 8)),
-            None,
-            None,
-        ]);
-        assert_eq!(
-            t.first(&addr).map(|r| r.path.as_str()),
-            Some("prim/snd/ui/itpolearm.wav")
-        );
     }
 
     /// A box sounds when it is shown, also one that was built hidden, and when it is hidden,

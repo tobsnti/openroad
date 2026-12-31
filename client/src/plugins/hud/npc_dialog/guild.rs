@@ -214,10 +214,11 @@ pub fn close_guild_questions(
         Some(Question::GuildName { .. }) => true,
         Some(Question::Guild(action)) => action.npc().is_some(),
         Some(Question::Job { .. }) => true,
-        // A barricade is asked about where it stands, without a menu.
-        Some(Question::Fortress { request, .. }) => {
-            !matches!(request.ask, SiegeAsk::RemoveBarricade { .. })
-        }
+        // A barricade or a guard is asked about where it stands, without a menu.
+        Some(Question::Fortress { request, .. }) => !matches!(
+            request.ask,
+            SiegeAsk::RemoveBarricade { .. } | SiegeAsk::RemoveGuard { .. }
+        ),
         Some(Question::Academy(AcademyAction::Found { .. })) => true,
         _ => false,
     };

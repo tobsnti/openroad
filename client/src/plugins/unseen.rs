@@ -1,7 +1,7 @@
-//! Whom the player does not see: who is hidden from it, and whom it does not want to see. Those
-//! are by an option the grab pets of the others, and in the war for a fortress the friends or the
-//! foes, by a key each. They go on as they did, but nothing of them is drawn, and the pointer
-//! goes through them [F OpenVSRO, e404152d5].
+//! Whom the player does not see: who is hidden from it, a trap too, and whom it does not want to
+//! see. Those are by an option the grab pets of the others, and in the war for a fortress the
+//! friends or the foes, by a key each. They go on as they did, but nothing of them is drawn, and
+//! the pointer goes through them [F OpenVSRO, e404152d5].
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -17,6 +17,7 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{KEY_HIDE_ENEMIES, KEY_HIDE_FRIENDS};
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::siege_sides::{Side, SiegeSides};
+use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::stealth::{Look, Stealth};
 use crate::scenes::SceneState;
 
@@ -108,11 +109,12 @@ impl Unwanted<'_, '_> {
     }
 }
 
-/// Who can be hidden, or is.
+/// Who can be hidden, or is, and what lies on the ground.
 type Hideable = Or<(
     With<CosEntity>,
     With<GuildNumber>,
     With<BodyState>,
+    With<SkillObject>,
     With<Unseen>,
 )>;
 

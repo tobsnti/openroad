@@ -56,7 +56,9 @@ impl OwnAilment {
         let tenths = |count: u32| Duration::from_millis(u64::from(count) * 100);
         let lasts = tenths(slot.lasts);
         Some(Self {
-            ailment: *Ailment::ALL.get(usize::from(slot.index))?,
+            ailment: Ailment::ALL
+                .into_iter()
+                .find(|ailment| ailment.bit().trailing_zeros() == u32::from(slot.index))?,
             strength: slot.strength,
             lasts,
             ends: now + lasts.saturating_sub(tenths(slot.elapsed.into())),
@@ -138,6 +140,9 @@ fn key_part(ailment: Ailment) -> &'static str {
         Ailment::Weaken => "CURSE_MD",
         Ailment::Impotent => "CURSE_STR",
         Ailment::Division => "CURSE_INT",
+        Ailment::Panic => "CURSE_HP",
+        Ailment::Combustion => "CURSIE_MP",
+        Ailment::TimeBomb => "TIME_BOMB",
     }
 }
 

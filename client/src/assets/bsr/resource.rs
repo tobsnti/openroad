@@ -70,13 +70,13 @@ pub enum EffectModOwner {
 /// animation-linked (typ 1) mod sets — the original's animation→SFX binding
 /// (footsteps, weapon swings, mob voices, death thuds).
 ///
-/// Like [`ParticleModEntry`] this stores the path, not a handle: game data
-/// references sounds that are not in Data.pk2, and a handle built in the
-/// .bsr loader would make a missing `.wav` a hard dependency of the model.
+/// A track names a `.wav` as well, which only the tools of the original load
+/// [F OpenVSRO, e404152d5]. In the game `effectsound.txt` says what the name
+/// sounds like for this body: `plugins::animation_sounds::tracks`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundModEntry {
-    /// Normalized (forward-slash) path relative to Data.pk2.
-    pub path: String,
+    /// What is heard, in upper case, such as `SND_RUN1` or `VOC_SHOUT2`.
+    pub name: String,
     /// Milliseconds into the animation at which the track fires.
     pub key_time_ms: u32,
     /// Animation group of the owning mod set ("default", weapon class, ...).
@@ -168,7 +168,7 @@ pub struct SroResource {
     /// entries; applied alongside [`Self::texani_mods`].
     pub blend_mods: Vec<BlendModEntry>,
     /// Animation-linked sound tracks from the mod palette's Sound entries,
-    /// played by `play_animation_sounds` at their keytime while the owning
+    /// played by `sound_tracks` at their keytime while the owning
     /// animation runs.
     pub sound_mods: Vec<SoundModEntry>,
     /// Soft-body (cloth/wind) flags from the mod palette's DyVertex entries.

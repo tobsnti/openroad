@@ -28,6 +28,7 @@ use super::character_create::{
     on_check_name_activate, on_slider_step, CharCreateSelection, Gender, GenderOption, NameInput,
     SliderRow, SliderStep, SliderThumb,
 };
+use super::chrome::BETWEEN_THE_BARS;
 use super::people::{China, Europe, People};
 
 /// The controls of section `Custom`, by their NAME.
@@ -60,7 +61,7 @@ impl<P: People> WindowSpec for CharCustomWindow<P> {
         section: "Custom",
     };
     const PLACES: Option<&'static str> = Some("or_charcreate.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(0.0, BETWEEN_THE_BARS);
     type Zustand = CharCustom;
 
     fn bind(_: &CharCustom, _: &mut Bind) {}
@@ -164,7 +165,7 @@ mod tests {
     #[test]
     fn our_customize_panel_only_places_its_frame() {
         let section = our_section_in(OURS, "Custom");
-        assert_eq!(section.rect, [-244, -10, 264, 316]);
+        assert_eq!(section.rect, [75, -155, 264, 316]);
         let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["GDR_STA_CUSTOM"]);
         assert!(section.structs.iter().all(|e| e.entries.is_empty()));

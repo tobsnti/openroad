@@ -18,7 +18,7 @@ use sro_ui::windows::{WindowRoot, Windows};
 use crate::plugins::textdata::ClientUiStrings;
 
 use super::character_select::on_warning_accept_activate;
-use super::chrome::hang_on_lower_bar;
+use super::chrome::LOWER_BAR;
 use super::fill_placeholders;
 use super::scrim::cover_with_scrim;
 
@@ -145,6 +145,7 @@ impl WindowSpec for CharRemainWindow {
         section: "Remain",
     };
     const PLACES: Option<&'static str> = Some("or_charselect.txt");
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(0.5, LOWER_BAR);
     type Zustand = DeleteRemain;
 
     fn bind(z: &DeleteRemain, b: &mut Bind) {
@@ -153,14 +154,13 @@ impl WindowSpec for CharRemainWindow {
     }
 }
 
-/// Both windows go onto the intro's camera. The remaining time hangs on the
-/// lower bar; the warning gets its scrim, and its buttons accept or close.
+/// Both windows go onto the intro's camera. The warning gets its
+/// scrim, and its buttons accept or close.
 pub fn wire_char_delete(
     add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
     controls: Query<(Entity, &UiCtl)>,
     cameras: Query<Entity, With<Camera2d>>,
-    mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
     let Ok(WindowRoot(id)) = roots.get(add.entity) else {
@@ -174,9 +174,6 @@ pub fn wire_char_delete(
         commands.entity(add.entity).insert(UiTargetCamera(camera));
     }
     if *id != CharDeleteWindow::ID {
-        if let Ok(mut node) = nodes.get_mut(add.entity) {
-            hang_on_lower_bar(&mut node);
-        }
         return;
     }
     let scrim = cover_with_scrim(&mut commands, add.entity, *id, camera);

@@ -82,11 +82,9 @@ fn recover(world: &mut World) {
         let stands = pet.walk.is_none() && fires(now + u64::from(*uid), EVERY);
         stands && (1..pet.data.max_hp).contains(&pet.hp)
     });
-    for uid in hurt.map(|(uid, _)| uid).collect::<Vec<_>>() {
-        let pet = world.companion_mut(uid).expect("just listed");
-        let max = pet.data.max_hp;
-        pet.hp = max.min(pet.hp + max * 16 / 1000);
-        combat::tell_hp(world, uid, BARS_SOURCE_REGEN);
+    let hurt = hurt.map(|(uid, pet)| (uid, pet.data.max_hp * 16 / 1000));
+    for (uid, regained) in hurt.collect::<Vec<_>>() {
+        combat::mend(world, uid, regained, BARS_SOURCE_REGEN);
     }
 }
 

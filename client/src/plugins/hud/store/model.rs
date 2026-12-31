@@ -27,6 +27,7 @@ use super::goods::is_for_a_sale;
 use crate::assets::textdata::shops::{ShopCurrency, ShopLayout};
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::model::{NpcDialogState, OpenStore};
+use crate::plugins::hud::slot::ShownItem;
 use crate::plugins::net::entities::{CharacterRef, DisplayName, NetworkId};
 use crate::plugins::net::inventory::{max_durability, set_stack, Inventory};
 use crate::plugins::player::Player;
@@ -38,6 +39,14 @@ pub struct StoreState {
     /// What can be bought back, oldest first, at most [`BUYBACK_DEPTH`]: each
     /// item as it was, since the server names only its place when it comes back.
     pub buyback: Vec<InventoryItem>,
+    /// What the 30 cells of the goods grid show, as `view.rs` works it out from the session.
+    pub cells: Vec<Option<ShownItem>>,
+    /// Whether the NPC repairs: the options its dialog lists include `npc_dialog::model::REPAIR`
+    /// (`NpcDialogState::listed_offers`). The repair buttons are there only then.
+    pub repair_offered: bool,
+    /// Whether the player has an item that lost durability and can be repaired
+    /// (`Inventory::damaged_slots` is not empty). The repair buttons are free only then.
+    pub something_damaged: bool,
 }
 
 /// What the store window has under the cursor, for the shared item tooltip
@@ -299,7 +308,8 @@ pub fn on_store_response(
             continue;
         };
         match operation {
-            op @ InventoryOperationResult::Buy { tail } => {
+            op @ (InventoryOperationResult::Buy { .. }
+            | InventoryOperationResult::BuyForTokens { .. }) => {
                 let Some(StoreOp::Buy {
                     ref_id, opt_level, ..
                 }) = pending.0.take()
@@ -309,9 +319,8 @@ pub fn on_store_response(
                 };
                 let Some((slots, quantity)) = op.bought() else {
                     warn!(
-                        "store: buy ack tail {} not understood — capture 0xB034 for decode \
-                         (inventory now stale until next login)",
-                        packets::hexdump(tail, 24)
+                        "store: {op:?} not understood — capture 0xB034 for decode \
+                         (inventory now stale until next login)"
                     );
                     continue;
                 };
@@ -336,6 +345,13 @@ pub fn on_store_response(
                             ref_id: ref_id as u32,
                             data: data.clone(),
                         });
+                    }
+                }
+                if let InventoryOperationResult::BuyForTokens { left, .. } = op {
+                    for mut inventory in inventories.iter_mut() {
+                        for &(slot, count) in left {
+                            inventory.set_stack_count(slot, count);
+                        }
                     }
                 }
             }
@@ -663,6 +679,26 @@ mod tests {
             potions(17, 7),
         ];
         assert_eq!(bag, bought.map(Some));
+    }
+
+    /// One stack of tokens is gone and one has three left.
+    #[test]
+    fn a_good_for_tokens_takes_them_out_of_the_bag() {
+        let mut app = app_with_bag(vec![Some(potions(13, 4)), Some(potions(14, 5))]);
+        let asked = StoreOp::Buy {
+            ref_id: BLADE as i32,
+            opt_level: 0,
+            quantity: 1,
+        };
+        let bought = InventoryOperationResult::BuyForTokens {
+            tab: 0,
+            slot: 0,
+            destinations: vec![15],
+            quantity: 1,
+            left: vec![(13, 0), (14, 3)],
+        };
+        let bag = bag_after(&mut app, Some(asked), bought);
+        assert_eq!(bag, [None, Some(potions(14, 3)), Some(blade(15, 42))]);
     }
 
     /// A worn blade and a part of a stack are sold and bought back: each comes
