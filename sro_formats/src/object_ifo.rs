@@ -47,8 +47,8 @@ impl ObjectInfo {
 pub struct NamedObject {
     pub name: String,
     pub region: u16,
-    /// What the `.nvm` of each region that it reaches into knows it by: that region and a number
-    /// in it, or 0xFFFF and a number of its own if there are several.
+    /// What the `.nvm` of each region that it reaches into knows it by: the region that it is
+    /// of and a number in that. What none of them holds has 0xFFFF and a number of its own.
     pub key: (u16, i16),
     /// From the corner of the region.
     pub position: [f32; 3],
@@ -84,9 +84,9 @@ impl NamedObject {
 mod tests {
     use super::*;
 
-    /// The rows of a gate of the fortress Jangan and of the heart of that of Hotan, which reaches
-    /// into several regions, as they are in the user's file, and the file's second line, which is
-    /// the number of the rows.
+    /// The rows of a gate of the fortress Jangan and of the heart of that of Hotan, which no
+    /// `.nvm` holds, as they are in the user's file, and the file's second line, which is the
+    /// number of the rows.
     #[test]
     fn a_named_object_has_its_region_and_its_place() {
         let row = "0x46490001 0x00000000 73 70 0x42e3f772 0x41f1b0b0 0x41a6096c 0x3fc90fd7 \
