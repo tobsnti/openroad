@@ -45,7 +45,9 @@ use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::core::hands::hands_are_free;
 use crate::core::keys::{KeyAction, KeyActionPressed, KeyAppExt};
-use packets::agent::prelude::{CharacterActionRequest, EmoteRequest};
+use packets::agent::prelude::{
+    CharacterActionRequest, EmoteRequest, NameFlagsRequest, NAME_FLAG_HELPER,
+};
 use packets::agent::siege_request::SiegeReturnRequest;
 use packets::agent::wait::WaitUpdate;
 use sro_textdata::media_path;
@@ -75,6 +77,7 @@ use crate::plugins::hud::underbar::model::SlotAction;
 use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::RemoteMovement;
 use crate::plugins::net::guild::GuildRoster;
+use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::motion_lock::MoveOrders;
 use crate::plugins::player::steer::Bound;
@@ -404,6 +407,9 @@ pub const ACTION_COMMAND_PARTY: u32 = 1007;
 /// 1008 `UIIT_CTL_AUTOGET_TT` — `0x7074` discriminant 2 for what lies around
 /// (`hud::gather`).
 pub const ACTION_COMMAND_AUTO_GET: u32 = 1008;
+/// 1011 `UIIT_STT_HELPER` — `0x7402`, the mark of a helper on or off. The player's own file has
+/// the row commented out, so no slot offers it.
+pub const ACTION_COMMAND_HELPER_MARK: u32 = 1011;
 /// 1015 `UIIT_STT_FORT_PORTALACTION` — `0x705D`, back to the fortress of the guild ([`WayBack`]).
 pub const ACTION_COMMAND_FORTRESS: u32 = 1015;
 /// 1017 `UIIT_STT_FRPVP_ON` — the panel of the free battle, open or closed.
@@ -465,6 +471,8 @@ pub enum SelfVerb {
     AutoRun,
     /// Go back to the fortress that the guild holds.
     Fortress,
+    /// Put on the mark of a helper, or take it off.
+    HelperMark,
 }
 
 /// The four verbs this window can already express, each named by the sender
@@ -495,6 +503,7 @@ pub fn verb_for(command_id: u32) -> SlotVerb {
         ACTION_COMMAND_AUTO_GET => SlotVerb::OnSelf(SelfVerb::PickUp),
         ACTION_COMMAND_FREE_PVP => SlotVerb::OnSelf(SelfVerb::FreePvp),
         ACTION_COMMAND_FORTRESS => SlotVerb::OnSelf(SelfVerb::Fortress),
+        ACTION_COMMAND_HELPER_MARK => SlotVerb::OnSelf(SelfVerb::HelperMark),
         ACTION_COMMAND_AUTO_RUN => SlotVerb::OnSelf(SelfVerb::AutoRun),
         ACTION_COMMAND_CHARM => SlotVerb::OnPet(CosOrder::Charm),
         ACTION_COMMAND_STALL => SlotVerb::MenuRow(STALL_ROW_ID),
@@ -658,7 +667,7 @@ fn carry_out(
     mut orders: MessageReader<ActionOrder>,
     tables: Res<Tables>,
     selected: Res<SelectedEntity>,
-    player: Query<(&Transform, Option<&RemoteMovement>), With<Player>>,
+    player: Query<(&Transform, Option<&RemoteMovement>, Option<&NameFlags>), With<Player>>,
     mut strikes: Strikes,
     mut gathers: MessageWriter<GatherOrder>,
     mut actions: MessageWriter<TargetMenuAction>,
@@ -684,7 +693,7 @@ fn carry_out(
             SlotVerb::OnSelf(SelfVerb::Gait) => {
                 // `walking` is the gait the server last put us in; the action
                 // asks for the other one.
-                let movement = player.single().ok().and_then(|(_, movement)| movement);
+                let movement = player.single().ok().and_then(|(_, movement, _)| movement);
                 let walking = movement.is_some_and(|movement| movement.walking);
                 out.send(CharacterActionRequest::gait(!walking));
                 continue;
@@ -698,7 +707,7 @@ fn carry_out(
                 continue;
             }
             SlotVerb::OnSelf(SelfVerb::AutoRun) => {
-                if let Ok((place, _)) = player.single() {
+                if let Ok((place, ..)) = player.single() {
                     move_orders.go_to(bound.auto_run(place));
                     *ring = Ring::Nowhere;
                 }
@@ -708,6 +717,12 @@ fn carry_out(
                 if let Some(fortress_id) = way_back.fortress() {
                     out.send(SiegeReturnRequest { fortress_id });
                 }
+                continue;
+            }
+            SlotVerb::OnSelf(SelfVerb::HelperMark) => {
+                let worn = player.single().ok().and_then(|(.., worn)| worn);
+                let name_flags = worn.map_or(0, |worn| worn.0) ^ NAME_FLAG_HELPER;
+                out.send(NameFlagsRequest { name_flags });
                 continue;
             }
             SlotVerb::OnPet(order) => {
@@ -1180,7 +1195,7 @@ mod test {
             );
         }
         // The data has this row commented out.
-        assert_eq!(verb_for(1011), SlotVerb::Unwired);
+        assert_eq!(verb_for(1013), SlotVerb::Unwired);
     }
 
     #[test]
@@ -1223,8 +1238,27 @@ mod test {
         let (mut app, _) = app_with_slot(ACTION_COMMAND_ALCHEMY, None);
         assert!(app.world().resource::<AlchemyState>().open);
         assert_eq!(said(&mut app), 0);
-        let (mut app, _) = app_with_slot(1011, None);
+        let (mut app, _) = app_with_slot(1013, None);
         assert_eq!(said(&mut app), 1);
+    }
+
+    /// What else the player wears stays.
+    #[test]
+    fn the_mark_of_a_helper_goes_on_and_off() {
+        let (mut app, _) = app_with_slot(ACTION_COMMAND_HELPER_MARK, None);
+        let world = app.world_mut();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        world.spawn((connection, AgentConnection));
+        let mut player = world.query_filtered::<Entity, With<Player>>();
+        let player = player.single(world).unwrap();
+        for (worn, wanted) in [(0, 2), (1, 3), (3, 1)] {
+            app.world_mut().entity_mut(player).insert(NameFlags(worn));
+            let order = ActionOrder(ACTION_COMMAND_HELPER_MARK);
+            app.world_mut().write_message(order);
+            app.update();
+            let sent = queued::<AgentConnection>(app.world_mut());
+            assert_eq!(sent, [(0x7402, vec![wanted])]);
+        }
     }
 
     /// The Reds hold the fortress 6. The server is asked for the way there, and not again while it

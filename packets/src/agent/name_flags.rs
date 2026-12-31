@@ -1,5 +1,5 @@
-//! The marks by the name of a character and over its head. Others see them too: they are in its record
-//! ([`PlayerBytes::name_flags`](crate::agent::entity_spawn::PlayerBytes)).
+//! The marks by the name of a character and over its head. Others see them too: they are in its
+//! record ([`PlayerBytes::name_flags`](crate::agent::entity_spawn::PlayerBytes)).
 //!
 //! No frame of the two packets is captured. They are as the original client builds and
 //! reads them `[F OpenVSRO, e404152d5]`.
