@@ -659,11 +659,8 @@ hud:
   # unrecoverable. Lower is faster; 0 freezes on the first frame.
   # icon_effect_frame_ms: 50.0
   # How long the quickslot arm ring (ub_slot_arrow.ddj, GDR_QS_INIDCTION) stays
-  # on the last-used slot before fading out and disarming it. The original
-  # fades it out from the moment a key uses the slot, over 4 s, with no hold.
-  # NOT purely cosmetic: arming is also what a second mouse press casts from, so
-  # once it expires a click on that slot arms again instead of firing. Set the
-  # hold negative to restore the old never-expires behaviour.
+  # on the last-used slot before fading out. The original fades it out from the
+  # moment a key uses the slot, over 4 s, with no hold. A negative hold keeps it.
   quickslot_arm_hold_seconds: 0.0
   quickslot_arm_fade_seconds: 4.0 # 0 = vanish instantly at the end of the hold
   # Windows fade in (150 ms) when they open and out (100 ms) when they close.
@@ -892,6 +889,12 @@ input:
   # How far blows, skills and scenes shake the view: off | weak (half) | full (the
   # original's).
   camera_shake: full
+  # A left click uses a quickslot, as a right click does. The original's left button
+  # only drags what is on it; false gives that back. A style key.
+  # left_click_uses_slot: true
+  # A click on the ground leads around walls and houses. The original walks straight on
+  # until a wall stops it; false gives that back. A style key.
+  # walk_around: true
 
 # fonts:
   # Which face the HUD draws with. A style key.

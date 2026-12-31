@@ -512,8 +512,13 @@ fn spawn_image_button<'a>(
 
 // --- Interactions -----------------------------------------------------------
 
-/// Press on a slot cell: drop-assign a carried inventory item, activate the
-/// already-armed slot, or arm it (moving the arrow ring).
+/// Left press on a slot cell: puts down what is carried. Otherwise it uses the slot, one of
+/// the ten once the button is up again ([`on_slot_click`]), as a drag lifts what is on it.
+///
+/// The original's left button only drags; it is the right one that uses
+/// ([`on_slot_right_press`]) [F OpenVSRO, e404152d5]. **Ours**, `input.left_click_uses_slot`:
+/// the left one uses too, as everywhere else on the screen. While an item waits for its target
+/// it only ends the wait, as the right one does.
 #[allow(clippy::too_many_arguments)]
 pub fn on_slot_press(
     mut press: On<PointerPress>,
@@ -524,13 +529,17 @@ pub fn on_slot_press(
     mut slot_drag: ResMut<SlotDrag>,
     inventories: Query<&Inventory, With<Player>>,
     ghosts: Query<Entity, With<DragGhost>>,
-    time: Res<Time>,
+    mut pending_use: ResMut<PendingItemUse>,
+    config: Res<ClientConfig>,
     mut slot_use: SlotUse,
     mut commands: Commands,
 ) {
     press.propagate(false);
     if press.button != PointerButton::Primary {
         return;
+    }
+    if quickslots.pending_activate.is_some() {
+        quickslots.pending_activate = None;
     }
     if inv_state.drag.is_some() || slot_drag.action.is_some() {
         // the second click of the inventory's click-carry lands here
@@ -547,17 +556,15 @@ pub fn on_slot_press(
         );
         return;
     }
+    if !config.input.left_click_uses_slot {
+        return;
+    }
+    if pending_use.is_armed() {
+        pending_use.0 = None;
+        return;
+    }
     if let Ok(cell) = cells.get(press.entity) {
-        let index = quickslots.slot_at(cell.0);
-        let action = quickslots.visible(cell.0);
-        if quickslots.armed == Some(index) {
-            // fire on the Click (release-in-place) so a press-and-drag can
-            // lift the slot content instead of casting
-            quickslots.pending_activate = Some(index);
-        } else if action.is_some() {
-            quickslots.arm(index, time.elapsed_secs_f64());
-            quickslots.pending_activate = None;
-        }
+        quickslots.pending_activate = Some(quickslots.slot_at(cell.0));
     } else if special.contains(press.entity) {
         if let Some(action) = quickslots.special {
             slot_use.activate(action);
@@ -565,11 +572,13 @@ pub fn on_slot_press(
     }
 }
 
-/// Click (press + release in place) on a slot pressed while armed: cast.
+/// The left button went up on the slot it went down on: use it. The click that puts something
+/// down ends here too and uses nothing.
 pub fn on_slot_click(
     mut click: On<PointerClick>,
     cells: Query<&UbSlotCell>,
     mut quickslots: ResMut<QuickSlots>,
+    time: Res<Time>,
     mut slot_use: SlotUse,
 ) {
     click.propagate(false);
@@ -584,14 +593,14 @@ pub fn on_slot_click(
         return;
     }
     if let Some(action) = quickslots.visible(cell.0) {
+        quickslots.arm(index, time.elapsed_secs_f64());
         slot_use.activate(action);
     }
 }
 
 /// Right press on a slot cell: use the slot at once and arm it, as its number key does
-/// [F OpenVSRO, e404152d5]; the left button arms first and uses on the second click. While an
-/// item waits for its target the press only ends the wait, as in the bag. While something is
-/// carried it does nothing: the carry has its own way out.
+/// [F OpenVSRO, e404152d5]. While an item waits for its target the press only ends the wait, as
+/// in the bag. While something is carried it does nothing: the carry has its own way out.
 ///
 /// That the ring lights on every page is **ours**. The original lights it for a right click on
 /// the first page only, as the slots of its pages 2 to 4 are numbered 11 to 40, past the ten
@@ -752,10 +761,7 @@ fn drop_assign(
     }
 }
 
-/// Expire the arm indicator: hold it lit, fade it out, then disarm.
-///
-/// Idea: arming used to be permanent, so the last slot the player touched kept
-/// its ring for the rest of the session. This ages it out instead.
+/// Expire the ring around the slot used last: hold it lit, fade it out, then disarm.
 ///
 /// It cannot live in [`refresh_underbar`], which only runs when
 /// [`underbar_needs_refresh`] sees a changed resource — a fade is exactly the
@@ -763,10 +769,6 @@ fn drop_assign(
 /// `cooldown::update_cooldown_overlays` does over the same cells, and touches
 /// [`QuickSlots`] only on the single frame it disarms, which is what wakes
 /// `refresh_underbar` up to hide the ring.
-///
-/// The disarm is deliberate rather than cosmetic-only: `armed` is also what a
-/// second mouse press casts from, so a ring that faded while the slot stayed
-/// armed would leave an invisible control that still fires.
 pub fn fade_armed_slot(
     time: Res<Time>,
     config: Res<ClientConfig>,
@@ -1167,6 +1169,47 @@ mod tests {
         };
         assert_eq!(drag(true), (Some(herb), None, None, 0), "still a click");
         assert_eq!(drag(false), (None, Some(herb), Some(12), 1));
+    }
+
+    /// The left button uses a slot when it goes up, and puts down what is carried without using
+    /// it. In the original style it uses nothing.
+    #[test]
+    fn a_left_click_uses_the_slot() {
+        use super::*;
+        use crate::plugins::hud::underbar::cast::UseItemRequest;
+        use crate::plugins::hud::window_smoke::{click, hud_app};
+
+        #[derive(Resource, Default)]
+        struct Uses(usize);
+
+        let mut app = hud_app();
+        let herb = SlotAction::Item { ref_id: 2 };
+        app.world_mut().resource_mut::<QuickSlots>().slots[1] = Some(herb);
+        app.add_systems(
+            Last,
+            |mut uses: MessageReader<UseItemRequest>, mut count: ResMut<Uses>| {
+                count.0 += uses.read().count();
+            },
+        )
+        .init_resource::<Uses>();
+        let mut cells = app.world_mut().query::<(Entity, &UbSlotCell)>();
+        let mut cells = cells.iter(app.world());
+        let (cell, _) = cells.find(|(_, column)| column.0 == 1).unwrap();
+        let used = |app: &mut App| {
+            click(app, cell);
+            std::mem::take(&mut app.world_mut().resource_mut::<Uses>().0)
+        };
+        assert_eq!(used(&mut app), 1);
+        assert_eq!(app.world().resource::<QuickSlots>().armed, Some(1));
+
+        let pill = SlotAction::Item { ref_id: 3 };
+        app.world_mut().resource_mut::<SlotDrag>().action = Some(pill);
+        assert_eq!(used(&mut app), 0);
+        assert_eq!(app.world().resource::<QuickSlots>().slots[1], Some(pill));
+
+        let mut config = app.world_mut().resource_mut::<ClientConfig>();
+        config.input.left_click_uses_slot = false;
+        assert_eq!(used(&mut app), 0);
     }
 
     /// The right button uses a slot at once and arms it; while an item waits for its target, it

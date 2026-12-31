@@ -190,6 +190,11 @@ impl NavMeshRaycast<'_, '_> {
         }
     }
 
+    /// [`Walk::path`] through the loaded world.
+    pub fn path(&self, from: Vec3, location: NavLocation, to: Vec3) -> Vec<Vec3> {
+        Walk(self).path(from, location.into(), to)
+    }
+
     /// [`Walk::resolve_location`] in the loaded world.
     pub fn resolve_location(&self, position: Vec3) -> NavLocation {
         Walk(self).resolve_location(position).into()

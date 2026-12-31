@@ -55,6 +55,10 @@ hud:
 input:
   # where the original's wheel ends [F OpenVSRO, e404152d5]
   camera_farthest: 150.0
+  # only the right button and the keys use a quickslot [F OpenVSRO, e404152d5]
+  left_click_uses_slot: false
+  # straight on until a wall [F OpenVSRO, e404152d5]
+  walk_around: false
 audio:
   # silent without the focus [F OpenVSRO, e404152d5]
   in_background: mute

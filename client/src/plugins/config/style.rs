@@ -186,6 +186,8 @@ mod tests {
             assert!(config.combat.gather_all, "{name}");
             assert!(config.hud.window_fades, "{name}");
             assert_eq!(config.input.camera_farthest, 400.0, "{name}");
+            assert!(config.input.left_click_uses_slot, "{name}");
+            assert!(config.input.walk_around, "{name}");
             assert!(config.hud.target_percent, "{name}");
             assert!(config.hud.buff_time, "{name}");
             assert!(config.hud.spread_stall_titles, "{name}");
@@ -260,6 +262,8 @@ mod tests {
         assert!(!config.combat.gather_all);
         assert!(!config.hud.window_fades);
         assert_eq!(config.input.camera_farthest, 150.0);
+        assert!(!config.input.left_click_uses_slot);
+        assert!(!config.input.walk_around);
         assert!(!config.hud.target_percent);
         assert!(!config.hud.buff_time);
         assert!(!config.hud.spread_stall_titles);

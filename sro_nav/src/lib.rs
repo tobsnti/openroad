@@ -7,6 +7,7 @@ use sro_formats::nvm::REGION_SIZE;
 
 mod circle;
 pub mod edges;
+mod path;
 
 pub use circle::Circle;
 use edges::{classify_crossing, edge_param, segments_intersect, side_of, EdgeCross, EdgeProbe};
