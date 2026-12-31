@@ -1,10 +1,11 @@
 //! The matches: in each two teams fight for points in an arena of their own [F OpenVSRO,
 //! e404152d5].
 //!
-//! Idea: the fight itself is a match like others ([`crate::features::arena::matches`]). In it a
-//! member gets its team points for each foe and each monster it kills, and for a monster that
-//! fell another comes. The fight begins a while after the teams came in, and ends a while before
-//! the round does.
+//! Idea: the fight itself is a match like others ([`crate::features::arena::matches`]). In one
+//! game a member gets its team points for each foe and each monster it kills, and for a monster
+//! that fell another comes. In the other a team has points for each flag on its flagpoles, and
+//! one for each foe that fell. The fight begins a while after the teams came in, and ends a while
+//! before the round does.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, HashMap};
@@ -17,17 +18,15 @@ use packets::Packet;
 use super::teams::Teams;
 use super::{notify, reward};
 use crate::arena::ArenaMonsters;
-use crate::features::arena::matches::{self, Rules};
+use crate::features::arena::matches::{self, Kit, News, Rules};
 use crate::features::travel::api::arrival;
 use crate::layer::Layer;
-use crate::registrar::Registrar;
+use crate::registrar::{Death, Registrar};
 use crate::sight;
 use crate::tick::{Stage, STEPS_PER_SECOND};
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
-    /// What a team gets for a foe that a member of it kills.
-    const FOE: u32 = 6;
     r.state::<Games>();
     r.timer(Stage::Timers, |world| {
         let games = world.state::<Games>().0.keys();
@@ -36,11 +35,21 @@ pub(super) fn register(r: &mut Registrar) {
         }
     });
     r.on_kill(monster_fell);
-    r.on_death(|world, death| score(world, death.by, FOE));
+    r.on_death(foe_fell);
+    r.earned_buffs(KIT.buffs, matches::carried);
     r.on_close(|world, layer| {
         world.state_mut::<Games>().0.remove(&layer);
     });
 }
+
+/// The models `NPC_BATTLE_ARENA_FLAGWAR_FLAGPOLE_*`, `.._FLAP_FLAGPOLE_*` and `.._FLAG`, and
+/// `SKILL_BATTLE_ARENA_FLAG_GET_01`.
+const KIT: Kit = Kit {
+    poles: [[26_842, 26_843], [26_840, 26_841], [26_844, 26_845]],
+    flag: 26_846,
+    buffs: &[31_202],
+    tells,
+};
 
 /// The games by the layers of their arenas, until these close.
 #[derive(Default)]
@@ -54,8 +63,10 @@ struct Game {
     /// The step at which the teams came in, and the one at which the round is over.
     began: u64,
     ends: u64,
-    /// What the teams have, that of [`ArenaSide::A`] first.
+    /// What the teams got for whom they killed, that of [`ArenaSide::A`] first, and how many
+    /// flags are on their flagpoles.
     score: [u32; 2],
+    flags: [usize; 2],
     /// What who scored got its team, by the ids in the store.
     points: HashMap<u32, u32>,
     /// The step at which the members were told the score last, and whether it is another now.
@@ -65,6 +76,14 @@ struct Game {
     monsters: HashMap<u32, ArenaMonsters>,
     /// The step at which the next one comes for each that a character killed.
     due: Vec<(u64, ArenaMonsters)>,
+}
+
+impl Game {
+    /// What the teams have, that of [`ArenaSide::A`] first.
+    fn total(&self) -> [u32; 2] {
+        const FLAG: u32 = 1_000;
+        [0, 1].map(|side| self.score[side] + FLAG * self.flags[side] as u32)
+    }
 }
 
 /// So long after the teams came in they fight, and so long before the round is over no more.
@@ -102,6 +121,7 @@ pub(super) fn begin(
         began,
         ends,
         score: [0; 2],
+        flags: [0; 2],
         points: HashMap::new(),
         told: 0,
         untold: false,
@@ -109,6 +129,7 @@ pub(super) fn begin(
         due: vec![],
     };
     world.state_mut::<Games>().0.insert(layer, its);
+    matches::raise(world, layer, KIT, &arena.poles);
     let rows = arena.monsters.iter();
     for row in rows.filter(|row| row.levels == teams.levels) {
         for _ in 0..row.count {
@@ -136,8 +157,10 @@ fn tick(world: &mut World, layer: Layer) {
     const SCORE: u64 = 3 * STEPS_PER_SECOND;
     let now = world.steps();
     let runs = matches::runs(world, layer);
+    let flags = matches::placed(world, layer);
     let games = &mut world.state_mut::<Games>().0;
     let its = games.get_mut(&layer).expect("it goes as its arena closes");
+    its.untold |= std::mem::replace(&mut its.flags, flags) != flags;
     if now == its.ends - PAUSE {
         return finish(world, layer);
     }
@@ -183,7 +206,7 @@ fn finish(world: &mut World, layer: Layer) {
         tell_score(world, layer);
     }
     let its = &world.state::<Games>().0[&layer];
-    let (kind, score, [won, lost, drawn]) = (its.kind, its.score, its.rewards);
+    let (kind, score, [won, lost, drawn]) = (its.kind, its.total(), its.rewards);
     for (id, side) in matches::members(world, layer) {
         let [own, other] = [side as usize, 1 - side as usize].map(|side| score[side]);
         let (outcome, rate) = match own.cmp(&other) {
@@ -214,6 +237,21 @@ fn place(world: &mut World, layer: Layer, row: ArenaMonsters) -> Option<()> {
     Some(())
 }
 
+/// A character fell. In the game for flags the other team has a point for that, whoever did it.
+fn foe_fell(world: &mut World, death: Death) {
+    const FOE: u32 = 6;
+    let fell = matches::side(world, death.uid);
+    let games = &mut world.state_mut::<Games>().0;
+    let its = fell.and_then(|(layer, side)| Some((games.get_mut(&layer)?, side)));
+    match its {
+        Some((its, side)) if its.game == ArenaGame::Flag => {
+            its.score[1 - side as usize] += 1;
+            its.untold = true;
+        }
+        _ => score(world, death.by, FOE),
+    }
+}
+
 /// The character `uid` got its team `points`, if they fight and it is in one.
 fn score(world: &mut World, uid: u32, points: u32) {
     let Some((layer, side)) = matches::side(world, uid) else {
@@ -231,36 +269,60 @@ fn score(world: &mut World, uid: u32, points: u32) {
     notify(world, uid, ArenaNotice::Points { points });
 }
 
-/// The members are told the score, and who got the most of it. The others read the names of
-/// these as they see them: who wears the suit of its job goes by its alias.
+/// The members are told the score.
 fn tell_score(world: &mut World, layer: Layer) {
-    const BEST: usize = 5;
     let now = world.steps();
-    let members = matches::members(world, layer);
     let games = &mut world.state_mut::<Games>().0;
     let its = games.get_mut(&layer).expect("who tells the score has one");
     (its.told, its.untold) = (now, false);
-    let [a, b] = its.score;
-    let scored = members
-        .into_iter()
-        .filter_map(|(id, side)| Some((*its.points.get(&id)?, id, side)));
-    let mut best: Vec<(u32, u32, ArenaSide)> = scored.collect();
-    best.sort_by_key(|(points, ..)| Reverse(*points));
-    let best = best
-        .into_iter()
-        .take(BEST)
-        .filter_map(|(points, id, side)| {
-            let (uid, _) = world.player_of(id)?;
-            Some(ArenaRank {
-                team: ArenaSide::byte(Some(side)),
-                name: sight::shown_name(world, uid),
-                points,
-            })
-        });
-    let best = best.collect();
-    let notice = ArenaNotice::Score { a, b, best };
+    let [a, b] = its.total();
+    let notice = match its.game {
+        ArenaGame::Score => {
+            let best = best(world, layer);
+            ArenaNotice::Score { a, b, best }
+        }
+        ArenaGame::Flag => ArenaNotice::FlagScore { a, b },
+    };
     let update = ArenaUpdate::Notice { notice };
     matches::tell(world, layer, Packet::ArenaUpdate(update));
+}
+
+/// Who got its team the most, the best first. The others read the names of these as they see
+/// them: who wears the suit of its job goes by its alias.
+fn best(world: &World, layer: Layer) -> Vec<ArenaRank> {
+    const BEST: usize = 5;
+    let its = &world.state::<Games>().0[&layer];
+    let members = matches::members(world, layer).into_iter();
+    let scored = members.filter_map(|(id, side)| Some((*its.points.get(&id)?, id, side)));
+    let mut best: Vec<(u32, u32, ArenaSide)> = scored.collect();
+    best.sort_by_key(|(points, ..)| Reverse(*points));
+    let best = best.into_iter().take(BEST);
+    let best = best.filter_map(|(points, id, side)| {
+        let (uid, _) = world.player_of(id)?;
+        Some(ArenaRank {
+            team: ArenaSide::byte(Some(side)),
+            name: sight::shown_name(world, uid),
+            points,
+        })
+    });
+    best.collect()
+}
+
+/// What the character `to` is told of the flags. Only who is at a flagpole hears of that.
+fn tells(news: News, to: u32) -> Option<Packet> {
+    let notice = match news {
+        News::AtPole { who } if who != to => return None,
+        News::AtPole { .. } => ArenaNotice::AtFlagpole,
+        News::Taken { by } => ArenaNotice::FlagTaken { by },
+        News::TakenByFoe => ArenaNotice::FoeTookFlag,
+        News::Dropped => ArenaNotice::FlagDropped,
+        News::Placed { side, by } => ArenaNotice::FlagPlaced { side, by },
+        News::IsTaken => ArenaNotice::FlagIsTaken,
+        News::IsPlaced => ArenaNotice::FlagIsPlaced,
+        News::HasOne => ArenaNotice::HasFlag,
+    };
+    let update = ArenaUpdate::Notice { notice };
+    Some(Packet::ArenaUpdate(update))
 }
 
 /// For a monster that a character killed another comes after a while.

@@ -3,7 +3,7 @@
 
 use packets::agent::barena::{
     ArenaGame, ArenaKind, ArenaNotice, ArenaOffer, ArenaOutcome, ArenaRank, ArenaRegistration,
-    ArenaRequest, ArenaUpdate,
+    ArenaRequest, ArenaSide, ArenaUpdate,
 };
 use packets::agent::guild::GuildCreateRequest;
 use packets::agent::ingame::{CharacterDied, GetUpRequest, ObjectActionRequest};
@@ -16,7 +16,9 @@ use crate::arena::{Arena, ArenaMonsters};
 use crate::features::combat::api::slay;
 use crate::features::jobs::goes_by;
 use crate::features::testing::client::select;
-use crate::features::testing::fight::{self, armed, attack, over, refused, untouchable_for};
+use crate::features::testing::fight::{
+    self, armed, attack, learn_one, over, refused, untouchable_for,
+};
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     arrive, character, enter, found_party, frames, npc, npc_row, opcodes, own_record, row, send,
@@ -90,21 +92,51 @@ fn refdata() -> RefData {
         gates: [21, 22],
         rewards: [15.0, 3.0, 5.0],
         monsters: vec![monsters],
+        poles: vec![],
     };
     refdata.arenas.insert((GAME, 8), arena);
+    refdata
+}
+
+/// The arena is one for flags: two are in the middle, and the flagpole of each team has none.
+/// All of them are within reach of who has just come in.
+fn with_flags() -> RefData {
+    let mut refdata = refdata();
+    for id in 26_840..=26_846 {
+        refdata.add_characters(&npc_row(id, "NPC")).unwrap();
+    }
+    let buff = "31202 919 1 1 0 0 0 0 0 bbuf dura 60000";
+    learn_one(&mut refdata, buff, false);
+    let arena = refdata.arenas.remove(&(GAME, 8)).unwrap();
+    let pole = |side, flies, z| (side, flies, Position::at(PIT, BETWEEN, 0.0, z));
+    let arena = Arena {
+        monsters: vec![],
+        poles: vec![
+            pole(None, true, 95.0),
+            pole(None, true, 105.0),
+            pole(Some(ArenaSide::A), false, 90.0),
+            pole(Some(ArenaSide::B), false, 110.0),
+        ],
+        ..arena
+    };
+    refdata.arenas.insert((ArenaGame::Flag, 8), arena);
     refdata
 }
 
 /// `count` characters of level 20 in a town, No0, No1 and so on, whose ids in the store are 1,
 /// 2 and so on. No round begins by itself.
 fn town(count: usize) -> (World, Cast) {
+    town_of(refdata(), count)
+}
+
+fn town_of(refdata: RefData, count: usize) -> (World, Cast) {
     let cast = (0..count).map(|at| Character {
         level: 20,
         max_level: 20,
         gold: 600_000,
         ..armed(character(&format!("No{at}"), 980.0, 1419.0))
     });
-    let (mut world, cast) = shard(refdata(), |_| {}, cast.collect());
+    let (mut world, cast) = shard(refdata, |_| {}, cast.collect());
     world.state_mut::<Rounds>().plan.clear();
     (world, cast)
 }
@@ -453,6 +485,82 @@ fn a_team_gets_points_for_whom_its_members_kill() {
         assert_eq!(place(&world, uid), (REGION, 980.0, Layer::SHARED));
         assert!(!world.player(uid).unwrap().dead);
     }
+}
+
+/// One of the first team brings a flag from the middle to its flagpole, and one of the second
+/// kills another. A flag counts more than that.
+#[test]
+fn the_team_with_more_flags_wins() {
+    /// A flagpole in the middle with its flag, and that of the first team without one.
+    const FLAG: u32 = 26_845;
+    const OWN: u32 = 26_842;
+    let (mut world, cast) = town_of(with_flags(), 4);
+    let (kind, game) = (ArenaKind::Random, ArenaGame::Flag);
+    assert!(open(&mut world, kind));
+    for (session, _) in &cast {
+        let members = vec![];
+        let request = ArenaRequest::Register {
+            kind,
+            game,
+            members,
+        };
+        send(&mut world, *session, request);
+    }
+    let [first, second] = come_in(&mut world, kind, &cast);
+    let [(ada, a), (bela, b)] = first[..] else {
+        panic!("two in a team");
+    };
+    let all = [ada, bela, second[0].0, second[1].0];
+    let told_to_all = |world: &mut World| all.map(|session| told(world, session));
+    let click = |world: &mut World, model| {
+        let pole = npc(world, model);
+        select(world, ada, pole);
+    };
+    let hears = |notice| ArenaUpdate::Notice { notice };
+    let by = own(&mut world, a).name.clone();
+    seconds(&mut world, 15);
+    told_to_all(&mut world);
+
+    click(&mut world, FLAG);
+    let begins = vec![hears(ArenaNotice::AtFlagpole)];
+    let expected = [begins, vec![], vec![], vec![]];
+    assert_eq!(told_to_all(&mut world), expected);
+    seconds(&mut world, 5);
+    let ours = || vec![hears(ArenaNotice::FlagTaken { by: by.clone() })];
+    let theirs = || vec![hears(ArenaNotice::FoeTookFlag)];
+    let expected = [ours(), ours(), theirs(), theirs()];
+    assert_eq!(told_to_all(&mut world), expected);
+    seconds(&mut world, 1);
+    assert!(opcodes(&frames(&mut world, ada)).contains(&0xB0BD));
+    click(&mut world, FLAG);
+    assert_eq!(told(&mut world, ada), [hears(ArenaNotice::HasFlag)]);
+
+    click(&mut world, OWN);
+    told_to_all(&mut world);
+    seconds(&mut world, 6);
+    let side = ArenaSide::A;
+    let placed = hears(ArenaNotice::FlagPlaced { side, by });
+    let score = |a, b| hears(ArenaNotice::FlagScore { a, b });
+    let expected = [(); 4].map(|()| vec![placed.clone(), score(1_000, 0)]);
+    assert_eq!(told_to_all(&mut world), expected);
+    kills(&mut world, second[0].0, b);
+    seconds(&mut world, 3);
+    let expected = [(); 4].map(|()| vec![score(1_000, 1)]);
+    assert_eq!(told_to_all(&mut world), expected);
+
+    seconds(&mut world, 255);
+    let brings = |outcome, coins, skill_exp| {
+        vec![ArenaUpdate::Rewards {
+            kind,
+            outcome,
+            coins,
+            skill_exp,
+        }]
+    };
+    let won = brings(ArenaOutcome::Won, 5, 15 * 470);
+    let lost = brings(ArenaOutcome::Lost, 1, 3 * 470);
+    let expected = [won.clone(), won, lost.clone(), lost];
+    assert_eq!(told_to_all(&mut world), expected);
 }
 
 /// Who fell asks twice for the way back, which it is told once, and is safe for a moment then.
