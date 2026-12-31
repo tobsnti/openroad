@@ -42,7 +42,7 @@ pub(crate) fn register(r: &mut Registrar) {
 const CHANGE: u8 = 10;
 
 /// What a character changes, as the two packets of a change name it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Outfit {
     /// [`OutfitChangeBegin::outfit`].
     begins: u8,
@@ -164,10 +164,16 @@ fn id(world: &World, uid: u32) -> u32 {
     player.expect("who changes is a player").character.id
 }
 
+/// What the character `uid` is changing, if it is at a change.
+pub(crate) fn changing(world: &World, uid: u32) -> Option<Outfit> {
+    let id = id(world, uid);
+    let change = world.state::<Changes>().0.get(&id);
+    change.map(|change| change.outfit)
+}
+
 /// Whether the character `uid` is at a change.
 pub(crate) fn changes(world: &World, uid: u32) -> bool {
-    let id = id(world, uid);
-    world.state::<Changes>().0.contains_key(&id)
+    changing(world, uid).is_some()
 }
 
 /// The character `uid`, which is at no change, begins one that ends with `done`,

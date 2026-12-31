@@ -672,6 +672,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "A thief cannot recall transport in the town.",
     },
     ErrorRow {
+        code: 0x189D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_CANT_STRIP_TIME_COS_RECALL",
+        fallback: "During this restricted time, transport cannot be used.",
+    },
+    ErrorRow {
         code: 0x189E,
         shown: Shown::Line,
         key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOJOB",
@@ -730,6 +736,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_SILKMALL_SOLDOUT_ITEM",
         fallback: "Already sold out",
+    },
+    ErrorRow {
+        code: 0x18AD,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_FRPVP_DURING_CHANGE",
+        fallback: "Cannot take this action while entering/exiting Free PvP mode.",
     },
     ErrorRow {
         code: 0x18AF,
@@ -834,6 +846,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_RECALL_LIMIT",
         fallback: "Guild member recall scroll can only be used at towns.",
+    },
+    ErrorRow {
+        code: 0x18C8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILD_SOLDIER_FREEPK_ERROR",
+        fallback: "Guild mercenary cannot be summoned when equipping a PvP Suit.",
     },
     ErrorRow {
         code: 0x18C9,
