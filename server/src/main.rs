@@ -392,8 +392,9 @@ fn answer(command: &str, running: &Running) -> Value {
             let mobs = running.query(|world| {
                 let row = |(uid, m): (u32, &server::monster::Monster)| {
                     let at = m.position;
-                    json!({"uid": uid, "ref": m.ref_id, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z, "hp": m.hp, "layer": at.layer.told()})
+                    json!({"uid": uid, "ref": m.ref_id, "rarity": m.data.rarity & 0x0F,
+                        "region": at.region, "x": at.x, "y": at.y, "z": at.z, "hp": m.hp,
+                        "layer": at.layer.told()})
                 };
                 world.monsters().map(row).collect::<Vec<_>>()
             });
@@ -403,8 +404,8 @@ fn answer(command: &str, running: &Running) -> Value {
             let drops = running.query(|world| {
                 let row = |(uid, item): (u32, &server::placed::GroundItem)| {
                     let at = item.position;
-                    json!({"uid": uid, "from": item.dropper, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z})
+                    json!({"uid": uid, "ref": item.what.ref_id(), "from": item.dropper,
+                        "region": at.region, "x": at.x, "y": at.y, "z": at.z})
                 };
                 world.ground_items().map(row).collect::<Vec<_>>()
             });
@@ -662,11 +663,15 @@ fn answer(command: &str, running: &Running) -> Value {
             }
         }
         Some("quests") => {
-            let quests = running.query(|world| {
-                let quests = world.refdata().quests().iter();
-                quests.map(quest_row).collect::<Vec<_>>()
+            let told = running.query(|world| {
+                let refdata = world.refdata();
+                let quests = refdata.quests().iter().map(quest_row);
+                let items = refdata.quests().iter().flat_map(quest_items);
+                let classes = items.map(|item| (item.to_string(), class(refdata, item)));
+                (quests.collect::<Vec<_>>(), classes.collect::<Map<_, _>>())
             });
-            json!({"ok": true, "quests": quests.unwrap_or_default()})
+            let (quests, items) = told.unwrap_or_default();
+            json!({"ok": true, "quests": quests, "items": items})
         }
         Some("penalty") => {
             let mut args = command.split_whitespace().skip(1);
@@ -715,6 +720,30 @@ fn quest_row(quest: &Quest) -> Value {
         "goals": goals.collect::<Vec<_>>(), "gold": quest.gold, "exp": quest.exp,
         "skill_points": quest.skill_points, "items": quest.items, "choice": quest.choice,
     })
+}
+
+/// Every item that a character can get for a quest.
+fn quest_items(quest: &Quest) -> Vec<u32> {
+    let stacks = [quest.items.clone(), quest.choice.clone(), quest.parcel()];
+    let given = quest.visits().flat_map(|visit| visit.gives.clone());
+    let won = quest.trial().map(|(_, trial)| trial.gives.clone());
+    let stacks = stacks.into_iter().flatten().chain(given);
+    let stacks = stacks.chain(won.into_iter().flatten());
+    let pieces = quest.goals.iter().filter_map(|goal| goal.item());
+    let tools = quest.tools();
+    let tools = tools.flat_map(|tool| [Some(tool.item), tool.bad.as_ref().map(|bad| bad.item)]);
+    let stacks = stacks.map(|(item, _)| item);
+    stacks.chain(pieces).chain(tools.flatten()).collect()
+}
+
+/// By what a client reads the record of an `item`: the last two of its type numbers, none for a
+/// piece of equipment.
+fn class(refdata: &RefData, item: u32) -> Value {
+    match refdata.item_class(item) {
+        ItemClass::Expendable { tid3, tid4 } => json!([3, tid3, tid4]),
+        ItemClass::Container { tid3, tid4 } => json!([2, tid3, tid4]),
+        ItemClass::Equipment | ItemClass::Unknown => Value::Null,
+    }
 }
 
 /// What a line of a quest asks for, under the name of its kind.
