@@ -40,9 +40,11 @@ fn arena() -> App {
     app
 }
 
-/// A control in another one, which is in `outer`.
+/// A control in another one, which is in `outer`. Its name says where it is.
 fn part(kind: Jmxv2dtType, id: i32, parent: u32, outer: u32) -> [u8; 976] {
     let mut bytes = record(kind, id as u32, parent, [0, 0, 100, 20], "");
+    let name = format!("@{outer}/{parent}/{id}");
+    bytes[..name.len()].copy_from_slice(name.as_bytes());
     bytes[844..848].copy_from_slice(&outer.to_le_bytes());
     bytes
 }
@@ -96,15 +98,15 @@ fn members_come(app: &mut App) {
     file_comes(app, members::LAYOUT, MEMBERS, &parts);
 }
 
-/// A button of a window, by its number.
+/// A button of a window, by its number. Nothing else may be in its place and take the press.
 fn button(app: &mut App, window: u32, id: i32) -> Option<Entity> {
     let world = app.world_mut();
     let name = Name::new(format!("@0/{window}/{id}"));
     let mut controls = world.query::<(Entity, &Name)>();
-    let mut controls = controls.iter(world);
-    controls
-        .find(|(_, found)| **found == name)
-        .map(|(found, _)| found)
+    let there = controls.iter(world).filter(|(_, found)| **found == name);
+    let there: Vec<Entity> = there.map(|(found, _)| found).collect();
+    assert!(there.len() < 2, "{name} is there {} times", there.len());
+    there.first().copied()
 }
 
 fn click(app: &mut App, window: u32, id: i32) {

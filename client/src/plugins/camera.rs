@@ -148,27 +148,20 @@ const NEAR: f32 = 1.0;
 /// for the water SSR raymarch, which reads the view uniforms.
 const FAR: f32 = 4.0 * REGION_SIZE;
 
-/// Vertical field of view in the game: 60°, as in the original. In a still of
-/// its Donwhang Stone Cave three torches and two corners of the statue's niche
-/// lie within 3 pixels of 900 at 60°, but only within 30 at 45°
-/// [V original client].
+/// Vertical field of view, in the game and in the lobby: 60°, as in the
+/// original. In a still of its Donwhang Stone Cave three torches and two corners
+/// of the statue's niche lie within 3 pixels of 900 at 60°, but only within 30
+/// at 45°; in one of its lobby the stall's post, the cart and a basket give 60°
+/// to 61° [V original client].
 const FOV: f32 = std::f32::consts::FRAC_PI_3;
 
-/// Vertical field of view of the intro scenes: the 45° of `config.ifo`, never
-/// measured against the original.
-const INTRO_FOV: f32 = std::f32::consts::FRAC_PI_4;
-
-const PROJECTION: Projection = projection(FOV);
-
-const fn projection(fov: f32) -> Projection {
-    Projection::Perspective(PerspectiveProjection {
-        fov,
-        near: NEAR,
-        far: FAR,
-        aspect_ratio: 1.0,
-        near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -NEAR),
-    })
-}
+const PROJECTION: Projection = Projection::Perspective(PerspectiveProjection {
+    fov: FOV,
+    near: NEAR,
+    far: FAR,
+    aspect_ratio: 1.0,
+    near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -NEAR),
+});
 
 impl CameraLayers {
     pub fn get_2d_layers() -> [Layer; 3] {
@@ -622,7 +615,7 @@ pub fn spawn_cinematic_camera<T>(
                 is_active: true,
                 ..default()
             },
-            projection(INTRO_FOV),
+            PROJECTION,
             Fxaa::default(),
             main_view_render_settings(&config),
             // the intro scenes render harbor water too — the high-quality water's

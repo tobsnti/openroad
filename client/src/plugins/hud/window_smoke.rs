@@ -37,6 +37,8 @@ use bevy::ui::{RelativeCursorPosition, UiGlobalTransform, VisualBox};
 use bevy::ui_widgets::{Activate, Button, ButtonPlugin, TextInput};
 use bevy::window::PrimaryWindow;
 use packets::agent::character_data::{InventoryItem, ItemTypeData};
+use sro_ui::bind::WindowSpec;
+use sro_ui::windows::{WindowLook, WindowRoot};
 
 use super::academy::AcademyWindowState;
 use super::buff_viewer::fill_viewers;
@@ -68,7 +70,7 @@ use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, S
 use super::store::ui::RepairConfirmRoot;
 use super::system_message::model::{SystemMessageLog, SYSTEM_MESSAGE_HISTORY_CAP};
 use super::system_message::ui::{Chrome, LayoutPending, Lines, SystemMessageWindow};
-use super::target_window::{bind_target_effects, spawn_target_window, TwRarityRow};
+use super::target_window::{bind_target_effects, wire_target_window, TargetWindow, TwRarityRow};
 use super::toast::{ShowToast, Toast, ToastKind};
 use super::underbar::model::{PlayerProgress, QuickSlots};
 use super::underbar::ui::spawn_underbar;
@@ -1124,21 +1126,15 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
         .init_resource::<PlayerVitals>()
         .init_resource::<QuickSlots>()
         .init_resource::<Tables>()
+        .init_resource::<WindowLook>()
         .insert_resource(FontAssets {
             one: default(),
             two: default(),
             three: default(),
             nine: default(),
         })
-        .add_systems(
-            Startup,
-            (
-                spawn_mini_info,
-                spawn_minimap,
-                spawn_target_window,
-                spawn_underbar,
-            ),
-        )
+        .add_observer(wire_target_window)
+        .add_systems(Startup, (spawn_mini_info, spawn_minimap, spawn_underbar))
         .add_systems(
             Update,
             (
@@ -1160,6 +1156,14 @@ fn a_standing_surface_takes_the_click_where_it_draws() {
     let target = (RemoteEntity::Monster, ActiveBuffs(vec![buff]));
     let target = world.spawn(target).id();
     world.insert_resource(SelectedEntity(Some(target)));
+    // the window itself is built from the player's data, which a test does not have
+    let plate = Node {
+        position_type: PositionType::Absolute,
+        width: px(196),
+        height: px(51),
+        ..default()
+    };
+    world.spawn((WindowRoot(TargetWindow::ID), plate));
     app.update();
     app.update();
 

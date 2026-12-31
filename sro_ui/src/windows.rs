@@ -86,6 +86,7 @@ struct Spec {
     layout: LayoutRef,
     places: Option<&'static str>,
     register: Option<&'static str>,
+    counted_from: WindowPlace,
     fade_secs: Option<f32>,
 }
 
@@ -162,6 +163,7 @@ impl UiAppExt for App {
                 layout: W::LAYOUT,
                 places: W::PLACES,
                 register: W::REGISTER,
+                counted_from: W::PLACE,
                 fade_secs: W::FADE_SECS,
             },
         );
@@ -444,6 +446,7 @@ fn build_windows<S: UiStringsSource>(
             section: &section,
             class,
             register: spec.register,
+            counted_from: spec.counted_from,
         };
         let mut doc = LayoutDoc::from_resinfo(&file, text);
         doc.fill_parts();

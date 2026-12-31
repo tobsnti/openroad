@@ -686,7 +686,9 @@ mod tests {
         plant_tree(&mut app, WINDOW_FILE, &controls);
         plant_tree(&mut app, ROW_FILE, &[("WARE", WARE), ("MAKE", MAKE)]);
         app.insert_resource(tables());
-        let guild = record();
+        let mut guild = record();
+        // the server gives it to the master of every guild
+        guild.members[1].fortress_position = MASTER;
         app.insert_resource(FortressHolders::with(1, &guild.name, "Master"));
         let world = app.world_mut();
         world.resource_mut::<GuildRoster>().data = Some(guild);

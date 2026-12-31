@@ -155,6 +155,8 @@ mod tests {
         let name = DisplayName("Barricade".to_owned());
         let target = world.spawn((NetworkId(7), barricade, name)).id();
         app.insert_resource(SelectedEntity(Some(target)));
+        // The window of the target is built from a file that a test does not have.
+        app.world_mut().spawn((TargetWindowRoot, Node::default()));
         app
     }
 
