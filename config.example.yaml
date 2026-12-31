@@ -394,6 +394,14 @@ graphics:
   # deliberate readability improvement (ADR 0009), and 0.0 turns it off
   # entirely. Applies live.
   # sharpening: 0.6
+  # Brightness, contrast and saturation of the world's picture, 0.5 to 1.5
+  # each. The windows and the HUD keep their colours. 1.0 is neutral and costs
+  # nothing; anything else is one more full-screen pass. Steps in the Video
+  # options. Applies live.
+  # picture:
+  #   brightness: 1.0
+  #   contrast: 1.0
+  #   saturation: 1.0
   # How much of each world texture's mip chain is uploaded: full | half |
   # quarter. half starts model textures and ground tiles one level down (half
   # the width and height, ~1/4 of their VRAM); quarter one further (~1/16).

@@ -44,6 +44,13 @@ pub enum Extra {
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus; 0 is no cap. `plugins::frame_pacing` applies it live.
     FpsLimit,
+    /// `graphics.picture.brightness`, a factor on the world's picture; 1 is neutral.
+    /// Read as the value in effect, like the render scale. Live, as the next two.
+    PictureBrightness,
+    /// `graphics.picture.contrast`.
+    PictureContrast,
+    /// `graphics.picture.saturation`.
+    PictureSaturation,
     /// `graphics.foliage.mode`, kept as a number: 0 off, 1 native, 2 pack, 3
     /// both.
     FoliageMode,
@@ -54,12 +61,15 @@ pub enum Extra {
 }
 
 impl Extra {
-    pub const ALL: [Extra; 8] = [
+    pub const ALL: [Extra; 11] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
         Extra::DynamicResolution,
         Extra::FpsLimit,
+        Extra::PictureBrightness,
+        Extra::PictureContrast,
+        Extra::PictureSaturation,
         Extra::FoliageMode,
         Extra::FoliageDensity,
         Extra::FoliageSightRange,
@@ -73,6 +83,9 @@ impl Extra {
             Extra::RenderScale => "graphics.render_scale",
             Extra::DynamicResolution => "graphics.dynamic_resolution.enabled",
             Extra::FpsLimit => "window_settings.fps_limit",
+            Extra::PictureBrightness => "graphics.picture.brightness",
+            Extra::PictureContrast => "graphics.picture.contrast",
+            Extra::PictureSaturation => "graphics.picture.saturation",
             Extra::FoliageMode => "graphics.foliage.mode",
             Extra::FoliageDensity => "graphics.foliage.density",
             Extra::FoliageSightRange => "graphics.foliage.view_distance",
@@ -91,6 +104,10 @@ impl Extra {
             Extra::DynamicResolution => &[0.0, 1.0],
             // the rates displays run at `[U]`: the original has no cap to copy
             Extra::FpsLimit => &[0.0, 30.0, 60.0, 120.0, 144.0, 240.0],
+            // tenths over the whole range the config allows, neutral in the middle
+            Extra::PictureBrightness | Extra::PictureContrast | Extra::PictureSaturation => {
+                &[0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
+            }
             Extra::FoliageMode => &[0.0, 1.0, 2.0, 3.0],
             // 1.0 is the authored baseline, so the scale is centred on it
             Extra::FoliageDensity => &[0.5, 1.0, 1.5, 2.0],
@@ -110,6 +127,9 @@ impl Extra {
             Extra::CautionSound
             | Extra::RenderScale
             | Extra::DynamicResolution
+            | Extra::PictureBrightness
+            | Extra::PictureContrast
+            | Extra::PictureSaturation
             | Extra::FoliageMode
             | Extra::FoliageDensity
             | Extra::FoliageSightRange => "",
@@ -136,6 +156,9 @@ impl Extra {
                 }
             }
             Extra::FpsLimit => config.window_settings.fps_limit,
+            Extra::PictureBrightness => config.graphics.picture.usable().brightness,
+            Extra::PictureContrast => config.graphics.picture.usable().contrast,
+            Extra::PictureSaturation => config.graphics.picture.usable().saturation,
             Extra::FoliageMode => match config.graphics.foliage.mode {
                 FoliageMode::Off => 0.0,
                 FoliageMode::Native => 1.0,
@@ -154,6 +177,9 @@ impl Extra {
             Extra::RenderScale => config.graphics.render_scale = RenderScale(value),
             Extra::DynamicResolution => config.graphics.dynamic_resolution.enabled = value >= 0.5,
             Extra::FpsLimit => config.window_settings.fps_limit = value,
+            Extra::PictureBrightness => config.graphics.picture.brightness = value,
+            Extra::PictureContrast => config.graphics.picture.contrast = value,
+            Extra::PictureSaturation => config.graphics.picture.saturation = value,
             Extra::FoliageMode => {
                 config.graphics.foliage.mode = match value as usize {
                     0 => FoliageMode::Off,

@@ -239,8 +239,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                Next \
                camera spawn, i.e. the next scene: `depth_prepass`, \
                `sky_reflections` (camera::apply_window_camera_msaa on \
-               Added<Camera>, which re-applies `msaa`, `fxaa` and \
-               `sharpening` on every change, so those three are live), \
+               Added<Camera>, which re-applies `msaa`, `fxaa`, \
+               `sharpening` and `picture` on every change, so those four are live), \
                `tonemapping` and `shadows.filtering` (the spawn sites). \
                Every original quality row of the options window except \
                Bloom writes its key over the file: saved steps outrank \

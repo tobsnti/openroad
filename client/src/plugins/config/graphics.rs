@@ -103,6 +103,9 @@ pub struct GraphicsSettings {
     /// Contrast-adaptive sharpening behind FXAA — see [`Sharpening`].
     #[serde(default)]
     pub sharpening: Sharpening,
+    /// Brightness, contrast and saturation of the world — see [`PictureSettings`].
+    #[serde(default)]
+    pub picture: PictureSettings,
     /// Mip levels dropped from world textures — see [`TextureDetail`].
     #[serde(default)]
     pub texture_detail: TextureDetail,
@@ -753,6 +756,62 @@ impl Sharpening {
             sharpening_strength: strength,
             ..Default::default()
         }
+    }
+}
+
+/// `graphics.picture`: the player's own brightness, contrast and saturation of the world, not
+/// of the windows and the HUD. 1.0 each is neutral, the default of every preset and style, and
+/// costs nothing (`camera::picture`). Applies live.
+///
+/// The original has only its brightness steps, so contrast and saturation are a deliberate
+/// addition (ADR 0009): displays and eyes differ.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(default)]
+pub struct PictureSettings {
+    /// Factor on the shown colour.
+    pub brightness: f32,
+    /// Factor on the distance from middle grey.
+    pub contrast: f32,
+    /// 0 would be grey; above 1 the colours get stronger.
+    pub saturation: f32,
+}
+
+impl Default for PictureSettings {
+    fn default() -> Self {
+        Self {
+            brightness: 1.0,
+            contrast: 1.0,
+            saturation: 1.0,
+        }
+    }
+}
+
+impl PictureSettings {
+    /// Half to one and a half: the game stays recognisable at both ends, whatever the other two
+    /// values are.
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 1.5;
+
+    /// The values in effect: one outside the range clamps into it, one that is no number is
+    /// neutral, both with a warning.
+    pub fn usable(self) -> Self {
+        Self {
+            brightness: Self::usable_value("brightness", self.brightness),
+            contrast: Self::usable_value("contrast", self.contrast),
+            saturation: Self::usable_value("saturation", self.saturation),
+        }
+    }
+
+    fn usable_value(key: &str, value: f32) -> f32 {
+        let usable = if value.is_finite() {
+            value.clamp(Self::MIN, Self::MAX)
+        } else {
+            1.0
+        };
+        if usable != value {
+            bevy::log::warn_once!("graphics.picture.{key}: {value} is not usable; using {usable}");
+        }
+        usable
     }
 }
 
@@ -1737,6 +1796,40 @@ mod gpu_option_tests {
         assert_eq!(read("{}"), GraphicsSettings::default().indirect_drawing);
         assert!(read("indirect_drawing: true").0);
         assert!(!read("indirect_drawing: false").0);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_key_is_neutral_and_one_key_leaves_the_others() {
+        let neutral = PictureSettings::default();
+        let empty: GraphicsSettings = serde_yaml::from_str("{}").unwrap();
+        assert_eq!(empty.picture, neutral);
+        assert_eq!(GraphicsSettings::default().picture, neutral);
+        let set: GraphicsSettings = serde_yaml::from_str("picture: {contrast: 1.2}").unwrap();
+        let expected = PictureSettings {
+            contrast: 1.2,
+            ..neutral
+        };
+        assert_eq!(set.picture, expected);
+    }
+
+    #[test]
+    fn unusable_values_are_limited() {
+        let picture = PictureSettings {
+            brightness: 0.0,
+            contrast: 9.0,
+            saturation: f32::NAN,
+        };
+        let expected = PictureSettings {
+            brightness: PictureSettings::MIN,
+            contrast: PictureSettings::MAX,
+            saturation: 1.0,
+        };
+        assert_eq!(picture.usable(), expected);
     }
 }
 

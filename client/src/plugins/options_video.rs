@@ -927,6 +927,10 @@ pub(crate) enum ExtraRow {
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus, 0 for none. Live (`frame_pacing`).
     FpsLimit,
+    /// `graphics.picture`: the world's picture, not the windows and the HUD. Live.
+    PictureBrightness,
+    PictureContrast,
+    PictureSaturation,
     /// The graphics preset (`graphics.preset`): the one row that moves every
     /// other value at once, which is what a weak machine needs first.
     ///
@@ -942,12 +946,15 @@ pub(crate) enum ExtraRow {
     Style,
 }
 
-const EXTRA_ROWS: [ExtraRow; 8] = [
+const EXTRA_ROWS: [ExtraRow; 11] = [
     ExtraRow::Preset,
     ExtraRow::Style,
     ExtraRow::RenderScale,
     ExtraRow::DynamicResolution,
     ExtraRow::FpsLimit,
+    ExtraRow::PictureBrightness,
+    ExtraRow::PictureContrast,
+    ExtraRow::PictureSaturation,
     ExtraRow::FoliageMode,
     ExtraRow::FoliageDensity,
     ExtraRow::FoliageSightRange,
@@ -985,6 +992,9 @@ impl ExtraRow {
             ExtraRow::RenderScale => "Render Scale (openroad)",
             ExtraRow::DynamicResolution => "Dynamic Resolution (openroad)",
             ExtraRow::FpsLimit => "FPS Limit (openroad)",
+            ExtraRow::PictureBrightness => "Picture Brightness (openroad)",
+            ExtraRow::PictureContrast => "Picture Contrast (openroad)",
+            ExtraRow::PictureSaturation => "Picture Saturation (openroad)",
         }
     }
 
@@ -997,6 +1007,9 @@ impl ExtraRow {
             ExtraRow::RenderScale => Some(Extra::RenderScale),
             ExtraRow::DynamicResolution => Some(Extra::DynamicResolution),
             ExtraRow::FpsLimit => Some(Extra::FpsLimit),
+            ExtraRow::PictureBrightness => Some(Extra::PictureBrightness),
+            ExtraRow::PictureContrast => Some(Extra::PictureContrast),
+            ExtraRow::PictureSaturation => Some(Extra::PictureSaturation),
             ExtraRow::FoliageMode => Some(Extra::FoliageMode),
             ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
             ExtraRow::FoliageSightRange => Some(Extra::FoliageSightRange),
@@ -1029,6 +1042,18 @@ impl ExtraRow {
                 "Caps the frame rate while the window has focus. Unlimited draws as fast as \
                  the graphics card allows, which runs a laptop hot; a cap at or above your \
                  display's refresh rate costs nothing you can see."
+            }
+            ExtraRow::PictureBrightness => {
+                "Brightness of the whole picture of the world, sky and effects included. \
+                 Windows and the HUD keep their colours. 100% changes nothing."
+            }
+            ExtraRow::PictureContrast => {
+                "Distance of the world's colours from middle grey. Windows and the HUD keep \
+                 theirs. 100% changes nothing."
+            }
+            ExtraRow::PictureSaturation => {
+                "Strength of the world's colours. Windows and the HUD keep theirs. 100% \
+                 changes nothing."
             }
             ExtraRow::FoliageMode => {
                 "Grass the original never draws. Off is the original, Authored takes the \
@@ -1086,6 +1111,12 @@ impl ExtraRow {
                 } else {
                     "Unlimited".to_string()
                 }
+            }
+            ExtraRow::PictureBrightness
+            | ExtraRow::PictureContrast
+            | ExtraRow::PictureSaturation => {
+                let value = self.extra().map_or(1.0, |extra| extra.get(config));
+                format!("{:.0}%", value * 100.0)
             }
             ExtraRow::FoliageSightRange => {
                 if foliage.view_distance > 0.0 {
@@ -2492,6 +2523,25 @@ mod tests {
         );
         config.window_settings.fps_limit = 144.0;
         assert_eq!(ExtraRow::FpsLimit.value_text(&config, &options), "144 fps");
+    }
+
+    /// The picture rows start neutral, and a click changes the config and is kept.
+    #[test]
+    fn the_picture_rows_start_at_100_and_save_their_step() {
+        for row in [
+            ExtraRow::PictureBrightness,
+            ExtraRow::PictureContrast,
+            ExtraRow::PictureSaturation,
+        ] {
+            assert!(EXTRA_ROWS.contains(&row));
+            let mut app = settled();
+            assert_eq!(shown(&app, row), "100%");
+            click(&mut app, row);
+            assert_eq!(shown(&app, row), "110%");
+            let extra = row.extra().unwrap();
+            let options = app.world().resource::<GameOptions>();
+            assert_eq!(options.extras.get(extra.key()), Some(&1.1));
+        }
     }
 
     /// A switch: one click turns it over, a second turns it back, and the row
