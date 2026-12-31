@@ -1180,7 +1180,7 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
 /// ([`ailment::confused`]), if somebody did. Who has the monster selected is told its HP
 /// ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the modules either
 /// way. A structure is threatened by nobody, and does not die: what becomes of it says
-/// [`World::structure_struck`].
+/// [`World::structure_struck`]. Nobody gains by the death of a guard.
 pub(super) fn lost(world: &mut World, by: u32, uid: u32, toll: &Toll, source: u16) {
     tell_hp(world, uid, source);
     let master = match world.monster(by) {
@@ -1196,6 +1196,13 @@ pub(super) fn lost(world: &mut World, by: u32, uid: u32, toll: &Toll, source: u1
         return threaten(world, by, uid, toll.threat);
     }
     monster.walk = None;
+    let killer = match monster.guard {
+        None => master,
+        Some(_) => {
+            monster.hurt_by.clear();
+            0
+        }
+    };
     let dead = EntityStateUpdate {
         unique_id: uid,
         kind: STATE_KIND_LIFE,
@@ -1204,7 +1211,7 @@ pub(super) fn lost(world: &mut World, by: u32, uid: u32, toll: &Toll, source: u1
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityStateUpdate(dead));
-    world.killed(master, uid);
+    world.killed(killer, uid);
 }
 
 /// The character or companion `by` threatens monster `uid`, for whom [`buff::threats`] says.

@@ -49,6 +49,9 @@ impl RefResolver for SpawnTables<'_> {
                 let command_post = kind == StructureKind::CommandPost;
                 return RefType::SiegeStructure { command_post };
             }
+            if ch.guard_kind().is_some() {
+                return RefType::Guard;
+            }
             // is_npc, plus any remaining uncategorized character-family row,
             // parses with the NPC record layout.
             return RefType::Npc;
@@ -129,6 +132,10 @@ mod test {
                 19544,
                 character(row(19544, "STRUCTURE_HEADQUARTERS_01", [1, 2, 5, 5])),
             ),
+            (
+                19210,
+                character(row(19210, "COS_GUARD_CH_SPEAR_01_001", [1, 2, 4, 4])),
+            ),
         ]));
         let items = ItemData(HashMap::from([
             (8, item(row(8, "ITEM_CH_SWORD_01_A", [3, 1, 6, 2]))),
@@ -170,6 +177,7 @@ mod test {
         let siege = |command_post| RefType::SiegeStructure { command_post };
         assert_eq!(tables.resolve(19504), siege(false));
         assert_eq!(tables.resolve(19544), siege(true));
+        assert_eq!(tables.resolve(19210), RefType::Guard);
         assert_eq!(tables.resolve(9999), RefType::Unknown);
         assert!(tables.item_is_equipment(8) && !tables.item_is_equipment(1));
         assert_eq!(SpawnTables::default().resolve(1907), RefType::Unknown);

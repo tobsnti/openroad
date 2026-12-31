@@ -82,6 +82,12 @@ impl SiegeStructure {
     }
 }
 
+/// A guard that a guild has posted in its fortress. Its guild is its [`GuildNumber`].
+///
+/// [`GuildNumber`]: crate::plugins::net::guild::GuildNumber
+#[derive(Component)]
+pub struct PostedGuard;
+
 /// What a structure shows now, to see what is to change.
 #[derive(Component, Default)]
 pub struct Staged {

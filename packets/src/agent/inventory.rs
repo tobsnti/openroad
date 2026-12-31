@@ -612,6 +612,7 @@ pub struct StoreBuyBackResponse {
 /// | [`Self::WithName`] | `len u16 LE` + `len` ASCII bytes | the name builder (TypeID mask `0xf800 == 0x2800`) |
 /// | [`Self::WithCrest`] | 256 bytes | the general builder, for the items that register a crest |
 /// | [`Self::WithPlace`] | `fortress u32 LE`, `place u32 LE` | [F OpenVSRO, e404152d5] |
+/// | [`Self::WithSpot`] | `fortress u32 LE`, `region u16 LE`, 3 x `f32 LE` | [F OpenVSRO, e404152d5] |
 /// | [`Self::WithLooks`] | `model u32 LE` + `scale u8` | the window for other looks |
 ///
 /// The name builder writes the string as a `u16` length and then that many
@@ -634,9 +635,10 @@ pub struct StoreBuyBackResponse {
 /// 7 bytes `WithTarget`, otherwise a `WithName` whose `u16` length must account for
 /// exactly the rest of the body. Two letters make a name as long as a target: 7 bytes
 /// are a name if the type is that of a [`GLOBAL_CHAT`], a target for all others. Three
-/// letters make one as long as looks, six as long as a place, 254 as long as a crest: 8 bytes
-/// are looks if the type is that of the item for [`OTHER_LOOKS`], 11 bytes a place if it is one
-/// of [`BUILDS`], 259 bytes a crest if it is that of a [`CREST`], and a name for all others.
+/// letters make one as long as looks, six as long as a place, 16 as long as a spot, 254 as long
+/// as a crest: 8 bytes are looks if the type is that of the item for [`OTHER_LOOKS`], 11 bytes a
+/// place if it is one of [`BUILDS`], 21 bytes a spot if it is one of [`SUMMONS`], 259 bytes a
+/// crest if it is that of a [`CREST`], and a name for all others.
 /// UNVERIFIED by capture — group C still has no `0x704C`/`0xB04C` line.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum ItemUseRequest {
@@ -683,6 +685,15 @@ pub enum ItemUseRequest {
         fortress: u32,
         place: u32,
     },
+    /// What puts a guard, a monster or a flag of the guild into a fortress ([`SUMMONS`]): the id
+    /// of the fortress and where it is to stand, in units from the corner of its region.
+    WithSpot {
+        slot: u8,
+        type_id: u16,
+        fortress: u32,
+        region: u16,
+        spot: [f32; 3],
+    },
     /// The item that gives the character other looks (TID `3,3,13,9`): the characterdata row
     /// of its new model, and its height in the low half of a byte with its volume in the high
     /// one, as the lobby makes one [F OpenVSRO, e404152d5].
@@ -703,6 +714,10 @@ const OTHER_LOOKS: u16 = 0x4EEC;
 /// The same of the items that build a command post or a barricade (TID `3,3,3,8`).
 const BUILDS: u16 = 0x41EC;
 
+/// The same of the items that bring a monster (TID `3,3,3,6`), a guard (`3,3,3,7`) or a flag
+/// (`3,3,3,9`) into a fortress.
+const SUMMONS: [u16; 3] = [0x31EC, 0x39EC, 0x49EC];
+
 /// The same of the items that register a crest or delete one (TID `3,3,12,2`).
 const CREST: u16 = 0x166C;
 
@@ -716,6 +731,7 @@ impl ItemUseRequest {
             | ItemUseRequest::WithName { slot, .. }
             | ItemUseRequest::WithCrest { slot, .. }
             | ItemUseRequest::WithPlace { slot, .. }
+            | ItemUseRequest::WithSpot { slot, .. }
             | ItemUseRequest::WithLooks { slot, .. } => *slot,
         }
     }
@@ -729,6 +745,7 @@ impl ItemUseRequest {
             | ItemUseRequest::WithName { type_id, .. }
             | ItemUseRequest::WithCrest { type_id, .. }
             | ItemUseRequest::WithPlace { type_id, .. }
+            | ItemUseRequest::WithSpot { type_id, .. }
             | ItemUseRequest::WithLooks { type_id, .. } => *type_id,
         }
     }
@@ -786,6 +803,14 @@ impl TryFrom<Bytes> for ItemUseRequest {
                 fortress: u32::from_le_bytes(value[3..7].try_into().unwrap()),
                 place: u32::from_le_bytes(value[7..11].try_into().unwrap()),
             }),
+            21 if SUMMONS.contains(&(type_id & !3)) => Ok(ItemUseRequest::WithSpot {
+                slot,
+                type_id,
+                fortress: u32::from_le_bytes(value[3..7].try_into().unwrap()),
+                region: u16::from_le_bytes(value[7..9].try_into().unwrap()),
+                spot: [9, 13, 17]
+                    .map(|at| f32::from_le_bytes(value[at..at + 4].try_into().unwrap())),
+            }),
             8 if type_id & !3 == OTHER_LOOKS => Ok(ItemUseRequest::WithLooks {
                 slot,
                 type_id,
@@ -828,6 +853,16 @@ impl From<ItemUseRequest> for Bytes {
             } => {
                 buf.put_u32_le(fortress);
                 buf.put_u32_le(place);
+            }
+            ItemUseRequest::WithSpot {
+                fortress,
+                region,
+                spot,
+                ..
+            } => {
+                buf.put_u32_le(fortress);
+                buf.put_u16_le(region);
+                spot.map(|at| buf.put_f32_le(at));
             }
             ItemUseRequest::WithTarget { target, .. } => buf.put_u32_le(target),
             ItemUseRequest::WithSlot { target_slot, .. } => buf.put_u8(target_slot),
@@ -2907,6 +2942,27 @@ mod tests {
         let wire = [14, 0xEC, 0x41, 6, 0, 0, 0, 2, 1, 0, 0];
         assert_eq!(body.as_ref(), wire);
         assert_eq!(ItemUseRequest::try_from(body).unwrap(), request);
+    }
+
+    /// Witness: the original's server reads these behind the type [F OpenVSRO, e404152d5]. With
+    /// the fortress 16 the body is as long as that of a name of 16 letters.
+    #[test]
+    fn an_item_that_brings_a_guard_names_a_spot() {
+        for type_id in SUMMONS {
+            let request = ItemUseRequest::WithSpot {
+                slot: 14,
+                type_id,
+                fortress: 16,
+                region: 0x60A8,
+                spot: [1.0, -2.0, 0.5],
+            };
+            let body = Bytes::from(request.clone());
+            let [low, high] = type_id.to_le_bytes();
+            let mut wire = vec![14, low, high, 16, 0, 0, 0, 0xA8, 0x60];
+            wire.extend([0, 0, 0x80, 0x3F, 0, 0, 0, 0xC0, 0, 0, 0, 0x3F]);
+            assert_eq!(body.as_ref(), wire);
+            assert_eq!(ItemUseRequest::try_from(body).unwrap(), request);
+        }
     }
 
     /// Three letters behind another type are still a name.

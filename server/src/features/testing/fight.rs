@@ -88,6 +88,13 @@ pub(crate) fn lair_with(npcpos: &str, casting: &str, more: &str) -> RefData {
     let own = [&hits[..], &[(81, "3"), (82, "3000")]].concat();
     let mangnyang = monster_row(MONSTERS[0], &own);
     refdata.add_characters(&mangnyang).unwrap();
+    add_bites(&mut refdata, casting, more);
+    refdata
+}
+
+/// The attacks 160 and 161 of the Mangnyang, whose hits land `casting` ms after the blow, with the
+/// arguments `more` too.
+pub(crate) fn add_bites(refdata: &mut RefData, casting: &str, more: &str) {
     for (id, duration, percent, hits) in BITES {
         let times = [(12, casting), (13, duration), (14, "3000")];
         let kind = [(1, id), (8, "2"), (21, "10"), (66, "100"), (67, "80")];
@@ -99,7 +106,6 @@ pub(crate) fn lair_with(npcpos: &str, casting: &str, more: &str) -> RefData {
         let bite = row(119, &[&kind[..], &times[..], &params[..]].concat());
         refdata.add_skills(&bite).unwrap();
     }
-    refdata
 }
 
 /// Robbers of level 16 of the user's data: a thief and a hunter of China, and a thief of

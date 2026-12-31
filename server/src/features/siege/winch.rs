@@ -88,7 +88,7 @@ pub(super) fn take_down(
 }
 
 /// Whether the character `uid` is of the guild `owner` and has a post that is up to it.
-fn may(world: &World, uid: u32, owner: Option<u32>) -> Result<(), u16> {
+pub(super) fn may(world: &World, uid: u32, owner: Option<u32>) -> Result<(), u16> {
     let guild = world.guild_of(uid).ok_or(OTHER_GUILD)?;
     if owner != Some(guild) {
         return Err(OTHER_GUILD);

@@ -14,7 +14,8 @@ use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use packets::agent::job::Job;
 use packets::agent::pet::CosKind;
 use sro_textdata::characterdata::{
-    hp_factor, parse_usable_ids, CharacterData, CharacterDataRow, StructureCosts, StructureKind,
+    hp_factor, parse_usable_ids, CharacterData, CharacterDataRow, GuardKind, StructureCosts,
+    StructureKind,
 };
 use sro_textdata::climate::RefClimate;
 use sro_textdata::collectionbook::CollectionBookTable;
@@ -33,7 +34,7 @@ use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::setitem::{SetItem, SetItems};
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
-use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress};
+use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress, FortressGuard};
 use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
@@ -45,7 +46,7 @@ use crate::drops::Drops;
 use crate::gameworld::{self, GameWorld};
 use crate::ground::Ground;
 use crate::layer::Layer;
-use crate::nest::{self, Nest, OwnCast, NEST_FILES};
+use crate::nest::{self, Nest, OwnCast, Tactics, NEST_FILES};
 use crate::original::Switches;
 use crate::quests::{self, Goal, Quest, Task, QUEST_FILES};
 use crate::store::{Item, Position};
@@ -719,6 +720,9 @@ pub struct RefData {
     fortresses: Table<Fortress>,
     battle_ranks: BattleRankTable,
     forge_wares: Table<ForgeWare>,
+    fortress_guards: Table<FortressGuard>,
+    /// How what a guild puts into a fortress behaves, by the name of its kind ([`kind_name`]).
+    guard_tactics: HashMap<String, Tactics>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
     pub siege_places: Vec<SiegePlace>,
     /// The arenas, by the game and by how many characters a team may have in them.
@@ -773,6 +777,8 @@ impl Default for RefData {
             fortresses: Table::default(),
             battle_ranks: BattleRankTable::default(),
             forge_wares: Table::default(),
+            fortress_guards: Table::default(),
+            guard_tactics: HashMap::new(),
             siege_places: Vec::new(),
             arenas: HashMap::new(),
             siege_steps: BTreeMap::new(),
@@ -800,7 +806,8 @@ impl Default for RefData {
 impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`,
-    /// `siegefortressbattlerank.txt`, `siegefortressitemforge.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `siegefortressbattlerank.txt`, `siegefortressitemforge.txt`,
+    /// `siegefortressguard.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
@@ -825,6 +832,7 @@ impl RefData {
         let mut siege: [String; 4] = Default::default();
         let mut exported = HashMap::new();
         let mut creatable = String::new();
+        let mut guards = String::new();
         for entry in std::fs::read_dir(textdata)? {
             let path = entry?.path();
             let name = path
@@ -849,6 +857,8 @@ impl RefData {
             } else if name == "siegefortressbattlerank.txt" {
                 data.add_battle_ranks(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
+            } else if name == "siegefortressguard.txt" {
+                guards = decode_textdata(&std::fs::read(&path)?);
             } else if name == "siegefortressitemforge.txt" {
                 data.add_forge_wares(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -926,6 +936,8 @@ impl RefData {
             exported(RefTactics::FILES[0]),
         ])
         .map_err(std::io::Error::other)?;
+        data.add_fortress_guards([&guards, exported(RefTactics::FILES[0])])
+            .map_err(std::io::Error::other)?;
         data.add_nests(NEST_FILES.map(exported))
             .map_err(std::io::Error::other)?;
         data.add_shapes(exported).map_err(std::io::Error::other)?;
@@ -2022,6 +2034,45 @@ impl RefData {
         wares.find(|ware| (ware.fortress_id, ware.item) == (fortress_id, item))
     }
 
+    /// The guards that may stand in the fortresses, from `siegefortressguard.txt`, and how they
+    /// behave, from `reftactics.tsv`, which names only the first level of a kind. The rows of
+    /// characterdata come before ([`RefData::add_characters`]).
+    pub fn add_fortress_guards(&mut self, tables: [&str; 2]) -> Result<(), LoadError> {
+        let [guards, tactics] = tables;
+        self.fortress_guards = Table::parse(guards)?;
+        let tactics = Table::<RefTactics>::parse(tactics)?;
+        let first = self.characters.0.iter().filter_map(|(id, row)| {
+            row.guard_kind()?;
+            let name = kind_name(row);
+            let is_first = name == row.code_name().as_str();
+            let id = u32::try_from(*id).ok().filter(|_| is_first)?;
+            Some((name.to_owned(), Tactics::alone(&tactics, id, 0)))
+        });
+        self.guard_tactics = first.collect();
+        Ok(())
+    }
+
+    /// What a guild can put into a fortress, and how it behaves.
+    pub(crate) fn guard(&self, ref_id: u32) -> Option<(GuardKind, MonsterRef, Tactics)> {
+        let row = self.row(ref_id)?;
+        let tactics = self.guard_tactics.get(kind_name(row)).copied();
+        Some((
+            row.guard_kind()?,
+            ordinary(row),
+            tactics.unwrap_or_default(),
+        ))
+    }
+
+    /// The guards of this kind that may stand in the fortress: their levels and their models.
+    pub(crate) fn guards_of(&self, fortress: u32, kind: &str) -> Vec<(u32, u32)> {
+        let rows = self.fortress_guards.rows().iter();
+        let rows = rows.filter(|row| row.fortress_id == fortress);
+        let rows = rows.filter_map(|its| Some((its.model, self.row(its.model)?)));
+        let its = rows.filter(|(_, row)| kind_name(row) == kind);
+        its.map(|(model, row)| (row.level().unwrap_or(0), model))
+            .collect()
+    }
+
     /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in
     /// that order. The rows of the fortresses, of the structures and of the regions come before
     /// ([`RefData::add_fortresses`], [`RefData::add_characters`], [`RefData::add_regions`]).
@@ -2161,6 +2212,12 @@ const EUROPEAN_LANDS: [&str; 6] = ["Eu", "Am", "Ca", "DELTA", "SD", "KingsValley
 fn figure(row: &CharacterDataRow) -> Option<MonsterRef> {
     row.max_hp()?;
     Some(ordinary(row).of_rarity(row.rarity()))
+}
+
+/// The name of the kind that a guard of a fortress is of: that of its first level, which the other
+/// levels have as that of the model that they copy.
+fn kind_name(row: &CharacterDataRow) -> &str {
+    row.org_obj_code().unwrap_or(row.code_name().as_str())
 }
 
 /// [`figure`] without what the row's rarity makes of it.

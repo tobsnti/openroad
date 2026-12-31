@@ -134,6 +134,11 @@ pub enum SpawnKind {
         state: u16,
         guild: Option<(u32, String)>,
     },
+    /// A guard, a monster or a flag that a guild has put into a fortress, with the number and the
+    /// name of that guild, which are 0 and empty without one [F OpenVSRO, e404152d5].
+    Guard {
+        guild: (u32, String),
+    },
     /// What a skill leaves on the ground, a trap or a circle; its `ref_id` is
     /// [`NO_MODEL`]. The original writes 0x54 as `unknown` [F OpenVSRO, e404152d5],
     /// its meaning is [U].
@@ -384,6 +389,8 @@ pub enum RefType {
     SiegeStructure {
         command_post: bool,
     },
+    /// What a guild has put into a fortress (characterdata `1/2/4/tid4`).
+    Guard,
     /// Not found in any table — record layout unknown, so the batch must stop.
     Unknown,
 }
@@ -689,6 +696,12 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
         RefType::Structure => parse_structure(r, ref_id),
         RefType::SiegeStructure { command_post } => {
             parse_siege_structure(r, ref_id, command_post, resolver)
+        }
+        RefType::Guard => {
+            let npc = parse_character(r, ref_id, None, resolver)?;
+            let guild = (r.u32()?, r.string()?);
+            let kind = SpawnKind::Guard { guild };
+            Some(SpawnedEntity { kind, ..npc })
         }
         RefType::Unknown => None,
     }
@@ -2045,6 +2058,28 @@ mod test {
             guild: Some((7, "Khan".into())),
         };
         assert_eq!(kinds, [(11, gate), (12, post)]);
+        assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(raw));
+    }
+
+    /// Witness: the writer of the original's server and the reader of its client
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn reads_and_writes_the_guards_of_a_fortress() {
+        const GUARD: u32 = 19210;
+        let npc = |body: Body, uid| {
+            let body = body.u32(GUARD).u32(uid);
+            body.pos_move_state(0x60A8, 1.0, 2.0, 3.0, 0).u8(0)
+        };
+        let khans = npc(Body::default(), 11).u32(7).string("Khan");
+        let raw = npc(khans, 12).u32(0).string("").0;
+        let res = resolver(&[(GUARD, RefType::Guard)]);
+        let parsed = parse_group_spawn(&raw, true, 2, &res);
+        assert_eq!(parsed.end, raw.len());
+        let kinds: Vec<_> = parsed.spawns.iter().map(|s| s.kind.clone()).collect();
+        let of = |number, name: &str| SpawnKind::Guard {
+            guild: (number, name.to_owned()),
+        };
+        assert_eq!(kinds, [of(7, "Khan"), of(0, "")]);
         assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(raw));
     }
 

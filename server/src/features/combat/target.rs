@@ -32,8 +32,8 @@ const SAME_PARTY: u16 = 0x3022;
 /// of the towns and in no party together. A companion that lives counts as its owner, a dead
 /// one too, but nobody may attack a grab pet. Around itself, which has no `target`, it may not
 /// strike in a town [F OpenVSRO, e404152d5]. A monster of a match may not be attacked before
-/// that has begun ([`World::in_match`]), and of a structure the war for its fortress says it
-/// ([`World::structure_barred`]). Nobody may attack whom it cannot aim at ([`aims`]).
+/// that has begun ([`World::in_match`]), and of a structure or a guard the war for its fortress
+/// says it ([`World::structure_barred`]). Nobody may attack whom it cannot aim at ([`aims`]).
 pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16> {
     let in_town = |p: &Player| {
         let region = p.character.position.region;
@@ -46,6 +46,12 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
     if let Some(monster) = world.monster(target) {
         if monster.structure.is_some() {
             return world.structure_barred(uid, target);
+        }
+        if let Some(code) = monster
+            .guard
+            .and_then(|_| world.structure_barred(uid, target))
+        {
+            return Some(code);
         }
         let is_foe = |side| is_robbed_by(world.refdata(), &own.character, side);
         let may = monster.data.side.is_none_or(is_foe)
@@ -83,12 +89,12 @@ pub(crate) fn barred(world: &World, uid: u32, target: Option<u32>) -> Option<u16
 }
 
 /// Whether an attack of `uid` that hits more than its target takes in `other` of those that
-/// it may hit ([`known`]): a monster's does, but for whom it fears. That of a character or its
-/// companion takes in one that the character may attack ([`barred`]), but no character that has
-/// to be aimed at.
+/// it may hit ([`known`]): a monster's does, if it is a foe ([`is_foe`]) that it does not fear.
+/// That of a character or its companion takes in one that the character may attack ([`barred`]),
+/// but no character that has to be aimed at.
 pub(super) fn taken_in(world: &World, uid: u32, other: u32) -> bool {
     if world.monster(uid).is_some() {
-        return !ailment::fears(world, uid, other);
+        return is_foe(world, uid, other) && !ailment::fears(world, uid, other);
     }
     let [uid, owner] = [uid, other].map(|uid| world.master(uid));
     let aimed = || world.player(owner).is_some() && !world.foes(uid, owner);
@@ -128,11 +134,21 @@ fn standing(world: &World, uid: u32) -> Option<(Position, bool)> {
 }
 
 /// Where `uid` is and whether it walks, if the monster `by` strikes it ([`stands`]): no character
-/// that is a stone, and no monster unless one of both is confused [F OpenVSRO, e404152d5].
+/// that is a stone, and only its foes ([`is_foe`]) [F OpenVSRO, e404152d5].
 pub(crate) fn exposed(world: &World, by: u32, uid: u32) -> Option<(Position, bool)> {
-    let confused = |uid| ailment::confused(world, uid).is_some();
-    let is_foe = world.monster(uid).is_none() || confused(by) || confused(uid);
-    stands(world, by, uid).filter(|_| is_foe && !is_statue(world, uid))
+    stands(world, by, uid).filter(|_| !is_statue(world, uid) && is_foe(world, by, uid))
+}
+
+/// Whether the monster `by` would strike `uid`: another monster only if one of both is confused,
+/// and a guard of a fortress only a character that may strike it too, or a companion of such a
+/// one.
+fn is_foe(world: &World, by: u32, uid: u32) -> bool {
+    if world.monster(uid).is_some() {
+        let confused = |uid| ailment::confused(world, uid).is_some();
+        return confused(by) || confused(uid);
+    }
+    let is_guard = world.monster(by).is_some_and(|its| its.guard.is_some());
+    !is_guard || world.structure_barred(world.master(uid), by).is_none()
 }
 
 fn is_statue(world: &World, uid: u32) -> bool {

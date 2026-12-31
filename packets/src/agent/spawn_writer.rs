@@ -292,6 +292,12 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 (false, Some(_)) => return None,
             }
         }
+        (SpawnKind::Guard { guild }, RefType::Guard) => {
+            w.character_head(e)?;
+            w.interaction(e.interaction.as_ref()?, &e.talk_options)?;
+            w.u32(guild.0);
+            w.string(&guild.1);
+        }
         (SpawnKind::Skill { unknown, skill_id }, _) if e.ref_id == NO_MODEL => {
             w.u16(*unknown);
             w.u32(*skill_id);

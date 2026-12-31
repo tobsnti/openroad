@@ -82,7 +82,7 @@ use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::shapes;
 use crate::plugins::player::sit::{player_sits, Posture};
-use crate::plugins::player::structure::SiegeStructure;
+use crate::plugins::player::structure::{PostedGuard, SiegeStructure};
 use crate::plugins::player::{
     ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
@@ -1886,7 +1886,10 @@ fn spawn_remote_entity(
                 transform,
             ));
         }
-        SpawnKind::Npc | SpawnKind::Monster { .. } | SpawnKind::SiegeStructure { .. } => {
+        SpawnKind::Npc
+        | SpawnKind::Monster { .. }
+        | SpawnKind::SiegeStructure { .. }
+        | SpawnKind::Guard { .. } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
                 warn!(
                     "network: no characterdata for remote entity ref {}",
@@ -1899,6 +1902,7 @@ fn spawn_remote_entity(
                 // A structure of a fortress is struck like a monster: click, cursor, name
                 // plate, map and target window go by the marker.
                 SpawnKind::SiegeStructure { .. } => (RemoteEntity::Monster, "structure"),
+                SpawnKind::Guard { .. } => (RemoteEntity::Monster, "guard"),
                 _ => (RemoteEntity::Monster, "monster"),
             };
             // Localized display name from characterdata (SN_* key → textdataname),
@@ -1992,6 +1996,16 @@ fn spawn_remote_entity(
                 (&entity.kind, row.structure_kind())
             {
                 cmd.insert(SiegeStructure::new(*place, *state, kind));
+            }
+            if let SpawnKind::Guard {
+                guild: (number, name),
+            } = &entity.kind
+            {
+                let tag = GuildTag {
+                    name: name.clone(),
+                    granted_nick: String::new(),
+                };
+                cmd.insert((PostedGuard, tag, GuildNumber(*number)));
             }
             if let Some(dress) = dress {
                 // default stance; a weapon overrides it
