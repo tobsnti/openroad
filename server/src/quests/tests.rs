@@ -571,6 +571,16 @@ pub(crate) fn given_with(said: &str, instead: &str) -> RefData {
     refdata(tables().map(|table| table.replace(said, instead))).unwrap()
 }
 
+/// The three where the hunts for weasels and for wolves have other code names.
+pub(crate) fn given_named(weasels: &str, wolves: &str) -> RefData {
+    let named = |text: &str| text.replace(WEASELS, weasels).replace(WOLVES, wolves);
+    let lists = Lists {
+        quests: &named(THREE),
+        ..Lists::default()
+    };
+    listed(lists, tables().map(|table| named(&table))).unwrap()
+}
+
 /// The three where the soldier asks for traders and hunters instead of weasels.
 pub(crate) fn given_a_war() -> RefData {
     let mut tables = tables();
@@ -733,7 +743,7 @@ fn the_three() -> [Quest; 3] {
             suit: None,
             times: 1,
             once: false,
-            after: BTreeMap::new(),
+            after: Vec::new(),
             instead: BTreeSet::new(),
             limit: None,
             places: None,
@@ -761,7 +771,7 @@ fn the_three() -> [Quest; 3] {
             suit: None,
             times: 1,
             once: false,
-            after: BTreeMap::new(),
+            after: Vec::new(),
             instead: BTreeSet::new(),
             limit: None,
             places: None,
@@ -789,7 +799,7 @@ fn the_three() -> [Quest; 3] {
             suit: None,
             times: 1,
             once: false,
-            after: BTreeMap::new(),
+            after: Vec::new(),
             instead: BTreeSet::new(),
             limit: None,
             places: None,
@@ -835,7 +845,8 @@ fn the_users_quests_can_be_given() {
     for quest in others {
         let code = quest.code.as_str();
         let given = |id: &u32| quests.iter().any(|quest| quest.id == *id);
-        assert!(quest.after.keys().all(given), "{code} follows another");
+        let mut before = quest.after.iter().flat_map(BTreeMap::keys);
+        assert!(before.all(given), "{code} follows another");
         assert!(
             quest.instead.iter().all(given),
             "{code} is there instead of another"
@@ -1088,11 +1099,19 @@ fn the_list_says_what_comes_before_a_quest() {
         Ok::<_, String>((wolves.after.clone(), wolves.instead.clone()))
     };
     let none = BTreeSet::new();
-    assert_eq!(read("-"), Ok((BTreeMap::new(), none.clone())));
-    let thrice = BTreeMap::from([(48, 3)]);
-    assert_eq!(read(&format!("{TIGERS}=3")), Ok((thrice, none)));
-    let both = (BTreeMap::from([(48, 1)]), BTreeSet::from([5]));
-    assert_eq!(read(&format!("{TIGERS}+!{WEASELS}")), Ok(both));
+    assert_eq!(read("-"), Ok((Vec::new(), none.clone())));
+    let thrice = vec![BTreeMap::from([(48, 3)])];
+    assert_eq!(read(&format!("{TIGERS}=3")), Ok((thrice, none.clone())));
+    let once = |quest| BTreeMap::from([(quest, 1)]);
+    let closed = (vec![once(48)], BTreeSet::from([5]));
+    assert_eq!(read(&format!("{TIGERS}+!{WEASELS}")), Ok(closed));
+    let both = vec![once(48), once(5)];
+    assert_eq!(
+        read(&format!("{TIGERS}+{WEASELS}")),
+        Ok((both, none.clone()))
+    );
+    let either = vec![BTreeMap::from([(48, 1), (5, 2)])];
+    assert_eq!(read(&format!("{TIGERS}/{WEASELS}=2")), Ok((either, none)));
     for wrong in ["QNO_NOBODY", "!QNO_NOBODY", "QNO_CH_SPECIAL_1=often"] {
         assert!(read(wrong).is_err(), "{wrong}");
     }
@@ -1688,7 +1707,7 @@ fn a_quest_can_follow_another() {
     tables[4] = tables[4].replace("Hunt 20", "Collect 20");
     let data = refdata(tables).unwrap();
     let wolves = &data.quests()[2];
-    assert_eq!(wolves.after, BTreeMap::from([(48, 1)]));
+    assert_eq!(wolves.after, [BTreeMap::from([(48, 1)])]);
     assert_eq!(wolves.goals[0].item(), Some(3955));
 }
 

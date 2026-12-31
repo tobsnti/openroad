@@ -9,7 +9,7 @@ use packets::agent::ingame::{DesertGateUsers, SelectEntityResponse, SethGateUser
 use sro_ui::gauge::Gauge;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
-use super::gate::{DESERT_GATES, SETH_GATE};
+use super::gate::{DESERT_GATES, SETH_GATE, TOMB_GATE};
 use super::sign::ShrineSign;
 use super::window::{
     ShrineBar, ShrineText, ShrineWindow, CONTENT_SIZE, LAYOUT, LEAST_SHARE, PERIOD, THIEVES, TIME,
@@ -189,20 +189,22 @@ fn talk_lines(app: &mut App) -> (Vec<Entity>, Vec<String>) {
     lines.unzip()
 }
 
-/// The refs of the buildings of the gates in the player's data: the two of the desert, Seth's, and
-/// the gate of Jangan, which tells nothing.
+/// The refs of the buildings of the gates in the player's data: the two of the desert, Seth's, the
+/// one to the tombs, and the gate of Jangan, which tells nothing.
 const HUNTERS_REF: u32 = 27751;
 const THIEVES_REF: u32 = 27752;
 const SETH_REF: u32 = 27759;
+const TOMBS_REF: u32 = 27744;
 const JANGAN_REF: u32 = 2094;
 
-/// The four gates are in the data, each with one place it leads to.
+/// The five gates are in the data, the one to the tombs with three ways and each other with one.
 fn gates_in_data(app: &mut App) {
     let gates = [
-        (HUNTERS_REF, DESERT_GATES[0]),
-        (THIEVES_REF, DESERT_GATES[1]),
-        (SETH_REF, SETH_GATE),
-        (JANGAN_REF, "STORE_CH_GATE"),
+        (HUNTERS_REF, DESERT_GATES[0], 1),
+        (THIEVES_REF, DESERT_GATES[1], 1),
+        (SETH_REF, SETH_GATE, 1),
+        (TOMBS_REF, TOMB_GATE, 3),
+        (JANGAN_REF, "STORE_CH_GATE", 1),
     ];
     let teleporter = |id: u32, name: &str, owner: u32| {
         format!("1\t{id}\t{name}\t{owner}\tSN_ZONE\t25000\t0\t0\t0\t0\t0\t0\t1\n")
@@ -210,9 +212,9 @@ fn gates_in_data(app: &mut App) {
     let link = |source: u32| format!("1\t{source}\t8\t0\t0\t0\t0\t2{}\n", "\t0".repeat(15));
     let mut teleporters = teleporter(8, "GATE_TD", 2197);
     let (mut links, mut buildings) = (String::new(), String::new());
-    for (id, (owner, code_name)) in (1..).zip(gates) {
+    for (id, (owner, code_name, ways)) in (1..).zip(gates) {
         teleporters += &teleporter(id, code_name, owner);
-        links += &link(id);
+        links += &link(id).repeat(ways);
         buildings +=
             &format!("1\t{owner}\t{code_name}\t????\txxx\tSN_{code_name}\txxx\t0\t0\t0\t0\t0\t0\n");
     }
@@ -611,4 +613,30 @@ fn the_gate_of_seth_tells_how_many_are_inside_above_the_places() {
 
     press(&mut app, 0);
     assert_eq!(talk_words(&mut app), [place, end]);
+}
+
+/// The gate to the tombs tells how many of its three ways are open, the first ones. The others are
+/// grey, and the player who presses one asks for nothing. An open one can be asked for again.
+#[test]
+fn a_tomb_that_is_not_open_cannot_be_chosen() {
+    let grey = Color::srgb_u8(0x96, 0x96, 0x96);
+    for open in 0..=3 {
+        let (mut app, mut server) = game();
+        let npc = spawn_npc(&mut app);
+        gates_in_data(&mut app);
+        talk_at_gate(&mut app, npc, TOMBS_REF);
+        gate_tells(&mut app, |tail| tail.extend_from_slice(&[open]));
+        press(&mut app, 0);
+
+        let (lines, _) = talk_lines(&mut app);
+        let color = |line: &Entity| app.world().get::<TextColor>(*line).unwrap().0;
+        let shut: Vec<bool> = lines.iter().map(|line| color(line) == grey).collect();
+        assert_eq!(shut, [open < 1, open < 2, open < 3, false], "{open} open");
+
+        for way in 0..3 {
+            press(&mut app, way);
+        }
+        let asked = reached(&mut server, 0x705A);
+        assert_eq!(asked.len(), usize::from(open), "{open} open");
+    }
 }

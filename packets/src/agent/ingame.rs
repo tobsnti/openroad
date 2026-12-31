@@ -1228,6 +1228,13 @@ impl SelectEntityResponse {
         let users = SethGateUsers::read(&self.tail).ok();
         users.filter(|_| self.result == 1)
     }
+
+    /// How many of the Pharaoh's tombs are open to the player, which the gate to them told before
+    /// its options, if it is that [F OpenVSRO, e404152d5].
+    pub fn open_tombs(&self) -> Option<u8> {
+        let open = self.tail.first().filter(|_| self.result == 1);
+        open.copied()
+    }
 }
 
 /// How many players of each side of the war for the shrines of Egypt are in the hall and the
@@ -4917,6 +4924,20 @@ mod test {
         let refused: SelectEntityResponse = Bytes::from_static(&[0, 5, 32]).try_into().unwrap();
         assert_eq!(refused.seth_gate_users(), None);
         assert_eq!(refused.desert_gate_users(), None);
+    }
+
+    /// The gate to the tombs has one number there. The same witness, and no capture.
+    #[test]
+    fn a_selected_gate_tells_how_many_tombs_are_open() {
+        let told = |result| {
+            let answer = SelectEntityResponse {
+                result,
+                unique_id: 12,
+                tail: Bytes::from_static(&[2, 1, 8]),
+            };
+            answer.open_tombs()
+        };
+        assert_eq!([told(1), told(0)], [Some(2), None]);
     }
 
     /// Real captured C->S frames, so the two discriminants this window now

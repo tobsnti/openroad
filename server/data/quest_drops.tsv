@@ -74,6 +74,20 @@ QNO_FW_RS2_008	33	-
 QNO_FW_RS2_009	5	-
 QNO_FW_RS2_010	50	-
 #
+QNO_SD_HW_002	100	-
+QNO_SD_HW_003	100	-
+QNO_SD_HW_004	100	-
+QNO_SD_HW_005	100	-
+QNO_SD_HW_006	100	-
+QNO_SD_HW_007	100	-
+QNO_SD_HW_008	100	-
+QNO_SD_HW_010	100	-
+QNO_SD_HW_011	100	-
+QNO_SD_HW_012	100	-
+QNO_SD_HW_013	100	-
+QNO_SD_HW_014	100	-
+QNO_SD_HW_015	100	-
+QNO_SD_HW_016	100	-
 # These numbers are from an older version of that server, which asked for other counts of the same
 # things. The counts of today fit them: with both, thirteen of these quests take 500 monsters or 520.
 QNO_CH_EUROPE_1	MOB_CH_STONEGHOST=20+MOB_CH_STONEGHOST_CLON=20	-

@@ -51,9 +51,7 @@ fn select(
     let player = world.player(uid).is_some() && sees(world, session, uid);
     let answer = match (monster, gate) {
         (Some(m), _) => Some(monster::selection(uid, m)),
-        (None, Some(gate)) => {
-            Some(gate::selection(world, character, uid, gate).ok_or(Reason::NotHandled)?)
-        }
+        (None, Some(gate)) => Some(gate::selection(world, character, uid, gate)),
         (None, None) if uid == character => Some(SelectEntityResponse::oneself(uid)),
         (None, None) if player => Some(selected_player(world, uid)),
         (None, None) => None,

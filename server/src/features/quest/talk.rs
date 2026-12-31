@@ -68,7 +68,8 @@ pub(super) fn matter(world: &World, uid: u32, npc: u32, quest: &Quest) -> Option
     let Some(counts) = journal.and_then(|journal| journal.counts(world, uid, quest)) else {
         let times = |id| journal.map_or(0, |journal| journal.times(id));
         let left = quest.times == 0 || times(quest.id) < quest.times.into();
-        let next = quest.after.iter().all(|(id, often)| times(*id) >= *often);
+        let done = |(id, often): (&u32, &u32)| times(*id) >= *often;
+        let next = quest.after.iter().all(|one| one.iter().any(done));
         let lost = |id: &u32| journal.is_some_and(|journal| journal.lost.contains(id));
         let next = next && quest.instead.iter().all(lost);
         let country = world.refdata().country(character.ref_id);

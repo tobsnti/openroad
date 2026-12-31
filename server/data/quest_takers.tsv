@@ -7,9 +7,9 @@
 # suit: the job whose suit it has to wear, `trader`, `thief` or `hunter`, or after a `!` must not
 #   wear. `-` if that does not matter.
 # after: the quests that come before it instead of those of the user's files, with a + between
-#   them, and after a = how often the character has to have done one, if that is not once. A ! is
-#   before one that has to be closed to it: it gave that up, or closed it with an answer
-#   (quest_answers.tsv). `-` where the files are right.
+#   them, a / between those of which one is enough, and after a = how often the character has to
+#   have done one, if that is not once. A ! is before one that has to be closed to it: it gave that
+#   up, or closed it with an answer (quest_answers.tsv). `-` where the files are right.
 #
 # quest	level	country	suit	after
 QNO_WC_SOLDIER_EA2_3	13	-	-	-
@@ -86,3 +86,9 @@ QNO_KT_ACCESSORY_2	-	-	-	QNO_KT_ACCESSORY_1=3+!QNO_KT_SMITH_2
 QNO_FW_BA1_013	-	-	-	QNO_FW_BA1_012
 QNO_FW_RS1_006	-	-	-	QNO_FW_RS1_005
 QNO_FW_BA2_006	72	-	-	-
+QNO_SD_HW_001	-	-	-	QNO_SD_HW_017/QNO_SD_HW_021
+QNO_SD_HW_009	-	-	-	QNO_SD_HW_019/QNO_SD_HW_023
+QNO_SD_HW_018	-	0	-	-
+QNO_SD_HW_020	-	0	-	-
+QNO_SD_HW_022	-	1	-	-
+QNO_SD_HW_024	-	1	-	-

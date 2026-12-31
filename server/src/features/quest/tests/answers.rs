@@ -71,12 +71,18 @@ fn an_answer_closes_the_quest_itself_for_another() {
     assert!(merchant_asks(&mut world, s));
 }
 
-/// The merchant asks who did the hunt three times.
+/// The merchant asks who did the hunt three times, or that or the one for the wolves, or both.
 #[test]
-fn a_quest_can_wait_until_another_is_done_several_times() {
-    for (times, asks) in [(2, false), (3, true)] {
+fn a_quest_waits_until_others_are_done() {
+    for (after, times, asks) in [
+        ("QNO_CH_SOLDIER_EA1_1=3", 2, false),
+        ("QNO_CH_SOLDIER_EA1_1=3", 3, true),
+        ("QNO_EU_CONS_5/QNO_CH_SOLDIER_EA1_1", 0, false),
+        ("QNO_EU_CONS_5/QNO_CH_SOLDIER_EA1_1", 1, true),
+        ("QNO_EU_CONS_5+QNO_CH_SOLDIER_EA1_1", 1, false),
+    ] {
         let texts = "1,1,3,6,7,0,8,9,0,0";
-        let refdata = given_answers(texts, "", "QNO_CH_SOLDIER_EA1_1=3");
+        let refdata = given_answers(texts, "", after);
         let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
         let journal = Journal {
             finished: BTreeMap::from([(5, Finished { times, day: 0 })]),
@@ -84,6 +90,6 @@ fn a_quest_can_wait_until_another_is_done_several_times() {
         };
         let character = world.player(uid).unwrap().character.id;
         world.state_mut::<Journals>().0.insert(character, journal);
-        assert_eq!(merchant_asks(&mut world, s), asks, "{times}");
+        assert_eq!(merchant_asks(&mut world, s), asks, "{after} {times}");
     }
 }

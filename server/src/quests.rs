@@ -93,8 +93,9 @@ pub struct Quest {
     pub times: u8,
     /// Whether a character that gives it up cannot take it again.
     pub once: bool,
-    /// How often a character has to do others before it, by their numbers.
-    pub after: BTreeMap<u32, u32>,
+    /// What a character has to do before it: one quest of each of these, by its number, and how
+    /// often.
+    pub after: Vec<BTreeMap<u32, u32>>,
     /// The quests that have to be closed to a character before it: it gave them up, or one of its
     /// [`Answer`]s closed them.
     pub instead: BTreeSet<u32>,
