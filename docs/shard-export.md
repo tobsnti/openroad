@@ -45,6 +45,14 @@ The trade between the towns:
 |---|---|---|---|
 | `itemquotation.tsv` | `_ItemQuotation` | `ItemQuotation` | what a special trader pays for a good of another town, and how much its stock changes that |
 
+The war for the fortresses:
+
+| File | Table | Row type (`sro_textdata::siegereward`) | Holds |
+|---|---|---|---|
+| `refsiegefortressrewards.tsv` | `_RefSiegeFortressRewards` | `RefSiegeFortressReward` | what a guild gets for a fortress that it holds after the war |
+| `refsiegequest.tsv` | `_RefSiegeQuest` | `RefSiegeQuest` | the deeds in the war: how many towers, gates, guards or characters |
+| `refsiegequestreward.tsv` | `_RefSiegeQuestReward` | `RefSiegeQuestReward` | what each deed brings |
+
 What monsters drop:
 
 | File | Table | Row type (`sro_textdata::drops`) | Holds |
@@ -112,6 +120,11 @@ they came and how much of them it has in stock
 (`server/src/features/npc/market.rs`). Without it every good brings the
 SellPrice of the itemdata, half of what it costs, so the trade between the towns
 loses gold.
+
+With the three tables of the war the guild that holds a fortress after it gets its
+reward (`server/src/features/siege/reward.rs`), and whoever destroys a tower or
+kills enough others in it gets one too (`server/src/features/siege/deeds.rs`).
+Without them the war brings the fortress alone.
 
 ## What the tool reads
 
