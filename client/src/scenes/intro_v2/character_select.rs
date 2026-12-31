@@ -1,20 +1,20 @@
+use std::cmp::Reverse;
 use std::f32::consts::PI;
 use std::time::Duration;
 
 use bevy::camera::primitives::Aabb;
-use bevy::ecs::query::QueryFilter;
 use bevy::picking::hover::Hovered;
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, Pressed};
 use bevy::ui_widgets::Activate;
-use bevy_tweening::TweenAnim;
 
 use packets::agent::prelude::*;
 use sro_ui::bind::WindowSpec;
 use sro_ui::windows::Windows;
 
 use crate::assets::bmt::sheen::ShineColor;
+use crate::assets::char_select_scene::CameraShot;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
@@ -31,8 +31,8 @@ use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 use crate::util::mesh::mirrored;
-use crate::util::tweening_ext::keyframe_tween;
 
+use super::camera_flight::{set_off, LobbyCamera};
 use super::char_buttons_window::{CharButtons, CharButtonsWindow};
 use super::char_delete_window::{
     minutes_left, CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning,
@@ -108,19 +108,12 @@ fn roster_full(characters: usize) -> bool {
 }
 
 /// Camera flight time when zooming onto or away from a character.
-const CAMERA_ZOOM_DURATION: Duration = Duration::from_millis(700);
-
-// Zoom framing, in world units of an (unscaled) ~19-unit-tall character
-// model: the camera stops this far in front of the clicked character at
-// roughly head height, looking at the upper body — the vanilla close-up
-// (torso + head filling the frame at fov 1.0).
+const CAMERA_ZOOM_SECS: f32 = 0.7;
+/// The same when the selected one sits down or gets up [F OpenVSRO, e404152d5].
+const REFRAME_SECS: f32 = 1.0;
+/// How far the camera stops from the clicked character, in world units of an
+/// (unscaled) ~19-unit-tall model: torso and head fill the frame at fov 1.0.
 const CAMERA_ZOOM_DISTANCE: f32 = 14.0;
-const CAMERA_ZOOM_HEIGHT: f32 = 15.0;
-const CHAR_FOCUS_HEIGHT: f32 = 14.0;
-/// How much lower the camera goes to one that sits, and how long it takes when
-/// the selected one sits down or gets up [F original client, 1.188].
-const SITS_LOWER: f32 = 7.0;
-const REFRAME_DURATION: Duration = Duration::from_secs(1);
 
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
@@ -230,22 +223,23 @@ pub fn set_origin_to_char_select(
 }
 
 pub fn start_camera_animation(
-    mut cam_query: Query<(Entity, &mut Transform), With<CinematicCamera2>>,
+    camera: Query<Entity, With<CinematicCamera2>>,
     mut commands: Commands,
     char_select_scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
 ) {
-    let Ok((entity, mut transform)) = cam_query.single_mut() else {
-        return;
-    };
+    if let Ok(camera) = camera.single() {
+        let keys = char_select_scene.0.row_flight(origin.0);
+        set_off(&mut commands, camera, keys);
+    }
+}
 
-    let base = (char_select_scene.0.cam_base() + char_select_scene.0.cam_offset())
-        * Vec3::new(-1.0, 1.0, 1.0);
-
-    transform.translation = origin.to_render(base);
-    commands.entity(entity).insert(TweenAnim::new(
-        char_select_scene.0.get_init_camera_anim(origin.0),
-    ));
+/// The lineup goes by level and experience, the highest first; of two alike the
+/// later one [F OpenVSRO, e404152d5].
+fn by_rank(characters: &[LobbyCharacter]) -> Vec<&LobbyCharacter> {
+    let mut row: Vec<_> = characters.iter().rev().collect();
+    row.sort_by_key(|character| Reverse((character.level, character.exp_offset)));
+    row
 }
 
 /// Spawns a 3d preview per character from the list response. Port of the
@@ -259,7 +253,7 @@ pub fn on_char_selection_action_response(
     origin: Res<WorldOrigin>,
     time: Res<Time<Real>>,
     existing_characters: Query<(Entity, &CharacterInfoV2, &Transform)>,
-    cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    mut camera: LobbyCamera,
     selected: Option<Res<SelectedCharacterV2>>,
     roster: Option<Res<Roster>>,
     mut warning: ResMut<DeleteWarning>,
@@ -322,13 +316,12 @@ pub fn on_char_selection_action_response(
                         .as_ref()
                         .is_some_and(|selected| selected.0 == figure)
                     {
-                        zoom_in_camera(
-                            &cam_query,
-                            place,
-                            now.is_deleting,
-                            REFRAME_DURATION,
-                            &mut commands,
-                        );
+                        // the camera stays where it looks from, only the height changes
+                        if let Some(mut shot) = camera.goal() {
+                            shot.point.y =
+                                place.translation.y + look_height_of(now, place, &tables);
+                            camera.fly_to(shot, REFRAME_SECS);
+                        }
                     }
                 }
                 continue;
@@ -336,13 +329,13 @@ pub fn on_char_selection_action_response(
             // Another lineup: spawning without clearing first would stack it on
             // top of the last one.
             if selected.is_some() {
-                zoom_out_camera(&cam_query, &char_select_scene, &origin, &mut commands);
+                zoom_out_camera(&mut camera, &char_select_scene, &origin);
                 commands.remove_resource::<SelectedCharacterV2>();
             }
             for (figure, ..) in &existing_characters {
                 commands.entity(figure).despawn();
             }
-            for (i, char) in characters.characters.iter().enumerate() {
+            for (i, char) in by_rank(&characters.characters).into_iter().enumerate() {
                 // Passive RE evidence (EP-RE #239): log every lobby char's
                 // server-sent scale byte + stats.
                 info!(
@@ -569,7 +562,8 @@ pub fn on_character_clicked(
     selected: Option<Res<SelectedCharacterV2>>,
     state: Option<Res<State<IntroV2State>>>,
     figures: Query<(&Transform, &CharacterInfoV2)>,
-    cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    tables: Res<Tables>,
+    mut camera: LobbyCamera,
     mut commands: Commands,
 ) {
     if selected.is_some() || !lineup_open(state) || click.button != PointerButton::Primary {
@@ -583,79 +577,53 @@ pub fn on_character_clicked(
         return;
     };
 
-    zoom_in_camera(
-        &cam_query,
-        char_transform,
-        info.0.is_deleting,
-        CAMERA_ZOOM_DURATION,
-        &mut commands,
-    );
+    if let Some(from) = camera.shot() {
+        let height = look_height_of(&info.0, char_transform, &tables);
+        let shot = close_up(char_transform, from.pose().translation, height);
+        camera.fly_to(shot, CAMERA_ZOOM_SECS);
+    }
     commands.insert_resource(SelectedCharacterV2(root));
 }
 
-/// Like the vanilla client, the zoom targets the character itself, not an
-/// authored scene pose (the YAML select keyframes are untuned and frame
-/// nothing): the camera stops in front of the character, approaching from
-/// wherever it is, at head height, looking at the upper body. It goes lower to
-/// one that `sits`.
-fn zoom_in_camera<F: QueryFilter>(
-    cam_query: &Query<(Entity, &Transform), F>,
-    character: &Transform,
-    sits: bool,
-    duration: Duration,
-    commands: &mut Commands,
-) {
-    let Ok((cam_entity, cam_transform)) = cam_query.single() else {
-        return;
-    };
-    let target = close_up(character, cam_transform.translation, sits);
-    commands
-        .entity(cam_entity)
-        .insert(TweenAnim::new(keyframe_tween(
-            cam_transform.translation,
-            target.translation,
-            cam_transform.rotation,
-            target.rotation,
-            duration,
-        )));
+/// The camera stops in front of the character, approaching from wherever it is,
+/// and looks at it level.
+fn close_up(character: &Transform, camera: Vec3, height: f32) -> CameraShot {
+    let toward_cam = camera - character.translation;
+    CameraShot {
+        point: character.translation + Vec3::Y * height,
+        pitch: 0.0,
+        yaw: toward_cam.x.atan2(-toward_cam.z),
+        distance: CAMERA_ZOOM_DISTANCE,
+    }
 }
 
-fn close_up(character: &Transform, camera: Vec3, sits: bool) -> Transform {
-    let mut toward_cam = camera - character.translation;
-    toward_cam.y = 0.0;
-    let toward_cam = toward_cam.normalize_or(Vec3::Z);
-    let lower = if sits { SITS_LOWER } else { 0.0 };
-    let up = |height: f32| Vec3::Y * ((height - lower) * character.scale.y);
-    let focus = character.translation + up(CHAR_FOCUS_HEIGHT);
-    let place = character.translation + toward_cam * CAMERA_ZOOM_DISTANCE + up(CAMERA_ZOOM_HEIGHT);
-    Transform::from_translation(place).looking_at(focus, Vec3::Y)
+/// How high over its feet the camera looks at a character, by its race, whether
+/// it sits, and how tall it is [F OpenVSRO, e404152d5]. The numbers there count
+/// from a floor at -27.6.
+fn look_height(european: bool, sits: bool, scale: f32) -> f32 {
+    let (per_scale, offset) = match (european, sits) {
+        (false, false) => (16.0, -28.779),
+        (false, true) => (9.0, -29.0),
+        (true, false) => (15.0, -28.779),
+        (true, true) => (8.5, -30.0),
+    };
+    per_scale * scale + offset + 27.6
+}
+
+fn look_height_of(character: &LobbyCharacter, place: &Transform, tables: &Tables) -> f32 {
+    let row = tables.character_data.get(&(character.ref_obj_id as i32));
+    let european = row.and_then(|row| row.country()) == Some(1);
+    look_height(european, character.is_deleting, place.scale.y)
 }
 
 fn zoom_out_camera(
-    cam_query: &Query<(Entity, &Transform), With<CinematicCamera2>>,
+    camera: &mut LobbyCamera,
     char_select_scene: &ActiveCharSelectSceneV2,
     origin: &WorldOrigin,
-    commands: &mut Commands,
 ) {
-    let Ok((cam_entity, cam_transform)) = cam_query.single() else {
-        return;
-    };
-    // Flying to the init animation's final keyframe (instead of remembering
-    // the pre-zoom transform) keeps the target deterministic even when the
-    // character was clicked mid-animation.
-    let Some((end_pos, end_rot)) = char_select_scene.0.init_camera_end_pose(origin.0) else {
-        return;
-    };
-
-    commands
-        .entity(cam_entity)
-        .insert(TweenAnim::new(keyframe_tween(
-            cam_transform.translation,
-            end_pos,
-            cam_transform.rotation,
-            end_rot,
-            CAMERA_ZOOM_DURATION,
-        )));
+    if let Some(rest) = char_select_scene.0.row_shot(origin.0) {
+        camera.fly_to(rest, CAMERA_ZOOM_SECS);
+    }
 }
 
 /// Shows the selected character, once it is selected and again once a new list
@@ -716,8 +684,13 @@ pub fn count_down(
 
 /// Tears the selection UI down and brings the Create/Cancel row back once
 /// the selection resource disappears (Cancel or successful deletion).
-pub fn on_deselect(mut row: ResMut<CharButtons>, mut windows: Windows) {
+pub fn on_deselect(
+    mut row: ResMut<CharButtons>,
+    mut windows: Windows,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
+) {
     *row = CharButtons::List;
+    info_text_writer.write(InfoTextV2Update(String::new()));
     for id in [
         CharInfoWindow::ID,
         CharDeleteWindow::ID,
@@ -733,7 +706,7 @@ pub fn on_deselect(mut row: ResMut<CharButtons>, mut windows: Windows) {
 pub fn on_selection_cancel_activate(
     _activate: On<Activate>,
     pending: Option<Res<PendingWorldJoin>>,
-    cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    mut camera: LobbyCamera,
     char_select_scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
     mut commands: Commands,
@@ -742,7 +715,7 @@ pub fn on_selection_cancel_activate(
         return;
     }
 
-    zoom_out_camera(&cam_query, &char_select_scene, &origin, &mut commands);
+    zoom_out_camera(&mut camera, &char_select_scene, &origin);
     commands.remove_resource::<SelectedCharacterV2>();
 }
 
@@ -1048,15 +1021,22 @@ mod tests {
         assert!(roster_full(4));
     }
 
-    /// Whoever sits is looked at as squarely as one who stands, only lower.
+    /// The camera ends up level, on the side it came from.
+    #[test]
+    fn the_camera_stops_in_front_of_the_character() {
+        let character = Transform::from_xyz(3.0, 5.0, -2.0);
+        let pose = close_up(&character, Vec3::new(13.0, 40.0, -2.0), 15.0).pose();
+        let place = Vec3::new(3.0 + CAMERA_ZOOM_DISTANCE, 20.0, -2.0);
+        assert!(pose.translation.abs_diff_eq(place, 1e-4), "{pose:?}");
+        assert!(pose.forward().abs_diff_eq(Vec3::NEG_X, 1e-4));
+    }
+
     #[test]
     fn the_camera_goes_lower_to_one_that_sits() {
-        let character = Transform::from_xyz(3.0, 5.0, -2.0).with_scale(Vec3::splat(1.1));
-        let camera = Vec3::new(10.0, 40.0, 60.0);
-        let [stands, sits] = [false, true].map(|sits| close_up(&character, camera, sits));
-        let lower = stands.translation - sits.translation;
-        assert!(lower.abs_diff_eq(Vec3::Y * SITS_LOWER * 1.1, 1e-4));
-        assert!(stands.rotation.abs_diff_eq(sits.rotation, 1e-4));
+        for (european, lower) in [(false, 7.221), (true, 7.721)] {
+            let [stands, sits] = [false, true].map(|sits| look_height(european, sits, 1.0));
+            assert!((stands - sits - lower).abs() < 1e-3);
+        }
     }
 
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.

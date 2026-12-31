@@ -29,6 +29,7 @@ use scene_data::{
 use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
+pub mod camera_flight;
 pub mod captcha;
 pub mod char_buttons_window;
 pub mod char_create_confirm_window;
@@ -250,6 +251,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::enable_mesh_picking_camera,
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
+                    fade::brighten,
                     character_select::request_character_list,
                     character_select::open_char_buttons,
                     region_select::spawn_select_title,
@@ -285,6 +287,7 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 (
                     character_select::maintain_preview_hit_proxies,
+                    camera_flight::fly_camera,
                     pose::pose_figures,
                     pose::thin_waiting,
                 )

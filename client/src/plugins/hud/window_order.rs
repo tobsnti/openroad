@@ -13,10 +13,12 @@
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use sro_ui::focus::is_shown;
-use sro_ui::windows::{WindowClosing, WindowRoot};
+use sro_ui::windows::{WindowClosing, WindowRegister, WindowRoot};
 
+use crate::core::window_glue::layer_of;
 use crate::plugins::hud::game_window::{ChromeDragTarget, WindowAnchor};
 use crate::plugins::hud::inventory::ui::InventoryRoot;
+use crate::plugins::hud::layer;
 
 #[derive(Resource, Default)]
 pub struct WindowOrder {
@@ -46,16 +48,26 @@ impl Plugin for WindowOrderPlugin {
 }
 
 /// A window the window service built takes its place in the order by its name.
+/// One whose class stands on the screen (`standing`, `standing_popup` in
+/// `class_layouts.tsv`, as the chat) belongs to the HUD and is no window of the
+/// order: it gets no anchor, so it neither sounds when it opens or closes nor
+/// comes to the front.
 fn anchor_service_window(
     add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
+    register: Res<WindowRegister>,
     mut commands: Commands,
 ) {
-    if let Ok(WindowRoot(id)) = roots.get(add.entity) {
-        commands
-            .entity(add.entity)
-            .insert(WindowAnchor::named(id.0));
+    let Ok(WindowRoot(id)) = roots.get(add.entity) else {
+        return;
+    };
+    let standing = [layer::STANDING, layer::STANDING_POPUP];
+    if standing.contains(&layer_of(register.class_of(*id))) {
+        return;
     }
+    commands
+        .entity(add.entity)
+        .insert(WindowAnchor::named(id.0));
 }
 
 impl WindowOrder {
@@ -156,7 +168,54 @@ pub(super) fn raise_by_title_bar(
 
 #[cfg(test)]
 mod test {
+    use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
+    use sro_ui::command::WindowId;
+    use sro_ui::windows::UiAppExt;
+
     use super::*;
+
+    #[derive(Resource)]
+    struct NoState;
+
+    struct Chat;
+
+    impl WindowSpec for Chat {
+        const ID: WindowId = WindowId("chat");
+        const LAYOUT: LayoutRef = LayoutRef::Class("CIFChatViewer");
+        type Zustand = NoState;
+        fn bind(_: &NoState, _: &mut Bind) {}
+    }
+
+    struct SystemMenu;
+
+    impl WindowSpec for SystemMenu {
+        const ID: WindowId = WindowId("system_menu");
+        const LAYOUT: LayoutRef = LayoutRef::Class("CIFSystemWnd");
+        type Zustand = NoState;
+        fn bind(_: &NoState, _: &mut Bind) {}
+    }
+
+    /// The chat stands on the screen (`standing` in `class_layouts.tsv`), the
+    /// system menu is a window (`system`): only the menu takes a place in the
+    /// order.
+    #[test]
+    fn a_standing_window_is_no_window_of_the_order() {
+        let mut app = App::new();
+        app.add_plugins(WindowOrderPlugin)
+            .insert_resource(NoState)
+            .add_window::<Chat>()
+            .add_window::<SystemMenu>();
+        let anchored = |app: &mut App, id| {
+            let root = app
+                .world_mut()
+                .spawn((WindowRoot(id), Node::default()))
+                .id();
+            app.world_mut().flush();
+            app.world().get::<WindowAnchor>(root).is_some()
+        };
+        assert!(!anchored(&mut app, Chat::ID));
+        assert!(anchored(&mut app, SystemMenu::ID));
+    }
 
     #[test]
     fn a_window_opens_in_front_but_the_bag_behind_what_it_opens_with() {

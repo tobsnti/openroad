@@ -1,27 +1,23 @@
-use std::time::Duration;
+use std::f32::consts::PI;
 
 use crate::assets::intro_scene::CameraKeyframe;
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::math::{EulerRot, Quat};
-use bevy::prelude::{Asset, Transform, TypePath, Vec3};
-use bevy_tweening::Sequence;
+use bevy::prelude::{Asset, Component, Transform, TypePath, Vec3};
 use serde_derive::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::util::mesh::mirrored;
-use crate::util::tweening_ext::keyframe_tween;
 
 #[derive(TypePath, Asset, Serialize, Deserialize, Default, Debug, Clone)]
 pub struct CharSelectScene {
     name: String,
     cam_base: Vec3,
-    cam_offset: Vec3,
     char_start_offset: Vec3,
     char_end_offset: Vec3,
-    initial_camera_transforms: Vec<CameraKeyframe>,
-    select_camera_transforms: Vec<CameraKeyframe>,
-    region_camera_transforms: Vec<CameraKeyframe>,
+    row_camera: Vec<FlightKey>,
+    region_camera: Vec<FlightKey>,
     create_camera_transforms: Vec<CameraKeyframe>,
     /// The table with its map, and what only lies on it.
     pub region_props: Vec<StageModel>,
@@ -42,15 +38,34 @@ pub struct StageModel {
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 pub struct StageIdol {
     pub idol: StageModel,
-    camera: Vec3,
+    look_at: Vec3,
 }
 
-/// Where the camera is `secs` into a flight, in render space.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Where the camera looks, from what side, and how far it stands off. The angles
+/// are those of the original: `pitch` is positive looking down from above, and
+/// `yaw` turns the other way round than ours.
+#[derive(Component, Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct CameraShot {
+    pub point: Vec3,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub distance: f32,
+}
+
+impl CameraShot {
+    /// The yaw turns before the pitch, or the horizon would tilt.
+    pub fn pose(&self) -> Transform {
+        let rotation = Quat::from_euler(EulerRot::YXZ, PI - self.yaw, -self.pitch, 0.0);
+        let place = self.point + rotation * Vec3::Z * self.distance;
+        Transform::from_translation(place).with_rotation(rotation)
+    }
+}
+
+/// Where the camera is `secs` into a flight.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct FlightKey {
     pub secs: f32,
-    pub translation: Vec3,
-    pub rotation: Quat,
+    pub shot: CameraShot,
 }
 
 /// The same flight from its end to its start.
@@ -59,22 +74,9 @@ pub fn backwards(keys: &[FlightKey]) -> Vec<FlightKey> {
     (keys.iter().rev())
         .map(|key| FlightKey {
             secs: end - key.secs,
-            ..*key
+            shot: key.shot,
         })
         .collect()
-}
-
-pub fn flight_anim(keys: &[FlightKey]) -> Sequence {
-    Sequence::new(keys.windows(2).map(|pair| {
-        let (start, end) = (pair[0], pair[1]);
-        keyframe_tween(
-            start.translation,
-            end.translation,
-            start.rotation,
-            end.rotation,
-            Duration::from_secs_f32(end.secs - start.secs),
-        )
-    }))
 }
 
 #[derive(Error, Debug)]
@@ -120,9 +122,6 @@ impl CharSelectScene {
     pub fn cam_base(&self) -> Vec3 {
         self.cam_base * Vec3::new(1920.0, 0.0, 1920.0)
     }
-    pub fn cam_offset(&self) -> Vec3 {
-        self.cam_offset
-    }
     pub fn char_start_offset(&self) -> Vec3 {
         self.char_start_offset
     }
@@ -140,59 +139,37 @@ impl CharSelectScene {
         mirrored(place.with_rotation(Quat::from_rotation_y(model.turn)))
     }
 
-    /// Where the camera goes from the table when `idol` is chosen; it keeps its
-    /// direction.
-    pub fn idol_camera(&self, idol: &StageIdol, origin: Vec3) -> Vec3 {
-        self.place(idol.camera, origin)
-    }
-
-    pub fn get_init_camera_anim(&self, origin: Vec3) -> Sequence {
-        let mut tweens = Vec::with_capacity(self.initial_camera_transforms.len() - 1);
-
-        for i in 0..self.initial_camera_transforms.len() - 1 {
-            let start = self.initial_camera_transforms[i];
-            let end = self.initial_camera_transforms[i + 1];
-
-            let duration = Duration::from_secs_f32(end.frame - start.frame);
-
-            tweens.push(keyframe_tween(
-                start.translation(origin),
-                end.translation(origin),
-                start.rotation_without_y_offset(),
-                end.rotation_without_y_offset(),
-                duration,
-            ));
+    /// The shot of the table, but of `idol`: there the camera goes when it is
+    /// chosen.
+    pub fn idol_shot(&self, idol: &StageIdol, table: CameraShot, origin: Vec3) -> CameraShot {
+        CameraShot {
+            point: self.place(idol.look_at, origin),
+            ..table
         }
-
-        Sequence::new(tweens)
     }
 
-    /// Final pose of the initial camera animation: the canonical zoomed-out
-    /// view the camera returns to when a selection is cancelled. Using the
-    /// last keyframe (instead of the live camera transform) keeps the zoom-out
-    /// target deterministic even when a character is clicked mid-animation.
-    pub fn init_camera_end_pose(&self, origin: Vec3) -> Option<(Vec3, Quat)> {
-        self.initial_camera_transforms
-            .last()
-            .map(|kf| (kf.translation(origin), kf.rotation_without_y_offset()))
+    /// `keys` of the scene file in render space.
+    fn flight(&self, keys: &[FlightKey], origin: Vec3) -> Vec<FlightKey> {
+        let mut keys = keys.to_vec();
+        for key in &mut keys {
+            key.shot.point = self.place(key.shot.point, origin);
+        }
+        keys
     }
 
-    /// The flight from the lineup's resting pose to the map table. Its keys
-    /// look down and sideways at once, so the yaw turns before the pitch, or
-    /// the horizon would tilt.
+    /// The way in to the lineup.
+    pub fn row_flight(&self, origin: Vec3) -> Vec<FlightKey> {
+        self.flight(&self.row_camera, origin)
+    }
+
+    /// Where the camera rests before the lineup.
+    pub fn row_shot(&self, origin: Vec3) -> Option<CameraShot> {
+        self.row_flight(origin).last().map(|key| key.shot)
+    }
+
+    /// The flight from the lineup to the map table.
     pub fn region_flight(&self, origin: Vec3) -> Vec<FlightKey> {
-        let rest = self.init_camera_end_pose(origin);
-        let rest = rest.map(|(translation, rotation)| FlightKey {
-            secs: 0.0,
-            translation,
-            rotation,
-        });
-        let keys = self.region_camera_transforms.iter().map(|key| FlightKey {
-            secs: key.frame,
-            translation: key.translation(origin),
-            rotation: Quat::from_euler(EulerRot::YXZ, key.rotation.y, key.rotation.x, 0.0),
-        });
-        rest.into_iter().chain(keys).collect()
+        self.flight(&self.region_camera, origin)
     }
 
     /// Held camera pose of the character-creation stage: the last (typically
@@ -203,28 +180,6 @@ impl CharSelectScene {
         self.create_camera_transforms
             .last()
             .map(|kf| (kf.translation(origin), kf.rotation_without_y_offset()))
-    }
-
-    #[allow(dead_code)]
-    pub fn get_select_camera_anim(&self, origin: Vec3) -> Sequence {
-        let mut tweens = Vec::with_capacity(self.select_camera_transforms.len() - 1);
-
-        for i in 0..self.select_camera_transforms.len() - 1 {
-            let start = self.select_camera_transforms[i];
-            let end = self.select_camera_transforms[i + 1];
-
-            let duration = Duration::from_secs_f32(end.frame - start.frame);
-
-            tweens.push(keyframe_tween(
-                start.translation(origin),
-                end.translation(origin),
-                start.rotation_without_y_offset(),
-                end.rotation_without_y_offset(),
-                duration,
-            ));
-        }
-
-        Sequence::new(tweens)
     }
 }
 
@@ -241,12 +196,11 @@ mod tests {
     #[test]
     fn the_flight_leaves_the_lineup_and_ends_over_the_table() {
         let keys = shipped().region_flight(Vec3::ZERO);
-        let rest = shipped().init_camera_end_pose(Vec3::ZERO).unwrap();
-        assert_eq!((keys[0].translation, keys[0].rotation), rest);
-        let end = keys[3];
-        assert_eq!(end.secs, 5.0);
-        assert!((end.rotation * Vec3::X).y.abs() < 1e-5, "level horizon");
-        assert!((end.rotation * Vec3::NEG_Z).y < -0.5, "looks down");
+        assert_eq!(Some(keys[0].shot), shipped().row_shot(Vec3::ZERO));
+        assert_eq!(keys[3].secs, 5.0);
+        let end = keys[3].shot.pose();
+        assert!(end.right().y.abs() < 1e-5, "level horizon");
+        assert!(end.forward().y < -0.5, "looks down");
     }
 
     /// The way back passes the same poses in turn, in the same time.
@@ -255,8 +209,8 @@ mod tests {
         let there = shipped().region_flight(Vec3::ZERO);
         let back = backwards(&there);
         assert_eq!((back[0].secs, back[3].secs), (0.0, 5.0));
-        assert_eq!(back[0].translation, there[3].translation);
-        assert_eq!(back[3].rotation, there[0].rotation);
+        assert_eq!(back[0].shot, there[3].shot);
+        assert_eq!(back[3].shot, there[0].shot);
         assert_eq!(back[1].secs, 5.0 - there[2].secs);
     }
 
@@ -265,15 +219,16 @@ mod tests {
     #[test]
     fn the_idols_stand_before_the_camera_that_goes_to_them() {
         let scene = shipped();
-        let look = scene.region_flight(Vec3::ZERO)[3].rotation * Vec3::NEG_Z;
+        let table = scene.region_flight(Vec3::ZERO)[3].shot;
         for (idol, middle) in [
             (&scene.region_europe, Vec3::new(1.04, 1.11, -3.38)),
             (&scene.region_china, Vec3::new(4.04, 1.0, -3.16)),
         ] {
             let stands = scene.stage_transform(&idol.idol, Vec3::ZERO) * middle;
-            let ahead = stands - scene.idol_camera(idol, Vec3::ZERO);
+            let camera = scene.idol_shot(idol, table, Vec3::ZERO).pose();
+            let ahead = stands - camera.translation;
             assert!(ahead.length() < 3.0, "{ahead}");
-            assert!(ahead.normalize().dot(look) > 0.8, "{ahead}");
+            assert!(ahead.normalize().dot(*camera.forward()) > 0.8, "{ahead}");
         }
     }
 

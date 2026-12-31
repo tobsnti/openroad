@@ -1,7 +1,9 @@
 use crate::plugins::cos::{interacts_as_character, CosEntity};
 use crate::plugins::cursor::interactions::entity_select::HoveredEntity;
 use crate::plugins::foes::Foes;
-use crate::plugins::net::entities::RemoteEntity;
+use crate::plugins::net::entities::{CharacterRef, RemoteEntity};
+use crate::plugins::net::stall::StallOwner;
+use crate::plugins::textdata::Tables;
 use bevy::asset::LoadState;
 use bevy::picking::hover::HoverMap;
 use bevy::prelude::*;
@@ -54,6 +56,10 @@ pub fn pointer_over_list(
 }
 
 /// Which cursor image is (or should be) shown, resolved from the hover target.
+/// What shows which follows the original's cursor of the object under the mouse
+/// [F OpenVSRO, e404152d5: CGInterface::OnTimer]. The original keeps its
+/// pictures in its executable, not in its data, so ours are cut from our own
+/// sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CursorKind {
     Default,
@@ -61,39 +67,56 @@ enum CursorKind {
     Attack,
     /// Chat bubble — hovering an NPC.
     Talk,
-    /// An item is armed and waiting for the player to click what it acts on
-    /// (`hud::inventory::use_on_item` — pet revival and its siblings). Unlike
-    /// the other three this is **not** a function of what is hovered: it wins
-    /// over them for as long as the item stays armed, which is what makes the
-    /// mode visible.
-    ///
-    /// ⚠️ No art of its own yet. `Cursor14` was a choice of OURS — Media ships
-    /// eight unwired cursor slices and no doc says which one the original arms
-    /// here — but that slice was never cut out of `.raw/Cursors.png`, so this
-    /// mode borrows the default arrow. Cut the slice into `assets/cursors/`
-    /// and point `targeting` at it to give the armed-item mode its own cursor.
+    /// Open hand — hovering an item on the ground.
+    PickUp,
+    /// Closed hand — the same while the left button is down.
+    PickUpPressed,
+    /// Amulet — hovering a teleport gate.
+    Teleport,
+    /// Bag — hovering a player who keeps a stall.
+    Stall,
+    /// Arrow with a cross — an item is armed and waiting for the player to click
+    /// what it acts on (`hud::inventory::use_on_item` — pet revival and its
+    /// siblings). Unlike the others this is **not** a function of what is
+    /// hovered: it wins over them for as long as the item stays armed, which is
+    /// what makes the mode visible.
     Targeting,
 }
 
-/// The custom cursor images (sliced from `.raw/Cursors.png` into
-/// `assets/cursors/`), loaded once at startup.
+/// Every cursor: its image in `assets/` and its click point. The tool
+/// `tools/src/bin/cut_cursors.rs` cuts the images and prints the hotspots, each
+/// on the tip of its sprite.
+const CURSORS: [(CursorKind, &str, (u16, u16)); 8] = [
+    (CursorKind::Default, "cursors/Cursor3.png", (1, 1)),
+    (CursorKind::Attack, "cursors/cursor_attack.png", (1, 0)),
+    (CursorKind::Talk, "cursors/cursor_talk.png", (5, 3)),
+    (CursorKind::PickUp, "cursors/cursor_pick_up.png", (3, 1)),
+    (
+        CursorKind::PickUpPressed,
+        "cursors/cursor_pick_up_pressed.png",
+        (3, 1),
+    ),
+    (CursorKind::Teleport, "cursors/cursor_teleport.png", (2, 2)),
+    (CursorKind::Stall, "cursors/cursor_stall.png", (2, 4)),
+    (
+        CursorKind::Targeting,
+        "cursors/cursor_targeting.png",
+        (1, 0),
+    ),
+];
+
+/// The images of [`CURSORS`], in its order, loaded once at startup.
 #[derive(Resource)]
-struct GameCursors {
-    default: Handle<Image>,
-    attack: Handle<Image>,
-    talk: Handle<Image>,
-    targeting: Handle<Image>,
-}
+struct GameCursors(Vec<Handle<Image>>);
 
 impl GameCursors {
-    /// Image + click-point hotspot per kind (hotspots sit on the sprite's tip).
+    /// Image + click-point hotspot of a kind.
     fn get(&self, kind: CursorKind) -> (&Handle<Image>, (u16, u16)) {
-        match kind {
-            CursorKind::Default => (&self.default, (1, 2)),
-            CursorKind::Attack => (&self.attack, (2, 2)),
-            CursorKind::Talk => (&self.talk, (2, 2)),
-            CursorKind::Targeting => (&self.targeting, (2, 2)),
-        }
+        let index = CURSORS
+            .iter()
+            .position(|(each, ..)| *each == kind)
+            .expect("every cursor kind is in CURSORS");
+        (&self.0[index], CURSORS[index].2)
     }
 }
 
@@ -110,21 +133,14 @@ impl Plugin for CursorPlugin {
 }
 
 fn setup_cursor(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(GameCursors {
-        default: asset_server.load("cursors/Cursor3.png"),
-        attack: asset_server.load("cursors/cursor_attack.png"),
-        talk: asset_server.load("cursors/cursor_talk.png"),
-        // The default arrow, on purpose: the `Cursor14` slice this wants was
-        // never cut into `assets/cursors/`, so loading it bought an asset
-        // error every startup and a cursor that never changed anyway. See
-        // `CursorKind::Targeting`.
-        targeting: asset_server.load("cursors/Cursor3.png"),
-    });
+    let images = CURSORS.iter().map(|(_, path, _)| asset_server.load(*path));
+    commands.insert_resource(GameCursors(images.collect()));
 }
 
 /// Swap the OS cursor with the hover context: sword over monsters, chat bubble
-/// over NPCs, the plain arrow otherwise. Only touches the window when the
-/// wanted kind changes (and its image finished loading) — also handles the
+/// over NPCs, a hand over items on the ground, the amulet over teleport gates,
+/// the bag over stalls, the plain arrow otherwise. Only touches the window when
+/// the wanted kind changes (and its image finished loading) — also handles the
 /// initial arrow apply on startup, since `applied` starts as `None`.
 ///
 /// "NPC" here means a *dialog* NPC. A COS spawns as one and is not: see
@@ -134,13 +150,23 @@ fn update_cursor_icon(
     cursors: Res<GameCursors>,
     asset_server: Res<AssetServer>,
     hovered: Res<HoveredEntity>,
-    kinds: Query<&RemoteEntity>,
+    kinds: Query<(&RemoteEntity, Option<&CharacterRef>, Has<StallOwner>)>,
     cos: Query<(), With<CosEntity>>,
     foes: Foes,
     armed: Option<Res<crate::plugins::hud::inventory::use_on_item::PendingItemUse>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    tables: Option<Res<Tables>>,
     mut applied: Local<Option<CursorKind>>,
     mut commands: Commands,
 ) {
+    // A gate is a building of the teleport table; it has no characterdata row.
+    let gate = |reference: Option<&CharacterRef>| {
+        reference
+            .zip(tables.as_deref())
+            .is_some_and(|(reference, tables)| {
+                tables.teleport.owner_name_key(reference.0 as i32).is_some()
+            })
+    };
     // An armed item outranks the hover: the whole point of the mode is that
     // the cursor stops describing what is under it and starts describing what
     // the next click will do.
@@ -150,14 +176,20 @@ fn update_cursor_icon(
         match hovered.0 {
             Some(entity) => match kinds.get(entity) {
                 _ if foes.contains(entity) => CursorKind::Attack,
+                Ok((_, _, true)) => CursorKind::Stall,
                 // Other characters get the plain cursor — and a COS counts as one,
                 // so the talk cursor no longer appears over somebody's pet
                 // promising a dialog that has no business existing.
-                Ok(kind) if interacts_as_character(kind, cos.contains(entity)) => {
+                Ok((kind, ..)) if interacts_as_character(kind, cos.contains(entity)) => {
                     CursorKind::Default
                 }
-                Ok(RemoteEntity::Monster) => CursorKind::Attack,
-                Ok(RemoteEntity::Npc) => CursorKind::Talk,
+                Ok((RemoteEntity::Monster, ..)) => CursorKind::Attack,
+                Ok((RemoteEntity::Npc, reference, _)) if gate(reference) => CursorKind::Teleport,
+                Ok((RemoteEntity::Npc, ..)) => CursorKind::Talk,
+                Ok((RemoteEntity::Item, ..)) if mouse.pressed(MouseButton::Left) => {
+                    CursorKind::PickUpPressed
+                }
+                Ok((RemoteEntity::Item, ..)) => CursorKind::PickUp,
                 _ => CursorKind::Default,
             },
             None => CursorKind::Default,
@@ -242,6 +274,20 @@ mod test {
 
             let over_list = world.run_system_cached(pointer_over_list);
             assert_eq!(over_list.expect("pointer_over_list failed"), of_the_list);
+        }
+    }
+
+    /// A missing cursor image compiles and runs: the asset server logs it once
+    /// per start and that cursor never shows. So every image of the table must
+    /// be in `assets/`, which `assets/.gitignore` has to let through.
+    #[test]
+    fn every_cursor_image_is_shipped() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        for (_, path, _) in CURSORS {
+            assert!(
+                assets.join(path).is_file(),
+                "cursor image {path} is not in assets/"
+            );
         }
     }
 }

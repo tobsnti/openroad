@@ -22,10 +22,9 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::Overflow;
 use bevy::ui_widgets::Activate;
-use bevy_tweening::{TweenAnim, Tweenable};
 use sro_ui::fade::FadeTo;
 
-use crate::assets::char_select_scene::{backwards, flight_anim, FlightKey, StageIdol, StageModel};
+use crate::assets::char_select_scene::{backwards, FlightKey, StageIdol, StageModel};
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
 use crate::plugins::camera::CinematicCamera2;
@@ -43,6 +42,7 @@ use crate::scenes::intro_v2::character_create::{
 use crate::scenes::loading_screen::spawn_loading_surface;
 
 use super::assets::IntroV2Assets;
+use super::camera_flight::LobbyCamera;
 use super::character_select::CharSelectControls;
 use super::chrome::InfoTextV2Update;
 use super::fade::FadeToBlack;
@@ -216,7 +216,7 @@ pub fn enter_region_select(
     cam_query: Query<Entity, With<Camera2d>>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
-    stage_camera: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    mut stage_camera: LobbyCamera,
     lineup: Query<(Entity, Has<ImageNode>), Or<(With<SelectTitle>, With<CharSelectControls>)>>,
 ) {
     let ui_strings = &tables.ui_strings;
@@ -230,11 +230,10 @@ pub fn enter_region_select(
 
     let mut keys = scene.0.region_flight(origin.0);
     let secs = keys.last().map_or(0.0, |key| key.secs);
-    if let Ok((camera, pose)) = stage_camera.single() {
+    if let Some(shot) = stage_camera.shot() {
         // Create may be pressed while the camera still comes in
-        keys[0].translation = pose.translation;
-        keys[0].rotation = pose.rotation;
-        fly(&mut commands, camera, &keys, Duration::ZERO, None);
+        keys[0].shot = shot;
+        fly(&mut commands, &mut stage_camera, keys, 0.0, None);
     }
     fade_all(&mut commands, lineup.iter(), false, secs);
 
@@ -326,16 +325,15 @@ pub fn enter_region_select(
 /// Sends the camera along `keys`, the first `behind` of them already flown.
 fn fly(
     commands: &mut Commands,
-    camera: Entity,
-    keys: &[FlightKey],
-    behind: Duration,
+    camera: &mut LobbyCamera,
+    keys: Vec<FlightKey>,
+    behind: f32,
     then: Option<IntroV2State>,
 ) {
-    let mut anim = flight_anim(keys);
-    let mut timer = Timer::new(anim.cycle_duration(), TimerMode::Once);
-    anim.set_elapsed(behind);
-    timer.set_elapsed(behind);
-    commands.entity(camera).insert(TweenAnim::new(anim));
+    let secs = keys.last().map_or(0.0, |key| key.secs);
+    let mut timer = Timer::from_seconds(secs, TimerMode::Once);
+    timer.set_elapsed(Duration::from_secs_f32(behind));
+    camera.fly(keys, behind);
     commands.insert_resource(BoardFlight { timer, then });
 }
 
@@ -376,7 +374,7 @@ fn fly_home(
     flight: Option<Res<BoardFlight>>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
-    stage_camera: Query<Entity, With<CinematicCamera2>>,
+    mut stage_camera: LobbyCamera,
     board: Query<(Entity, Has<ImageNode>), (With<RegionSelectRoot>, Without<RegionPlates>)>,
     lineup: Query<(Entity, Has<ImageNode>), Or<(With<SelectTitle>, With<CharSelectControls>)>>,
     mut commands: Commands,
@@ -385,13 +383,11 @@ fn fly_home(
         return;
     }
     // what was left of the way there is already behind it on the way back
-    let behind = flight.map_or(Duration::ZERO, |flight| flight.timer.remaining());
+    let behind = flight.map_or(0.0, |flight| flight.timer.remaining_secs());
     let keys = backwards(&scene.0.region_flight(origin.0));
     let secs = keys.last().map_or(0.0, |key| key.secs);
-    if let Ok(camera) = stage_camera.single() {
-        let then = Some(IntroV2State::CharacterList);
-        fly(&mut commands, camera, &keys, behind, then);
-    }
+    let then = Some(IntroV2State::CharacterList);
+    fly(&mut commands, &mut stage_camera, keys, behind, then);
     fade_all(&mut commands, board.iter(), false, secs);
     fade_all(&mut commands, lineup.iter(), true, secs);
 }
@@ -527,7 +523,7 @@ fn stage_idol(scene: &ActiveCharSelectSceneV2, race: Race) -> &StageIdol {
     }
 }
 
-/// Shows the plate of the idol under the pointer, at the idol's top, while the
+/// Shows the plate of the idol under the pointer, at the idol's middle, while the
 /// camera rests at the table.
 pub fn show_plates(
     flight: Option<Res<BoardFlight>>,
@@ -549,17 +545,17 @@ pub fn show_plates(
             continue;
         }
         let (_, min, max) = merged_subtree_bounds(idol, place, &children, &volumes, &aabbs);
-        let top = place.transform_point(((min + max) / 2.0).with_y(max.y));
-        if let Some(top) = project_world_anchor(eye.0, eye.1, top) {
-            move_ui_node(&mut transform, plate_place(top));
+        let middle = place.transform_point((min + max) / 2.0);
+        if let Some(middle) = project_world_anchor(eye.0, eye.1, middle) {
+            move_ui_node(&mut transform, plate_place(middle));
         }
     }
 }
 
-/// The plate hangs centred from the idol's top, at least 5 px from the left
-/// edge [F original client, 1.188].
-fn plate_place(top: Vec2) -> Vec2 {
-    Vec2::new((top.x - PLATE_SIZE.0 / 2.0).max(5.0), top.y)
+/// The plate hangs centred from the middle of the idol, at least 5 px from the
+/// left edge [F OpenVSRO, e404152d5].
+fn plate_place(middle: Vec2) -> Vec2 {
+    Vec2::new((middle.x - PLATE_SIZE.0 / 2.0).max(5.0), middle.y)
 }
 
 /// Click on an idol: data-blocked races only report the gap; otherwise seed the
@@ -573,7 +569,7 @@ fn on_idol_clicked(
     tables: Res<Tables>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
-    stage_camera: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    mut stage_camera: LobbyCamera,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut fade_writer: MessageWriter<FadeToBlack>,
     mut commands: Commands,
@@ -586,8 +582,7 @@ fn on_idol_clicked(
     {
         return;
     }
-    let (Ok(&Idol(race)), Ok((camera, pose))) = (idols.get(click.entity), stage_camera.single())
-    else {
+    let (Ok(&Idol(race)), Some(shot)) = (idols.get(click.entity), stage_camera.shot()) else {
         return;
     };
     if !race_available(&char_data, race) {
@@ -609,18 +604,11 @@ fn on_idol_clicked(
         ..Default::default()
     });
 
-    let start = FlightKey {
-        secs: 0.0,
-        translation: pose.translation,
-        rotation: pose.rotation,
-    };
-    let end = FlightKey {
-        secs: IDOL_FLIGHT_SECS,
-        translation: (scene.0).idol_camera(stage_idol(&scene, race), origin.0),
-        ..start
-    };
+    let there = (scene.0).idol_shot(stage_idol(&scene, race), shot, origin.0);
+    let keys =
+        [(0.0, shot), (IDOL_FLIGHT_SECS, there)].map(|(secs, shot)| FlightKey { secs, shot });
     let then = Some(IntroV2State::CharacterCreate);
-    fly(&mut commands, camera, &[start, end], Duration::ZERO, then);
+    fly(&mut commands, &mut stage_camera, keys.into(), 0.0, then);
     fade_writer.write(FadeToBlack);
 }
 

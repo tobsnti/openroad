@@ -2,10 +2,16 @@
 *.pk2
 
 # Cursors decoded from the user's own PK2s stay out of the tree by default.
-# The three below are ours (AI-generated, see .raw/Cursors.png) and ARE tracked,
-# so they are exempted explicitly rather than left contradicting this rule.
+# The ones below are ours (AI-generated, cut from .raw/Cursors.png by
+# tools/src/bin/cut_cursors.rs) and ARE tracked, so they are exempted explicitly
+# rather than left contradicting this rule.
 cursors/*.cur
 cursors/*.png
 !cursors/Cursor3.png
 !cursors/cursor_attack.png
 !cursors/cursor_talk.png
+!cursors/cursor_pick_up.png
+!cursors/cursor_pick_up_pressed.png
+!cursors/cursor_stall.png
+!cursors/cursor_targeting.png
+!cursors/cursor_teleport.png

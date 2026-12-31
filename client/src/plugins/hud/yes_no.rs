@@ -43,6 +43,19 @@ pub enum Asker {
     LeavingSale,
     /// `features::arena`: registering for a round.
     Arena,
+    /// [`super::cos::unsummon_confirm`]: letting a transport go, which drops its goods.
+    UnsummonTransport,
+}
+
+impl Asker {
+    /// The title of its box. The original calls the transport's question an agreement
+    /// (`textuisystem.txt` L1056) [F OpenVSRO, e404152d5].
+    fn title(self) -> UiText {
+        match self {
+            Self::UnsummonTransport => ("UIIT_STT_AGREEMENT_BOX", "Agreement window"),
+            _ => TITLE,
+        }
+    }
 }
 
 /// The player's answer to the question of `asker`.
@@ -204,7 +217,7 @@ fn draw(
     };
     let gone_with = DespawnOnExit(SceneState::GameWorld);
     let root = (YesNoBox, shown, gone_with, Name::from("Yes No Box"));
-    let Some(on) = boxes.open(root, size, TITLE) else {
+    let Some(on) = boxes.open(root, size, asked.asker.title()) else {
         return;
     };
     let drawn = boxes.draw(&on, 0.0, &controls, |id| SHOWN.contains(&id));

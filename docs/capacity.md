@@ -29,6 +29,10 @@ ran much else at the same time (load about 30). A player costs 11 to 12 µs of a
 step grows in a straight line: the mean reaches 33.3 ms at about 3 000 players and the p99 at
 about 1 700 (read between 1 000 and 5 000).
 
+These numbers are too favourable: the players here know three attacks and wear no buff, while a
+real character on level 60 knows 62 skills and wears up to nine buffs, which makes
+`World::boosts` and the buffs (`server/src/features/buff/cast.rs`) cost more than measured.
+
 What costs the most at 5 000 players:
 
 | Part | Time | Share |
