@@ -21,6 +21,36 @@ use crate::scenes::in_playable_world;
 const COME_SECS: f32 = 2.0;
 const LEAVE_SECS: f32 = 1.5;
 const THROUGH_SECS: f32 = 0.5;
+/// How long [`SeeThrough`] takes from one share to another
+/// [F OpenVSRO, e404152d5].
+const THIN_SECS: f32 = 1.0;
+
+/// The share of this one's body that is missing for as long as it is so, from 0
+/// to 1.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct SeeThrough {
+    goal: f32,
+    now: f32,
+    /// How much `now` changes in a second.
+    pace: f32,
+}
+
+impl SeeThrough {
+    /// That much is missing from the start.
+    pub fn at(share: f32) -> Self {
+        Self {
+            goal: share,
+            now: share,
+            pace: 0.0,
+        }
+    }
+
+    /// That much is missing after [`THIN_SECS`].
+    pub fn go(&mut self, share: f32) {
+        self.goal = share;
+        self.pace = (share - self.now).abs() / THIN_SECS;
+    }
+}
 
 /// The body of this one comes or goes.
 #[derive(Component)]
@@ -76,6 +106,7 @@ impl Parts<'_, '_> {
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, (begin_to_come, fade_bodies).chain());
     app.add_systems(PostUpdate, look_through_oneself.run_if(in_playable_world));
+    app.add_systems(PostUpdate, thin_bodies);
 }
 
 /// A depth prepass draws every pixel of a body, and where one is left out afterwards is a hole in
@@ -152,6 +183,26 @@ fn fade_bodies(
     }
 }
 
+/// Every frame while something is missing, for parts load late.
+fn thin_bodies(
+    time: Res<Time>,
+    config: Option<Res<ClientConfig>>,
+    mut bodies: Query<(Entity, &mut SeeThrough)>,
+    mut parts: Parts,
+) {
+    if bodies.is_empty() || !can_fade(config) {
+        return;
+    }
+    for (who, mut body) in &mut bodies {
+        if body.goal == 0.0 && body.now == 0.0 {
+            continue;
+        }
+        let step = body.pace * time.delta_secs();
+        body.now += (body.goal - body.now).clamp(-step, step);
+        parts.leave_out(who, body.now);
+    }
+}
+
 /// The camera that looks up from far below looks through the own character, but not through
 /// what he rides [F OpenVSRO, e404152d5: CGInterface].
 fn look_through_oneself(
@@ -205,6 +256,23 @@ mod tests {
         time.advance_by(Duration::from_secs_f32(secs));
         app.update();
         app.world().get::<MeshTag>(part).map(|tag| tag.value)
+    }
+
+    #[test]
+    fn a_body_grows_see_through_in_a_second_and_whole_again() {
+        let (mut app, who, part) = newcomer();
+        app.world_mut().entity_mut(who).remove::<RemoteEntity>();
+        app.world_mut().entity_mut(who).insert(SeeThrough::at(0.0));
+        app.add_systems(Update, thin_bodies);
+        assert_eq!(tag_after(&mut app, part, 0.5), Some(TINT));
+
+        let mut go = |share: f32| {
+            let mut body = app.world_mut().get_mut::<SeeThrough>(who).unwrap();
+            body.go(share);
+            [0.5, 0.75].map(|secs| tag_after(&mut app, part, secs).unwrap() >> 24)
+        };
+        assert_eq!(go(0.5), [63, 127]);
+        assert_eq!(go(0.0), [63, 0]);
     }
 
     #[test]

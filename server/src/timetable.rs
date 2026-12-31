@@ -5,11 +5,18 @@
 //! first it is only announced, and what it is for opens half an hour later. Nothing here has a
 //! state: what is open, and what was or will be, follows from the moment that is asked about.
 
-const DAY: u64 = 24 * 60 * 60;
+pub(crate) const DAY: u64 = 24 * 60 * 60;
 
 /// How long a period is only announced, in seconds: what the original does with a row that
 /// says nothing else, and none does [F OpenVSRO, e404152d5] [V Shard, _Schedule.Param].
 pub(crate) const NOTICE: u64 = 30 * 60;
+
+/// What `hh:mm` is in seconds after midnight. A mistake in it panics, as in [`crate::tsv`].
+pub(crate) fn time_of_day(text: &str) -> u64 {
+    let number = |text: &str| text.parse::<u64>().expect("a number");
+    let (hour, minute) = text.split_once(':').expect("a time of day is hh:mm");
+    number(hour) * 3600 + number(minute) * 60
+}
 
 /// A period of every day.
 #[derive(Clone, Copy, Debug)]
@@ -33,9 +40,7 @@ impl Period {
     /// As two columns of a table have it: the start as `hh:mm`, and the length in seconds. A
     /// mistake in it panics, as in [`crate::tsv`].
     pub(crate) fn read(start: &str, length: &str) -> Period {
-        let number = |text: &str| text.parse::<u64>().expect("a number");
-        let (hour, minute) = start.split_once(':').expect("a start is hh:mm");
-        Period::new(number(hour) * 3600 + number(minute) * 60, number(length))
+        Period::new(time_of_day(start), length.parse().expect("a number"))
     }
 
     /// The last time it opened, as seen from the moment `unix`.

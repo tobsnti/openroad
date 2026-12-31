@@ -8,6 +8,7 @@
 mod apply;
 mod barricade;
 mod countdown;
+pub(super) mod forge;
 mod news;
 mod plan;
 mod rank;
@@ -70,6 +71,11 @@ impl Plugin for SiegeHudPlugin {
         );
         let applying = (apply::show_window, apply::show_contents).chain();
         let taxes = (taxes::show_window, taxes::show_contents).chain();
+        let forge = (
+            (forge::show_window, forge::show_job).chain(),
+            forge::ask_how_many,
+            forge::watch_number,
+        );
         let plan = (
             (plan::show_window, plan::show_contents).chain(),
             plan::on_tower_chosen,
@@ -82,15 +88,16 @@ impl Plugin for SiegeHudPlugin {
                 apply::request_layouts,
                 taxes::request_layout,
                 plan::request_layout,
+                forge::request_layouts,
             ),
         )
         .add_systems(
             OnExit(SceneState::GameWorld),
-            (apply::close, taxes::close, plan::close),
+            (apply::close, taxes::close, plan::close, forge::close),
         )
         .add_systems(
             Update,
-            (told, applying, taxes, plan).run_if(in_state(SceneState::GameWorld)),
+            (told, applying, taxes, plan, forge).run_if(in_state(SceneState::GameWorld)),
         );
     }
 }

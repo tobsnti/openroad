@@ -7,19 +7,23 @@
 //! row-major grid of equal tiles at a fixed millisecond period and loop. The
 //! keys describe the whole animation, so [`crate::layout::spawn_node`] gives
 //! such a control its [`LayoutFlipbook`], and `turn_pages` moves the cut of its
-//! art from tile to tile. A window that draws a sheet of its own fills the same
-//! [`Flipbook`].
+//! art from tile to tile. A sheet the original animates in its code is such a
+//! control too, in a layout file of ours (`assets/ui/layout/or_*.txt`); a
+//! window that draws it itself reads it as a [`Sheet`].
 //!
 //! The sheet is data, not a constant: the two low-vitals warnings are authored
 //! twice at different sizes, the mini-info's pair at 512x64 (128x32 tiles) and
 //! the quick-party board's at 256x64 (64x32 tiles), with the same 8 frames, 4x2
 //! grid and 100 ms.
 
-use bevy::prelude::*;
-use sro_layout::resinfo::Value;
-use sro_layout::tree::LayoutNode;
+use std::time::Duration;
 
-use crate::layout::uv_pixel_rect;
+use bevy::prelude::*;
+use sro_layout::preprocess::Defines;
+use sro_layout::resinfo::Value;
+use sro_layout::tree::{read_resinfo, Art, LayoutNode};
+
+use crate::layout::{media_path, uv_pixel_rect};
 
 /// The keys [`Flipbook::of`] reads, in the order of its fields.
 const KEYS: [&str; 6] = [
@@ -122,6 +126,11 @@ impl Flipbook {
     pub fn rect_at(&self, elapsed_secs: f32) -> Rect {
         self.frame_rect(self.frame_at(elapsed_secs))
     }
+
+    /// One run through the sheet, in whole milliseconds as `Speed` counts them.
+    pub fn run(&self) -> Duration {
+        Duration::from_millis((self.frame_count as f32 * self.frame_ms).round() as u64)
+    }
 }
 
 /// A control that pages through its sheet: its [`Flipbook`] and the cut its UVs
@@ -152,6 +161,35 @@ impl LayoutFlipbook {
     pub fn rect_at(&self, elapsed_secs: f32) -> Rect {
         let tile = self.book.rect_at(elapsed_secs).min;
         Rect::from_corners(self.cut.min + tile, self.cut.max + tile)
+    }
+}
+
+/// A sheet that a window draws itself: a control of a layout file of ours with
+/// its art, its rect and its animation set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sheet {
+    /// `DDJ`, as an asset path.
+    pub art: String,
+    /// `Rect`, on whatever the window lays the sheet on.
+    pub rect: sro_layout::tree::IRect,
+    pub book: Flipbook,
+}
+
+impl Sheet {
+    /// The control `name` of the layout file `file`, read from its `bytes`, or
+    /// `None` when the file lacks it or it has no art or no whole animation set.
+    pub fn of_file(file: &str, bytes: &[u8], name: &str) -> Option<Self> {
+        let doc = read_resinfo(file, bytes, &Defines::default()).ok()?;
+        let mut nodes = doc.windows.iter().flat_map(|window| &window.root);
+        let node = nodes.find(|node| node.name == name)?;
+        let Art::Image(path) = &node.art else {
+            return None;
+        };
+        Some(Self {
+            art: media_path(path),
+            rect: node.rect,
+            book: Flipbook::of(node)?,
+        })
     }
 }
 
@@ -296,6 +334,25 @@ ImageHeight=INTEGER,"64"
         assert_eq!(LayoutFlipbook::of(&parsed(&still).windows[0].root[0]), None);
         let torn = PET_WARNING.replace(r#"Speed=INTEGER,"100""#, "");
         assert_eq!(LayoutFlipbook::of(&parsed(&torn).windows[0].root[0]), None);
+    }
+
+    /// A sheet is read from its control, its art as an asset path, and runs
+    /// through its frames at its `Speed`. A name the file lacks and a control
+    /// without art are no sheet.
+    #[test]
+    fn a_sheet_is_read_from_its_control() {
+        let read = |text: &str, name| Sheet::of_file("or_x.txt", text.as_bytes(), name);
+        let name = "GDR_PET_MINI_EFFECT_HP";
+        let sheet = read(PET_WARNING, name).expect("a sheet");
+        let art = "media://interface/playerminiinfo/pet_hp_effect_caution.ddj";
+        assert_eq!(sheet.art, art);
+        let rect = &sheet.rect;
+        assert_eq!((rect.x, rect.y, rect.w, rect.h), (42, 24, 107, 32));
+        assert_eq!(sheet.book, CHA);
+        assert_eq!(sheet.book.run(), Duration::from_millis(800));
+        assert_eq!(read(PET_WARNING, "ORW_X"), None);
+        let still = PET_WARNING.replace("DDJ=STRING", "HelpString=STRING");
+        assert_eq!(read(still.as_str(), name), None);
     }
 
     /// `spawn_node` gives the control its flipbook, and `HudLayoutPlugin` pages

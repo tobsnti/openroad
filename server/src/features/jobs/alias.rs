@@ -37,7 +37,11 @@ fn named(world: &mut World, uid: u32, request: &JobAliasRequest) -> Result<(), u
     let JobAliasRequest { kind, alias, .. } = request;
     let npc = master(world, uid, request.npc_unique_id)?;
     let Character {
-        id, level, gold, ..
+        id,
+        ref_id,
+        level,
+        gold,
+        ..
     } = *character(world, uid);
     let mut career = career(world, id);
     serves(world, npc, career.job.ok_or(job_error::NO_JOB)?)?;
@@ -58,6 +62,7 @@ fn named(world: &mut World, uid: u32, request: &JobAliasRequest) -> Result<(), u
     is_free(world, alias)?;
     if *kind == JOB_ALIAS_TAKE {
         career.alias.clone_from(alias);
+        career.origin = world.refdata().country(ref_id).unwrap_or(0);
         set_career(world, id, career);
         pay(world, uid, price);
     }

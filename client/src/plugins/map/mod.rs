@@ -132,22 +132,8 @@ impl Plugin for MapPlugin {
                 Update,
                 generate_water_normal_mips.run_if(resource_exists::<WaterNormalMapImage>),
             )
-            // The Video pane's Water Reflection row writes
-            // `graphics.water.reflection`; this carries it into the live
-            // material, the same shape `effects::apply_effect_quality` uses.
-            .add_systems(
-                Update,
-                (
-                    water_options::apply_water_reflection_option,
-                    water_options::apply_water_depth_options,
-                    water_options::apply_water_flow_option,
-                )
-                    .run_if(
-                        bevy::ecs::schedule::common_conditions::resource_exists_and_changed::<
-                            crate::plugins::config::ClientConfig,
-                        >,
-                    ),
-            )
+            // The Video pane's water rows (`graphics.water.*`), at boot and live.
+            .add_plugins(water_options::plugin)
             .add_systems(
                 Update,
                 (cull_fogged_objects, view_range::cull_distant_characters)

@@ -168,9 +168,6 @@ fn show_sign(world: &mut World, uid: u32) {
     }
 }
 
-/// The region of the hall. It is in the world that all share.
-const HALL: u16 = *SHRINES.end();
-
 fn region(world: &World, uid: u32) -> u16 {
     character(world, uid).position.region
 }

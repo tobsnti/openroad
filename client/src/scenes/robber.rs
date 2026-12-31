@@ -31,7 +31,9 @@ const WEAPONS: [(u8, &str); 5] = [
 
 /// How the robber of `row` looks whose record has the byte `looks`; no other monster is
 /// dressed. The original takes the body by that byte, and each client draws the suit and the
-/// head for itself; here the byte says these too, so that all see the same.
+/// head for itself; here the byte says these too, so that all see the same. Only China's
+/// bodies count: the filled-in European player rows are 1/1/0/0 too and would change how
+/// every robber looks.
 pub(super) fn dress<'a>(
     tables: &'a Tables,
     row: &CharacterDataRow,
@@ -44,7 +46,7 @@ pub(super) fn dress<'a>(
     };
     let bodies = tables.character_data.data()?.iter();
     let mut bodies: Vec<_> = bodies
-        .filter(|(_, row)| row.type_ids() == Some((1, 1, 0, 0)))
+        .filter(|(_, row)| row.type_ids() == Some((1, 1, 0, 0)) && row.country() == Some(0))
         .collect();
     bodies.sort_unstable_by_key(|(id, _)| **id);
     let looks = usize::from(looks);

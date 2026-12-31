@@ -449,8 +449,18 @@ impl Inventory {
         changed
     }
 
-    /// The devil's spirit in `slot` is awake for so many seconds from now on. Below those of the
-    /// bag that is a slot of the avatar.
+    /// What lies in `slot` as 0x3078 counts them: below those of the bag that is one of the avatar.
+    pub fn in_any(&self, slot: u8) -> Option<&InventoryItem> {
+        let slots = if slot < BAG_FIRST_SLOT {
+            &self.avatar_slots
+        } else {
+            &self.slots
+        };
+        slots.get(usize::from(slot))?.as_ref()
+    }
+
+    /// The devil's spirit in `slot` is awake for so many seconds from now on. The slot is counted
+    /// as in [`Self::in_any`].
     pub fn set_awake(&mut self, slot: u8, seconds: u32) {
         let slots = if slot < BAG_FIRST_SLOT {
             &mut self.avatar_slots

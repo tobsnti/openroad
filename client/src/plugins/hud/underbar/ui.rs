@@ -27,6 +27,7 @@ use crate::plugins::hud::game_window::abs_node;
 use crate::plugins::hud::gauge::{gauge_art_node, gauge_crop_node, gauge_fill_width, Glide};
 use crate::plugins::hud::inventory::model::InventoryState;
 use crate::plugins::hud::inventory::ui::{DragGhost, Wearer};
+use crate::plugins::hud::inventory::use_on_item::PendingItemUse;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::slot::{over_slot, SlotMark, StackCount, SLOT_SIZE};
@@ -317,6 +318,7 @@ fn spawn_bar_content(
         abs_node(SPECIAL_SLOT_RECT, s),
     ))
     .observe(on_slot_press)
+    .observe(on_slot_right_press)
     .observe(on_slot_release)
     .with_children(|cell| spawn_slot_icon(cell, asset_server));
     for (column, x) in SLOT_XS.iter().enumerate() {
@@ -326,6 +328,7 @@ fn spawn_bar_content(
             abs_node((*x, SLOT_Y, SLOT_SIZE, SLOT_SIZE), s),
         ))
         .observe(on_slot_press)
+        .observe(on_slot_right_press)
         .observe(on_slot_click)
         .observe(on_slot_drag)
         .observe(on_slot_release)
@@ -580,6 +583,47 @@ pub fn on_slot_click(
     }
     if let Some(action) = quickslots.visible(cell.0) {
         slot_use.activate(action);
+    }
+}
+
+/// Right press on a slot cell: use the slot at once and arm it, as its number key does
+/// [F OpenVSRO, e404152d5]; the left button arms first and uses on the second click. While an
+/// item waits for its target the press only ends the wait, as in the bag. While something is
+/// carried it does nothing: the carry has its own way out.
+///
+/// That the ring lights on every page is **ours**. The original lights it for a right click on
+/// the first page only, as the slots of its pages 2 to 4 are numbered 11 to 40, past the ten
+/// that light it; one rule for key and button is plainer.
+#[allow(clippy::too_many_arguments)]
+pub fn on_slot_right_press(
+    press: On<PointerPress>,
+    cells: Query<&UbSlotCell>,
+    special: Query<(), With<UbSpecialSlotCell>>,
+    mut quickslots: ResMut<QuickSlots>,
+    inv_state: Res<InventoryState>,
+    slot_drag: Res<SlotDrag>,
+    mut pending_use: ResMut<PendingItemUse>,
+    time: Res<Time>,
+    mut slot_use: SlotUse,
+) {
+    if press.button != PointerButton::Secondary
+        || inv_state.drag.is_some()
+        || slot_drag.action.is_some()
+    {
+        return;
+    }
+    if pending_use.is_armed() {
+        pending_use.0 = None;
+    } else if let Ok(cell) = cells.get(press.entity) {
+        let index = quickslots.slot_at(cell.0);
+        if let Some(action) = quickslots.visible(cell.0) {
+            quickslots.arm(index, time.elapsed_secs_f64());
+            slot_use.activate(action);
+        }
+    } else if special.contains(press.entity) {
+        if let Some(action) = quickslots.special {
+            slot_use.activate(action);
+        }
     }
 }
 
@@ -1135,6 +1179,58 @@ mod tests {
         };
         assert_eq!(drag(true), (Some(herb), None, None, 0), "still a click");
         assert_eq!(drag(false), (None, Some(herb), Some(12), 1));
+    }
+
+    /// The right button uses a slot at once and arms it; while an item waits for its target, it
+    /// only ends the wait.
+    #[test]
+    fn a_right_press_uses_the_slot_at_once() {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::pointer::{Location, PointerId};
+
+        use super::*;
+        use crate::plugins::hud::inventory::use_on_item::ArmedItem;
+        use crate::plugins::hud::underbar::cast::UseItemRequest;
+        use crate::plugins::hud::window_smoke::hud_app;
+
+        let mut app = hud_app();
+        let mut slots = app.world_mut().resource_mut::<QuickSlots>();
+        slots.slots[1] = Some(SlotAction::Item { ref_id: 2 });
+        let mut cells = app.world_mut().query::<(Entity, &UbSlotCell)>();
+        let (cell, _) = cells
+            .iter(app.world())
+            .find(|(_, column)| column.0 == 1)
+            .expect("the second cell");
+        let right_press = |app: &mut App| {
+            let nowhere = Location {
+                target: NormalizedRenderTarget::None {
+                    width: 1,
+                    height: 1,
+                },
+                position: Vec2::ZERO,
+            };
+            app.world_mut().trigger(PointerPress {
+                entity: cell,
+                pointer: Pointer::new(PointerId::Mouse, nowhere),
+                button: PointerButton::Secondary,
+                hit: HitData::new(cell, 0.0, None, None),
+                count: 1,
+            });
+            // read before a frame runs: two frames with a fixed step drop a message
+            let mut uses = app.world_mut().resource_mut::<Messages<UseItemRequest>>();
+            uses.drain().map(|used| used.ref_id).collect::<Vec<_>>()
+        };
+        assert_eq!(right_press(&mut app), [2]);
+        assert_eq!(app.world().resource::<QuickSlots>().armed, Some(1));
+
+        let waiting = ArmedItem {
+            source_slot: 13,
+            ref_id: 7,
+        };
+        app.world_mut().resource_mut::<PendingItemUse>().0 = Some(waiting);
+        assert!(right_press(&mut app).is_empty());
+        assert!(!app.world().resource::<PendingItemUse>().is_armed());
     }
 
     /// `ifunderbar.txt` — the base bar's slot geometry, which the

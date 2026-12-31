@@ -21,6 +21,7 @@ use packets::login::{LoginRequest, LoginResponse};
 use packets::region::REGION_SIZE;
 use packets::Packet;
 
+use crate::ablauf::Runner;
 use crate::accounts::{Account, Place};
 use crate::fight::Fighter;
 use crate::link::{Link, LinkError};
@@ -54,6 +55,8 @@ pub struct Bot {
     pub timings: Timings,
     /// Its part in the scene's fight.
     pub fighter: Option<Fighter>,
+    /// Its part in the scene's ablauf.
+    pub ablauf: Option<Runner>,
     rng: Rng,
     sitting: bool,
     chat_index: u8,
@@ -236,6 +239,7 @@ impl Bot {
             script: scene.script(number),
             script_next: 0,
             fighter: None,
+            ablauf: None,
             timings: Timings {
                 gateway: gateway_time,
                 agent: agent_time,
@@ -257,6 +261,9 @@ impl Bot {
                     self.seen.insert(opcode);
                     if let Some(fighter) = &mut self.fighter {
                         fighter.hear(Instant::now(), opcode, &data);
+                    }
+                    if let Some(ablauf) = &mut self.ablauf {
+                        ablauf.hear(Instant::now(), opcode, &data);
                     }
                     match opcode {
                         PET_DATA if data.len() >= 4 => {
@@ -340,6 +347,26 @@ impl Bot {
         let frames = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
         for packet in frames {
             send(&mut self.link, packet)?;
+        }
+        Ok(())
+    }
+
+    /// Its answers and the step of the ablauf that is due.
+    pub fn play_ablauf(
+        &mut self,
+        now: Instant,
+        scene: &Scene,
+        ready: Option<Instant>,
+    ) -> Result<(), String> {
+        let signal = self.signal(scene, ready);
+        let frames = self
+            .ablauf
+            .iter_mut()
+            .flat_map(|a| a.act(now, scene, signal));
+        for (opcode, body) in frames {
+            self.link
+                .send_frame(opcode, body)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

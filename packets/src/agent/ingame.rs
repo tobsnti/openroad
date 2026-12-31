@@ -25,7 +25,9 @@
 
 use std::io::Read;
 
+use crate::agent::barena::ArenaOffer;
 use crate::agent::cursor::{put_string, Cursor};
+use crate::agent::flagwar::FlagWarOffer;
 use crate::agent::guild_war::GuildWarStartRequest;
 use crate::agent::job::Job;
 use crate::region::is_dungeon;
@@ -1203,11 +1205,35 @@ impl SelectEntityResponse {
         Some(u16::from_le_bytes(*state))
     }
 
+    /// The option of the manager of the Battle Arena [F OpenVSRO, e404152d5].
+    pub const ARENA: u8 = 0x21;
+
+    /// What the manager of the arena says of its rounds, one byte behind its options
+    /// [F OpenVSRO, e404152d5]. `None` for any other NPC.
+    pub fn arena(&self) -> Option<ArenaOffer> {
+        let options = self.talk_options();
+        let behind = self.tail.get(3 + options.len()..)?;
+        let word = behind
+            .first_chunk()
+            .filter(|_| options.contains(&Self::ARENA))?;
+        Some(ArenaOffer::from_word(u16::from_le_bytes(*word)))
+    }
+
+    /// What the NPC has of Capture the Flag. A winch has nothing of it.
+    pub fn flag_war(&self) -> Option<FlagWarOffer> {
+        let options = self.talk_options();
+        let is_npc = self.tail.first() == Some(&0) && !options.contains(&Self::WINCH);
+        let byte = self.tail.get(2 + options.len()).filter(|_| is_npc)?;
+        FlagWarOffer::from_byte(*byte)
+    }
+
     /// The tax in percent of the fortress that the NPC belongs to, one byte behind its options
     /// [F OpenVSRO, e404152d5]. `None` for an NPC of no fortress.
     pub fn npc_tax_percent(&self) -> Option<i16> {
         let options = self.talk_options();
-        if self.tail.first() != Some(&0) || options.contains(&Self::WINCH) {
+        let others = [Self::WINCH, Self::ARENA];
+        let is_other = others.iter().any(|other| options.contains(other));
+        if self.tail.first() != Some(&0) || is_other {
             return None;
         }
         match self.tail.get(2 + options.len()..)? {
@@ -2124,15 +2150,54 @@ pub struct DamageContent {
     pub entities: Vec<PerEntityDamage>,
 }
 
-/// What kind of action a 0xB070 update describes (wire byte 0 / 1 / 8).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What kind of action a 0xB070 update describes. On the wire that is a byte of bits, and what
+/// each of them brings follows in this order: 1 damage, 8 and 2 a place [F OpenVSRO, e404152d5].
+#[derive(Clone, Debug, PartialEq)]
 pub enum ActionKind {
     /// Self-casts / buffs — no damage payload observed.
     None,
+    /// The cast of a skill with `'fitp'` begins: it goes the way its caster looks from now on, not
+    /// after its target. No bit says so, but that way follows them, as the angle in radians
+    /// from x to z [F OpenVSRO, e404152d5].
+    Ahead { angle: f32 },
     /// A swing/cast that dealt damage; `None` damage = swing without payload.
     Attack { damage: Option<DamageContent> },
-    /// Who casts it is at another place at once [F OpenVSRO, e404152d5].
-    Teleport { to: HitPosition },
+    /// Who casts it comes to another place: it `runs` there (8), faster than anyone walks, or is
+    /// there at once (2). Before that it may have hit (1) [F OpenVSRO, e404152d5].
+    Leap {
+        to: HitPosition,
+        runs: bool,
+        damage: Option<DamageContent>,
+    },
+}
+
+impl ActionKind {
+    /// What it dealt, if it says so.
+    pub fn damage(&self) -> Option<&DamageContent> {
+        match self {
+            Self::Attack { damage } | Self::Leap { damage, .. } => damage.as_ref(),
+            Self::None | Self::Ahead { .. } => None,
+        }
+    }
+
+    fn parse(r: &mut Reader, len: usize) -> Option<Self> {
+        let bits = r.u8().ok()?;
+        let damage = if bits & 1 != 0 && r.pos < len {
+            Some(ObjectActionUpdate::parse_damage(r)?)
+        } else {
+            None
+        };
+        Some(match bits {
+            0 => Self::None,
+            1 => Self::Attack { damage },
+            2 | 3 | 8 | 9 => Self::Leap {
+                to: ObjectActionUpdate::parse_place(r)?,
+                runs: bits & 8 != 0,
+                damage,
+            },
+            _ => return None,
+        })
+    }
 }
 
 /// 0xB070 — server → client: one action instance executes (a basic-attack
@@ -2181,20 +2246,11 @@ impl ObjectActionUpdate {
         let source = r.u32().ok()?;
         let instance = r.u32().ok()?;
         let target = r.u32().ok()?;
-        let kind = match r.u8().ok()? {
-            0 => ActionKind::None,
-            1 => {
-                let damage = if r.pos == value.len() {
-                    None
-                } else {
-                    Some(Self::parse_damage(&mut r)?)
-                };
-                ActionKind::Attack { damage }
-            }
-            8 => ActionKind::Teleport {
-                to: Self::parse_place(&mut r)?,
+        let kind = match ActionKind::parse(&mut r, value.len())? {
+            ActionKind::None if r.pos < value.len() => ActionKind::Ahead {
+                angle: r.f32().ok()?,
             },
-            _ => return None,
+            kind => kind,
         };
         (r.pos == value.len()).then_some(ObjectActionUpdate::Success {
             unknown,
@@ -2315,8 +2371,16 @@ fn write_hit(buf: &mut BytesMut, hit: &SkillPartDamage) {
 fn write_action_kind(buf: &mut BytesMut, kind: &ActionKind) {
     match kind {
         ActionKind::None => buf.put_u8(0),
-        ActionKind::Teleport { to } => {
-            buf.put_u8(8);
+        ActionKind::Ahead { angle } => {
+            buf.put_u8(0);
+            buf.put_f32_le(*angle);
+        }
+        ActionKind::Leap { to, runs, damage } => {
+            let place = if *runs { 8 } else { 2 };
+            buf.put_u8(place | u8::from(damage.is_some()));
+            if let Some(damage) = damage {
+                write_damage(buf, damage);
+            }
             to.serialize_to(buf);
         }
         ActionKind::Attack { damage } => {
@@ -2437,21 +2501,7 @@ impl TryFrom<Bytes> for SkillEnd {
             }
             let instance = r.u32().ok()?;
             let target = r.u32().ok()?;
-            let kind = match r.u8().ok()? {
-                0 => ActionKind::None,
-                1 => {
-                    let damage = if r.pos == value.len() {
-                        None
-                    } else {
-                        Some(ObjectActionUpdate::parse_damage(&mut r)?)
-                    };
-                    ActionKind::Attack { damage }
-                }
-                8 => ActionKind::Teleport {
-                    to: ObjectActionUpdate::parse_place(&mut r)?,
-                },
-                _ => return None,
-            };
+            let kind = ActionKind::parse(&mut r, value.len())?;
             Some(SkillEnd::Success {
                 instance,
                 target,
@@ -3344,46 +3394,6 @@ pub const BODY_STATE_GM_INVISIBLE: u8 = 4;
 pub const BODY_STATE_STEALTH: u8 = 6;
 pub const BODY_STATE_INVISIBLE: u8 = 7;
 
-/// How a hidden entity should be drawn for *somebody else's* character.
-///
-/// [`body_state_is_invisible`] answers "is this entity hidden", which is the
-/// right question for your **own** body — all three values mean you are hidden
-/// — but the wrong one for drawing another character, because GM invisibility
-/// and stealth are not the same secret. A GM is meant to see other GMs as
-/// translucent ghosts; nobody is meant to see a stealthed player at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HiddenRender {
-    /// Draw normally.
-    Visible,
-    /// Draw translucent — GM invisibility, seen by a GM.
-    Ghost,
-    /// Do not draw.
-    Hidden,
-}
-
-/// Resolve [`HiddenRender`] for another character's body state.
-///
-/// **Caveat, and the reason callers must scope this to players.** A census of
-/// `packet_dump/0x30bf.log` (2982 bodies, all 6 bytes) finds kind 4 on **217
-/// distinct unique ids**, 229 of those events carrying value 4 — and only 4 of
-/// those ids ever emit a life state, so most are not monsters in combat. If
-/// value 4 really meant GM-invisible for all of them, applying this to every
-/// entity would hide two hundred of them from a non-GM. What value 4 means for
-/// a **non-player** entity is therefore **UNKNOWN**, and this must be asked
-/// only about characters until a capture settles it.
-pub fn hidden_render(body_state: u8, viewer_is_gm: bool) -> HiddenRender {
-    match body_state {
-        // A GM's own invisibility: fellow GMs see the ghost, nobody else sees
-        // anything.
-        BODY_STATE_GM_INVISIBLE if viewer_is_gm => HiddenRender::Ghost,
-        BODY_STATE_GM_INVISIBLE => HiddenRender::Hidden,
-        // Stealth and player invisibility are gameplay, not moderation: being
-        // a GM does not entitle you to see through them here.
-        BODY_STATE_STEALTH | BODY_STATE_INVISIBLE => HiddenRender::Hidden,
-        _ => HiddenRender::Visible,
-    }
-}
-
 /// 0xB0BD — server → client: a buff landed on an entity. The original reads
 /// the target, the skill and the buff's instance id, then up to three more
 /// fields that the skill's skilldata row decides [V original handler]: an u8
@@ -3926,8 +3936,7 @@ impl EntityStateUpdate {
     ///
     /// [`Self::body_invisibility`] collapses the value to a yes/no, which is
     /// all your own body needs. Drawing *another* character needs the value
-    /// itself, because GM invisibility and stealth are shown differently — see
-    /// [`hidden_render`].
+    /// itself, because GM invisibility and stealth are shown differently.
     pub fn body_state_value(&self) -> Option<u8> {
         (self.kind == STATE_KIND_BODY).then_some(self.value)
     }
@@ -4621,6 +4630,7 @@ empty_packet!(GroupEntitySpawnEnd);
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::agent::barena::{ArenaGame, ArenaKind};
 
     /// 0xB046 in the original's shapes: a success echoes the option, and only
     /// option 0x0C carries a byte more; a refusal is a u16; any other result
@@ -4771,6 +4781,54 @@ mod test {
         assert_eq!(winch.gate_state(), Some(2));
         assert_eq!(answer(&[0, 1, 0x18, 0, 0, 0]).gate_state(), None);
         assert_eq!(answer(&[0, 1, 0x1F, 2]).gate_state(), None);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn the_manager_of_the_arena_says_what_one_can_register_for() {
+        let answer = |tail: &'static [u8]| SelectEntityResponse {
+            result: 1,
+            unique_id: 7,
+            tail: Bytes::from_static(tail),
+        };
+        let kind = ArenaKind::Guild;
+        let games = ArenaGame::Score.bit() | ArenaGame::Flag.bit();
+        let offers = [
+            (
+                &[0, 1, 0x21, 0, 0x62, 0][..],
+                ArenaOffer::Open { kind, games },
+            ),
+            (&[0, 1, 0x21, 0, 4, 0], ArenaOffer::None),
+            (&[0, 1, 0x21, 0, 0, 0x80], ArenaOffer::Registered),
+        ];
+        for (tail, offer) in offers {
+            let answer = answer(tail);
+            assert_eq!(answer.arena(), Some(offer));
+            assert_eq!(answer.npc_tax_percent(), None);
+            assert_eq!(offer.word().to_le_bytes(), tail[4..]);
+        }
+        assert_eq!(answer(&[0, 1, 0x18, 0, 4, 0]).arena(), None);
+        assert_eq!(answer(&[0, 1, 0x21, 0]).arena(), None);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn an_npc_may_have_capture_the_flag() {
+        let offer = |tail: &'static [u8]| {
+            let answer = SelectEntityResponse {
+                result: 1,
+                unique_id: 7,
+                tail: Bytes::from_static(tail),
+            };
+            answer.flag_war()
+        };
+        for offered in [FlagWarOffer::Register, FlagWarOffer::Withdraw] {
+            let tail = vec![0, 1, 5, FlagWarOffer::byte(Some(offered))];
+            assert_eq!(offer(tail.leak()), Some(offered));
+        }
+        assert_eq!(offer(&[0, 1, 5, 0]), None);
+        assert_eq!(offer(&[0, 1, 0x1F, 2, 0, 0]), None, "a winch");
+        assert_eq!(offer(&[1, 5, 2, 9]), None, "a player");
     }
 
     /// Witness: the answers of a vSRO server to a click on two NPCs, one of a town with a fortress
@@ -5519,20 +5577,65 @@ mod test {
         );
         assert_eq!(ObjectActionRequest::try_from(wire).unwrap(), asks);
 
-        let brought = ObjectActionUpdate::Success {
-            unknown: 0x3002,
-            skill_id: 8136,
+        let nothing = SkillPartDamage {
+            killing_blow: false,
+            effect: HitEffect::NoPayload {
+                arm: HIT_ARM_AVOIDED,
+            },
+        };
+        let hits = DamageContent {
+            instance_count: 1,
+            entities: vec![PerEntityDamage {
+                target: 5,
+                hits: vec![nothing],
+            }],
+        };
+        for (runs, damage, bits) in [
+            (true, None, &[8][..]),
+            (false, None, &[2]),
+            (true, Some(hits), &[9, 1, 1, 5, 0, 0, 0, 2]),
+        ] {
+            let to = there;
+            let brought = ObjectActionUpdate::Success {
+                unknown: 0x3002,
+                skill_id: 8136,
+                source: 1,
+                instance: 7,
+                target: 0,
+                kind: ActionKind::Leap { to, runs, damage },
+            };
+            let wire: Bytes = brought.clone().into();
+            let head = [
+                1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0,
+            ];
+            assert_eq!(wire[..], [&head[..], bits, &place].concat());
+            assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        }
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_cast_that_goes_ahead_says_which_way() {
+        let begins = |kind| ObjectActionUpdate::Success {
+            unknown: 0x3000,
+            skill_id: 32843,
             source: 1,
             instance: 7,
-            target: 0,
-            kind: ActionKind::Teleport { to: there },
+            target: 5,
+            kind,
         };
-        let wire: Bytes = brought.clone().into();
         let head = [
-            1, 2, 0x30, 0xc8, 0x1f, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8,
+            1, 0, 0x30, 0x4b, 0x80, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 5, 0, 0, 0, 0,
         ];
-        assert_eq!(wire[..], [&head[..], &place].concat());
-        assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), brought);
+        for (kind, way) in [
+            (ActionKind::None, &[][..]),
+            (ActionKind::Ahead { angle: -1.5 }, &[0, 0, 0xc0, 0xbf]),
+        ] {
+            let begins = begins(kind);
+            let wire: Bytes = begins.clone().into();
+            assert_eq!(wire[..], [&head, way].concat());
+            assert_eq!(ObjectActionUpdate::try_from(wire).unwrap(), begins);
+        }
     }
 
     /// #547 — arms 4 and 5 are 23-byte records; the old `flag & 0x08` test
@@ -6089,34 +6192,6 @@ mod test {
             crate::judge::judge(0x30BF, &[1, 0, 0, 0, STATE_KIND_BODY, 1, 9]),
             crate::judge::Verdict::Exact
         );
-    }
-
-    /// GM invisibility and stealth are not the same secret, which is why the
-    /// render needs the value and not `body_state_is_invisible`'s yes/no: a GM
-    /// is meant to see another GM's ghost, and nobody is meant to see a
-    /// stealthed player.
-    #[test]
-    fn only_gm_invisibility_is_a_ghost_and_only_for_a_gm() {
-        use HiddenRender::*;
-        assert_eq!(hidden_render(BODY_STATE_GM_INVISIBLE, true), Ghost);
-        assert_eq!(hidden_render(BODY_STATE_GM_INVISIBLE, false), Hidden);
-
-        // being a GM buys no sight of stealth or player invisibility
-        for state in [BODY_STATE_STEALTH, BODY_STATE_INVISIBLE] {
-            assert_eq!(hidden_render(state, true), Hidden);
-            assert_eq!(hidden_render(state, false), Hidden);
-        }
-
-        // everything else draws normally, GM or not — including the two states
-        // that are about damage rather than sight
-        for state in [
-            BODY_STATE_NONE,
-            BODY_STATE_UNTOUCHABLE,
-            BODY_STATE_GM_INVINCIBLE,
-        ] {
-            assert_eq!(hidden_render(state, true), Visible);
-            assert_eq!(hidden_render(state, false), Visible);
-        }
     }
 
     /// The three "you are hidden" values stay grouped for your OWN body, where

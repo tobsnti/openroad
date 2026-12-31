@@ -270,7 +270,7 @@ and party-match `0x706D`/`0x306E` has its own richer popup.
 |---|---|---|---|---|
 | `0x7074` | ObjectActionRequest | C→S | wired | `01 05 u32 skill, 00` ends a buff; for a link (`'lnks'`) its `u32` instance comes before the `00` |
 | `0xB074` | ObjectActionResponse | S→C | wired |  |
-| `0xB070` | ObjectActionUpdate | S→C | wired |  |
+| `0xB070` | ObjectActionUpdate | S→C | wired | The start of a cast with `'fitp'` has an f32 behind kind 0: the way its caster looks from then on, in radians from x to z, and its line goes there [F OpenVSRO, e404152d5] |
 | `0xB071` | SkillEnd | S→C | wired |  |
 | `0x70A1` | SkillLearnRequest | C→S | wired | AGENT_SKILL_LEARN |
 | `0xB0A1` | SkillLearnResponse | S→C | wired |  |
@@ -371,7 +371,6 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x3253` | GuildStorageDataBegin | S→C | wired | guild storage gold `u64` |
 | `0x3255` | GuildStorageDataChunk | S→C | wired | concatenate before parsing |
 | `0x3254` | GuildStorageDataEnd | S→C | wired | empty marker |
-| `0x34D2` | BArenaOperation | S→C | wired | Battle Arena scheduler broadcast; tagged union, body length varies per op; ops `02/03/05/0D/0E` capture-verified from `packet_dump/0x34d2.log`, the rest and the `0xFF` sub-stream spec-derived |
 | `0x703E` | ItemRepairRequest | C→S | wired | `{u32 npc, u8 type}`, and with type 1 the `u8 slot` of the one item; type 2 is everything `[V original handler]`; no capture |
 | `0xB03E` | ItemRepairResponse | S→C | wired | `{u8 result}`, and unless it is 1 a `u16 code`; repairing everything always succeeds `[F OpenVSRO, e404152d5]`; no capture |
 | `0x7168` | StoreBuyBackRequest | C→S | wired | buy back a sold stack: `{u32 npc, u8 index}`, the index from 0 through the list of what this session sold, oldest first, five at most `[F OpenVSRO, e404152d5]`; no capture. It is not a sub-op of `0x7034`: the server cuts off a client that sends sub-op 34 there |
@@ -637,6 +636,35 @@ has `0x30CA` for its companions. Only its own client is sent the three:
 | `0x30CD` | PenaltyPointsUpdate | S→C | experimental | `u32`: its penalty points, up to 200,000 |
 | `0x30CE` | MurdersTodayUpdate | S→C | experimental | `u8`: how many it murdered today, up to 15 |
 | `0x30D3` | MurdersUpdate | S→C | experimental | `u16`: how many murders are not forgiven yet, up to 15 |
+
+## Battle Arena
+
+Rounds in which two teams fight for points or for flags (`packets/src/agent/barena.rs`). `0x34D2`
+tells everybody of each round and a player of its own part in it: a request has no answer of its
+own. `kind` is 0 for teams drawn by lot, 1 for parties, 2 for guilds and 3 for jobs. `game` is 1
+for points and 2 for flags, and a set of games has the bit `0x20` for the one and `0x40` for the
+other. `packet_dump/0x34d2.log` holds rounds of all four kinds with the forms `02`, `03`, `05`,
+`0D`, `0E` and `0F`, and `FF 01` as the answer to a `0x74D3` of the one byte `02`. The other forms
+are as the original client reads and builds them and the original server writes them [F OpenVSRO,
+e404152d5]. The team of a character is a byte of its records in `0x3013` and `0x3015`: 0, 1 or
+`FF` for none. It changes only on the way into the arena and out of it.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x74D3` | ArenaRequest | C→S | experimental | `01`, `u8 kind`, `u8 game`: the player registers itself, its party or its guild. For a guild the ids of the members that fight follow, a `u32` each, up to 16 and without a count. `02`: it takes that back |
+| `0x34D2` | ArenaUpdate | S→C | wired | To everybody, with a `u8 kind` first: `02` players may register and `0F` they still may (`u16` set of games), `03` they may no more, `0D` five minutes are left and `0E` one (`u16`, always 0), `04` the teams gather (`u8 game`), `05` the round is over. To who fights: `08` the fight begins (`u32` milliseconds), `09` it is over (`u8 kind`, `u8` 1 won, 2 lost, 3 drawn, `u8` coins, `u32` skill experience). `FF` and a second byte: `00` registered or not any more (`u8` 1 or 2, `u8 kind`), `01` to `0F` refusals, `40` points for a kill (`u32`), `41` the score (`u32` of each team, `u8` count, and for each of the best `u8` team, name, `u32` points), `80` to `89` news of the flags, `F0` the clock (`u32` length, `u32` elapsed, `u8 kind`, `u8 game`), `F1` the player gets up at its gate in ten seconds, `F2` its bag has no place for the coins |
+
+## Capture the Flag
+
+Matches in which two teams fight for one flag (`packets/src/agent/flagwar.rs`). There is no capture
+of one: all of it is as the original client reads and the original server writes it
+[F OpenVSRO, e404152d5]. Whether an NPC takes the registration, the byte behind its options in
+`0xB045` says: `1` the player may register, `2` it may take that back, `0` neither.
+
+| opcode | type | dir | status | notes |
+|---|---|---|---|---|
+| `0x74B2` | FlagWarRequest | C→S | experimental | No body. The player registers itself, or takes that back if it is registered. |
+| `0x34B1` | FlagWarUpdate | S→C | experimental | To everybody: `02` players may register, `03` they may no more, `0D` five minutes are left and `0E` one, `04` the teams come in, `08` they fight (`u16 world`), `09` the fight is over, `05` the match is. To those in the match: `0A` a player takes or places a flag (`u32 unique_id`). To one player: `FF`, a code and what belongs to it, see `FlagWarNotice`. |
 
 ## Quests
 

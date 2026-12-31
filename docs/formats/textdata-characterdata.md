@@ -49,3 +49,15 @@ block_ratio}`. The last four are what a hit on a monster reckons with.
 Level and MaxHP drive the target window's level-gap gem and monster HP bar
 (`client/src/plugins/hud/target_window.rs`) — current HP then follows
 `EntityBarsUpdate` (0x3057).
+
+## European player rows
+
+A PK2 may lack the `characterdata` rows of the 26 European player models (ids
+14875..=14900) although its `usableresobjiddata.txt` (two columns: service, id) lists
+them as creatable. The client then adds each missing row from the Chinese player row of
+the same sex, changing id, code name (`CHAR_EU_<MAN|WOMAN>_<class>`, in id order, men
+first), country (1) and model path (`char\europe\europe<man|woman>_<class>.bsr`)
+[F go-sro-framework@aaac1e2, 1.188]. Rows the PK2 has are kept. The nine EU default
+skills, the `CreepType` of 14893 and the last column are not filled; nothing reads them.
+Switch: `fill_european_players` in `config.yaml`. Code:
+`CharacterData::fill_european_players`.

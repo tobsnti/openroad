@@ -14,6 +14,7 @@ mod catch;
 mod foe;
 mod gather;
 mod hearts;
+mod hours;
 mod hunt;
 mod journal;
 mod marks;
@@ -38,6 +39,7 @@ pub(crate) fn register(r: &mut Registrar) {
     catch::register(r);
     gather::register(r);
     hearts::register(r);
+    hours::register(r);
     hunt::register(r);
     journal::register(r);
     marks::register(r);

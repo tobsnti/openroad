@@ -14,7 +14,8 @@ use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
 use super::{
-    calendar, holder, holds, kin, leads, structures, taxes, tell_everybody, upgrade, winch,
+    calendar, forge, helpers, holder, holds, kin, leads, structures, taxes, tell_everybody,
+    upgrade, winch,
 };
 use crate::clock::{civil_time, unix_now};
 use crate::features::inventory::api::tell_gold;
@@ -106,6 +107,18 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
             let done = taxes::take(world, uid, npc, fortress_id, gold);
             answer(world, session, 2, done);
         }
+        SiegeAsk::Helpers { fortress_id } => {
+            let hired = helpers::show(world, uid, npc, fortress_id);
+            answer(world, session, 3, hired);
+        }
+        SiegeAsk::HireHelpers { fortress_id, hired } => {
+            let hired = helpers::hire(world, uid, npc, fortress_id, hired);
+            let done = hired.map(|hired| SiegeDone::HelpersHired { hired });
+            answer(world, session, 4, done);
+            if let (Ok(hired), Some(guild)) = (hired, world.guild_of(uid)) {
+                tell_guild(world, guild, SiegeUpdate::Helpers { fortress_id, hired });
+            }
+        }
         SiegeAsk::Schedule { fortress_id } => {
             let schedule = schedule(world, fortress_id, unix_now());
             answer(world, session, 5, schedule);
@@ -178,7 +191,10 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
             let done = winch::take_down(world, uid, npc, fortress_id);
             answer(world, session, 23, done);
         }
-        _ => return Err(Reason::NotHandled),
+        ask => {
+            let (kind, done) = forge::asked(world, uid, npc, ask).ok_or(Reason::NotHandled)?;
+            answer(world, session, kind, done);
+        }
     }
     Ok(())
 }

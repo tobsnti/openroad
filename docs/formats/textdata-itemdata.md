@@ -33,7 +33,7 @@ at HEAD, still absent from the table below. A doc gap on a live path.
 | 27/28 | CostRepair / CostRevive | documented, not parsed (revive = 1.5× repair on every sampled row) |
 | 31 | SellPrice | authored per-unit NPC **sell** value (sword 890→427, HP potion 60→21; ratio floors at 0.35 by degree) |
 | 32–39 | Req1–4 | four pairs of a kind and the least level of it, `-1` in an unused kind. Kind 1 is the character's level (33 is what `ItemDataRow::required_level()` reads), 0x201 to 0x206 are the European masteries, and 2, 3 and 4 the level of a trader, a thief and a hunter. Those stand on 76 job suits and on nothing else, also on all that the masters sell (`ITEM_CH_M_TRADE_TRADER_04`: 20, and level 1 of the job). `ItemDataRow::requirements()`, `job_level()` |
-| 52/53/54 | Resource / Drop / Icon path | `.bsr` / `.bsr` / `.ddj` |
+| 52/53/54 | Resource / Drop / Icon path | `.bsr` / `.bsr` / `.ddj`. The 88 pieces of the armor sets of degree 11 have two of 52, joined by a comma: the second while the whole set is worn `[V PK2]` |
 | 57 | MaxStack | 1 for unstackables |
 | 58 | **Sex** | **0 = Woman, 1 = Man, 2 = Universal** (weapons & shields are always 2) |
 | 61 | ItemClass | degree = `ceil(class/3)`. **`[BIN]`**, no longer an inherited label: the client asserts a class above 0, and the corpus is 11,923 / 11,923 in `{1..12}`. Of what is no equipment (TypeID2 3) the class **is** the grade: 903 of the 909 stones and tablets of the market's kinds 35 to 38 (`fmntidgroupmapdata.txt`) carry it at the end of their code names, `ITEM_ETC_ARCHEMY_MAGICSTONE_STR_07` in class 7. `ItemDataRow::grade()` has both |

@@ -39,7 +39,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 380
+grenze = 373
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -55,7 +55,7 @@ regex = 'Val::Px\('
 # (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 395
+grenze = 389
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -77,7 +77,7 @@ name = "bsn_fensterbau"
 gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bbsn!'
-grenze = 26
+grenze = 24
 ziel = 0
 herkunft = "A3 §3 (47 Treffer in 17 Dateien); KONZEPT/06 6.5.1 Fensterbauwege"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let scene = bsn! { Node };" }
@@ -92,9 +92,9 @@ glob = "client/src/**/*.rs"
 regex = '"MsgBoxSimple"'
 ohne = ["client/src/plugins/hud/yes_no.rs"]
 bis_testmodul = true
-grenze = 9
+grenze = 6
 ziel = 2
-herkunft = "9 in 7 files on 01e2f5901 (fork/stamm/zug17); KONZEPT/06 6.6.1"
+herkunft = "9 in 7 files on 01e2f5901, 6 in 6 once the transport asks; KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "const SECTION: &str = \"MsgBoxSimple\";" }
 
 [[ratsche]]
@@ -139,7 +139,7 @@ name = "felder_in_welt"
 gruppe = "server"
 glob = "server/src/world.rs"
 regex = '^    (?:pub(?:\([a-z]+\))? )?[a-z_]+: .+,$'
-grenze = 37
+grenze = 36
 ziel = 40
 herkunft = "PLAN M2.2 (darf nicht steigen); ADR 0015 Nr. 3"
 pflanze = { datei = "server/src/world.rs", zeile = "    pub logout: Option<u8>," }
@@ -182,22 +182,23 @@ glob = "client/src/**/*.rs"
 regex = '\bANIM_TYPE_\w+'
 ohne = ["client/src/assets/bsr/resource.rs", "client/src/core/animation.rs"]
 bis_testmodul = true
-grenze = 76
+grenze = 67
 ziel = 0
 herkunft = "79 in 6 files on 9bbdafbe6 (fork/stamm/zug15), 58 in 3 on 233e1d2d1; KONZEPT/06 6.6.1 (66 there)"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "let typ = ANIM_TYPE_RUN;" }
 
 # Sprite sheets written into code beside `sro_ui::flipbook`, where a control
-# with an animation set pages by itself (KONZEPT/06 6.6.1). Left: the low-vitals
-# warnings of player_mini_info and quick_party, the slot and alchemy glows and
-# the inventory's icon effect.
+# with an animation set pages by itself (KONZEPT/06 6.6.1), and a sheet the
+# original animates in code is a control of our or_*.txt (`Sheet`). Left: the
+# low-vitals warnings of the two mini-infos and quick_party, and the berserk
+# gauge's burn.
 [[ratsche]]
 name = "blatt_konstanten"
 gruppe = "welt"
 glob = "client/src/**/*.rs"
 regex = '\bframe_count:\s*[0-9A-Z]'
 bis_testmodul = true
-grenze = 9
+grenze = 4
 ziel = 0
 herkunft = "7 in 5 files on 09b5dff78 (fork/stamm/zug17); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "    frame_count: 8," }
@@ -277,7 +278,7 @@ gruppe = "ui"
 glob = ["client/src/plugins/**/*.rs", "client/src/features/**/*.rs", "client/src/scenes/**/*.rs"]
 regex = '\bJMXV2DT\b'
 je_datei = true
-grenze = 3
+grenze = 2
 ziel = 0
 herkunft = "A3 §3 (D2: free_pvp, quest_mini, arena/scoreboard, alchemy/enchant); KONZEPT/06 6.2.10"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn rows(descriptor: &JMXV2DT) {}" }
@@ -343,7 +344,7 @@ gruppe = "ui"
 glob = "client/src/**/*.rs"
 regex = '\bhud_scale\b'
 ohne = ["client/src/plugins/hud/scale.rs"]
-grenze = 298
+grenze = 292
 ziel = 0
 herkunft = "PLAN M3.2i, KONZEPT/06 Nachtrag 3 #5; 329 on main f8c8bf6dd, 28.12.2026"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "let s = hud_scale();" }

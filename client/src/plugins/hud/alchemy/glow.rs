@@ -6,8 +6,9 @@
 //! answer runs through another sheet once. The sheets of the work and of a success are
 //! light on black, which is added to what is behind it, and that of a failure is a
 //! shadow, which covers it `[F OpenVSRO, e404152d5]`. Bevy's `ImageNode` can only
-//! cover, hence the material.
+//! cover, hence the material. The sheets are controls of our `or_alchemy.txt`.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use bevy::prelude::*;
@@ -22,20 +23,20 @@ use packets::agent::alchemy::{
 use crate::assets::textdata::effectsound::SoundAddress;
 use crate::plugins::audio_events;
 use crate::plugins::hud::alchemy::model::AlchemyState;
-use crate::plugins::hud::flipbook::Flipbook;
+use crate::plugins::hud::flipbook::Sheet;
 use crate::plugins::settings::options::GameOptions;
 use crate::plugins::textdata::Tables;
 
-/// All the sheets are alike: four rows of four pictures, 50 ms each.
-const SHEET: Flipbook = Flipbook {
-    frame_count: 16,
-    cols: 4,
-    rows: 4,
-    frame_ms: 50.0,
-    sheet: (256.0, 256.0),
-};
-/// One run through a sheet.
-const RUN: Duration = Duration::from_millis(16 * 50);
+/// `assets/ui/layout/or_alchemy.txt`, built into the program.
+const SHEETS: &[u8] = include_bytes!("../../../../../assets/ui/layout/or_alchemy.txt");
+
+/// The sheet of each light, in the order of [`Light::ALL`].
+static LIGHTS: LazyLock<[Sheet; Light::ALL.len()]> = LazyLock::new(|| {
+    Light::ALL.map(|light| {
+        Sheet::of_file("or_alchemy.txt", SHEETS, light.name())
+            .unwrap_or_else(|| panic!("or_alchemy.txt has no sheet {}", light.name()))
+    })
+});
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Light {
@@ -43,33 +44,50 @@ enum Light {
     Working,
     Fused,
     Failed,
+    /// The fuse failed and took the equipment with it.
+    Broken,
 }
 
 impl Light {
-    const ALL: [Self; 3] = [Self::Working, Self::Fused, Self::Failed];
+    const ALL: [Self; 4] = [Self::Working, Self::Fused, Self::Failed, Self::Broken];
 
     /// The light of a fuse that ran. One that was refused or cancelled has none.
     fn of(answer: &AlchemyReinforceResponse) -> Option<Self> {
         match (answer.outcome, answer.error_code) {
             (Some((AlchemyOutcome::Success, _)), _) => Some(Self::Fused),
+            (Some((AlchemyOutcome::Breakdown, _)), _) => Some(Self::Broken),
             (Some(_), _) | (None, Some(ALCHEMY_ERROR_STONE_FAILED)) => Some(Self::Failed),
             _ => None,
         }
     }
 
-    fn sheet(self) -> &'static str {
+    /// Its control in `or_alchemy.txt`. The archive has one sheet of a failure, so a broken
+    /// equipment shows it too; only the sound tells the two apart.
+    fn name(self) -> &'static str {
         match self {
-            Self::Working => "media://interface/alchemy/alcm_effect_prepare.ddj",
-            Self::Fused => "media://interface/alchemy/alcm_effect_success.ddj",
-            Self::Failed => "media://interface/alchemy/alcm_effect_fail_1.ddj",
+            Self::Working => "ORW_ALCHEMY_WORKING",
+            Self::Fused => "ORW_ALCHEMY_FUSED",
+            Self::Failed | Self::Broken => "ORW_ALCHEMY_FAILED",
         }
     }
 
+    fn sheet(self) -> &'static Sheet {
+        &LIGHTS[self as usize]
+    }
+
+    /// The sheet of a failure is a shadow over the slot, the others are light added to it.
+    fn covers(self) -> bool {
+        matches!(self, Self::Failed | Self::Broken)
+    }
+
+    /// The rows of `effectsound.txt`: a failure that only costs the elixir is
+    /// `SND_ELIXIR_FAILURE`, one that destroys the equipment `SND_ELIXIR_DESTROY`.
     fn sound(self) -> SoundAddress {
         let handle = match self {
             Self::Working => "SND_ELIXIR_USE",
             Self::Fused => "SND_ELIXIR_SUCCESS",
             Self::Failed => "SND_ELIXIR_FAILURE",
+            Self::Broken => "SND_ELIXIR_DESTROY",
         };
         SoundAddress::new("UI", handle)
     }
@@ -95,7 +113,7 @@ fn next(
     now: Duration,
 ) -> Option<Lit> {
     let new = |light| Lit { light, since: now };
-    let running = lit.filter(|lit| now < lit.since + RUN);
+    let running = lit.filter(|lit| now < lit.since + lit.light.sheet().book.run());
     match answer {
         Some(light) => light.map(new),
         None if fusing => running.or_else(|| Some(new(Light::Working))),
@@ -181,7 +199,7 @@ pub struct GlowPlace([Handle<Image>; Light::ALL.len()]);
 
 /// The place of the light in a new window, dark for now.
 pub fn place(asset_server: &AssetServer, materials: &mut Assets<GlowMaterial>) -> impl Bundle {
-    let sheets = Light::ALL.map(|light| asset_server.load::<Image>(light.sheet()));
+    let sheets = Light::ALL.map(|light| asset_server.load::<Image>(light.sheet().art.as_str()));
     let material = GlowMaterial {
         picture: Vec4::ZERO,
         cover: 0.0,
@@ -209,9 +227,10 @@ pub fn draw_glow(
         };
         visibility.set_if_neq(Visibility::Inherited);
         if let Some(mut material) = materials.get_mut(&material.0) {
-            let picture = SHEET.rect_at((time.elapsed() - since).as_secs_f32());
+            let elapsed = (time.elapsed() - since).as_secs_f32();
+            let picture = light.sheet().book.rect_at(elapsed);
             material.picture = picture.min.extend(picture.max.x).extend(picture.max.y);
-            material.cover = f32::from(u8::from(light == Light::Failed));
+            material.cover = f32::from(u8::from(light.covers()));
             material.sheet = sheets[light as usize].clone();
         }
     }
@@ -231,18 +250,21 @@ mod test {
     #[test]
     fn the_light_goes_by_the_fuse() {
         let at = |lit, fusing, ms| next(lit, fusing, None, Duration::from_millis(ms));
+        let run = |light: Light| light.sheet().book.run().as_millis() as u64;
         let working = at(None, true, 100);
         assert_eq!(working, lit(Light::Working, 100));
-        assert_eq!(at(working, true, 899), working);
-        assert_eq!(at(working, true, 900), lit(Light::Working, 900));
+        let end = 100 + run(Light::Working);
+        assert_eq!(at(working, true, end - 1), working);
+        assert_eq!(at(working, true, end), lit(Light::Working, end));
         assert_eq!(at(working, false, 200), None, "cancelled");
 
         let fused = lit(Light::Fused, 300);
-        assert_eq!(at(fused, false, 1099), fused);
-        assert_eq!(at(fused, false, 1100), None);
+        let end = 300 + run(Light::Fused);
+        assert_eq!(at(fused, false, end - 1), fused);
+        assert_eq!(at(fused, false, end), None);
         // Of several stacks of material the next is at work by then.
-        assert_eq!(at(fused, true, 1099), fused);
-        assert_eq!(at(fused, true, 1100), lit(Light::Working, 1100));
+        assert_eq!(at(fused, true, end - 1), fused);
+        assert_eq!(at(fused, true, end), lit(Light::Working, end));
     }
 
     /// Whatever ran shows how it ended, also a stone that did not take, which the
@@ -265,10 +287,37 @@ mod test {
         let (fused, failed) = (lit(Light::Fused, 300), lit(Light::Failed, 300));
         assert_eq!(answered(ran(AlchemyOutcome::Success)), fused);
         assert_eq!(answered(ran(AlchemyOutcome::Failure)), failed);
-        assert_eq!(answered(ran(AlchemyOutcome::Breakdown)), failed);
+        assert_eq!(
+            answered(ran(AlchemyOutcome::Breakdown)),
+            lit(Light::Broken, 300)
+        );
         let refused = |code| answered(AlchemyReinforceResponse::refused(code));
         assert_eq!(refused(ALCHEMY_ERROR_STONE_FAILED), failed);
         assert_eq!(refused(0x5421), None);
         assert_eq!(answered(AlchemyReinforceResponse::cancelled()), None);
+    }
+
+    /// Each light sounds with its own row, a broken equipment with the second failure
+    /// row: the four rows as the player's table has them
+    /// (`server_dep/silkroad/textdata/effectsound.txt:72-75`).
+    #[test]
+    fn a_broken_equipment_sounds_with_its_own_row() {
+        use crate::assets::textdata::effectsound::EffectSoundTable;
+
+        let table = EffectSoundTable::parse(concat!(
+            "\tUI\tSND_ELIXIR_USE\t-\t-\t-\t-\t0\tui\\\tElixir_Use.wav\t50\tuse\t\r\n",
+            "\tUI\tSND_ELIXIR_SUCCESS\t-\t-\t-\t-\t0\tui\\\tElixir_Suc.wav\t100\tsuccess\t\r\n",
+            "\tUI\tSND_ELIXIR_FAILURE\t-\t-\t-\t-\t0\tui\\\tElixir_Fail.wav\t100\tfailure#1\t\r\n",
+            "\tUI\tSND_ELIXIR_DESTROY\t-\t-\t-\t-\t0\tui\\\tElixir_Des.wav\t100\tfailure#2\t\r\n",
+        ))
+        .unwrap();
+        let file = |light: Light| match table.sounds(&light.sound()) {
+            [row] => row.path.as_str(),
+            rows => panic!("{light:?}: {} rows", rows.len()),
+        };
+        assert_eq!(file(Light::Failed), "prim/snd/ui/elixir_fail.wav");
+        assert_eq!(file(Light::Broken), "prim/snd/ui/elixir_des.wav");
+        assert_eq!(Light::Broken.sheet(), Light::Failed.sheet());
+        assert!(Light::Broken.covers());
     }
 }

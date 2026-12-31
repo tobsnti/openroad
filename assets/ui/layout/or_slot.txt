@@ -1,0 +1,63 @@
+Interface Text
+// Our sheets of what lies on a slot. The original's code draws them over a
+// slot, so no file of the player's names them; here each is a control with
+// its art and its animation set (sro_ui::flipbook::Sheet). A block holds only
+// the keys that are read, and the code decides whether a sheet runs once.
+// The sizes are the DDS headers of the player's files.
+Section = Slot,"0,0,0,0","0"
+{
+// Equipment with little durability left; it blinks over the slot.
+// Herkunft: [F OpenVSRO, e404152d5] the original shows its 16 pictures in
+// 17 steps of 80 ms; ours are 16 steps of 85 ms, the same 1360 ms.
+ORW_SLOT_WORN_OUT:CIFStatic
+{
+DDJ=STRING,"icon\\icon_item_warning.ddj"
+FrameCount=INTEGER,"16"
+WidthCount=INTEGER,"8"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"85"
+ImageWidth=INTEGER,"128"
+ImageHeight=INTEGER,"64"
+}
+// The light around a slot whose item was repaired, once, centred on the
+// 32x32 slot. Herkunft: [F OpenVSRO, e404152d5].
+ORW_SLOT_REPAIRED:CIFStatic
+{
+DDJ=STRING,"icon\\icon_mall_repair.ddj"
+Rect=RECT,"-20,-20,72,72"
+FrameCount=INTEGER,"20"
+WidthCount=INTEGER,"8"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"256"
+ImageHeight=INTEGER,"128"
+}
+// Over the icon of a Seal-grade item. No control of the player's files names
+// this sheet or the next, so their cadence and the order of their pictures
+// are ours: 50 ms runs these 32 pictures in 1.6 s, a slow sweep rather than
+// a flicker, and the pictures go row by row like every sheet here. The
+// config's hud.icon_effect_frame_ms overrides the cadence of both.
+ORW_SLOT_RARE:CIFStatic
+{
+DDJ=STRING,"icon\\item\\etc\\icon_edge_rare.ddj"
+FrameCount=INTEGER,"32"
+WidthCount=INTEGER,"8"
+HeightCount=INTEGER,"4"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"256"
+ImageHeight=INTEGER,"128"
+}
+// Over the icon of a devil's spirit while it is awake; the inventory also
+// marks the scroll of a summoned pet with it, tinted.
+// Herkunft: [F OpenVSRO, e404152d5] the devil's spirit.
+ORW_SLOT_NASRUN:CIFStatic
+{
+DDJ=STRING,"icon\\item\\etc\\icon_edge_nasrun.ddj"
+FrameCount=INTEGER,"16"
+WidthCount=INTEGER,"16"
+HeightCount=INTEGER,"1"
+Speed=INTEGER,"50"
+ImageWidth=INTEGER,"512"
+ImageHeight=INTEGER,"32"
+}
+}

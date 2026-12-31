@@ -6,6 +6,7 @@
 //! instead — 300 ms is exactly 9 — so a mob covers exactly its nominal speed;
 //! a deliberate deviation (ADR 0013 §6).
 
+use std::panic::Location;
 use std::time::Duration;
 
 /// Simulation steps per second.
@@ -35,6 +36,15 @@ pub enum Stage {
     Ai,
     /// Sessions that took too long, as for their login, are closed.
     Deadlines,
+}
+
+/// A part of a step, for whoever measures them ([`crate::world::World::step_in_parts`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// What the step does itself.
+    Own(&'static str),
+    /// A module's timer, by where it is registered.
+    Timer(Stage, &'static Location<'static>),
 }
 
 /// How many steps `ms` lasts, rounded up.

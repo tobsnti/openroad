@@ -3,14 +3,15 @@
 //!
 //! Idea: a curse is a buff like any other ([`give`]), so it is shown, runs out and takes from
 //! the values of who has it as these do. One with turns ties its caster to its target like a
-//! link, and what a turn deals is a hit like any other, which is the combat's.
+//! link, and what a turn deals is a hit like any other, which is the combat's. The auras that
+//! strike have turns too ([`turns`]).
 //!
 //! [`Curse`]: crate::refdata::Curse
 
-use super::cast::{all, give, place, running, Active, HELD, TOO_MANY};
+use super::cast::{all, give, on, place, running, Active, HELD, TOO_MANY};
 use crate::boosts::Boosts;
 use crate::refdata::{AttackSkill, Buff, Link};
-use crate::tick::STEPS_PER_SECOND;
+use crate::tick::{steps, STEPS_PER_SECOND};
 use crate::world::World;
 
 /// The curse `skill` as it is on its targets. One with turns belongs to no group, for it
@@ -23,11 +24,14 @@ fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
         most: 0,
     };
     let tied = curse.turns.is_some();
+    let longer_ms = curse.lasts_ms - row.duration_ms()?;
     Some(Buff {
         cast: skill.cast,
         group_id: if tied { 0 } else { row.group_id() },
         level: row.basic_level(),
         dura_ms: Some(curse.lasts_ms),
+        longer_ms: row.carries("DTDR").then_some(longer_ms),
+        stays: row.param("nbuf").is_some(),
         link: tied.then_some(link),
         curse: Some(curse),
         boosts: Boosts::of(row),
@@ -60,17 +64,42 @@ pub(crate) fn curse(world: &mut World, uid: u32, skill: &AttackSkill, target: u3
     }
 }
 
-/// The curses whose turn is in this step, the first as soon as they run: whose it is, on
-/// whom, and the skill.
-pub(crate) fn turns(world: &World) -> Vec<(u32, u32, u32)> {
+/// The curses, and the auras that strike ([`Buff::pulse_ms`]), whose turn is in this step:
+/// whose it is, on whom, nobody for an aura, and the skill. The first is as soon as they run,
+/// for an aura in the next step, as a monster has it only after the turns of this one.
+pub(crate) fn turns(world: &World) -> Vec<(u32, Option<u32>, u32)> {
     let now = world.steps();
     let steps = |ms: u32| u64::from(ms) * STEPS_PER_SECOND / 1000;
     let turn = |uid, b: &Active| {
-        let curse = b.buff.curse?;
-        let (every, lasts) = (steps(curse.turns?.every_ms), steps(curse.lasts_ms));
         let ran = now - b.since;
-        let due = ran < lasts && ran.is_multiple_of(every);
-        due.then_some((uid, b.to?, b.buff.cast.skill))
+        let curse = || b.buff.curse.filter(|_| b.to.is_some())?.turns;
+        let (every_ms, ran) = match b.buff.pulse_ms {
+            Some(every_ms) => (every_ms, ran.checked_sub(1)?),
+            None => (curse()?.every_ms, ran),
+        };
+        let due = ran < steps(b.buff.dura_ms?) && ran.is_multiple_of(steps(every_ms));
+        due.then_some((uid, b.to, b.buff.cast.skill))
     };
     all(world).filter_map(|(uid, b)| turn(uid, b)).collect()
+}
+
+/// Whether a curse has turned `uid` to stone ([`Stone`]).
+///
+/// [`Stone`]: crate::refdata::Stone
+pub(crate) fn petrified(world: &World, uid: u32) -> bool {
+    let is_stone = |b: &Active| b.buff.curse.is_some_and(|curse| curse.stone.is_some());
+    on(world, uid).any(is_stone)
+}
+
+/// Who is a stone and loses HP to its curse in this step: who that is, who cursed it, with
+/// which skill, and how much in percent of its most HP.
+pub(crate) fn stones(world: &World) -> Vec<(u32, u32, u32, u32)> {
+    let now = world.steps();
+    let loses = |(uid, b): (u32, &Active)| {
+        let stone = b.buff.curse?.stone?;
+        let ran = (now - b.since).checked_sub(steps(stone.first_ms))?;
+        let takes = ran.is_multiple_of(steps(stone.every_ms));
+        takes.then_some((uid, b.by, b.buff.cast.skill, stone.percent))
+    };
+    all(world).filter_map(loses).collect()
 }

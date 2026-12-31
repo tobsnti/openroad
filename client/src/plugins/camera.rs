@@ -15,6 +15,7 @@ use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::transform::TransformSystems;
+use std::f32::consts::{PI, TAU};
 
 pub mod arrival;
 pub mod obstacle;
@@ -54,9 +55,9 @@ const CAMERA_ORBIT_SENSITIVITY: f32 = 0.005;
 /// e404152d5: CCharacterDependentData].
 const CAMERA_START_PITCH: f32 = 0.19;
 /// How quickly the camera gets to where the rig wants it, and to the height over the ground
-/// that it looks at, as a lerp fraction/second. That is ours (ADR 0009): in the original it is
-/// there at once [F OpenVSRO, e404152d5: CGInterface]. With the character it goes along
-/// without delay.
+/// that it looks at: the way that is left shrinks at this rate per second. That is ours
+/// (ADR 0009): in the original it is there at once [F OpenVSRO, e404152d5: CGInterface]. With
+/// the character it goes along without delay.
 const CAMERA_FOLLOW_SPEED: f32 = 8.0;
 
 /// Orbit state of the third-person follow camera: zoom via the scroll wheel,
@@ -88,6 +89,16 @@ impl CameraRig {
     /// The way from what the camera looks at to the camera, one unit long.
     fn outward(&self) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * Vec3::new(0.0, self.pitch.sin(), self.pitch.cos())
+    }
+
+    /// A part of the way to `to`, around the character on the shorter side.
+    fn toward(&self, to: &Self, part: f32) -> Self {
+        let turn = (to.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
+        Self {
+            distance: self.distance.lerp(to.distance, part),
+            yaw: self.yaw + turn * part,
+            pitch: self.pitch.lerp(to.pitch, part),
+        }
     }
 }
 
@@ -137,27 +148,20 @@ const NEAR: f32 = 1.0;
 /// for the water SSR raymarch, which reads the view uniforms.
 const FAR: f32 = 4.0 * REGION_SIZE;
 
-/// Vertical field of view in the game: 60°, as in the original. In a still of
-/// its Donwhang Stone Cave three torches and two corners of the statue's niche
-/// lie within 3 pixels of 900 at 60°, but only within 30 at 45°
-/// [V original client].
+/// Vertical field of view, in the game and in the lobby: 60°, as in the
+/// original. In a still of its Donwhang Stone Cave three torches and two corners
+/// of the statue's niche lie within 3 pixels of 900 at 60°, but only within 30
+/// at 45°; in one of its lobby the stall's post, the cart and a basket give 60°
+/// to 61° [V original client].
 const FOV: f32 = std::f32::consts::FRAC_PI_3;
 
-/// Vertical field of view of the intro scenes: the 45° of `config.ifo`, never
-/// measured against the original.
-const INTRO_FOV: f32 = std::f32::consts::FRAC_PI_4;
-
-const PROJECTION: Projection = projection(FOV);
-
-const fn projection(fov: f32) -> Projection {
-    Projection::Perspective(PerspectiveProjection {
-        fov,
-        near: NEAR,
-        far: FAR,
-        aspect_ratio: 1.0,
-        near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -NEAR),
-    })
-}
+const PROJECTION: Projection = Projection::Perspective(PerspectiveProjection {
+    fov: FOV,
+    near: NEAR,
+    far: FAR,
+    aspect_ratio: 1.0,
+    near_clip_plane: Vec4::new(0.0, 0.0, -1.0, -NEAR),
+});
 
 impl CameraLayers {
     pub fn get_2d_layers() -> [Layer; 3] {
@@ -611,7 +615,7 @@ pub fn spawn_cinematic_camera<T>(
                 is_active: true,
                 ..default()
             },
-            projection(INTRO_FOV),
+            PROJECTION,
             Fxaa::default(),
             main_view_render_settings(&config),
             // the intro scenes render harbor water too — the high-quality water's
@@ -900,17 +904,23 @@ fn apply_render_scale(
                 commands.entity(entity).insert(RenderScaled);
             }
         }
+        if !late.is_empty() {
+            info!(
+                "render_scale {scale:.2}: {} late camera(s) retargeted onto the offscreen image",
+                late.len()
+            );
+        }
         if state.scale == scale
             && state.window_physical == window_physical
             && state.window_scale_factor == window_scale_factor
         {
             return;
         }
-        // Resize in place: the cameras already hold this handle, so replacing
-        // the image's contents keeps every target valid.
+        // Resize in place: the cameras already hold this handle, so they stay
+        // valid. The image has no pixels (see `render_scale_image`), so
+        // `resize` only changes its description and the renderer builds a new
+        // texture.
         if let Some(mut image) = images.get_mut(&state.image) {
-            // `resize` reallocates the pixel buffer; the handle is unchanged, so
-            // the cameras pointing at it stay valid across a window resize.
             image.resize(Extent3d {
                 width: size.x,
                 height: size.y,
@@ -1023,24 +1033,28 @@ const BLIT_Z: f32 = -999.0;
 /// emissive and `+N` shine values only survive on a float target. Writing them
 /// into an 8-bit image would clip exactly the highlights bloom exists to catch,
 /// so the format follows the bloom setting rather than being a fixed default.
+///
+/// The image holds no pixels. A `RENDER_WORLD`-only image gives its pixels to
+/// the renderer on the first extraction, and the renderer then refuses every
+/// later extraction of an image that has none (`AlreadyExtracted`), so a resize
+/// of an image that began with pixels never reaches the GPU texture.
+/// [`apply_render_scale`] resizes this one in place at every dynamic-resolution
+/// step and window size. Without pixels each extraction is accepted and a
+/// changed size gets a new texture. The cameras draw into it every frame, so it
+/// needs no fill.
 fn render_scale_image(size: UVec2, hdr: bool) -> Image {
-    let (format, clear) = if hdr {
-        // 4 half-floats of opaque black.
-        (
-            TextureFormat::Rgba16Float,
-            vec![0, 0, 0, 0, 0, 0, 0x00, 0x3C],
-        )
+    let format = if hdr {
+        TextureFormat::Rgba16Float
     } else {
-        (TextureFormat::Rgba8UnormSrgb, vec![0, 0, 0, 255])
+        TextureFormat::Rgba8UnormSrgb
     };
-    let mut image = Image::new_fill(
+    let mut image = Image::new_uninit(
         Extent3d {
             width: size.x.max(1),
             height: size.y.max(1),
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        &clear,
         format,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -1348,7 +1362,7 @@ fn follow_player_camera(
     >,
     obstacles: Obstacles,
     // how high over the ground it looked in the last frame, and where it was from there
-    mut last: Local<Option<(f32, Vec3)>>,
+    mut last: Local<Option<(f32, CameraRig)>>,
 ) {
     let roles = mouse_camera_roles(
         config.input.mouse_scheme,
@@ -1404,17 +1418,22 @@ fn follow_player_camera(
     let ground = ride.as_ref().map_or(player, |(ride, _)| *ride).translation;
     let ride = ride.map(|(ride, head)| ride.scale.y * head.top());
 
-    let t = (CAMERA_FOLLOW_SPEED * time.delta_secs()).min(1.0);
-    let wanted = rig.outward() * rig.reach();
-    let seat = last.map_or(wanted, |(_, seat)| seat.lerp(wanted, t));
+    // As far in the same time, in however many frames.
+    let part = 1.0 - (-CAMERA_FOLLOW_SPEED * time.delta_secs()).exp();
+    let wanted = CameraRig {
+        distance: rig.reach(),
+        ..*rig
+    };
+    let mut seat = last.map_or(wanted, |(_, seat)| seat.toward(&wanted, part));
     // A saddle lifts what one looks at from one frame to the next.
-    let height = reach::aim(player.scale.y, ride, seat.length());
-    let height = last.map_or(height, |(last, _)| last.lerp(height, t));
+    let height = reach::aim(player.scale.y, ride, seat.distance);
+    let height = last.map_or(height, |(last, _)| last.lerp(height, part));
     let target = ground + Vec3::Y * height;
     // Closer at once when something comes between, out again at the follow speed.
-    let seat = obstacles.free(target, seat);
+    let line = obstacles.free(target, seat.outward() * seat.distance);
+    seat.distance = line.length();
     *last = Some((height, seat));
-    camera.translation = target + seat;
+    camera.translation = target + line;
     camera.look_at(target, Vec3::Y);
 }
 
@@ -1655,14 +1674,10 @@ mod test {
         );
     }
 
-    /// Who gets into a saddle, or out of it, is there from one frame to the next.
-    /// The view gets there in a third of a second and looks as far down as before.
-    #[test]
-    fn the_view_glides_into_the_saddle_and_out_of_it() {
+    /// A player with a camera behind him, and the ride he may get on. Its model has not loaded.
+    fn following() -> (App, [Entity; 3]) {
         use crate::assets::{bms::BmsAsset, nvm::NvmAsset};
-        use crate::plugins::hud::head::MAN;
 
-        let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
         let mut app = App::new();
         app.insert_resource(super::render_scale_tests::test_config())
             .init_resource::<Time>()
@@ -1679,9 +1694,42 @@ mod test {
             .add_systems(Update, follow_player_camera);
         let world = app.world_mut();
         let player = world.spawn((Player, Transform::default())).id();
-        // Its model has not loaded.
         let ride = world.spawn(Transform::from_scale(Vec3::splat(2.0))).id();
         let camera = world.spawn((PlayerCamera, Transform::default())).id();
+        (app, [player, ride, camera])
+    }
+
+    /// The view comes around the character without coming nearer, the short way, and as far in a
+    /// fifth of a second whether that takes two frames or twenty.
+    #[test]
+    fn the_view_comes_around_the_character() {
+        let [few, many] = [2, 20].map(|frames| {
+            let (mut app, [_, _, camera]) = following();
+            let at = |app: &App| app.world().get::<Transform>(camera).unwrap().translation;
+            app.update();
+            let before = at(&app);
+            app.world_mut().resource_mut::<CameraRig>().yaw = 6.0;
+            for _ in 0..frames {
+                let frame = std::time::Duration::from_secs_f32(0.2 / frames as f32);
+                app.world_mut().resource_mut::<Time>().advance_by(frame);
+                app.update();
+                let (from, to) = (before.xz().length(), at(&app).xz().length());
+                assert!((from - to).abs() < 0.01, "from {from} to {to}");
+            }
+            at(&app)
+        });
+        assert!(few.distance(many) < 0.01, "{few} and {many}");
+        assert!(many.x < 0.0, "{many}");
+    }
+
+    /// Who gets into a saddle, or out of it, is there from one frame to the next.
+    /// The view gets there in a third of a second and looks as far down as before.
+    #[test]
+    fn the_view_glides_into_the_saddle_and_out_of_it() {
+        use crate::plugins::hud::head::MAN;
+
+        let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
+        let (mut app, [player, ride, camera]) = following();
         // Where the middle of the picture meets the line he stands on, and how
         // far down it looks.
         let mut aim = |rides: bool| {
@@ -2050,6 +2098,19 @@ mod render_scale_tests {
             assert!(usage.contains(TextureUsages::RENDER_ATTACHMENT));
             // The blit sprite samples it.
             assert!(usage.contains(TextureUsages::TEXTURE_BINDING));
+        }
+    }
+
+    /// `apply_render_scale` resizes the offscreen image in place. That reaches
+    /// the GPU only for an image without pixels: the renderer takes the pixels
+    /// of a `RENDER_WORLD` image on the first extraction and then refuses every
+    /// later extraction of an image that has none (`AlreadyExtracted`).
+    #[test]
+    fn the_offscreen_image_carries_no_pixels_so_it_can_be_resized() {
+        for hdr in [false, true] {
+            let image = render_scale_image(UVec2::new(64, 64), hdr);
+            assert!(image.data.is_none(), "hdr {hdr}");
+            assert_eq!(image.asset_usage, RenderAssetUsages::RENDER_WORLD);
         }
     }
 

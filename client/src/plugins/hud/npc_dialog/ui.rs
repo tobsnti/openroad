@@ -25,6 +25,8 @@ use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::academy::AcademyRankingRequest;
+use packets::agent::barena::ArenaRequest;
+use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
@@ -38,16 +40,21 @@ use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::npcs::{request_talk, TalkOption};
 use crate::plugins::hud::game_window;
 use crate::plugins::hud::npc_dialog::academy::{self, FoundAcademy, KeeperLines};
+use crate::plugins::hud::npc_dialog::arena::{self, ArenaLine, ArenaManager, ChooseArena};
+use crate::plugins::hud::npc_dialog::flag_war::{self, ChooseFlagWar, FlagWarHost};
 use crate::plugins::hud::npc_dialog::guild::GuildLine;
 use crate::plugins::hud::npc_dialog::job::{guild_of, reward_text, JobLine};
 use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CONSIGNMENT, FORTRESS_AIDE,
-    FORTRESS_MANAGER, FORTRESS_OFFICIAL, GUILD, MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
+    FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD, MAGIC_OPTION,
+    ROBBED_GOODS, TALK, TRADE,
 };
-use crate::plugins::hud::npc_dialog::taxes::{with_tax, PlayerPlace, TownTax, MANAGEMENT};
+use crate::plugins::hud::npc_dialog::staff;
+use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
 use crate::plugins::hud::npc_dialog::winch::{self, WinchGate};
+use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::quest_reward::QuestRewardState;
 use crate::plugins::hud::scale::{hud_scale, text_px};
@@ -63,6 +70,7 @@ use crate::plugins::net::guild::GuildRoster;
 use crate::plugins::net::job::OwnTrade;
 use crate::plugins::net::siege::FortressHolders;
 use crate::plugins::player::Player;
+use crate::plugins::player_place::PlayerPlace;
 use crate::plugins::textdata::Tables;
 
 /// Both of vanilla's frames, as authored. The `mframe_wnd_` shell
@@ -110,6 +118,10 @@ const SAFE_TRADES: (&str, &str) = (
 );
 /// The line of the aide of a fortress that asks for its structures.
 pub const STRUCTURES: (&str, &str) = ("SN_FORTRESS_BATTLEAIDE_STRUCTURE", "Structure management");
+/// The line of its smith, who makes wares for the war.
+pub const PRODUCTION: (&str, &str) = ("SN_FORTRESS_SMITH_PRODUCT", "Item production");
+/// The line of its trainer, who raises beasts of burden.
+pub const TRAINING: (&str, &str) = ("UIIT_STT_FORT_ETC_TRAINING", "Training");
 /// The line of the official of a fortress that asks for its applications.
 const FORTRESS_APPLICATION: (&str, &str) = (
     "SN_FORTRESS_OFFICIAL_WARAPPLY",
@@ -136,8 +148,12 @@ enum DialogAction {
     TradeInfo,
     /// Asks an NPC of a fortress for something.
     Siege(SiegeAsk),
+    /// Does so once the player has said yes, or nothing.
+    Hire(Option<staff::Hire>),
     /// Asks how both sides stand in the war for the shrines.
     ShrineWar,
+    Arena(ArenaLine),
+    FlagWar(FlagWarOffer),
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
     EndConversation,
@@ -170,7 +186,12 @@ pub fn sync_dialog_window(
     academy_roster: Res<AcademyRoster>,
     player: Query<Ref<CharacterInfo>, With<Player>>,
     vitals: Res<PlayerVitals>,
-    (trade, gates): (Res<OwnTrade>, Res<GateUsers>),
+    (trade, gates, manager, host): (
+        Res<OwnTrade>,
+        Res<GateUsers>,
+        Res<ArenaManager>,
+        Res<FlagWarHost>,
+    ),
     (gate, tax, place): (Res<WinchGate>, TownTax, PlayerPlace),
     holders: Res<FortressHolders>,
     tables: Res<Tables>,
@@ -198,7 +219,8 @@ pub fn sync_dialog_window(
         || job_changed
         || academy_changed
         || tax.is_changed()
-        || gates.is_changed())
+        || gates.is_changed()
+        || host.is_changed())
     {
         return;
     }
@@ -253,6 +275,11 @@ pub fn sync_dialog_window(
         DialogPage::Mercenaries => {
             let guild = roster.data.as_ref();
             mercenaries::speech(guild.map_or(0, |guild| guild.mercenary_attr), ui_strings)
+        }
+        DialogPage::Staff(_) => ui_strings.get_or(staff::WHO.0, staff::WHO.1).to_owned(),
+        DialogPage::Arena(round) => {
+            let key = arena::rules(round.kind);
+            speech.get(key).unwrap_or(key).to_owned()
         }
     }
     .replace("\\n", "\n");
@@ -447,24 +474,42 @@ pub fn sync_dialog_window(
                             let action = DialogAction::Siege(SiegeAsk::Application);
                             lines.push((ui(key, fallback), action, true));
                         }
-                        let fortress = place.fortress(&tables.fortress_places);
+                        // The manager of a fortress speaks for the one that it stands in, as its
+                        // own row names none [F OpenVSRO, e404152d5].
+                        let fortress = place.fortress();
                         let managed = fortress.filter(|_| offers.contains(&FORTRESS_MANAGER));
                         let kin = managed.filter(|id| holders.is_held_by_kin(*id, &roster));
                         if let Some(fortress_id) = kin {
                             let (key, fallback) = MANAGEMENT;
                             let action = DialogAction::Siege(SiegeAsk::TaxChest { fortress_id });
                             lines.push((ui(key, fallback), action, true));
+                            // The union sees this line, and only the guild itself hires.
+                            let (key, fallback) = staff::HIRING;
+                            let action = DialogAction::Siege(SiegeAsk::Helpers { fortress_id });
+                            let holds = holders.post(fortress_id, &roster, &vitals.name);
+                            lines.push((ui(key, fallback), action, holds.is_some()));
                         }
-                        // The union of the guild that holds the fortress does not see it.
-                        let aided = fortress.filter(|_| offers.contains(&FORTRESS_AIDE));
-                        let own = aided.filter(|id| {
-                            let post = holders.battle_post(*id, &roster, &vitals.name);
-                            post.is_some()
-                        });
-                        if let Some(fortress_id) = own {
-                            let (key, fallback) = STRUCTURES;
-                            let action = DialogAction::Siege(SiegeAsk::BuildTimes { fortress_id });
-                            lines.push((ui(key, fallback), action, true));
+                        // The union of the guild that holds the fortress does not see these.
+                        let post = |id| holders.post(id, &roster, &vitals.name);
+                        if let Some(fortress_id) = fortress.filter(|id| post(*id).is_some()) {
+                            let own = [
+                                (
+                                    FORTRESS_AIDE,
+                                    STRUCTURES,
+                                    SiegeAsk::BuildTimes { fortress_id },
+                                ),
+                                (FORTRESS_SMITH, PRODUCTION, SiegeAsk::Forge { fortress_id }),
+                                (
+                                    FORTRESS_TRAINER,
+                                    TRAINING,
+                                    SiegeAsk::Training { fortress_id },
+                                ),
+                            ];
+                            for (option, (key, fallback), ask) in own {
+                                if offers.contains(&option) {
+                                    lines.push((ui(key, fallback), DialogAction::Siege(ask), true));
+                                }
+                            }
                         }
                         let moved = row.and_then(|npc| tables.fortress_places.of_winch(npc));
                         let member = (&*roster, &*vitals.name);
@@ -485,9 +530,17 @@ pub fn sync_dialog_window(
                             let (key, fallback) = shrine_war::TITLE;
                             lines.push((ui(key, fallback), DialogAction::ShrineWar, true));
                         }
+                        if let Some(line) = ArenaLine::of(&manager) {
+                            let (key, fallback) = line.label();
+                            lines.push((ui(key, fallback), DialogAction::Arena(line), true));
+                        }
                         if offers.contains(&TRADE) {
                             let (key, fallback) = trade_info::TITLE;
                             lines.push((ui(key, fallback), DialogAction::TradeInfo, true));
+                        }
+                        if let Some(offer) = host.0 {
+                            let (key, fallback) = flag_war::label(offer);
+                            lines.push((ui(key, fallback), DialogAction::FlagWar(offer), true));
                         }
                     }
                     DialogPage::Teleport => {
@@ -512,6 +565,20 @@ pub fn sync_dialog_window(
                             let (key, fallback) = line.label();
                             lines.push((ui(key, fallback), DialogAction::Guild(line), true));
                         }
+                    }
+                    DialogPage::Staff(hired) => {
+                        let own = roster.member(&vitals.name);
+                        let is_master = own.is_some_and(|own| own.is_master());
+                        let fortress_id = place.fortress().unwrap_or_default();
+                        for (label, hire) in staff::lines(&tables, fortress_id, *hired, is_master) {
+                            let is_open = hire.is_some();
+                            lines.push((label, DialogAction::Hire(hire), is_open));
+                        }
+                    }
+                    DialogPage::Arena(round) => {
+                        let line = ArenaLine::Register(*round);
+                        let (key, fallback) = line.label();
+                        lines.push((ui(key, fallback), DialogAction::Arena(line), true));
                     }
                 }
                 if !matches!(page, DialogPage::Menu(_)) {
@@ -645,6 +712,9 @@ fn on_dialog_line(
     mut academy: MessageWriter<FoundAcademy>,
     mut trade_info: MessageWriter<OpenTradeInfo>,
     mut gates: ResMut<GateUsers>,
+    mut pending: ResMut<PendingPetition>,
+    mut choose_arena: MessageWriter<ChooseArena>,
+    mut choose_flag_war: MessageWriter<ChooseFlagWar>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -723,10 +793,34 @@ fn on_dialog_line(
                 out.send(SiegeRequest { target: id.0, ask });
             }
         }
+        DialogAction::Hire(Some((ask, lines))) => {
+            if let Ok(id) = ids.get(npc) {
+                let request = SiegeRequest { target: id.0, ask };
+                pending.0 = Some(Question::Fortress { request, lines });
+            }
+        }
+        DialogAction::Hire(None) => {}
         DialogAction::ShrineWar => {
             if let Ok(id) = ids.get(npc) {
                 out.send(ShrineWarRequest::Npc { unique_id: id.0 });
             }
+        }
+        DialogAction::Arena(ArenaLine::Explain(round)) => {
+            if let NpcDialogState::Open { page, .. } = &mut *state {
+                *page = DialogPage::Arena(round);
+            }
+        }
+        DialogAction::Arena(ArenaLine::Register(round)) => {
+            choose_arena.write(ChooseArena(round));
+            end_talk(&out, &ids, &mut state);
+        }
+        DialogAction::Arena(ArenaLine::Cancel) => {
+            out.send(ArenaRequest::Cancel);
+            end_talk(&out, &ids, &mut state);
+        }
+        DialogAction::FlagWar(offer) => {
+            choose_flag_war.write(ChooseFlagWar(offer));
+            end_talk(&out, &ids, &mut state);
         }
         // The NPC takes one answer to what it says.
         DialogAction::Answer(answer) => {
@@ -799,13 +893,19 @@ pub fn cleanup_npc_dialog(
 
 #[cfg(test)]
 mod test {
+    use packets::agent::siege_request::SiegeDone;
+
     use super::*;
+    use packets::agent::barena::{ArenaGame, ArenaKind, ArenaOffer};
+
     use crate::assets::textdata::siegeplaces::FortressPlaces;
     use crate::assets::textdata::teleport::TeleportTable;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
-    use crate::plugins::hud::community::guild::test::record;
+    use crate::plugins::hud::community::guild::test::{member, record};
+    use crate::plugins::hud::npc_dialog::arena::ArenaRound;
     use crate::plugins::hud::npc_dialog::taxes::NpcTax;
+    use crate::plugins::hud::siege::test::hear;
     use crate::plugins::hud::window_smoke::hud_app;
     use crate::plugins::textdata::ClientTeleport;
     use crate::util::region::{region_id, REGION_SIZE};
@@ -882,12 +982,15 @@ mod test {
         let (connection, _peer) = SilkroadConnection::loopback();
         let mut app = App::new();
         app.init_resource::<GateUsers>()
+            .init_resource::<PendingPetition>()
             .add_message::<OpenStore>()
             .add_message::<OpenStorage>()
             .add_message::<GuildLine>()
             .add_message::<JobLine>()
             .add_message::<FoundAcademy>()
-            .add_message::<OpenTradeInfo>();
+            .add_message::<OpenTradeInfo>()
+            .add_message::<ChooseArena>()
+            .add_message::<ChooseFlagWar>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
@@ -964,6 +1067,78 @@ mod test {
         let lines =
             children.filter_map(|line| Some((line, texts.get(world, line).ok()?.0.clone())));
         lines.unzip()
+    }
+
+    /// The manager of the Battle Arena tells the rules of a round first.
+    #[test]
+    fn the_manager_of_the_arena_leads_to_the_round_that_is_open() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        let games = ArenaGame::Score.bit();
+        let kind = ArenaKind::Random;
+        app.insert_resource(SelectedEntity(Some(npc)))
+            .insert_resource(ArenaManager(Some(ArenaOffer::Open { kind, games })))
+            .insert_resource(NpcDialogState::Open {
+                npc,
+                page: DialogPage::Options,
+                offers: Vec::new(),
+            });
+        let mut click_first = || {
+            app.update();
+            let (entities, words) = lines(&mut app);
+            let entity = entities[0];
+            app.world_mut().trigger(Activate { entity });
+            words[0].clone()
+        };
+        assert_eq!(click_first(), "1. Random matching Arena");
+        assert_eq!(click_first(), "1. Arena Registration");
+        let world = app.world_mut();
+        assert_eq!(world.resource::<NpcDialogState>().npc(), None);
+        let mut chosen = world.resource_mut::<Messages<ChooseArena>>();
+        let round = ArenaRound { kind, games };
+        assert_eq!(chosen.drain().collect::<Vec<_>>(), [ChooseArena(round)]);
+    }
+
+    #[test]
+    fn who_has_registered_for_the_arena_takes_that_back() {
+        let line = ArenaLine::of(&ArenaManager(Some(ArenaOffer::Registered)));
+        let line = [DialogAction::Arena(line.unwrap())];
+        let heard = heard(DialogPage::Options, Vec::new(), &line, &[0]);
+        assert_eq!(heard[0], (0x74D3, vec![2]));
+    }
+
+    /// The same line of the same NPC, before and after.
+    #[test]
+    fn who_wants_to_capture_the_flag_registers_and_takes_that_back() {
+        let mut app = hud_app();
+        let npc = app.world_mut().spawn(NetworkId(7)).id();
+        app.insert_resource(SelectedEntity(Some(npc)));
+        for (offer, line) in [
+            (
+                FlagWarOffer::Register,
+                "1. Capture the Flag Match Registration",
+            ),
+            (
+                FlagWarOffer::Withdraw,
+                "1. Cancel \"Capture the Flag\" Match Registration",
+            ),
+        ] {
+            app.insert_resource(FlagWarHost(Some(offer)))
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers: Vec::new(),
+                });
+            app.update();
+            let (entities, words) = lines(&mut app);
+            assert_eq!(words, [line, "2. End conversation."]);
+            let entity = entities[0];
+            let world = app.world_mut();
+            world.trigger(Activate { entity });
+            assert_eq!(world.resource::<NpcDialogState>().npc(), None);
+            let mut chosen = world.resource_mut::<Messages<ChooseFlagWar>>();
+            assert_eq!(chosen.drain().collect::<Vec<_>>(), [ChooseFlagWar(offer)]);
+        }
     }
 
     #[test]
@@ -1062,20 +1237,26 @@ mod test {
         assert_eq!(connection.queued(), [(0x705E, vec![7, 0, 0, 0, 6])]);
     }
 
-    /// The lines of an NPC with this option in the fortress of Jangan, while others hold it and
-    /// while the player's guild does, and what the first of the latter sends.
-    fn asked_in_a_fortress(option: u8) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
+    /// The player in the fortress of Jangan with an NPC of it, whose number is 7.
+    fn in_a_fortress() -> (App, Entity) {
         let mut app = hud_app();
-        let (connection, _peer) = SilkroadConnection::loopback();
         let at = Vec3::new(-168.5, 0.0, 98.5) * REGION_SIZE;
         let world = app.world_mut();
         world.spawn((Player, Transform::from_translation(at)));
         world.resource_mut::<Tables>().fortress_places =
             FortressPlaces::default().with_region(region_id(168, 98), 1);
         world.resource_mut::<GuildRoster>().data = Some(record());
-        let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
         world.insert_resource(SelectedEntity(Some(npc)));
+        (app, npc)
+    }
+
+    /// The lines of an NPC with this option in the fortress of Jangan, while others hold it and
+    /// while the player's guild does, and what the first of the latter sends.
+    fn asked_in_a_fortress(option: u8) -> ([Vec<String>; 2], Vec<(u16, Vec<u8>)>) {
+        let (mut app, npc) = in_a_fortress();
+        let (connection, _peer) = SilkroadConnection::loopback();
+        let agent = app.world_mut().spawn((connection, AgentConnection)).id();
         let mut offered = |holder: &str| {
             app.insert_resource(FortressHolders::with(1, holder, "Master"));
             let (page, offers) = (DialogPage::Options, vec![option]);
@@ -1098,8 +1279,41 @@ mod test {
     fn the_manager_of_a_fortress_is_asked_for_its_taxes() {
         let ([to_others, to_own], asked) = asked_in_a_fortress(FORTRESS_MANAGER);
         assert_eq!(to_others, ["1. End conversation."]);
-        assert_eq!(to_own, ["1. Tax management", "2. End conversation."]);
+        let [tax, hiring] = ["1. Tax management", "2. Employing fortress NPC"];
+        assert_eq!(to_own, [tax, hiring, "3. End conversation."]);
         assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 0, 1, 0, 0, 0])]);
+    }
+
+    /// The answer of who works in the fortress opens the page of who can be hired. A line asks
+    /// the master first, and that of somebody who works there does nothing.
+    #[test]
+    fn the_master_is_asked_before_he_hires_somebody() {
+        let (mut app, npc) = in_a_fortress();
+        let mut guild = record();
+        guild.members = vec![member("Master", true)];
+        app.insert_resource(FortressHolders::with(1, &guild.name, "Master"));
+        app.world_mut().resource_mut::<GuildRoster>().data = Some(guild);
+        app.world_mut().resource_mut::<PlayerVitals>().name = "Master".to_owned();
+        let (page, offers) = (DialogPage::Options, vec![FORTRESS_MANAGER]);
+        app.insert_resource(NpcDialogState::Open { npc, page, offers });
+
+        let mut press = |done| {
+            hear(&mut app, done);
+            let (options, texts) = lines(&mut app);
+            let aide = "1. Employing combat assistant ([30,000] Gold, [3000]GP)";
+            assert_eq!(texts, [aide, "2. End conversation."]);
+            app.world_mut().trigger(Activate { entity: options[0] });
+            app.world_mut().resource_mut::<PendingPetition>().0.take()
+        };
+        let asked = press(SiegeDone::Helpers { hired: 0 });
+        let Some(Question::Fortress { request, lines }) = asked else {
+            panic!("a line asks first");
+        };
+        let (fortress_id, hired) = (1, 1);
+        let ask = SiegeAsk::HireHelpers { fortress_id, hired };
+        assert_eq!(request, SiegeRequest { target: 7, ask });
+        assert_eq!(lines[0], "Do you want to employ [Combat Assistant]?");
+        assert!(press(SiegeDone::HelpersHired { hired: 1 }).is_none());
     }
 
     /// The guild that holds the fortress in which the aide stands gets to its structures.
@@ -1112,5 +1326,22 @@ mod test {
         assert_eq!(to_others, ["1. End conversation."]);
         assert_eq!(to_own, ["1. Structure management", "2. End conversation."]);
         assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, 24, 1, 0, 0, 0])]);
+    }
+
+    /// So do its smith and its trainer, for what they make.
+    ///
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC, the kind 13 or
+    /// 17 and the fortress.
+    #[test]
+    fn the_smith_and_the_trainer_of_a_fortress_are_asked_for_what_they_make() {
+        for (option, line, kind) in [
+            (FORTRESS_SMITH, "1. Item production", 13),
+            (FORTRESS_TRAINER, "1. Training", 17),
+        ] {
+            let ([to_others, to_own], asked) = asked_in_a_fortress(option);
+            assert_eq!(to_others, ["1. End conversation."]);
+            assert_eq!(to_own, [line, "2. End conversation."]);
+            assert_eq!(asked, [(0x705E, vec![7, 0, 0, 0, kind, 1, 0, 0, 0])]);
+        }
     }
 }

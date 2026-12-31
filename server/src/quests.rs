@@ -10,7 +10,7 @@ mod read;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use packets::agent::job::Job;
 
@@ -35,19 +35,38 @@ pub const QUEST_FILES: [&str; 8] = [
 
 /// The quests that are given; where some of them send the character, if their texts do
 /// not say all of it; the trials of some; who can take those that are not for everybody
-/// from ten levels below; the tools of some; and what others have the character catch. Each
-/// asks for kills, for what monsters drop or a tool gives, for a way to other NPCs, for a
-/// trial or for a monster alive, pays in gold, experience, skill points, points for a shrine
-/// and items, none of them to choose from, and follows only quests that are given, too: the
-/// user's files say so of every one.
-pub const LISTS: [&str; 6] = [
-    include_str!("../data/quests.tsv"),
-    include_str!("../data/quest_visits.tsv"),
-    include_str!("../data/quest_trials.tsv"),
-    include_str!("../data/quest_takers.tsv"),
-    include_str!("../data/quest_tools.tsv"),
-    include_str!("../data/quest_catches.tsv"),
-];
+/// from ten levels below, or not right after those before them; the tools of some; and what
+/// others have the character catch. Each asks for kills, for what monsters drop or a tool gives,
+/// for a way to other NPCs, for a trial or for a monster alive, pays in gold, experience, skill
+/// points, points for a shrine and items, none of them to choose from, and follows only quests
+/// that are given, too: the user's files say so of every one. The last lists say how often
+/// monsters drop something, what a character can answer to an offer besides yes and no, and what
+/// is given only for a time or only to a few.
+pub const LISTS: Lists = Lists {
+    quests: include_str!("../data/quests.tsv"),
+    visits: include_str!("../data/quest_visits.tsv"),
+    trials: include_str!("../data/quest_trials.tsv"),
+    takers: include_str!("../data/quest_takers.tsv"),
+    tools: include_str!("../data/quest_tools.tsv"),
+    catches: include_str!("../data/quest_catches.tsv"),
+    drops: include_str!("../data/quest_drops.tsv"),
+    answers: include_str!("../data/quest_answers.tsv"),
+    times: include_str!("../data/quest_times.tsv"),
+};
+
+/// The [`LISTS`], or others like them.
+#[derive(Clone, Copy, Default)]
+pub struct Lists<'a> {
+    pub quests: &'a str,
+    pub visits: &'a str,
+    pub trials: &'a str,
+    pub takers: &'a str,
+    pub tools: &'a str,
+    pub catches: &'a str,
+    pub drops: &'a str,
+    pub answers: &'a str,
+    pub times: &'a str,
+}
 
 /// The quest that every herb dealer gives, for something that any monster can drop. It is not in
 /// the [`LISTS`], and it names no NPC and no monster.
@@ -74,8 +93,13 @@ pub struct Quest {
     pub times: u8,
     /// Whether a character that gives it up cannot take it again.
     pub once: bool,
-    /// The quests that a character has to do before it.
-    pub after: BTreeSet<u32>,
+    /// How often a character has to do others before it, by their numbers.
+    pub after: BTreeMap<u32, u32>,
+    /// The quests that have to be closed to a character before it: it gave them up, or one of its
+    /// [`Answer`]s closed them.
+    pub instead: BTreeSet<u32>,
+    pub limit: Option<Limit>,
+    pub places: Option<Places>,
     /// The NPC that gives it.
     pub npc: u32,
     /// The NPC that takes it back and pays for it: the same, or the one that the
@@ -83,7 +107,10 @@ pub struct Quest {
     pub payer: u32,
     /// What its NPCs say, and what the player reads of it, in the order of [`Text`].
     pub texts: [Speech; 13],
+    /// What the character can answer besides that to the first words of [`Text::Offer`].
+    pub answers: Vec<Answer>,
     pub goals: Vec<Goal>,
+    pub drops: Drops,
     pub gold: u64,
     pub exp: u32,
     pub skill_exp: u32,
@@ -97,6 +124,45 @@ pub struct Quest {
     pub items: Vec<Stack>,
     /// What the character gets one of, which it chooses.
     pub choice: Vec<Stack>,
+}
+
+/// How long a character has for a quest from when it takes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limit {
+    pub minutes: u32,
+    /// What the player reads when they are over, and the quest with them.
+    pub over: String,
+    /// What the piece that the quest asks for turns into then. The time starts with that piece,
+    /// where there is one, and not with the quest.
+    pub spoils: Option<u32>,
+}
+
+/// To how many characters a quest is given, and when.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Places {
+    /// The part of the day in which it is given. All places are free when that begins.
+    pub hours: Hours,
+    pub most: u32,
+    /// What the NPC says when none is free.
+    pub full: Speech,
+}
+
+/// A part of the day, by the clock of the world [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hours {
+    /// From four in the morning to eight in the evening.
+    Day,
+    Night,
+}
+
+impl Hours {
+    /// The part of the day that the `hour` is in.
+    pub fn of(hour: u8) -> Self {
+        match hour {
+            4..20 => Self::Day,
+            _ => Self::Night,
+        }
+    }
 }
 
 /// What a character has to wear to take a quest. Which of the guilds of the jobs it is in does not
@@ -127,6 +193,19 @@ pub type Stack = (u32, u16);
 /// what there is to do. [`Text::Reward`] can end with an answer instead, for which a quest
 /// without a reward to show is paid at once. Empty where there is no text.
 pub type Speech = Vec<String>;
+
+/// What a character can answer to who offers it a quest, and what that leads to. Where the first
+/// words of the offer have no other answer, these stand for taking it and denying it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    /// The key of what it says.
+    pub says: String,
+    /// The key of what the NPC says to that.
+    pub reply: String,
+    /// The quest that is closed to the character from then on. If it is the one that was offered,
+    /// it does not take that, with any other it does.
+    pub closes: u32,
+}
 
 /// What is said of a quest, in the order of [`Quest::texts`].
 #[derive(Clone, Copy)]
@@ -254,6 +333,9 @@ pub struct Trial {
     /// passed.
     pub takes: Vec<Stack>,
     pub gives: Vec<Stack>,
+    /// For how many milliseconds the foe or a helper stands still in a snare that the NPC handed
+    /// over, 0 if it hands over none.
+    pub stands: u32,
 }
 
 /// What the NPC that gives a quest hands over with it for the character to use, and once more
@@ -270,6 +352,15 @@ pub struct Supply {
     pub tomorrow: Speech,
 }
 
+/// How monsters drop what a quest asks for, or the tool for it, as far as that is known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drops {
+    /// How many of 100 of these monsters do.
+    pub chances: Vec<(u32, f32)>,
+    /// Whether one monster can drop several of these things.
+    pub several: bool,
+}
+
 /// Pieces of an item that the character gets when it uses another one, the tool, one of
 /// which is gone then. The tool calls monsters that drop them, or gives one by chance. Its
 /// texts go by their keys.
@@ -283,6 +374,9 @@ pub struct Tool {
     /// The places where it works, and how far from there it does. It works anywhere if
     /// there are none.
     pub places: Vec<(Position, f32)>,
+    /// The monsters that it works on, and how far from one the character may be, which has
+    /// selected it.
+    pub on: Option<(Vec<u32>, f32)>,
     /// The monsters it calls, and how many of each.
     pub calls: Vec<(u32, u8)>,
     /// What the line asks for.
@@ -293,12 +387,14 @@ pub struct Tool {
     /// How many seconds the character works with it before that shows. A snare shows it when a
     /// monster has stepped into it.
     pub seconds: u8,
-    /// What the player reads at any other place, with all the pieces, without a free slot
-    /// in the bag, and when there is nothing.
+    /// What the player reads at any other place or with any other monster, with all the
+    /// pieces, without a free slot in the bag, when there is nothing, and when it gets the
+    /// tool.
     pub elsewhere: Option<String>,
     pub enough: Option<String>,
     pub no_room: Option<String>,
     pub failed: Option<String>,
+    pub found: Option<String>,
 }
 
 /// What a tool gives that is not what the line asks for.

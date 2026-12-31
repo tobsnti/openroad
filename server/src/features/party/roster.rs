@@ -10,7 +10,7 @@ use packets::Packet;
 
 use super::codes::{FULL, FULL_SHARED};
 use super::member::Member;
-use crate::registrar::Registrar;
+use crate::registrar::{Group, Registrar};
 use crate::tick::Stage;
 use crate::world::{Player, SessionId, World};
 
@@ -19,6 +19,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.on_leave(gone);
     r.on_enter(back);
     r.channel(chat_type::PARTY, hearers);
+    r.member_class(Group::Party, class);
     r.timer(Stage::Timers, tell_changes);
 }
 
@@ -70,9 +71,22 @@ pub(super) enum Why {
 /// The number of the party the character `uid` is in, and its place in it: 0
 /// is the leader's.
 pub(super) fn party_of(world: &World, uid: u32) -> Option<(u32, usize)> {
-    let character = world.player(uid)?.character.id;
+    place_of(world, world.player(uid)?.character.id)
+}
+
+/// [`party_of`] by the character's id in the store.
+fn place_of(world: &World, character: u32) -> Option<(u32, usize)> {
     let number = *world.state::<Parties>().of.get(&character)?;
     Some((number, open(world, number)?.place_of(character)?))
+}
+
+/// For [`Registrar::member_class`]. `character` is its id in the store.
+fn class(world: &World, character: u32) -> u8 {
+    match place_of(world, character) {
+        None => 0,
+        Some((_, 0)) => 2,
+        Some(_) => 1,
+    }
 }
 
 /// The party with the number `number`, which [`party_of`] gave.
@@ -324,7 +338,7 @@ impl Party {
                 continue;
             };
             let guild = world.guild_name(member.character);
-            for part in member.catch_up(player, &world.boosts(uid), guild) {
+            for part in member.catch_up(player, || world.boosts(uid), guild) {
                 let others = present.iter().filter(|(jid, _)| *jid != member.jid);
                 let change = PartyUpdate {
                     member_id: Some(member.jid),

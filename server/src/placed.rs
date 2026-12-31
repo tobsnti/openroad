@@ -183,8 +183,9 @@ const TOWNS: [&str; 7] = ["CH", "WC", "KT", "EU", "CA", "SD_M_AREA", "SD_T_AREA"
 /// smiths repair, the stables keep animals, the guilds are founded at the
 /// fourth, and the others are masters of the traders (0x14), the thieves and the
 /// hunters, the officials with whom guilds apply for a fortress, the managers who keep the
-/// taxes of one, or the aides who see to its structures [F OpenVSRO, e404152d5].
-const TRADES: [(&str, &[u8]); 14] = [
+/// taxes of one, the aides who see to its structures, or its smiths and trainers
+/// [F OpenVSRO, e404152d5].
+const TRADES: [(&str, &[u8]); 16] = [
     ("SMITH", &[0x04, 0x20]),
     ("ARMOR", &[0x04]),
     ("HORSE", &[STORE, STABLE]),
@@ -199,6 +200,8 @@ const TRADES: [(&str, &[u8]); 14] = [
     ("FORTRESS_OFFICIAL", &[STORE, OFFICIAL]),
     ("FORTRESS_MANAGER", &[MANAGER]),
     ("FORTRESS_BATTLEAIDE", &[STORE, WAR_AIDE]),
+    ("FORTRESS_SMITH", &[0x04, SMITH_OF_FORTRESS]),
+    ("FORTRESS_TRAINER", &[TRAINER_OF_FORTRESS]),
 ];
 
 /// Who founds the guilds in Jangan. The general of this name in Donwhang does
@@ -216,8 +219,8 @@ const FENCE: &str = "NPC_TD_THIEF_BUY";
 const GUIDES: [&str; 2] = ["NPC_CH_SOLDIER_EM1", "NPC_EU_ADVICE3"];
 
 /// The options of a store, of a talk, of a warehouse, of a stable, of the trade
-/// between the towns, of the one with robbed goods, of the manager, the official and the war aide
-/// of a fortress, of the winch of a gate, of a guide and of the consignment.
+/// between the towns, of the one with robbed goods, of the manager, the official, the war aide,
+/// the smith and the trainer of a fortress, of the winch of a gate, of a guide and of the consignment.
 const STORE: u8 = 0x01;
 pub(crate) const TALK: u8 = 0x02;
 pub(crate) const WAREHOUSE: u8 = 0x03;
@@ -227,8 +230,12 @@ pub(crate) const ROBBED_GOODS: u8 = 0x0D;
 pub(crate) const MANAGER: u8 = 0x17;
 pub(crate) const OFFICIAL: u8 = 0x18;
 pub(crate) const WAR_AIDE: u8 = 0x19;
+pub(crate) const SMITH_OF_FORTRESS: u8 = 0x1A;
+pub(crate) const TRAINER_OF_FORTRESS: u8 = 0x1B;
 pub(crate) const WINCH: u8 = SelectEntityResponse::WINCH;
 const GUIDE: u8 = 0x1E;
+/// The manager of the Battle Arena.
+pub(crate) const ARENA: u8 = SelectEntityResponse::ARENA;
 pub(crate) const CONSIGNMENT: u8 = 0x23;
 
 /// The NPCs a vSRO server's records give a talk [V capture, peer vSRO] while
@@ -255,8 +262,8 @@ pub(crate) const HERB_DEALERS: [&str; 5] = [
 /// to a merchant of its own, Juel, who has neither a model nor a place in the
 /// user's data.
 ///
-/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the arena and for
-/// the others who work in the fortresses is left out.
+/// Who sells trade goods is a `SPECIAL` by name. What the original adds for the others who work
+/// in the fortresses is left out.
 pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     let name = refdata.code_name(ref_id).unwrap_or_default();
     let mut options = services(refdata.teleports(), ref_id);
@@ -278,6 +285,9 @@ pub(crate) fn options(refdata: &RefData, ref_id: u32) -> Vec<u8> {
     }
     if GUIDES.iter().any(|guide| name.contains(guide)) {
         options.push(GUIDE);
+    }
+    if name.contains("NPC_BATTLE_ARENA_MANAGER") {
+        options.push(ARENA);
     }
     let mut quests = refdata.quests().iter();
     let has_a_quest = quests.any(|quest| quest.concerns(ref_id)) || HERB_DEALERS.contains(&name);

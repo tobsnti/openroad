@@ -59,7 +59,8 @@ pub struct CharacterRef(pub u32);
 /// Interaction option ids a talkable NPC advertises in its spawn record.
 /// NOTE: playtests showed these are NOT a reliable dialog-option list (city
 /// guards advertise trade-ish bits) — the dialog derives its options from
-/// the shop/teleport/speech tables and only logs these.
+/// the shop/teleport/speech tables and only logs these. That there are none is
+/// reliable. A gate has no such list.
 #[derive(Component, Clone, Debug)]
 pub struct NpcTalkOptions(pub Vec<u8>);
 
@@ -92,11 +93,11 @@ pub struct EntityAilments(pub BadStatus);
 /// A **character's** body state (0x30BF kind 4, or the state block of its
 /// record): berserk, GM invisibility, stealth, untouchable and so on.
 ///
-/// Deliberately kept only on the player and `RemoteEntity::Player`. `packets`'
-/// [`packets::agent::prelude::hidden_render`] carries the reason in full: a
-/// census of `packet_dump/0x30bf.log` finds body-state 4 on 217 distinct unique
-/// ids, so what that value means for a **non-character** entity is UNKNOWN, and
-/// acting on it world-wide could hide most of the world.
+/// Deliberately kept only on the player and `RemoteEntity::Player`: a census of
+/// `packet_dump/0x30bf.log` finds body-state 4 on 217 distinct unique ids, only
+/// 4 of which ever have a life state, so what that value means for a
+/// **non-character** entity is UNKNOWN, and acting on it world-wide could hide
+/// most of the world.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BodyState(pub u8);
 

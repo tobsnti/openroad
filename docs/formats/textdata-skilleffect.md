@@ -55,7 +55,7 @@ Headers recovered from real v1.188 data (0-based indices; ✔ = parsed).
 | 21 | 화살 포스 (arrow force) | ✔ power `.efp` in the same place |
 | 22 | Light Effect | `LIGHT_4` (unparsed) |
 | 23 | Skill Object | |
-| 24 | 허리 돌리기 (waist turn) | `none`/`Roll`/`Yaw`/`Pitch` — torso aim mode (unparsed) |
+| 24 | 허리 돌리기 (waist turn) | ✔ about which axis of the bone `Spine_Base` the caster bends at a target above or below him: `Yaw` (158 rows) y, `RollR` (29) z, `Roll` (114) z the other way round. Up to 30 degrees, at 100 a second, and not at all at a target within 15 units [F OpenVSRO, e404152d5] |
 | 25 | 공격스킬여부 (is attack) | |
 | 26 | 피 나올래? (show blood) | 0 on 68 rows; counts for what flies alone (unparsed) |
 

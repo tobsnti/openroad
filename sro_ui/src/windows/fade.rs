@@ -13,7 +13,7 @@
 use bevy::prelude::*;
 
 use super::WindowStack;
-use crate::fade::{amount, Subtrees};
+use crate::fade::{amount, FadeOut, FadeTo, Subtrees};
 
 /// Whether windows fade; off is the original's behaviour.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,11 @@ impl Fading {
     }
 }
 
+/// On the root of a window with a fade of its own (`WindowSpec::FADE_SECS`): the
+/// seconds it takes either way.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub(super) struct OwnFade(pub(super) f32);
+
 /// On a window that fades out: it is closed already, its cover takes the
 /// clicks, and Escape and Enter go past it (`crate::focus`).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,27 +60,57 @@ pub(super) fn open(commands: &mut Commands, root: Entity) {
     commands.entity(root).insert(Fading { shown: 0.0 });
 }
 
+/// The last child of a closing root, above its own controls: a node without
+/// `Pickable` blocks what lies under it.
+fn cover(root: Entity) -> impl Bundle {
+    let node = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        height: Val::Percent(100.0),
+        ..default()
+    };
+    (node, ZIndex(i32::MAX), ChildOf(root))
+}
+
 /// A window starts closing where it is: shown, or halfway in.
 pub(super) fn close(commands: &mut Commands, root: Entity) {
-    // the last child, above the window's own controls: a node without
-    // `Pickable` blocks what lies under it
-    let cover = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                ..default()
-            },
-            ZIndex(i32::MAX),
-            ChildOf(root),
-        ))
-        .id();
+    let cover = commands.spawn(cover(root)).id();
     commands
         .entity(root)
         .insert(WindowClosing { cover })
         .entry::<Fading>()
         .or_insert(Fading { shown: 1.0 });
+}
+
+/// A popup the window service does not build (a menu, a question box) fades in
+/// as a window does, for `commands.entity(root).queue(popup_opens)`. One built
+/// hidden is shown later by its owner and does not fade.
+pub fn popup_opens(mut root: EntityWorldMut) {
+    if fades(&root) {
+        root.insert(FadeTo::appear(OPEN_SECS));
+    }
+}
+
+/// And fades out as a window does, under a cover, past Escape and Enter
+/// (`crate::focus`); without fades it goes at once.
+pub fn popup_closes(mut root: EntityWorldMut) {
+    if !fades(&root) {
+        root.despawn();
+        return;
+    }
+    let id = root.id();
+    root.insert(FadeOut { secs: CLOSE_SECS })
+        .world_scope(|world| {
+            world.spawn(cover(id));
+        });
+}
+
+fn fades(root: &EntityWorldMut) -> bool {
+    let on = root
+        .world()
+        .get_resource::<WindowFades>()
+        .is_some_and(|f| f.0);
+    on && root.get::<Visibility>() != Some(&Visibility::Hidden)
 }
 
 /// A closing window opened again turns round.
@@ -96,14 +131,16 @@ pub(super) fn fade_windows(
         &mut UiTransform,
         Has<WindowClosing>,
         Has<super::Contained>,
+        Option<&OwnFade>,
     )>,
     mut subtrees: Subtrees,
     mut commands: Commands,
 ) {
-    for (root, mut fading, mut transform, closing, contained) in &mut windows {
+    for (root, mut fading, mut transform, closing, contained, own) in &mut windows {
+        let (open_secs, close_secs) = own.map_or((OPEN_SECS, CLOSE_SECS), |own| (own.0, own.0));
         let step = match closing {
-            false => time.delta_secs() / OPEN_SECS,
-            true => -time.delta_secs() / CLOSE_SECS,
+            false => time.delta_secs() / open_secs,
+            true => -time.delta_secs() / close_secs,
         };
         fading.shown = (fading.shown + step).clamp(0.0, 1.0);
         let arrived = fading.shown == if closing { 0.0 } else { 1.0 };
@@ -113,7 +150,7 @@ pub(super) fn fade_windows(
             continue;
         }
         let scale = Vec2::splat(fading.scale());
-        if !contained && transform.scale != scale {
+        if !contained && own.is_none() && transform.scale != scale {
             transform.scale = scale;
         }
         let factor = (!arrived).then(|| amount(fading.shown));
@@ -231,6 +268,31 @@ mod tests {
         pass(&mut app, 0.1);
         pass(&mut app, 0.1);
         assert_eq!(app.world().resource::<Written>().0, 0);
+    }
+
+    /// A window with a fade of its own takes its own time, at its full size, and
+    /// fades with the fades off too.
+    #[test]
+    fn a_window_with_its_own_fade_fades_without_the_setting() {
+        let (mut app, root, _) = window();
+        app.insert_resource(WindowFades(false));
+        app.world_mut()
+            .entity_mut(root)
+            .insert((OwnFade(0.5), Fading { shown: 0.0 }));
+        pass(&mut app, 0.25);
+        let fading = app.world().get::<Fading>(root).unwrap();
+        assert!((fading.shown - 0.5).abs() < 1e-3);
+        let transform = app.world().get::<UiTransform>(root).unwrap();
+        assert_eq!(transform.scale, Vec2::ONE);
+
+        app.world_mut()
+            .resource_mut::<WindowStack>()
+            .wanted
+            .remove(&ID);
+        pass(&mut app, 0.1);
+        assert!(app.world().get::<WindowClosing>(root).is_some());
+        pass(&mut app, 0.5);
+        assert!(app.world().get_entity(root).is_err());
     }
 
     /// A colour another system writes during the fade (a hover, a disabled

@@ -128,7 +128,7 @@ pub fn end(world: &mut World) -> bool {
         if before.map(|(_, guild)| *guild) == holder(world, fortress) {
             structures::rest(world, fortress);
         } else {
-            structures::renew(world, fortress);
+            super::renew(world, fortress);
         }
         oust(world, fortress, defends, in_town);
     }

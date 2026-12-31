@@ -13,9 +13,11 @@ use super::cut::swung;
 use super::flight::{Arrow, Goal, Place, Shot};
 use super::hold::{hold, HeldFor, HeldFrom, OffBone, OverHead};
 use super::sounds::sound_in;
+use crate::assets::bsr::resource::SroResource;
 use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilleffect::{EffectPhase, SkillEmission, SkillEntry};
-use crate::commands::SkeletonBinding;
+use crate::commands::attach::WornBy;
+use crate::commands::{SkeletonBinding, SpawnedFromResource};
 use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::hit_sounds::Fighter;
 use crate::plugins::combat::{Blow, DamagePopup, TimedEffect};
@@ -36,6 +38,16 @@ pub(super) struct Bodies<'w, 's> {
     skeletons: Query<'w, 's, &'static SkeletonBinding>,
     heads: Query<'w, 's, Head>,
     fighters: Query<'w, 's, Fighter>,
+    worn: Query<
+        'w,
+        's,
+        (
+            &'static WornBy,
+            &'static SpawnedFromResource,
+            &'static ChildOf,
+        ),
+    >,
+    names: Query<'w, 's, &'static Name>,
 }
 
 impl Bodies<'_, '_> {
@@ -73,6 +85,16 @@ impl Bodies<'_, '_> {
         let bone = skeleton.zip(name.as_ref());
         let bone = bone.and_then(|(skeleton, name)| skeleton.bones.get(name));
         bone.copied().unwrap_or(model)
+    }
+
+    /// The model of the weapon in the right hand of `body`.
+    fn weapon(&self, body: Entity) -> Option<Handle<SroResource>> {
+        let mut worn = self.worn.iter().filter(|(by, ..)| by.0 == body);
+        let weapon = worn.find(|(.., hung)| {
+            let bone = self.names.get(hung.parent());
+            bone.is_ok_and(|bone| bone.contains("R Hand"))
+        });
+        weapon.map(|(_, model, _)| model.0.clone())
     }
 }
 
@@ -186,8 +208,15 @@ impl Cast<'_> {
             ChildOf(self.swing.wrapper),
         ));
         if row.is_model() {
-            let model = assets.load(format!("data://{path}"));
-            object.insert((UnloadedResource(model), MirroredResource));
+            let model = if row.is_weapon() {
+                self.bodies.weapon(self.swing.wrapper)
+            } else {
+                Some(assets.load(format!("data://{path}")))
+            };
+            object.insert(MirroredResource);
+            if let Some(model) = model {
+                object.insert(UnloadedResource(model));
+            }
             if row.act_type == "AT_TARGET" && !flies {
                 object.insert(TimedEffect::new(begin + EMISSION_LINGER_SECS));
             }

@@ -46,6 +46,17 @@ const BAR_H: f32 = 172.0;
 /// design size.
 const BAR_H_PCT: f32 = 100.0 * BAR_H / DESIGN_H;
 
+/// Hangs a window on the lower bar: its place is how far its left edge is from
+/// the middle of the screen and its top from the top of the bar. The bar is a
+/// share of the screen, so a window counted from the middle leaves it on
+/// another screen.
+pub fn hang_on_lower_bar(node: &mut Node) {
+    node.margin.left = node.left;
+    node.margin.top = node.top;
+    node.left = percent(50);
+    node.top = percent(100.0 - BAR_H_PCT);
+}
+
 /// Notice-line colour: `GDR_TEXT_MESSAGE` (`CIFTextBox`, id 500)
 /// `FontColor="255,255,103,29"` — resinfo COLOR is ARGB, so RGB(255,103,29).
 /// Byte-exact; do not "fix" it against the editor-scratch `Color=` on the same

@@ -35,11 +35,14 @@
 use bevy::audio::{PlaybackMode, SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::Rng;
+use sro_ui::fade::FadeOut;
+use sro_ui::focus::is_shown;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
 use crate::assets::textdata::itemdata::ItemDataRow;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
+use crate::plugins::hud::message_box::MessageBoxRoot;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
@@ -81,10 +84,9 @@ use packets::agent::quest::{QuestNotice, QUEST_FINISHED};
 /// `character_create.rs`, `character_select.rs`, `net.rs`, `region_select.rs`).
 ///
 /// The original raises `snd_window_open`, `snd_button_click` and `snd_error`
-/// from its pregame screens; `snd_window_close` only from in-game windows.
-/// `SND_WINDOW_CLOSE` is listed anyway because *our* shard window plays it on
-/// close (`server_select.rs`) — a deviation owned by that file, not a table
-/// gap.
+/// from its pregame screens, and `snd_window_close` from the warning of the
+/// character selection [F original client, 1.188]. *Our* shard window plays that
+/// one on close too (`server_select.rs`), a deviation owned by that file.
 pub const INTRO_FALLBACK_SOUNDS: [(&str, &str, &str); 4] = [
     ("UI", "SND_BUTTON_CLICK", "prim/snd/ui/uibutton_a.wav"),
     ("UI", "SND_WINDOW_OPEN", "prim/snd/ui/uiwinopen.wav"),
@@ -154,6 +156,8 @@ impl Plugin for AudioEventsPlugin {
                 // a missing system parameter instead of skipping the system,
                 // so each one is gated on its own message store.
                 play_window_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
+                // The boxes are the HUD's, as the windows are.
+                play_box_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
                 play_durability_sounds.run_if(resource_exists::<Messages<DurabilityChanged>>),
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
@@ -375,6 +379,58 @@ fn play_window_sounds(
             &address(sound),
         );
     }
+}
+
+/// The boxes that are shown. One that fades out has gone already.
+type Boxes<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Node, &'static Visibility),
+    (With<MessageBoxRoot>, Without<FadeOut>),
+>;
+
+fn shown_boxes(boxes: &Boxes) -> Vec<Entity> {
+    let shown = boxes.iter().filter(|(_, node, seen)| is_shown(node, seen));
+    shown.map(|(entity, ..)| entity).collect()
+}
+
+/// What a change of the shown boxes sounds with. Several at once are one sound, and an
+/// opening wins, as with the windows.
+fn box_sound(was: &[Entity], now: &[Entity]) -> Option<(&'static str, &'static str)> {
+    if now.iter().any(|shown| !was.contains(shown)) {
+        Some(WINDOW_OPEN)
+    } else if was.iter().any(|shown| !now.contains(shown)) {
+        Some(WINDOW_CLOSE)
+    } else {
+        None
+    }
+}
+
+/// The sounds of the message boxes: the window's open sound when a box is shown, its close
+/// sound when it is hidden, fades out or is taken down. The original's boxes sound like this
+/// on their own, apart from the order of the windows. A box built hidden, while it measures
+/// its words, sounds when it is shown.
+fn play_box_sounds(
+    boxes: Boxes,
+    mut was: Local<Vec<Entity>>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let now = shown_boxes(&boxes);
+    let sound = box_sound(&was, &now);
+    *was = now;
+    let (Some(tables), Some(sound)) = (tables, sound) else {
+        return;
+    };
+    play(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(sound),
+    );
 }
 
 /// The address `SND_LEVUP` actually answers to (see [`LEVUP_RACES`]).
@@ -947,5 +1003,40 @@ mod test {
             t.first(&addr).map(|r| r.path.as_str()),
             Some("prim/snd/ui/itpolearm.wav")
         );
+    }
+
+    /// A box sounds when it is shown, also one that was built hidden, and when it is hidden,
+    /// fades out or is taken down. Several at once are one sound, as with the windows.
+    #[test]
+    fn a_message_box_sounds_as_it_comes_and_goes() {
+        fn shown(boxes: Boxes) -> Vec<Entity> {
+            let mut shown = shown_boxes(&boxes);
+            shown.sort();
+            shown
+        }
+        let mut world = World::new();
+        let measuring = world
+            .spawn((MessageBoxRoot, Node::default(), Visibility::Hidden))
+            .id();
+        let asked = world
+            .spawn((MessageBoxRoot, Node::default(), Visibility::Inherited))
+            .id();
+        world.spawn((Node::default(), Visibility::Inherited));
+        assert_eq!(world.run_system_once(shown).unwrap(), [asked]);
+
+        *world.get_mut::<Visibility>(measuring).unwrap() = Visibility::Inherited;
+        let mut both = vec![measuring, asked];
+        both.sort();
+        assert_eq!(world.run_system_once(shown).unwrap(), both);
+
+        world.entity_mut(asked).insert(FadeOut { secs: 0.1 });
+        assert_eq!(world.run_system_once(shown).unwrap(), [measuring]);
+
+        assert_eq!(box_sound(&[], &[asked]), Some(WINDOW_OPEN));
+        assert_eq!(box_sound(&[asked], &[asked]), None);
+        assert_eq!(box_sound(&[asked], &[]), Some(WINDOW_CLOSE));
+        assert_eq!(box_sound(&both, &[measuring]), Some(WINDOW_CLOSE));
+        // one box gives way to another
+        assert_eq!(box_sound(&[asked], &[measuring]), Some(WINDOW_OPEN));
     }
 }

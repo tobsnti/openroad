@@ -53,7 +53,7 @@ fn by_level(world: &World, job: Job) -> JobRanking {
         rank,
         alias: career.alias.clone(),
         progress,
-        origin: 0, // the characters of the user's data are all Chinese
+        origin: career.origin,
     };
     let rows = (1..).zip(named.into_iter().take(BEST)).map(row).collect();
     JobRanking::Level { rows }
@@ -82,7 +82,5 @@ type Named<'a> = (&'a Career, JobProgress);
 fn named(world: &World, job: Job) -> Vec<Named<'_>> {
     let careers = world.state::<Careers>().0.iter().map(|(_, career)| career);
     let named = careers.filter(|career| career.job == Some(job) && !career.alias.is_empty());
-    named
-        .map(|career| (career, career.clone().shown().1))
-        .collect()
+    named.map(|career| (career, career.shown().1)).collect()
 }

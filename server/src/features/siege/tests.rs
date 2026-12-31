@@ -3,6 +3,8 @@
 mod applications;
 mod bound;
 mod build;
+mod forge;
+mod helpers;
 mod officers;
 mod portal;
 mod ranks;

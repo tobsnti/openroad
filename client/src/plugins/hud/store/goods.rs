@@ -49,7 +49,7 @@ use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::net::character_info::CharacterInfo;
 use crate::plugins::net::inventory::{stack_count, Inventory};
 use crate::plugins::player::Player;
-use crate::plugins::textdata::{item_name, ClientItemData, Tables};
+use crate::plugins::textdata::{item_name, ClientItemData, ClientUiStrings, Tables};
 use crate::scenes::SceneState;
 
 const FILE: &str = "media://resinfo/ifspecialtydeal.txt";
@@ -233,7 +233,7 @@ impl Deal {
     }
 }
 
-fn is_good(items: &ClientItemData, ref_id: u32) -> bool {
+pub(super) fn is_good(items: &ClientItemData, ref_id: u32) -> bool {
     matches!(
         items.item_class(ref_id),
         ItemClass::Expendable { tid3: 8, .. }
@@ -275,8 +275,8 @@ pub fn open_transport_bag(
     if of_traders.count() == 0 {
         return;
     }
-    if let Some(transport) = summons.first_of_kind(CosKind::Transport) {
-        subject.0 = Some(transport.unique_id);
+    if summons.first_of_kind(CosKind::Transport).is_some() {
+        subject.0 = Some(CosKind::Transport);
         window.open = true;
         window.page = CosPage::Inventory;
     }
@@ -351,12 +351,25 @@ pub fn buy_drop_on_bag(
         (Some(_), false) => {
             refusals.write(GOODS_ONLY);
         }
-        (None, true) => log.tell(ui_strings.get_or(
-            "UIIT_MSG_COS_CANNOT_BUY_SPECIALTY_TO_INVENTORY",
-            "Special products can be put into the transport's inventory only.",
-        )),
+        (None, true) => tell_goods_need_transport(&mut log, ui_strings),
         (None, false) => {}
     }
+}
+
+pub(super) fn tell_goods_need_transport(log: &mut SystemMessageLog, ui_strings: &ClientUiStrings) {
+    log.tell(ui_strings.get_or(
+        "UIIT_MSG_COS_CANNOT_BUY_SPECIALTY_TO_INVENTORY",
+        "Special products can be put into the transport's inventory only.",
+    ));
+}
+
+/// The trade of one full stack, whether or not the player has the gold.
+pub(super) fn one_stack(carried: &QuantityPrompt, pet: u32) -> Option<Deal> {
+    let deal = purchase(carried, pet, 0)?;
+    Some(Deal {
+        most: deal.stack.into(),
+        ..deal
+    })
 }
 
 /// The trade that a good of the store is carried for, by who has this much `gold`.
@@ -407,6 +420,24 @@ impl Counter<'_, '_> {
         goods.into_iter().filter_map(sale).collect()
     }
 
+    /// The trade of `item`, out of the bag of `cos`. If the store does not take it, the player is
+    /// told so.
+    pub(super) fn offer(
+        &self,
+        cos: &Cos,
+        item: &InventoryItem,
+        log: &mut SystemMessageLog,
+    ) -> Option<Deal> {
+        if self.takes_from(cos) {
+            return self.sale(item, cos.unique_id);
+        }
+        log.tell(self.tables.ui_strings.get_or(
+            "UIIT_MSG_COSPETERR_CANT_TRADE_SHOP",
+            "You cannot trade items in the pet inventory directly with stores.",
+        ));
+        None
+    }
+
     /// The trade of all that lies in one slot of the bag of `pet`.
     fn sale(&self, good: &InventoryItem, pet: u32) -> Option<Deal> {
         let row = self.tables.item_data.get(&(good.ref_id as i32))?;
@@ -449,14 +480,7 @@ pub fn sell_drop_on_store(
     if !let_go(&buttons) {
         return;
     }
-    if counter.takes_from(cos) {
-        prompt.0 = counter.sale(item, cos.unique_id);
-    } else {
-        log.tell(counter.tables.ui_strings.get_or(
-            "UIIT_MSG_COSPETERR_CANT_TRADE_SHOP",
-            "You cannot trade items in the pet inventory directly with stores.",
-        ));
-    }
+    prompt.0 = counter.offer(cos, item, &mut log);
     carry.end(&ghosts, &mut commands);
 }
 
@@ -767,7 +791,7 @@ pub(super) mod tests {
     use crate::assets::textdata::test_row;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::cos::pet::test::pet;
-    use crate::plugins::cos::{ActiveCosList, RiderState};
+    use crate::plugins::cos::ActiveCosList;
     use crate::plugins::hud::message_box::testing::{
         box_app, control, file_comes, file_comes_in, text_on, type_into,
     };
@@ -860,7 +884,6 @@ pub(super) mod tests {
             let mut world = letting_go(kind);
             world.init_resource::<CosBarSubject>();
             world.init_resource::<ActiveCosList>();
-            world.init_resource::<RiderState>();
             world.init_resource::<Messages<Refusal>>();
             world.init_resource::<PlayerVitals>();
             world.insert_resource(InventoryState {
@@ -1111,7 +1134,7 @@ pub(super) mod tests {
                 .expect("the system runs");
             let case = format!("{kind:?}, bargain goods {bargains:?}");
             let subject = world.resource::<CosBarSubject>().0;
-            assert_eq!(subject, opens.then_some(PET), "{case}");
+            assert_eq!(subject, opens.then_some(Transport), "{case}");
             let window = world.resource::<CosWindowState>();
             assert_eq!(window.open, opens, "{case}");
             assert_eq!(window.page == CosPage::Inventory, opens, "{case}");

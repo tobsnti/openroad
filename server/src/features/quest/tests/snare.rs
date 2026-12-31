@@ -15,11 +15,12 @@ const POTION: u32 = 4;
 
 /// What the net casts: a trap of the user's data, SKILL_QNO_CH_HWAN_1_4_04_01, here for
 /// weasels.
-const LIES: &str = "31038 864 1 1 0 0 1000 0 0 qest 1 1937 0 0 lnks 0 300 1 0 dura 60000 \
+pub(super) const LIES: &str =
+    "31038 864 1 1 0 0 1000 0 0 qest 1 1937 0 0 lnks 0 300 1 0 dura 60000 \
     efr 3 1 20 1 0 16 trap";
 
 /// The net as an item with the TypeIDs of that trap.
-const ITEM: [(usize, &str); 10] = [
+pub(super) const ITEM: [(usize, &str); 10] = [
     (1, "3950"),
     (2, "ITEM_QNO_CH_SOLDIER_EA1_1_01"),
     (9, "3"),

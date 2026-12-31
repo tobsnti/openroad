@@ -18,7 +18,7 @@ use packets::agent::guild_war::{
 use packets::Packet;
 
 pub(super) use self::end::lose_all;
-use super::roster::{guild, here, Guilds};
+use super::roster::{guild, guild_of, here, Guilds};
 use crate::clock::unix_now;
 use crate::registrar::Registrar;
 use crate::world::{SessionId, World};
@@ -28,6 +28,10 @@ pub(super) fn register(r: &mut Registrar) {
     fight::register(r);
     end::register(r);
     prize::register(r);
+    r.bars_match(|world, uid| {
+        let guild = guild_of(world, uid);
+        guild.is_some_and(|(number, _)| is_at_war(world, number))
+    });
 }
 
 /// Gold of a war in the item log, with the original's numbers
@@ -88,6 +92,7 @@ pub(super) fn are_enemies(world: &World, number: u32, other: u32) -> bool {
     between(world, number, other).is_some()
 }
 
+/// Whether the guild `number` is at war with another.
 pub(super) fn is_at_war(world: &World, number: u32) -> bool {
     wars(world, number).next().is_some()
 }

@@ -40,11 +40,13 @@ use sro_textdata::optionalteleport::OptionalTeleport;
 use sro_textdata::quest::{QuestContentsRow, QuestDataRow};
 use sro_textdata::questreward::{QuestRewardItemRow, QuestRewardRow};
 use sro_textdata::regiontitles::RegionCodeRow;
+use sro_textdata::setitem::{SetGift, SetRow};
 use sro_textdata::shops::{
     PackageItemRow, PackagePriceRow, ShopGoodsRow, ShopGroupRow, ShopGroupStoreRow, ShopTabRow,
     StoreTabGroupRow,
 };
 use sro_textdata::siegefortress::{BattleRank, Fortress, FortressRewardRow};
+use sro_textdata::skillchange::SkillChangeRow;
 use sro_textdata::skilldata::SkillDataRow;
 use sro_textdata::skilleffect::{CharacterInfoRow, SkillAniSetRow, SkillEffectSetRow};
 use sro_textdata::skillgroup::SkillGroupRow;
@@ -121,6 +123,9 @@ fn every_textdata_file_reads() {
         check::<PackagePriceRow>,
         check::<TextRow>,
         check::<VisualChangeRow>,
+        check::<SetRow>,
+        check::<SetGift>,
+        check::<SkillChangeRow>,
         check::<NpcChatRow>,
         check::<OptionalTeleport>,
         check::<ActionCommand>,

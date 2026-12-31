@@ -1,0 +1,21 @@
+# When the rounds of the Battle Arena come round every day: from then on players may register for
+# the next one of that kind. The rows are those of SCHEDULE_DEF_BATTLE_ARENA_RANDOM_PARTICIPATION,
+# SCHEDULE_DEF_BATTLE_ARENA_PARTY_PARTICIPATION, SCHEDULE_DEF_BATTLE_ARENA_GUILD_PARTICIPATION and
+# SCHEDULE_DEF_BATTLE_ARENA_JOB_PARTICIPATION in the shard database of the vSRO server
+# [V Shard, _Schedule, ScheduleDefineIdx 16, 18, 20 and 22]. The original counts the times by the
+# clock of the machine its server runs on, here they are UTC.
+#
+# kind	start
+guild	16:00
+job	13:00
+job	16:00
+party	14:30
+party	17:30
+random	09:30
+random	10:00
+random	10:30
+random	11:00
+random	11:30
+random	12:00
+random	12:30
+random	15:30

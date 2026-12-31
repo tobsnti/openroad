@@ -33,9 +33,15 @@ sro_macro = { path = "../sro_macro" }
 sro_nav = { path = "../sro_nav" }
 sro_net = { path = "../sro_net" }
 sro_textdata = { path = "../sro_textdata" }
+# The sockets (ADR 0020). In the tree through `postgres` already.
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "sync", "time"] }
 toml = "1"
 
 [dev-dependencies]
 # Property tests: random trades have to keep every item and all the gold. Only
 # `std`: the default features fork a process for each test.
 proptest = { version = "1.11", default-features = false, features = ["std"] }
+
+# The clock of a thread's own work, for the example that times the steps.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

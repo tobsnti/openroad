@@ -1,9 +1,12 @@
 //! Recovery in-process (studio slice 11): a character regenerates every 4 s, a
-//! potion heals in five parts or at once, and the next of its kind waits.
+//! potion heals in five parts or at once, and the next of its kind waits. A zombie
+//! does not regenerate, and a potion hurts it.
 
 use packets::agent::ingame::CharacterActionRequest;
 use packets::agent::prelude::{ItemUseRequest, MovementRequest};
 
+use super::super::ailment::bring;
+use crate::features::testing::fight::learn_one;
 use crate::features::testing::{
     character, empty_shard, enter, frames, row, send, steps, EUROPEAN, MODEL, REGION,
 };
@@ -18,6 +21,12 @@ const HP_POTION: (u32, u8, u16) = (4, 13, 0x08EC);
 const MP_POTION: (u32, u8, u16) = (11, 14, 0x10EC);
 const VIGOR_POTION: (u32, u8, u16) = (18, 15, 0x18EC);
 const HP_GRAIN: (u32, u8, u16) = (9, 16, 0x08EC);
+
+/// ITEM_ETC_CURE_ALL_03 with its 108 points, but against zombies only.
+const PILL: (u32, u8, u16) = (57, 17, 0x316C);
+
+/// MSKILL_CH_TIGERWOMAN_ATTACK03, by which Tiger Girl makes a zombie for 54 s.
+const TIGER_GIRLS: &str = "198 0 26 2 3003 1997 5500 0 0 att 10 367 281 321 100 zb 72 100";
 
 /// A potion's itemdata row as far as the server reads it: TypeID 3/3/1/`kind` and
 /// its `params`, `Param1` to `Param4`.
@@ -44,19 +53,27 @@ fn entered_as(ref_id: u32, hp: u32, mp: u32) -> (World, SessionId, u32) {
         (VIGOR_POTION, "3", ["120", "0", "120", "0"]),
         (HP_GRAIN, "1", ["0", "25", "0", "0"]),
     ];
-    let potions = potions.map(|((ref_id, slot, _), kind, params)| {
+    let mut bag = Vec::from(potions.map(|((ref_id, slot, _), kind, params)| {
         refdata
             .add_items(&potion_row(ref_id, kind, params))
             .unwrap();
         Item::new(slot, ref_id, 5)
-    });
+    }));
+    let (pill, slot, _) = PILL;
+    let id = pill.to_string();
+    let named = [(0, "1"), (1, &id), (2, "PILL"), (128, "108")];
+    let kind = [(9, "3"), (10, "3"), (11, "2"), (12, "6")];
+    let pill_row = row(161, &[&named[..], &kind].concat());
+    refdata.add_items(&pill_row).unwrap();
+    bag.push(Item::new(slot, pill, 1));
+    learn_one(&mut refdata, TIGER_GIRLS, true);
     let hero = Character {
         ref_id,
         strength: 100,
         intellect: 50,
         hp,
         mp,
-        bag: potions.to_vec(),
+        bag,
         ..character("Hero", 969.0, 1419.0)
     };
     // The world has run before Hero joins: its timer is its own.
@@ -259,4 +276,30 @@ fn a_vigor_potion_heals_both() {
     drink(&mut world, s, HP_POTION);
     let answers = [vec![2, 0x5B, 0x18], vec![1, 13, 4, 0, 0xEC, 0x08]];
     assert_eq!(bodies(&mut world, s, 0xB04C), answers);
+}
+
+/// A potion takes the HP off a zombie at once that it would give, but never the last, and
+/// gives it its MP at once. It regains nothing by itself until its state ends, here by a
+/// pill [F OpenVSRO, e404152d5].
+#[test]
+fn a_potion_hurts_a_zombie() {
+    let (mut world, s, uid) = entered(200, 100);
+    bring(&mut world, uid, uid, 198, 1);
+    frames(&mut world, s);
+    drink(&mut world, s, HP_POTION);
+    drink(&mut world, s, MP_POTION);
+    let hurt = bars(uid, 0x20, Some(200 - 177), None);
+    let healed = bars(uid, 0x20, None, Some(100 + 160));
+    assert_eq!(bodies(&mut world, s, 0x3057), [hurt, healed]);
+    steps(&mut world, 240);
+    assert!(bodies(&mut world, s, 0x3057).is_empty());
+    drink(&mut world, s, HP_POTION);
+    let last = bars(uid, 0x20, Some(1), None);
+    assert_eq!(bodies(&mut world, s, 0x3057), [last]);
+
+    drink(&mut world, s, PILL);
+    steps(&mut world, 120);
+    let regained = bars(uid, 0x10, Some(1 + 9), Some(260 + 4));
+    let told = bodies(&mut world, s, 0x3057);
+    assert_eq!(told.last(), Some(&regained));
 }

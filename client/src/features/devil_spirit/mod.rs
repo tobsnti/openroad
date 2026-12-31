@@ -10,12 +10,17 @@ use packets::agent::prelude::{ItemUseRequest, ItemUseResponse};
 use packets::agent::spirit::DevilSpiritUpdate;
 
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::skill_window::model::sync_quickslots_with_book;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::cast::{pack_type_id, ItemUses, UseItemRequest};
 use crate::plugins::net::inventory::{awake_for, Inventory};
 use crate::plugins::player::Player;
+use crate::plugins::skills::book::seed_skillbook_from_character_info;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
+
+mod change;
+pub mod skills;
 
 /// The type ids of a spirit, and those of the item that makes its time longer.
 pub const DEVIL_SPIRIT: (u32, u32, u32, u32) = (3, 1, 14, 1);
@@ -114,7 +119,17 @@ impl Plugin for DevilSpiritPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Awaken>().add_systems(
             Update,
-            (ask_first, awaken, take_time).run_if(in_state(SceneState::GameWorld)),
+            (
+                ask_first,
+                awaken,
+                take_time,
+                skills::lend
+                    .after(seed_skillbook_from_character_info)
+                    .before(sync_quickslots_with_book),
+                skills::show,
+                (change::turn, change::dress, change::glow).chain(),
+            )
+                .run_if(in_state(SceneState::GameWorld)),
         );
     }
 }
@@ -128,6 +143,7 @@ mod tests {
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::ActiveCosList;
     use crate::plugins::error_text::Refusal;
+    use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::item_waits::ItemWaits;
     use crate::plugins::hud::message_box::testing::box_app;
     use crate::plugins::hud::underbar::cast::{dispatch_item_use, ItemUseGate};
@@ -154,6 +170,7 @@ mod tests {
         })
         .insert_resource(example_config())
         .init_resource::<ActiveCosList>()
+        .init_resource::<CosBarSubject>()
         .init_resource::<ItemUseGate>()
         .init_resource::<ItemWaits>()
         .init_resource::<PendingPetition>()

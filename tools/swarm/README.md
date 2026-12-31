@@ -21,7 +21,7 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file
-Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three things may stand in it, alone or together:
+Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Four things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
@@ -31,6 +31,11 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three thing
     - `party = 8`: so many of them at a time are a party. The first asks the others in, one a second, and all strike the monsters nearest to it.
   - `[[fight.skills]]`: what the bots with one of the weapons `weapon` learn (`learn`, in this order), strike with (`strike`, each with the seconds until it can again) and lay on their weapon (`imbue`, with the seconds it lasts). Without `weapon` it is for all, with `every`/`from` for some of them. The numbers are ids of the server's own skill data. Who has no skill ready swings its weapon.
   - The bots set out `at` seconds after the start of the clock, each up to `spread` seconds later, and strike every `beat_ms` (shortest and longest). Each takes the nearest foe that lives, and rather one whom fewer strike. Who is struck by somebody that is no bot strikes back.
+- **Ablauf:** `[[ablauf]]`, roles whose bots take `steps` one after another, over and over (`szenen/party.toml`: every fourth bot founds a party, asks the next two in and talks in it; the others come in, talk and leave).
+  - A role has a `name` and takes bots as a cue does (`who`, or `every`/`from`); a bot plays the first role that takes it, and bot *n* begins `at + each * n` seconds after the start of the clock.
+  - Steps: `{ found = k }` founds a party with bot *n + k*, `{ invite = k }` asks bot *n + k* into the own party, `{ say = "…" }`, `{ say_party = "…" }`, `{ whisper = { to = k, say = "…" } }`, `"leave"`, `{ wait = 0x3065 }` (until a packet of that opcode comes in) and `{ pause = seconds }`.
+  - A bot takes its next step once the answer to the last one came, or 35 seconds went by. Asked into a party it says yes, to any other question no.
+  - At the end one line per step: `ablauf <role> step <i>: done <n> (ms p50 … p99 …) not done {…}`. Not done counts the server's refusals by their code, the steps without an answer and those that name a bot that is not in the world.
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.

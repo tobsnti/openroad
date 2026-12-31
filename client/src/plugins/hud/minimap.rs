@@ -40,6 +40,7 @@ use crate::plugins::hud::world_anchor::move_ui_node;
 use crate::plugins::hud::world_map::model::{MapMarkers, MarkerKind};
 use crate::plugins::net::entities::{DisplayName, RemoteEntity, UniqueMonster};
 use crate::plugins::player::Player;
+use crate::plugins::stealth::{Look, Stealth};
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::WorldOrigin;
 use crate::util::region::{displayed_coords, region_id, world_to_du, REGION_SIZE};
@@ -1052,13 +1053,15 @@ pub fn update_minimap_arrow(
 /// Project remote entities into the viewport and write them into the dot
 /// pool. Decoded from the sign art: monsters red (255,0,0), NPCs blue
 /// (65,131,255), other players yellow-green (189,230,0) and uniques purple
-/// (156,0,255) at 12x12 — every other dot is 8x8.
+/// (156,0,255) at 12x12 — every other dot is 8x8. Who is hidden from the player
+/// has none [F OpenVSRO, e404152d5].
 pub fn update_minimap_dots(
     state: Res<MinimapState>,
     origin: Res<WorldOrigin>,
     assets: Option<Res<MinimapAssets>>,
     player: Query<&Transform, With<Player>>,
-    entities: Query<(&Transform, &RemoteEntity, Has<UniqueMonster>)>,
+    stealth: Stealth,
+    entities: Query<(Entity, &Transform, &RemoteEntity, Has<UniqueMonster>)>,
     mut dots: Query<
         (&mut Node, &mut UiTransform, &mut ImageNode, &mut Visibility),
         With<MinimapDot>,
@@ -1077,7 +1080,10 @@ pub fn update_minimap_dots(
     let k = ZOOM_LEVELS[state.zoom_idx] / REGION_SIZE;
 
     let mut visible: Vec<(f32, f32, f32, Handle<Image>)> = Vec::new();
-    for (transform, kind, unique) in entities.iter() {
+    for (who, transform, kind, unique) in entities.iter() {
+        if stealth.look(who) == Look::Nothing {
+            continue;
+        }
         let (image, size) = match kind {
             RemoteEntity::Item => continue,
             RemoteEntity::Monster if unique => (assets.unique.clone(), UNIQUE_DOT_SIZE),
