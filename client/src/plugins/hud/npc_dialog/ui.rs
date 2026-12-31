@@ -51,6 +51,7 @@ use crate::plugins::hud::npc_dialog::model::{
     FORTRESS_AIDE, FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD,
     MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE,
 };
+use crate::plugins::hud::npc_dialog::return_point::{ChooseReturnPoint, ReturnPointLine};
 use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
 use crate::plugins::hud::npc_dialog::trade_info::{self, OpenTradeInfo};
@@ -153,6 +154,7 @@ enum DialogAction {
     Hire(Option<staff::Hire>),
     /// Asks how both sides stand in the war for the shrines.
     ShrineWar,
+    ReturnPoint(ReturnPointLine),
     Arena(ArenaLine),
     FlagWar(FlagWarOffer),
     /// Answers what the NPC says, by the number of the answer.
@@ -430,6 +432,11 @@ pub fn sync_dialog_window(
                                 false => ("UIIT_STT_NPC_CHATTING_WND_SHOP", "Trade in the shop."),
                             };
                             let action = DialogAction::Option(TalkOption::Store);
+                            lines.push((ui(key, fallback), action, true));
+                        }
+                        for line in ReturnPointLine::of(offers) {
+                            let (key, fallback) = line.label();
+                            let action = DialogAction::ReturnPoint(line);
                             lines.push((ui(key, fallback), action, true));
                         }
                         if teleporter.is_some() {
@@ -742,6 +749,7 @@ fn on_dialog_line(
     mut pending: ResMut<PendingPetition>,
     mut choose_arena: MessageWriter<ChooseArena>,
     mut choose_flag_war: MessageWriter<ChooseFlagWar>,
+    mut return_point: MessageWriter<ChooseReturnPoint>,
 ) {
     let Ok((action, DialogLine { enabled: true, .. }, _)) = lines.get(activate.entity) else {
         return;
@@ -830,6 +838,11 @@ fn on_dialog_line(
         DialogAction::ShrineWar => {
             if let Ok(id) = ids.get(npc) {
                 out.send(ShrineWarRequest::Npc { unique_id: id.0 });
+            }
+        }
+        DialogAction::ReturnPoint(line) => {
+            if let Ok(id) = ids.get(npc) {
+                return_point.write(ChooseReturnPoint { gate: id.0, line });
             }
         }
         DialogAction::Arena(ArenaLine::Explain(round)) => {
@@ -1018,7 +1031,8 @@ mod test {
             .add_message::<FoundAcademy>()
             .add_message::<OpenTradeInfo>()
             .add_message::<ChooseArena>()
-            .add_message::<ChooseFlagWar>();
+            .add_message::<ChooseFlagWar>()
+            .add_message::<ChooseReturnPoint>();
         let world = app.world_mut();
         let agent = world.spawn((connection, AgentConnection)).id();
         let npc = world.spawn(NetworkId(7)).id();
@@ -1125,6 +1139,42 @@ mod test {
         let mut chosen = world.resource_mut::<Messages<ChooseArena>>();
         let round = ArenaRound { kind, games };
         assert_eq!(chosen.drain().collect::<Vec<_>>(), [ChooseArena(round)]);
+    }
+
+    /// The gate of a town keeps the return point, and the gate of a cave leads back to it.
+    #[test]
+    fn a_gate_has_the_lines_of_its_options_about_the_return_point() {
+        for (option, line, label) in [
+            (
+                0x07,
+                ReturnPointLine::Keep,
+                "1. Designate as return/recall point",
+            ),
+            (
+                0x09,
+                ReturnPointLine::GoThere,
+                "1. Teleport to return point.",
+            ),
+        ] {
+            let mut app = hud_app();
+            let npc = app.world_mut().spawn(NetworkId(7)).id();
+            app.insert_resource(SelectedEntity(Some(npc)))
+                .insert_resource(NpcDialogState::Open {
+                    npc,
+                    page: DialogPage::Options,
+                    offers: vec![option],
+                });
+            app.update();
+            let (entities, words) = lines(&mut app);
+            assert_eq!(words[0], label);
+            let entity = entities[0];
+            app.world_mut().trigger(Activate { entity });
+            let mut chosen = app
+                .world_mut()
+                .resource_mut::<Messages<ChooseReturnPoint>>();
+            let choice = ChooseReturnPoint { gate: 7, line };
+            assert_eq!(chosen.drain().collect::<Vec<_>>(), [choice]);
+        }
     }
 
     #[test]

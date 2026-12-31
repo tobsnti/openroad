@@ -11,6 +11,7 @@ pub mod job_alias;
 pub mod mercenaries;
 pub mod model;
 pub mod ranking;
+pub mod return_point;
 pub mod staff;
 pub mod taxes;
 pub mod trade_info;
@@ -33,6 +34,7 @@ impl Plugin for NpcDialogPlugin {
             .init_resource::<arena::ArenaManager>()
             .init_resource::<flag_war::FlagWarHost>()
             .init_resource::<taxes::NpcTax>()
+            .init_resource::<return_point::AskedGate>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
             .add_message::<model::OpenGuildStorage>()
@@ -41,6 +43,7 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<academy::FoundAcademy>()
             .add_message::<arena::ChooseArena>()
             .add_message::<flag_war::ChooseFlagWar>()
+            .add_message::<return_point::ChooseReturnPoint>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
@@ -89,6 +92,11 @@ impl Plugin for NpcDialogPlugin {
                     )
                         .chain(),
                     (ranking::open_ranking, ranking::fill_ranking).chain(),
+                    (
+                        return_point::on_line,
+                        return_point::on_answer,
+                        return_point::on_kept,
+                    ),
                 )
                     .run_if(super::hud_scenes),
             );
