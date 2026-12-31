@@ -37,7 +37,12 @@ fn asks(world: &mut World, who: (SessionId, u32), fortress_id: u32, state: u16) 
 
 type Answer = (u16, Vec<u8>);
 
-fn says(world: &mut World, who: (SessionId, u32), target: u32, ask: SiegeAsk) -> Vec<Answer> {
+pub(super) fn says(
+    world: &mut World,
+    who: (SessionId, u32),
+    target: u32,
+    ask: SiegeAsk,
+) -> Vec<Answer> {
     world.take_frames(who.0);
     send(world, who.0, SiegeRequest { target, ask });
     let mut told = frames(world, who.0);
@@ -45,12 +50,12 @@ fn says(world: &mut World, who: (SessionId, u32), target: u32, ask: SiegeAsk) ->
     told
 }
 
-fn refused(ask: u8, error_code: u16) -> [Answer; 1] {
+pub(super) fn refused(ask: u8, error_code: u16) -> [Answer; 1] {
     [wire(SiegeResponse::Refused { ask, error_code })]
 }
 
 /// The character has this post in its guild.
-fn is(world: &mut World, uid: u32, post: u8) {
+pub(super) fn is(world: &mut World, uid: u32, post: u8) {
     let character = world.player(uid).unwrap().character.id;
     let guild = world.guild_of(uid).unwrap();
     world.set_siege_post(guild, character, post);

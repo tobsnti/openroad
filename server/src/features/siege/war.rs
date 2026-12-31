@@ -14,7 +14,9 @@ use sro_textdata::characterdata::StructureKind;
 use sro_textdata::teleport::TeleportInfo;
 
 use super::{announce, applications, are_kin, defenders, defends, fortress_of, hold, holder};
-use super::{ranks, rise, status, structures, tell_all, tell_everybody, tell_those_in, those_in};
+use super::{
+    kin, ranks, rise, status, structures, tell_all, tell_everybody, tell_those_in, those_in,
+};
 use crate::features::combat::api::rise_at;
 use crate::features::travel::api::{arrival, start_teleport};
 use crate::outfit::in_suit;
@@ -197,12 +199,20 @@ fn tick(world: &mut World) {
     }
 }
 
-/// Why the character `uid` may not attack the structure `target`, if it may not.
+/// Why the character `uid` may not attack `target`, a structure or a guard, if it may not. A
+/// guard is the foe of everybody who is not of its guild or its union, of no guild at all too
+/// [F OpenVSRO, e404152d5].
 fn barred(world: &World, uid: u32, target: u32) -> Option<u16> {
     if !is_on(world) {
         return Some(NO_WAR);
     }
     let monster = world.monster(target)?;
+    if let Some(guard) = monster.guard {
+        let own = world
+            .guild_of(uid)
+            .is_some_and(|own| kin(world, own, guard.guild));
+        return own.then_some(KIN);
+    }
     let structure = monster.structure?;
     let own = defends(world, uid, structure.fortress);
     match structure.kind {

@@ -4,6 +4,7 @@ mod applications;
 mod bound;
 mod build;
 mod forge;
+mod guards;
 mod helpers;
 mod officers;
 mod portal;

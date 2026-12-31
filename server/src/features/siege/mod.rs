@@ -9,13 +9,15 @@
 //! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
 //! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
 //! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]),
-//! and those who work in it once they are hired ([`helpers`]).
+//! and those who work in it once they are hired ([`helpers`]), and its guild puts guards into it
+//! ([`guards`]).
 
 pub(crate) mod api;
 mod applications;
 mod build;
 mod calendar;
 mod forge;
+mod guards;
 mod helpers;
 mod officers;
 mod portal;
@@ -44,6 +46,7 @@ pub(crate) fn register(r: &mut Registrar) {
     build::register(r);
     calendar::register(r);
     forge::register(r);
+    guards::register(r);
     helpers::register(r);
     officers::register(r);
     portal::register(r);
@@ -112,6 +115,7 @@ fn hold(world: &mut World, fortress_id: u32, guild: u32) {
     let before = holders.get(fortress_id).map(|holder| holder.0);
     holders.insert(fortress_id, Holder(guild));
     helpers::dismiss(world, fortress_id);
+    guards::dismiss(world, fortress_id);
     announce(world, fortress_id);
     if let Some(before) = before.filter(|before| !holds(world, *before)) {
         officers::dismiss(world, before);

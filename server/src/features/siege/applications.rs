@@ -14,7 +14,7 @@ use packets::Packet;
 use sro_textdata::siegefortress::Fortress;
 
 use super::{
-    calendar, forge, helpers, holder, holds, kin, leads, structures, taxes, tell_everybody,
+    calendar, forge, guards, helpers, holder, holds, kin, leads, structures, taxes, tell_everybody,
     upgrade, winch,
 };
 use crate::clock::{civil_time, unix_now};
@@ -186,6 +186,10 @@ fn ask(world: &mut World, session: SessionId, request: SiegeRequest) -> Result<(
             if let Some(done) = done.transpose() {
                 answer(world, session, 21, done);
             }
+        }
+        SiegeAsk::RemoveGuard { fortress_id } => {
+            let done = guards::send_away(world, uid, npc, fortress_id);
+            answer(world, session, 22, done);
         }
         SiegeAsk::RemoveBarricade { fortress_id } => {
             let done = winch::take_down(world, uid, npc, fortress_id);
