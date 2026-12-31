@@ -286,6 +286,14 @@ impl SkillDataRow {
         enemy && !self.carries("lkdh")
     }
 
+    /// Whether the skill is for a foe that is a character, or for one that is none: a few rows
+    /// name only one of both (cols 30 and 29).
+    pub fn is_for(&self, character: bool) -> bool {
+        let others = self.target_group_enemy_monster != 0;
+        let characters = self.target_group_enemy_player != 0;
+        others == characters || characters == character
+    }
+
     /// Whether the skill lands on friendly characters (cols 27/28,
     /// TargetGroup_Ally / TargetGroup_Party) — heals, resurrections and
     /// buffs castable on others.

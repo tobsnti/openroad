@@ -627,6 +627,9 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// living too, for nothing. The hidden have to be found ([`buff::finds`])
 /// [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
+    if buff::baited(world, uid).is_some_and(|by| attack.target != Some(by)) {
+        return None;
+    }
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
     };
@@ -885,7 +888,8 @@ fn struck(
 
 /// After the frame of `uid`'s `attack` with `skill`: what its hits did ([`landed`]), the
 /// curse comes on all it reaches ([`curse::lay`]), whom it threatens if it hits nobody ever,
-/// and `uid` pays the MP of the skill once ([`casting::pay`]).
+/// and `uid` pays the MP of the skill once ([`casting::pay`]). A character that it baits is as
+/// after a hit that dealt none, and has `uid` selected [F OpenVSRO, e404152d5].
 fn complete(
     world: &mut World,
     uid: u32,
@@ -894,8 +898,13 @@ fn complete(
     tolls: Vec<(u32, Toll)>,
 ) {
     landed(world, uid, skill, tolls);
+    let baits = skill.curse.is_some_and(|curse| curse.baits);
     for on in curse::lay(world, uid, attack.target, skill) {
-        if skill.harmless && world.monster(on).is_some() {
+        let baited = world.player(on).filter(|_| baits);
+        if let Some(session) = baited.map(|player| player.session) {
+            world.select(session, uid);
+            blow::hurt(world, on, skill.cast.skill, Toll::plain(0), uid);
+        } else if skill.harmless && world.monster(on).is_some() {
             stance::engage(world, uid);
             threaten(world, uid, on, skill.taunt.threat([0]));
         }

@@ -407,6 +407,8 @@ pub struct Curse {
     pub lasts_ms: u32,
     pub turns: Option<Turns>,
     pub stone: Option<Stone>,
+    /// Whom it is on can aim at nobody but its caster (`'hitm'`) [F OpenVSRO, e404152d5].
+    pub baits: bool,
 }
 
 /// How often a curse is a whole hit of its caster, whom it ties to its target (`'lnks'` with
@@ -2495,8 +2497,10 @@ fn curse(row: &SkillDataRow) -> Option<Curse> {
         lasts_ms: row.duration_ms()?,
         turns,
         stone: stone(),
+        baits: row.carries("hitm"),
     };
-    (takes || curse.turns.is_some() || curse.stone.is_some()).then_some(curse)
+    let ties = curse.turns.is_some() || curse.baits;
+    (takes || ties || curse.stone.is_some()).then_some(curse)
 }
 
 /// What a skill lays on the ground for a monster to step into.

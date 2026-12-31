@@ -178,9 +178,17 @@ pub(super) fn aim(
 }
 
 /// Where `target` is, and the radius of its body, if `skill` of `uid` reaches it, whether
-/// that may attack it or not. A structure takes no skill [F OpenVSRO, e404152d5].
+/// that may attack it or not. A structure takes no skill, and a character's skill may be for
+/// other characters alone, or for none ([`SkillDataRow::is_for`]) [F OpenVSRO, e404152d5].
+///
+/// [`SkillDataRow::is_for`]: sro_textdata::skilldata::SkillDataRow::is_for
 fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, uid, target, skill)?;
+    let cast = skill.filter(|_| world.player(uid).is_some());
+    let row = cast.and_then(|skill| world.refdata().skill(skill));
+    if row.is_some_and(|row| !row.is_for(world.player(target).is_some())) {
+        return None;
+    }
     let structure = world.monster(target).filter(|m| m.structure.is_some());
     let position = match structure {
         Some(structure) => {

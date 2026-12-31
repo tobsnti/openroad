@@ -301,12 +301,15 @@ pub(crate) fn give(
     let link = buff.link.map(|_| world.next_action());
     let of = aura.or(link).map(|instance| (by, instance));
     let longer = buff.longer_ms.map(u32::to_le_bytes);
+    let baits = buff.curse.is_some_and(|curse| curse.baits);
+    let bait = baits.then_some(by.to_le_bytes());
+    let numbers = [longer, bait].into_iter().flatten().flatten();
     let fields = holder(buff, of).into_iter();
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
-        skill_fields: fields.chain(longer.into_iter().flatten()).collect(),
+        skill_fields: fields.chain(numbers).collect(),
     };
     let chain = buff.area.is_some_and(|area| area.shape == Shape::Chain);
     let idle = buff.revives.is_some() && !world.player(uid).is_some_and(|p| p.dead);

@@ -4,6 +4,7 @@ mod ambush;
 mod ammo;
 mod area;
 mod attack;
+mod bait;
 mod beasts;
 mod bleed;
 mod blow;

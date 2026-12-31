@@ -20,6 +20,7 @@ use crate::plugins::textdata::Tables;
 use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
+mod bait;
 pub mod berserk;
 mod blast;
 pub mod body;
@@ -215,6 +216,7 @@ impl Plugin for SkillsPlugin {
                     catch::show_catches.before_ignore_deferred(on_single_spawn),
                     blast::show_blasts.before_ignore_deferred(on_single_spawn),
                     firework::go_off,
+                    (bait::turn_to_who_baits, bait::take_the_key).chain(),
                 )
                     .run_if(in_state(SceneState::GameWorld)),
             )

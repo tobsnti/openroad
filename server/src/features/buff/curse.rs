@@ -8,7 +8,7 @@
 //!
 //! [`Curse`]: crate::refdata::Curse
 
-use super::cast::{all, give, on, place, running, Active, HELD, TOO_MANY};
+use super::cast::{all, end, give, on, place, running, Active, HELD, TOO_MANY};
 use crate::boosts::Boosts;
 use crate::refdata::{AttackSkill, Buff, Link};
 use crate::tick::{steps, STEPS_PER_SECOND};
@@ -24,16 +24,16 @@ fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
         range: 0.0,
         most: 0,
     };
-    let tied = curse.turns.is_some();
+    let turns = curse.turns.is_some();
     let longer_ms = curse.lasts_ms - row.duration_ms()?;
     Some(Buff {
         cast: skill.cast,
-        group_id: if tied { 0 } else { row.group_id() },
+        group_id: if turns { 0 } else { row.group_id() },
         level: row.basic_level(),
         dura_ms: Some(curse.lasts_ms),
         longer_ms: row.carries("DTDR").then_some(longer_ms),
         stays: row.param("nbuf").is_some(),
-        link: tied.then_some(link),
+        link: (turns || curse.baits).then_some(link),
         curse: Some(curse),
         boosts: Boosts::of(row),
         ..Buff::default()
@@ -48,7 +48,8 @@ pub(crate) fn refused(world: &World, uid: u32, skill: &AttackSkill, target: u32)
     let Some(turns) = skill.curse?.turns else {
         return place(world, target, &buff).err();
     };
-    let there = |b: &&Active| b.to == Some(target) && b.buff.curse.is_some();
+    let turns_too = |b: &Active| b.buff.curse.is_some_and(|curse| curse.turns.is_some());
+    let there = |b: &&Active| b.to == Some(target) && turns_too(b);
     let there = running(world, uid).iter().filter(there);
     let there: Vec<u32> = there.map(|b| b.buff.cast.skill).collect();
     if there.contains(&skill.cast.skill) {
@@ -57,10 +58,14 @@ pub(crate) fn refused(world: &World, uid: u32, skill: &AttackSkill, target: u32)
     (there.len() >= turns.most).then_some(TOO_MANY)
 }
 
-/// The curse `skill` of `uid` is on `target` from here, unless it may not be ([`refused`]).
+/// The curse `skill` of `uid` is on `target` from here, unless it may not be ([`refused`]). One
+/// that baits takes the place of any other that does [F OpenVSRO, e404152d5].
 pub(crate) fn curse(world: &mut World, uid: u32, skill: &AttackSkill, target: u32) {
     let free = refused(world, uid, skill, target).is_none();
     if let Some(buff) = on_targets(world, skill).filter(|_| free) {
+        if skill.curse.is_some_and(|curse| curse.baits) {
+            end(world, target, baits);
+        }
         give(world, uid, &buff, (target, 0), None);
     }
 }
@@ -82,6 +87,17 @@ pub(crate) fn turns(world: &World) -> Vec<(u32, Option<u32>, u32)> {
         due.then_some((uid, b.to, b.buff.cast.skill))
     };
     all(world).filter_map(|(uid, b)| turn(uid, b)).collect()
+}
+
+/// Whom alone `uid` can aim at, if a curse baits it ([`Curse::baits`]).
+///
+/// [`Curse::baits`]: crate::refdata::Curse::baits
+pub(crate) fn baited(world: &World, uid: u32) -> Option<u32> {
+    on(world, uid).find(|b| baits(b)).map(|b| b.by)
+}
+
+fn baits(b: &Active) -> bool {
+    b.to.is_none() && b.buff.curse.is_some_and(|curse| curse.baits)
 }
 
 /// Whether a curse has turned `uid` to stone ([`Stone`]).
