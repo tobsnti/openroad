@@ -38,7 +38,7 @@ use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
-use super::region_select::{BoardFlight, SelectTitle};
+use super::region_select::SelectTitle;
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{fill_placeholders, IntroV2State};
 
@@ -113,12 +113,18 @@ const CHAR_FOCUS_HEIGHT: f32 = 14.0;
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
 
+/// The lineup outlives its state while the region board is up, but takes no
+/// clicks then. The UI preview has no such state and is always open.
+fn lineup_open(state: Option<Res<State<IntroV2State>>>) -> bool {
+    state.is_none_or(|state| *state.get() == IntroV2State::CharacterList)
+}
+
 /// `Activate` observer of Create: on to the region selection, or the
 /// original's notice when the account is full.
 pub fn on_create_activate(
     _activate: On<Activate>,
     fade_timer: Option<Res<FadeToBlackTimer>>,
-    flight: Option<Res<BoardFlight>>,
+    state: Option<Res<State<IntroV2State>>>,
     roster: Option<Res<RosterSize>>,
     tables: Res<Tables>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
@@ -129,7 +135,7 @@ pub fn on_create_activate(
     // doesn't block picking, and the queued LoginForm switch would then fire
     // from inside CharacterCreate, skipping the CharacterList exit chain that
     // restores camera/origin/connection.
-    if fade_timer.is_some() || flight.is_some() {
+    if fade_timer.is_some() || !lineup_open(state) {
         return;
     }
     if roster.is_some_and(|roster| roster_full(roster.0)) {
@@ -148,11 +154,11 @@ pub fn on_create_activate(
 /// `Activate` observer of Cancel in the character list: back to the login.
 pub fn on_back_activate(
     _activate: On<Activate>,
-    flight: Option<Res<BoardFlight>>,
+    state: Option<Res<State<IntroV2State>>>,
     mut fade_writer: MessageWriter<FadeToBlack>,
     mut commands: Commands,
 ) {
-    if flight.is_some() {
+    if !lineup_open(state) {
         return;
     }
     fade_writer.write(FadeToBlack);
@@ -179,9 +185,11 @@ fn send_character_list_request(out: &NetOut) {
 
 /// A fresh entry into character selection never has a join in flight; a
 /// stale [`PendingWorldJoin`] (e.g. from a previous session that never made
-/// it into the world) would block the Start button forever.
+/// it into the world) would block the Start button forever. Nor is there a
+/// roster yet: the last one may be another account's.
 pub fn reset_join_state(mut commands: Commands) {
     commands.remove_resource::<PendingWorldJoin>();
+    commands.remove_resource::<RosterSize>();
 }
 
 /// The mesh raycast backend runs with `require_markers`, so the char-select
@@ -480,7 +488,7 @@ pub fn clear_highlights(tinted: Query<(Entity, &OriginalMaterial)>, mut commands
 pub fn on_character_clicked(
     click: On<PointerClick>,
     selected: Option<Res<SelectedCharacterV2>>,
-    flight: Option<Res<BoardFlight>>,
+    state: Option<Res<State<IntroV2State>>>,
     transforms: Query<&Transform, With<SelectableCharacterV2>>,
     cam_query: Query<
         (Entity, &Transform),
@@ -488,7 +496,7 @@ pub fn on_character_clicked(
     >,
     mut commands: Commands,
 ) {
-    if selected.is_some() || flight.is_some() || click.button != PointerButton::Primary {
+    if selected.is_some() || !lineup_open(state) || click.button != PointerButton::Primary {
         return;
     }
 
