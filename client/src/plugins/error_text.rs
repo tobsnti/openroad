@@ -45,6 +45,7 @@ pub enum Refusal {
     Consignment(u16),
     Academy(u16),
     MagicOption(u16),
+    PartyCall(u16),
 }
 
 impl Refusal {
@@ -74,6 +75,7 @@ impl Refusal {
             Refusal::Consignment(code) => (CONSIGNMENT, code),
             Refusal::Academy(code) => (ACADEMY, code),
             Refusal::MagicOption(code) => (MAGIC_OPTION, code),
+            Refusal::PartyCall(code) => (PARTY_CALL, code),
         };
         rows.iter().find(|row| row.code == code)
     }
@@ -1023,8 +1025,9 @@ const NOT_TO_THE_ROC: &str =
 
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
 /// (0x703E) and their kin, the question of the war for the shrines (0xB4DF) that an NPC of
-/// the other side refuses, and the yes to the call of a party's leader (0xB51C). The rows are the codes with a text that the original
-/// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// the other side refuses, who of a party can be called into a part of the Forgotten World
+/// (0xB519), and the yes to such a call (0xB51C). The rows are the codes with a text that the
+/// original server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
 /// `0x1C0F`) have none in the original either. The row `0x1C17` is a job request that
 /// a quest blocks [F OpenVSRO, e404152d5].
 const INTERACTION: &[ErrorRow] = &[
@@ -1214,6 +1217,18 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MGS_ERR_GOD_LIMIT_TIME",
         fallback: "Unable to enter instance dungeon, because re-entering time limit is not over.",
+    },
+    ErrorRow {
+        code: 0x1C33,
+        shown: Shown::Line,
+        key: "UIIT_MGS_ERR_GOD_TELEPORT_HOLE_NOT_PARTY",
+        fallback: "Dimensions Holes can only be used in a party.",
+    },
+    ErrorRow {
+        code: 0x1C34,
+        shown: Shown::Line,
+        key: "UIIT_MSG_PARTYMATCH_RECORD_ERROR_PARTYLEADER",
+        fallback: "Only party leader has this option.",
     },
 ];
 
@@ -3172,6 +3187,66 @@ const MAGIC_OPTION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_AVATAR_MAGICOPTION_WRONG",
         fallback: "Incorrect magic option.",
+    },
+];
+
+/// Category 35 — the leader of a party cannot call a member into its part of the Forgotten World,
+/// by 0xB51A. The codes of our server without a row here (2, 3, `0x1C10`, `0x1C32`, `0x1C35`,
+/// `0x1C38`) have none in the original either [F OpenVSRO, e404152d5].
+const PARTY_CALL: &[ErrorRow] = &[
+    ErrorRow {
+        code: 0x1C0B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_INTERACTION_FAIL_IM_BUSY",
+        fallback: "User is on other business.",
+    },
+    ErrorRow {
+        code: 0x1C25,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_2",
+        fallback: "The number of players allowed is at full.",
+    },
+    ErrorRow {
+        code: 0x1C2B,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_4",
+        fallback: "The target character is currently wearing a Job outfit.",
+    },
+    ErrorRow {
+        code: 0x1C2C,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_3",
+        fallback: "The level of the target character does not meet the level requirement for the dungeon.",
+    },
+    ErrorRow {
+        code: 0x1C30,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_6",
+        fallback: "The target character is on a transport.",
+    },
+    ErrorRow {
+        code: 0x1C36,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_8",
+        fallback: "The target character is dead.",
+    },
+    ErrorRow {
+        code: 0x1C37,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_1",
+        fallback: "The target character cannot be summoned for entry if the character is outside of a town.",
+    },
+    ErrorRow {
+        code: 0x1C39,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_IMPOSSILBE_7",
+        fallback: "The target character is in a guild war.",
+    },
+    ErrorRow {
+        code: 0x1C3A,
+        shown: Shown::Line,
+        key: "UIIT_STT_PARTY_SUMMON_WAIT_ERR",
+        fallback: "The summoning request is currently pending.",
     },
 ];
 

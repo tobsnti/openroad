@@ -29,6 +29,7 @@ use packets::agent::barena::ArenaRequest;
 use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::ingame::TeleportRequest;
 use packets::agent::job::JOB_REWARD_TAKE;
+use packets::agent::party_call::PartyCallListRequest;
 use packets::agent::quest::{TalkMenu, TalkMenuAnswer, TALK_FIRST_ENTRY};
 use packets::agent::shrine::ShrineWarRequest;
 use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
@@ -50,7 +51,7 @@ use crate::plugins::hud::npc_dialog::mercenaries;
 use crate::plugins::hud::npc_dialog::model::{
     end_talk, DialogPage, NpcDialogState, OpenStorage, OpenStore, CAVE_EXIT, CONSIGNMENT,
     FORTRESS_AIDE, FORTRESS_MANAGER, FORTRESS_OFFICIAL, FORTRESS_SMITH, FORTRESS_TRAINER, GUILD,
-    MAGIC_OPTION, ROBBED_GOODS, TALK, TRADE, WORLD_EXIT,
+    MAGIC_OPTION, PARTY_CALL, ROBBED_GOODS, TALK, TRADE, WORLD_EXIT,
 };
 use crate::plugins::hud::npc_dialog::staff;
 use crate::plugins::hud::npc_dialog::taxes::{with_tax, TownTax, MANAGEMENT};
@@ -129,7 +130,8 @@ const FORTRESS_APPLICATION: (&str, &str) = (
     "SN_FORTRESS_OFFICIAL_WARAPPLY",
     "Application / cancellation of fortress war",
 );
-/// The line of the way out of a part of the Forgotten World.
+/// The lines of the two NPCs in a part of the Forgotten World.
+const CALL_PARTY: (&str, &str) = ("UIIT_PAG_PARTY_SUMMON", "Summon Party member");
 const LEAVE_WORLD: (&str, &str) = ("UIIT_STT_DUNGEON_EXIT", "Exit Dungeon");
 
 #[derive(Component)]
@@ -158,6 +160,7 @@ enum DialogAction {
     ShrineWar,
     Arena(ArenaLine),
     FlagWar(FlagWarOffer),
+    CallParty,
     LeaveWorld,
     /// Answers what the NPC says, by the number of the answer.
     Answer(u8),
@@ -561,6 +564,10 @@ pub fn sync_dialog_window(
                             let (key, fallback) = flag_war::label(offer);
                             lines.push((ui(key, fallback), DialogAction::FlagWar(offer), true));
                         }
+                        if offers.contains(&PARTY_CALL) {
+                            let (key, fallback) = CALL_PARTY;
+                            lines.push((ui(key, fallback), DialogAction::CallParty, true));
+                        }
                         if offers.contains(&WORLD_EXIT) {
                             let (key, fallback) = LEAVE_WORLD;
                             lines.push((ui(key, fallback), DialogAction::LeaveWorld, true));
@@ -856,6 +863,13 @@ fn on_dialog_line(
         DialogAction::FlagWar(offer) => {
             choose_flag_war.write(ChooseFlagWar(offer));
             end_talk(&out, &ids, &mut state);
+        }
+        DialogAction::CallParty => {
+            if let Ok(id) = ids.get(npc) {
+                out.send(PartyCallListRequest {
+                    npc_unique_id: id.0,
+                });
+            }
         }
         DialogAction::LeaveWorld => {
             if let Ok(id) = ids.get(npc) {
@@ -1409,10 +1423,15 @@ mod test {
 
     /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture. The NPC.
     #[test]
-    fn the_teleporter_in_the_forgotten_world_takes_everybody_out() {
-        let ([_, texts], asked) = asked_in_a_fortress(WORLD_EXIT, 0);
-        assert_eq!(texts, ["1. Exit Dungeon", "2. End conversation."]);
-        assert_eq!(asked, [(0x751D, vec![7, 0, 0, 0])]);
+    fn the_npcs_in_the_forgotten_world_call_a_party_in_and_take_everybody_out() {
+        for (option, line, opcode) in [
+            (PARTY_CALL, "1. Summon Party member", 0x7519),
+            (WORLD_EXIT, "1. Exit Dungeon", 0x751D),
+        ] {
+            let ([_, texts], asked) = asked_in_a_fortress(option, 0);
+            assert_eq!(texts, [line, "2. End conversation."]);
+            assert_eq!(asked, [(opcode, vec![7, 0, 0, 0])]);
+        }
     }
 
     /// The answer of who works in the fortress opens the page of who can be hired. A line asks
