@@ -32,6 +32,7 @@
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use sro_ui::screen::UiScreen;
+use sro_ui::windows::WindowLook;
 
 use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget, TITLE_RIGHT_RESERVED};
 use crate::plugins::hud::minimap::MinimapRoot;
@@ -167,6 +168,7 @@ fn move_by(node: &mut Node, by: Vec2) {
 
 fn keep_in_reach(
     screen: UiScreen,
+    look: Res<WindowLook>,
     mut windows: Query<(Ref<InReach>, &mut Node)>,
     mut last: Local<Option<Vec2>>,
 ) {
@@ -183,7 +185,7 @@ fn keep_in_reach(
             continue;
         };
         let hold = if placed { pulled_in } else { in_reach };
-        let by = hold(corner, extent, size, hud_scale()) - corner;
+        let by = hold(corner, extent, size, look.scale) - corner;
         // less is what the conversion between the sides rounds
         if by.abs().max_element() > 0.01 {
             move_by(&mut node, by);
@@ -443,6 +445,7 @@ mod test {
     fn held(node: Node) -> (App, Entity, Entity) {
         let mut app = App::new();
         app.init_resource::<UiScale>()
+            .init_resource::<WindowLook>()
             .add_systems(Update, keep_in_reach);
         let window = Window {
             resolution: (800, 600).into(),
