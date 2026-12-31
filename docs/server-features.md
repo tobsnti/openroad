@@ -908,7 +908,8 @@ quest up can take it again at once.
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
 then it has no item of its own. Where the user's files are wrong about what comes before,
-`quest_takers.tsv` has it (`after`), also how often one has to be done or that one has to be closed.
+`quest_takers.tsv` has it (`after`), also how often one has to be done, that one of several is
+enough, or that one has to be closed.
 
 The player can answer some offers with more than yes and no. `server/data/quest_answers.tsv` has
 what the character says, what the NPC says to that, and which quest it closes to the character. If

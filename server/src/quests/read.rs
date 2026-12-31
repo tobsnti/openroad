@@ -110,7 +110,7 @@ struct Taker {
     from: u8,
     country: Option<u8>,
     suit: Option<Suit>,
-    after: BTreeMap<u32, u32>,
+    after: Vec<BTreeMap<u32, u32>>,
     instead: BTreeSet<u32>,
 }
 
@@ -559,7 +559,7 @@ impl Tables<'_> {
             from,
             country: None,
             suit: None,
-            after: before.iter().map(|id| (*id, 1)).collect(),
+            after: before.iter().map(|id| [(*id, 1)].into()).collect(),
             instead: BTreeSet::new(),
         };
         let Some([level, country, worn, after]) = self.takers.get(code) else {
@@ -574,13 +574,16 @@ impl Tables<'_> {
         taker.suit = listed(worn).map(suit).transpose()?;
         if let Some(after) = listed(after) {
             taker.after.clear();
-            for code in after.split('+') {
-                if let Some(closed) = code.strip_prefix('!') {
+            for codes in after.split('+') {
+                if let Some(closed) = codes.strip_prefix('!') {
                     taker.instead.insert(self.id(closed)?);
                     continue;
                 }
-                let (code, times) = code.split_once('=').unwrap_or((code, "1"));
-                taker.after.insert(self.id(code)?, number(times)?.into());
+                let one = codes.split('/').map(|code| {
+                    let (code, times) = code.split_once('=').unwrap_or((code, "1"));
+                    Ok((self.id(code)?, number(times)?.into()))
+                });
+                taker.after.push(one.collect::<Result<_, String>>()?);
             }
         }
         Ok(taker)
