@@ -65,10 +65,11 @@ pub struct CharacterRef(pub u32);
 #[derive(Component, Clone, Debug)]
 pub struct NpcTalkOptions(pub Vec<u8>);
 
-/// A gate, and who may go through it.
+/// A gate, who may go through it, and the item that opened it, 0 with a building.
 #[derive(Component)]
 pub struct Gate {
     pub pass: Pass,
+    pub opened_with: u32,
 }
 
 /// A meshless interactable (teleport gate) still waiting for its invisible

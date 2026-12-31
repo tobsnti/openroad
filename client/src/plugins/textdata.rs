@@ -1192,6 +1192,11 @@ impl ClientHints {
 pub struct ClientZoneNames(Option<ZoneNames>);
 
 impl ClientZoneNames {
+    #[cfg(test)]
+    pub(crate) fn from_table(table: ZoneNames) -> Self {
+        Self(Some(table))
+    }
+
     /// Area name for a region id, from textzonename.txt.
     pub fn name(&self, region: u16) -> Option<&str> {
         self.0.as_ref().and_then(|names| names.name(region))

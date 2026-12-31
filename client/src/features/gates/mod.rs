@@ -101,7 +101,9 @@ mod tests {
             .add_systems(Update, show_gates.run_if(own_name_is_known));
         let mut comes = |building, pass| {
             let place = mirrored(Transform::IDENTITY);
-            let gate = (Gate { pass }, CharacterRef(building), place);
+            let opened_with = 0;
+            let gate = Gate { pass, opened_with };
+            let gate = (gate, CharacterRef(building), place);
             app.world_mut().spawn(gate).id()
         };
         let town = comes(TOWN_GATE, Pass::EVERYBODY);

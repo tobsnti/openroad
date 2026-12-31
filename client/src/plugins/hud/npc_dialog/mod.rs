@@ -15,6 +15,7 @@ pub mod staff;
 pub mod taxes;
 pub mod trade_info;
 pub mod ui;
+pub mod ways;
 pub mod winch;
 
 use bevy::prelude::*;
@@ -30,6 +31,7 @@ impl Plugin for NpcDialogPlugin {
             .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
             .init_resource::<winch::WinchGate>()
+            .init_resource::<ways::GateWays>()
             .init_resource::<arena::ArenaManager>()
             .init_resource::<flag_war::FlagWarHost>()
             .init_resource::<taxes::NpcTax>()
@@ -61,7 +63,7 @@ impl Plugin for NpcDialogPlugin {
                         model::on_talk_menu,
                     )
                         .chain(),
-                    model::on_talk_response,
+                    (model::on_talk_response, ways::on_ways),
                     model::close_on_deselect,
                     model::close_on_walk_away,
                     ui::sync_dialog_window,

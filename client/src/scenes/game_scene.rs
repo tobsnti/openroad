@@ -1842,7 +1842,9 @@ fn spawn_remote_entity(
                 equipment.iter().chain(avatar).copied(),
             );
         }
-        SpawnKind::Structure { pass, .. } => {
+        SpawnKind::Structure {
+            pass, opened_with, ..
+        } => {
             // Teleport gate buildings have no characterdata rows but spawn as
             // interactable entities, and open the teleport dialog like an NPC.
             // The dialog resolves speech via the building codename
@@ -1859,7 +1861,10 @@ fn spawn_remote_entity(
                 RemoteEntity::Npc,
                 NetworkId(entity.unique_id),
                 CharacterRef(entity.ref_id),
-                Gate { pass: pass.clone() },
+                Gate {
+                    pass: pass.clone(),
+                    opened_with: *opened_with,
+                },
                 movement,
                 speed,
                 NeedsGroundSnap {
