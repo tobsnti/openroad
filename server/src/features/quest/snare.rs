@@ -3,19 +3,21 @@
 //! Idea: a snare is what a skill leaves on the ground ([`SkillObject`]). It looks around it every
 //! 0.3 s. A living monster that the skill is for springs it, unless it fights someone else than
 //! who laid it. What comes of that is the tool's ([`super::tools`]), and only if something does
-//! the monster is gone, which is no death. The snare goes in any case, and also when its time is
-//! up or its owner dead, too far away or on its way to another place. Nobody has two of them
+//! the monster is gone, which is no death. In a snare for a trial ([`super::trial`]) it stands
+//! still for a while instead. The snare goes in any case, and also when its time is up or its
+//! owner dead, too far away or on its way to another place. Nobody has two of them
 //! [F OpenVSRO, e404152d5].
 
 use packets::agent::pet::MonsterCaught;
 use packets::Packet;
 
-use super::tools;
+use super::{tools, trial};
+use crate::features::combat::api::hold;
 use crate::monster::Monster;
 use crate::refdata::Snare;
 use crate::registrar::Registrar;
 use crate::sight;
-use crate::skill_object::SkillObject;
+use crate::skill_object::{SkillObject, LOOKS};
 use crate::store::Position;
 use crate::tick::{steps, Stage};
 use crate::walk::air_distance;
@@ -25,9 +27,6 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, look);
     r.on_leave(leaves);
 }
-
-/// How many steps pass before a snare looks around it again, 0.3 s.
-const LOOKS: u64 = 9;
 
 /// How many times as far as it reaches a snare must be from every monster when it is laid
 /// [F OpenVSRO, e404152d5].
@@ -72,8 +71,10 @@ pub(super) fn lay(world: &mut World, uid: u32, item: u32) -> bool {
     world.add_skill_object(SkillObject {
         skill,
         caster: uid,
+        guild: None,
         position: player.character.position,
         ends: world.steps() + steps(snare.lasts_ms),
+        strikes_at: 0,
     });
     true
 }
@@ -122,8 +123,12 @@ fn leaves(world: &mut World, uid: u32) {
     }
 }
 
-/// The `monster` stepped into the snare `uid`.
+/// The `monster` stepped into the snare `uid`. In one for a trial it only stands still for a while.
 fn spring(world: &mut World, uid: u32, object: &SkillObject, monster: u32) {
+    if let Some(stands) = trial::stands(world, object.caster, object.skill) {
+        world.remove_skill_object(uid);
+        return hold(world, monster, world.steps() + steps(stands));
+    }
     let caught = tools::sprung(world, object.caster, object.skill);
     if caught {
         // The client shows what the skill of the snare does, so this comes before that is gone.

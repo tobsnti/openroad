@@ -126,8 +126,8 @@ pub struct RefAiSkill {
 }
 
 /// `_RefObjChar`: what a character keeps off of each state that a hit brings, in percent
-/// of its strength, but from the slowness on in percent of its chance. The
-/// columns skipped here are resistances to other states, and what `characterdata` has too.
+/// of its strength, but from the sleep on in percent of its chance. Of the columns skipped
+/// here two are for states that no skill brings by chance, and `characterdata` has the others.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Row)]
 #[row(files = ["refobjchar.tsv"], columns = 81)]
 pub struct RefObjChar {
@@ -139,17 +139,26 @@ pub struct RefObjChar {
     pub burn: u32,
     pub shock: u32,
     pub poison: u32,
-    #[row(skip = 3)]
+    pub zombie: u32,
+    pub sleep: u32,
+    pub root: u32,
     pub slow: u32,
-    #[row(skip = 2)]
+    pub fear: u32,
+    pub myopia: u32,
     pub bleeding: u32,
-    #[row(skip = 2)]
+    #[row(skip = 1)]
+    pub darkness: u32,
     pub stun: u32,
-    #[row(skip = 2)]
+    pub disease: u32,
+    pub confusion: u32,
     pub decay: u32,
     pub weaken: u32,
     pub impotent: u32,
     pub division: u32,
+    pub panic: u32,
+    pub combustion: u32,
+    #[row(skip = 1)]
+    pub bomb: u32,
 }
 
 /// `_RefObjCharExtraSkill`: more skills of a monster than its row in `characterdata` has
@@ -264,13 +273,24 @@ pub(crate) mod test {
             burn: 7,
             shock: 8,
             poison: 9,
+            zombie: 10,
+            sleep: 11,
+            root: 12,
             slow: 13,
+            fear: 14,
+            myopia: 15,
             bleeding: 16,
+            darkness: 18,
             stun: 19,
+            disease: 20,
+            confusion: 21,
             decay: 22,
             weaken: 23,
             impotent: 24,
             division: 25,
+            panic: 26,
+            combustion: 27,
+            bomb: 29,
         };
         assert_eq!(numbered::<RefObjChar>(None).rows(), [character]);
     }

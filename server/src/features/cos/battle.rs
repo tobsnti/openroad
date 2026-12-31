@@ -34,7 +34,7 @@ const TOO_NEW: u16 = 0x3009;
 /// client is silent about [F OpenVSRO, e404152d5].
 pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
     let fights = own(world, uid, pet).filter(|pet| pet.kind == CosKind::GrowthPet);
-    let Some(companion) = fights.filter(|_| combat::stands(world, target).is_some()) else {
+    let Some(companion) = fights.filter(|_| combat::stands(world, uid, target).is_some()) else {
         return;
     };
     let is_new = companion.spared_until > world.steps();
@@ -50,6 +50,7 @@ pub(super) fn send(world: &mut World, uid: u32, pet: u32, target: u32) {
         return pets::tell(world, uid, Packet::PetActionResponse(refused));
     }
     world.companion_mut(pet).expect("just seen").task = Task::Fights(target);
+    world.deed(uid);
 }
 
 /// Who lost its last HP dies, and a body that lay there long enough goes.
@@ -81,11 +82,9 @@ fn recover(world: &mut World) {
         let stands = pet.walk.is_none() && fires(now + u64::from(*uid), EVERY);
         stands && (1..pet.data.max_hp).contains(&pet.hp)
     });
-    for uid in hurt.map(|(uid, _)| uid).collect::<Vec<_>>() {
-        let pet = world.companion_mut(uid).expect("just listed");
-        let max = pet.data.max_hp;
-        pet.hp = max.min(pet.hp + max * 16 / 1000);
-        combat::tell_hp(world, uid, BARS_SOURCE_REGEN);
+    let hurt = hurt.map(|(uid, pet)| (uid, pet.data.max_hp * 16 / 1000));
+    for (uid, regained) in hurt.collect::<Vec<_>>() {
+        combat::mend(world, uid, regained, BARS_SOURCE_REGEN);
     }
 }
 
@@ -115,7 +114,7 @@ fn decide(world: &mut World, uid: u32, target: u32) {
     let pet = world.companion(uid).expect("it was just looked at");
     let left = pet.kind == CosKind::Transport && away(world, pet) > TOO_FAR;
     let safe = combat::barred(world, pet.owner, Some(target)).is_some();
-    let stands = combat::stands(world, target).filter(|_| !left && !safe);
+    let stands = combat::stands(world, uid, target).filter(|_| !left && !safe);
     let Some((there, walks)) = stands.filter(|(at, _)| on_one_floor(pet.position, *at)) else {
         world.companion_mut(uid).expect("just seen").task = Task::Follows;
         return world.halt_companion(uid);

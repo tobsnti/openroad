@@ -2,7 +2,7 @@
 
 use packets::agent::character_data::{
     ActiveQuest, OBJECTIVE_COMPLETED, OBJECTIVE_DONE, QUEST_HAS_NPCS, QUEST_HAS_OBJECTIVES,
-    QUEST_HAS_STATE, QUEST_HAS_TIME,
+    QUEST_HAS_STATE, QUEST_HAS_TIME, QUEST_NO_TIME_LIMIT,
 };
 use packets::agent::ingame::ServerTime;
 use packets::agent::quest::{QuestJournalUpdate, QuestNotice, QUEST_UPDATE_CHANGE};
@@ -66,14 +66,21 @@ pub(super) fn news(quest: &Quest, times: u32, before: &[u32], after: &[u32]) -> 
 }
 
 /// What the client is told when the character, which finished `quest` `times` before, has
-/// `minutes` left for it, less than an hour, or has no such limit any more.
+/// `minutes` left for it, or has no such limit any more.
 pub(super) fn time_left(quest: &Quest, times: u32, minutes: Option<u32>) -> Packet {
-    let packed = minutes.map_or(u32::MAX, |minutes| minutes << 20);
-    let time = ActiveQuest {
-        time_remain: Some(ServerTime { packed }),
+    let left = ActiveQuest {
+        time_remain: Some(minutes.map_or(QUEST_NO_TIME_LIMIT, time)),
         ..Default::default()
     };
-    change(quest, times, QUEST_HAS_TIME, time)
+    change(quest, times, QUEST_HAS_TIME, left)
+}
+
+/// So many `minutes`, less than a day, as [`ActiveQuest::time_remain`] has them.
+pub(super) fn time(minutes: u32) -> ServerTime {
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    ServerTime {
+        packed: hours << 15 | minutes << 20,
+    }
 }
 
 /// The `blocks` of the type `quest_type` changed for `quest`, which the character finished

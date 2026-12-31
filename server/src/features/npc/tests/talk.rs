@@ -148,7 +148,7 @@ fn an_npc_offers_its_trade_in_every_town() {
         ("NPC_SD_M_AREA_HORSE", false, &[0x01, 0x0B]),
         ("NPC_SD_T_AREA_GUILD2", false, &[0x01, 0x0F]),
         ("NPC_WC_GENARAL_SP", false, &[]),
-        ("NPC_CH_FORTRESS_SMITH1", false, &[]),
+        ("NPC_CH_FORTRESS_SMITH1", false, &[0x04, 0x1A]),
         ("NPC_WC_SPECIAL", true, &[0x01, 0x0C]),
         ("NPC_TD_THIEF_BUY", true, &[0x01, 0x0C, 0x0D]),
     ] {

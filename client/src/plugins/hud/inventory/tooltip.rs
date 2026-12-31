@@ -14,7 +14,6 @@
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui::UiTargetCamera;
-use bevy::window::PrimaryWindow;
 
 use packets::agent::character_data::{
     EquipmentData, InventoryItem, ItemTypeData, COS_STATE_DEAD, COS_STATE_NEVER_SUMMONED,
@@ -28,6 +27,7 @@ use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
 use crate::assets::FontAssets;
+use crate::features::devil_spirit::DEVIL_SPIRIT;
 use crate::plugins::hud::consignment::details::PointedGood;
 use crate::plugins::hud::cos::info::rent_text;
 use crate::plugins::hud::cos::state::CosState;
@@ -48,6 +48,9 @@ use crate::plugins::player::Player;
 use crate::plugins::textdata::{
     ClientCharacterData, ClientMagicOptions, ClientTextNames, ClientUiStrings, Tables,
 };
+
+mod devil_spirit;
+mod item_set;
 
 #[derive(Component)]
 pub struct InventoryTooltipRoot;
@@ -180,8 +183,6 @@ pub fn refresh_tooltip(
     let ui_strings = &tables.ui_strings;
     let item_data = &tables.item_data;
     let char_data = &tables.character_data;
-    let names = &tables.text_names;
-    let magic_options = &tables.magic_options;
     let own = inventories.single().ok();
     let item = own
         .filter(|_| state.open && state.drag.is_none())
@@ -236,7 +237,7 @@ pub fn refresh_tooltip(
         row.map(|row| equip_criteria(row, profile, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
-    let lines = match (item, &*hovered_store, &*pointed_good) {
+    let mut lines = match (item, &*hovered_store, &*pointed_good) {
         (Some(item), ..) => {
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
@@ -253,27 +254,11 @@ pub fn refresh_tooltip(
                     row.icon_path(),
                 );
             }
-            tooltip_lines(
-                item,
-                row,
-                &names,
-                &ui_strings,
-                &magic_options,
-                criteria(row),
-                pets,
-                reuse,
-            )
+            tooltip_lines(item, row, &tables, criteria(row), pets, reuse, inventory)
         }
         (None, StoreHover::Good { ref_id, prices }, _) => {
-            let mut lines = catalog_tooltip_lines(
-                *ref_id,
-                row,
-                &names,
-                criteria(row),
-                pets,
-                &ui_strings,
-                reuse,
-            );
+            let mut lines =
+                catalog_tooltip_lines(*ref_id, row, &tables, criteria(row), pets, reuse);
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
@@ -281,15 +266,9 @@ pub fn refresh_tooltip(
             lines.extend(price_lines);
             lines
         }
-        (None, _, PointedGood::Kind(ref_id)) => catalog_tooltip_lines(
-            *ref_id,
-            row,
-            &names,
-            criteria(row),
-            pets,
-            &ui_strings,
-            reuse,
-        ),
+        (None, _, PointedGood::Kind(ref_id)) => {
+            catalog_tooltip_lines(*ref_id, row, &tables, criteria(row), pets, reuse)
+        }
         (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
                 *visibility = Visibility::Hidden;
@@ -297,6 +276,8 @@ pub fn refresh_tooltip(
             return;
         }
     };
+    let of_its_set = row.and_then(|row| item_set::lines(row, inventory, &tables));
+    lines.extend(of_its_set.unwrap_or_default());
 
     let s = hud_scale();
     let mut root_commands = commands.entity(root);
@@ -337,13 +318,10 @@ pub fn refresh_tooltip(
 
 /// Follow the cursor while visible, clamped into the window.
 pub fn position_tooltip(
-    windows: Query<&Window, With<PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
     mut roots: Query<(&mut Node, &ComputedNode, &Visibility), With<InventoryTooltipRoot>>,
 ) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    let Some(cursor) = window.cursor_position() else {
+    let (Some(window), Some(cursor)) = (screen.size(), screen.cursor()) else {
         return;
     };
     for (mut node, computed, visibility) in roots.iter_mut() {
@@ -351,8 +329,8 @@ pub fn position_tooltip(
             continue;
         }
         let size = computed.size * computed.inverse_scale_factor;
-        let max_x = (window.width() - size.x - SCREEN_MARGIN).max(0.0);
-        let max_y = (window.height() - size.y - SCREEN_MARGIN).max(0.0);
+        let max_x = (window.x - size.x - SCREEN_MARGIN).max(0.0);
+        let max_y = (window.y - size.y - SCREEN_MARGIN).max(0.0);
         // prefer left of the cursor (the vanilla tooltip side for a
         // right-anchored window), fall back to the right
         let x = if cursor.x - size.x - CURSOR_OFFSET >= 0.0 {
@@ -681,30 +659,33 @@ fn monster_line(
     Some((format!("{label} : {name}"), TEXT_COLOR))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn tooltip_lines(
     item: &InventoryItem,
     row: Option<&ItemDataRow>,
-    names: &ClientTextNames,
-    ui_strings: &ClientUiStrings,
-    magic_options: &ClientMagicOptions,
+    tables: &Tables,
     criteria: EquipCriteria,
     pets: PetContext<'_>,
     reuse: Option<u64>,
+    own: &Inventory,
 ) -> Vec<(String, Color)> {
+    let (names, ui_strings) = (&tables.text_names, &tables.ui_strings);
     let mut lines: Vec<(String, Color)> = Vec::new();
 
+    let plus = match &item.data {
+        ItemTypeData::Equipment(eq) => eq.opt_level,
+        _ => 0,
+    };
     let base_name = row
-        .and_then(|row| row.name_key())
-        .and_then(|key| names.name(key))
+        .and_then(|row| {
+            let of_grade = devil_spirit::name(row, plus, names);
+            of_grade.or_else(|| names.name(row.name_key()?))
+        })
         .map(String::from)
         .or_else(|| row.map(|row| row.code_name().clone()))
         .unwrap_or_else(|| format!("Item #{}", item.ref_id));
-    let name = match &item.data {
-        ItemTypeData::Equipment(eq) if eq.opt_level > 0 => {
-            format!("{} (+{})", base_name, eq.opt_level)
-        }
-        _ => base_name,
+    let name = match plus {
+        0 => base_name,
+        _ => format!("{base_name} (+{plus})"),
     };
     // Name color precedence: gold for Seal-grade ("rare") items, else blue for
     // items carrying magic ("blue") options, else white.
@@ -735,8 +716,16 @@ fn tooltip_lines(
     lines.push((String::new(), TEXT_COLOR));
 
     match &item.data {
+        ItemTypeData::Equipment(_) if row.type_ids() == Some(DEVIL_SPIRIT) => {
+            lines.extend(devil_spirit::lines(item.ref_id, row, Some(item), tables));
+        }
         ItemTypeData::Equipment(eq) => {
-            equipment_lines(&mut lines, row, eq, magic_options, ui_strings)
+            let of_its_set = item_set::plus(item, row, own, tables);
+            let eq = EquipmentData {
+                opt_level: eq.opt_level.saturating_add(of_its_set),
+                ..eq.clone()
+            };
+            equipment_lines(&mut lines, row, &eq, &tables.magic_options, ui_strings)
         }
         ItemTypeData::Expendable { stack_count, .. }
         | ItemTypeData::TradeGood { stack_count, .. } => {
@@ -827,12 +816,12 @@ fn reuse_line(seconds: u64, ui_strings: &ClientUiStrings) -> (String, Color) {
 fn catalog_tooltip_lines(
     ref_id: u32,
     row: Option<&ItemDataRow>,
-    names: &ClientTextNames,
+    tables: &Tables,
     criteria: EquipCriteria,
     pets: PetContext<'_>,
-    ui_strings: &ClientUiStrings,
     reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
+    let (names, ui_strings) = (&tables.text_names, &tables.ui_strings);
     let mut lines: Vec<(String, Color)> = Vec::new();
 
     let name = row
@@ -866,6 +855,9 @@ fn catalog_tooltip_lines(
 
     let before_stats = lines.len();
     white_lines(&mut lines, row, (0, 0), None, ui_strings);
+    if row.type_ids() == Some(DEVIL_SPIRIT) {
+        lines.extend(devil_spirit::lines(ref_id, row, None, tables));
+    }
     lines.extend(mount_scroll_lines(row, pets, ui_strings));
     lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
     if lines.len() > before_stats {
@@ -968,29 +960,34 @@ fn equipment_lines(
     let most = max_durability(row, eq, magic_options);
     let durability = most.map(|most| (eq.durability, most));
     white_lines(lines, row, rolls, durability, ui_strings);
-    // Blue "magic options": one decoded line each, falling back to the raw id
-    // so an unmapped option is still visible rather than silently dropped.
-    //
-    // A drawback among them (`is_penalty`) is drawn in the warning red instead
-    // of the blue. Not-repairable items carry it next to a very large
-    // `MATTR_DUR` bonus, and in one uniform blue the block reads as all
-    // upside — which is precisely backwards for the one line that says the
-    // item is consumable in the long run.
-    for param in &eq.mag_params {
-        let (text, color) = match magic_options.get(param.kind) {
-            Some(info) => (
-                blue_line(info, param.value, ui_strings),
-                if info.is_penalty() {
-                    WARN_COLOR
-                } else {
-                    MAGIC_COLOR
-                },
-            ),
-            None => (format!("Magic option #{}", param.kind), MAGIC_COLOR),
-        };
-        lines.push((text, color));
-    }
+    lines.extend(blue_lines(eq, magic_options, ui_strings));
     lines.push((String::new(), TEXT_COLOR));
+}
+
+/// Blue "magic options": one decoded line each, falling back to the raw id
+/// so an unmapped option is still visible rather than silently dropped.
+///
+/// A drawback among them (`is_penalty`) is drawn in the warning red instead
+/// of the blue. Not-repairable items carry it next to a very large
+/// `MATTR_DUR` bonus, and in one uniform blue the block reads as all
+/// upside — which is precisely backwards for the one line that says the
+/// item is consumable in the long run.
+fn blue_lines(
+    eq: &EquipmentData,
+    magic_options: &ClientMagicOptions,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    let lines = eq.mag_params.iter().map(|param| {
+        let Some(info) = magic_options.get(param.kind) else {
+            return (format!("Magic option #{}", param.kind), MAGIC_COLOR);
+        };
+        let color = match info.is_penalty() {
+            true => WARN_COLOR,
+            false => MAGIC_COLOR,
+        };
+        (blue_line(info, param.value, ui_strings), color)
+    });
+    lines.collect()
 }
 
 /// The vanilla "Sort of item" label from the item's type ids.
@@ -1023,6 +1020,7 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
         (1, 5, 2) | (1, 12, 2) => "Necklace",
         (1, 5, 3) | (1, 12, 3) => "Ring",
         (1, 7, _) => "Job equipment",
+        (1, 14, _) => "Devil's Spirit",
         (1, _, _) => "Equipment",
         (2, 1, _) => "Pet",
         (2, _, _) => "Summon",

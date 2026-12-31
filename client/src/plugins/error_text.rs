@@ -110,7 +110,8 @@ pub struct ErrorRow {
 /// Category 1 — an item operation refused, by 0xB034 or, for a buy-back, by
 /// 0xB168, an item that is not used, by 0xB04C, and a trade between two players
 /// refused or called off, by 0xB081 to 0xB084 and 0x3088. The rows are the codes with
-/// a text that our server refuses with what this client can ask for. Our server's
+/// a text that our server refuses with what this client can ask for, and the codes of
+/// the job, the trade and the bag that the original has a text for. Our server's
 /// other codes (`0x0002`, `0x0004`, `0x0005`, `0x1806`, `0x1809`, `0x181B`,
 /// `0x181D`, `0x1824`, `0x182D`, `0x1842`, `0x1864`, `0x1869`, `0x18AB`, `0x1C0D`) have
 /// none in the original either [F OpenVSRO, e404152d5].
@@ -146,6 +147,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Not enough gold",
     },
     ErrorRow {
+        code: 0x1810,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_HIGHER_LEVEL_REQUIRED",
+        fallback: "The selected item cannot be equipped because the character's level is low.",
+    },
+    ErrorRow {
         code: 0x1812,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_LOCKED_BY_OTHER_ONE",
@@ -176,6 +183,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Which talisman is already registered",
     },
     ErrorRow {
+        code: 0x1819,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CAN_NOT_BE_MERGED",
+        fallback: "The selected item cannot be combined.",
+    },
+    ErrorRow {
+        code: 0x181A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_TARGET_ITEM_STOCK_FULL",
+        fallback: "Cannot combine the selected items because they are already combined.",
+    },
+    ErrorRow {
         code: 0x181E,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_BUSY",
@@ -188,10 +207,22 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "The trade cannot be made normally.",
     },
     ErrorRow {
+        code: 0x1820,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANNOT_DEAL_NORMALCY",
+        fallback: "The trade cannot be made normally.",
+    },
+    ErrorRow {
         code: 0x1821,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_TRADE_BAY_FULL",
         fallback: "Cannot add the selected item because the exchange window is full.",
+    },
+    ErrorRow {
+        code: 0x1822,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL_DEAL_CANCEL",
+        fallback: "Cannot trade because the inventory is full.",
     },
     ErrorRow {
         code: 0x1823,
@@ -204,6 +235,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_TIMEOUT",
         fallback: "Trade request is automatically canceled due to no response from the other player.",
+    },
+    ErrorRow {
+        code: 0x1827,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANNOT_FIND_TARGET",
+        fallback: "Cannot find the other player.",
     },
     ErrorRow {
         code: 0x1828,
@@ -236,6 +273,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot equip because of tribe difference.",
     },
     ErrorRow {
+        code: 0x1830,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_HIGHER_STRENGTH_REQUIRED",
+        fallback: "Cannot equip due to insufficient power.",
+    },
+    ErrorRow {
+        code: 0x1831,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_HIGHER_INTELLECT_REQUIRED",
+        fallback: "Cannot equip because of low intelligence.",
+    },
+    ErrorRow {
         code: 0x1832,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_MIX_EXCLUSIVE_ARMOR_TYPE",
@@ -246,6 +295,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_STORAGE_OPERATION_BLOCKED",
         fallback: "You are now in the state of being unable to move or trade items.",
+    },
+    ErrorRow {
+        code: 0x1835,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_CANT_USEITEM_WHILE_INTERACT",
+        fallback: "Cannot use item during trade or talking to NPC.",
     },
     ErrorRow {
         code: 0x1836,
@@ -282,6 +337,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANNOT_DEAL_AT_SHOP",
         fallback: "Cannot trade the selected item at the current shop.",
+    },
+    ErrorRow {
+        code: 0x183C,
+        shown: Shown::Both,
+        key: "UIIT_STT_RENT_EQ_ITEM_USED_ERORR",
+        fallback: "Not in use or time period is over.",
+    },
+    ErrorRow {
+        code: 0x183D,
+        shown: Shown::Both,
+        key: "UIIT_STT_RENT_EXP_ITEM_USED_ERORR",
+        fallback: "Not in use or time period is over.",
     },
     ErrorRow {
         code: 0x183E,
@@ -350,6 +417,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to buy from current level.",
     },
     ErrorRow {
+        code: 0x1850,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_YOU_CANT_DEAL_SPECIALTY",
+        fallback: "Cannot trade special products at the current shop.",
+    },
+    ErrorRow {
         code: 0x185A,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_HAVE_CART",
@@ -380,6 +453,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot teleport in the case of having already summoned a transport. (Can use a ferry)",
     },
     ErrorRow {
+        code: 0x185F,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
+    },
+    ErrorRow {
         code: 0x1860,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_ONLY_TRADER_CAN_BUY_SPECIALTY",
@@ -392,6 +471,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot obtain special products without a summoned transport.",
     },
     ErrorRow {
+        code: 0x1862,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_YOUR_CARAVAN_ISNT_OWNER_OF_THIS_SPECIALTY",
+        fallback: "Cannot obtain special products because nobody in this party posseses them.",
+    },
+    ErrorRow {
         code: 0x1863,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_YOU_ARENT_BUYER_OF_THIS_SPECIALTY",
@@ -402,6 +487,18 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_CANT_DEAL_SPECIALTY_SINCE_TOO_FAR_FROM_CART",
         fallback: "Cannot trade special products because you are too far from your transport.",
+    },
+    ErrorRow {
+        code: 0x1866,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_ALL_JOB_ACTIVATION_PROHIBITED",
+        fallback: "You are in penalty status, so you cannot activate the job till you pay the penalty.",
+    },
+    ErrorRow {
+        code: 0x1867,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CAN_ACTIVATE_ROBBER_ONLY",
+        fallback: "Can activate thief job only because you are in the wanted status.",
     },
     ErrorRow {
         code: 0x1868,
@@ -446,10 +543,28 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Cannot obtain the items that you bought in the thief status.",
     },
     ErrorRow {
+        code: 0x1870,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_JOBITEM_DETACH_COMPLETE",
+        fallback: "Cannot equip any job item for 10 minuites after unequipping it.",
+    },
+    ErrorRow {
         code: 0x1871,
         shown: Shown::Notice,
         key: "UIIT_MSG_CANNOT_BE_USED_ITEM_CART",
         fallback: "Cannot use without a transport.",
+    },
+    ErrorRow {
+        code: 0x1872,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_POSSESSION_LIMIT_EXCEEDED",
+        fallback: "Cannot have more than the number limit.",
+    },
+    ErrorRow {
+        code: 0x1873,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_TO_USE_ITEM_TARGET_MUSTBE_SELECTED",
+        fallback: "Cannot find target.",
     },
     ErrorRow {
         code: 0x1874,
@@ -480,6 +595,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_COS_CREATE_DUNGEON",
         fallback: "Cannot summon a vehicle to move or transport in the dungeon.",
+    },
+    ErrorRow {
+        code: 0x187A,
+        shown: Shown::Both,
+        key: "UIIT_MSG_COSPETERR_CANT_USEITEM",
+        fallback: "The item cannot be used at the moment.",
     },
     ErrorRow {
         code: 0x1880,
@@ -530,6 +651,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "To transgend your character, you must first unarm and empty your equipment and extended equipment slots(avatar slots).",
     },
     ErrorRow {
+        code: 0x1893,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_MAX_TRADING_LIMIT_EXCEEDED",
+        fallback: "Can only buy up to trade level 3 of special products on the current server.",
+    },
+    ErrorRow {
         code: 0x1894,
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_OVERLAP",
@@ -558,6 +685,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_JOBITEM_WEAR_ERR_PARTY",
         fallback: "Cannot equip/unequip job items during the party.",
+    },
+    ErrorRow {
+        code: 0x18A1,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_CHAO",
+        fallback: "Murderer status users cannot equip job items.",
     },
     ErrorRow {
         code: 0x18A2,
@@ -760,10 +893,22 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not allowed to use the items.",
     },
     ErrorRow {
+        code: 0x18D9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
         code: 0x18DA,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+    ErrorRow {
+        code: 0x18E1,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_FORTIN",
+        fallback: "The items are available only within the fortress.",
     },
     ErrorRow {
         code: 0x18E2,
@@ -790,6 +935,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not authorized.",
     },
     ErrorRow {
+        code: 0x18E7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
         code: 0x18E8,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTBUILD",
@@ -801,6 +952,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
         fallback:
             "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18EE,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SCROLL_FAIL",
+        fallback: "Unable to summon during fortress war.",
     },
     ErrorRow {
         code: 0x18EF,
@@ -867,7 +1024,8 @@ const NOT_TO_THE_ROC: &str =
 /// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
 /// the other side refuses. The rows are the codes with a text that the original
 /// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
-/// `0x1C0F`) have none in the original either.
+/// `0x1C0F`) have none in the original either. The row `0x1C17` is a job request that
+/// a quest blocks [F OpenVSRO, e404152d5].
 const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
         code: 0x0000,
@@ -928,6 +1086,12 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_INTERACTION_FAIL_MURDERER_CAN_USE_PORTAL_STRUCTURE",
         fallback: "Cannot teleport through the dimensional gate with murderer status.",
+    },
+    ErrorRow {
+        code: 0x1C17,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL__REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
     },
     ErrorRow {
         code: 0x1C18,
@@ -1047,8 +1211,8 @@ const INTERACTION: &[ErrorRow] = &[
 ];
 
 /// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
-/// the application for the war, of the tax, of the gates and of what is built and taken down; the
-/// codes of the other requests come with them.
+/// the application for the war, of the tax, of the gates, of what is built and taken down and of
+/// the cave; the codes of the other requests come with them.
 /// The original's server refuses a request that went to the wrong official with 0x283A, which
 /// the original's client has no text for [F OpenVSRO, e404152d5].
 const FORTRESS: &[ErrorRow] = &[
@@ -1075,6 +1239,12 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_MANAGER_TAX_ERROR_01",
         fallback: "Business relevant to tax is not allowed in this period.",
+    },
+    ErrorRow {
+        code: 0x2809,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_MANAGER_EMPLOY_DUPLICATE",
+        fallback: "The NPC has already been employed.",
     },
     ErrorRow {
         code: 0x280B,
@@ -1209,6 +1379,60 @@ const FORTRESS: &[ErrorRow] = &[
         fallback: "The action is not allowed during the fortress war.",
     },
     ErrorRow {
+        code: 0x280A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_01",
+        fallback: "Production (training) of the items is already under progress.",
+    },
+    ErrorRow {
+        code: 0x280E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_ERROR_GUILD_LEVEL_UP_GP_DEFICIT",
+        fallback: "Cannot promote the guild due to insufficient GP.",
+    },
+    ErrorRow {
+        code: 0x2816,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_02",
+        fallback: "You applied too many number of the items for production/training.",
+    },
+    ErrorRow {
+        code: 0x2817,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x2819,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_03",
+        fallback: "There is no item under production.",
+    },
+    ErrorRow {
+        code: 0x281A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_04",
+        fallback: "Production of the item has not been completed.",
+    },
+    ErrorRow {
+        code: 0x281B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_05",
+        fallback: "You applied too many number of the items for acquiring.",
+    },
+    ErrorRow {
+        code: 0x281C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_INVENTORY_FULL",
+        fallback: "The inventory is full.",
+    },
+    ErrorRow {
+        code: 0x281D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SMITH_PRODUCT_ERROR_06",
+        fallback: "You have failed to receive the items.",
+    },
+    ErrorRow {
         code: 0x281E,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
@@ -1316,6 +1540,66 @@ const FORTRESS: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL4",
         fallback: "Upgrade is allowed only when the structures are in normal conditions.",
     },
+    ErrorRow {
+        code: 0x2842,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_FOUND_DUNGEON",
+        fallback: "The fortress instance dungeon information could not be found.",
+    },
+    ErrorRow {
+        code: 0x2843,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_CANT_CREATE_DUNGEON_BY_MAX_COUNT",
+        fallback: "The Cave of Discipline can no longer be generated.",
+    },
+    ErrorRow {
+        code: 0x2844,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_ALREADY_CREATED_DUNGEON",
+        fallback: "The Cave of Discipline has already been generated.",
+    },
+    ErrorRow {
+        code: 0x2845,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_FAILED_CREATE_DUNGEON",
+        fallback: "You have failed to generate the Cave of Discipline.",
+    },
+    ErrorRow {
+        code: 0x2846,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_FAILED_ENTRY_DUNGEON",
+        fallback: "You have failed to enter the Cave of Discipline.",
+    },
+    ErrorRow {
+        code: 0x2847,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_CREATED_DUNGEON",
+        fallback: "The Cave of Discipline has not yet been generated.",
+    },
+    ErrorRow {
+        code: 0x2848,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_IMPOSSIBLE_ENTRY_DUNGEON",
+        fallback: "Cannot enter the Cave of Discipline.",
+    },
+    ErrorRow {
+        code: 0x2849,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_IMPOSSIBLE_ENTRY_DUNGEON_BY_FULL",
+        fallback: "The Cave of Discipline is full.",
+    },
+    ErrorRow {
+        code: 0x284A,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_TIMEDELAY_COOL_TIME",
+        fallback: "Still have time to reuse the skill.",
+    },
+    ErrorRow {
+        code: 0x284B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORTRESS_ERR_NOT_CREATED_TIME_DUNGEON",
+        fallback: "You cannot generate the Cave of Discipline at this time.",
+    },
 ];
 
 /// Category 31 — the way back to the fortress that the guild holds, refused by 0xB05D. The
@@ -1339,6 +1623,12 @@ const FORTRESS_RETURN: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_PORTALSTONE_FAIL_01",
         fallback: "Cannot to return to the fortress yet.",
+    },
+    ErrorRow {
+        code: 0x7C09,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
     },
 ];
 
@@ -1471,6 +1761,12 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
         fallback: "Can only be used within music play area.",
+    },
+    ErrorRow {
+        code: 0x3033,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_MONSTER_CLASS",
+        fallback: "The skill can be used on general monsters.",
     },
     ErrorRow {
         code: 0x303C,
@@ -2201,6 +2497,12 @@ const GUILD: &[ErrorRow] = &[
         fallback: "The behavior is not allowed.",
     },
     ErrorRow {
+        code: 0x4C7A,
+        shown: Shown::Both,
+        key: "UIIT_MGS_ARENA_ERR_FREQUEST_WAR_IN_BATTLE_ARENA",
+        fallback: "Unable to register for guild war while in the Battle Arena.",
+    },
+    ErrorRow {
         code: 0x5008,
         shown: Shown::Line,
         key: "UIIT_MSG_MRELEASEERR_NOTVOTING",
@@ -2501,8 +2803,11 @@ const NOTICE: &[ErrorRow] = &[
 ];
 
 /// Category 24 — what the master of a job guild refuses, by 0xB0E1, 0xB0E2, 0xB0E3, 0xB0E5
-/// and 0xB0E6. Our server's `OTHER_GUILD`, `NO_JOB` and `NO_REWARD`, which this client never
-/// asks for, have no text in the original either [F OpenVSRO, e404152d5].
+/// and 0xB0E6, and the job's other refusals: a teleport with a transport (`0x4810`), a job
+/// request that a quest blocks (`0x4817`), the thieves' town for another job (`0x4818`)
+/// and a job suit without a guild (`0x4821`). Our server's `OTHER_GUILD`, `NO_JOB` and
+/// `NO_REWARD`, which this client never asks for, have no text in the original either
+/// [F OpenVSRO, e404152d5].
 const JOB: &[ErrorRow] = &[
     ErrorRow {
         code: job_error::NOT_NEAR,
@@ -2517,6 +2822,24 @@ const JOB: &[ErrorRow] = &[
         fallback: "Not enough gold",
     },
     ErrorRow {
+        code: 0x4810,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL_CANT_USE_TELEPORT_WITH_TRADECART",
+        fallback: "Cannot teleport while utilizing a transport.",
+    },
+    ErrorRow {
+        code: 0x4817,
+        shown: Shown::Both,
+        key: "UIIT_MSG_INTERACTION_FAIL__REQUESTED_JOB_BLOCKED_BY_QUEST",
+        fallback: "The requested order cannot be carried out.",
+    },
+    ErrorRow {
+        code: 0x4818,
+        shown: Shown::Both,
+        key: "UIIT_INTERACTION_FAIL_ONLY_ROBBER_CAN_TELEPORT_TO_THIEFDEN",
+        fallback: "Only players with the thief job or no job at all can be teleported to the thieves' town.",
+    },
+    ErrorRow {
         code: job_error::LEVEL_TOO_LOW,
         shown: Shown::Line,
         key: "UIIT_MSG_JOBGUILD_JOIN_ERR_LEVEL",
@@ -2527,6 +2850,12 @@ const JOB: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_JOBGUILD_JOIN_ERR_OVERLAP",
         fallback: "Can only join one job league.",
+    },
+    ErrorRow {
+        code: 0x4821,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBITEM_WEAR_ERR_NOGUILD",
+        fallback: "You have not joined a job league yet.",
     },
     ErrorRow {
         code: job_error::IN_SUIT,

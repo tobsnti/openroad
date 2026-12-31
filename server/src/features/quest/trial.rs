@@ -69,6 +69,18 @@ fn of(world: &World, id: u32) -> Trial {
     trial.expect("they went there for it").1.clone()
 }
 
+/// For how many milliseconds a monster stands still in a snare that the character `uid` laid with
+/// `skill`, if an NPC handed that over for a trial which the character has not passed yet.
+pub(super) fn stands(world: &World, uid: u32, skill: u32) -> Option<u32> {
+    let refdata = world.refdata();
+    journal::open(world, uid).find_map(|(_, goal)| {
+        let trial = goal.trial()?;
+        let mut items = trial.takes.iter();
+        let lays = items.any(|(item, _)| refdata.skill_of_item(*item) == Some(skill));
+        (lays && trial.stands > 0).then_some(trial.stands)
+    })
+}
+
 /// The world of `trial`, if the user's data has it.
 pub(super) fn place(world: &World, trial: &Trial) -> Option<u16> {
     let mut worlds = world.refdata().worlds.iter();

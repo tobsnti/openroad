@@ -11,11 +11,11 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use crate::boosts::Boosts;
+use crate::boosts::{Boosts, Value};
 use crate::durability::set_wear;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
-    against, arena, armed, attack, cancel, cast, lair, learn, over, MANGNYANG,
+    against, arena, armed, attack, cancel, cast, lair, learn, learn_one, over, MANGNYANG,
 };
 use crate::features::testing::{
     arrive, character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
@@ -26,7 +26,9 @@ use crate::values::{self, maxima};
 use crate::world::{Event, Reason, SessionId, World};
 
 mod earned;
+mod feed;
 mod ground;
+mod hidden;
 mod music;
 mod others;
 mod passive;
@@ -36,8 +38,8 @@ mod scroll;
 /// imbues SKILL_CH_FIRE_GIGONGTA_A_01 and _A_07 and SKILL_CH_COLD_GIGONGTA_A_01;
 /// the protections SKILL_CH_COLD_GANGGI_A_01 and SKILL_CH_FIRE_GANGGI_A_01, which
 /// run for 21 days; SKILL_CH_SPEAR_SPIN_A_01 and SKILL_EU_ROG_DAGGERA_SPEED_A_01,
-/// which run for 15 s; SKILL_EU_WARLOCK_SOULA_RETURN_A_01, with a parameter
-/// that is not known here (`'dmgr'`); the heal SKILL_CH_WATER_SELFHEAL_A_01; and
+/// which run for 15 s; SKILL_EU_WARLOCK_SOULA_RETURN_A_01, here with a parameter
+/// that is not known (`'bldr'`); the heal SKILL_CH_WATER_SELFHEAL_A_01; and
 /// an attack, SKILL_CH_SWORD_SMASH_A_01.
 const SKILLS: &str = "\
     124 271 1 1 0 0 5000 1 52 dura 5000 att 8 100 16 26 100 bu 30 25 1 getv 1296122196\n\
@@ -47,7 +49,7 @@ const SKILLS: &str = "\
     133 280 1 2 1000 1000 5000 3 137 cbuf dura -1875767296 dura 1814400000 defp 0 6 0\n\
     44 199 1 2 0 0 60000 335544401 20 dura 15000 defp 0 37 0\n\
     9834 628 1 1 0 0 120000 78 30 dura 15000 hst2 48\n\
-    11110 711 1 2 0 1166 120000 91 230 dura 45000 dmgr 35 30 30 150 reqi 6 10\n\
+    11110 711 1 2 0 1166 120000 91 230 dura 45000 bldr 35 30 30 reqi 6 10\n\
     143 290 1 2 1 1000 2100 0 16 heal 89 0 0 0\n\
     3 3 1 2 411 1022 3000 33554432 19 att 5 143 15 18 143";
 
@@ -404,6 +406,36 @@ fn a_buff_adds_to_its_casters_values_until_it_ends() {
     };
     assert_eq!(*with, boosted);
     assert!(!opcodes(&frames(&mut world, b)).contains(&0x303D));
+}
+
+/// SKILL_EU_WARRIOR_FRENZYA_HEALTH_A_01 and SKILL_EU_ROG_BOWP_MAD_BOW_UP_A_01, here without
+/// their weapons: the first gives 583 HP for 35 % of the damage, and says of a threat what only
+/// an attack is asked for [F OpenVSRO, e404152d5]. The second costs half of the HP.
+#[test]
+fn a_buff_costs_its_caster_a_part_of_its_values() {
+    let costly = [
+        "8452 538 1 2 500 1166 120000 44 52 dura 900000 hpi 583 0 tnt2 0 300 \
+         pmdg 900000 35 35 2",
+        "9501 609 1 2 0 1166 20000 73 52 dura 900000 dru 75 0 apau 18 0 \
+         pmhp 900000 0 50 2 pmdp 900000 40 0 2",
+    ];
+    let mut refdata = arena(MANGNYANG);
+    let hero = Character {
+        skills: costly
+            .map(|line| learn_one(&mut refdata, line, false))
+            .into(),
+        mp: 239,
+        ..character("Hero", 969.0, 1419.0)
+    };
+    let (mut world, s, uid, _) = against(refdata, hero);
+    let mut with = |skill| {
+        send(&mut world, s, cast(skill));
+        steps(&mut world, 60);
+        let boosts = world.boosts(uid);
+        let (hp, _) = maxima(&world.player(uid).unwrap().character, &boosts);
+        (hp, boosts.on(Value::Dealt, 100.0))
+    };
+    assert_eq!([with(8452), with(9501)], [(822, 65.0), (411, 65.0)]);
 }
 
 /// The rogue's speed (`'hst2' 48`) makes its caster 48 % faster for its 15 s.

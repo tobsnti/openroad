@@ -27,6 +27,10 @@ pub trait WindowSpec: Send + Sync + 'static {
     const REGISTER: Option<&'static str> = None;
     /// What the window's place counts from.
     const PLACE: WindowPlace = WindowPlace::Design;
+    /// How long the window fades in and out where the original fades it itself:
+    /// it does so whatever [`WindowFades`](crate::windows::WindowFades) says, and
+    /// keeps its size.
+    const FADE_SECS: Option<f32> = None;
     /// The feature's model; a window has no view type of its own.
     type Zustand: Resource;
     /// Pure: reads only `z`, writes only `b`.

@@ -51,7 +51,7 @@ use bevy::picking::hover::Hovered;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
-use bevy::window::PrimaryWindow;
+use sro_ui::screen::UiScreen;
 
 use crate::assets::FontAssets;
 use crate::core::keys::{FixedKey, FixedKeys};
@@ -605,11 +605,11 @@ fn slot_places(screen_height: f32, pitch: f32) -> [(f32, f32); QUICK_PARTY_ROWS]
 /// Set the slots where the screen and the option for the icons have them.
 pub fn place_quick_party_slots(
     options: Res<GameOptions>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    screen: UiScreen,
     boards: Query<&QuickPartyRoot>,
     mut slots: Query<(&QuickPartySlot, &mut Node)>,
 ) {
-    let (Ok(window), Ok(&QuickPartyRoot(s))) = (windows.single(), boards.single()) else {
+    let (Some(size), Ok(&QuickPartyRoot(s))) = (screen.size(), boards.single()) else {
         return;
     };
     let pitch = if toggle_on(&options, BUFFS_OPTION) {
@@ -617,7 +617,7 @@ pub fn place_quick_party_slots(
     } else {
         PITCH_PLAIN
     };
-    let places = slot_places(window.height() / s, pitch);
+    let places = slot_places(size.y / s, pitch);
     for (slot, mut node) in &mut slots {
         let (left, top) = places[slot.0];
         let (left, top) = (px(left * s), px(top * s));
@@ -1036,6 +1036,8 @@ impl Plugin for QuickPartyPlugin {
 mod tests {
     use super::*;
     use crate::plugins::skills::status::BuffInstance;
+    use bevy::ui::UiScale;
+    use bevy::window::PrimaryWindow;
     use packets::agent::party::PartyMemberCore;
     use packets::agent::prelude::{Ailment, BadStatus};
 
@@ -1217,6 +1219,7 @@ mod tests {
     fn the_switch_decides_on_the_icons_and_the_room_for_them() {
         let mut world = World::new();
         seat_the_party(&mut world);
+        world.init_resource::<UiScale>();
         world.spawn((Window::default(), PrimaryWindow));
         world.spawn(QuickPartyRoot(1.0));
         let under_bert = world.spawn((QuickPartySlot(1), Node::default())).id();

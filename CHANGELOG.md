@@ -3,6 +3,24 @@
 One entry for each merge to `main`, the newest first. The pull request has the details,
 in German.
 
+## 2026-12-31 · [#610](https://github.com/tobsnti/openroad/pull/610) Taxes and upgrades of a fortress, scenes, and snow on the roofs
+
+- **Fortress war:** the towns pay taxes to their fortress; the master sets the rate and takes the gold. A guild
+  upgrades and repairs its fortress on a plan of it. Who kills in the war rises in rank and has its blessing. A winch
+  opens and closes a gate, and you can hide your friends or your enemies.
+- **Quests:** 458 of them. Ten scenes tell them like small films. A snare catches ghosts, one ghost waits in a world of
+  its own, the berserk has levels, some quests let you choose the reward, and NPCs say something as you pass.
+- **Jobs:** the war for the shrines has its window and signs. The job guilds and the traders give errands, one button
+  sells all that a transport carries, and in the suit of a job your alias stands everywhere.
+- **Fights:** an ordinary shot has its arrow, an ordinary blow its cut. Monsters strengthen each other, turn on the next
+  who hits them, and come back sooner where many hunt. Jars in the tomb burst with a curse or a blessing.
+- **Items and companions:** potions and scrolls have to wait, and a clock runs on their picture. The devil spirit runs
+  out and can be extended. A pet appears with light and sound, and the pets of others can be hidden.
+- **World:** snow and the light of the day lie on roofs and paving, too. Water at its highest setting is drawn anew,
+  effects are as large as in the original, and the flare of the sun is back. Music fades from one area to the next.
+- **Windows:** they fade in and out, if you like. VSync and antialiasing apply at once, the video tab has new rows, and
+  names hang over the heads of giants, too, and only near you.
+
 ## 2026-12-30 · [#606](https://github.com/tobsnti/openroad/pull/606) Fortresses on a timetable, crests, snow that stays, and feasts of the year
 
 - **Fortress war:** the master of a guild signs it up at the official of the fortress, to attack or to defend, and

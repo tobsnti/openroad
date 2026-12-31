@@ -134,6 +134,11 @@ pub enum SpawnKind {
         state: u16,
         guild: Option<(u32, String)>,
     },
+    /// A guard, a monster or a flag that a guild has put into a fortress, with the number and the
+    /// name of that guild, which are 0 and empty without one [F OpenVSRO, e404152d5].
+    Guard {
+        guild: (u32, String),
+    },
     /// What a skill leaves on the ground, a trap or a circle; its `ref_id` is
     /// [`NO_MODEL`]. The original writes 0x54 as `unknown` [F OpenVSRO, e404152d5],
     /// its meaning is [U].
@@ -186,8 +191,9 @@ pub struct PlayerBytes {
     /// How long the change of its cape still takes, 0 for no change
     /// [F OpenVSRO, e404152d5].
     pub outfit_seconds: u8,
-    /// The record's last byte.
-    pub tail: u8,
+    /// The [`ArenaSide::byte`](crate::agent::barena::ArenaSide::byte) of the team it fights in
+    /// [F OpenVSRO, e404152d5].
+    pub team: u8,
 }
 
 /// The mask a player wears [V original handler]: its ref id and, when the
@@ -383,6 +389,8 @@ pub enum RefType {
     SiegeStructure {
         command_post: bool,
     },
+    /// What a guild has put into a fortress (characterdata `1/2/4/tid4`).
+    Guard,
     /// Not found in any table — record layout unknown, so the batch must stop.
     Unknown,
 }
@@ -689,6 +697,12 @@ fn parse_spawn_record(r: &mut Reader, resolver: &impl RefResolver) -> Option<Spa
         RefType::SiegeStructure { command_post } => {
             parse_siege_structure(r, ref_id, command_post, resolver)
         }
+        RefType::Guard => {
+            let npc = parse_character(r, ref_id, None, resolver)?;
+            let guild = (r.u32()?, r.string()?);
+            let kind = SpawnKind::Guard { guild };
+            Some(SpawnedEntity { kind, ..npc })
+        }
         RefType::Unknown => None,
     }
 }
@@ -824,7 +838,7 @@ fn parse_player(r: &mut Reader, ref_id: u32, resolver: &impl RefResolver) -> Opt
         None
     };
     bytes.outfit_seconds = r.u8()?;
-    bytes.tail = r.u8()?;
+    bytes.team = r.u8()?;
 
     Some(SpawnedEntity {
         ref_id,
@@ -2047,6 +2061,28 @@ mod test {
         assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(raw));
     }
 
+    /// Witness: the writer of the original's server and the reader of its client
+    /// [F OpenVSRO, e404152d5].
+    #[test]
+    fn reads_and_writes_the_guards_of_a_fortress() {
+        const GUARD: u32 = 19210;
+        let npc = |body: Body, uid| {
+            let body = body.u32(GUARD).u32(uid);
+            body.pos_move_state(0x60A8, 1.0, 2.0, 3.0, 0).u8(0)
+        };
+        let khans = npc(Body::default(), 11).u32(7).string("Khan");
+        let raw = npc(khans, 12).u32(0).string("").0;
+        let res = resolver(&[(GUARD, RefType::Guard)]);
+        let parsed = parse_group_spawn(&raw, true, 2, &res);
+        assert_eq!(parsed.end, raw.len());
+        let kinds: Vec<_> = parsed.spawns.iter().map(|s| s.kind.clone()).collect();
+        let of = |number, name: &str| SpawnKind::Guard {
+            guild: (number, name.to_owned()),
+        };
+        assert_eq!(kinds, [of(7, "Khan"), of(0, "")]);
+        assert_eq!(write_group_spawn(&parsed.spawns, &res), Some(raw));
+    }
+
     /// The shared NPC head of a COS record (uid + position/movement/state +
     /// empty talk block), ready for the kind-specific owner tail.
     fn cos_head(ref_id: u32, uid: u32) -> Body {
@@ -2356,7 +2392,7 @@ mod test {
             before_mode: 11,
             trade_stage: 12,
             outfit_seconds: 28,
-            tail: 29,
+            team: 29,
         };
         let player = SpawnKind::Player {
             equipment: vec![(SWORD, 7)],

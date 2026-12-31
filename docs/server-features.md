@@ -302,10 +302,12 @@ a module that name the character (`REFERENCES characters`) have to go in the fun
 that is left the store refuses the change set, and the server ends
 (`server/src/features/lobby/mod.rs`).
 
-`member_class` says what a character is in a group that it has to leave before it can be deleted,
-by its `id`: 0 nothing, 1 a member, 2 who leads it. The lobby shows it in its list and refuses to
-delete whoever is in one (`server/src/features/guild/leave.rs`,
-`server/src/features/academy/roster.rs`).
+`member_class` says what a character is in a guild, an academy or a party, by its `id`: 0 nothing,
+1 a member, 2 who leads it. The lobby shows it in its list for a guild and an academy, and refuses
+to delete whoever is in one (`server/src/features/guild/leave.rs`,
+`server/src/features/academy/roster.rs`). A party keeps nobody from being deleted. The arena asks
+who leads one, as only that character may register it
+(`server/src/features/arena/battle/entry.rs`).
 
 A character need not be in the game to be found by its name: `World::character_named` gives its
 `id` until it is erased. The lobby goes by it, so that no name is given twice
@@ -358,10 +360,13 @@ of the EXP each of them has, for a feature that gives EXP to something of theirs
 
 Who is an enemy of whom is asked of the world too: `r.foes(cause, foes)` and `world.foes(a, b)`.
 Each module that has a strife says who is in it and who is whose enemy there: the war for a fortress
-(`server/src/features/siege/war.rs`), the capes (`server/src/features/capes/mod.rs`), the job suits,
-a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and two guilds at
-war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do not share the
-strife. Of all that two share only the strongest counts, in this order. Who is on one side in it is
+(`server/src/features/siege/war.rs`), the matches of two teams
+(`server/src/features/arena/matches/fight.rs`), the capes (`server/src/features/capes/mod.rs`), the
+job suits, a thief's against a trader's and a hunter's (`server/src/features/jobs/rival.rs`), and
+two guilds at war (`server/src/features/guild/war/fight.rs`). `foes` gives `None` for two that do
+not share the strife. Of all that two share only the strongest counts, in this order. The matches
+and the capes have the same `cause`, free battle. There the module that registers first counts, so
+`arena` stands before `capes` in `server/src/features/mod.rs`. Who is on one side in it is
 not attacked, and two whose own strongest strifes differ do not help each other outside of a party
 (`world.shuns(a, b)`), as one in a suit and one without. `cause` is what one dies of by the other,
 as 0x3011 calls it, and what `on_death` gets.
@@ -376,7 +381,8 @@ from a place says so with `r.bars_gate(barred)`: no teleporter sends it to that 
 (`server/src/features/jobs/den.rs`). One that keeps it from changing the suit of its job says so
 with `r.bars_suit(barred)`, as a party does (`server/src/features/party/mod.rs`). What the user's
 data asks of who goes there (`LinkRestriction`: a level, an item, no suit, no transport) comes on
-top, and is checked in `server/src/features/travel/teleport.rs`.
+top, and is checked in `server/src/features/travel/teleport.rs`. One that keeps it out of the
+matches of two teams says so with `r.bars_match(barred)`, as a cape does, and a war of its guild.
 
 ### The structures of a fortress
 
@@ -409,8 +415,23 @@ do at any time by that plan. The admin command `war <minutes>` begins a war at o
 The guild that holds a fortress has the taxes of its town (`siege/taxes.rs`). Its master sets them
 from -20 to 20 percent and takes out what came in, at the manager and after the war (Saturday from
 20:05 to Sunday 12:00 UTC by the plan, or `taxes <on|off>`). Whoever sells something for gold asks
-`World::tax` for what comes on top of a price and brings it in with `World::take_tax`. The module
-that has the fortresses answers with `r.fortress_tax(percent, income)`.
+`World::tax` for what comes on top of a price and brings it in with `World::take_tax`.
+
+The war aide, the smith and the trainer in a fortress work only for the guild that holds it, and
+once its master has hired them at the manager (`siege/helpers.rs`). `talk::options_for` says what an
+NPC offers a character, and asks `World::serves` for it. The module that has the fortresses
+answers with `r.fortress_npcs(percent, income, serves)`.
+
+That guild also opens the cave of the fortress at the manager, twice a day (`siege/cave.rs`). It is a
+copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of the guild or of its
+union goes in pays gold and points of the own guild once for each time that the cave is open.
+
+It posts guards in the fortress too, outside of a war (`siege/guards.rs`). Each is a monster with a
+`guard`. It stays over a restart, and in the war it goes for whoever may strike it. What a guild
+puts there in the war goes again after a while (`siege/flags.rs`): the monster of a tablet, and a
+flag, which takes no skill and helps its guild. A defensive position helps the guild that holds the
+fortress. For that help a skill object lies there (`siege/auras.rs`), like the ground buff of a
+player, but for one guild only.
 
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
@@ -442,6 +463,8 @@ mission <number> <uid>
 scene <uid> <name> <seconds>
 berserk <uid> <level>
 penalty <account> <login|trade|speech> <minutes> [<reason>]
+arena <random|party|guild|job> [now]
+flagwar [now]
 ```
 
 `notice` is read by everyone in the game, as a game master's notice is.
@@ -499,6 +522,10 @@ takes it away with 0.
 - `world.silenced(uid)` is for words that come along with something else. The stall opens with a
   title of the server's then (`server/src/features/stall/owner.rs`).
 - The sentences lie in the table `sentences` and outlast the process.
+
+`arena` opens a round of that kind of the Battle Arena outside its hours, and `flagwar` one of
+Capture the Flag. With `now` the round that is open takes no more players, and its teams come in a
+minute later.
 
 ## The sale of the special goods
 
@@ -570,6 +597,48 @@ like those of the sale above: 30 minutes of notice, then a shrine is open until 
   `r.on_shrine_points(credit)` gets the points of a quest that is paid,
   `r.on_shrine_quest(show_sign)` is called when a character took such a quest or has it no more,
   and `r.shrine_quest(has)` says whether it has one. Who has one cannot leave its guild (0x482E).
+
+## The Battle Arena and Capture the Flag
+
+In both games two teams meet in a copy of a world of their own. They are one feature with three
+parts, `server/src/features/arena/`:
+
+- `battle/` is the Battle Arena. `server/data/arena_rounds.tsv` says when a round of each kind
+  opens every day, in UTC. The teams are drawn by lot, or they are two parties, two guilds, or the
+  two sides of the jobs. Players register at the Arena Manager (`entry.rs`). Then the teams are
+  made up of characters of about the same level (`teams.rs`), and each two of them have an arena
+  (`game.rs`). There are two games. In one they get points for monsters and for each other. In the
+  other a flag on a flagpole of a team is a thousand points, and a foe that fell is one. At the end
+  there are Arena Coins (`reward.rs`).
+- `flag_war/` is Capture the Flag, every two hours and from level 20 on. The team wins whose
+  flagpole has the flag at the end.
+- `matches/` is what both have in common: who is in a match and in which team, who is a foe of whom
+  there, and where those who fell come back (`fight.rs`). The flags are there too: the flagpoles,
+  who carries a flag, and the one on the ground (`flags.rs`). It knows nothing of rounds or rewards.
+  Where the flagpoles stand is in `flag_war/game.rs` for Capture the Flag, and for the Battle Arena
+  in the user's `refgameworldnpc.tsv` (`server/src/arena.rs`).
+
+A game of two teams more has its own rounds and `Rules`, and uses three functions of `matches`:
+`open` takes a copy of the world for the two teams, `gather` brings them there, and `close` sends
+everybody back to where it was.
+
+What the arena has to know of the other features they say through the registrar:
+
+- `r.bars_match(barred)` keeps a character out of a match as long as it is at something else that
+  is a fight: it wears a cape (`server/src/features/capes/mod.rs`), or its guild is at war
+  (`server/src/features/guild/war/mod.rs`). It hears that it is busy.
+- `r.on_draft(hook)` is called before a character comes into a match in a team that was drawn. That
+  is how it leaves its party (`server/src/features/party/leave.rs`).
+- The buff of who carries a flag is one of `r.earned_buffs(skills, earned)`. That is looked at once
+  a second, so the buff comes and goes up to a second after the flag.
+
+What who is in a match may not do meanwhile stands in `bars.rs` alone: the registrar asks there
+before the handler of such a request (`r.bars_request`). `refdata.is_arena(layer)` says whether a
+place is in the Battle Arena.
+
+Nothing of a round is stored. A restart of the server ends the matches, and who was in one is back
+where it came from. The worlds are those of the user's data (`docs/shard-export.md`). Without them
+no round opens.
 
 ## Items for a quest or an event
 
@@ -713,17 +782,19 @@ To give another quest that asks for one of these:
 5. Fill the column of whatever the texts have wrong. The head of each file says how.
 6. Play the quest from its offer to its reward.
 
-Only what a character did for a quest is stored: its kills, and to whom it went. How far a quest is
-follows from that and from the items in the bag (`Journal::counts` in `journal.rs`), so there is no
-second place that could disagree. `news.rs` has what the client is told when that changes, and
-`matter` in `talk.rs` says what an NPC has to do with a quest of a character: the topic of its talk
-and what it says follow from it.
+Only what a character did for a quest is stored: its kills, to whom it went, and the minutes that it
+has left. How far a quest is follows from that and from the items in the bag (`Journal::counts` in
+`journal.rs`), so there is no second place that could disagree. `news.rs` has what the client is
+told when that changes, and `matter` in `talk.rs` says what an NPC has to do with a quest of a
+character: the topic of its talk and what it says follow from it.
 
 A kill counts for the character whose last hit it was (`hunt.rs`). Whether it was an ordinary
 monster, a champion or a giant matters only where the list tells them apart. Without the tables of
 [shard-export.md](shard-export.md) no champion comes up, and such a quest is not given. What a quest
 asks for falls from its monsters (`gather.rs`), for the same character and only as long as it needs
-more. How often is our own choice (`CHANCE`). The NPC takes every piece of it before it pays.
+more. `server/data/quest_drops.tsv` says how often, where the number of the original is known. For
+the others it is our own choice (`CHANCE`). A monster drops one thing for a quest at most, unless
+that list says otherwise. The NPC takes every piece of it before it pays.
 
 The quests of the job guilds hunt in the shrines of Egypt. "All Monsters in the Shrine" are those
 that the user's data puts there (`gameworld::SHRINES`). Where the description names members of the
@@ -770,6 +841,9 @@ dead, or when the character still lives when the time is up. Whoever dies there 
 again. Without the tables of the worlds ([shard-export.md](shard-export.md)) such a quest is not
 given.
 
+For some trials the NPC hands over snares. Who steps into one there is not caught: it stands still
+for a while (`stands` in `quest_trials.tsv`), and the snare is gone.
+
 If the strong monster is a ghost (`calm` in `quest_trials.tsv`), the character has to kill it in
 Berserk. It has something else then instead of what the NPC handed over with the quest. Who kills it
 without Berserk, or still waits when the time is up, can ask the NPC again. The client plays a scene
@@ -785,7 +859,8 @@ each other, both in berserk and both with a level (`features/berserk/united.rs`)
 Some pieces come only of a tool (`tools.rs`): an item that monsters drop or that the NPC hands over
 with the quest, and that the character uses. It gives a piece, at once or after a time that the
 client shows as a bar (0x30DA) and the player can stop (0x70DB), or it calls the monsters that have
-the piece. The player reads why it cannot be used: at another place, or with all the pieces in the
+the piece. Some work on a monster that the character has selected, and not at a place. The player
+reads why it cannot be used: at another place, on another monster, or with all the pieces in the
 bag. The tool is gone when it is used, unless the NPC hands it over only once.
 
 A tool can be a snare (`snare.rs`): its skill names the monsters that it is for (`qest`). It lies
@@ -819,7 +894,24 @@ quest. Some NPCs offer a quest with other words to a character who has done it b
 
 Some quests come after others (`Quest::after`). An NPC offers one of them as soon as the character
 has done every quest before it. Such a quest can ask for more of what the one before it asked for:
-then it has no item of its own.
+then it has no item of its own. Where the user's files are wrong about what comes before,
+`quest_takers.tsv` has it (`after`), also how often one has to be done or that one has to be closed.
+
+The player can answer some offers with more than yes and no. `server/data/quest_answers.tsv` has
+what the character says, what the NPC says to that, and which quest it closes to the character. If
+that is the one offered, the answer is a no. With any other it is a yes, and of two ways that a
+chain can go the character has chosen one. A quest that is closed counts as given up.
+
+For some quests a character has only so many minutes (`hours.rs`, `server/data/quest_times.tsv`).
+They pass while it is in the world, and its client is told every ten how many are left (0x30D5).
+Then the quest goes like one that the character gave up, and the player reads why. With one quest
+the time starts with the piece that it asks for, which is worth nothing when it is over. Who has
+such a piece must walk: no gate building, return scroll or call takes the character away, only a
+ferryman does. The quest module says so (`r.must_walk`), and others ask `world.must_walk(uid)`.
+
+The same list has the quests that are given only by day or only by night, by the clock of the world,
+and only to so many characters each time. Who gives one up leaves its place to another. The places
+are not stored: they are all free when the server starts.
 
 ## What a character rides
 
@@ -927,6 +1019,12 @@ the name. That is how a gate takes it on (`server/src/features/travel/gates.rs`)
 A character sees what it could walk straight up to. An attack on anything else is refused
 (0xB070 `02 10 30`, `sees` in `server/src/features/combat/attack.rs`). A monster strikes through
 a wall, as in the original.
+
+A skill may bring who casts it to another place (`AttackSkill::leaps`): to one on the ground that
+the client asks for, or up to the target it charges at. `end` in
+`server/src/features/combat/leap.rs` says where that is: no further than the skill reaches, and
+before the first wall or shut gate on the way. A charge hits before it brings anyone there. So it
+is told in one frame, and what follows from the hit comes after the new place.
 
 A dungeon may have floors above each other. Nobody goes for, hits or picks up what is on
 another one than its own (`on_one_floor` in `server/src/walk.rs`). Everybody is still shown it.
@@ -1078,6 +1176,17 @@ a character wears gives. So nothing has to be taken back in the second when it e
 - `server/src/features/spirit` awakens a spirit, makes its time longer with another item, and
   tells who wears one that is over (0x3078).
 - One that sleeps cannot be put on, and one that is awake is neither traded nor sold at a stall.
+
+### The sets of items
+
+Who wears several pieces of a set gets more out of them. Nothing of that is kept:
+`server/src/sets.rs` counts the worn pieces of each set whenever the values of a character are
+asked for.
+
+- `RefData::set` has what a set gives from how many pieces on (`sro_textdata::setitem`). Those of
+  degree 11 raise the plus with which their own pieces count, and from four on those of armor
+  are against nine states too. The sets of weapons, of shields and of the Roc give nothing.
+- `makeitem 25445 1` to `makeitem 25450 1` make such a set of armor.
 
 ## A worn slot that is a module's
 

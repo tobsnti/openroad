@@ -74,8 +74,15 @@ pub struct BuffInstance {
     /// The skill it was cast from, which a request to end it names. The
     /// codename does not tell: all levels of a skill share it.
     pub skill_id: Option<u32>,
-    /// Whom the entity holds with its end of a link (0xB0BE).
-    pub partner: Option<String>,
+    /// What the entity holds with its end of a link (0xB0BE).
+    pub partner: Option<Partner>,
+}
+
+/// What a link holds: a character, or a trap, which has no name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Partner {
+    pub uid: u32,
+    pub name: String,
 }
 
 /// An entity's active buffs: the local player's and, online, every networked
@@ -217,7 +224,7 @@ pub(crate) fn spawn_buff_auras(
 }
 
 /// One phase of a buff, and what it spawned. Only loops last.
-pub(super) fn spawn_buff_phase(
+pub(crate) fn spawn_buff_phase(
     entry: &SkillEntry,
     phase: EffectPhase,
     wrapper: Entity,
@@ -403,6 +410,19 @@ fn buff_secs(row: &SkillDataRow) -> f32 {
         .map_or(PERMANENT_BUFF_SECS, buff_timer_secs)
 }
 
+/// How much longer than its row says a buff of `row` lasts, by a passive skill of who has it.
+/// 0xB0BD has that in `fields`, behind the byte that an aura has [F OpenVSRO, e404152d5].
+fn longer_ms(row: &SkillDataRow, fields: &[u8]) -> u32 {
+    let named = ["RPBU", "STDU", "DTDR"]
+        .iter()
+        .any(|name| row.carries(name));
+    let from = usize::from(row.param("efta").is_some());
+    let number = fields.get(from..).and_then(|fields| fields.first_chunk());
+    number
+        .filter(|_| named)
+        .map_or(0, |ms| u32::from_le_bytes(*ms))
+}
+
 /// 0xB0BD/0xB072/0x3206 — server-driven buff add, remove and remaining time
 /// (the join-time auto-buffs and every networked cast's authoritative buff
 /// state). Network adds also
@@ -476,17 +496,19 @@ pub fn apply_network_buffs(
     let mut adopt = |owner: Entity,
                      skill_id: u32,
                      instance_id: u32,
-                     partner: Option<&str>,
-                     begins: bool| {
+                     partner: Option<Partner>,
+                     begins: bool,
+                     fields: &[u8]| {
         let row = skill_data.get(&(skill_id as i32));
         let (Some(row), Some(look)) = (row, skill_data.look(skill_id)) else {
             debug!("skills: buff add for unknown skill {skill_id}");
             return;
         };
         // 0xB0BD carries no duration of its own, but its 0x3206 may have come with it.
+        let longer = longer_ms(row, fields) as f32 / 1000.0;
         let duration = wire_remaining
             .remove(&instance_id)
-            .map_or_else(|| buff_secs(row), buff_timer_secs);
+            .map_or_else(|| buff_secs(row) + longer, buff_timer_secs);
         let mut codename = look.to_string();
         if partner.is_some() {
             codename = format!("{codename} {instance_id}");
@@ -539,7 +561,7 @@ pub fn apply_network_buffs(
                 icon: row.icon_path(),
                 instance_id: Some(instance_id),
                 skill_id: Some(skill_id),
-                partner: partner.map(str::to_string),
+                partner,
             },
         );
     };
@@ -550,28 +572,34 @@ pub fn apply_network_buffs(
             debug!("skills: buff add for unknown uid {}", add.unique_id);
             continue;
         };
-        adopt(owner, add.ref_skill_id, add.buff_instance_id, None, true);
+        let (skill, instance) = (add.ref_skill_id, add.buff_instance_id);
+        adopt(owner, skill, instance, None, true, &add.skill_fields);
     }
     for link in links.read() {
         if let Ok(owner) = player.single() {
-            let partner = Some(link.partner_name.as_str());
+            let partner = Some(Partner {
+                uid: link.partner,
+                name: link.partner_name.clone(),
+            });
             adopt(
                 owner,
                 link.ref_skill_id,
                 link.buff_instance_id,
                 partner,
                 true,
+                &[],
             );
         }
     }
     // Buffs an entity already carries when it comes into view arrive in its
     // spawn record, not as 0xB0BD, and join the same live list. The record does
-    // not say how long they still run, so the full authored 'dura' bounds each
+    // not say how long they still run, so each shows the full authored 'dura'
     // until its 0xB072. Their beginning is over: only the loop shows, and is
     // heard [F OpenVSRO, e404152d5].
     for (owner, remote) in spawned.iter() {
         for buff in &remote.0 {
-            adopt(owner, buff.ref_skill_id, buff.buff_instance_id, None, false);
+            let (skill, instance) = (buff.ref_skill_id, buff.buff_instance_id);
+            adopt(owner, skill, instance, None, false, &[]);
         }
     }
     // Whatever is left names a buff that was added in an earlier frame. No
@@ -651,11 +679,14 @@ pub fn cancel_buff(active: &mut ActiveBuffs, codename: &str, commands: &mut Comm
     true
 }
 
-/// Tick buffs; despawn loop effects when one expires.
+/// Tick buffs; despawn loop effects when one expires. What the server began it ends, too
+/// (0xB072): how long one lasts that a spawn record named, nobody else knows
+/// [F OpenVSRO, e404152d5].
 pub fn expire_buffs(time: Res<Time>, mut buffs: Query<&mut ActiveBuffs>, mut commands: Commands) {
     for mut active in buffs.iter_mut() {
         active.0.retain_mut(|buff| {
-            if !buff.timer.tick(time.delta()).just_finished() {
+            let is_over = buff.timer.tick(time.delta()).just_finished();
+            if !is_over || buff.instance_id.is_some() {
                 return true;
             }
             info!("skills: buff {} expired", buff.codename);
@@ -798,12 +829,13 @@ mod tests {
     use super::*;
     use crate::assets::bsr::resource::SroResource;
     use crate::assets::efp::JMXVEFF;
-    use crate::assets::textdata::test_row;
+    use crate::assets::textdata::{test_row, test_skill};
     use crate::plugins::net::entities::{NetworkEntities, NetworkId, RemoteBuffs};
     use crate::plugins::textdata::ClientSkillEffects;
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::character_data::ActiveBuff;
     use packets::agent::prelude::{BuffAdd, BuffRemove, LinkAdd};
+    use std::time::Duration;
 
     /// A balloon of the item mall, which is a model, and the glow of a power on a weapon.
     #[test]
@@ -961,6 +993,35 @@ mod tests {
         assert_eq!(secs(["1869506150", "5000", "63"]), PERMANENT_BUFF_SECS);
     }
 
+    /// A rogue who learned to hide for longer does, which the server says with the buff: 60
+    /// seconds and 24. Then he is hidden until the server ends it.
+    #[test]
+    fn a_buff_lasts_as_long_as_the_server_says() {
+        let mut app = app_holding(None);
+        let rows = [(9374, test_skill(9374, "dura 60000 getv STDU"))];
+        app.world_mut()
+            .resource_mut::<crate::plugins::textdata::Tables>()
+            .skill_data = crate::plugins::textdata::ClientSkillData::from_rows(rows);
+        let rogue = (NetworkId(7), ActiveBuffs::default());
+        let rogue = app.world_mut().spawn(rogue).id();
+        app.world_mut().write_message(BuffAdd {
+            unique_id: 7,
+            ref_skill_id: 9374,
+            buff_instance_id: CAPTURED_INSTANCE,
+            skill_fields: 24_000u32.to_le_bytes().to_vec().into(),
+        });
+        app.update();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs(83));
+        app.insert_resource(time);
+        let mut left = || {
+            app.world_mut().run_system_once(expire_buffs).unwrap();
+            let buffs = app.world().get::<ActiveBuffs>(rogue).unwrap();
+            buffs.0[0].timer.remaining_secs()
+        };
+        assert_eq!([left(), left()], [1.0, 0.0]);
+    }
+
     /// The levels of a skill are one buff to the board: it is the one the server
     /// named last, by its instance and its skill.
     #[test]
@@ -1023,7 +1084,7 @@ mod tests {
         app.update();
         let partners = |app: &App| {
             let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
-            Vec::from_iter(buffs.map(|b| b.partner.clone().unwrap()))
+            Vec::from_iter(buffs.map(|b| b.partner.as_ref().unwrap().name.clone()))
         };
         assert_eq!(partners(&app), ["Near", "Third"]);
         app.world_mut().write_message(BuffRemove {

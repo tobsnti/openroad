@@ -1,4 +1,7 @@
 pub mod academy;
+pub mod arena;
+pub mod cave;
+pub mod flag_war;
 pub mod former_jobs;
 pub mod guild;
 pub mod guild_level;
@@ -8,6 +11,7 @@ pub mod job_alias;
 pub mod mercenaries;
 pub mod model;
 pub mod ranking;
+pub mod staff;
 pub mod taxes;
 pub mod trade_info;
 pub mod ui;
@@ -26,6 +30,8 @@ impl Plugin for NpcDialogPlugin {
             .init_resource::<crate::plugins::net::job::OwnTrade>()
             .init_resource::<crate::plugins::hud::shrine_war::GateUsers>()
             .init_resource::<winch::WinchGate>()
+            .init_resource::<arena::ArenaManager>()
+            .init_resource::<flag_war::FlagWarHost>()
             .init_resource::<taxes::NpcTax>()
             .add_message::<model::OpenStore>()
             .add_message::<model::OpenStorage>()
@@ -33,6 +39,8 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<model::OpenConsignment>()
             .add_message::<model::OpenGrant>()
             .add_message::<academy::FoundAcademy>()
+            .add_message::<arena::ChooseArena>()
+            .add_message::<flag_war::ChooseFlagWar>()
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
@@ -69,6 +77,7 @@ impl Plugin for NpcDialogPlugin {
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
                         winch::end_with_the_gate,
+                        staff::show_page,
                     )
                         .chain(),
                     (

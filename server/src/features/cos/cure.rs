@@ -49,15 +49,7 @@ fn may_heal(world: &World, uid: u32, ref_id: u32, target: u32) -> Result<(), u16
 fn heal(world: &mut World, uid: u32, ref_id: u32, target: u32) {
     waits::begin(world, uid, POTION, 1_100);
     let healed = combat::potion_hp(world, uid, ref_id);
-    if let Some(pet) = world.companion_mut(target) {
-        pet.hp = pet.data.max_hp.min(pet.hp + healed);
-    } else {
-        let mount = world.mount(uid).expect("it was asked for");
-        let row = world.refdata().mount(mount.ref_id);
-        let max = row.expect("a mount has its row").max_hp;
-        world.mount_mut(uid).expect("just seen").hp = max.min(mount.hp + healed);
-    }
-    combat::tell_hp(world, target, combat::SOURCE_POTION);
+    combat::mend(world, target, healed, combat::SOURCE_POTION);
 }
 
 /// Whether the character `uid` can give the COS `target` a pill. It need not wait for the

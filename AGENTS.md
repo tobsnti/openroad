@@ -36,17 +36,23 @@
 - **Every system under `client/src/plugins/net/**` must run without the HUD.** The headless
   netcheck harness builds `MinimalPlugins + NetworkCorePlugin` and registers no HUD
   resources, and Bevy does not skip a system whose `Res`/`ResMut` is missing — it fails
-  parameter validation and panics the schedule, killing the process before login. So a net
+  parameter validation and panics, which ends the netcheck and fails a test. The game
+  itself logs the failure once and goes on (`client/src/error_handler.rs`). So a net
   system that wants a HUD resource takes it as `Option<Res<_>>` and degrades (log instead of
   chat line), or the reporting moves into a HUD system behind a message. Registering the HUD
   resource in the harness is the wrong fix: it drags HUD state into something that
   deliberately has none, and only postpones the failure to the next HUD access.
-- `make ci` **builds and unit-tests; it never starts the app.** Two whole failure classes are
-  therefore invisible to it: missing-resource parameter-validation panics, and plugin/system
-  tuples that outgrow the arity Bevy implements (`Plugins` stops at 15 — a 16th entry makes
-  the *whole* nested tuple fail the trait, and the error names no type at all). Before merging
-  a change that touches systems, resources or a plugin registry, run the 40-second smoke:
+- `make ci` **starts the app headless, but without game data and without a login.** Its
+  tests tick the client's plugins at the loading step (`app_start.rs`), open each HUD window
+  in `GameWorld` (`window_smoke.rs`) and run the net core without the HUD; a system that runs
+  there and wants a resource nobody registered fails the test, naming the system. A plugin or
+  system tuple past Bevy's arity (`Plugins` stops at 15) breaks the build, with an error that
+  names no type. No test logs the client in: before merging a change to the net layer or the
+  login/join path, run the 40-second smoke against your local server:
   `NETCHECK=1 cargo run -p client` (add `NETCHECK_ACTIONS=1` for the action path).
+  Game-world systems outside the HUD and the features run in neither; to run them, log in
+  with `make run intro` against your local server (`make run world` is an offline sandbox,
+  not `GameWorld`) and read the log, which names each failing system once.
 
 ## Build and test loop
 A cold build of this workspace is long (about 20 min for `make ci` on 4 cores), and every

@@ -22,6 +22,7 @@ use crate::assets::textdata::skilleffect::{
     slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission, SkillEntry,
 };
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
+use crate::plugins::combat::leap::is_leap;
 use crate::plugins::combat::{
     ActiveAttack, AttackOrder, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
 };
@@ -490,8 +491,29 @@ impl SkillSwingTimings {
 /// that never happened — which is exactly what a precondition-gated skill
 /// (one needing a knocked-down target, say) looked like: a phantom swing, then
 /// nothing. Consumed by `player::cancel_swings`.
+///
+/// Written as well when a cast comes to nothing on the way ([`BrokenCasts`]).
 #[derive(Message)]
 pub struct CancelSwing(pub Entity);
+
+/// Stops the swing of a cast that the server broke off (0xB071 `02`), say because its target
+/// died: the clip blends out within 0.2 s, what the caster held of the skill goes, and what was
+/// yet to come of it does not `[F OpenVSRO, e404152d5]`.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct BrokenCasts<'w> {
+    pending: ResMut<'w, PendingSwings>,
+    running: ResMut<'w, RunningSwings>,
+    cancels: MessageWriter<'w, CancelSwing>,
+}
+
+impl BrokenCasts<'_> {
+    /// Stops the cast `instance` of `skill_id`, but nothing else that the caster does by now.
+    pub fn stop(&mut self, instance: u32, caster: Entity, skill_id: u32, now: f64) {
+        if !self.pending.forget(instance) && self.running.breaks_off(caster, skill_id, now) {
+            self.cancels.write(CancelSwing(caster));
+        }
+    }
+}
 
 /// Server-driven swings waiting for the caster's current cast to finish.
 ///
@@ -551,6 +573,17 @@ impl PendingSwings {
         queue
             .queued
             .push_back((swing, now + MAX_SWING_QUEUE_LAG_SECS));
+    }
+
+    /// Drops the swing of the cast `instance` if it still waits, and says whether it did.
+    fn forget(&mut self, instance: u32) -> bool {
+        self.casters.values_mut().any(|queue| {
+            let waiting = queue.queued.len();
+            queue
+                .queued
+                .retain(|(swing, _)| swing.instance != Some(instance));
+            queue.queued.len() < waiting
+        })
     }
 
     /// Take the swings that may begin (`is_free`), plus any that
@@ -712,6 +745,18 @@ impl RunningSwings {
         self.0.get(&swing.owner).is_some_and(|running| {
             running.codename == swing.codename && swing.skill_id <= running.segment
         })
+    }
+
+    /// Forgets the clip of `owner` if it still plays `skill_id`, and says whether it did.
+    fn breaks_off(&mut self, owner: Entity, skill_id: u32, now: f64) -> bool {
+        let plays = self
+            .0
+            .get(&owner)
+            .is_some_and(|running| running.segment == Some(skill_id) && now < running.ends_at);
+        if plays {
+            self.0.remove(&owner);
+        }
+        plays
     }
 
     /// Claim `hits` hit events for a continuation of `codename` on `owner`,
@@ -1270,6 +1315,8 @@ pub fn dispatch_casts(
                         request.skill_id
                     );
                 } else if !slot.occupied()
+                    // Where a leap goes the server alone says.
+                    && !row.is_some_and(is_leap)
                     && within_cast_range(
                         caster,
                         wire_target,
@@ -2091,6 +2138,45 @@ mod tests {
         );
     }
 
+    /// The server breaks off a cast, and what its caster did before or does by now goes on.
+    #[test]
+    fn a_broken_cast_stops_only_its_own_swing() {
+        let mut world = World::new();
+        world.init_resource::<PendingSwings>();
+        world.init_resource::<RunningSwings>();
+        world.init_resource::<Messages<CancelSwing>>();
+        let caster = world.spawn_empty().id();
+        let (timing, name) = (timing_with_hits(0.0, &[]), "SPELL".to_owned());
+        let mut running = world.resource_mut::<RunningSwings>();
+        running.begin(caster, Some(7), name, timing, 2.0);
+        let waits = SkillSwing {
+            instance: Some(2),
+            ..OnlineSwingSpec::default().by(caster, 7, None)
+        };
+        let mut pending = world.resource_mut::<PendingSwings>();
+        pending.offer(waits, 0.0);
+
+        let mut stops = |instance, skill_id, now| {
+            let breaks =
+                move |mut broken: BrokenCasts| broken.stop(instance, caster, skill_id, now);
+            world.run_system_once(breaks).unwrap();
+            let stopped = world
+                .resource_mut::<Messages<CancelSwing>>()
+                .drain()
+                .count();
+            let waiting = world.resource::<PendingSwings>().casters[&caster]
+                .queued
+                .len();
+            (stopped, waiting)
+        };
+        assert_eq!(stops(1, 6, 0.5), (0, 1));
+        assert_eq!(stops(1, 7, 2.5), (0, 1));
+        // The one that still waits for the body never begins.
+        assert_eq!(stops(2, 7, 0.5), (0, 0));
+        assert_eq!(stops(1, 7, 0.5), (1, 0));
+        assert_eq!(stops(1, 7, 0.5), (0, 0));
+    }
+
     /// A refusal retracts the swing it refused — and ONLY that one.
     ///
     /// `cancel_swings` stops whatever clip the body is currently playing, so a
@@ -2409,6 +2495,38 @@ mod tests {
         assert!(app.world().resource::<Messages<SkillSwing>>().is_empty());
     }
 
+    /// A cast shows as soon as its key is pressed, but not a leap, as only the server says where
+    /// that goes.
+    #[test]
+    fn a_leap_shows_nothing_before_the_server_answers() {
+        let letters = |key: &str| key.bytes().fold(0, |n, b| n << 8 | u32::from(b));
+        for (key, shows) in [
+            ("att", true),
+            ("tele", false),
+            ("tel2", false),
+            ("tel3", false),
+        ] {
+            let mut columns = vec![String::from("0"); 119];
+            columns[5] = "LOOK".into();
+            columns[8] = "2".into(); // castable
+            columns[69] = letters(key).to_string();
+            let mut app = cast_app([columns]);
+            let mut look = [""; 27];
+            (look[0], look[2], look[9]) = ("1", "LOOK", "ANI_SKILL_1");
+            let sheet = format!("#section\tskillaniset2\n{}", look.join("\t"));
+            app.world_mut().resource_mut::<Tables>().skill_effects =
+                ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+            app.world_mut().write_message(CastRequest {
+                skill_id: 1,
+                target: None,
+            });
+            app.update();
+
+            let swings = app.world().resource::<Messages<SkillSwing>>();
+            assert_eq!(!swings.is_empty(), shows, "{key}");
+        }
+    }
+
     /// An attack goes to a monster, but not to a player that did nothing.
     #[test]
     fn an_attack_spares_who_is_no_foe() {
@@ -2432,8 +2550,16 @@ mod tests {
     fn a_skill_that_helps_others_goes_to_a_player() {
         let mut world = World::new();
         let [caster, player, monster] = std::array::from_fn(|_| world.spawn_empty().id());
-        for (own, otherwise) in [("1", Some(caster)), ("0", None)] {
-            let row = skill_row(aid_columns(own));
+        // One that names foes too, but does them no harm.
+        let mut link = aid_columns("0");
+        (link[29], link[30]) = ("1".into(), "1".into());
+        link[69] = u32::from_be_bytes(*b"lkdh").to_string();
+        for (columns, otherwise) in [
+            (aid_columns("1"), Some(caster)),
+            (aid_columns("0"), None),
+            (link, None),
+        ] {
+            let row = skill_row(columns);
             let targets = [Some(player), Some(monster), Some(caster), None]
                 .map(|selected| wire_target(&row, selected, |e| e == player, Some(caster)));
             assert_eq!(targets, [Some(player), otherwise, otherwise, otherwise]);

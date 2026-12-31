@@ -8,6 +8,47 @@ use std::ops::Deref;
 
 use crate::{LoadError, Row, Table};
 
+/// The id of the first European player model; the 26 follow without a gap, the 13 men
+/// before the 13 women [F go-sro-framework@aaac1e2, _RefObjCommon.csv:14877-14902].
+const EUROPEAN_FIRST_ID: u32 = 14875;
+
+/// Sex and class of the 26 European player models, in id order, as `CHAR_EU_<sex>_<class>`.
+const EUROPEAN_PLAYERS: [(&str, &str); 26] = [
+    ("MAN", "NOBLE"),
+    ("MAN", "EXORCIST"),
+    ("MAN", "NECROMENCER"),
+    ("MAN", "MERCHANT"),
+    ("MAN", "PRIEST"),
+    ("MAN", "KNIGHT"),
+    ("MAN", "WARRIOR"),
+    ("MAN", "GLADIATOR"),
+    ("MAN", "BARBARIAN"),
+    ("MAN", "ADVENTURER"),
+    ("MAN", "ANGEL"),
+    ("MAN", "DEVIL"),
+    ("MAN", "WEREWOLF"),
+    ("WOMAN", "NOBLE"),
+    ("WOMAN", "WITCH"),
+    ("WOMAN", "SUMMONER"),
+    ("WOMAN", "MERCHANT"),
+    ("WOMAN", "ORACLE"),
+    ("WOMAN", "CRUSADER"),
+    ("WOMAN", "AMAZONESS"),
+    ("WOMAN", "KNIGHT"),
+    ("WOMAN", "ADVENTURER"),
+    ("WOMAN", "GLADIATOR"),
+    ("WOMAN", "ANGEL"),
+    ("WOMAN", "DEVIL"),
+    ("WOMAN", "SUCCUBUS"),
+];
+
+/// The ids of `usableresobjiddata.txt` (two columns: service, id), the models and items
+/// the character-creation screen may use. Lines that are no two numbers are skipped.
+pub fn parse_usable_ids(content: &str) -> Vec<u32> {
+    let id = |line: &str| line.split_whitespace().nth(1)?.parse().ok();
+    content.lines().filter_map(id).collect()
+}
+
 #[cfg_attr(feature = "bevy", derive(Asset, TypePath))]
 #[derive(Debug, Clone)]
 pub struct CharacterData(pub HashMap<i32, CharacterDataRow>);
@@ -19,6 +60,51 @@ impl CharacterData {
         Ok(Self(
             rows.into_iter().map(|row| (row.id as i32, row)).collect(),
         ))
+    }
+
+    /// Adds the European player rows that the data announces but does not carry.
+    ///
+    /// The idea: the player's `usableresobjiddata.txt` calls ids 14875..=14900 creatable
+    /// (the original's character-creation list), yet a PK2 such as the Evolin one has no
+    /// `characterdata` row for them. Each missing row is the Chinese player row of the
+    /// same sex, with only the columns that differ for Europe changed: id, code name,
+    /// country and model path. Present rows are never touched. Returns the rows added.
+    ///
+    /// Not copied: the nine EU `DefaultSkill` ids, the `CreepType` of 14893 and the last
+    /// column; nothing in this repository reads them.
+    /// Source: [F go-sro-framework@aaac1e2, docs/db/table_data/_RefObjCommon.csv:14877-14902]
+    /// (DBAD) for id -> code name and for which columns differ from China; the ids
+    /// themselves are in the player's own `usableresobjiddata.txt`.
+    pub fn fill_european_players(&mut self, usable_ids: &[u32]) -> usize {
+        let template = |prefix: &str| {
+            self.values()
+                .filter(|row| row.code_name.starts_with(prefix))
+                .min_by_key(|row| row.id)
+                .cloned()
+        };
+        let (man, woman) = (template("CHAR_CH_MAN_"), template("CHAR_CH_WOMAN_"));
+        let mut added = 0;
+        for (index, (sex, class)) in EUROPEAN_PLAYERS.iter().enumerate() {
+            let id = EUROPEAN_FIRST_ID + index as u32;
+            let (Some(template), true) = (
+                if *sex == "MAN" { &man } else { &woman },
+                usable_ids.contains(&id) && !self.contains_key(&(id as i32)),
+            ) else {
+                continue;
+            };
+            let mut row = template.clone();
+            row.id = id;
+            row.code_name = format!("CHAR_EU_{sex}_{class}");
+            row.country = 1;
+            row.resource_path = format!(
+                "char\\europe\\europe{}_{}.bsr",
+                sex.to_lowercase(),
+                class.to_lowercase()
+            );
+            self.0.insert(id as i32, row);
+            added += 1;
+        }
+        added
     }
 
     /// The path of a creature's model: its own ([`CharacterDataRow::resource_path`]), or that of
@@ -228,6 +314,17 @@ pub enum StructureKind {
     Defence,
     CommandPost,
     Barricade,
+}
+
+/// What a guild can put into a fortress that it holds or attacks [V PK2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardKind {
+    /// `COS_GUARD_*`: it stays until it dies or its guild sends it away.
+    Guard,
+    /// `STRUCTURE_*_FLAG`: only in a war and not for long.
+    Flag,
+    /// `MOB_FW_*`: only in a war, for longer.
+    Monster,
 }
 
 /// What the structure of a fortress costs its guild [V PK2]. What the columns mean is
@@ -498,6 +595,17 @@ impl CharacterDataRow {
             (1, 2, 5, 4) => Some(StructureKind::Defence),
             (1, 2, 5, 5) => Some(StructureKind::CommandPost),
             (1, 2, 5, 6) => Some(StructureKind::Barricade),
+            _ => None,
+        }
+    }
+
+    /// What the row is that a guild can put into a fortress (`TID1/2/3 == 1/2/4`). The two kinds
+    /// of guards differ in nothing here.
+    pub fn guard_kind(&self) -> Option<GuardKind> {
+        match self.type_ids()? {
+            (1, 2, 4, 1 | 4) => Some(GuardKind::Guard),
+            (1, 2, 4, 2) => Some(GuardKind::Flag),
+            (1, 2, 4, 3) => Some(GuardKind::Monster),
             _ => None,
         }
     }
@@ -788,6 +896,18 @@ mod test {
     }
 
     #[test]
+    fn a_guild_puts_guards_monsters_and_flags_into_a_fortress() {
+        let kind = |tid3, tid4| typed_row((1, 2, tid3, tid4)).guard_kind();
+        assert_eq!(
+            [1, 4].map(|tid4| kind(4, tid4)),
+            [Some(GuardKind::Guard); 2]
+        );
+        assert_eq!(kind(4, 2), Some(GuardKind::Flag));
+        assert_eq!(kind(4, 3), Some(GuardKind::Monster));
+        assert_eq!([kind(3, 1), kind(4, 5)], [None; 2]);
+    }
+
+    #[test]
     fn speeds_and_inventory_read_their_columns() {
         // COS_T_HORSE1-shaped row: walk 24 / run 48 / cargo 33 / vehicle 1.
         let mut fields = zeros();
@@ -871,5 +991,73 @@ mod test {
         fields[23] = "0".into();
         let costs = parse_row(fields).structure_costs().expect("it is a gate");
         assert_eq!(costs.revive, None);
+    }
+
+    /// A Chinese player row of the given sex and id, as far as the fill reads it.
+    fn chinese(id: u32, name: &str) -> CharacterDataRow {
+        let mut fields = zeros();
+        fields[1] = id.to_string();
+        fields[2] = name.to_string();
+        fields[52] = r"char\china\chinaman_x.bsr".to_string();
+        parse_row(fields)
+    }
+
+    fn chinese_players() -> CharacterData {
+        CharacterData(
+            [
+                (1907, chinese(1907, "CHAR_CH_MAN_WARRIOR")),
+                (1908, chinese(1908, "CHAR_CH_MAN_ROGUE")),
+                (1920, chinese(1920, "CHAR_CH_WOMAN_WARRIOR")),
+            ]
+            .into(),
+        )
+    }
+
+    #[test]
+    fn the_announced_european_players_get_the_row_of_their_sex() {
+        let mut data = chinese_players();
+        assert_eq!(data.fill_european_players(&[14875, 14888, 14889]), 3);
+        let man = &data[&14875];
+        assert_eq!(man.code_name(), "CHAR_EU_MAN_NOBLE");
+        assert_eq!(man.country(), Some(1));
+        assert_eq!(
+            man.resource_path().as_deref(),
+            Some("data://res/char/europe/europeman_noble.bsr")
+        );
+        assert_eq!(data[&14888].code_name(), "CHAR_EU_WOMAN_NOBLE");
+        assert_eq!(data[&14889].code_name(), "CHAR_EU_WOMAN_WITCH");
+        assert!(
+            !data.contains_key(&14876),
+            "an id the data does not announce stays out"
+        );
+    }
+
+    #[test]
+    fn a_row_the_data_has_is_left_alone() {
+        let mut data = chinese_players();
+        data.0.insert(14875, chinese(14875, "CHAR_EU_MAN_NOBLE"));
+        assert_eq!(data.fill_european_players(&[14875]), 0);
+        assert_eq!(data[&14875].country(), Some(0));
+    }
+
+    #[test]
+    fn without_a_chinese_row_of_the_sex_nothing_is_made() {
+        let mut data = CharacterData(HashMap::new());
+        assert_eq!(data.fill_european_players(&[14875, 14888]), 0);
+    }
+
+    #[test]
+    fn the_usable_ids_are_the_second_column() {
+        assert_eq!(
+            parse_usable_ids("1\t14875\n1\t14876\r\nx\ty\n\n"),
+            [14875, 14876]
+        );
+    }
+
+    #[test]
+    fn the_european_names_are_26_and_in_id_order() {
+        assert_eq!(EUROPEAN_PLAYERS.len(), 26);
+        assert_eq!(EUROPEAN_PLAYERS[12], ("MAN", "WEREWOLF"));
+        assert_eq!(EUROPEAN_PLAYERS[13], ("WOMAN", "NOBLE"));
     }
 }

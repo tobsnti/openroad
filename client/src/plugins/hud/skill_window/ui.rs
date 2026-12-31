@@ -42,6 +42,7 @@ use sro_textdata::media_path;
 use crate::assets::resinfo::interface_text::{font_index_px, InterfaceTextAsset, Value};
 use crate::assets::textdata::skilldata::SkillData;
 use crate::assets::FontAssets;
+use crate::features::devil_spirit::skills::SpiritSkill;
 use crate::features::missions::{self, Missions};
 use crate::plugins::hud::academy::points as academy_points;
 use crate::plugins::hud::character_info::model::PlayerStats;
@@ -1930,7 +1931,7 @@ pub fn update_skill_tooltip(
     book: Res<SkillBook>,
     (progress, stats): (Res<PlayerProgress>, Res<PlayerStats>),
     fonts: Res<FontAssets>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    screen: sro_ui::screen::UiScreen,
     mut roots: Query<(&mut Node, &ComputedNode), With<SkillTooltipRoot>>,
     mut title: Query<&mut Text, (With<SkillTooltipTitle>, Without<SkillTooltipDesc>)>,
     mut desc: Query<
@@ -1953,6 +1954,7 @@ pub fn update_skill_tooltip(
         reqs,
         ub_cells,
         ub_special,
+        spirit_skills,
         quickslots,
         buff_icons,
         others,
@@ -1966,6 +1968,7 @@ pub fn update_skill_tooltip(
         Query<Entity, With<SkillTooltipReqs>>,
         Query<(&UbSlotCell, &Hovered)>,
         Query<&Hovered, With<UbSpecialSlotCell>>,
+        Query<(&SpiritSkill, &Hovered)>,
         Res<QuickSlots>,
         Query<(&BuffIcon, Option<&Bearer>, &Hovered)>,
         Query<&ActiveBuffs>,
@@ -2111,6 +2114,12 @@ pub fn update_skill_tooltip(
                     .find(|hovered| hovered.get())
                     .and_then(|_| quickslots.special)
             })
+            .or_else(|| {
+                let mut places = spirit_skills.iter();
+                let (place, _) = places.find(|(_, hovered)| hovered.get())?;
+                let ref_id = place.skill?;
+                Some(SlotAction::Skill { ref_id })
+            })
         {
             // a hovered underbar skill slot: name + level + description +
             // stat lines (items carry no tooltip data yet)
@@ -2168,7 +2177,8 @@ pub fn update_skill_tooltip(
                         .and_then(|id| skill_data.get(&(id as i32)));
                     // whom a link of the player holds, for several look the same
                     let partner = buff.and_then(|buff| buff.partner.as_ref());
-                    let partner = partner.map_or(String::new(), |name| format!(": {name}"));
+                    let partner = partner.filter(|partner| !partner.name.is_empty());
+                    let partner = partner.map_or(String::new(), |held| format!(": {}", held.name));
                     let title = row
                         .map(|r| {
                             let key = r.name_key();
@@ -2345,15 +2355,11 @@ pub fn update_skill_tooltip(
     // ABOVE the cursor when the panel would run off the bottom (underbar
     // hovers). The computed size is one frame stale on the first hover
     // (Display::None layout) — accepted, same as inventory.
-    if let Some((cursor, window)) = windows
-        .single()
-        .ok()
-        .and_then(|w| w.cursor_position().map(|c| (c, w)))
-    {
+    if let (Some(cursor), Some(window)) = (screen.cursor(), screen.size()) {
         let size = computed.size() * computed.inverse_scale_factor();
         const MARGIN: f32 = 4.0;
-        let x = (cursor.x + 18.0).min((window.width() - size.x - MARGIN).max(0.0));
-        let y = if cursor.y + 12.0 + size.y > window.height() {
+        let x = (cursor.x + 18.0).min((window.x - size.x - MARGIN).max(0.0));
+        let y = if cursor.y + 12.0 + size.y > window.y {
             (cursor.y - size.y - 12.0).max(0.0)
         } else {
             cursor.y + 12.0

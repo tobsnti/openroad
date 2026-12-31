@@ -70,13 +70,13 @@ pub enum EffectModOwner {
 /// animation-linked (typ 1) mod sets — the original's animation→SFX binding
 /// (footsteps, weapon swings, mob voices, death thuds).
 ///
-/// Like [`ParticleModEntry`] this stores the path, not a handle: game data
-/// references sounds that are not in Data.pk2, and a handle built in the
-/// .bsr loader would make a missing `.wav` a hard dependency of the model.
+/// A track names a `.wav` as well, which only the tools of the original load
+/// [F OpenVSRO, e404152d5]. In the game `effectsound.txt` says what the name
+/// sounds like for this body: `plugins::animation_sounds::tracks`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SoundModEntry {
-    /// Normalized (forward-slash) path relative to Data.pk2.
-    pub path: String,
+    /// What is heard, in upper case, such as `SND_RUN1` or `VOC_SHOUT2`.
+    pub name: String,
     /// Milliseconds into the animation at which the track fires.
     pub key_time_ms: u32,
     /// Animation group of the owning mod set ("default", weapon class, ...).
@@ -168,7 +168,7 @@ pub struct SroResource {
     /// entries; applied alongside [`Self::texani_mods`].
     pub blend_mods: Vec<BlendModEntry>,
     /// Animation-linked sound tracks from the mod palette's Sound entries,
-    /// played by `play_animation_sounds` at their keytime while the owning
+    /// played by `sound_tracks` at their keytime while the owning
     /// animation runs.
     pub sound_mods: Vec<SoundModEntry>,
     /// Soft-body (cloth/wind) flags from the mod palette's DyVertex entries.
@@ -309,6 +309,18 @@ impl SroResource {
             .or_else(|| self.find_animation_in_group("default", typ))
     }
 
+    /// The set of a costume where it has a clip of this type, else the `group` of the weapon
+    /// [F OpenVSRO, e404152d5: CCObjCharacter::PlayDefaultAnimation].
+    pub fn group_for<'a>(
+        &self,
+        costume: Option<&'a str>,
+        group: Option<&'a str>,
+        typ: u32,
+    ) -> Option<&'a str> {
+        let has = |set: &&str| self.find_animation_in_group(set, typ).is_some();
+        costume.filter(has).or(group)
+    }
+
     fn find_animation_in_group(
         &self,
         group_name: &str,
@@ -362,6 +374,18 @@ mod test {
         assert_eq!(model.material_set(2), Some(&CHAMPION));
         assert_eq!(model.material_set(1), Some(&OWN));
         assert_eq!(SroResource::default().material_set(0), None);
+    }
+
+    #[test]
+    fn a_costume_goes_before_the_weapon_where_it_has_a_clip() {
+        let body = resource(&[
+            ("sword", &[(ANIM_TYPE_STAND, 0), (ANIM_TYPE_RUN, 1)]),
+            ("avatar_wing", &[(ANIM_TYPE_RUN, 2)]),
+        ]);
+        let (wings, sword) = (Some("avatar_wing"), Some("sword"));
+        assert_eq!(body.group_for(wings, sword, ANIM_TYPE_RUN), wings);
+        assert_eq!(body.group_for(wings, sword, ANIM_TYPE_STAND), sword);
+        assert_eq!(body.group_for(None, sword, ANIM_TYPE_RUN), sword);
     }
 
     /// Shape of a character's "default" group: locomotion plus the reaction

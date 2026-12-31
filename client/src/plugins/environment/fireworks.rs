@@ -4,8 +4,9 @@
 //! the original, fireworks are only the items a player fires
 //! (`ITEM_ETC_FIREWORK_*` in `itemdata_5000.txt`). `off` gives that back.
 //!
-//! Idea: a rocket is one of those items' own rows in `skilleffect.txt`, played
-//! the way a used item's are (`skills::item_use`). The effect carries the climb
+//! Idea: a rocket is one of those items, lit the way a player lights one
+//! ([`light_firework`]) but without the item's model, so it plays the item's
+//! own rows in `skilleffect.txt`. The effect carries the climb
 //! (its `pokjuk01*.ban` lifts it 30 to 40 m in 1.3 s) and the burst, the rows
 //! give the sounds their times, so a show only decides when and where one
 //! starts: at the player's height around the player, while the player is in a
@@ -21,13 +22,13 @@ use bevy::prelude::*;
 use packets::date::unix_seconds;
 use rand::Rng;
 
-use crate::commands::SkeletonBinding;
+use crate::plugins::animation_sounds::SoundDistanceFactor;
 use crate::plugins::config::graphics::Fireworks;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::server_clock::ServerClock;
 use crate::plugins::player::Player;
 use crate::plugins::player_place::PlayerPlace;
-use crate::plugins::skills::status::spawn_buff_auras;
+use crate::plugins::skills::light_firework;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 use crate::util::date::civil;
@@ -58,9 +59,15 @@ const INTERVAL: Range<f32> = 0.5..1.5;
 /// How far from the player a rocket starts, in world units (ten to the metre).
 /// **Ours**: near enough that a burst 30 to 40 m up is in the usual camera's
 /// picture, far enough that it does not burst on the player's head. Its sounds
-/// are not heard from there: a world sound ends at
-/// [`SOUND_CULL_DISTANCE`](crate::plugins::animation_sounds::SOUND_CULL_DISTANCE).
+/// carry that far by [`ROCKET_SOUND_FACTOR`].
 const DISTANCE: Range<f32> = 200.0..600.0;
+
+/// How many times a rocket's distance from the ear counts for its sounds
+/// ([`SoundDistanceFactor`]). **Ours**, as the show is: at 1.0 no rocket beyond
+/// 300 units would be heard. At 0.39 the nearest (200 units) counts as 78 and
+/// plays at full level, the farthest (600) counts as 234 and plays at -20 dB,
+/// still 10 dB above the curve's floor (`animation_sounds::SOUND_FLOOR_DB`).
+const ROCKET_SOUND_FACTOR: f32 = 0.39;
 
 pub struct FireworksPlugin;
 
@@ -68,10 +75,7 @@ impl Plugin for FireworksPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (
-                launch.run_if(in_state(SceneState::GameWorld).and_then(show_is_on)),
-                clear_rockets,
-            ),
+            launch.run_if(in_state(SceneState::GameWorld).and_then(show_is_on)),
         );
     }
 }
@@ -99,18 +103,11 @@ fn around_midnight(now: u64) -> bool {
     year >= 2000 && (midnight - BEFORE..midnight + AFTER).contains(&(now as i64))
 }
 
-/// What a rocket's rows hang on, where it starts. It stays while it carries
-/// anything: the effect, a sound still waiting or playing.
-#[derive(Component)]
-struct Rocket;
-
 /// Starts a rocket whenever `wait`, the seconds until the next one, runs out.
 fn launch(
     time: Res<Time>,
     players: Query<&Transform, With<Player>>,
     tables: Res<Tables>,
-    skeletons: Query<&SkeletonBinding>,
-    asset_server: Res<AssetServer>,
     mut wait: Local<f32>,
     mut commands: Commands,
 ) {
@@ -123,40 +120,21 @@ fn launch(
     }
     let mut rng = rand::rng();
     let rocket = ROCKETS[rng.random_range(0..ROCKETS.len())];
-    let Some(rows) = tables.skill_effects.get(rocket) else {
+    if tables.skill_effects.get(rocket).is_none() {
         return;
-    };
+    }
     *wait = rng.random_range(INTERVAL);
     let offset = Vec2::from_angle(rng.random_range(0.0..TAU)) * rng.random_range(DISTANCE);
     let spot = player.translation + Vec3::new(offset.x, 0.0, offset.y);
-    let carrier = (
-        Rocket,
-        Transform::from_translation(spot),
-        Visibility::default(),
-        DespawnOnExit(SceneState::GameWorld),
-    );
-    let carrier = commands.spawn(carrier).id();
-    spawn_buff_auras(rows, carrier, &skeletons, &asset_server, &mut commands);
-}
-
-fn clear_rockets(
-    rockets: Query<(Entity, Option<&Children>), With<Rocket>>,
-    mut commands: Commands,
-) {
-    for (rocket, carried) in &rockets {
-        if carried.is_none_or(|carried| carried.is_empty()) {
-            commands.entity(rocket).despawn();
-        }
-    }
+    let spot = GlobalTransform::from_translation(spot);
+    let rocket = light_firework(rocket, &spot, &mut commands);
+    let carries = SoundDistanceFactor(ROCKET_SOUND_FACTOR);
+    commands.entity(rocket).insert(carries);
 }
 
 #[cfg(test)]
 mod tests {
-    use bevy::app::TaskPoolPlugin;
-    use bevy::asset::AssetPlugin;
-
     use super::*;
-    use crate::assets::efp::JMXVEFF;
     use crate::plugins::textdata::ClientSkillEffects;
 
     fn at(date: [i64; 6]) -> u64 {
@@ -202,30 +180,39 @@ mod tests {
     }
 
     #[test]
-    fn a_rocket_hangs_its_rows_on_a_carrier_that_goes_with_them() {
+    fn the_rockets_are_heard_from_full_level_down_to_minus_20_db() {
+        use crate::plugins::animation_sounds::rolloff;
+        let db = |distance: f32| 20.0 * rolloff(distance * ROCKET_SOUND_FACTOR).log10();
+        assert_eq!(db(DISTANCE.start), 0.0);
+        let farthest = db(DISTANCE.end);
+        assert!((farthest + 20.0).abs() < 0.5, "{farthest}");
+    }
+
+    #[test]
+    fn a_rocket_is_lit_around_the_player_at_his_height() {
         let mut app = App::new();
-        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
-            .init_asset::<JMXVEFF>()
-            .init_resource::<Time>()
+        app.init_resource::<Time>()
             .insert_resource(Tables {
                 skill_effects: ClientSkillEffects::from_emissions(
                     &ROCKETS.map(|rocket| [rocket, "ACT_S", "rocket.efp", "none"]),
                 ),
                 ..default()
             })
-            .add_systems(Update, (launch, clear_rockets).chain());
-        app.world_mut().spawn((Player, Transform::default()));
+            .add_systems(Update, launch);
+        let player = Vec3::new(0.0, 20.0, 0.0);
+        app.world_mut()
+            .spawn((Player, Transform::from_translation(player)));
         app.update();
 
         let world = app.world_mut();
-        let mut rockets = world.query_filtered::<&Children, With<Rocket>>();
-        let carried = rockets.single(world).unwrap();
-        assert_eq!(carried.len(), 1, "the effect of its one row");
-        let effect = carried[0];
-        world.despawn(effect);
-        app.update();
-        let world = app.world_mut();
-        let mut rockets = world.query_filtered::<(), With<Rocket>>();
-        assert_eq!(rockets.iter(world).count(), 0);
+        // The rocket is the one thing here with a child: the place where it goes off.
+        let mut rockets =
+            world.query_filtered::<(&Transform, &SoundDistanceFactor), With<Children>>();
+        let (spot, carries) = rockets.single(world).unwrap();
+        assert_eq!(carries.0, ROCKET_SOUND_FACTOR);
+        let spot = spot.translation;
+        assert_eq!(spot.y, player.y);
+        let distance = Vec2::new(spot.x, spot.z).length();
+        assert!(DISTANCE.contains(&distance), "{distance}");
     }
 }

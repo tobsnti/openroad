@@ -35,6 +35,7 @@ use crate::blue;
 use crate::boosts::{Boosts, Value};
 use crate::durability::is_broken;
 use crate::refdata::RefData;
+use crate::sets;
 use crate::store::{Character, Item};
 use crate::world::World;
 
@@ -228,10 +229,10 @@ pub(crate) fn int_balance(intellect: f32, max_level: u8) -> f32 {
     (intellect / due).clamp(0.0, 1.2)
 }
 
-/// The HP that `percent` of the weapon of the character `uid` heals: of the
-/// middle of the magical attack it has without the INT of who holds it, times
-/// their INT balance. Bare hands heal nothing [F OpenVSRO, e404152d5].
-pub(crate) fn weapon_heal(world: &World, uid: u32, percent: u32) -> u32 {
+/// The HP that `percent` of the weapon of the character `uid` heals, and how much less it
+/// lets one threaten a monster: of the middle of the magical attack it has without the INT of
+/// who holds it, times their INT balance. Bare hands do nothing [F OpenVSRO, e404152d5].
+pub(crate) fn weapon_magic(world: &World, uid: u32, percent: u32) -> u32 {
     let c = &world.player(uid).expect("a player").character;
     let (_, intellect) = stats(c, &world.boosts(uid));
     let balance = int_balance(f32::from(intellect), c.max_level);
@@ -259,10 +260,12 @@ fn of_weapon((least, most): (f32, f32), balance: f32, percent: u32) -> u32 {
     ((least + most) / 2.0 * balance * percent as f32 / 100.0) as u32
 }
 
-/// Adds `hp` and `mp` to `uid`'s, up to its maxima, and tells whoever sees
-/// it what changed, as 0x3057 from `source`.
+/// Adds `hp` and `mp` to `uid`'s, less what a state takes off them, up to its maxima, and tells
+/// whoever sees it what changed, as 0x3057 from `source`.
 pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
     let boosts = world.boosts(uid);
+    let hp = boosts.on(Value::HpRegained, hp as f32) as u32;
+    let mp = boosts.on(Value::MpRegained, mp as f32) as u32;
     let c = &mut world.player_mut(uid).expect("a player").character;
     let (max_hp, max_mp) = maxima(c, &boosts);
     let mut flag = 0;
@@ -272,9 +275,33 @@ pub(crate) fn heal(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u1
     if raise(&mut c.mp, mp, max_mp) {
         flag |= BARS_FLAG_MP;
     }
-    if flag == 0 {
-        return;
+    if flag != 0 {
+        tell_bars(world, uid, source, flag);
     }
+}
+
+/// Takes `hp` and `mp` off `uid`, but never its last HP, and tells whoever sees it what is
+/// left, as 0x3057 from `source`.
+pub(crate) fn consume(world: &mut World, uid: u32, (hp, mp): (u32, u32), source: u16) {
+    let c = &mut world.player_mut(uid).expect("a player").character;
+    let (hp, mp) = (hp.min(c.hp.saturating_sub(1)), mp.min(c.mp));
+    c.hp -= hp;
+    c.mp -= mp;
+    let mut flag = 0;
+    if hp > 0 {
+        flag |= BARS_FLAG_HP;
+    }
+    if mp > 0 {
+        flag |= BARS_FLAG_MP;
+    }
+    if flag != 0 {
+        tell_bars(world, uid, source, flag);
+    }
+}
+
+/// Tells whoever sees `uid` of its HP and MP, by `flag`, as 0x3057 from `source`.
+fn tell_bars(world: &mut World, uid: u32, source: u16, flag: u8) {
+    let c = &world.player(uid).expect("a player").character;
     let bars = EntityBarsUpdate {
         unique_id: uid,
         source,
@@ -323,13 +350,14 @@ pub(crate) fn shield_defense(world: &World, uid: u32) -> f32 {
 /// not modelled [S].
 fn worn(equipment: &[Item], refdata: &RefData) -> Worn {
     let mut worn = Worn::default();
+    let plus = sets::plus(equipment, refdata);
     for item in equipment {
         let row = i32::try_from(item.ref_id)
             .ok()
             .and_then(|id| refdata.items().get(&id));
         let Some(row) = row else { continue };
         let broken = is_broken(item, refdata);
-        let value = |stat| match row.stat_value(stat, item.variance, item.plus) {
+        let value = |stat| match row.stat_value(stat, item.variance, plus(item)) {
             Some(value) if !broken => value,
             _ => 0.0,
         };
@@ -485,6 +513,17 @@ mod tests {
         let mut broken = set(1);
         broken[3].wear = 1;
         assert_eq!(pays(&broken), 100);
+    }
+
+    /// The plus that a set adds makes its pieces better.
+    #[test]
+    fn a_set_raises_the_defense_of_its_pieces() {
+        let refdata = sets::tests::refdata();
+        let defense = |pieces| {
+            let equipment = vec![Item::one(0, sets::tests::HELMET); pieces];
+            worn(&equipment, &refdata).phy_defense
+        };
+        assert_eq!([1, 2, 6].map(defense), [200.0, 420.0, 1320.0]);
     }
 
     /// A weapon row: HR, PAtk, MAtk, PAStr and MAInt, each the least and the

@@ -18,9 +18,11 @@ mod penalty;
 mod recovery;
 mod scene;
 mod stance;
+mod stone;
 mod target;
 #[cfg(test)]
 mod tests;
+mod trap;
 mod wall;
 mod wear;
 
@@ -37,4 +39,6 @@ pub(crate) fn register(r: &mut Registrar) {
     penalty::register(r);
     recovery::register(r);
     stance::register(r);
+    stone::register(r);
+    trap::register(r);
 }

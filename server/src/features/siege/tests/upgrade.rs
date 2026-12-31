@@ -5,6 +5,7 @@ use packets::agent::siege_request::{BuildTime, SiegeAsk, SiegeDone, SiegeRespons
 
 use super::applications::{answered, asks, crowd_in, joins, refused};
 use super::build::{stands, BARS_PLACE, CAMP_PLACE, GATE_PLACE};
+use super::helpers::all_hired;
 use super::structures::{fortress, structure, BARRICADE, GATE, INSIDE, LIGHTNING_TOWERS, TOWER};
 use super::war::war_in;
 use super::*;
@@ -32,6 +33,7 @@ fn reds() -> (World, [(SessionId, u32); 3]) {
     founds(&mut world, hero.0, "Reds");
     joins(&mut world, hero.0, kiro);
     assert!(give(&mut world, 1, hero.1));
+    all_hired(&mut world);
     let cast = [hero, kiro, zoe].map(|who| (who.0, goes_in(&mut world, who)));
     drop_frames(&mut world, &cast);
     (world, cast)
@@ -71,7 +73,7 @@ fn the_aide_serves_only_the_guild_of_the_fortress() {
     let (mut world, [hero, _, zoe]) = reds();
     assert_eq!(asks(&mut world, hero.0, AIDE, SiegeAsk::Works), []);
     let why = asks(&mut world, zoe.0, AIDE, SiegeAsk::Works);
-    assert_eq!(why, refused(9, 0x2833));
+    assert_eq!(why, refused(9, 3));
 }
 
 /// Each step clears away what the one before was refused for, in the original's order

@@ -6,7 +6,9 @@ use packets::agent::pet::PetActionRequest;
 
 use super::pets::{call, stored, with_pets, FLUTE};
 use crate::companion::Task;
-use crate::features::testing::fight::{add_robbers, attack, lair, lair_with, MANGNYANG, THIEF};
+use crate::features::testing::fight::{
+    add_robbers, armed, attack, lair, lair_with, MANGNYANG, THIEF,
+};
 use crate::features::testing::transport::add_transport;
 use crate::features::testing::{character, frames, opcodes, row, send, shard, steps, REGION};
 use crate::refdata::RefData;
@@ -172,6 +174,8 @@ fn a_monster_strikes_the_wolf_that_struck_it() {
 fn an_area_takes_in_the_wolf_with_its_owner() {
     let circle = lair_with(MANGNYANG, "0", "6645362 1 2 15 8 0 24");
     let (mut world, [(hero, uid), (_, ada)], wolf, mob) = scene_in(circle, 969.0);
+    let his = &mut world.player_mut(uid).unwrap().character;
+    *his = armed(his.clone());
     world.monster_mut(mob).unwrap().hp = 10_000;
     steps(&mut world, SPARED);
     let hp = |world: &World| [uid, ada].map(|uid| world.player(uid).unwrap().character.hp);
@@ -179,6 +183,7 @@ fn an_area_takes_in_the_wolf_with_its_owner() {
     send(&mut world, hero, attack(mob));
     while hp(&world) == full {
         assert_eq!(world.companion(wolf).unwrap().hp, 360);
+        assert!(world.steps() < SPARED + 300, "it strikes back");
         world.step();
     }
     assert!(world.companion(wolf).unwrap().hp < 360);

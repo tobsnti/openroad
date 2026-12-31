@@ -210,7 +210,7 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 w.u32(*value);
             }
             w.u8(bytes.outfit_seconds);
-            w.u8(bytes.tail);
+            w.u8(bytes.team);
         }
         (
             SpawnKind::Item {
@@ -291,6 +291,12 @@ fn record(w: &mut Writer, e: &SpawnedEntity, resolver: &impl RefResolver) -> Opt
                 (false, None) => {}
                 (false, Some(_)) => return None,
             }
+        }
+        (SpawnKind::Guard { guild }, RefType::Guard) => {
+            w.character_head(e)?;
+            w.interaction(e.interaction.as_ref()?, &e.talk_options)?;
+            w.u32(guild.0);
+            w.string(&guild.1);
         }
         (SpawnKind::Skill { unknown, skill_id }, _) if e.ref_id == NO_MODEL => {
             w.u16(*unknown);

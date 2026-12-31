@@ -19,6 +19,10 @@ name = "brp_perf"
 test = false
 
 [[bin]]
+name = "cut_cursors"
+test = false
+
+[[bin]]
 name = "data_manifest"
 test = false
 

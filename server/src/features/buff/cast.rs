@@ -1,7 +1,7 @@
 //! The buffs a character casts with 0x7074 `01 04 <id> 00`, or `01 <uid>` at the
 //! end for one on another, how long they run, and what they add to the values and
-//! the hits of whom they are on meanwhile. What heals is cast the same way, but
-//! works once and does not run.
+//! the hits of whom they are on meanwhile. What heals or calms monsters is cast the
+//! same way, but works once and does not run.
 //!
 //! Idea: a cast is two steps, [`begin`] and [`finish`], with the casting time
 //! between them. A buff that waits its turn is cast in the queue of the
@@ -21,11 +21,11 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::whom::{hp_left, whom};
-use super::{ground, music, scroll, wall};
+use super::{ground, hidden, music, scroll, wall};
 use crate::boosts::{Boosts, Value};
 use crate::casting;
 use crate::features::movement::api::update_speeds;
-use crate::refdata::{Buff, Falcon, Heal, Shape};
+use crate::refdata::{Buff, Falcon, Feed, Heal, Shape};
 use crate::registrar::Registrar;
 use crate::sight::shown_name;
 use crate::spirit;
@@ -71,6 +71,8 @@ struct Running(BTreeMap<u32, Vec<Active>>);
 #[derive(Clone, Copy)]
 pub(super) struct Active {
     pub buff: Buff,
+    /// Who gave it.
+    pub by: u32,
     /// The instance its 0xB0BD names, and its 0xB072 again.
     pub instance: u32,
     /// The step it started.
@@ -143,36 +145,47 @@ pub(crate) fn learned(world: &World, uid: u32, id: u32) -> Option<Buff> {
 }
 
 /// Why `uid` may not cast `buff` now, if it may not: as an attack skill
-/// ([`casting::refusal`]), a dance without a song ([`music::refusal`]), a wall behind
-/// another ([`wall::refusal`]), and then for the buffs that run ([`place`]), as the
-/// original checks [V original server]. One for a target is [`barred`] later.
+/// ([`casting::refusal`]), one that hides ([`hidden::refusal`]), a dance without a song
+/// ([`music::refusal`]), a wall behind another ([`wall::refusal`]), and then for the buffs
+/// that run ([`place`]), as the original checks [V original server]. One for a target is
+/// [`barred`] later.
 pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
     let refusal = casting::refusal(world, uid, &buff.cast);
+    let refusal = refusal.or_else(|| hidden::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| music::refusal(world, uid, buff));
     let refusal = refusal.or_else(|| wall::refusal(world, uid, buff));
-    let held = || place(world, uid, buff).err();
+    let held = || tied(world, uid, buff, None).or(place(world, uid, buff).err());
     refusal.or_else(|| held().filter(|_| !buff.targeted))
 }
 
 /// Why `uid` may not start to cast `buff` on `target`, if it may not: it does not raise
-/// one of their level, a link runs from it to them already, or as many as it may hold to
-/// others, or the buffs that run there leave it no place ([`place`]) [F OpenVSRO,
-/// e404152d5].
+/// one of their level, no link may tie the two ([`tied`]), or the buffs that run there leave
+/// it no place ([`place`]) [F OpenVSRO, e404152d5].
 pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Option<u16> {
     let level = world.player(target)?.character.level;
     if buff.revives.is_some_and(|r| level > r.most_level) {
         return Some(TOO_HIGH);
     }
-    let tied = running(world, uid).iter().filter_map(|b| {
-        let same = b.buff.cast.skill == buff.cast.skill;
-        b.to.filter(|_| same)
-    });
-    let tied: Vec<u32> = tied.collect();
-    match buff.link {
-        Some(_) if tied.contains(&target) => Some(HELD),
-        Some(link) if tied.len() >= link.most as usize => Some(TOO_MANY),
-        _ => place(world, target, buff).err(),
+    let tied = tied(world, uid, buff, Some(target));
+    tied.or_else(|| place(world, target, buff).err())
+}
+
+/// Why `uid` may not hold one end of the link `buff`, to `target` or to what that lays, if it
+/// may not: another link of its kind runs from `uid`, or this one runs to them already or to
+/// as many as it may ([`Link`](crate::refdata::Link)). Curses do not count
+/// [F OpenVSRO, e404152d5].
+fn tied(world: &World, uid: u32, buff: &Buff, target: Option<u32>) -> Option<u16> {
+    let link = buff.link?;
+    let links = running(world, uid)
+        .iter()
+        .filter(|b| b.buff.curse.is_none());
+    let ends = links.filter_map(|b| Some((b.buff.link?.kind, b.buff.cast.skill, b.to?)));
+    let (same, others): (Vec<_>, Vec<_>) = ends.partition(|end| end.1 == buff.cast.skill);
+    let other = link.kind != 0 && others.iter().any(|end| end.0 == link.kind);
+    if other || same.iter().any(|end| Some(end.2) == target) {
+        return Some(HELD);
     }
+    (link.most != 0 && same.len() >= link.most as usize).then_some(TOO_MANY)
 }
 
 /// `uid` starts to cast `buff`, on `target` if it is [`Buff::targeted`]. It cools
@@ -180,6 +193,7 @@ pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Optio
 /// instance of the cast, for [`finish`].
 pub(crate) fn begin(world: &mut World, uid: u32, buff: &Buff, target: Option<u32>) -> u32 {
     music::begins(world, uid, buff);
+    world.deed(uid);
     casting::cool(world, uid, &buff.cast);
     announce(world, uid, buff, target)
 }
@@ -206,21 +220,22 @@ pub(super) fn announce(world: &mut World, uid: u32, buff: &Buff, target: Option<
     instance
 }
 
-/// The cast `instance` of `buff` ends, and `on` gets what it does ([`give`]).
+/// The cast `instance` of `buff` ends, and `on`, or else `uid` itself, gets what it does
+/// ([`give`]).
 /// Who knows `uid` is told of the end (0xB071; a heal's names whom it is on, and
 /// one without a casting time has none [F OpenVSRO, e404152d5]), and `uid` pays
 /// the MP ([`casting::pay`]).
 ///
-/// It fails if `on` is nobody, because who it was for is gone, if `uid` is no
-/// longer able to cast it ([`casting::unable`]) or if another buff holds its
-/// place on `uid`, which who knows `uid` is told (0xB071 `02` without a code),
-/// and `uid` pays nothing. On someone else it is lost if that place is held by now,
-/// and paid for [F OpenVSRO, e404152d5]. The original checks the first two in every
-/// round of the cast, and ends the buff that gives way when the cast begins. Of
-/// the buffs cast here only FRENZYA_DAMAGE has both a casting time, 500 ms, and
-/// one that gives way.
+/// It fails ([`casting::fizzle`]) if `uid` is no longer able to cast it
+/// ([`casting::unable`]) or if another buff holds its place on `uid`, which pays
+/// nothing then. On someone else it is lost if that place is held by now, and paid
+/// for [F OpenVSRO, e404152d5]. The original checks the first in every round of the
+/// cast, and ends the buff that gives way when the cast begins. Of the buffs cast
+/// here only FRENZYA_DAMAGE has both a casting time, 500 ms, and one that gives way.
 ///
-/// Whom it was on, for what else it does to them ([`Buff::revives`], [`Buff::cures`]).
+/// The monsters that it calms feel less threatened by whom it was cast on ([`Buff::calms`]),
+/// and it is seen on each of them. Whom it was on, for what else it does to them
+/// ([`Buff::revives`], [`Buff::cures`]).
 pub(crate) fn finish(
     world: &mut World,
     uid: u32,
@@ -228,30 +243,36 @@ pub(crate) fn finish(
     instance: u32,
     on: Option<u32>,
 ) -> Vec<u32> {
-    let observers = world.observers(uid);
     let able = casting::unable(world, uid, &buff.cast).is_none();
     let able = able && (buff.targeted || place(world, uid, buff).is_ok());
-    let Some(on) = on.filter(|_| able) else {
-        let failed = SkillEnd::Failure { error: 0, instance };
-        world.broadcast(&observers, Packet::SkillEnd(failed));
+    if !able {
+        casting::fizzle(world, uid, instance);
         return Vec::new();
-    };
+    }
+    let target = on.unwrap_or(uid);
     let heals = !buff.runs();
     if !heals || buff.cast.casting_ms > 0 {
         let ended = SkillEnd::Success {
             instance,
-            target: if heals && buff.targeted { on } else { 0 },
+            target: if heals && buff.targeted { target } else { 0 },
             kind: ActionKind::None,
         };
+        let observers = world.observers(uid);
         world.broadcast(&observers, Packet::SkillEnd(ended));
     }
     let on = match buff.aura || buff.lies {
         true => vec![(uid, 100)],
-        false => whom(world, uid, buff, on),
+        false => whom(world, uid, buff, target),
     };
     match buff.lies {
         true => ground::lay(world, uid, buff),
         false => on.iter().for_each(|on| give(world, uid, buff, *on, None)),
+    }
+    if let Some(calm) = &buff.calms {
+        let less = calm.fixed + values::weapon_magic(world, uid, calm.of_weapon);
+        for (monster, _) in &on {
+            world.calmed(target, *monster, less);
+        }
     }
     casting::pay(world, uid, &buff.cast);
     on.into_iter().map(|(uid, _)| uid).collect()
@@ -279,11 +300,13 @@ pub(crate) fn give(
     let instance = if runs { world.next_action() } else { 0 };
     let link = buff.link.map(|_| world.next_action());
     let of = aura.or(link).map(|instance| (by, instance));
+    let longer = buff.longer_ms.map(u32::to_le_bytes);
+    let fields = holder(buff, of).into_iter();
     let added = BuffAdd {
         unique_id: uid,
         ref_skill_id: buff.cast.skill,
         buff_instance_id: instance,
-        skill_fields: holder(buff, of).into_iter().collect(),
+        skill_fields: fields.chain(longer.into_iter().flatten()).collect(),
     };
     let chain = buff.area.is_some_and(|area| area.shape == Shape::Chain);
     let idle = buff.revives.is_some() && !world.player(uid).is_some_and(|p| p.dead);
@@ -297,6 +320,7 @@ pub(crate) fn give(
     if runs {
         let active = Active {
             buff: *buff,
+            by,
             instance,
             since: world.steps(),
             gives: gives.filter(|_| !buff.aura),
@@ -318,7 +342,12 @@ pub(crate) fn give(
             }
             end(world, uid, |b| b.instance == old);
         }
-        None => changed(world, uid, &buff.boosts),
+        None => {
+            changed(world, uid, &buff.boosts);
+            if buff.hides.is_some() {
+                hidden::begins(world, uid);
+            }
+        }
     }
     if let (Some(heal), Some(gives)) = (heal, gives) {
         restore(world, by, &heal, uid, gives);
@@ -352,11 +381,13 @@ fn fitted(world: &World, uid: u32, mut buff: Buff) -> Buff {
     buff
 }
 
-/// `uid` holds its end of the link `buff` to `partner` from here, and is told so alone
+/// `uid` holds its end of the link `buff` to `partner`, a character, a monster or what it laid
+/// on the ground, from here, and is told so alone
 /// (0xB0BE) [F OpenVSRO, e404152d5].
-fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
+pub(super) fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     let end = Active {
         buff: *buff,
+        by: uid,
         instance,
         since: world.steps(),
         gives: None,
@@ -366,7 +397,7 @@ fn tie(world: &mut World, uid: u32, buff: &Buff, instance: u32, partner: u32) {
     };
     let running = world.state_mut::<Running>();
     running.0.entry(uid).or_default().push(end);
-    // A monster is told without a name.
+    // Any other than a character is told without a name.
     let name = world.player(partner).map(|_| shown_name(world, partner));
     let told = LinkAdd {
         ref_skill_id: buff.cast.skill,
@@ -389,7 +420,7 @@ fn holder(buff: &Buff, of: Option<(u32, u32)>) -> Option<u8> {
 fn amounts(world: &World, by: u32, uid: u32, heal: &Heal, share: u32) -> (u32, u32) {
     let of_weapon = heal.of_weapon.map(|part| match part {
         0 => 0,
-        part => values::weapon_heal(world, by, part),
+        part => values::weapon_magic(world, by, part),
     });
     let max = world.player(uid).map_or((0, 0), |player| {
         values::maxima(&player.character, &world.boosts(uid))
@@ -444,7 +475,8 @@ fn step(world: &mut World) {
     }
     let past = |b: &Active, ms| (now - b.since) * 1000 > u64::from(ms) * STEPS_PER_SECOND;
     let over = |b: &Active| b.buff.dura_ms.is_some_and(|ms| past(b, ms));
-    let own = |b: &Active| b.to.is_some() || !b.buff.targeted;
+    let on_other = |b: &Active| b.buff.targeted || b.buff.reveals.is_some();
+    let own = |b: &Active| b.to.is_some() || !on_other(b);
     let lost = |uid, b: &Active| own(b) && casting::lost_gear(world, uid, &b.buff.cast);
     let ends = |uid, b: &Active| over(b) || lost(uid, b) || b.left == Some(0);
     let ending = |(&uid, buffs): (&u32, &Vec<Active>)| {
@@ -469,11 +501,14 @@ fn part(world: &mut World) {
             return true;
         };
         let has = |uid, end: &dyn Fn(&Active) -> bool| running(world, uid).iter().any(end);
-        let place = |uid| world.player(uid).expect("it has it").character.position;
+        let laid = |uid| world.skill_object(uid).map(|object| object.position);
+        let stands = |uid| world.player(uid).expect("it has it").character.position;
+        let place = |uid| laid(uid).unwrap_or_else(|| stands(uid));
         match (b.of, b.to) {
             (Some((by, instance)), _) => has(by, &|b| b.instance == instance),
             (_, Some(to)) => {
-                has(to, &|there| there.of == Some((*uid, b.instance)))
+                let there = |there: &Active| there.of == Some((*uid, b.instance));
+                (laid(to).is_some() || has(to, &there))
                     && (link.range == 0.0 || air_distance(place(*uid), place(to)) <= link.range)
             }
             _ => true,
@@ -515,6 +550,21 @@ pub(crate) fn threats(world: &World, uid: u32, threat: u32) -> Vec<(u32, u32)> {
         .map(|(by, percent)| (by, threat * percent / 100));
     let rest = threat - drawn.map_or(0, |(_, part)| part);
     drawn.into_iter().chain([(uid, rest)]).collect()
+}
+
+/// One of `uid`'s hits `took` so many HP: who holds a link to it that feeds them gets a part
+/// of it ([`Buff::feeds`]), of which there are as many equal ones as such links
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn feed(world: &mut World, uid: u32, took: u32) {
+    let feeds = |b: &Active| Some((b.of?.0, b.buff.feeds?));
+    let fed: Vec<(u32, Feed)> = on(world, uid).filter_map(feeds).collect();
+    for (by, feed) in &fed {
+        if world.player(*by).is_some_and(|player| !player.dead) {
+            let part = took / fed.len() as u32;
+            let given = feed.percent.map(|n| (part * n / 100).min(feed.most));
+            values::heal(world, *by, given.into(), SOURCE_HEAL);
+        }
+    }
 }
 
 /// Each step: an aura goes on to who of the party is in its area, and ends for who is
@@ -568,19 +618,21 @@ pub(crate) fn take(world: &mut World, uid: u32, amount: u32) {
 }
 
 /// `uid` asks to end its buff of the skill `id` (0x7074 `01 05`), of its links that with
-/// `instance`, whichever end of it that is, but not one that [`Buff::stays`]
-/// [F OpenVSRO, e404152d5].
+/// `instance`, whichever end of it that is, but not one that [`Buff::stays`], unless it gave
+/// that itself [F OpenVSRO, e404152d5].
 pub(crate) fn cancel(world: &mut World, uid: u32, id: u32, instance: Option<u32>) {
     let asked = |b: &Active| instance.is_none_or(|instance| instance == b.instance);
+    let may_end = |b: &Active| !b.buff.stays || b.to.is_some();
     end(world, uid, |b| {
-        b.buff.cast.skill == id && !b.buff.stays && asked(b)
+        b.buff.cast.skill == id && may_end(b) && asked(b)
     });
 }
 
 /// `uid` dies, and its buffs end but for those that are [`Buff::kept`] or
-/// [`Buff::stays`] [F OpenVSRO, e404152d5].
+/// [`Buff::stays`], which no curse does then [F OpenVSRO, e404152d5].
 pub(crate) fn died(world: &mut World, uid: u32) {
-    end(world, uid, |b| !b.buff.kept && !b.buff.stays);
+    let stays = |b: &Active| b.buff.stays && b.buff.curse.is_none();
+    end(world, uid, |b| !b.buff.kept && !stays(b));
 }
 
 /// Monster or companion `uid` is gone, and all that ran on it.
@@ -607,6 +659,9 @@ pub(super) fn end(world: &mut World, uid: u32, ends: impl Fn(&Active) -> bool) {
     world.broadcast(&observers, Packet::BuffRemove(removed));
     let boosts = ended.iter().map(|b| b.buff.boosts).sum();
     changed(world, uid, &boosts);
+    if ended.iter().any(|b| b.buff.hides.is_some()) {
+        hidden::tell(world, uid);
+    }
 }
 
 /// Tells the speeds and the values of `uid` once a buff that adds `boosts` came

@@ -94,9 +94,11 @@ None of this is spelled out in the data: where the table names no source, the
 reading comes from the tabs and NPCs the flag reaches. The client shows all the
 prices of a good, with a bare amount for a flag it does not know.
 
-184 of the 705 packages at NPC stores cost more than gold. No character has any
-of the other currencies on our server yet, so it refuses these packages with the
-original's code for what is missing (`server/src/features/npc/shop.rs`).
+184 of the 705 packages at NPC stores cost more than gold. Coins are items of the
+buyer's bag: a good that costs any is bought with op 43 of 0x7034 in place of op 8,
+and the answer tells what is left of their stacks `[F OpenVSRO, e404152d5]`. Who has
+too little of a currency hears the original's code for it
+(`server/src/features/npc/shop.rs`).
 
 Two facts that matter for the assembler:
 
@@ -115,8 +117,7 @@ Two facts that matter for the assembler:
 - Where a gold row exists it is always the file-order first row for that
   package (793 packages, exactly one gold row each, zero exceptions). The
   assembler does not rely on that: gold is a good's price, and its other rows are
-  `ShopGood::besides`. Our store window shows the price alone so far, not what a
-  good costs besides.
+  `ShopGood::besides`.
 
 ## The legacy chain (NOT used)
 

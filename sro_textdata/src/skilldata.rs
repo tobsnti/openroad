@@ -278,9 +278,12 @@ impl SkillDataRow {
         self.target_group_self != 0
     }
 
-    /// Whether the skill applies to hostile monsters or players (cols 29/30).
+    /// Whether the skill applies to hostile monsters or players (cols 29/30). The 18 rows with
+    /// `'lkdh'` name both beside friends, but as they do no harm the original refuses them on
+    /// who may be attacked [F OpenVSRO, e404152d5].
     pub fn targets_enemy(&self) -> bool {
-        self.target_group_enemy_monster != 0 || self.target_group_enemy_player != 0
+        let enemy = self.target_group_enemy_monster != 0 || self.target_group_enemy_player != 0;
+        enemy && !self.carries("lkdh")
     }
 
     /// Whether the skill lands on friendly characters (cols 27/28,
@@ -393,6 +396,12 @@ impl SkillDataRow {
         })
     }
 
+    /// The place of the skill on the strip of a devil's spirit; `None` is the next one
+    /// `[F OpenVSRO, e404152d5: CIFEquipment::SetAvatarSlotItem]`.
+    pub fn ui_row(&self) -> Option<u8> {
+        u8::try_from(self.ui_row).ok().filter(|row| *row != 255)
+    }
+
     /// Key of the skill's learn/study description (`SN_*_STUDY`, col 65) in
     /// the textdata name tables; `None` for the `xxx` placeholder.
     pub fn study_key(&self) -> Option<&str> {
@@ -486,6 +495,19 @@ impl SkillDataRow {
             let most = number(most).filter(|most| *most != 0)?;
             Some((model, (*class & 0xF) as u8, number(least)?, most))
         })
+    }
+
+    /// How it hides who has it (`'hide'`), or what it lets see through, its holder (`'dtt'`) or
+    /// everybody who looks at him (`'dttp'`).
+    pub fn veil(&self, key: &str) -> Option<Veil> {
+        let whole = |n: i64| u32::try_from(n).ok();
+        match self.param(key) {
+            Some(&[kinds, level, ..]) => Some(Veil {
+                kinds: whole(kinds)?,
+                level: whole(level)?,
+            }),
+            _ => None,
+        }
     }
 
     /// The shape that a monster has from this skill on (`'msch'`), see [`shape`].
@@ -657,6 +679,22 @@ impl SkillDataRow {
             }
         }
         lines
+    }
+}
+
+/// What hides someone, or sees through that [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Veil {
+    /// The bits of the kinds: 1 for the stealth of a rogue, 2 for the invisibility of a
+    /// wizard, 4 for a trap.
+    pub kinds: u32,
+    pub level: u32,
+}
+
+impl Veil {
+    /// Whether who sees through this sees through `other`.
+    pub fn covers(self, other: Veil) -> bool {
+        self.kinds & other.kinds != 0 && self.level >= other.level
     }
 }
 

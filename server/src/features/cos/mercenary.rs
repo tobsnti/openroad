@@ -398,7 +398,7 @@ fn foe_in_sight(world: &World, uid: u32) -> Option<u32> {
         placed.chain(world.players_in(square).map(|(player, _)| player))
     });
     let foes = near.filter_map(|foe| {
-        let (at, _) = combat::stands(world, foe)?;
+        let (at, _) = combat::stands(world, uid, foe)?;
         let gap = distance(here, at);
         let seen = gap <= sight && on_one_floor(here, at);
         let free = seen && combat::barred(world, owner, Some(foe)).is_none();
@@ -412,7 +412,7 @@ fn strays(world: &World, uid: u32, foe: u32) -> bool {
     let owner = world
         .companion(uid)
         .and_then(|soldier| world.player(soldier.owner));
-    let (Some(owner), Some((at, _))) = (owner, combat::stands(world, foe)) else {
+    let (Some(owner), Some((at, _))) = (owner, combat::stands(world, uid, foe)) else {
         return false;
     };
     distance(owner.character.position, at) > PURSUIT

@@ -14,6 +14,7 @@
 //! [`STALL_REACH`] away, or from where the way there ends, it asks to enter
 //! (0x70B3), and the stall window opens with the answer (`hud/stall/net.rs`).
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
 
@@ -23,7 +24,8 @@ use packets::agent::prelude::{
 
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::{HitProxyVolume, SelectedEntity};
-use crate::plugins::net::entities::{GateVolumeNeeded, NetworkId, RemoteEntity};
+use crate::plugins::net::character_info::CharacterInfo;
+use crate::plugins::net::entities::{GateVolumeNeeded, NetworkId, NpcTalkOptions, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::scenes::SceneState;
@@ -59,6 +61,28 @@ pub enum TalkOption {
     Consignment,
     /// Open the window in which a smith gives costumes magic options.
     MagicOption,
+}
+
+/// The world that all characters share. A dungeon, a fight and the like have one of their own.
+const SHARED_WORLD: u32 = 0x0001_0001;
+
+/// The NPCs with nothing to say, like a flagpole or a key in a fight of two teams: those that have
+/// no options, in a world of its own. No window opens for them, and what a click on one does is up
+/// to the server [F OpenVSRO, e404152d5: `CIF_NPCTalk::FinishMenu`].
+#[derive(SystemParam)]
+pub struct MuteNpcs<'w, 's> {
+    player: Query<'w, 's, &'static CharacterInfo, With<Player>>,
+    options: Query<'w, 's, &'static NpcTalkOptions>,
+}
+
+impl MuteNpcs<'_, '_> {
+    pub fn contains(&self, npc: Entity) -> bool {
+        let has_none = |options: &NpcTalkOptions| options.0.is_empty();
+        let info = self.player.single().ok();
+        let extras = info.and_then(|info| info.extras.as_ref());
+        self.options.get(npc).is_ok_and(has_none)
+            && extras.is_some_and(|extras| extras.world != SHARED_WORLD)
+    }
 }
 
 /// "Walk to this NPC and talk", or to this player and into its stall — written

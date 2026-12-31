@@ -11,6 +11,11 @@ use crate::world::{Reason, SessionId, World};
 pub(super) fn register(r: &mut Registrar) {
     r.handle(leave, Phases::GAME);
     r.handle(expel, Phases::GAME);
+    r.on_draft(|world, uid| {
+        if let Some((number, place)) = party_of(world, uid) {
+            roster::leave(world, number, place, Why::Left);
+        }
+    });
 }
 
 /// 0x7061.

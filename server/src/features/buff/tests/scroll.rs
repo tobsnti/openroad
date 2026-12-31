@@ -18,11 +18,11 @@ use crate::store::AccountId;
 /// SKILL_QNO_RM_VILLAGECHIEF_2_01_01 has it hit more often,
 /// SKILL_QNO_EU_CONS_1_01_01 and SKILL_QNO_EU_CONS_12_02_01 give it more HP and
 /// have it regain more, and with SKILL_ETC_WARENETWORK_EVENT_01 more gold falls for
-/// it. SKILL_ETC_DETECT_01_01 finds who hides, which is not known here.
+/// it. SKILL_ETC_DETECT_01_01 finds who hides, here with a parameter that is not known.
 const SKILLS: &str = "\
     3644 345 1 1 0 0 1000 6 0 cbuf dura 10000 hste 20\n\
     3681 360 1 1 0 0 1000 14 0 cbuf dura 10000 hr 0 20\n\
-    7123 402 1 1 0 0 1000 47 0 cbuf dura 15000 dtt 7 3 efr 2 1 100\n\
+    7123 402 1 1 0 0 1000 47 0 cbuf dura 15000 bldr 35 30 30 dtt 7 3 efr 2 1 100\n\
     7099 378 1 1 0 0 1000 25 0 cbuf dura 10000 hpi 100\n\
     7101 380 1 1 0 0 1000 25 0 cbuf dura 10000 irgc 500\n\
     7122 401 1 1 0 0 1000 72 0 cbuf dura 1800000 gdr 50";

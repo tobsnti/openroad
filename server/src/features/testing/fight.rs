@@ -7,7 +7,7 @@ use packets::agent::ingame::{
 };
 use packets::Packet;
 
-use super::{frames, of, row, send, shard};
+use super::{frames, of, row, send, shard, steps};
 use crate::refdata::RefData;
 use crate::registrar::Death;
 use crate::store::{Character, Item};
@@ -88,6 +88,13 @@ pub(crate) fn lair_with(npcpos: &str, casting: &str, more: &str) -> RefData {
     let own = [&hits[..], &[(81, "3"), (82, "3000")]].concat();
     let mangnyang = monster_row(MONSTERS[0], &own);
     refdata.add_characters(&mangnyang).unwrap();
+    add_bites(&mut refdata, casting, more);
+    refdata
+}
+
+/// The attacks 160 and 161 of the Mangnyang, whose hits land `casting` ms after the blow, with the
+/// arguments `more` too.
+pub(crate) fn add_bites(refdata: &mut RefData, casting: &str, more: &str) {
     for (id, duration, percent, hits) in BITES {
         let times = [(12, casting), (13, duration), (14, "3000")];
         let kind = [(1, id), (8, "2"), (21, "10"), (66, "100"), (67, "80")];
@@ -99,7 +106,6 @@ pub(crate) fn lair_with(npcpos: &str, casting: &str, more: &str) -> RefData {
         let bite = row(119, &[&kind[..], &times[..], &params[..]].concat());
         refdata.add_skills(&bite).unwrap();
     }
-    refdata
 }
 
 /// Robbers of level 16 of the user's data: a thief and a hunter of China, and a thief of
@@ -167,6 +173,16 @@ fn number(word: &str) -> String {
 pub(crate) const DIVIDE: &str = "8527 543 1 2 0 500 2000 75 17 \
     lnks 0 1500 2 1 dura 300000 lkdd 35 reqi 6 2";
 
+/// SKILL_EU_ROG_STEALTHA_HIDING_A_01, here without its weapon.
+pub(crate) const HIDING: &str = "9374 588 1 2 140 526 20000 419430448 53 dura 60000 \
+    hide 1 3 50 getv STDU getv STSP skc 12 10 0";
+
+/// Hides the one of `session`, who learned [`HIDING`].
+pub(crate) fn hide(world: &mut World, session: SessionId) {
+    send(world, session, cast(9374));
+    steps(world, 25);
+}
+
 /// Puts the skill rows `skills` into `refdata` ([`learn_one`]); their ids. An
 /// attack of its own (Activity 2 with `'att'`, `'tant'` or `'tnt2'`) is cast at a target.
 pub(crate) fn learn(refdata: &mut RefData, skills: &str) -> Vec<u32> {
@@ -201,14 +217,15 @@ pub(crate) fn learn_aid(refdata: &mut RefData, line: &str, own: bool) -> u32 {
 /// Puts the skill row `line` with the target columns `target` into `refdata`; its
 /// id. It has these columns of the user's: id, GroupID, level, Activity, casting
 /// time, duration, reuse, Action_Overlap, MP and the parameters, of which column
-/// 68 comes first: 0 for a heal or a cure that works once, 3 for any other. A heal that
-/// counts the weapon is one that monsters mind (column 67). The skill 124 has the code
-/// name `SKILL_124`.
-fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
+/// 68 comes first: 0 for what works once, a heal, a cure or what calms monsters, 3 for any
+/// other. A heal that counts the weapon is one that monsters mind (column 67). The skill 124
+/// has the code name `SKILL_124`.
+pub(crate) fn learn_for(refdata: &mut RefData, line: &str, target: &[(usize, &str)]) -> u32 {
     let words: Vec<String> = line.split(' ').map(number).collect();
     let columns = [1, 2, 7, 8, 12, 13, 14, 18, 53].into_iter().chain(69..);
     let name = format!("SKILL_{}", words[0]);
-    let at_once = [" heal ", " curt "].iter().any(|key| line.contains(key));
+    let at_once = [" heal ", " curt ", " dtnt "];
+    let at_once = at_once.iter().any(|key| line.contains(key));
     let at_once = at_once && !line.contains(" dura ");
     let kind = if at_once { "0" } else { "3" };
     let of_weapon = [" mwhh ", " mwmh "].iter().any(|key| line.contains(key));

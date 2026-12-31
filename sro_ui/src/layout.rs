@@ -417,9 +417,12 @@ pub fn spawn_node(
     match art {
         Art::None => {}
         Art::Image { path, .. } if is_a(node, "CIFBarWnd") => {
-            let stem = path.trim_end_matches("left.ddj");
+            // The data names any one of the three.
+            let stem = path
+                .rsplit_once('_')
+                .map_or(path.as_str(), |(stem, _)| stem);
             let pieces =
-                ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}{p}.ddj")));
+                ["left", "mid", "right"].map(|p| asset_server.load(format!("{stem}_{p}.ddj")));
             entity.with_children(|bar| spawn_bar(bar, pieces));
         }
         Art::Image { path, .. } if is_gauge => {

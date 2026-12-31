@@ -7,6 +7,7 @@ Bots that log in to a server **on this machine** through the real protocol and s
 2. Agent: `AgentLoginRequest`, character list, `Join` of the first character, `GameReady` after the world arrived.
 3. If its account has a `probe` in the world file, it sends those frames once (see **Probe**).
 4. In the world, every beat (`beat_ms`, each varied by a third) it draws one action from the scene: stand, walk to a random spot within the radius, sit or stand up, say a line, play an emote.
+5. A bot that sent nothing for 5 s sends a heartbeat (`0x2002`), as the client does: the server ends a connection that is silent for 60 s.
 
 The handshake, the framing and the checksums are `sro_net`'s client role (the same code as the client); nothing is encrypted or checksummed here by hand. A bot refuses every address that is not a loopback address.
 
@@ -17,11 +18,11 @@ swarm run --welt <fixture.json> --bots 50 --verhalten platz --port 4011
 - `--welt`: the world file the server got in `BENCH_FIXTURE`. The bots log in as the accounts in it whose user name starts with `--prefix` (default `schwarm`; `rot,blau` takes both), in name order; a `konto<suffix>` entry names only what differs from `konto`, as in the server.
 - `--verhalten NAME` takes a scene that comes with the program (`szenen/`), `--scene FILE` one of your own.
 - `--pause-ms` (default 50 = 20 log-ins a second) spaces the log-ins: the handshake has a time limit. `--hold` is how long the last bot acts.
-- One line a second: `t=… in_world=… failed=… packets_in=… packets_out=…`, and in a fight `standing=[…]`, how many of each side live; at the end the actions drawn and the log-in times (min/median/max).
+- One line a second: `t=… in_world=… failed=… packets_in=… packets_out=… bytes_in=… bytes_out=…` (bytes on the wire of the agent connections, since the start), and in a fight `standing=[…]`, how many of each side live. At the end the first failures, how often each reason came (`failures <count>: <why>`; a failure in the log-in names its part, `probe`, `gateway`, `agent` or `join`, and one that ends a bot in the world starts with `in the world`), the actions drawn and the log-in times (min/median/p99/max).
 - The server must allow the connections: `BENCH_PER_ADDRESS` raises its limit of 64 per address.
 
 ## Scene file
-Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three things may stand in it, alone or together:
+Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Four things may stand in it, alone or together:
 - **Beat:** `radius` (and `radius_z`, the same along z, `radius` unless set), `beat_ms`, `[weights]` (`stand`, `walk`, `sit`, `say`, `emote`; relative), `say` (lines), `emotes` (codes). With `own_place = true` each bot walks about where the world file's `steht` put it, not about the centre, and stays in that region.
 - **Cues:** `[[cue]]` entries with `at` (seconds after the start), `each` (bot *n* is `each * n` later), `who` (bot numbers) or `every`/`from`, and one of `emote`, `say` (lines; with `who`, the *k*-th line goes to the *k*-th of `who`), `sit`, `stand`. `start` is `"ready"` (the line `bereit`) or `"first_emote"` (the first `0x3091` a bot receives); `face_step` makes a bot take one step towards the centre once it is in the world, from where the world file's `steht` put it.
 - **Fight:** `[fight]`, sides that strike each other until they fall (`szenen/schlacht.toml`), or that hunt.
@@ -29,13 +30,31 @@ Behaviour lives only there. `region`, `x`, `y`, `z` name the centre. Three thing
     - `cape` (1 red, 2 gray, 3 blue, 4 white, 5 yellow). It goes on in ten seconds, only where the server allows free battle and only while its wearer stands still; so give the bots 15 seconds before the start.
     - `hunts = true`: they strike monsters and no other side. Where these are the program asks the server's admin socket (`--admin SOCKET`).
     - `party = 8`: so many of them at a time are a party. The first asks the others in, one a second, and all strike the monsters nearest to it.
+    - `teams = true`: they play the matches that they come into, of the Battle Arena or of Capture the Flag, and strike nobody outside of one (section »Matches«).
   - `[[fight.skills]]`: what the bots with one of the weapons `weapon` learn (`learn`, in this order), strike with (`strike`, each with the seconds until it can again) and lay on their weapon (`imbue`, with the seconds it lasts). Without `weapon` it is for all, with `every`/`from` for some of them. The numbers are ids of the server's own skill data. Who has no skill ready swings its weapon.
   - The bots set out `at` seconds after the start of the clock, each up to `spread` seconds later, and strike every `beat_ms` (shortest and longest). Each takes the nearest foe that lives, and rather one whom fewer strike. Who is struck by somebody that is no bot strikes back.
+- **Ablauf:** `[[ablauf]]`, roles whose bots take `steps` one after another, over and over (`szenen/party.toml`: every fourth bot founds a party, asks the next two in and talks in it; the others come in, talk and leave).
+  - A role has a `name` and takes bots as a cue does (`who`, or `every`/`from`); a bot plays the first role that takes it, and bot *n* begins `at + each * n` seconds after the start of the clock.
+  - Steps: `{ found = k }` founds a party with bot *n + k*, `{ invite = k }` asks bot *n + k* into the own party, `{ say = "…" }`, `{ say_party = "…" }`, `{ whisper = { to = k, say = "…" } }`, `"leave"`, `{ wait = 0x3065 }` (until a packet of that opcode comes in) and `{ pause = seconds }`.
+  - Steps for a match: `{ until = { opcode = 0x34D2, lead = [2, 0], within = 3600 } }` waits, so many seconds at most, until a packet comes in that begins with these bytes. `{ arena = { kind = "random", game = "score" } }` registers for the round of the Battle Arena that is open: `kind` is `random` for the bot alone or `party` for the party that it leads, `game` is `score` or `flag`. `"flag_war"` registers for the round of Capture the Flag.
+  - A bot takes its next step once the answer to the last one came, or 35 seconds went by. Asked into a party it says yes, to any other question no.
+  - At the end one line per step: `ablauf <role> step <i>: done <n> (ms p50 … p99 …) not done {…}`. Not done counts the server's refusals by their code, the steps without an answer and those that name a bot that is not in the world.
 
 ## World file
 The file the server gets in `BENCH_FIXTURE`. The swarm reads, per `konto<suffix>` entry, `name` and `passwort` (what an entry does not name it takes from `konto`), the `steht` of the matching `charakter<suffix>` (region, x, y, z: where the character stands) and the optional `probe`.
 
 `swarm welt --bots N [--per-square 2] [--vorlage FILE] > world.json` makes one for N bots: the accounts `schwarm001`, … (as many digits as N has, three at least) with the characters `Bot001`, …, laid over the `konto` and `charakter` of the template. Without `--vorlage` that is the bench's (`server/tests/bench.rs`): `test`/`test` with a character of model 1907 at level 10 on Jangan's square. The bots stand in the squares of the server's sight (320 units a side), `--per-square` to a square, the squares in a block around the template's character; the same numbers give the same file. Two to a square is a town spread out (scene `verteilt`); as many to a square as there are bots is a crowd in which everyone sees everyone (scene `menge`).
+
+## Matches
+Any number of matches at a time: the server makes them of all who registered. A round of the Battle Arena for 320 bots, who are twenty matches:
+```
+swarm welt --bots 320 --vorlage level20.json > world.json
+swarm run --welt world.json --bots 320 --scene szenen/arena.toml --admin <BENCH_ADMIN of the server> --hold 1800
+```
+Once the program prints `bereit`, write `arena random` to the server's admin socket, and a few seconds later `arena random now`. The scenes that come with the program are `szenen/arena.toml` (alone), `szenen/arena_party.toml` (parties of eight) and `szenen/flaggenkrieg.toml` (Capture the Flag); each says what to write.
+- The characters need level 20 and a weapon, so the template has, for instance, `"level": 20` and `"ausruestung": [{"platz": 6, "codename": "ITEM_CH_SWORD_03_A", "plus": 0}]`.
+- The program asks the admin socket every second who fights in which match and what stands there. From that each bot knows what to do: to every flag that a team wants goes the one of the team who is nearest to it, who carries a flag takes it to a flagpole of the team, and the others go where the teams meet and strike whom they find. While the gate of the team is shut they look for its key and strike the monsters that have it. Who falls asks to come back.
+- The server walks a character straight on only, so `src/ways.toml` has for each of the seven maps the points between which the way is free. Who does not get on goes around by another point.
 
 ## Probe
 A `probe` is a string of frames a bot sends once, right after the world has arrived, in the notation of the client's `NETCHECK_PROBE`:

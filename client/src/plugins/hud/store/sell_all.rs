@@ -136,7 +136,7 @@ mod tests {
     use super::super::ui::testing::stack;
     use super::*;
     use crate::net::connection::{AgentConnection, SilkroadConnection};
-    use crate::plugins::cos::{ActiveCosList, RiderState};
+    use crate::plugins::cos::ActiveCosList;
     use crate::plugins::hud::cos::state::CosState;
     use crate::plugins::hud::cos_command::CosBarSubject;
     use crate::plugins::hud::message_box::testing::{box_app, control, file_comes, text_on};
@@ -171,7 +171,6 @@ mod tests {
         .init_resource::<GoodsPrices>()
         .init_resource::<CosBarSubject>()
         .init_resource::<ActiveCosList>()
-        .init_resource::<RiderState>()
         .init_resource::<DealPrompt>()
         .init_resource::<Trading>()
         .init_resource::<BargainSale>()

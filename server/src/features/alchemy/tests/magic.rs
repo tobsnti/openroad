@@ -5,14 +5,14 @@
 use packets::agent::alchemy::{AlchemyStoneRequest, ALCHEMY_TYPE_MAGIC_STONE};
 
 use super::*;
-use crate::blue::tests::{blue, with_rows};
+use crate::blue::tests::{blue, with_more_rows, with_rows};
 
 /// The stone for STR of the first degree, that of the second, one for MP, which no
-/// weapon has, and one against zombies.
+/// weapon has, and one for what only a devil's spirit has.
 const STR: u32 = 6679;
 const STR_2: u32 = 6680;
 const MP: u32 = 6775;
-const ZOMBIE: u32 = 6835;
+const UMDU: u32 = 24416;
 /// Made up: stones for STR that always take, and as seldom as there is.
 const SURE: u32 = 1;
 const UNSURE: u32 = 2;
@@ -22,18 +22,23 @@ const OF_STR: u32 = 11;
 const OF_STR_2: u32 = 12;
 const OF_INT: u32 = 5;
 
+/// The row for that stone in the user's `magicoption.txt`, for [`with_more_rows`].
+const OF_A_SPIRIT: &str =
+    "353 MATTR_NASRUN_UMDU 1 1 umdu 131076 393224 655360 avatar_special_armlet";
+
 /// The stones in the user's itemdata, for [`with_stones`].
 const STONES: &str = "
     6679  1  1 MATTR_STR               50
     6680  1  2 MATTR_STR               50
     6775  1  1 MATTR_MP                50
-    6835  1  1 MATTR_RESIST_ZOMBIE     50
+    24416 7  1 MATTR_NASRUN_UMDU       100
     1     7  1 MATTR_STR               100
     2     1  1 MATTR_STR               0
 ";
 
 fn refdata() -> RefData {
-    with_stones(with_rows(super::refdata()), STONES)
+    let refdata = with_more_rows(with_rows(super::refdata()), OF_A_SPIRIT);
+    with_stones(refdata, STONES)
 }
 
 fn scene(bag: &[Item]) -> Scene {
@@ -154,15 +159,13 @@ fn what_does_not_go_with_the_item() {
     assert_eq!(used(&mut scene, nine, SURE).unwrap().len(), 9);
 }
 
-/// Nothing here turns anybody into a zombie, so a stone against that is refused before it
-/// can be lost.
+/// Nothing here reckons with that value of a devil's spirit, so the stone for it is refused
+/// as one for nothing.
 #[test]
 fn a_stone_whose_value_does_not_count_is_kept() {
     let mut scene = scene(&[]);
     let blade = item(13, BLADE, 1);
-    for _ in 0..20 {
-        assert_eq!(used(&mut scene, blade, ZOMBIE), Err(vec![2, 0x10, 0x54]));
-    }
+    assert_eq!(used(&mut scene, blade, UMDU), Err(vec![2, 0x10, 0x54]));
     run(&mut scene, &[blade], stone);
     assert_eq!(told(&mut scene), [(0xB151, vec![2, 0x07, 0x54])]);
 }

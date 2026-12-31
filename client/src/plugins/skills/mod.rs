@@ -21,6 +21,7 @@ use crate::scenes::game_scene::on_single_spawn;
 use crate::scenes::SceneState;
 
 pub mod berserk;
+mod blast;
 pub mod body;
 pub mod book;
 pub mod cast;
@@ -31,13 +32,16 @@ mod firework;
 pub mod flight;
 pub mod ground;
 pub mod hold;
-mod item_use;
+pub(crate) mod item_use;
 mod keep;
 mod show;
 mod size;
 pub mod sounds;
+mod spine;
 pub mod status;
 pub mod tempo;
+
+pub(crate) use firework::light as light_firework;
 
 /// Keeps skill projectile MODELS (bow arrows) loaded and cached, so a cast's
 /// short-lived projectile finds them already resident instead of losing the
@@ -206,8 +210,10 @@ impl Plugin for SkillsPlugin {
                 (
                     ground::show_skill_objects,
                     item_use::show_used_items,
-                    // The despawn of the monster comes in the same frame.
+                    item_use::show_worn_items,
+                    // The despawn of the monster, or of the trap, comes in the same frame.
                     catch::show_catches.before_ignore_deferred(on_single_spawn),
+                    blast::show_blasts.before_ignore_deferred(on_single_spawn),
                     firework::go_off,
                 )
                     .run_if(in_state(SceneState::GameWorld)),
@@ -291,6 +297,7 @@ impl Plugin for SkillsPlugin {
                     hold::hang_over_heads,
                     hold::keep_off_bones,
                     size::size_effects,
+                    spine::bend_at_targets,
                 )
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_skill_scenes),

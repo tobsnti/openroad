@@ -1,5 +1,7 @@
 //! What lies on a slot `[F OpenVSRO, e404152d5: CIFInventory::CreateSlot]`.
 
+use std::sync::LazyLock;
+
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 
@@ -7,7 +9,7 @@ use packets::agent::character_data::InventoryItem;
 use sro_textdata::media_path;
 
 use crate::assets::textdata::itemdata::ItemDataRow;
-use crate::plugins::hud::flipbook::Flipbook;
+use crate::plugins::hud::flipbook::Sheet;
 use crate::plugins::hud::game_window::art_piece;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::inventory::stack_count;
@@ -46,6 +48,24 @@ impl StackCount {
     pub fn pieces(row: Option<&ItemDataRow>, pieces: Option<u16>) -> Self {
         let most = row.and_then(|row| row.max_stack());
         Self(pieces.filter(|_| most.is_some_and(|most| most > 1)))
+    }
+}
+
+/// What a cell shows of an item: the picture as `ItemDataRow::icon_path` spells it, and the number
+/// of its pieces. The one place that works out the two, so the views of the storage, the trade and
+/// the like never spell them twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownItem {
+    pub icon: String,
+    pub count: Option<u32>,
+}
+
+impl ShownItem {
+    /// `None` where the tables have no row or no picture for the item: its cell shows empty.
+    pub fn of(item: &InventoryItem, items: &ClientItemData) -> Option<Self> {
+        let icon = items.get(&(item.ref_id as i32))?.icon_path()?;
+        let count = StackCount::of(Some(item), items).0.map(u32::from);
+        Some(Self { icon, count })
     }
 }
 
@@ -109,16 +129,19 @@ impl SlotMark {
     }
 }
 
-/// The original shows the 16 pictures in 17 steps of 80 ms.
-const WORN_OUT: Flipbook = Flipbook {
-    frame_count: 16,
-    cols: 8,
-    rows: 4,
-    frame_ms: 85.0,
-    sheet: (128.0, 64.0),
-};
+/// `assets/ui/layout/or_slot.txt`, built into the program.
+const SHEETS: &[u8] = include_bytes!("../../../../assets/ui/layout/or_slot.txt");
 
-pub(super) fn stretched() -> ImageNode {
+/// The sheet `name` of `or_slot.txt`.
+pub(super) fn sheet(name: &str) -> Sheet {
+    Sheet::of_file("or_slot.txt", SHEETS, name)
+        .unwrap_or_else(|| panic!("or_slot.txt has no sheet {name}"))
+}
+
+/// What blinks over [`SlotMark::WornOut`].
+static WORN_OUT: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_WORN_OUT"));
+
+pub(crate) fn stretched() -> ImageNode {
     ImageNode {
         image_mode: NodeImageMode::Stretch,
         ..default()
@@ -136,9 +159,9 @@ fn draw_slot_marks(
                 *visibility = Visibility::Hidden;
                 continue;
             }
-            SlotMark::Unusable => "disable",
-            SlotMark::Broken => "item_broken",
-            SlotMark::WornOut => "item_warning",
+            SlotMark::Unusable => media_path("icon/icon_disable.ddj"),
+            SlotMark::Broken => media_path("icon/icon_item_broken.ddj"),
+            SlotMark::WornOut => WORN_OUT.art.clone(),
             SlotMark::TimeOver => {
                 *image = ImageNode::solid_color(TIME_OVER);
                 *visibility = Visibility::Inherited;
@@ -146,7 +169,7 @@ fn draw_slot_marks(
             }
         };
         *image = ImageNode {
-            image: asset_server.load(media_path(&format!("icon/icon_{art}.ddj"))),
+            image: asset_server.load(art),
             ..stretched()
         };
         *visibility = Visibility::Inherited;
@@ -154,7 +177,7 @@ fn draw_slot_marks(
 }
 
 fn blink(time: Res<Time>, mut marks: Query<(&SlotMark, &mut ImageNode)>) {
-    let frame = Some(WORN_OUT.rect_at(time.elapsed_secs()));
+    let frame = Some(WORN_OUT.book.rect_at(time.elapsed_secs()));
     for (mark, mut image) in &mut marks {
         if *mark == SlotMark::WornOut && image.rect != frame {
             image.rect = frame;
@@ -167,20 +190,14 @@ fn blink(time: Res<Time>, mut marks: Query<(&SlotMark, &mut ImageNode)>) {
 #[derive(Component)]
 pub struct RepairFlash(Timer);
 
-const REPAIRED: Flipbook = Flipbook {
-    frame_count: 20,
-    cols: 8,
-    rows: 4,
-    frame_ms: 50.0,
-    sheet: (256.0, 128.0),
-};
+static REPAIRED: LazyLock<Sheet> = LazyLock::new(|| sheet("ORW_SLOT_REPAIRED"));
 
 pub fn repair_flash(asset_server: &AssetServer) -> impl Bundle {
-    let all = REPAIRED.frame_count as f32 * REPAIRED.frame_ms / 1000.0;
-    let art = asset_server.load("media://icon/icon_mall_repair.ddj");
-    let around = (-20.0, -20.0, 72.0, 72.0);
+    let art = asset_server.load(REPAIRED.art.as_str());
+    let at = REPAIRED.rect;
+    let around = (at.x as f32, at.y as f32, at.w as f32, at.h as f32);
     (
-        RepairFlash(Timer::from_seconds(all, TimerMode::Once)),
+        RepairFlash(Timer::new(REPAIRED.book.run(), TimerMode::Once)),
         art_piece(art, NodeImageMode::Stretch, around, hud_scale()),
     )
 }
@@ -191,7 +208,7 @@ fn run_repair_flashes(
     mut commands: Commands,
 ) {
     for (entity, mut flash, mut image) in &mut flashes {
-        image.rect = Some(REPAIRED.rect_at(flash.0.elapsed_secs()));
+        image.rect = Some(REPAIRED.book.rect_at(flash.0.elapsed_secs()));
         if flash.0.tick(time.delta()).is_finished() {
             commands.entity(entity).despawn();
         }
@@ -237,6 +254,37 @@ mod tests {
         assert_eq!(number(None), None);
     }
 
+    /// Item 7 is a coin in stacks of up to 50, item 8 a key that lies alone, item 9 has no picture.
+    #[test]
+    fn a_cell_shows_the_picture_of_its_item_and_the_pieces_where_they_lie_together() {
+        let row = |icon: &str, most: &str| {
+            let mut fields = vec![String::from("0"); 161];
+            fields[54] = String::from(icon);
+            fields[57] = String::from(most);
+            test_row(fields)
+        };
+        let items = ClientItemData::from_data(ItemData(
+            [
+                (7, row("item\\etc\\coin.ddj", "50")),
+                (8, row("item\\etc\\key.ddj", "1")),
+                (9, row("0", "1")),
+            ]
+            .into(),
+        ));
+        let shown = |ref_id, pieces| ShownItem::of(&stack(ref_id, pieces), &items);
+        let at = |icon: &str, count| {
+            Some(ShownItem {
+                icon: icon.into(),
+                count,
+            })
+        };
+        assert_eq!(shown(7, 12), at("media://icon/item/etc/coin.ddj", Some(12)));
+        assert_eq!(shown(8, 1), at("media://icon/item/etc/key.ddj", None));
+        // no picture in the table, or no row at all
+        assert_eq!(shown(9, 1), None);
+        assert_eq!(shown(99, 1), None);
+    }
+
     #[test]
     fn a_number_starts_the_further_left_the_longer_it_is() {
         let mut app = App::new();
@@ -273,5 +321,19 @@ mod tests {
         );
         assert_eq!(written(Some(7)), [at("7", 2.0)]);
         assert!(written(None).is_empty());
+    }
+
+    /// The sheets of a slot come from `or_slot.txt`: their frames lie on their
+    /// art, and the light of a repair lies centred around the slot.
+    #[test]
+    fn the_sheets_of_a_slot_are_read_from_our_file() {
+        for book in [WORN_OUT.book, REPAIRED.book] {
+            let last = book.frame_rect(book.frame_count - 1);
+            assert!(last.max.x <= book.sheet.0 && last.max.y <= book.sheet.1);
+        }
+        let (around, slot) = (REPAIRED.rect, SLOT_SIZE as i32);
+        assert!(around.w > slot && around.h > slot);
+        let middle = (2 * around.x + around.w, 2 * around.y + around.h);
+        assert_eq!(middle, (slot, slot));
     }
 }

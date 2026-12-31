@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use bytes::Bytes;
+use packets::agent::barena::ArenaSide;
 use packets::agent::character_data::{EntityMovement, EntityState};
 use packets::agent::entity_spawn::{
     Interaction, PlayerBytes, SingleTail, SpawnKind, SpawnedEntity,
@@ -231,28 +232,27 @@ fn show_alone(world: &mut World, uid: u32, at: Square, raw: Bytes) {
     }
 }
 
-/// The monster, the companion, the gate or what a skill left on the ground `uid` alone, as
-/// a single spawn (0x3015) that ends with `how` it came into sight.
+/// What is placed as `uid`, but no item, alone: a single spawn (0x3015) that ends with `how` it
+/// came into sight.
 fn alone(world: &World, uid: u32, how: SingleTail) -> Bytes {
-    let entity = if let Some(companion) = world.companion(uid) {
-        companion::entity(uid, companion, world)
-    } else if let Some(object) = world.skill_object(uid) {
-        skill_object::entity(uid, object)
-    } else if let Some(gate) = world.gate(uid) {
-        placed::gate_entity(uid, gate)
-    } else {
-        let monster = world.monster(uid).expect("a placed monster");
-        monster::entity(uid, monster, world)
-    };
+    let entity = placed_entity(world, uid);
     write_single_spawn(&entity, &how, &world.refdata().spawn_tables())
-        .expect("a placed monster has its model's record")
+        .expect("a placed entity has its model's record")
         .into()
 }
 
-/// The group spawn record of NPC, monster, companion, gate building, item or what a
-/// skill left on the ground `uid`.
+/// The group spawn record of what is placed as `uid`.
 fn placed_record(world: &World, uid: u32) -> Bytes {
-    let entity = if let Some(npc) = world.npc(uid) {
+    let entity = placed_entity(world, uid);
+    let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
+    record
+        .expect("a placed entity has its model's record (World::with, features/loot)")
+        .into()
+}
+
+/// The NPC, monster, companion, gate building, item or what a skill left on the ground `uid`.
+fn placed_entity(world: &World, uid: u32) -> SpawnedEntity {
+    if let Some(npc) = world.npc(uid) {
         placed::npc_entity(uid, npc, world.refdata())
     } else if let Some(m) = world.monster(uid) {
         monster::entity(uid, m, world)
@@ -266,11 +266,7 @@ fn placed_record(world: &World, uid: u32) -> Bytes {
         let item = world.ground_item(uid);
         let item = item.expect("only these six kinds are placed");
         placed::item_entity(uid, item, world)
-    };
-    let record = write_group_spawn(&[entity], &world.refdata().spawn_tables());
-    record
-        .expect("a placed entity has its model's record (World::with, features/loot)")
-        .into()
+    }
 }
 
 /// How many squares one sees in every direction besides the one that one is in.
@@ -457,7 +453,7 @@ pub(crate) fn character(world: &World, uid: u32, p: &Player) -> SpawnedEntity {
                 before_mode: 0,
                 trade_stage: 0,
                 outfit_seconds: 0,
-                tail: 0xFF,
+                team: ArenaSide::byte(None),
             },
         },
     };

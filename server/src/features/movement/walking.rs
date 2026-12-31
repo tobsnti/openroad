@@ -66,8 +66,11 @@ fn request(world: &mut World, session: SessionId, request: MovementRequest) -> R
 /// The character `uid`, or the mount under it, goes where its client asks. It
 /// gets no answer for a place more than one region away (61 of 61). One outside
 /// the region it is said to be in lies in another one (11 of 11)
-/// [V capture, peer vSRO].
+/// [V capture, peer vSRO]. Nor does one that is rooted [F OpenVSRO, e404152d5].
 pub(crate) fn go(world: &mut World, uid: u32, request: MovementRequest) {
+    if world.rooted(world.mover(uid)) {
+        return;
+    }
     let player = world
         .player(uid)
         .expect("a character in the game has a player");
@@ -297,11 +300,12 @@ pub(crate) fn update_speeds(world: &mut World, uid: u32) {
 /// from it; the clients that know it are told where, as for a requested walk.
 /// At a wall it stands until there is a way. The vSRO server tried again about
 /// every 100 ms and told each try, a way and a halt [V capture, peer vSRO];
-/// this one says nothing until the character moves.
+/// this one says nothing until the character moves. One that is rooted stands.
 pub(crate) fn approach(world: &mut World, uid: u32, there: Position, short: f32) {
     let here = in_world(place(world, uid));
     let walk = way(world, uid, short_of(here, in_world(there), short));
-    if walk.ends_at_a_wall() && span(walk.from, walk.to) < AT_A_WALL {
+    let stuck = walk.ends_at_a_wall() && span(walk.from, walk.to) < AT_A_WALL;
+    if stuck || world.rooted(world.mover(uid)) {
         halt(world, uid);
     } else {
         set_out(world, uid, walk);

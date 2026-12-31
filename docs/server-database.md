@@ -27,6 +27,14 @@ openroad-server
   the log.
 - The accounts of `BENCH_FIXTURE` are added once. One that exists stays as it is, its character's
   place included.
+- `server/fixtures/testers.json` is a `BENCH_FIXTURE` with finished characters, for trying things out.
+  Each account has four characters (Chinese man and woman, European man and woman); the accounts
+  are `test1`, `test20`, `test40`, `test60`, `test80`, `test100` and `test110` after their level,
+  all with the password `openroad`. They wear the plain gear of their level, have the masteries and
+  skills that the rules allow there, potions, return scrolls and gold, and stand in Jangan or
+  Constantinople (level 1 at the start places). An account that exists stays as it is. An account
+  names its characters in `charaktere`, up to four whole entries; `faehigkeiten` lists the skill ids
+  a character knows and `rueckkehrpunkt` its return gate. Do not use it on a server that others play on.
 - One server works on a database. Another one waits 5 s for it to leave and then ends with
   `another server works on this database`.
 - The connection is not encrypted. Keep the database on the same machine or reach it through a

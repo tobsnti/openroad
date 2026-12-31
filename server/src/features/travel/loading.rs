@@ -12,6 +12,7 @@
 
 use std::f32::consts::TAU;
 
+use packets::agent::barena::ArenaSide;
 use packets::agent::character_data::{
     write_character_info, CharacterStats, CollectionBook, EntityMovement, EntityState,
     InventoryItem, JobInfo, KnownSkill, Mastery, MissingSection, ParsedCharacterData,
@@ -216,7 +217,7 @@ fn record(
         transport_flag: 0,
         in_combat: 0,
         transport_id: None,
-        pvp_flag: 255,  // 243 of 243
+        team: ArenaSide::byte(None),
         guide_flag: 0,  // what hints it has seen (`features/guide`)
         jid: account.0, // the account; the captures carry 1 to 8 [U]
         gm: world.gm_level(account) > 0,

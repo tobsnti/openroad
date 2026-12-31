@@ -136,6 +136,16 @@ pub(super) fn plan(world: &World) -> Option<&Plan> {
     world.state::<Calendar>().plan.as_ref()
 }
 
+/// Whether a war is on, or so near that everybody has heard of it.
+pub(super) fn war_is_near(world: &World) -> bool {
+    let now = unix_now();
+    let next = plan(world).and_then(|plan| {
+        let [_, next] = plan.wars(now);
+        next
+    });
+    war::is_on(world) || next.is_some_and(|war| war.start <= now + NOTICE)
+}
+
 /// Whether guilds can apply for the next war.
 pub(super) fn takes_applications(world: &World) -> bool {
     world.state::<Calendar>().applications

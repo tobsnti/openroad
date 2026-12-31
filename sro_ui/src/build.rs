@@ -457,14 +457,18 @@ pub(crate) mod test {
         assert_eq!(pieces, 6);
     }
 
-    /// The data names the left piece of a bar. The caps keep the shape of their art.
     #[test]
     fn a_bar_has_two_caps_and_a_middle() {
+        ["left", "mid", "right"].map(bar_named_by);
+    }
+
+    /// The data names one of the three pieces. The caps keep the shape of their art.
+    fn bar_named_by(piece: &str) {
         let mut window = fixture();
         let node = window.root.iter_mut().find(|n| n.name == "GDR_BOX");
         let node = node.unwrap();
         node.class = "CNIFBarWnd".into();
-        node.art = Art::Image("interface\\x\\bar_left.ddj".into());
+        node.art = Art::Image(format!("interface\\x\\bar_{piece}.ddj"));
         let mut app = ui_app();
         let (_, spawned) = spawn(&mut app, &window, 2.0);
         let world = app.world_mut();

@@ -22,6 +22,13 @@
 //! system seeds the derived value at boot and refreshes it afterwards. One code
 //! path, no separate initialisation, nothing to keep in sync.
 //!
+//! The seed only lands if the target already exists on that frame. A target
+//! that appears later, such as the water material that loading creates, needs
+//! its apply system to run again when it does: `.or_else(resource_added::<T>)`
+//! for a resource (`map::water_options::plugin`), `Ref<C>::is_added()` in the
+//! query for an entity (`camera::apply_window_camera_msaa`), or the builder
+//! reads the setting itself.
+//!
 //! # Adding a setting
 //!
 //! Put the field in its settings struct, read it in an `apply_*` system in the
@@ -137,6 +144,11 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                changing it later is a scene switch, not a setting",
     },
     SettingsGroup {
+        field: "fill_european_players",
+        liveness: Liveness::Restart,
+        note: "read once by load_tables when the tables are read (textdata.rs)",
+    },
+    SettingsGroup {
         field: "diagnostics",
         liveness: Liveness::Restart,
         note: "the measurement tier split out of dev_tools: main.rs registers \
@@ -234,7 +246,9 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                `objects.animate` and `view.character_distance` are live \
                (environment::lens_flare, effects::apply_effect_quality, \
                animation_culling, map::view_range::cull_distant_characters); \
-               so is `fireworks` (environment::fireworks reads it each frame). \
+               so are `fireworks` and `weather.snow_cover` \
+               (environment::fireworks and environment::snow_cover::settle \
+               read them each frame). \
                `animation_lod` is live too (animation_lod reads it each \
                frame); `gpu_only_culling` reaches regions loaded afterwards \
                (gpu_culling). \
@@ -302,10 +316,11 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         note: "toast_seconds, low_vitals_caution_percent and \
                region_banner_seconds are read from Res<ClientConfig> in the \
                systems that use them, so they follow a change immediately; \
-               skill_window_native_grid and hud_scale are read while a window \
-               is built (hud_scale via plugins::hud::scale, seeded and \
-               refreshed by apply_hud_scale), so they follow on the next open \
-               of that window",
+               hud_scale too, as UiScale (plugins::hud::scale::apply_hud_scale \
+               seeds the windows' scale once at boot and puts a later value \
+               into UiScale as its ratio to the seed); \
+               skill_window_native_grid is read while a window is built, so \
+               it follows on the next open of that window",
     },
     SettingsGroup {
         field: "input",

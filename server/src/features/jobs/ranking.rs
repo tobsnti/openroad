@@ -53,7 +53,7 @@ fn by_level(world: &World, job: Job) -> JobRanking {
         rank,
         alias: career.alias.clone(),
         progress,
-        origin: 0, // the characters of the user's data are all Chinese
+        origin: career.origin,
     };
     let rows = (1..).zip(named.into_iter().take(BEST)).map(row).collect();
     JobRanking::Level { rows }

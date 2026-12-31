@@ -358,10 +358,18 @@ impl Ground {
         Some(placed(view.world(before), from))
     }
 
-    /// The zone that the step from `from` to `to` on `walk` leads into. Who
-    /// walks about in one, or out of it, enters none.
+    /// The zone that the step from `from` to `to` on `walk` leads into, or
+    /// across: one may be narrower than a step. Who walks about in one, or out
+    /// of it, enters none.
     pub(crate) fn entered(&self, walk: walk::Walk, from: Position, to: Position) -> Option<&str> {
-        let zone = self.zone(walk, to)?;
+        let [start, end] = [from, to].map(in_world);
+        let middle = Point {
+            x: (start.x + end.x) / 2.0,
+            y: (start.y + end.y) / 2.0,
+            z: (start.z + end.z) / 2.0,
+        };
+        let zone = self.zone(walk, to);
+        let zone = zone.or_else(|| self.zone(walk, placed(middle, to)))?;
         (self.zone(walk, from) != Some(zone)).then_some(zone)
     }
 
@@ -1054,18 +1062,22 @@ mod tests {
         assert!((GAP - 0.05..GAP + 0.1).contains(&short), "{short}");
     }
 
-    /// The zones that who walks from `from` to `to` enters.
-    fn zones(ground: &Ground, from: Position, to: Position) -> Vec<&str> {
-        let mut at = ground.nearest(from);
+    fn walk(from: Position, to: Position) -> walk::Walk {
         let goal = in_world(to);
-        let mut walk = Some(walk::Walk {
-            from: in_world(at),
+        walk::Walk {
+            from: in_world(from),
             to: goal,
             goal,
             speed: 50.0,
             steps: 0,
             onward: false,
-        });
+        }
+    }
+
+    /// The zones that who walks from `from` to `to` enters.
+    fn zones(ground: &Ground, from: Position, to: Position) -> Vec<&str> {
+        let mut at = ground.nearest(from);
+        let mut walk = Some(walk(at, to));
         let steps = std::iter::from_fn(|| {
             let (way, before) = (walk?, at);
             walk::advance(&mut walk, &mut at);
@@ -1094,6 +1106,16 @@ mod tests {
         let [first, second] = [0.0, 40.0].map(|x| inside(x, 0.0));
         assert_eq!(zones(&gate, first, second), ["gate"]);
         assert!(zones(&gate, second, first).is_empty());
+    }
+
+    #[test]
+    fn a_step_across_a_narrow_zone_enters_it() {
+        let land = Ground::flat(REGION, 40.0, Vec::new());
+        let gate = land.with_floor(at(500.0, 900.0), 40.0, 8);
+        let gate = gate.with_zone("gate");
+        let [west, east] = [470.0, 530.0].map(|x| gate.nearest(at(x, 900.0)));
+        let entered = gate.entered(walk(west, east), west, east);
+        assert_eq!(entered, Some("gate"));
     }
 
     /// An edge with the byte 0x41 leads into zone 1, on the cell with the higher

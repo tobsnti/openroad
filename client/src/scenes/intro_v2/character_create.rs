@@ -164,9 +164,13 @@ pub(super) const PREVIEW_ROTATE_STEP: f32 = PI / 12.0;
 /// units. **Deviation / openroad choice:** `zoomin.ddj`/`zoomout.ddj` prove
 /// the control is a two-state toggle, but no distance ships. The create pose
 /// stands ~44 units off the podium (`assets/char_selects/*.selection`:
-/// `cam_offset.z 697.6` vs `char_*_offset.z 654/644`), so 15 units is a
+/// `create_camera_transforms` z 697.6 vs `char_*_offset.z 654/644`), so 15 units is a
 /// readable close-up that cannot pass through the body.
 const PREVIEW_ZOOM_DOLLY: f32 = 15.0;
+/// The original shows the new character through a camera of its own, with 45°
+/// instead of the stage's 60° [F OpenVSRO, e404152d5]; the create pose is made
+/// for that.
+const PREVIEW_FOV: f32 = PI / 4.0;
 
 /// The height and the volume slider go from 0 to 4 [F OpenVSRO, e404152d5].
 const SHAPE_STEPS: usize = 5;
@@ -519,19 +523,24 @@ fn gender_button_style(assets: &IntroV2Assets, gender: Gender, selected: bool) -
 }
 
 /// `OnEnter(CharacterCreate)`: clears the keep-alive marker and opens the
-/// creation's windows; the preview is spawned by [`update_preview`] on the first
-/// change of the freshly-inserted [`CharCreateSelection`].
+/// creation's windows; the preview is spawned by [`update_preview`] on the
+/// change of the [`CharCreateSelection`] that is told here.
 pub fn enter_character_create(
     mut commands: Commands,
-    selection: Option<Res<CharCreateSelection>>,
+    selection: Option<ResMut<CharCreateSelection>>,
     mut windows: Windows,
 ) {
     commands.remove_resource::<EnteringCharacterCreate>();
-    // The race is picked on the region-select board, which inserts the
-    // resource before the state switch; `init_resource` keeps that choice and
-    // only fills in a default when the screen is entered some other way.
-    let race = selection.map(|s| s.race).unwrap_or_default();
-    commands.init_resource::<CharCreateSelection>();
+    // The race is picked on the region-select board, a flight of the camera
+    // before this state: nobody here saw that change, so it is told again. The
+    // default is for a screen that is entered some other way.
+    let race = if let Some(mut picked) = selection {
+        picked.set_changed();
+        picked.race
+    } else {
+        commands.init_resource::<CharCreateSelection>();
+        Race::default()
+    };
     commands.init_resource::<CharCreatePreviewView>();
     commands.init_resource::<CharCreateFocus>();
     windows.open(CharRotateWindow::ID);
@@ -546,13 +555,16 @@ pub fn enter_character_create(
 /// the correct mechanism; an empty keyframe list falls back to the lineup's
 /// end pose.
 pub fn set_create_camera_pose(
-    mut cam_query: Query<&mut Transform, With<CinematicCamera2>>,
+    mut cam_query: Query<(&mut Transform, &mut Projection), With<CinematicCamera2>>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
 ) {
-    let Ok(mut transform) = cam_query.single_mut() else {
+    let Ok((mut transform, mut projection)) = cam_query.single_mut() else {
         return;
     };
+    if let Projection::Perspective(lens) = &mut *projection {
+        lens.fov = PREVIEW_FOV;
+    }
     let Some((translation, rotation)) = create_camera_pose(&scene, &origin) else {
         return;
     };
@@ -565,10 +577,10 @@ fn create_camera_pose(
     scene: &ActiveCharSelectSceneV2,
     origin: &WorldOrigin,
 ) -> Option<(Vec3, Quat)> {
-    scene
-        .0
-        .create_camera_pose(origin.0)
-        .or_else(|| scene.0.init_camera_end_pose(origin.0))
+    scene.0.create_camera_pose(origin.0).or_else(|| {
+        let pose = scene.0.row_shot(origin.0)?.pose();
+        Some((pose.translation, pose.rotation))
+    })
 }
 
 /// Applies `Section = Rotate`'s state: the accumulated yaw turns the preview
@@ -1119,6 +1131,34 @@ mod tests {
         // unchanged on purpose — these two are correct against the data
         assert_eq!(Garment::Light.label(Race::European).1, "Light Armor");
         assert_eq!(Garment::Heavy.label(Race::European).1, "Heavy Armor");
+    }
+
+    /// The race is picked on the board, and the camera flies to its idol before the
+    /// creation begins. What is drawn on a change of the choice is drawn then.
+    #[test]
+    fn a_race_picked_before_the_flight_is_news_to_the_creation() {
+        use sro_ui::windows::{WindowRegister, WindowStack};
+
+        #[derive(Resource, Default)]
+        struct Drawn(u32);
+
+        let mut app = App::new();
+        app.init_resource::<WindowRegister>()
+            .init_resource::<WindowStack>()
+            .init_resource::<Drawn>()
+            .init_resource::<CharCreateSelection>()
+            .add_systems(
+                Update,
+                (|mut drawn: ResMut<Drawn>| drawn.0 += 1)
+                    .run_if(resource_exists_and_changed::<CharCreateSelection>),
+            );
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 1);
+        let entered = app.world_mut().run_system_cached(enter_character_create);
+        entered.expect("the creation begins");
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 2);
     }
 
     #[test]

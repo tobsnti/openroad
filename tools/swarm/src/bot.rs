@@ -17,10 +17,12 @@ use packets::agent::prelude::{
     CHARACTER_ACTION_SIT_STAND,
 };
 use packets::gateway::{ShardListRequest, ShardListResponse};
+use packets::global::KeepAlive;
 use packets::login::{LoginRequest, LoginResponse};
 use packets::region::REGION_SIZE;
 use packets::Packet;
 
+use crate::ablauf::Runner;
 use crate::accounts::{Account, Place};
 use crate::fight::Fighter;
 use crate::link::{Link, LinkError};
@@ -38,6 +40,11 @@ const PET_DATA: u16 = 0x30C8;
 /// The content id the client falls back to when it cannot read the division info.
 const CONTENT_ID: u8 = 22;
 const STEP: Duration = Duration::from_secs(10);
+/// A bot that sent nothing for this long sends a heartbeat (0x2002); the client
+/// sends one every 5 s (`client/src/plugins/net/plugin.rs`). The server ends an
+/// agent connection that is silent for 60 s (`AGENT_IDLE` in
+/// `server/src/runtime.rs`), and a bot that only stands sends nothing else.
+const KEEP_ALIVE: Duration = Duration::from_secs(5);
 
 /// How long each part of the log-in took.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,6 +61,8 @@ pub struct Bot {
     pub timings: Timings,
     /// Its part in the scene's fight.
     pub fighter: Option<Fighter>,
+    /// Its part in the scene's ablauf.
+    pub ablauf: Option<Runner>,
     rng: Rng,
     sitting: bool,
     chat_index: u8,
@@ -66,6 +75,8 @@ pub struct Bot {
     mount: Option<[u8; 4]>,
     script: Vec<(Duration, CueAction)>,
     script_next: usize,
+    /// How many frames it had sent when the count last changed, and when.
+    quiet: (u64, Instant),
 }
 
 /// A fresh Diffie-Hellman value per connection, from the clock and the bot's number.
@@ -110,14 +121,28 @@ fn send(link: &mut Link, packet: impl Into<Packet>) -> Result<(), String> {
 
 impl Bot {
     /// Logs in and joins the first character of the account; returns when the
-    /// server has the bot's `GameReady`.
+    /// server has the bot's `GameReady`. A failure names the part it fell in:
+    /// the probe, the gateway, the agent or the join.
     pub fn enter(
         gateway: SocketAddr,
         account: &Account,
         number: usize,
         scene: &Scene,
     ) -> Result<Bot, String> {
+        let mut part = "probe";
+        Self::enter_in(&mut part, gateway, account, number, scene)
+            .map_err(|why| format!("{part}: {why}"))
+    }
+
+    fn enter_in(
+        part: &mut &'static str,
+        gateway: SocketAddr,
+        account: &Account,
+        number: usize,
+        scene: &Scene,
+    ) -> Result<Bot, String> {
         let probe = Probe::new(probe::parse(&account.probe)?);
+        *part = "gateway";
         let started = Instant::now();
         let mut link =
             Link::connect(gateway, private_value(number as u64, 1)).map_err(|e| e.to_string())?;
@@ -147,6 +172,7 @@ impl Bot {
         let gateway_time = started.elapsed();
         drop(link);
 
+        *part = "agent";
         let agent: SocketAddr = format!("{}:{}", info.agent_ip, info.agent_port)
             .parse()
             .map_err(|e| format!("agent address {}:{}: {e}", info.agent_ip, info.agent_port))?;
@@ -189,6 +215,7 @@ impl Bot {
         .ok_or("the account has no character")?;
         let agent_time = started.elapsed();
 
+        *part = "join";
         let started = Instant::now();
         send(
             &mut link,
@@ -235,7 +262,9 @@ impl Bot {
             mount,
             script: scene.script(number),
             script_next: 0,
+            quiet: (0, Instant::now()),
             fighter: None,
+            ablauf: None,
             timings: Timings {
                 gateway: gateway_time,
                 agent: agent_time,
@@ -245,8 +274,14 @@ impl Bot {
     }
 
     /// Reads for `wait`, answers what the server asks of every client, and
-    /// returns how many packets came in.
+    /// returns how many packets came in. Silent for [`KEEP_ALIVE`], it first
+    /// sends a heartbeat.
     pub fn listen(&mut self, wait: Duration) -> Result<u64, String> {
+        if self.link.sent != self.quiet.0 {
+            self.quiet = (self.link.sent, Instant::now());
+        } else if self.quiet.1.elapsed() >= KEEP_ALIVE {
+            send(&mut self.link, KeepAlive)?;
+        }
         let before = self.link.received;
         let end = Instant::now() + wait;
         loop {
@@ -257,6 +292,9 @@ impl Bot {
                     self.seen.insert(opcode);
                     if let Some(fighter) = &mut self.fighter {
                         fighter.hear(Instant::now(), opcode, &data);
+                    }
+                    if let Some(ablauf) = &mut self.ablauf {
+                        ablauf.hear(Instant::now(), opcode, &data);
                     }
                     match opcode {
                         PET_DATA if data.len() >= 4 => {
@@ -340,6 +378,26 @@ impl Bot {
         let frames = self.fighter.iter_mut().flat_map(|f| f.act(now, signal));
         for packet in frames {
             send(&mut self.link, packet)?;
+        }
+        Ok(())
+    }
+
+    /// Its answers and the step of the ablauf that is due.
+    pub fn play_ablauf(
+        &mut self,
+        now: Instant,
+        scene: &Scene,
+        ready: Option<Instant>,
+    ) -> Result<(), String> {
+        let signal = self.signal(scene, ready);
+        let frames = self
+            .ablauf
+            .iter_mut()
+            .flat_map(|a| a.act(now, scene, signal));
+        for (opcode, body) in frames {
+            self.link
+                .send_frame(opcode, body)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

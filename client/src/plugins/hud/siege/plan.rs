@@ -13,6 +13,7 @@ use bevy::ui::{InteractionDisabled, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 use sro_textdata::media_path;
 use sro_textdata::worldmap::MapDef;
+use sro_ui::screen::UiScreen;
 use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeRequest, SiegeResponse};
@@ -82,8 +83,9 @@ const FENCES: [(&str, Rect); 2] = [
     ),
 ];
 
-/// The posts that the aide serves, a bit each: the master and the administrator of the battle.
-const POSTS: u8 = 1 | 4;
+/// The posts that the aide serves and that send a guard away, a bit each: the master and the
+/// administrator of the battle.
+pub(super) const POSTS: u8 = 1 | 4;
 
 /// The tag of the question for the kind of a tower, and its texts in the order of the choices.
 const TOWER: &str = "fortress tower";
@@ -414,27 +416,31 @@ pub fn show_window(
         overflow: Overflow::clip(),
         ..abs_node((0.0, 0.0, map.logical_w, map.logical_h), scale)
     };
-    let (width, height) = (
-        map.tex_w * map.logical_w / map.used_w,
-        map.tex_h * map.logical_h / map.used_h,
-    );
+    let whole = Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0 * map.tex_w / map.used_w),
+        height: Val::Percent(100.0 * map.tex_h / map.used_h),
+        ..default()
+    };
     let picture = ImageNode {
         image: asset_server.load(media_path(&map.texture)),
         image_mode: NodeImageMode::Stretch,
         ..default()
     };
-    commands.spawn((ground.clone(), ChildOf(view))).with_child((
-        abs_node((0.0, 0.0, width, height), scale),
-        picture,
-        Pickable::IGNORE,
-    ));
+    commands
+        .spawn((ground.clone(), ChildOf(view)))
+        .with_child((whole, picture, Pickable::IGNORE));
     commands.spawn((Signs, ground, Pickable::IGNORE, ChildOf(view)));
 }
 
 /// The map is larger than the window and is pulled about in it.
-fn drag_map(drag: On<PointerDrag>, mut views: Query<(&mut ScrollPosition, &ComputedNode)>) {
+fn drag_map(
+    drag: On<PointerDrag>,
+    mut views: Query<(&mut ScrollPosition, &ComputedNode)>,
+    screen: UiScreen,
+) {
     if let Ok((mut scroll, node)) = views.get_mut(drag.entity) {
-        scroll.0 = node.scroll_position * node.inverse_scale_factor() - drag.delta;
+        scroll.0 = node.scroll_position * node.inverse_scale_factor() - screen.ui(drag.delta);
     }
 }
 
@@ -799,6 +805,12 @@ mod tests {
             times: vec![wait],
         };
         hear(&mut app, times);
+        // The planted controls are labels.
+        let world = app.world_mut();
+        let mut buttons = world.query_filtered::<Entity, (With<Part>, Without<Text>)>();
+        for button in buttons.iter(world).collect::<Vec<_>>() {
+            world.entity_mut(button).insert(Button);
+        }
         app
     }
 
@@ -960,7 +972,10 @@ mod tests {
             place: HEART.0,
             choice: 0,
         };
-        hear(&mut app, done);
+        app.update();
+        app.world_mut().write_message(SiegeResponse::Done(done));
+        // What is asked for goes out after `Update`.
+        app.world_mut().run_schedule(Update);
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
         let asked = (0x705E_u16, vec![7_u8, 0, 0, 0, 24, 1, 0, 0, 0]);
         assert_eq!(connection.queued(), [asked]);

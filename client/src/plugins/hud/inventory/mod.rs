@@ -74,7 +74,6 @@ impl Plugin for InventoryPlugin {
                         model::on_entity_unequip,
                         ui::apply_inventory_visibility,
                         ui::apply_avatar_view,
-                        ui::update_drag_ghost,
                         (ui::refresh_inventory, wear::mark_slots)
                             .chain()
                             .run_if(ui::inventory_needs_refresh),
@@ -111,6 +110,14 @@ impl Plugin for InventoryPlugin {
                         split::watch_split_modal,
                     ),
                 )
+                    .run_if(super::hud_scenes.or_else(in_state(SceneState::WorldSandbox))),
+            )
+            // After every system that can start a carry, so a ghost spawned at
+            // the logical pointer is in UI pixels before it is first drawn.
+            .add_systems(
+                PostUpdate,
+                ui::update_drag_ghost
+                    .before(bevy::ui::UiSystems::Layout)
                     .run_if(super::hud_scenes.or_else(in_state(SceneState::WorldSandbox))),
             )
             .add_systems(

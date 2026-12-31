@@ -7,12 +7,14 @@
 //! script by the clock, "at second 4.2 everybody plays emote 2, at 7.4 every
 //! second one laughs", for scenes in which everybody stands where the world file
 //! put it (`face_step` turns it to the centre by one step). A **fight** (`fight.rs`)
-//! can stand beside them. `bot.rs` only carries an action out.
+//! and an **ablauf** (`ablauf.rs`) can stand beside them. `bot.rs` only carries
+//! an action out.
 
 use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::ablauf::{self, Role};
 use crate::fight::Rules;
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +51,9 @@ pub struct Scene {
     #[serde(default)]
     pub cue: Vec<Cue>,
     pub fight: Option<Rules>,
+    /// What bots do one after another, in roles (`ablauf.rs`).
+    #[serde(default)]
+    pub ablauf: Vec<Role>,
 }
 
 /// What starts the clock of the cues.
@@ -102,6 +107,13 @@ pub struct Cue {
     pub stand: bool,
 }
 
+/// Whether a cue or a role takes bot `n`: `who` names it, if given, and it is
+/// every `every`-th from the `from`-th on, if that is given.
+pub fn picks(who: Option<&[usize]>, every: Option<usize>, from: usize, n: usize) -> bool {
+    who.is_none_or(|who| who.contains(&n))
+        && every.is_none_or(|every| n >= from && (n - from) % every == 0)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum CueAction {
     Emote(u8),
@@ -125,8 +137,12 @@ impl Scene {
     pub fn parse(text: &str) -> Result<Scene, String> {
         let scene: Scene = toml::from_str(text).map_err(|e| e.to_string())?;
         let w = &scene.weights;
-        if w.total() == 0 && scene.cue.is_empty() && scene.fight.is_none() {
-            return Err("the scene has no weights, no cues and no fight".to_owned());
+        if w.total() == 0
+            && scene.cue.is_empty()
+            && scene.fight.is_none()
+            && scene.ablauf.is_empty()
+        {
+            return Err("the scene has no weights, no cues, no fight and no ablauf".to_owned());
         }
         if w.total() > 0
             && (scene.beat_ms == 0 || scene.radius < 0 || scene.radius_z.is_some_and(|r| r < 0))
@@ -155,6 +171,7 @@ impl Scene {
             }
         }
         scene.fight.as_ref().map_or(Ok(()), Rules::check)?;
+        ablauf::check(&scene.ablauf)?;
         Ok(scene)
     }
 
@@ -181,13 +198,7 @@ impl Scene {
     pub fn script(&self, n: usize) -> Vec<(Duration, CueAction)> {
         let mut out = Vec::new();
         for cue in &self.cue {
-            if cue.who.as_ref().is_some_and(|who| !who.contains(&n)) {
-                continue;
-            }
-            if cue
-                .every
-                .is_some_and(|every| n < cue.from || (n - cue.from) % every != 0)
-            {
+            if !picks(cue.who.as_deref(), cue.every, cue.from, n) {
                 continue;
             }
             let action = if let Some(emote) = cue.emote {

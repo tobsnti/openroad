@@ -35,6 +35,7 @@ pub(crate) fn register(r: &mut Registrar) {
         let together = foes(world, by, target) == Some(false);
         (together && !world.foes(by, target)).then_some(SAME_CAPE)
     });
+    r.bars_match(is_caped);
     r.bars_logout(|world, uid| {
         let caped = worn(world, id(world, uid)).is_some();
         (caped && fights(world, uid)).then_some(LOGOUT_ERROR_IN_BATTLE)
@@ -50,6 +51,11 @@ struct Capes(BTreeMap<u32, Cape>);
 
 fn worn(world: &World, character: u32) -> Option<Cape> {
     world.state::<Capes>().0.get(&character).copied()
+}
+
+/// Whether the character `uid` is in free battle.
+fn is_caped(world: &World, uid: u32) -> bool {
+    worn(world, id(world, uid)).is_some()
 }
 
 fn byte(cape: Option<Cape>) -> u8 {

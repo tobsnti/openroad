@@ -354,6 +354,7 @@ mod test {
         let mut buttons = buttons.iter(app.world());
         let (entity, _) = buttons.find(|(_, button)| **button == which).unwrap();
         app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
     }
 
     fn rows(app: &mut App) -> Vec<(Entity, String)> {

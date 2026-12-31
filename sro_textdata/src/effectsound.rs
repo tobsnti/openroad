@@ -23,8 +23,10 @@
 //! * 1,861 distinct `.wav` paths resolve under `prim/snd/`; 38 of them are not
 //!   in the archive. A missing file is data, not a bug — the row is kept and
 //!   the asset server simply fails that load.
-//! * The `blank` column is 0/1/2/…/23, never used here; `description1` is the
-//!   Korean editor comment. Neither is parsed.
+//! * `blank` is a number, 0 in all but 110 rows: after it has sounded, the row
+//!   stays silent that many times [F OpenVSRO, e404152d5]. So a monster that
+//!   stands growls now and then, not with every breath. `description1` is the
+//!   Korean editor comment and not parsed.
 
 use std::collections::HashMap;
 
@@ -82,6 +84,8 @@ pub struct EffectSound {
     pub path: String,
     /// The row's own `volume` column, 0-100. `None` where the column is `-`.
     pub volume: Option<u8>,
+    /// How many times it stays silent after it has sounded, whoever asks for it.
+    pub rests: u16,
 }
 
 impl EffectSound {
@@ -98,8 +102,8 @@ impl EffectSound {
     }
 }
 
-/// A row of `effectsound.txt`: a marker column, the six key columns, a blank
-/// one, then `folder`, `filename`, `volume` and two description columns.
+/// A row of `effectsound.txt`: a marker column, the six key columns, how often
+/// it rests, then `folder`, `filename`, `volume` and two description columns.
 #[derive(Debug, Clone, PartialEq, Row)]
 #[row(files = ["effectsound.txt"], columns = 13)]
 pub struct EffectSoundRow {
@@ -108,12 +112,18 @@ pub struct EffectSoundRow {
     pub handle: String,
     pub skill_id: String,
     pub events: [String; 3],
-    #[row(skip = 1)]
+    /// Empty or `-` in ten rows, which never rest.
+    #[row(with = rests)]
+    pub rests: u16,
     pub folder: String,
     pub filename: String,
     /// 0-100, `-` where the row states none.
     #[row(with = volume)]
     pub volume: Option<u8>,
+}
+
+fn rests(raw: &str) -> Option<u16> {
+    wildcard(raw.trim()).map_or(Some(0), |times| times.parse().ok())
 }
 
 fn volume(raw: &str) -> Option<Option<u8>> {
@@ -151,6 +161,7 @@ impl EffectSoundTable {
             let sound = EffectSound {
                 path: sound_path(folder, file),
                 volume: row.volume,
+                rests: row.rests,
             };
             let address = SoundAddress::new(object, handle)
                 .with_skill(row.skill_id.trim())
@@ -245,6 +256,18 @@ mod test {
 
     fn table() -> EffectSoundTable {
         EffectSoundTable::parse(SAMPLE).unwrap()
+    }
+
+    #[test]
+    fn a_row_says_how_often_it_rests() {
+        let row =
+            |rests| format!("\tCAT\tSND_STAND\t-\t-\t-\t-\t{rests}\tcat\\\tpurr.wav\t9\t\t\n");
+        let table = EffectSoundTable::parse(&["0", "23", "-", ""].map(row).concat()).unwrap();
+        let rows = table.sounds(&SoundAddress::new("CAT", "SND_STAND"));
+        assert_eq!(
+            rows.iter().map(|row| row.rests).collect::<Vec<_>>(),
+            [0, 23, 0, 0]
+        );
     }
 
     #[test]

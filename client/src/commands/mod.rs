@@ -208,18 +208,12 @@ pub struct AnimationLibraryEntry {
 /// (`{i32 time, i32 type, i32 p1, i32 p2}`, JMX-File-Editor
 /// `PrimAnimationEvent.cs:17-20`; parsed by `assets::bsr`).
 ///
-/// Only [`ANIM_EVENT_HIT`] is *consumed* today. The other types this build's
-/// corpus contains are carried here deliberately unread, because their
-/// meaning is genuinely UNKNOWN — no public source names the enum
-/// (`docs/re/formats/primanimevent.md` §3/§9). Corpus histogram over 7,714
-/// `.bsr`: type 1 x23,214, type 2 x741 (locomotion entries, `p1`/`p2`
-/// alternating (1,0)/(0,1) — *shaped* like footstep L/R, unverified), type 4
-/// x48 (skill entries, stepping `p1` — staged sub-triggers, unverified),
-/// type 0 x2 (both in the corrupt `tt.bsr`). Surfacing them costs four `u32`
-/// per event and is what lets the audio and skill-staging lanes verify the
-/// hypotheses against live playback instead of re-deriving the parse.
-// `p1`/`p2` are read by no non-test code yet — that is the whole point of
-// surfacing them (#276); their meaning is UNKNOWN until a lane verifies it.
+/// [`ANIM_EVENT_HIT`] (23,214 in 7,714 `.bsr`) and [`ANIM_EVENT_STEP`] (741) are
+/// read. The other types are carried here unread, because their meaning is
+/// UNKNOWN (`docs/re/formats/primanimevent.md` §3/§9): type 4 x48 (skill
+/// entries, stepping `p1` — staged sub-triggers, unverified) and type 0 x2
+/// (both in the corrupt `tt.bsr`).
+// `p1` is read by no non-test code yet.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AnimEvent {
@@ -231,9 +225,13 @@ pub struct AnimEvent {
     pub p2: u32,
 }
 
-/// The one event type openroad consumes: the hit/impact frame of an attack or
-/// skill animation. `skilleffect.txt` `StartEvent N` fires at the Nth of them.
+/// The hit/impact frame of an attack or skill animation. `skilleffect.txt`
+/// `StartEvent N` fires at the Nth of them.
 pub const ANIM_EVENT_HIT: u32 = 1;
+
+/// A foot comes down: the left one, or with a `p2` the right one
+/// [F OpenVSRO, e404152d5].
+pub const ANIM_EVENT_STEP: u32 = 2;
 
 impl AnimationLibraryEntry {
     /// Combat-hit keytimes (ms), sorted ascending — the [`ANIM_EVENT_HIT`]
@@ -247,11 +245,7 @@ impl AnimationLibraryEntry {
             .collect()
     }
 
-    /// Every event of one type, in keytime order. Nothing calls this for
-    /// types 2 and 4 yet — that is the point of #276: the data is on the bus
-    /// so the footstep and skill-staging lanes can read it without touching
-    /// the parse or the graph build.
-    #[allow(dead_code)]
+    /// Every event of one type, in keytime order.
     pub fn events_of_type(&self, typ: u32) -> impl Iterator<Item = &AnimEvent> {
         self.events.iter().filter(move |event| event.typ == typ)
     }
@@ -287,7 +281,7 @@ pub struct AnimationEffects(pub HashMap<(String, u32), Vec<ParticleModEntry>>);
 
 /// Animation-linked sound tracks (Sound ModData owned by typ-1 mod sets),
 /// keyed by (animation group, animation type) exactly like
-/// [`AnimationEffects`]. Fired by `play_animation_sounds` at each track's
+/// [`AnimationEffects`]. Fired by `sound_tracks` at each track's
 /// keytime into the playing animation (e.g. the tombstone's death thud
 /// 347ms into "default"/4).
 #[derive(Component)]

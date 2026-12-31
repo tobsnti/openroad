@@ -9,7 +9,7 @@ use bevy::prelude::{OnEnter, Plugin, Res, ResMut, Resource, Vec3};
 
 use crate::assets::resinfo::item_rare::{parse_table as parse_rare_effects, RareEffect};
 use crate::assets::textdata::actionwnddata::{ActionCommand, ActionWndData};
-use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
+use crate::assets::textdata::characterdata::{parse_usable_ids, CharacterData, CharacterDataRow};
 use crate::assets::textdata::collectionbook::CollectionBookTable;
 use crate::assets::textdata::dungeoninfo::{DungeonEntry, DungeonInfo};
 use crate::assets::textdata::effectsound::{EffectSound, EffectSoundTable, SoundAddress};
@@ -37,6 +37,7 @@ use crate::assets::textdata::regiontitles::RegionTitles;
 use crate::assets::textdata::shops::{ShopLayout, ShopTable};
 use crate::assets::textdata::siegefortressreward::FortressRewardTable;
 use crate::assets::textdata::siegeplaces::FortressPlaces;
+use crate::assets::textdata::skillchange::Changes;
 use crate::assets::textdata::skilldata::{SkillData, SkillDataRow};
 use crate::assets::textdata::skilleffect::{
     parse_skilleffect, CharacterEffects, SkillEffectTable, SkillEntry,
@@ -49,12 +50,19 @@ use crate::assets::textdata::visualchange::AddedModels;
 use crate::assets::textdata::worldmap::WorldMapTable;
 use crate::assets::textdata::zonenames::ZoneNames;
 use crate::assets::textdata::zonesound::{ZoneSound, ZoneSoundTable};
+use crate::features::item_sets::ItemSets;
 use crate::plugins::assets::sro::{DataArchive, MediaArchive};
+use crate::plugins::config::ClientConfig;
 use crate::scenes::SceneState;
 use bevy_pk2::prelude::Archive;
 use packets::agent::entity_spawn::{RefResolver, RefType};
 use sro_textdata::hwanleveldata::BerserkTitle;
-use sro_textdata::siegefortress::{BattleRankTable, Fortress, FortressFlag};
+use sro_textdata::itemeffect::ItemEffects;
+use sro_textdata::optlevel::OptLevelTable;
+use sro_textdata::setitem::SetItems;
+use sro_textdata::siegefortress::{
+    BattleRankTable, ForgeWare, Fortress, FortressCave, FortressFlag,
+};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::structeffect::StructEffects;
 use sro_textdata::{decode_textdata, Table};
@@ -902,6 +910,10 @@ impl ClientEffectSounds {
     pub fn sounds(&self, address: &SoundAddress) -> &[EffectSound] {
         self.0.as_ref().map(|t| t.sounds(address)).unwrap_or(&[])
     }
+
+    pub fn is_loaded(&self) -> bool {
+        self.0.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -1188,6 +1200,7 @@ impl ClientZoneNames {
 pub struct Tables {
     pub action_commands: ClientActionCommands,
     pub added_models: AddedModels,
+    pub changes: Changes,
     pub character_data: ClientCharacterData,
     pub character_index: ClientCharacterIndex,
     pub battle_ranks: BattleRankTable,
@@ -1195,6 +1208,9 @@ pub struct Tables {
     pub collection_book: ClientCollectionBook,
     pub dungeon_info: ClientDungeonInfo,
     pub effect_sounds: ClientEffectSounds,
+    /// What the smiths and the trainers of the fortresses make.
+    pub forge_wares: Table<ForgeWare>,
+    pub fortress_caves: Table<FortressCave>,
     pub fortress_flags: Table<FortressFlag>,
     pub fortress_places: FortressPlaces,
     pub fortress_rewards: FortressRewardTable,
@@ -1202,8 +1218,10 @@ pub struct Tables {
     pub game_guide: ClientGameGuide,
     pub hints: ClientHints,
     pub item_data: ClientItemData,
+    pub item_effects: ItemEffects,
     pub item_index: ClientItemIndex,
     pub item_kinds: ClientItemKinds,
+    pub item_sets: ItemSets,
     pub level_data: ClientLevelData,
     // Read by `alchemy_fusion_allowed` once the alchemy window asks it.
     #[allow(dead_code)]
@@ -1216,6 +1234,7 @@ pub struct Tables {
     pub mastery_data: ClientMasteryData,
     pub npc_chat: ClientNpcChat,
     pub npc_pos: ClientNpcPos,
+    pub opt_levels: OptLevelTable,
     pub optional_teleports: ClientOptionalTeleports,
     pub quest_rewards: ClientQuestRewards,
     pub quest_table: ClientQuestTable,
@@ -1337,7 +1356,7 @@ impl Tables {
 
     /// Every table from the player's archives: `media` holds the textdata
     /// folder, `data` the two tables that sit outside it.
-    pub fn read(media: &Archive, data: &Archive) -> Self {
+    pub fn read(media: &Archive, data: &Archive, fill_european_players: bool) -> Self {
         let textdata = |name: &str| text(media, &format!("server_dep/silkroad/textdata/{name}"));
         let action_commands = table("actionwnddata", || {
             Ok(ActionWndData::parse(&textdata("actionwnddata.txt")?)?)
@@ -1345,12 +1364,19 @@ impl Tables {
         let added_models = table("charactervisualchange", || {
             Ok(AddedModels::parse(&textdata("charactervisualchange.txt")?)?)
         });
+        let changes = table("charactervisualchange", || {
+            Ok(Changes::parse(&textdata("charactervisualchange.txt")?)?)
+        });
         let character_data = table("characterdata", || {
-            Ok(CharacterData(sharded(
-                &textdata,
-                "characterdata.txt",
-                |content| Ok(CharacterData::parse_shard(content)?.0),
-            )?))
+            let mut rows = CharacterData(sharded(&textdata, "characterdata.txt", |content| {
+                Ok(CharacterData::parse_shard(content)?.0)
+            })?);
+            if fill_european_players {
+                let usable = parse_usable_ids(&textdata("usableresobjiddata.txt")?);
+                let added = rows.fill_european_players(&usable);
+                info!("characterdata: {added} European player rows filled from the usable ids");
+            }
+            Ok(rows)
         });
         // The theme file and its item sibling are one table, as the original reads them.
         let collection_book = table("collectionbook", || {
@@ -1381,6 +1407,9 @@ impl Tables {
             Ok(ItemData(sharded(&textdata, "itemdata.txt", |content| {
                 Ok(ItemData::parse_shard(content)?.0)
             })?))
+        });
+        let item_effects = table("itemeffect", || {
+            Ok(ItemEffects::parse(&textdata("itemeffect.txt")?)?)
         });
         let item_kinds = table("fmncategorytreedata", || {
             Ok(ItemKinds::parse(&textdata("fmncategorytreedata.txt")?)?)
@@ -1419,6 +1448,10 @@ impl Tables {
         let npc_chat = table("npcchat", || Ok(NpcChat::parse(&textdata("npcchat.txt")?)?));
         let npc_pos = table("npcpos", || {
             Ok(NpcPositions::parse(&textdata("npcpos.txt")?)?)
+        });
+        let opt_levels = table("refabilitybyitemoptleveldata", || {
+            let [levels, options, skills] = OptLevelTable::FILES.map(textdata);
+            Ok(OptLevelTable::parse([&levels?, &options?, &skills?])?)
         });
         let optional_teleports = table("refoptionalteleport", || {
             Ok(OptionalTeleportTable::parse(&textdata(
@@ -1520,6 +1553,12 @@ impl Tables {
         let fortresses = table("siegefortress", || {
             Ok(Table::parse(&textdata("siegefortress.txt")?)?)
         });
+        let forge_wares = table("siegefortressitemforge", || {
+            Ok(Table::parse(&textdata("siegefortressitemforge.txt")?)?)
+        });
+        let fortress_caves = table("refsiegedungeon", || {
+            Ok(Table::parse(&textdata("refsiegedungeon.txt")?)?)
+        });
         let battle_ranks = table("siegefortressbattlerank", || {
             Ok(BattleRankTable::parse(&textdata(
                 "siegefortressbattlerank.txt",
@@ -1569,6 +1608,13 @@ impl Tables {
                 .map(|(id, row)| (row.code_name().clone(), *id))
                 .collect(),
         );
+        let item_sets = item_data.as_ref().map(|items| {
+            let rows = table("refsetitemgroup", || {
+                let [sets, gifts] = SetItems::FILES.map(textdata);
+                Ok(SetItems::parse([&sets?, &gifts?])?)
+            });
+            ItemSets::of(items, rows.unwrap_or_default())
+        });
         let item_index = ClientItemIndex(
             item_data
                 .iter()
@@ -1580,6 +1626,7 @@ impl Tables {
         let tables = Tables {
             action_commands: ClientActionCommands(action_commands),
             added_models: added_models.unwrap_or_default(),
+            changes: changes.unwrap_or_default(),
             character_data: ClientCharacterData(character_data),
             character_index,
             battle_ranks: battle_ranks.unwrap_or_default(),
@@ -1587,6 +1634,8 @@ impl Tables {
             collection_book: ClientCollectionBook(collection_book),
             dungeon_info: ClientDungeonInfo(dungeon_info),
             effect_sounds: ClientEffectSounds(effect_sounds),
+            forge_wares: forge_wares.unwrap_or_default(),
+            fortress_caves: fortress_caves.unwrap_or_default(),
             fortress_flags: fortress_flags.unwrap_or_default(),
             fortress_places: fortress_places.unwrap_or_default(),
             fortress_rewards: fortress_rewards.unwrap_or_default(),
@@ -1597,8 +1646,10 @@ impl Tables {
             },
             hints: ClientHints(hints.unwrap_or_default()),
             item_data: ClientItemData(item_data),
+            item_effects: item_effects.unwrap_or_default(),
             item_index,
             item_kinds: ClientItemKinds(item_kinds),
+            item_sets: item_sets.unwrap_or_default(),
             level_data: ClientLevelData(level_data),
             magic_option_assign: ClientMagicOptionAssign(magic_option_assign),
             magic_options: ClientMagicOptions(magic_options),
@@ -1607,6 +1658,7 @@ impl Tables {
             mastery_data: ClientMasteryData(mastery_data),
             npc_chat: ClientNpcChat(npc_chat),
             npc_pos: ClientNpcPos(npc_pos),
+            opt_levels: opt_levels.unwrap_or_default(),
             optional_teleports: ClientOptionalTeleports(optional_teleports),
             quest_rewards: ClientQuestRewards(quest_rewards),
             quest_table: ClientQuestTable(quest_table),
@@ -1777,13 +1829,15 @@ impl Tables {
 fn load_tables(
     media: Option<Res<MediaArchive>>,
     data: Option<Res<DataArchive>>,
+    config: Option<Res<ClientConfig>>,
     mut tables: ResMut<Tables>,
 ) {
     let (Some(media), Some(data)) = (media, data) else {
         return;
     };
+    let fill_european_players = config.is_none_or(|config| config.fill_european_players);
     let start = Instant::now();
-    *tables = Tables::read(&media.0, &data.0);
+    *tables = Tables::read(&media.0, &data.0, fill_european_players);
     info!("tables read in {} ms", start.elapsed().as_millis());
 }
 

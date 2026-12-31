@@ -92,7 +92,7 @@ fn follow_blades(
         if clip.0 < ClipPriority::Action {
             continue;
         }
-        if row(skill).is_some_and(|aniset| aniset.hides_weapon) {
+        if row(skill).is_some_and(|aniset| aniset.hides_weapon.is_some()) {
             continue;
         }
         let strongest = fighter.strongest(skill, &tables, |aniset| aniset.afterimage.is_some());
@@ -408,15 +408,19 @@ mod tests {
         fight.frame(0.0);
         fight.swing("POWER_A");
         fight.frame(10.0);
+        // The first streak of a texture shows from its second frame on, with all its places.
+        fight.frame(20.0);
         assert_eq!(fight.seen(), ["textures/power.ddj"]);
+        let streaks = &fight.app.world().resource::<Streaks>().0;
+        assert_eq!(streaks[&fight.blade].places.len(), 3);
 
         let who = fight.who;
         let world = fight.app.world_mut();
         world.entity_mut(who).insert(runs("POWER_A"));
         fight.clip(ClipPriority::Action);
         fight.swing("SMASH_A");
-        fight.frame(20.0);
         fight.frame(30.0);
+        fight.frame(40.0);
         assert_eq!(fight.seen(), ["textures/power.ddj"]);
     }
 

@@ -302,10 +302,16 @@ pub struct GuildGpHistoryEntry {
 
 /// A structure of the fortress of the guild was built up.
 pub const GP_FOR_STRUCTURE: u8 = 1;
+/// A helper of the fortress of the guild was hired.
+pub const GP_FOR_HELPERS: u8 = 2;
+/// The smith or the trainer of the fortress of the guild was given an order.
+pub const GP_FOR_FORGE: u8 = 4;
 /// The guild rose to its next level.
 pub const GP_FOR_LEVEL: u8 = 5;
 /// The master bought something in the store for guilds.
 pub const GP_FOR_GOODS: u8 = 6;
+/// The way into the cave of a fortress.
+pub const GP_FOR_CAVE: u8 = 7;
 
 /// 0xB501 — what the guild has spent its points on, the last first
 /// [V original handler].

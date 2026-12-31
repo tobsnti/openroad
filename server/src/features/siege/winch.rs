@@ -29,7 +29,7 @@ const IN_RUINS: u16 = 0x283C;
 
 /// The posts that move the gates and take down barricades, a bit each: the master, the deputy
 /// and the administrator of the battle.
-const POSTS: u8 = 1 | 2 | 4;
+pub(super) const POSTS: u8 = 1 | 2 | 4;
 
 /// The gate of the winch `npc` opens or shuts, for one with a post in the guild that holds the
 /// fortress. `None` if it was so before. Only the client of the original checks the guild and
@@ -88,7 +88,7 @@ pub(super) fn take_down(
 }
 
 /// Whether the character `uid` is of the guild `owner` and has a post that is up to it.
-fn may(world: &World, uid: u32, owner: Option<u32>) -> Result<(), u16> {
+pub(super) fn may(world: &World, uid: u32, owner: Option<u32>) -> Result<(), u16> {
     let guild = world.guild_of(uid).ok_or(OTHER_GUILD)?;
     if owner != Some(guild) {
         return Err(OTHER_GUILD);

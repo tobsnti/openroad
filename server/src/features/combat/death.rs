@@ -163,9 +163,10 @@ pub fn kill(world: &mut World, uid: u32) -> bool {
 }
 
 /// What the character `uid` dies of by a blow of `by`, as 0x3011 calls it: of nobody if `by` is
-/// gone, whose state goes on; of the war for a fortress in one, whoever strikes; of a robber that
-/// is a foe of its job, or of any other monster; of a character by what makes the two foes, or
-/// just of a character if nothing does [F OpenVSRO, e404152d5].
+/// gone, whose state goes on; of the war for a fortress in one, and of free battle in a match of
+/// an arena ([`World::in_match`]), whoever strikes; of a robber that is a foe of its job, or of
+/// any other monster; of a character by what makes the two foes, or just of a character if
+/// nothing does [F OpenVSRO, e404152d5].
 pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     let monster = world.monster(by);
     if monster.is_none() && world.player(by).is_none() {
@@ -173,6 +174,9 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
     }
     if world.in_war(uid) {
         return CharacterDied::FORTRESS_WAR;
+    }
+    if world.in_match(uid).is_some() {
+        return CharacterDied::FREE_BATTLE;
     }
     let Some(monster) = monster else {
         let foes_by = world.foes_by(uid, by);
@@ -190,18 +194,22 @@ pub(super) fn cause(world: &World, uid: u32, by: u32) -> u8 {
 /// [`kill`] by what 0x3011 calls `cause`: 4 at all six captured deaths, the admin's too.
 pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
     let alive = world.player(uid).filter(|p| !p.dead);
-    let Some(session) = alive.map(|p| p.session) else {
+    let Some((session, layer)) = alive.map(|p| (p.session, p.character.position.layer)) else {
         return false;
     };
     if !matches!(world.phase(session), Some(Phase::Game { .. })) {
         return false;
     }
+    let in_arena = world.refdata().is_arena(layer);
     let player = world.player_mut(uid).expect("checked above");
     player.character.hp = 0;
     player.dead = true;
     player.walk = None;
-    let at = player.character.lasting_place();
-    player.character.died_at = Some(at.facing(0));
+    // Who dies in an arena still goes back to where it died before [F OpenVSRO, e404152d5].
+    if !in_arena {
+        let at = player.character.lasting_place();
+        player.character.died_at = Some(at.facing(0));
+    }
     let acting = attack::actions(world, uid) > 0;
     attack::stop(world, uid);
     recovery::stop(world, uid);
@@ -238,10 +246,13 @@ pub(super) fn die(world: &mut World, uid: u32, cause: u8) -> bool {
 }
 
 /// 0x3053, the death window: the dead character stands up on the spot, if it fell in free
-/// battle or may choose that, and else option 1 has it come back ([`comes_back`]). Anything
-/// else is not acted on.
+/// battle or may choose that, and else option 1 has it come back ([`comes_back`]). Who is in a
+/// match of an arena gets up as that has it ([`World::raises`]). Anything else is not acted on.
 fn get_up(world: &mut World, session: SessionId, request: GetUpRequest) -> Result<(), Reason> {
     let uid = world.uid(session)?;
+    if world.raises(uid) {
+        return Ok(());
+    }
     let player = world.player(uid).filter(|player| player.dead);
     let death = world.state::<Risen>().deaths.get(&uid);
     let (Some(player), Some(death)) = (player, death) else {
@@ -405,7 +416,7 @@ fn spare_at_first(world: &mut World, uid: u32) {
 
 /// The character `uid` is untouchable (body state 2) for `time` steps from now, or as long as it
 /// is already if that is longer. A game master's body has a state of its own and keeps it.
-pub(super) fn spare(world: &mut World, uid: u32, time: u64) {
+pub(crate) fn spare(world: &mut World, uid: u32, time: u64) {
     let until = world.steps() + time;
     if let Some(ends) = world.state_mut::<Risen>().untouchable.get_mut(&uid) {
         *ends = until.max(*ends);
@@ -429,8 +440,8 @@ pub(crate) fn unspare(world: &mut World, uid: u32) {
     world.state_mut::<Risen>().untouchable.remove(&uid);
 }
 
-/// Ends each untouchability whose time is up (body state 0), and has whoever has lain long
-/// enough in the war for a fortress come back.
+/// Ends each untouchability whose time is up (body state 0, or that of who hides), and has
+/// whoever has lain long enough in the war for a fortress come back.
 fn tend(world: &mut World) {
     let now = world.steps();
     let deaths = world.state::<Risen>().deaths.iter();
@@ -448,7 +459,8 @@ fn tend(world: &mut World) {
     for uid in ended {
         world.state_mut::<Risen>().untouchable.remove(&uid);
         let observers = world.observers(uid);
-        world.broadcast(&observers, state(uid, STATE_KIND_BODY, BODY_STATE_NONE));
+        let left = world.body_state(uid);
+        world.broadcast(&observers, state(uid, STATE_KIND_BODY, left));
     }
 }
 

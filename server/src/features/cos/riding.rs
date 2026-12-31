@@ -14,7 +14,7 @@ use packets::agent::prelude::MovementRequest;
 use packets::region::is_dungeon;
 use packets::Packet;
 
-use super::{beside, first_of, transport};
+use super::{beside, first_of, hides, transport};
 use crate::features::combat::api as combat;
 use crate::features::movement::api::{dismount, face, go, motion, mount, Motion};
 use crate::mount::Mount;
@@ -81,6 +81,7 @@ const NOT_ITS_OWN: u16 = 7;
 const NO_MOUNT: u16 = 8;
 const NOT_FOR_HUNTERS: u16 = 10;
 const FIGHTS: u16 = 11;
+const HIDES: u16 = 12;
 
 /// 0x70CB: into the saddle of a transport, or out of any. The vSRO server took any other
 /// kind than 1 for the way out [V capture, peer vSRO]. Who has a horse is on it already.
@@ -114,8 +115,7 @@ fn change_seat(
 }
 
 /// Whether the character `uid` can get on the COS `named`. The questions stand in the
-/// original's order. It has one more, which nobody here can fail: to who is hidden (12)
-/// [F OpenVSRO, e404152d5].
+/// original's order [F OpenVSRO, e404152d5].
 fn may_get_on(world: &World, uid: u32, named: u32) -> Result<(), u16> {
     const REACH: f32 = 30.0;
     let ridden = world.mount(uid).is_some_and(|mount| mount.uid == named);
@@ -138,6 +138,7 @@ fn may_get_on(world: &World, uid: u32, named: u32) -> Result<(), u16> {
             worn_suit(world.refdata(), character) == Some(Job::Hunter),
             NOT_FOR_HUNTERS,
         ),
+        (hides(world, uid), HIDES),
         (!on_foot.is_some_and(|cos| is_near(cos.position)), TOO_FAR),
     ])
 }
@@ -172,14 +173,12 @@ fn recover(world: &mut World) {
     let now = world.steps();
     let players = world.players();
     let standing = players.filter(|(_, p)| p.walk.is_none() && fires(now - p.beat, EVERY));
-    let mounts = standing.filter_map(|(uid, _)| Some((uid, world.mount(uid)?)));
-    for (uid, mount) in mounts.collect::<Vec<_>>() {
+    let mounts = standing.filter_map(|(uid, _)| world.mount(uid));
+    for mount in mounts.collect::<Vec<_>>() {
         let row = world.refdata().mount(mount.ref_id);
         let max = row.expect("a mount has its row").max_hp;
         if mount.hp < max {
-            let hp = max.min(mount.hp + max * 16 / 1000);
-            world.mount_mut(uid).expect("listed above").hp = hp;
-            combat::tell_hp(world, mount.uid, BARS_SOURCE_REGEN);
+            combat::mend(world, mount.uid, max * 16 / 1000, BARS_SOURCE_REGEN);
         }
     }
 }

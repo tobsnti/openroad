@@ -117,8 +117,6 @@ pub(crate) fn counts(row: &MagicOptionRow) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::collections::BTreeSet;
-
     use packets::agent::ingame::Ailment;
 
     use super::*;
@@ -261,7 +259,7 @@ pub(crate) mod tests {
         ];
         let boosts = boosts(&worn, &refdata);
         let left = |state| boosts.weakened(100, state);
-        assert_eq!(Ailment::ALL.map(left)[..6], [90, 90, 90, 85, 80, 100]);
+        assert_eq!(Ailment::ALL.map(left)[..6], [90, 90, 90, 85, 80, 75]);
         assert_eq!(left(Ailment::Stun), 99);
     }
 
@@ -271,7 +269,7 @@ pub(crate) mod tests {
         let refdata = with_rows(RefData::default());
         let rows = refdata.magic_options().values();
         let nothing = rows.filter(|row| !counts(row)).map(|row| row.id);
-        assert_eq!(nothing.collect::<BTreeSet<_>>(), BTreeSet::from([41, 47]));
+        assert_eq!(nothing.collect::<Vec<_>>(), [47]);
     }
 
     #[test]

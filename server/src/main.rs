@@ -11,7 +11,9 @@
 //!   unless the database has an account of that name: that one stays as it is.
 //!   As the fixture's own rule says, a suffixed entry names only what differs:
 //!   it is laid over its unsuffixed one. A character wears the items its
-//!   `ausruestung` and `avatar` name by itemdata code name, and arrows with a bow.
+//!   `ausruestung` and `avatar` name by itemdata code name, and arrows with a bow, bolts with a
+//!   crossbow. An account that names `charaktere`, a list of up to four whole entries, has those
+//!   instead of its `charakter<suffix>`.
 //!   The `abnutzung` of a piece of equipment is what is gone of its durability. The character
 //!   stands at the `region`, `x`, `y` and `z` of its `steht`, if it has one.
 //!   Each of the `mobs` stands as a monster of its `ref` at its `region`, `x`,
@@ -74,6 +76,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use packets::agent::barena::ArenaKind;
 use packets::agent::character_data::{ItemClass, ItemClassResolver};
 use serde_json::{json, Map, Value};
 use server::gateway::Gateway;
@@ -300,17 +303,45 @@ fn add_accounts(
     for key in entries.keys().filter(|key| key.starts_with("konto")) {
         let suffix = &key["konto".len()..];
         let account = laid_over(entries, "konto", key)?;
-        let name = format!("charakter{suffix}");
-        let entry = laid_over(entries, "charakter", &name)?;
-        let character = character(&entry, &name, start, refdata)?;
+        let characters = characters(entries, suffix, &account, key, start, refdata)?;
         let user = text(&account, key, "name")?;
         let password = text(&account, key, "passwort")?;
         let storage = storage(entries, suffix, refdata)?;
-        if seed_account(store, user, password, &[character], storage)?.is_none() {
+        if seed_account(store, user, password, &characters, storage)?.is_none() {
             eprintln!("BENCH_FIXTURE {key}: the account {user} exists and stays as it is");
         }
     }
     Ok(())
+}
+
+/// The most characters of an account, as in the lobby.
+const MOST_CHARACTERS: usize = 4;
+
+/// The characters of the account `key`: those that its `charaktere` lists, each a
+/// whole entry of its own, or else its `charakter<suffix>`.
+fn characters(
+    entries: &Map<String, Value>,
+    suffix: &str,
+    account: &Value,
+    key: &str,
+    start: Position,
+    refdata: &RefData,
+) -> Result<Vec<Character>, String> {
+    let Some(list) = account.get("charaktere") else {
+        let name = format!("charakter{suffix}");
+        let entry = laid_over(entries, "charakter", &name)?;
+        return Ok(vec![character(&entry, &name, start, refdata)?]);
+    };
+    let list = list
+        .as_array()
+        .filter(|list| (1..=MOST_CHARACTERS).contains(&list.len()));
+    let list = list.ok_or(format!(
+        "BENCH_FIXTURE {key}.charaktere is not a list of 1 to {MOST_CHARACTERS} entries"
+    ))?;
+    let at = |i| format!("{key}.charaktere[{i}]");
+    let made = list.iter().enumerate();
+    made.map(|(i, entry)| character(entry, &at(i), start, refdata))
+        .collect()
 }
 
 /// The entry `key` laid over the entry `base`, field by field.
@@ -338,7 +369,8 @@ fn answer(command: &str, running: &Running) -> Value {
                     let c = &p.character;
                     let at = c.position;
                     json!({"uid": uid, "name": c.name, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z, "hp": c.hp, "mp": c.mp})
+                        "y": at.y, "z": at.z, "hp": c.hp, "mp": c.mp,
+                        "match": server::team_in_match(world, uid)})
                 };
                 world.players().map(row).collect::<Vec<_>>()
             });
@@ -349,7 +381,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let row = |(uid, n): (u32, &server::placed::Npc)| {
                     let at = n.position;
                     json!({"uid": uid, "ref": n.ref_id, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z})
+                        "y": at.y, "z": at.z, "layer": at.layer.told()})
                 };
                 world.npcs().map(row).collect::<Vec<_>>()
             });
@@ -360,7 +392,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let row = |(uid, m): (u32, &server::monster::Monster)| {
                     let at = m.position;
                     json!({"uid": uid, "ref": m.ref_id, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z, "hp": m.hp})
+                        "y": at.y, "z": at.z, "hp": m.hp, "layer": at.layer.told()})
                 };
                 world.monsters().map(row).collect::<Vec<_>>()
             });
@@ -469,6 +501,38 @@ fn answer(command: &str, running: &Running) -> Value {
             match turned {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
+            }
+        }
+        Some("arena") => {
+            let usage =
+                || json!({"ok": false, "error": "usage: arena <random|party|guild|job> [now]"});
+            let args: Vec<&str> = command.split_whitespace().skip(1).collect();
+            let kind = match args.first() {
+                Some(&"random") => ArenaKind::Random,
+                Some(&"party") => ArenaKind::Party,
+                Some(&"guild") => ArenaKind::Guild,
+                Some(&"job") => ArenaKind::Job,
+                _ => return usage(),
+            };
+            let turned = match args[1..] {
+                [] => running.act(move |world| server::open_arena(world, kind)),
+                ["now"] => running.act(move |world| server::hurry_arena(world, kind)),
+                _ => return usage(),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already, or there is no arena"}),
+            }
+        }
+        Some("flagwar") => {
+            let turned = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
+                [] => running.act(server::open_flag_war),
+                ["now"] => running.act(server::hurry_flag_war),
+                _ => return json!({"ok": false, "error": "usage: flagwar [now]"}),
+            };
+            match turned {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "it is so already, or there is no cave"}),
             }
         }
         Some(what @ ("applications" | "taxes")) => {
@@ -748,11 +812,12 @@ fn gateway(agent: SocketAddr, capacity: u16) -> Gateway {
 
 /// The fixture's character `key`. What the fixture does not name is set to what
 /// the captured vSRO records carry (243 records) [V capture, peer vSRO]: height
-/// and build 0x22 for this model, 109 inventory slots, the seven Chinese
-/// masteries at level 0 but those of `meisterschaften` ([`masteries`]), and no
-/// skill points but its `sp`. It stands at its `steht` ([`place`]), or at
-/// `start`, wears its `ausruestung` and `avatar` ([`worn`]), carries its
-/// `tasche` ([`bag`]) and returns to the first return point.
+/// and build 0x22 for this model, 109 inventory slots, the masteries of its
+/// country at level 0 but those of `meisterschaften` ([`masteries`]), no skills
+/// but its `faehigkeiten` ([`skills`]), and no skill points but its `sp`. It stands at
+/// its `steht` ([`place`]), or at `start`, wears its `ausruestung` and `avatar`
+/// ([`worn`]), carries its `tasche` ([`bag`]) and returns to the first return
+/// point, or to its `rueckkehrpunkt`.
 fn character(
     c: &Value,
     key: &str,
@@ -764,12 +829,8 @@ fn character(
         Some(at) => place(at, &format!("{key}.steht"))?,
         None => start,
     };
-    let new = Character::new(
-        text(c, key, "name")?,
-        number(c, key, "ref")?,
-        0x22,
-        position,
-    );
+    let ref_id: u32 = number(c, key, "ref")?;
+    let new = Character::new(text(c, key, "name")?, ref_id, 0x22, position);
     Ok(Character {
         level,
         max_level: level,
@@ -784,21 +845,33 @@ fn character(
         stat_points: number(c, key, "statuspunkte")?,
         hp: number(c, key, "hp")?,
         mp: number(c, key, "mp")?,
-        masteries: masteries(c, key)?,
-        equipment: with_arrows(worn(c, key, "ausruestung", refdata, 0..=8)?, refdata),
+        masteries: masteries(c, key, ref_id, refdata)?,
+        skills: skills(c, key, refdata)?,
+        return_point: match c.get("rueckkehrpunkt") {
+            Some(_) => number(c, key, "rueckkehrpunkt")?,
+            None => new.return_point,
+        },
+        equipment: with_arrows(worn(c, key, "ausruestung", refdata, 0..=12)?, refdata),
         avatar: worn(c, key, "avatar", refdata, 0..=4)?,
         bag: bag(c, key, refdata)?,
         ..new
     })
 }
 
-/// The seven Chinese masteries, at the levels `meisterschaften` names (`id`
-/// and `stufe`) and at 0 else. Another mastery ends the server, naming the
-/// entry.
-fn masteries(c: &Value, key: &str) -> Result<Vec<(u32, u8)>, String> {
-    let mut masteries = [257, 258, 259, 273, 274, 275, 276]
-        .map(|id| (id, 0))
-        .to_vec();
+/// The masteries of the model's country ([`RefData::masteries_of`]), at the levels
+/// `meisterschaften` names (`id` and `stufe`) and at 0 else. Another mastery ends
+/// the server, naming the entry.
+fn masteries(
+    c: &Value,
+    key: &str,
+    ref_id: u32,
+    refdata: &RefData,
+) -> Result<Vec<(u32, u8)>, String> {
+    let mut masteries: Vec<(u32, u8)> = refdata
+        .masteries_of(ref_id)
+        .iter()
+        .map(|id| (*id, 0))
+        .collect();
     let Some(list) = c.get("meisterschaften") else {
         return Ok(masteries);
     };
@@ -808,13 +881,35 @@ fn masteries(c: &Value, key: &str) -> Result<Vec<(u32, u8)>, String> {
     for (i, entry) in list.iter().enumerate() {
         let at = format!("{key}.meisterschaften[{i}]");
         let id: u32 = number(entry, &at, "id")?;
-        let mastery = masteries
-            .iter_mut()
-            .find(|(m, _)| *m == id)
-            .ok_or(format!("BENCH_FIXTURE {at}.id {id} is no Chinese mastery"))?;
+        let mastery = masteries.iter_mut().find(|(m, _)| *m == id).ok_or(format!(
+            "BENCH_FIXTURE {at}.id {id} is no mastery of its country"
+        ))?;
         mastery.1 = number(entry, &at, "stufe")?;
     }
     Ok(masteries)
+}
+
+/// The skills the fixture's character `key` has learned (`faehigkeiten`, skilldata
+/// ids), none without the list. An id that no skilldata table holds ends the
+/// server, naming the entry.
+fn skills(c: &Value, key: &str, refdata: &RefData) -> Result<Vec<u32>, String> {
+    let Some(list) = c.get("faehigkeiten") else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or(format!("BENCH_FIXTURE {key}.faehigkeiten is not a list"))?;
+    let mut skills = Vec::new();
+    for (i, id) in list.iter().enumerate() {
+        let at = format!("{key}.faehigkeiten[{i}]");
+        let id = id
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|id| refdata.skill(*id).is_some())
+            .ok_or(format!("BENCH_FIXTURE {at} is no skill of skilldata"))?;
+        skills.push(id);
+    }
+    Ok(skills)
 }
 
 /// The bag of the fixture's character `key` (`tasche`): each entry a bag index
@@ -916,9 +1011,10 @@ fn held(entry: &Value, at: &str, refdata: &RefData, slot: u8) -> Result<Item, St
 /// (`platz`) and an itemdata code name (`codename`). No list wears nothing. A
 /// code name the user's itemdata does not hold, an item that is no equipment,
 /// or a slot out of `slots` or taken twice ends the server, naming the entry.
-/// Inventory slots end at 8, that of the suit of a job and the last the lobby and
-/// the spawn show [F OpenVSRO, e404152d5], so that each item worn can be seen;
-/// avatar slots at 4, the last of the five the record announces.
+/// Inventory slots end at 12: 0 to 8 are what the lobby and the spawn show, the last that of
+/// the suit of a job [F OpenVSRO, e404152d5], and 9 to 12 hold the jewellery
+/// ([`Character::shown_equipment`] leaves it out); avatar slots end at 4, the last of the
+/// five the record announces.
 fn worn(
     c: &Value,
     key: &str,
@@ -958,15 +1054,22 @@ fn worn(
     Ok(worn)
 }
 
-/// `worn` with a full stack of arrows for a bow and an empty other hand, since no entry of
-/// the fixture names ammunition.
+/// `worn` with a full stack of arrows for a bow, or of bolts for a crossbow, and an empty
+/// other hand, since no entry of the fixture names ammunition.
 fn with_arrows(mut worn: Vec<Item>, refdata: &RefData) -> Vec<Item> {
-    let bow = |item: &Item| item.slot == 6 && refdata.weapon_kind(Some(item.ref_id)) == Some(6);
-    let shoots = worn.iter().any(bow) && worn.iter().all(|item| item.slot != 7);
-    let arrows = refdata.item_named("ITEM_ETC_AMMO_ARROW_01");
-    if let Some(arrows) = arrows.filter(|_| shoots) {
-        let most = u16::try_from(refdata.max_stack(arrows)).unwrap_or(u16::MAX);
-        worn.push(Item::new(7, arrows, most));
+    const BOW: u8 = 6;
+    const CROSSBOW: u8 = 12;
+    let weapon = worn.iter().find(|item| item.slot == 6);
+    let kind = weapon.and_then(|item| refdata.weapon_kind(Some(item.ref_id)));
+    let ammunition = match kind {
+        Some(BOW) => "ITEM_ETC_AMMO_ARROW_01",
+        Some(CROSSBOW) => "ITEM_ETC_AMMO_BOLT_01",
+        _ => return worn,
+    };
+    let held = worn.iter().any(|item| item.slot == 7);
+    if let Some(ammunition) = refdata.item_named(ammunition).filter(|_| !held) {
+        let most = u16::try_from(refdata.max_stack(ammunition)).unwrap_or(u16::MAX);
+        worn.push(Item::new(7, ammunition, most));
     }
     worn
 }
@@ -1202,6 +1305,72 @@ mod tests {
         assert_eq!(stands(&entry), Ok(at(900.5, 1400.0)));
         entry["steht"]["z"] = "far".into();
         assert!(stands(&entry).is_err());
+    }
+
+    #[test]
+    fn an_account_names_up_to_four_characters_of_its_own() {
+        let entry = |name: &str| {
+            serde_json::json!({ "name": name, "ref": 1907, "level": 1, "exp": 0,
+            "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 })
+        };
+        let entries = serde_json::json!({ "charakter": entry("Solo") });
+        let entries = entries.as_object().unwrap();
+        let names = |account: Value| {
+            let start = Position::at(25000, 0.0, 0.0, 0.0);
+            let made = characters(entries, "", &account, "konto", start, &RefData::default());
+            made.map(|made| made.into_iter().map(|c| c.name).collect::<Vec<_>>())
+        };
+        assert_eq!(names(serde_json::json!({})), Ok(vec!["Solo".to_owned()]));
+        let list = |n: usize| {
+            (0..n)
+                .map(|i| entry(&format!("Ann{i}")))
+                .collect::<Vec<_>>()
+        };
+        let four = serde_json::json!({ "charaktere": list(4) });
+        assert_eq!(names(four).map(|names| names.len()), Ok(4));
+        for wrong in [0, 5] {
+            assert!(names(serde_json::json!({ "charaktere": list(wrong) })).is_err());
+        }
+    }
+
+    /// `fixtures/testers.json` loads in full: each of its 28 characters is found, with the
+    /// masteries of its country, the models of both countries among them.
+    #[test]
+    #[ignore = "needs OPENROAD_TEXTDATA_DIR, the user's textdata folder"]
+    fn the_testers_load_with_the_users_data() {
+        let dir = std::env::var("OPENROAD_TEXTDATA_DIR").unwrap();
+        let refdata = RefData::load(Path::new(&dir)).unwrap();
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/testers.json");
+        let fixture: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        let entries = fixture.as_object().unwrap();
+        let start = Position::at(25000, 969.0, 0.0, 1369.0);
+        let mut found = Vec::new();
+        for key in entries.keys() {
+            let account = laid_over(entries, "konto", key).unwrap();
+            let suffix = &key["konto".len()..];
+            found.extend(characters(entries, suffix, &account, key, start, &refdata).unwrap());
+        }
+        assert_eq!(found.len(), 28);
+        let names: std::collections::HashSet<_> = found.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names.len(), 28);
+        for c in &found {
+            let masteries: Vec<u32> = c.masteries.iter().map(|(id, _)| *id).collect();
+            assert_eq!(masteries, refdata.masteries_of(c.ref_id), "{}", c.name);
+            assert!(refdata.country(c.ref_id).is_some(), "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn a_crossbow_comes_with_bolts() {
+        let mut refdata = potion_and_sword();
+        for (id, code, tid, most) in [
+            (10383, "ITEM_ETC_AMMO_BOLT_01", [3, 3, 4, 2], 250),
+            (10891, "ITEM_EU_CROSSBOW_01_A", [3, 1, 6, 12], 1),
+        ] {
+            refdata.add_items(&row(id, code, tid, most)).unwrap();
+        }
+        let worn = with_arrows(vec![Item::one(6, 10891)], &refdata);
+        assert_eq!(worn, [Item::one(6, 10891), Item::new(7, 10383, 250)]);
     }
 
     #[test]

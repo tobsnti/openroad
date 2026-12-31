@@ -128,9 +128,10 @@ pub struct ItemDataRow {
     gender: u8,
     #[row(skip = 2)]
     item_class: u32,
+    /// The set it is a piece of, 0 for none.
+    set_id: u32,
     /// The white-stat bounds and `Range` (col 94), columns 63..=117: see
     /// [`StatRange`] and [`ItemDataRow::attack_reach`].
-    #[row(skip = 1)]
     stats: [f32; 55],
     /// RefItemData `Param<n>` / `Desc<n>_128`, the 20 pairs at 118..=157, in
     /// column order: `Param<n>` at `2 * (n - 1)`, its description after it.
@@ -347,7 +348,22 @@ impl ItemDataRow {
     /// Some items have no 3d resource (path is empty or a placeholder like
     /// "xxx"), in which case there is nothing to render.
     pub fn resource_path(&self) -> Option<String> {
-        Self::bsr_path(&self.resource_path)
+        self.resource_paths().next()
+    }
+
+    /// The model of a piece of a set while all of the set is worn, if it has another one then
+    /// [F OpenVSRO, e404152d5].
+    pub fn full_set_path(&self) -> Option<String> {
+        self.resource_paths().nth(1)
+    }
+
+    fn resource_paths(&self) -> impl Iterator<Item = String> + '_ {
+        self.resource_path.split(',').filter_map(Self::bsr_path)
+    }
+
+    /// The set it is a piece of, in `refsetitemgroup.txt`.
+    pub fn set_id(&self) -> Option<u32> {
+        (self.set_id != 0).then_some(self.set_id)
     }
 
     /// The ground-drop model (column 53): gold piles use the money models,
@@ -861,6 +877,31 @@ impl ItemDataRow {
     // the rent column is [`Self::param`]`(1)`, the tier list is `Desc2_128`
     // split on commas.
 
+    /// The name that `effectsound.txt` has for the class of this weapon, `None` for what is no
+    /// weapon. The pairs are the original's own [F OpenVSRO, e404152d5]: a European one-handed
+    /// sword sounds like a Chinese one, and no row of the sheet has a blow of a glaive.
+    pub fn weapon_sound(&self) -> Option<&'static str> {
+        let [3, 1, 6, class] = self.type_ids else {
+            return None;
+        };
+        Some(match class {
+            2 | 7 => "SWORD",
+            3 => "BLADE",
+            4 => "SPEAR",
+            5 => "TBLADE", // the glaive
+            6 => "BOW",
+            8 => "TSWORD",
+            9 => "DUELAXE",
+            10 | 15 => "WAND",
+            11 => "STAFF",
+            12 => "CROSSBOW",
+            13 => "DAGGER",
+            14 => "HARP",
+            16 => "HAMMER",
+            _ => return None,
+        })
+    }
+
     /// Name of the character animation group that applies while this item
     /// is equipped, i.e. the weapon class of a weapon (`None` for
     /// non-weapon items). The names match the .bsr animation group names
@@ -980,6 +1021,18 @@ mod test {
     }
 
     #[test]
+    fn a_piece_of_a_set_has_another_model_for_the_whole_set() {
+        let piece = row("item\\set_ha.bsr,item\\set_ha_fullset.bsr");
+        let paths = [piece.resource_path(), piece.full_set_path()];
+        let expected = [
+            "data://res/item/set_ha.bsr",
+            "data://res/item/set_ha_fullset.bsr",
+        ];
+        assert_eq!(paths, expected.map(|path| Some(String::from(path))));
+        assert_eq!(row("item\\sword.bsr").full_set_path(), None);
+    }
+
+    #[test]
     fn resource_path_none_for_placeholder() {
         assert_eq!(row("xxx").resource_path(), None);
         assert_eq!(row("").resource_path(), None);
@@ -1073,6 +1126,14 @@ mod test {
             .map(|(code, _)| code.as_str())
             .collect();
         assert_eq!(others, ["ITEM_ETC_SCROLL_RETURN_THIEFDEN_01"]);
+    }
+
+    #[test]
+    fn a_weapon_sounds_like_its_class() {
+        let sound = |class| typed_row((3, 1, 6, class)).weapon_sound();
+        assert_eq!([2, 7].map(sound), [Some("SWORD"); 2]);
+        assert_eq!([4, 5].map(sound), [Some("SPEAR"), Some("TBLADE")]);
+        assert_eq!(typed_row((3, 1, 1, 1)).weapon_sound(), None);
     }
 
     #[test]

@@ -38,6 +38,7 @@ use packets::agent::character_data::{parse_character_info, EntityMovement, ItemC
 use packets::hexdump;
 
 use crate::assets::bmt::sheen::ShineColor;
+use crate::features::item_sets::SetPieces;
 use crate::net::connection::AgentConnection;
 use crate::net::out::NetOut;
 use crate::net::{log_spawn_notes, read_single_spawn, GroupSpawnBuffer};
@@ -52,7 +53,7 @@ use crate::plugins::cursor::interactions::GameCursorTarget;
 use crate::plugins::dungeon::spawn::{begin_enter_dungeon, PendingArrivalSnap};
 use crate::plugins::dungeon::{ActiveDungeon, EnterDungeon, LeaveDungeon};
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, load_creature, AttachmentRareAura, AttachmentShine, MirroredResource,
+    hang_item, load_creature, Armed, AttachmentRareAura, AttachmentShine, MirroredResource,
     PreferredAnimationGroup, UnloadedResource,
 };
 use crate::plugins::effects::{rare, EffectCommandsExt};
@@ -81,12 +82,13 @@ use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::shapes;
 use crate::plugins::player::sit::{player_sits, Posture};
-use crate::plugins::player::structure::SiegeStructure;
+use crate::plugins::player::structure::{PostedGuard, SiegeStructure};
 use crate::plugins::player::{
     ahead, spawn_player_character, Player, PlayerCommands, PlayerConfig, PlayerMoveOrder,
 };
 use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::EquippedWeapon;
+use crate::plugins::teams;
 use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
 use crate::scenes::ground_item;
@@ -98,6 +100,7 @@ use crate::scenes::world_scene::{preload_starting_area, set_origin_to_spawn_poin
 use crate::scenes::SceneState;
 use crate::util::mesh::{mirrored, needs_winding_reversal};
 use crate::util::region::{region_id, RegionIdExt, REGION_SIZE};
+use packets::agent::barena::ArenaSide;
 use packets::agent::entity_spawn::{parse_group_spawn, SingleTail, SpawnKind, SpawnedEntity};
 use packets::agent::job::Job;
 use packets::agent::spawn_reader::GuildTag;
@@ -300,6 +303,7 @@ fn spawn_selected_player(
     let mut player = commands.spawn((
         Name::new(char.name.clone()),
         DisplayName(char.name.clone()),
+        CharacterRef(char.ref_obj_id),
         Player::new(),
         GameCursorTarget::default(),
         // Default stance in case the character carries no weapon; the
@@ -388,16 +392,16 @@ fn attach_character_equipment(
     parent: Entity,
     items: impl Iterator<Item = (u32, u8)>,
 ) {
+    // Here from the first look at the character on, whether it wears any or not.
+    commands.entity(parent).insert(SetPieces::default());
     for (id, opt_level) in items {
         let Some(item_row) = tables.item_data.get(&(id as i32)) else {
             warn!("no itemdata entry for equipped item: {}", id);
             continue;
         };
         // the equipped weapon decides which animation set the character plays
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(parent)
-                .insert(PreferredAnimationGroup(group.to_string()));
+        if let Some(armed) = Armed::with(item_row) {
+            commands.entity(parent).insert(armed);
         }
         if let Some(job) = item_row.suit().and_then(Job::from_wire) {
             commands.entity(parent).insert(WornSuit(job));
@@ -1322,6 +1326,8 @@ fn apply_pending_character_data(
         wear(&mut commands, entity, cape);
         let mark = parsed.extras.as_ref().map_or(0, |extras| extras.pvp_state);
         murder::mark(&mut commands, entity, mark);
+        let team = parsed.extras.as_ref().map(|extras| extras.team);
+        teams::join(&mut commands, entity, team.and_then(ArenaSide::from_byte));
         // Logged in (or teleported) while mounted: re-attach to the transport
         // once its entity spawns (0x3013's transport pair, parsed but unused
         // before EP-19.1).
@@ -1827,6 +1833,7 @@ fn spawn_remote_entity(
             let parent = parent_cmd.id();
             wear(commands, parent, bytes.pvp_cape);
             murder::mark(commands, parent, bytes.mark);
+            teams::join(commands, parent, ArenaSide::from_byte(bytes.team));
             attach_character_equipment(
                 commands,
                 asset_server,
@@ -1878,7 +1885,10 @@ fn spawn_remote_entity(
                 transform,
             ));
         }
-        SpawnKind::Npc | SpawnKind::Monster { .. } | SpawnKind::SiegeStructure { .. } => {
+        SpawnKind::Npc
+        | SpawnKind::Monster { .. }
+        | SpawnKind::SiegeStructure { .. }
+        | SpawnKind::Guard { .. } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
                 warn!(
                     "network: no characterdata for remote entity ref {}",
@@ -1891,6 +1901,7 @@ fn spawn_remote_entity(
                 // A structure of a fortress is struck like a monster: click, cursor, name
                 // plate, map and target window go by the marker.
                 SpawnKind::SiegeStructure { .. } => (RemoteEntity::Monster, "structure"),
+                SpawnKind::Guard { .. } => (RemoteEntity::Monster, "guard"),
                 _ => (RemoteEntity::Monster, "monster"),
             };
             // Localized display name from characterdata (SN_* key → textdataname),
@@ -1957,7 +1968,7 @@ fn spawn_remote_entity(
             {
                 cmd.insert(crate::plugins::net::entities::RemoteBuffs(buffs.clone()));
             }
-            if matches!(marker, RemoteEntity::Npc) && !entity.talk_options.is_empty() {
+            if matches!(marker, RemoteEntity::Npc) {
                 cmd.insert(crate::plugins::net::entities::NpcTalkOptions(
                     entity.talk_options.clone(),
                 ));
@@ -1984,6 +1995,16 @@ fn spawn_remote_entity(
                 (&entity.kind, row.structure_kind())
             {
                 cmd.insert(SiegeStructure::new(*place, *state, kind));
+            }
+            if let SpawnKind::Guard {
+                guild: (number, name),
+            } = &entity.kind
+            {
+                let tag = GuildTag {
+                    name: name.clone(),
+                    granted_nick: String::new(),
+                };
+                cmd.insert((PostedGuard, tag, GuildNumber(*number)));
             }
             if let Some(dress) = dress {
                 // default stance; a weapon overrides it

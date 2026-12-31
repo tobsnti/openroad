@@ -80,10 +80,11 @@ pub fn spawn_world_anchor_root(commands: &mut Commands, camera: Entity) -> Entit
         .id()
 }
 
-/// Moves a UI node by `px` logical pixels from where layout put it, through
+/// Moves a UI node by `px` UI pixels from where layout put it, through
 /// its `UiTransform`, writing only on a change so a still camera leaves it
-/// untouched. For a [`WorldAnchorRoot`] that is the projected viewport point;
-/// the minimap moves its tiles and markers the same way, inside its viewport.
+/// untouched. For a [`WorldAnchorRoot`] that is the projected viewport point
+/// in UI pixels (`sro_ui::screen`); the minimap moves its tiles and markers
+/// the same way, inside its viewport.
 pub fn move_ui_node(transform: &mut Mut<UiTransform>, px: Vec2) {
     let translation = Val2::px(px.x, px.y);
     if transform.translation != translation {

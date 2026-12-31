@@ -10,6 +10,8 @@ pub use crate::features::exchange::model;
 
 use bevy::prelude::*;
 
+use crate::features::exchange::net;
+
 /// Self-registration for the player-exchange (trade) window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct ExchangePlugin;
@@ -29,22 +31,11 @@ impl Plugin for ExchangePlugin {
             .add_systems(
                 Update,
                 (
-                    model::on_invite_response,
-                    model::on_exchange_started,
-                    model::on_items,
-                    model::on_partner_gold,
-                    model::on_own_gold,
-                    model::on_partner_confirmed,
-                    model::on_confirm_response,
-                    model::on_approve_response,
-                    model::on_exchange_completed,
-                    model::on_exchange_canceled,
-                    model::on_exit_response,
                     carry::put_drop_on_exchange,
                     (ui::sync_exchange_window, ui::track_exchange_hover),
                     // behind the end of the trade, or it would begin once more
-                    words::tell_trade.after(model::on_exchange_completed),
-                    words::tell_to_check.after(model::on_confirm_response),
+                    words::tell_trade.after(net::on_exchange_completed),
+                    words::tell_to_check.after(net::on_confirm_response),
                 )
                     .run_if(super::hud_scenes),
             );

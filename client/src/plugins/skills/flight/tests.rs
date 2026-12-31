@@ -8,7 +8,9 @@ use super::*;
 use crate::assets::bsr::resource::SroResource;
 use crate::assets::textdata::skilleffect::parse_skilleffect;
 use crate::assets::textdata::test_row;
+use crate::commands::attach::WornBy;
 use crate::plugins::combat::{DamagePopup, HitcountSet};
+use crate::plugins::dynamic_resource_loader::UnloadedResource;
 use crate::plugins::skills::cast::{CancelSwing, SkillSwingStarted};
 use crate::plugins::skills::status::Stunned;
 use crate::plugins::skills::{hold, show};
@@ -249,10 +251,36 @@ fn an_arrow_leaves_from_the_hand() {
     assert!(!arrow.contains::<ChildOf>());
     let flight = arrow.get::<Flight>().unwrap();
     let expected = [Vec3::new(-2.0, 10.0, 0.0), Vec3::new(0.0, 10.0, -50.0)];
-    assert_eq!([flight.from, flight.to], expected);
+    // The victim is turned, and that rounds.
+    for (end, at) in [flight.from, flight.to].into_iter().zip(expected) {
+        assert!(end.distance(at) < 1e-4, "{end} instead of {at}");
+    }
     let head = arrow.get::<Transform>().unwrap().rotation * Vec3::NEG_Z;
     let way = (flight.to - flight.from).normalize();
     assert!(head.distance(way) < 1e-4, "{head} on its way {way}");
+}
+
+#[test]
+fn a_spear_is_thrown_itself() {
+    let mut stage = Stage::new(&[&[
+        (13, "AT_MOV_1TAR"),
+        (14, "MOV_STRAIGHT,0,400,400"),
+        (18, "WEAPON"),
+        (19, "Hand"),
+        (22, "0,10,0"),
+    ]]);
+    let world = stage.app.world_mut();
+    let spear = world.resource::<AssetServer>().load("data://spear.bsr");
+    let body = world.get::<ChildOf>(stage.hand).unwrap().parent();
+    let in_hand = SpawnedFromResource(Handle::clone(&spear));
+    world.spawn((in_hand, WornBy(body), ChildOf(stage.hand)));
+    let mut hand = world.entity_mut(stage.hand);
+    hand.insert(Name::from("Bip01 R Hand"));
+
+    stage.pass(0.6);
+    let flies = stage.seen("skill effect: WEAPON")[0].0;
+    let flies = stage.app.world().get::<UnloadedResource>(flies);
+    assert_eq!(flies.map(|model| &model.0), Some(&spear));
 }
 
 #[test]
@@ -394,7 +422,8 @@ fn ice_is_left_standing_on_its_way() {
     assert_eq!(ends, [-50.0, -40.0, -30.0, -20.0, -10.0].map(|x| (x, true)));
 }
 
-/// The arrow that he did not send off is gone, and what glows on him plays out.
+/// The arrow in his hand is gone at once, and what glows on him plays out. One that a later row
+/// sends off goes with the rest of the cast, by `player::interrupt_incapacitated_casts`.
 #[test]
 fn who_is_stunned_lets_go() {
     let glow: Row = &[
@@ -404,12 +433,13 @@ fn who_is_stunned_lets_go() {
         (18, "glow.efp"),
         (19, "Hand"),
     ];
-    let mut stage = Stage::new(&[ARROW[0], ARROW[1], glow]);
+    let mut stage = Stage::new(&[ARROW[0], glow]);
     stage.pass(0.2);
+    assert_eq!(stage.places("skill effect: arrow.bsr").len(), 1);
     let stun = Stunned(Timer::from_seconds(2.0, TimerMode::Once));
     let caster = stage.caster;
     stage.app.world_mut().entity_mut(caster).insert(stun);
-    stage.pass(0.8);
+    stage.pass(0.1);
     assert!(stage.places("skill effect: arrow.bsr").is_empty());
     let glow = stage.seen("skill effect: glow.efp")[0].0;
     assert!(stage.app.world().get::<TimedEffect>(glow).is_some());

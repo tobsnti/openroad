@@ -8,12 +8,20 @@
 //! the war for them ([`war`]), or by the admin command `fortress`. The war comes when its plan
 //! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
 //! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
-//! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]).
+//! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]),
+//! and those who work in it once they are hired ([`helpers`]), and its guild puts guards into it
+//! ([`guards`]) and opens its cave ([`cave`]).
 
 pub(crate) mod api;
 mod applications;
+mod auras;
 mod build;
 mod calendar;
+mod cave;
+mod flags;
+mod forge;
+mod guards;
+mod helpers;
 mod officers;
 mod portal;
 mod ranks;
@@ -40,6 +48,12 @@ pub(crate) fn register(r: &mut Registrar) {
     applications::register(r);
     build::register(r);
     calendar::register(r);
+    cave::register(r);
+    forge::register(r);
+    guards::register(r);
+    flags::register(r);
+    auras::register(r);
+    helpers::register(r);
     officers::register(r);
     portal::register(r);
     rise::register(r);
@@ -91,8 +105,14 @@ pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
         return false;
     };
     hold(world, fortress_id, guild);
-    structures::renew(world, fortress_id);
+    renew(world, fortress_id);
     true
+}
+
+/// A new holder has the fortress as at first.
+fn renew(world: &mut World, fortress_id: u32) {
+    structures::renew(world, fortress_id);
+    forge::clear(world, fortress_id);
 }
 
 /// The guild with the number `guild` holds the fortress from now on, and everybody is told.
@@ -100,6 +120,8 @@ fn hold(world: &mut World, fortress_id: u32, guild: u32) {
     let holders = &mut world.state_mut::<Holders>().0;
     let before = holders.get(fortress_id).map(|holder| holder.0);
     holders.insert(fortress_id, Holder(guild));
+    helpers::dismiss(world, fortress_id);
+    guards::dismiss(world, fortress_id);
     announce(world, fortress_id);
     if let Some(before) = before.filter(|before| !holds(world, *before)) {
         officers::dismiss(world, before);

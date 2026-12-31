@@ -18,13 +18,14 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use std::any::{type_name, Any, TypeId};
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::panic::Location;
 
 use bytes::Bytes;
 use packets::agent::character_data::{InventoryItem, ParsedCharacterInfo};
 use packets::agent::entity_spawn::SpawnedEntity;
+use packets::agent::flagwar::FlagWarOffer;
 use packets::agent::guild::GuildMember;
 use packets::agent::ingame::CharacterDied;
 use packets::agent::inventory::{InventoryMoveRequest, ItemUseRequest};
@@ -71,9 +72,12 @@ pub struct Registrar {
     leaves: Vec<Hook>,
     interrupts: Vec<Hook>,
     stirs: Vec<Hook>,
+    deeds: Vec<Hook>,
+    talks: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
+    calms: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
@@ -85,11 +89,13 @@ pub struct Registrar {
     regains: Vec<fn(&mut World, u32, u32)>,
     trades: Vec<fn(&mut World, u32, u64, u64)>,
     talk_ends: Vec<fn(&mut World, u32, u32)>,
+    selects: Vec<fn(&mut World, u32, u32)>,
     zones: Vec<fn(&mut World, u32, &str)>,
     npcs: Vec<fn(&mut World, u32)>,
     levels: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     suits: Vec<fn(&mut World, u32)>,
+    drafts: Vec<Hook>,
     shrine_quests: Vec<fn(&mut World, u32)>,
     shrine_points: Vec<fn(&mut World, u32, Shrine, u32)>,
     berserk_levels: Vec<fn(&mut World, u32, u8)>,
@@ -100,6 +106,7 @@ pub struct Registrar {
     items: Vec<fn(&mut World, u32, u32, i32)>,
     topics: Vec<Topics>,
     greetings: Vec<fn(&World, u32, u32) -> Vec<u8>>,
+    flag_war: Option<fn(&World, u32, u32) -> Option<FlagWarOffer>>,
     erases: Vec<fn(&mut World, &Character)>,
     states: Vec<Load>,
     /// Of the states that outlive the process.
@@ -126,14 +133,17 @@ pub struct Registrar {
     foes: Vec<(u8, Foes)>,
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
+    must_walk: Option<fn(&World, u32) -> bool>,
+    rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
     hang_up: Option<fn(&mut World, u32)>,
     suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
+    match_bars: Vec<fn(&World, u32) -> bool>,
     passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
-    /// By the type of the request, each a [`RequestBar`] of it.
+    /// By the type of the request, the [`RequestBar`]s of it.
     request_bars: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
     silences: Vec<fn(&World, u32) -> Option<Packet>>,
     festivals: Vec<Festival>,
@@ -144,7 +154,8 @@ pub struct Registrar {
     guilds: Option<(GuildOf, KnownGuildOf, SetPost, SpendPoints)>,
     structures: Option<(StructureBar, StructureStruck)>,
     fortress_war: Option<(InWar, WarReturn, WarPartOf)>,
-    fortress_tax: Option<(TaxPercent, TaxIncome)>,
+    matches: Option<(InMatch, Raises)>,
+    fortress_npcs: Option<(TaxPercent, TaxIncome, Serves)>,
     captives: Option<(CatchIt, LeadsOne, PartWith)>,
     /// What becomes of a used item, by its TypeIDs.
     item_uses: BTreeMap<(u32, u32, u32, u32), ItemUse>,
@@ -192,8 +203,11 @@ type StructureStruck = fn(&mut World, u32, u32, u32);
 type InWar = fn(&World, u32) -> bool;
 type WarReturn = fn(&mut World, u32) -> Option<Position>;
 type WarPartOf = fn(&World, u32) -> Option<WarPart>;
+type InMatch = fn(&World, u32) -> Option<bool>;
+type Raises = fn(&mut World, u32) -> bool;
 type TaxPercent = fn(&World, u32, Option<u32>) -> i16;
 type TaxIncome = fn(&mut World, u32, u64);
+type Serves = fn(&World, u32, u8) -> bool;
 type CatchIt = fn(&mut World, u32, u32, u32) -> Catch;
 type LeadsOne = fn(&World, u32, u32) -> bool;
 type PartWith = fn(&mut World, u32, u32);
@@ -376,6 +390,7 @@ pub struct KillBonus {
 pub enum Group {
     Guild,
     Academy,
+    Party,
 }
 
 /// What a module has said of the use of an item.
@@ -670,6 +685,17 @@ impl Registrar {
         self.stirs.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that strikes or casts, or sends its pet
+    /// to [F OpenVSRO, e404152d5].
+    pub fn on_deed(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.deeds.push(hook);
+    }
+
+    /// Calls `hook` with the unique id of a character whose client asks to talk to an NPC.
+    pub fn on_talk(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.talks.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
     /// shown it.
     pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
@@ -687,6 +713,12 @@ impl Registrar {
     /// maybe itself, by a skill that monsters mind, and the HP it gave.
     pub fn on_heal(&mut self, hook: fn(&mut World, by: u32, healed: u32, hp: u32)) {
         self.heals.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character and of a monster that a skill lets feel
+    /// less threatened by it, and by how much. The monster may fight nobody, or others.
+    pub fn on_calm(&mut self, hook: fn(&mut World, by: u32, monster: u32, less: u32)) {
+        self.calms.push(hook);
     }
 
     /// Calls `hook` with the unique ids of a character and of the monster that
@@ -763,6 +795,12 @@ impl Registrar {
         self.suits.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that is about to come into a match in a
+    /// team that was drawn for it. That takes the place of the party it is in.
+    pub fn on_draft(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.drafts.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that took a quest which gives points for
     /// a shrine, or has it no more. Its client was told.
     pub fn on_shrine_quest(&mut self, hook: fn(&mut World, uid: u32)) {
@@ -795,6 +833,12 @@ impl Registrar {
     /// to that counts too. The gold is paid by then, and the goods still lie where they were.
     pub fn on_trade(&mut self, hook: fn(&mut World, uid: u32, paid: u64, profit: u64)) {
         self.trades.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character and of the NPC that it selects, after it
+    /// was told what that offers.
+    pub fn on_select(&mut self, hook: fn(&mut World, uid: u32, npc: u32)) {
+        self.selects.push(hook);
     }
 
     /// Calls `hook` with the unique ids of a character whose talk with an NPC ends, or whose
@@ -873,6 +917,13 @@ impl Registrar {
         self.greetings.push(greeting);
     }
 
+    /// What the NPC `npc` has of Capture the Flag for the character `uid`, by their unique ids.
+    /// It stands behind what the NPC offers too (0xB045) [F OpenVSRO, e404152d5].
+    pub fn flag_war(&mut self, offer: fn(&World, uid: u32, npc: u32) -> Option<FlagWarOffer>) {
+        let other = self.flag_war.replace(offer);
+        assert!(other.is_none(), "two modules have Capture the Flag");
+    }
+
     /// Who hunts as one: `hunters` gives the unique ids of the characters in the
     /// game that hunt together with the character `uid`, itself among them, or
     /// `None` where it hunts alone. One module says so.
@@ -915,6 +966,20 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who is a murderer");
     }
 
+    /// Who must walk: `must_walk` says whether no gate building, return scroll or call takes the
+    /// character `uid` away now. One module says so.
+    pub fn must_walk(&mut self, must_walk: fn(&World, uid: u32) -> bool) {
+        let other = self.must_walk.replace(must_walk);
+        assert!(other.is_none(), "two modules say who must walk");
+    }
+
+    /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
+    /// character on foot, a mount, a companion or a monster. One module says so.
+    pub fn roots(&mut self, rooted: fn(&World, uid: u32) -> bool) {
+        let other = self.rooted.replace(rooted);
+        assert!(other.is_none(), "two modules say who goes nowhere");
+    }
+
     /// `barred` says why the character `by` may not attack the character `target` now, a foe
     /// or not, if it may not: the code its attack is refused with.
     pub fn bars_attack(&mut self, barred: fn(&World, by: u32, target: u32) -> Option<u16>) {
@@ -946,6 +1011,12 @@ impl Registrar {
         self.gate_bars.push(barred);
     }
 
+    /// `barred` says whether something that the character `uid` is at keeps it from coming into
+    /// a match. It is told that it is busy.
+    pub fn bars_match(&mut self, barred: fn(&World, uid: u32) -> bool) {
+        self.match_bars.push(barred);
+    }
+
     /// `passage` says where the gate `gate`, a gate building that the module put up with
     /// [`World::add_gate`], leads the character `uid`, or `None` if the gate is not its own. The
     /// gate offers that to the client, which asks for one of the ways by its place in the list
@@ -962,16 +1033,16 @@ impl Registrar {
 
     /// `barred` says whether the character `uid` is kept from the request `P`, one sub-kind of a
     /// shared opcode or a whole one: it gives what its client is sent then, with the answer where
-    /// that waits for one. It is asked in the game, right before the handler. One module says so
-    /// of a request.
+    /// that waits for one. It is asked in the game, right before the handler. Of several modules
+    /// the first that bars a request answers it.
     pub fn bars_request<P: Body>(
         &mut self,
         barred: fn(&World, uid: u32, request: &P) -> Option<Vec<Packet>>,
     ) {
-        let other = self
-            .request_bars
-            .insert(TypeId::of::<P>(), Box::new(barred));
-        assert!(other.is_none(), "two modules bar {}", type_name::<P>());
+        let bars = self.request_bars.entry(TypeId::of::<P>());
+        let bars = bars.or_insert_with(|| Box::new(Vec::<RequestBar<P>>::new()));
+        let bars: Option<&mut Vec<RequestBar<P>>> = bars.downcast_mut();
+        bars.expect("kept by its request").push(barred);
     }
 
     /// `silenced` says whether nobody is to read what the character `uid` writes: it gives what
@@ -1093,12 +1164,23 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the war");
     }
 
-    /// The taxes of the fortresses, for whoever sells something in their towns. `percent` says
-    /// what a fortress puts on top of the prices for the guild with this number, or for who has
-    /// none, and `income` is called with the gold that came in. One module says so.
-    pub fn fortress_tax(&mut self, percent: TaxPercent, income: TaxIncome) {
-        let other = self.fortress_tax.replace((percent, income));
-        assert!(other.is_none(), "two modules have the taxes");
+    /// The matches of the arenas, for the modules that do not have them: `in_match` says of a
+    /// character or a monster whether the match that it is in goes on, and `None` if it is in
+    /// none. `raises` has the match bring back the dead character `uid`, whose client asks to get
+    /// up, and says whether it does. One module says so.
+    pub(crate) fn matches(&mut self, in_match: InMatch, raises: Raises) {
+        let other = self.matches.replace((in_match, raises));
+        assert!(other.is_none(), "two modules have the matches");
+    }
+
+    /// What the fortresses have to say to the NPCs in them and in their towns. `percent` says what
+    /// a fortress puts on top of the prices for the guild with this number, or for who has none,
+    /// `income` is called with the gold that came in, and `serves` says whether an NPC with this
+    /// option ([`crate::placed::options`]) does anything for the character with this unique id
+    /// where that stands. One module says so.
+    pub fn fortress_npcs(&mut self, percent: TaxPercent, income: TaxIncome, serves: Serves) {
+        let other = self.fortress_npcs.replace((percent, income, serves));
+        assert!(other.is_none(), "two modules have the NPCs");
     }
 
     /// What a quest has a character catch, and what it leads then. All three get the unique id of
@@ -1217,7 +1299,7 @@ impl Registrar {
 
     /// Says what a character, given by its id in the store, is in `group`: 0 nothing, 1 one
     /// of its members, 2 who leads it. The lobby's list has it for the client (0xB007), and
-    /// the lobby deletes nobody who is in a group.
+    /// the lobby deletes nobody who is in a guild or an academy.
     pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
         let other = self.member_classes.insert(group, class);
         assert!(other.is_none(), "two modules have the group {group:?}");
@@ -1419,6 +1501,22 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` strikes or casts, or sends its pet to
+    /// ([`Registrar::on_deed`]).
+    pub(crate) fn deed(&mut self, uid: u32) {
+        for hook in &self.registrar().deeds {
+            hook(self, uid);
+        }
+    }
+
+    /// Tells the modules that the character `uid` asks to talk to an NPC
+    /// ([`Registrar::on_talk`]).
+    pub(crate) fn talk(&mut self, uid: u32) {
+        for hook in &self.registrar().talks {
+            hook(self, uid);
+        }
+    }
+
     /// Tells the modules that `monster` came up ([`Registrar::on_appear`]).
     pub(crate) fn appeared(&mut self, monster: u32) {
         for hook in &self.registrar().appears {
@@ -1439,6 +1537,14 @@ impl World {
     pub(crate) fn healed(&mut self, by: u32, uid: u32, hp: u32) {
         for hook in &self.registrar().heals {
             hook(self, by, uid, hp);
+        }
+    }
+
+    /// Tells the modules that the character `by` threatens `monster` by so much `less`
+    /// ([`Registrar::on_calm`]).
+    pub(crate) fn calmed(&mut self, by: u32, monster: u32, less: u32) {
+        for hook in &self.registrar().calms {
+            hook(self, by, monster, less);
         }
     }
 
@@ -1536,6 +1642,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` is about to come into a match in a team that
+    /// was drawn for it ([`Registrar::on_draft`]).
+    pub(crate) fn drafted(&mut self, uid: u32) {
+        for hook in &self.registrar().drafts {
+            hook(self, uid);
+        }
+    }
+
     /// Tells the modules that the character `uid` took a quest for a shrine, or has it no more
     /// ([`Registrar::on_shrine_quest`]).
     pub(crate) fn changed_shrine_quest(&mut self, uid: u32) {
@@ -1613,6 +1727,20 @@ impl World {
         let registrar = self.registrar();
         let modules = registrar.topics.iter();
         modules.flat_map(|topics| topics(self, uid, npc)).collect()
+    }
+
+    /// What the NPC `npc` has of Capture the Flag for the character `uid`
+    /// ([`Registrar::flag_war`]).
+    pub(crate) fn flag_war(&self, uid: u32, npc: u32) -> Option<FlagWarOffer> {
+        self.registrar().flag_war?(self, uid, npc)
+    }
+
+    /// Tells the modules that the character `uid` selected the NPC `npc`
+    /// ([`Registrar::on_select`]).
+    pub(crate) fn npc_selected(&mut self, uid: u32, npc: u32) {
+        for hook in &self.registrar().selects {
+            hook(self, uid, npc);
+        }
     }
 
     /// What the character `uid` hears of the NPC `npc` as it selects it
@@ -1699,6 +1827,18 @@ impl World {
         self.guilt(uid).mark == Mark::Murderer
     }
 
+    /// Whether the character `uid` must walk ([`Registrar::must_walk`]).
+    pub(crate) fn must_walk(&self, uid: u32) -> bool {
+        let must_walk = self.registrar().must_walk;
+        must_walk.is_some_and(|must_walk| must_walk(self, uid))
+    }
+
+    /// Whether something holds `uid` where it stands ([`Registrar::roots`]).
+    pub(crate) fn rooted(&self, uid: u32) -> bool {
+        let rooted = self.registrar().rooted;
+        rooted.is_some_and(|rooted| rooted(self, uid))
+    }
+
     /// Why the character `by` may not attack the character `target` now, if a module minds
     /// ([`Registrar::bars_attack`]).
     pub(crate) fn attack_barred(&self, by: u32, target: u32) -> Option<u16> {
@@ -1732,6 +1872,14 @@ impl World {
         bars.find_map(|barred| barred(self, uid, to))
     }
 
+    /// Whether the character `uid` may not come into a match now, because a module minds
+    /// ([`Registrar::bars_match`]).
+    pub(crate) fn match_barred(&self, uid: u32) -> bool {
+        let registrar = self.registrar();
+        let mut bars = registrar.match_bars.iter();
+        bars.any(|barred| barred(self, uid))
+    }
+
     /// Where the gate `gate` leads the character `uid`, if a module put it up
     /// ([`Registrar::passage`]).
     pub(crate) fn passage(&self, uid: u32, gate: u32) -> Option<Passage> {
@@ -1752,9 +1900,9 @@ impl World {
     /// ([`Registrar::bars_request`]).
     fn request_barred<P: Body>(&self, uid: u32, request: &P) -> Option<Vec<Packet>> {
         let registrar = self.registrar();
-        let barred = registrar.request_bars.get(&TypeId::of::<P>())?;
-        let barred: &RequestBar<P> = barred.downcast_ref().expect("kept by its request");
-        barred(self, uid, request)
+        let bars = registrar.request_bars.get(&TypeId::of::<P>())?;
+        let bars: &Vec<RequestBar<P>> = bars.downcast_ref().expect("kept by its request");
+        bars.iter().find_map(|barred| barred(self, uid, request))
     }
 
     /// What the client of the character `uid` is told if nobody is to read what it writes
@@ -1885,6 +2033,19 @@ impl World {
         self.in_war(uid).then(|| comes_back(self, uid)).flatten()
     }
 
+    /// Whether the match goes on that the character or the monster `uid` is in, if it is in one
+    /// ([`Registrar::matches`]).
+    pub(crate) fn in_match(&self, uid: u32) -> Option<bool> {
+        let (in_match, _) = self.registrar().matches?;
+        in_match(self, uid)
+    }
+
+    /// Whether a match brings back the dead character `uid` ([`Registrar::matches`]).
+    pub(crate) fn raises(&mut self, uid: u32) -> bool {
+        let matches = self.registrar().matches;
+        matches.is_some_and(|(_, raises)| raises(self, uid))
+    }
+
     /// The character `uid` throws something at what it has selected, to catch a monster of the
     /// model `monster`, which becomes a companion of the model `captive`
     /// ([`Registrar::captives`]).
@@ -1924,12 +2085,14 @@ impl World {
 
     /// What the fortress of the NPC or gate building `ref_id` puts on top of the prices there, in
     /// percent, for the character `uid`; without one, what the fortress has set for everybody
-    /// ([`Registrar::fortress_tax`]).
+    /// ([`Registrar::fortress_npcs`]).
     pub(crate) fn tax_percent(&self, ref_id: u32, uid: Option<u32>) -> i16 {
         let fortress = self.refdata().fortress_of(ref_id);
-        let taxes = fortress.zip(self.registrar().fortress_tax);
+        let taxes = fortress.zip(self.registrar().fortress_npcs);
         let guild = uid.and_then(|uid| self.guild_of(uid));
-        taxes.map_or(0, |(fortress, (percent, _))| percent(self, fortress, guild))
+        taxes.map_or(0, |(fortress, (percent, ..))| {
+            percent(self, fortress, guild)
+        })
     }
 
     /// The tax on `gold` that passes between the character `uid` and the NPC or gate building
@@ -1942,11 +2105,18 @@ impl World {
     /// A character has paid the `tax` at the NPC or gate building `ref_id`. The fortress gets it,
     /// and pays nothing for a better price [F OpenVSRO, e404152d5].
     pub(crate) fn take_tax(&mut self, ref_id: u32, tax: i64) {
-        let taxes = self.registrar().fortress_tax;
+        let taxes = self.registrar().fortress_npcs;
         let fortress = self.refdata().fortress_of(ref_id);
-        if let (Some((_, income)), Some(fortress), true) = (taxes, fortress, tax > 0) {
+        if let (Some((_, income, _)), Some(fortress), true) = (taxes, fortress, tax > 0) {
             income(self, fortress, tax.unsigned_abs());
         }
+    }
+
+    /// Whether an NPC with this option does anything for the character `uid`
+    /// ([`Registrar::fortress_npcs`]).
+    pub(crate) fn serves(&self, uid: u32, option: u8) -> bool {
+        let fortresses = self.registrar().fortress_npcs;
+        fortresses.is_none_or(|(_, _, serves)| serves(self, uid, option))
     }
 
     /// Whether the guild with this number is in the war for a fortress now.
@@ -2017,7 +2187,7 @@ impl World {
     }
 
     /// What the character with this id in the store is in `group`
-    /// ([`Registrar::member_class`]). For the lobby.
+    /// ([`Registrar::member_class`]). For the lobby and the arena.
     pub(crate) fn member_class(&self, group: Group, character: u32) -> u8 {
         let class = self.registrar().member_classes.get(&group).copied();
         class.map_or(0, |class| class(self, character))

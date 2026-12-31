@@ -1,5 +1,7 @@
 //! A firework that a player lit: it stands where the player stood and goes off there, some of
-//! them again and again, wherever the player goes [F OpenVSRO, e404152d5: CIParticleObj].
+//! them again and again, wherever the player goes [F OpenVSRO, e404152d5: CIParticleObj]. The
+//! show over the towns at New Year (`environment::fireworks`) lights its rockets the same way,
+//! without the item's model.
 
 use bevy::prelude::*;
 
@@ -18,8 +20,8 @@ const INTERVAL: f32 = 2.0;
 /// How high over the ground it goes off, in world units [F OpenVSRO, e404152d5].
 const HEIGHT: f32 = 8.0;
 
-/// The place where a firework goes off, a child of its model. What burns there and the sounds
-/// of it are children of this.
+/// The place where a firework goes off, a child of what it stands on ([`light`]). What burns
+/// there and the sounds of it are children of this.
 #[derive(Component)]
 pub(super) struct Firework {
     /// The item's code name, which its rows in `skilleffect.txt` have.
@@ -29,36 +31,41 @@ pub(super) struct Firework {
     bursts: u32,
 }
 
-/// Puts up the firework `item` where `who` is, turned like that one.
-pub(super) fn light(
-    item: &ItemDataRow,
-    who: &GlobalTransform,
-    asset_server: &AssetServer,
-    commands: &mut Commands,
-) {
-    let codename = item.code_name().clone();
+/// Puts up the firework `codename` where `who` is, turned like that one, and gives back what it
+/// stands on.
+pub(crate) fn light(codename: &str, who: &GlobalTransform, commands: &mut Commands) -> Entity {
     let place = Transform {
         scale: SRO_MIRROR,
         ..who.compute_transform()
     };
-    let mut model = commands.spawn((
+    let mut carrier = commands.spawn((
         Name::new(format!("firework: {codename}")),
         place,
         Visibility::default(),
         DespawnOnExit(SceneState::GameWorld),
     ));
-    model.with_child((
+    carrier.with_child((
         Firework {
-            codename,
+            codename: codename.to_owned(),
             age: 0.0,
             bursts: 0,
         },
         Transform::from_xyz(0.0, HEIGHT, 0.0),
         Visibility::default(),
     ));
+    carrier.id()
+}
+
+/// Stands the model of the firework `item` on `carrier`, what [`light`] gave back for it.
+pub(super) fn show_model(
+    item: &ItemDataRow,
+    carrier: Entity,
+    asset_server: &AssetServer,
+    commands: &mut Commands,
+) {
     if let Some(path) = item.drop_resource_path() {
-        let resource = UnloadedResource(asset_server.load(path));
-        model.insert((resource, MirroredResource));
+        let model = (UnloadedResource(asset_server.load(path)), MirroredResource);
+        commands.entity(carrier).insert(model);
     }
 }
 
@@ -71,7 +78,7 @@ pub(super) fn go_off(
     asset_server: Res<AssetServer>,
     mut commands: Commands,
 ) {
-    for (entity, mut firework, burning, model) in &mut fireworks {
+    for (entity, mut firework, burning, carrier) in &mut fireworks {
         firework.age += time.delta_secs();
         let has_more = |rows: &&SkillEntry| {
             let first = rows.emissions.first();
@@ -84,7 +91,7 @@ pub(super) fn go_off(
                 spawn_buff_auras(rows, entity, &skeletons, &asset_server, &mut commands);
             }
         } else if burning.is_none_or(|burning| burning.is_empty()) {
-            commands.entity(model.parent()).despawn();
+            commands.entity(carrier.parent()).despawn();
         }
     }
 }
@@ -148,7 +155,8 @@ mod tests {
         let who =
             GlobalTransform::from(Transform::from_xyz(30.0, 5.0, -40.0).with_scale(SRO_MIRROR));
         let lit = move |assets: Res<AssetServer>, mut commands: Commands| {
-            light(&item, &who, &assets, &mut commands);
+            let carrier = light(item.code_name(), &who, &mut commands);
+            show_model(&item, carrier, &assets, &mut commands);
         };
         app.world_mut().run_system_once(lit).unwrap();
 

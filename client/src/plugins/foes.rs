@@ -24,6 +24,7 @@ use crate::plugins::net::news::{News, NewsTeller, Row};
 use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::Player;
 use crate::plugins::siege_sides::{Side, SiegeSides};
+use crate::plugins::teams::Team;
 
 /// What the original says to a blow at who may not be struck [F OpenVSRO, e404152d5].
 const CAPTIVE: Row = Row(
@@ -68,7 +69,8 @@ pub enum Shade {
 
 /// What is between the player and another one [F OpenVSRO, e404152d5].
 struct Ties {
-    /// They wear the suits of a thief and of a trader or a hunter. That goes before all else.
+    /// They wear the suits of a thief and of a trader or a hunter, or fight for two teams. That
+    /// goes before all else.
     by_suit: bool,
     /// Its side in the war for a fortress.
     side: Option<Side>,
@@ -89,6 +91,7 @@ pub struct Foes<'w, 's> {
     alive: Query<'w, 's, Kind, Without<Fallen>>,
     pets: Query<'w, 's, &'static CosEntity>,
     worn: Query<'w, 's, Worn>,
+    teams: Query<'w, 's, &'static Team>,
     guilds: Query<'w, 's, &'static GuildTag>,
     marks: Query<'w, 's, &'static Marked>,
     names: Query<'w, 's, &'static DisplayName>,
@@ -165,11 +168,18 @@ impl Foes<'_, '_> {
         owner.unwrap_or(who)
     }
 
-    /// Whether `who` is another one of the player's party.
+    /// Whether `who` is another one of the player's party, and not in the other team.
     fn is_comrade(&self, who: Entity) -> bool {
         let who = self.answers_for(who);
         let name = self.names.get(who);
-        !self.own.contains(who) && name.is_ok_and(|name| self.party.has(&name.0))
+        let is_other = !self.own.contains(who) && self.is_mate(who) != Some(false);
+        is_other && name.is_ok_and(|name| self.party.has(&name.0))
+    }
+
+    /// Whether `who` fights for the team of the player, if that has one.
+    fn is_mate(&self, who: Entity) -> Option<bool> {
+        let team = self.teams.get(self.own.single().ok()?).ok()?;
+        Some(self.teams.get(who).is_ok_and(|other| other == team))
     }
 
     /// Whether `who` is a foe of the player's, or `None` where nothing is between the two.
@@ -206,6 +216,15 @@ impl Foes<'_, '_> {
     }
 
     fn ties(&self, who: Entity) -> Ties {
+        // in a fight of two teams nothing else counts [F OpenVSRO, e404152d5]
+        if let Some(is_mate) = self.is_mate(who) {
+            return Ties {
+                by_suit: !is_mate,
+                side: None,
+                at_odds: Some(!is_mate),
+                deed: None,
+            };
+        }
         let own = self.own.single().ok().filter(|own| *own != who);
         let own = own.and_then(|own| self.worn.get(own).ok());
         let (own_cape, own_suit) = own.unwrap_or_default();
@@ -262,6 +281,7 @@ fn by_suit(own: &WornSuit, other: &WornSuit) -> bool {
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::barena::ArenaSide;
 
     use super::*;
     use crate::plugins::hud::community::guild::test::record;
@@ -329,6 +349,24 @@ mod tests {
         app.world_mut().entity_mut(thief).insert(Fallen);
         assert!(!is_foe(&mut app, thief));
         assert!(is_foe(&mut app, wolf));
+    }
+
+    /// Whatever cape they wear, and in the party of the player too. Who is in no team is a foe
+    /// of both.
+    #[test]
+    fn in_a_fight_of_teams_the_foe_is_the_other_team() {
+        let mut app = app();
+        let world = app.world_mut();
+        let [red, blue] = [Cape::Red, Cape::Blue].map(WornCape);
+        let [ours, theirs] = [ArenaSide::A, ArenaSide::B].map(Team);
+        world.spawn((Player, NetworkId(1), red, ours));
+        let mate = world.spawn((NetworkId(2), blue, ours)).id();
+        let name = DisplayName("Ann".into());
+        let foe = world.spawn((NetworkId(3), red, theirs, name)).id();
+        let guest = world.spawn((NetworkId(4), red)).id();
+        world.resource_mut::<PartyRoster>().members = vec![core(3, "Ann", 25_000)];
+        let foes = [mate, foe, guest].map(|who| is_foe(&mut app, who));
+        assert_eq!(foes, [false, true, true]);
     }
 
     /// The guild of the player is at war with the wolves. A cape that both wear goes before.
