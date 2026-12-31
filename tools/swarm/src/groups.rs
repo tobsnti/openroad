@@ -38,7 +38,7 @@ const HEARD: [u16; 11] = [
 ];
 
 /// How long a bot waits before it asks for the same again.
-const AGAIN: Duration = Duration::from_secs(1);
+pub const AGAIN: Duration = Duration::from_secs(1);
 /// How long a bot has to get to a thing on the ground before it asks for another one.
 const REACHES: Duration = Duration::from_secs(3);
 /// How long a step may take for which monsters have to fall.
@@ -98,7 +98,7 @@ pub enum Goes {
 
 impl Goes {
     /// What is left of it if no step waits for it: what there is to send.
-    fn unasked(self) -> Goes {
+    pub fn unasked(self) -> Goes {
         match self {
             Goes::On(frame) => Goes::On(frame),
             _ => WAITS,
@@ -106,18 +106,18 @@ impl Goes {
     }
 }
 
-const WAITS: Goes = Goes::On(None);
+pub const WAITS: Goes = Goes::On(None);
 
-fn sends(packet: impl Into<Packet>) -> Goes {
+pub fn sends(packet: impl Into<Packet>) -> Goes {
     Goes::On(Some(frame(packet)))
 }
 
-fn refused(code: u16) -> Goes {
+pub fn refused(code: u16) -> Goes {
     Goes::Not(refusal(code))
 }
 
 /// The answer is not what the step asks for: a refusal with this code, or `other`.
-fn answered(code: Option<u16>, other: &str) -> Goes {
+pub fn answered(code: Option<u16>, other: &str) -> Goes {
     code.map_or_else(|| Goes::Not(other.to_owned()), refused)
 }
 
@@ -132,6 +132,22 @@ pub struct Admin {
 impl Admin {
     fn ask(&self, command: &str) -> Result<Value, String> {
         ask(self.socket.as_deref().ok_or("no admin socket")?, command)
+    }
+
+    /// The unique id of the NPC of this model.
+    pub fn npc(&self, model: u32) -> Result<u32, String> {
+        let answer = self.ask("npcs")?;
+        let mut npcs = answer["npcs"].as_array().into_iter().flatten();
+        let its = npcs.find(|npc| npc["ref"] == model);
+        its.and_then(|npc| id(npc, "uid"))
+            .ok_or_else(|| format!("no NPC {model}"))
+    }
+
+    /// Gives that character so much experience.
+    pub fn grant(&self, unique_id: u32, experience: u32) -> Result<(), String> {
+        let answer = self.ask(&format!("grant-exp {unique_id} {experience}"))?;
+        let why = answer["error"].as_str();
+        why.map_or(Ok(()), |why| Err(why.to_owned()))
     }
 
     /// What lies on the ground. The socket is asked once a second at most, for all bots.

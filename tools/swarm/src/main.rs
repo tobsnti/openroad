@@ -19,6 +19,7 @@
 //! SIGTERM ends it.
 
 mod ablauf;
+mod academies;
 mod accounts;
 mod bot;
 mod fight;
@@ -42,7 +43,7 @@ use fight::{Field, Fighter, Rules};
 use scene::Scene;
 
 /// The scenes that come with the program, by the name `--verhalten` takes.
-const SCENES: [(&str, &str); 7] = [
+const SCENES: [(&str, &str); 8] = [
     ("platz", include_str!("../szenen/platz.toml")),
     ("hof", include_str!("../szenen/hof.toml")),
     ("verteilt", include_str!("../szenen/verteilt.toml")),
@@ -50,6 +51,7 @@ const SCENES: [(&str, &str); 7] = [
     ("party", include_str!("../szenen/party.toml")),
     ("gruppen", include_str!("../szenen/gruppen.toml")),
     ("jagdgruppe", include_str!("../szenen/jagdgruppe.toml")),
+    ("akademie", include_str!("../szenen/akademie.toml")),
 ];
 
 #[derive(Default)]

@@ -10,8 +10,8 @@
 //! since the server answers a founding itself but an invitation only by telling
 //! the party who came. Steps name other bots by their distance in the order of
 //! the accounts; the unique ids and names are in one table that all bots share
-//! ([`Board`]). Asked into a party a bot says yes, to any other question no. What else a bot does
-//! in a party is in [`crate::groups`].
+//! ([`Board`]). Asked into a party or an academy a bot says yes, to any other question no. What
+//! else a bot does in a party is in [`crate::groups`], in an academy in [`crate::academies`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -23,13 +23,14 @@ use packets::agent::chat::{chat_type, ChatRequest};
 use packets::agent::flagwar::FlagWarRequest;
 use packets::agent::ingame::{
     InviteResponse, PartyInviteRequest, PARTY_SETUP_EXP_SHARED, PARTY_SETUP_ITEM_SHARED,
-    PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
+    PETITION_ACADEMY, PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
 };
 use packets::agent::party::{PartyCreationRequest, PartyLeave};
 use packets::Packet;
 use serde::Deserialize;
 
-use crate::groups::{Admin, Goes, Group, PartyStep};
+use crate::academies::{AcademyStep, Membership};
+use crate::groups::{Admin, Goes, Group, PartyStep, WAITS};
 use crate::scene::{picks, Scene};
 
 /// Leads with the bot's own unique id; it comes right after the world
@@ -52,7 +53,8 @@ const ANY: &[u8] = &[];
 const NOTICE: &[u8] = &[0xFF];
 const ARENA: Done = (0x34D2, NOTICE);
 const FLAG_WAR: Done = (0x34B1, NOTICE);
-/// No packet says so: whether a step in a party is done, that party's [`Group`] says.
+/// No packet says so: [`Group`] or [`Membership`] says whether a step in a party or in an academy is
+/// done.
 const GROUP: Done = (0, ANY);
 /// Longer than the server lets a question wait (30 s, `server/src/question.rs`),
 /// so that its refusal is still counted.
@@ -126,7 +128,16 @@ pub enum Step {
         lead: Vec<u8>,
         within: f64,
     },
+    SayAcademy(String),
     Party(PartyStep),
+    Academy(AcademyStep),
+    /// The admin socket gives the bot so much experience.
+    Exp(u32),
+    /// The step is done when the server refuses it with this code.
+    Refused {
+        code: u16,
+        step: Box<Step>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -160,7 +171,12 @@ pub fn check(roles: &[Role]) -> Result<(), String> {
 impl Step {
     /// Whether no packet tells the bot what it needs for the step, but the admin socket does.
     pub fn needs_admin(&self) -> bool {
-        matches!(self, Step::Party(PartyStep::Shares))
+        match self {
+            Step::Party(PartyStep::Shares) | Step::Academy(AcademyStep::Found(_)) => true,
+            Step::Exp(_) => true,
+            Step::Refused { step, .. } => step.needs_admin(),
+            _ => false,
+        }
     }
 }
 
@@ -248,6 +264,7 @@ pub struct Runner {
     answers: Vec<Frame>,
     chat_index: u8,
     group: Group,
+    academy: Membership,
 }
 
 /// The answer that `step`, taken at `since`, waits for: what says it is done,
@@ -260,6 +277,8 @@ struct Waiting {
     /// What the packet of `done` begins with.
     lead: Vec<u8>,
     refused: Option<u16>,
+    /// The code of the refusal that the step is about.
+    refusal: Option<u16>,
 }
 
 impl Runner {
@@ -277,6 +296,7 @@ impl Runner {
             answers: Vec::new(),
             chat_index: 0,
             group: Group::new(me, board),
+            academy: Membership::new(me, board),
         }
     }
 
@@ -294,23 +314,25 @@ impl Runner {
                     && data.starts_with(&w.lead)
                     && (w.done.1.is_empty() || w.done.1.contains(lead)) =>
             {
-                Some(Ok(now.saturating_duration_since(w.since)))
+                Some(Ok(()))
             }
             _ => None,
         });
         if let Some(how) = how {
-            self.settle(how);
+            self.settle(now, how);
         }
-        let goes = self.group.hear(now, opcode, data);
-        self.goes(now, goes);
+        let party = self.group.hear(now, opcode, data);
+        let academy = self.academy.hear(now, opcode, data);
+        self.goes(now, [party, academy]);
         match (opcode, data) {
             (OWN_ID, [a, b, c, d, ..]) => {
                 let id = u32::from_le_bytes([*a, *b, *c, *d]);
                 self.board.is(self.me, id);
             }
-            (PETITION, [PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION, ..]) => {
-                self.answers.push(frame(InviteResponse::ACCEPT));
-            }
+            (
+                PETITION,
+                [PETITION_PARTY_CREATION | PETITION_PARTY_INVITATION | PETITION_ACADEMY, ..],
+            ) => self.answers.push(frame(InviteResponse::ACCEPT)),
             (PETITION, _) => self.answers.push(frame(InviteResponse::DECLINE)),
             _ => {}
         }
@@ -319,7 +341,7 @@ impl Runner {
     /// The frames it sends now: its answers, then the next step of its role,
     /// whose clock runs from `signal` on.
     pub fn act(&mut self, now: Instant, scene: &Scene, signal: Option<Instant>) -> Vec<Frame> {
-        let goes = self.group.again(now);
+        let goes = [self.group.again(now), self.academy.again(now)];
         self.goes(now, goes);
         let mut out = std::mem::take(&mut self.answers);
         let (Some(index), Some(signal)) = (self.role, signal) else {
@@ -333,7 +355,8 @@ impl Runner {
                 return out;
             }
             let why = self.group.gives_up();
-            self.settle(Err(why.unwrap_or_else(|| "no answer".to_owned())));
+            let why = why.or_else(|| self.academy.gives_up());
+            self.settle(now, Err(why.unwrap_or_else(|| "no answer".to_owned())));
         }
         if now < due {
             return out;
@@ -341,13 +364,24 @@ impl Runner {
         let step = self.next;
         self.next = (step + 1) % role.steps.len();
         self.due = Some(now);
-        let (done, refused) = match &role.steps[step] {
+        let (asked, refusal) = match &role.steps[step] {
+            Step::Refused { code, step } => (&**step, Some(*code)),
+            asked => (asked, None),
+        };
+        let (done, refused) = match asked {
             Step::Pause(seconds) => {
                 self.due = Some(now + Duration::from_secs_f64(*seconds));
                 return out;
             }
             Step::Wait(opcode) | Step::Until { opcode, .. } => ((*opcode, ANY), None),
-            Step::Party(_) => (GROUP, None),
+            Step::Party(_) | Step::Academy(_) => (GROUP, None),
+            Step::Exp(experience) => {
+                let own = self.board.after(self.me, 0).and_then(|(id, _)| id);
+                let own = own.ok_or_else(|| "not in the world".to_owned());
+                let how = own.and_then(|id| self.board.admin.grant(id, *experience));
+                self.board.count(index, step, how.map(|()| Duration::ZERO));
+                return out;
+            }
             request => match self.request(request) {
                 Some((packet, done)) => {
                     let (opcode, body) = packet.into_serialize();
@@ -360,7 +394,7 @@ impl Runner {
                 }
             },
         };
-        let (lead, within) = match &role.steps[step] {
+        let (lead, within) = match asked {
             Step::Until { lead, within, .. } => (lead.clone(), Duration::from_secs_f64(*within)),
             Step::Party(step) => (Vec::new(), step.within()),
             _ => (Vec::new(), WITHIN),
@@ -372,26 +406,27 @@ impl Runner {
             done,
             lead,
             refused,
+            refusal,
         });
-        if let Step::Party(step) = &role.steps[step] {
-            let goes = self.group.begin(now, step);
-            self.goes(now, goes);
-            out.append(&mut self.answers);
-        }
+        let goes = match asked {
+            Step::Party(step) => self.group.begin(now, step),
+            Step::Academy(step) => self.academy.begin(step),
+            _ => WAITS,
+        };
+        self.goes(now, [goes]);
+        out.append(&mut self.answers);
         out
     }
 
-    /// The step in its party goes on, or ends.
-    fn goes(&mut self, now: Instant, goes: Goes) {
-        let how = match goes {
-            Goes::On(frame) => return self.answers.extend(frame),
-            Goes::Done => {
-                let since = self.waits.as_ref().map_or(now, |waits| waits.since);
-                Ok(now.saturating_duration_since(since))
+    /// The step in its party or in its academy goes on, or ends.
+    fn goes(&mut self, now: Instant, goes: impl IntoIterator<Item = Goes>) {
+        for goes in goes {
+            match goes {
+                Goes::On(frame) => self.answers.extend(frame),
+                Goes::Done => self.settle(now, Ok(())),
+                Goes::Not(why) => self.settle(now, Err(why)),
             }
-            Goes::Not(why) => Err(why),
-        };
-        self.settle(how);
+        }
     }
 
     /// The request of a step and what says it is done; `None` where the bot it
@@ -420,8 +455,9 @@ impl Runner {
             Step::FlagWar => return Some((FlagWarRequest.into(), FLAG_WAR)),
             Step::Say(line) => (chat_type::ALL, None, line),
             Step::SayParty(line) => (chat_type::PARTY, None, line),
+            Step::SayAcademy(line) => (chat_type::ACADEMY, None, line),
             Step::Whisper { to, say } => (chat_type::PM, Some(who(*to)?.1), say),
-            Step::Wait(_) | Step::Pause(_) | Step::Until { .. } | Step::Party(_) => return None,
+            _ => return None,
         };
         self.chat_index = self.chat_index.wrapping_add(1);
         let (chat_index, message) = (self.chat_index, line.clone());
@@ -434,15 +470,23 @@ impl Runner {
         Some((chat.into(), SAID))
     }
 
-    fn settle(&mut self, how: Result<Duration, String>) {
-        if let (Some(role), Some(waits)) = (self.role, self.waits.take()) {
-            self.board.count(role, waits.step, how);
-        }
+    fn settle(&mut self, now: Instant, how: Result<(), String>) {
+        let (Some(role), Some(waits)) = (self.role, self.waits.take()) else {
+            return;
+        };
+        let how = match (waits.refusal, how) {
+            (Some(code), Err(why)) if why == refusal(code) => Ok(()),
+            (Some(_), Ok(())) => Err("not refused".to_owned()),
+            (_, how) => how,
+        };
+        let took = now.saturating_duration_since(waits.since);
+        self.board.count(role, waits.step, how.map(|()| took));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use packets::agent::academy::AcademyLeaveRequest;
     use packets::agent::ingame::PETITION_GUILD_WAR;
 
     use super::*;
@@ -529,5 +573,33 @@ mod tests {
     fn the_other_scenes_of_matches_are_right_too() {
         Scene::parse(include_str!("../szenen/arena_party.toml")).unwrap();
         Scene::parse(include_str!("../szenen/flaggenkrieg.toml")).unwrap();
+    }
+
+    #[test]
+    fn a_step_that_is_to_be_refused_is_done_when_the_server_refuses_it_with_that_code() {
+        let scene = r#"
+            name = "stays"
+            region = 25000
+            x = 969
+            y = 0
+            z = 1419
+
+            [[ablauf]]
+            name = "new"
+            steps = [{ refused = { code = 0x6821, step = { academy = "leave" } } }]
+        "#;
+        let scene = Scene::parse(scene).unwrap();
+        let board = Arc::new(Board::new(1));
+        let mut new = bot(&scene, &board, 0);
+        let now = Instant::now();
+        for code in [0x6821u16, 0x6829] {
+            let leaves = new.act(now, &scene, Some(now));
+            assert_eq!(leaves, [frame(AcademyLeaveRequest)]);
+            let [lo, hi] = code.to_le_bytes();
+            new.hear(now, 0xB474, &[2, lo, hi]);
+        }
+        let counts = board.counts.lock().unwrap();
+        assert_eq!(counts[&(0, 0)].done.len(), 1);
+        assert_eq!(counts[&(0, 0)].not_done["refused 0x6829"], 1);
     }
 }
