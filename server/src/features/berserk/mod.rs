@@ -66,8 +66,8 @@ struct Rage {
 
 const LASTS: u64 = BERSERK_SECONDS as u64 * STEPS_PER_SECOND;
 
-/// Why the request is refused (0xB0A7 `02 <code>`), of which the last is for a transformed
-/// character too, which this server has not [F OpenVSRO, e404152d5].
+/// Why the request is refused (0xB0A7 `02 <code>`), of which the last is for who goes about as
+/// somebody else too [F OpenVSRO, e404152d5].
 const TOO_FEW_POINTS: u16 = 1;
 const NOT_NOW: u16 = 3;
 const UNTOUCHABLE: u16 = 4;
@@ -85,6 +85,7 @@ fn request(
     let refused = match (world.body_state(uid), request.action) {
         (BODY_STATE_UNTOUCHABLE, _) => UNTOUCHABLE,
         (_, 0) | (BODY_STATE_BERSERK, _) => NOT_NOW,
+        _ if world.disguise(uid).is_some() => HIDES,
         (BODY_STATE_STEALTH | BODY_STATE_INVISIBLE, _) => HIDES,
         (BODY_STATE_GM_INVINCIBLE | BODY_STATE_GM_INVISIBLE, _) => NOT_NOW,
         _ if api::points(world, character) < points::FULL => TOO_FEW_POINTS,

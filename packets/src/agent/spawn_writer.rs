@@ -10,8 +10,9 @@
 use bytes::{BufMut, BytesMut};
 use sro_macro::Serialize;
 
+use crate::agent::disguise::Mask;
 use crate::agent::entity_spawn::{
-    Interaction, Mask, Pass, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
+    Interaction, Pass, RefResolver, RefType, SingleTail, SpawnKind, SpawnedEntity, NO_MODEL,
 };
 use crate::agent::pet::CosKind;
 
@@ -86,7 +87,7 @@ impl Writer {
         }
     }
 
-    /// `None` when a mask that is a player model lacks its model.
+    /// `None` when a mask that is a player's model lacks its figure.
     fn mask(&mut self, mask: Option<&Mask>, resolver: &impl RefResolver) -> Option<()> {
         let Some(mask) = mask else {
             self.u8(0);
@@ -95,11 +96,11 @@ impl Writer {
         self.u8(1);
         self.u32(mask.ref_id);
         if resolver.resolve(mask.ref_id) == RefType::Player {
-            let (byte, values) = mask.model.as_ref()?;
-            self.u8(*byte);
-            self.u8(values.len() as u8);
-            for v in values {
-                self.u32(*v);
+            let figure = mask.figure.as_ref()?;
+            self.u8(figure.scale);
+            self.u8(figure.items.len() as u8);
+            for item in &figure.items {
+                self.u32(*item);
             }
         }
         Some(())

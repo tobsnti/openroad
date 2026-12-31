@@ -137,6 +137,7 @@ pub struct Registrar {
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
     collections: Option<fn(&World, u32, u32) -> bool>,
+    disguises: Option<Disguises>,
     rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
@@ -380,6 +381,23 @@ pub struct Guilt {
     pub points: u32,
 }
 
+/// What the module of the disguises knows and does ([`Registrar::disguise`]).
+struct Disguises {
+    goes_as: fn(&World, u32) -> Option<Disguise>,
+    unmask: fn(&mut World, u32),
+}
+
+/// As whom a character goes about who looks like somebody else ([`Registrar::disguise`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disguise {
+    /// As the monster of this model, whose speed and whose blow it has.
+    Monster(u32),
+    /// As another character, which is a matter of looks alone.
+    Character,
+    /// As itself, risen in the form of a beast, which only keeps it from going berserk.
+    Beast,
+}
+
 /// What a module adds to what a character gains by a kill ([`Registrar::kill_bonus`]).
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct KillBonus {
@@ -409,6 +427,11 @@ pub(crate) enum ItemUse {
     },
     /// The item stays in the bag ([`Registrar::item_stays`]).
     Stays {
+        may: fn(&World, u32, Item) -> Result<(), u16>,
+        used: fn(&mut World, u32, Item),
+    },
+    /// One of the item is used up, whichever it is ([`Registrar::item_spent`]).
+    Spent {
         may: fn(&World, u32, Item) -> Result<(), u16>,
         used: fn(&mut World, u32, Item),
     },
@@ -992,6 +1015,18 @@ impl Registrar {
         assert!(other.is_none(), "two modules have the collection books");
     }
 
+    /// Who goes about as somebody else: `goes_as` says as whom the character `uid` does, if it
+    /// does, and with `unmask` it goes about as itself again. Whom it fights and what it earns
+    /// stay those of the character it is. One module says so.
+    pub fn disguise(
+        &mut self,
+        goes_as: fn(&World, uid: u32) -> Option<Disguise>,
+        unmask: fn(&mut World, uid: u32),
+    ) {
+        let other = self.disguises.replace(Disguises { goes_as, unmask });
+        assert!(other.is_none(), "two modules say who is in disguise");
+    }
+
     /// Who goes nowhere: `rooted` says whether something holds `uid` where it stands, a
     /// character on foot, a mount, a companion or a monster. One module says so.
     pub fn roots(&mut self, rooted: fn(&World, uid: u32) -> bool) {
@@ -1235,6 +1270,17 @@ impl Registrar {
         used: fn(&mut World, uid: u32, item: Item),
     ) {
         self.add_item_use(kind, ItemUse::Stays { may, used });
+    }
+
+    /// As [`Registrar::item_stays`], for an item that is used up, such as the essence of a
+    /// monster.
+    pub fn item_spent(
+        &mut self,
+        kind: (u32, u32, u32, u32),
+        may: fn(&World, uid: u32, item: Item) -> Result<(), u16>,
+        used: fn(&mut World, uid: u32, item: Item),
+    ) {
+        self.add_item_use(kind, ItemUse::Spent { may, used });
     }
 
     /// As [`Registrar::item_use`], for an item that is used on another one, such as what
@@ -1866,6 +1912,29 @@ impl World {
     pub(crate) fn has_collected(&self, character: u32, theme: u32) -> bool {
         let collections = self.registrar().collections;
         collections.is_some_and(|has| has(self, character, theme))
+    }
+
+    /// As whom the character `uid` goes about, if not as itself ([`Registrar::disguise`]).
+    pub(crate) fn disguise(&self, uid: u32) -> Option<Disguise> {
+        let registrar = self.registrar();
+        let disguises = registrar.disguises.as_ref()?;
+        (disguises.goes_as)(self, uid)
+    }
+
+    /// The monster as which the character `uid` goes about, if it is one.
+    pub(crate) fn goes_as(&self, uid: u32) -> Option<u32> {
+        match self.disguise(uid)? {
+            Disguise::Monster(model) => Some(model),
+            Disguise::Character | Disguise::Beast => None,
+        }
+    }
+
+    /// The character `uid` goes about as itself from here ([`Registrar::disguise`]).
+    pub(crate) fn unmask(&mut self, uid: u32) {
+        let registrar = self.registrar();
+        if let Some(disguises) = &registrar.disguises {
+            (disguises.unmask)(self, uid);
+        }
     }
 
     /// Whether something holds `uid` where it stands ([`Registrar::roots`]).

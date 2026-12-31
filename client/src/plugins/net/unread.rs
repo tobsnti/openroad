@@ -24,6 +24,9 @@ pub(super) const DECODED_UNREAD: &[(u16, &str)] = &[
     // The original shows nothing of a refusal, and its server never says yes: that the scroll
     // stops is told by the state of its user (0x30BF) [F OpenVSRO, e404152d5].
     (0xB05B, "TransitionCastingCancelResponse"),
+    // It does not say who looks like itself again. That goes by the end of the skill behind the
+    // look, in the original too [F OpenVSRO, e404152d5].
+    (0x3208, "DisguiseEnded"),
     // Another guild's declaration, in the body the client sends its own with.
     (0x7110, "GuildWarStartRequest"),
     // The mark of a caught monster, on a body that goes in the same moment. The companion that

@@ -40,6 +40,7 @@ use crate::scenes::testing::stall_ui::StallUiPreviewPlugin;
 use crate::scenes::testing::underbar_ui::UnderbarUiPreviewPlugin;
 use crate::scenes::testing::world_map_ui::WorldMapUiPreviewPlugin;
 
+pub(crate) mod disguise;
 pub mod game_scene;
 mod ground_item;
 pub mod intro_v2;

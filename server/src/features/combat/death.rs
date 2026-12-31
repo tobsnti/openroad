@@ -26,7 +26,7 @@ use packets::agent::ingame::{
     CharacterDied, EntityBarsUpdate, EntityStateUpdate, GetUpRequest, InvitePetition,
     ObjectActionResponse, StateBoard, BARS_FLAG_HP, BARS_SOURCE_DAMAGE, BODY_STATE_GM_INVINCIBLE,
     BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE, LIFE_STATE_ALIVE,
-    LIFE_STATE_DEAD, PETITION_RESURRECTION, STATE_KIND_BODY, STATE_KIND_LIFE,
+    LIFE_STATE_DEAD, PETITION_REBIRTH, PETITION_RESURRECTION, STATE_KIND_BODY, STATE_KIND_LIFE,
 };
 use packets::agent::pet::CosKind;
 use packets::Packet;
@@ -93,6 +93,8 @@ struct Offer {
     hp: u32,
     mp: u32,
     exp: u32,
+    /// The buff it takes on then.
+    then: Option<u32>,
 }
 
 /// What a character gets of its maximum HP and MP that stands up on the spot by the death
@@ -304,14 +306,22 @@ pub(crate) fn rise_at(world: &mut World, uid: u32, to: Position) {
 }
 
 /// The character `by` offers to raise the character `uid`, if that is dead: its client is
-/// asked (0x3080 4), and `by` is told nothing, nor asks it who is asked something else.
-/// What `uid` is to get is reckoned here already [F OpenVSRO, e404152d5].
+/// asked (0x3080 4, or 8 if it is to stand up with a buff), and `by` is told nothing, nor asks
+/// it who is asked something else. What `uid` is to get is reckoned here already
+/// [F OpenVSRO, e404152d5].
 pub(super) fn offer(world: &mut World, by: u32, uid: u32, revival: &Revival) {
     if !world.player(uid).is_some_and(|player| player.dead) {
         return;
     }
-    let offer = gives(world, uid, revival.fixed, revival.of_max, revival.exp);
-    let petition = InvitePetition::new(PETITION_RESURRECTION, by);
+    let offer = Offer {
+        then: revival.then,
+        ..gives(world, uid, revival.fixed, revival.of_max, revival.exp)
+    };
+    let kind = match revival.then {
+        Some(_) => PETITION_REBIRTH,
+        None => PETITION_RESURRECTION,
+    };
+    let petition = InvitePetition::new(kind, by);
     if question::ask(world, uid, petition, answered).is_ok() {
         world.state_mut::<Risen>().offered.insert(uid, offer);
     }
@@ -336,6 +346,7 @@ fn gives(world: &World, uid: u32, fixed: [u32; 2], of_max: [u32; 2], exp: u32) -
         hp: give(0, max_hp),
         mp: give(1, max_mp),
         exp: penalty::part(world, uid, exp),
+        then: None,
     }
 }
 
@@ -373,8 +384,8 @@ fn read(world: &mut World, uid: u32, ref_id: u32) {
 }
 
 /// The dead character `uid` stands up where it lies, with 1 HP, and then gets the EXP of
-/// `gets` back and its HP and MP [F OpenVSRO, e404152d5]. What another character offered it
-/// is void then.
+/// `gets` back, its HP and MP, and its buff [F OpenVSRO, e404152d5]. What another character
+/// offered it is void then.
 fn stand_up(world: &mut World, uid: u32, gets: Offer) {
     world.player_mut(uid).expect("it is dead").dead = false;
     world.state_mut::<Risen>().offered.remove(&uid);
@@ -382,6 +393,9 @@ fn stand_up(world: &mut World, uid: u32, gets: Offer) {
     spare_at_first(world, uid);
     penalty::settle(world, uid, gets.exp);
     values::heal(world, uid, (1 + gets.hp, gets.mp), SOURCE_RISEN);
+    if let Some(buff) = gets.then.and_then(|skill| world.refdata().buff(skill)) {
+        buff::take_on(world, uid, &buff);
+    }
 }
 
 /// The client of the character `uid` has loaded the world (0x3012). If it rose at another place,
