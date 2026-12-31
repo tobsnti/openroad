@@ -6,9 +6,11 @@
 //! account name and where its character stands (`steht`). The bots stand in the
 //! squares of the server's sight, `--per-square` to a square, the squares in a
 //! block around the template's character: two to a square is a town spread out,
-//! all in one square a crowd in which everyone sees everyone.
+//! all in one square a crowd in which everyone sees everyone. Where the bots are not
+//! to be alike, the template has a list `reihe`: the bots take its entries by turns,
+//! each laid over the bot's own character.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use packets::region::{region_id, sector, REGION_SIZE};
 
@@ -57,24 +59,36 @@ pub fn options(args: &[String]) -> Result<Options, String> {
 /// `konto` and `charakter`, the accounts `schwarm001`, … with the characters
 /// `Bot001`, …, numbered with as many digits as `bots` has, three at least.
 pub fn build(options: &Options) -> Result<Value, String> {
-    let mut world = match &options.template {
+    let template = match &options.template {
         Some(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
             serde_json::from_str::<Value>(&text).map_err(|e| format!("{path}: {e}"))?
         }
         None => bench_world(),
     };
+    lay_out(template, options)
+}
+
+fn lay_out(mut world: Value, options: &Options) -> Result<Value, String> {
     let centre = place(&world["charakter"])
         .ok_or("the template's charakter has no steht: the bots stand around it")?;
     let entries = world
         .as_object_mut()
         .ok_or("the template is not a JSON object")?;
+    let turns = match entries.remove("reihe") {
+        Some(turns) => serde_json::from_value::<Vec<Map<String, Value>>>(turns)
+            .map_err(|e| format!("reihe: {e}"))?,
+        None => Vec::new(),
+    };
+    let mut turns = turns.into_iter().cycle();
     let width = options.bots.to_string().len().max(3);
     let spots = spots(centre, options.bots, options.per_square);
     for (n, (region, x, z)) in (1usize..).zip(spots) {
         let user = format!("schwarm{n:0width$}");
         let steht = json!({"region": region, "x": x, "y": centre.y, "z": z});
-        let character = json!({"name": format!("Bot{n:0width$}"), "steht": steht});
+        let mut character = json!({"name": format!("Bot{n:0width$}"), "steht": steht});
+        let own = turns.next().into_iter().flatten();
+        own.for_each(|(key, value)| character[key] = value);
         entries.insert(format!("charakter_{user}"), character);
         entries.insert(format!("konto_{user}"), json!({ "name": user }));
     }
@@ -158,5 +172,22 @@ mod tests {
         let centre = square(place(&bench_world()["charakter"]).unwrap());
         let accounts = from_fixture(&world(50, 50), "schwarm").unwrap();
         assert!(accounts.iter().all(|a| square(a.place.unwrap()) == centre));
+    }
+
+    #[test]
+    fn the_bots_take_the_entries_of_the_list_by_turns() {
+        let mut template = bench_world();
+        template["reihe"] = json!([{"level": 60, "steht": {"region": 1}}, {"level": 20}]);
+        let options = Options {
+            bots: 3,
+            per_square: 2,
+            template: None,
+        };
+        let world = lay_out(template, &options).unwrap();
+        let level = |bot: &str| world[format!("charakter_schwarm{bot}")]["level"].clone();
+        assert_eq!(["001", "002", "003"].map(level), [60, 20, 60]);
+        assert_eq!(world["charakter_schwarm001"]["steht"]["region"], 1);
+        assert_eq!(world["charakter_schwarm002"]["name"], "Bot002");
+        assert_eq!(world["reihe"], Value::Null);
     }
 }
