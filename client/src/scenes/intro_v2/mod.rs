@@ -50,6 +50,7 @@ pub mod login_window;
 pub mod net;
 pub mod open_options;
 pub mod people;
+pub mod pose;
 pub mod region_select;
 pub mod scene_data;
 pub mod scrim;
@@ -267,8 +268,8 @@ impl Plugin for IntroV2ScenePlugin {
                     >)),
                     character_select::clear_highlights
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
-                    character_select::spawn_selection_ui
-                        .run_if(resource_added::<character_select::SelectedCharacterV2>),
+                    character_select::show_selection
+                        .run_if(resource_exists::<character_select::SelectedCharacterV2>),
                     character_select::count_down
                         .run_if(resource_exists::<character_select::SelectedCharacterV2>)
                         .run_if(resource_exists::<character_select::Roster>),
@@ -282,10 +283,15 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 Update,
-                character_select::maintain_preview_hit_proxies.run_if(
-                    in_state(IntroV2State::CharacterList)
-                        .or_else(in_state(IntroV2State::RegionSelect)),
-                ),
+                (
+                    character_select::maintain_preview_hit_proxies,
+                    pose::pose_figures,
+                    pose::thin_waiting,
+                )
+                    .run_if(
+                        in_state(IntroV2State::CharacterList)
+                            .or_else(in_state(IntroV2State::RegionSelect)),
+                    ),
             )
             .add_systems(
                 OnExit(IntroV2State::CharacterList),

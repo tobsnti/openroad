@@ -2,6 +2,7 @@ use std::f32::consts::PI;
 use std::time::Duration;
 
 use bevy::camera::primitives::Aabb;
+use bevy::ecs::query::QueryFilter;
 use bevy::picking::hover::Hovered;
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
@@ -25,6 +26,7 @@ use crate::plugins::dynamic_resource_loader::{
 };
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
+use crate::plugins::player::fade::SeeThrough;
 use crate::plugins::textdata::Tables;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
@@ -40,6 +42,7 @@ use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
 use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
+use super::pose::missing;
 use super::region_select::{Idol, StageProp};
 use super::scene_data::ActiveCharSelectSceneV2;
 use super::{fill_placeholders, unescape_newlines, IntroV2State};
@@ -88,11 +91,10 @@ pub struct PendingWorldJoin {
 #[derive(Resource, Clone)]
 pub struct JoiningCharacter(pub LobbyCharacter);
 
-/// The last list: how many characters it had, with or without a model here,
-/// and when it came.
+/// The last list: whom it named, with or without a model here, and when it came.
 #[derive(Resource)]
 pub struct Roster {
-    size: usize,
+    names: Vec<String>,
     at: Duration,
 }
 
@@ -115,6 +117,10 @@ const CAMERA_ZOOM_DURATION: Duration = Duration::from_millis(700);
 const CAMERA_ZOOM_DISTANCE: f32 = 14.0;
 const CAMERA_ZOOM_HEIGHT: f32 = 15.0;
 const CHAR_FOCUS_HEIGHT: f32 = 14.0;
+/// How much lower the camera goes to one that sits, and how long it takes when
+/// the selected one sits down or gets up [F original client, 1.188].
+const SITS_LOWER: f32 = 7.0;
+const REFRAME_DURATION: Duration = Duration::from_secs(1);
 
 /// Additive emissive tint of the hover highlight.
 const HOVER_EMISSIVE: LinearRgba = LinearRgba::rgb(0.15, 0.12, 0.05);
@@ -144,7 +150,7 @@ pub fn on_create_activate(
     if fade_timer.is_some() || !lineup_open(state) {
         return;
     }
-    if roster.is_some_and(|roster| roster_full(roster.size)) {
+    if roster.is_some_and(|roster| roster_full(roster.names.len())) {
         if let Some(line) = lobby_failure_line(&tables.ui_strings, ERROR_ROSTER_FULL) {
             let line = fill_placeholders(&line, &[MAX_CHARACTERS as u32]);
             info_text_writer.write(InfoTextV2Update(line));
@@ -252,9 +258,12 @@ pub fn on_char_selection_action_response(
     mut commands: Commands,
     origin: Res<WorldOrigin>,
     time: Res<Time<Real>>,
-    existing_characters: Query<Entity, With<SelectableCharacterV2>>,
+    existing_characters: Query<(Entity, &CharacterInfoV2, &Transform)>,
     cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
+    selected: Option<Res<SelectedCharacterV2>>,
+    roster: Option<Res<Roster>>,
     mut warning: ResMut<DeleteWarning>,
+    mut windows: Windows,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
 ) {
     let char_data = &tables.character_data;
@@ -281,24 +290,57 @@ pub fn on_char_selection_action_response(
         let start =
             origin.to_render(char_select_scene.0.cam_base() * Vec3::new(-1.0, 1.0, 1.0)) + begin;
         if let Some(characters) = &res.characters {
+            let names: Vec<String> = characters
+                .characters
+                .iter()
+                .map(|c| c.name.clone())
+                .collect();
+            let same = roster.as_ref().is_some_and(|roster| roster.names == names);
             commands.insert_resource(Roster {
-                size: characters.characters.len(),
+                names,
                 at: time.elapsed(),
             });
-            // The list after a delete or a restore: the warning goes with the
-            // selection.
             if warning.waiting {
                 warning.waiting = false;
+                windows.close(CharDeleteWindow::ID);
+            }
+            // The same characters again, after a delete or a restore: the
+            // figures and the selection stay, and who changed is told so.
+            if same && !existing_characters.is_empty() {
+                for (figure, info, place) in &existing_characters {
+                    let mut listed = characters.characters.iter();
+                    let Some(now) = listed.find(|c| c.name == info.0.name) else {
+                        continue;
+                    };
+                    if now.is_deleting == info.0.is_deleting
+                        && now.deletion_time == info.0.deletion_time
+                    {
+                        continue;
+                    }
+                    commands.entity(figure).insert(CharacterInfoV2(now.clone()));
+                    if selected
+                        .as_ref()
+                        .is_some_and(|selected| selected.0 == figure)
+                    {
+                        zoom_in_camera(
+                            &cam_query,
+                            place,
+                            now.is_deleting,
+                            REFRAME_DURATION,
+                            &mut commands,
+                        );
+                    }
+                }
+                continue;
+            }
+            // Another lineup: spawning without clearing first would stack it on
+            // top of the last one.
+            if selected.is_some() {
                 zoom_out_camera(&cam_query, &char_select_scene, &origin, &mut commands);
                 commands.remove_resource::<SelectedCharacterV2>();
             }
-            // The server sends a list response more than once — a failed
-            // action can arrive twice byte-identical, 20 ms apart, and the
-            // packet model says so (`CharacterSelectionActionResponse`).
-            // Spawning without clearing first stacked a second lineup on top
-            // of the first; the delete path has always cleared.
-            for entity in existing_characters.iter() {
-                commands.entity(entity).despawn();
+            for (figure, ..) in &existing_characters {
+                commands.entity(figure).despawn();
             }
             for (i, char) in characters.characters.iter().enumerate() {
                 // Passive RE evidence (EP-RE #239): log every lobby char's
@@ -526,11 +568,8 @@ pub fn on_character_clicked(
     click: On<PointerClick>,
     selected: Option<Res<SelectedCharacterV2>>,
     state: Option<Res<State<IntroV2State>>>,
-    transforms: Query<&Transform, With<SelectableCharacterV2>>,
-    cam_query: Query<
-        (Entity, &Transform),
-        (With<CinematicCamera2>, Without<SelectableCharacterV2>),
-    >,
+    figures: Query<(&Transform, &CharacterInfoV2)>,
+    cam_query: Query<(Entity, &Transform), With<CinematicCamera2>>,
     mut commands: Commands,
 ) {
     if selected.is_some() || !lineup_open(state) || click.button != PointerButton::Primary {
@@ -540,41 +579,56 @@ pub fn on_character_clicked(
     // the event bubbled up from a leaf mesh; `entity` is the propagation
     // target the observer sits on, i.e. the character root
     let root = click.entity;
-    let Ok(char_transform) = transforms.get(root) else {
+    let Ok((char_transform, info)) = figures.get(root) else {
         return;
     };
+
+    zoom_in_camera(
+        &cam_query,
+        char_transform,
+        info.0.is_deleting,
+        CAMERA_ZOOM_DURATION,
+        &mut commands,
+    );
+    commands.insert_resource(SelectedCharacterV2(root));
+}
+
+/// Like the vanilla client, the zoom targets the character itself, not an
+/// authored scene pose (the YAML select keyframes are untuned and frame
+/// nothing): the camera stops in front of the character, approaching from
+/// wherever it is, at head height, looking at the upper body. It goes lower to
+/// one that `sits`.
+fn zoom_in_camera<F: QueryFilter>(
+    cam_query: &Query<(Entity, &Transform), F>,
+    character: &Transform,
+    sits: bool,
+    duration: Duration,
+    commands: &mut Commands,
+) {
     let Ok((cam_entity, cam_transform)) = cam_query.single() else {
         return;
     };
-
-    // Like the vanilla client, the zoom targets the clicked character
-    // itself, not an authored scene pose (the YAML select keyframes are
-    // untuned and frame nothing): the camera stops in front of the
-    // character — approaching from wherever the camera currently is — at
-    // head height, looking at the upper body.
-    let char_pos = char_transform.translation;
-    let char_scale = char_transform.scale.y;
-    let mut toward_cam = cam_transform.translation - char_pos;
-    toward_cam.y = 0.0;
-    let toward_cam = toward_cam.normalize_or(Vec3::Z);
-
-    let target_pos =
-        char_pos + toward_cam * CAMERA_ZOOM_DISTANCE + Vec3::Y * (CAMERA_ZOOM_HEIGHT * char_scale);
-    let focus = char_pos + Vec3::Y * (CHAR_FOCUS_HEIGHT * char_scale);
-    let target_rot = Transform::from_translation(target_pos)
-        .looking_at(focus, Vec3::Y)
-        .rotation;
-
+    let target = close_up(character, cam_transform.translation, sits);
     commands
         .entity(cam_entity)
         .insert(TweenAnim::new(keyframe_tween(
             cam_transform.translation,
-            target_pos,
+            target.translation,
             cam_transform.rotation,
-            target_rot,
-            CAMERA_ZOOM_DURATION,
+            target.rotation,
+            duration,
         )));
-    commands.insert_resource(SelectedCharacterV2(root));
+}
+
+fn close_up(character: &Transform, camera: Vec3, sits: bool) -> Transform {
+    let mut toward_cam = camera - character.translation;
+    toward_cam.y = 0.0;
+    let toward_cam = toward_cam.normalize_or(Vec3::Z);
+    let lower = if sits { SITS_LOWER } else { 0.0 };
+    let up = |height: f32| Vec3::Y * ((height - lower) * character.scale.y);
+    let focus = character.translation + up(CHAR_FOCUS_HEIGHT);
+    let place = character.translation + toward_cam * CAMERA_ZOOM_DISTANCE + up(CAMERA_ZOOM_HEIGHT);
+    Transform::from_translation(place).looking_at(focus, Vec3::Y)
 }
 
 fn zoom_out_camera(
@@ -604,9 +658,11 @@ fn zoom_out_camera(
         )));
 }
 
-pub fn spawn_selection_ui(
+/// Shows the selected character, once it is selected and again once a new list
+/// changed it.
+pub fn show_selection(
     selected: Res<SelectedCharacterV2>,
-    info_query: Query<&CharacterInfoV2>,
+    info_query: Query<Ref<CharacterInfoV2>>,
     tables: Res<Tables>,
     mut char_info: ResMut<CharInfo>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
@@ -616,6 +672,9 @@ pub fn spawn_selection_ui(
     let Ok(info) = info_query.get(selected.0) else {
         return;
     };
+    if !selected.is_added() && !info.is_changed() {
+        return;
+    }
     char_info.0 = Some(Shown::of(&info.0, &tables.level_data));
     windows.open(CharInfoWindow::ID);
     // A character awaiting deletion gets Restore + Cancel instead of
@@ -623,6 +682,7 @@ pub fn spawn_selection_ui(
     // [F original client, 1.188].
     if !info.0.is_deleting {
         *row = CharButtons::Selected;
+        windows.close(CharRemainWindow::ID);
         return;
     }
     *row = CharButtons::Deleting;
@@ -966,6 +1026,7 @@ pub fn spawn_lobby_character(
         SelectableCharacterV2,
         Hovered::default(),
         CharacterInfoV2(character.clone()),
+        SeeThrough::at(missing(character.is_deleting)),
         Name::new(character.name.clone()),
     ));
     if let Some(path) = resource_path {
@@ -985,6 +1046,17 @@ mod tests {
     fn a_fifth_character_has_no_place() {
         assert!(!roster_full(3));
         assert!(roster_full(4));
+    }
+
+    /// Whoever sits is looked at as squarely as one who stands, only lower.
+    #[test]
+    fn the_camera_goes_lower_to_one_that_sits() {
+        let character = Transform::from_xyz(3.0, 5.0, -2.0).with_scale(Vec3::splat(1.1));
+        let camera = Vec3::new(10.0, 40.0, 60.0);
+        let [stands, sits] = [false, true].map(|sits| close_up(&character, camera, sits));
+        let lower = stands.translation - sits.translation;
+        assert!(lower.abs_diff_eq(Vec3::Y * SITS_LOWER * 1.1, 1e-4));
+        assert!(stands.rotation.abs_diff_eq(sits.rotation, 1e-4));
     }
 
     /// The server deletes nobody who is in a guild or an academy, and the guild comes first.
