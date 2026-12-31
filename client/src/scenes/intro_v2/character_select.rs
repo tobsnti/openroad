@@ -32,7 +32,9 @@ use crate::util::mesh::mirrored;
 use crate::util::tweening_ext::keyframe_tween;
 
 use super::char_buttons_window::{CharButtons, CharButtonsWindow};
-use super::char_delete_window::{CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning};
+use super::char_delete_window::{
+    minutes_left, CharDeleteWindow, CharRemainWindow, DeleteRemain, DeleteWarning,
+};
 use super::char_info_window::{CharInfo, CharInfoWindow, Shown};
 use super::char_loading_window::CharLoadingWindow;
 use super::chrome::InfoTextV2Update;
@@ -40,7 +42,7 @@ use super::error_text::lobby_failure_line;
 use super::fade::{FadeToBlack, FadeToBlackTimer};
 use super::region_select::{Idol, StageProp};
 use super::scene_data::ActiveCharSelectSceneV2;
-use super::{fill_placeholders, IntroV2State};
+use super::{fill_placeholders, unescape_newlines, IntroV2State};
 
 /// Root marker of the button row window, for its fade-in.
 #[derive(Component, Default, Clone)]
@@ -86,9 +88,13 @@ pub struct PendingWorldJoin {
 #[derive(Resource, Clone)]
 pub struct JoiningCharacter(pub LobbyCharacter);
 
-/// How many characters the last list had, with or without a model here.
+/// The last list: how many characters it had, with or without a model here,
+/// and when it came.
 #[derive(Resource)]
-pub struct RosterSize(usize);
+pub struct Roster {
+    size: usize,
+    at: Duration,
+}
 
 /// An account holds four characters [F original client, 1.188].
 const MAX_CHARACTERS: usize = 4;
@@ -125,7 +131,7 @@ pub fn on_create_activate(
     _activate: On<Activate>,
     fade_timer: Option<Res<FadeToBlackTimer>>,
     state: Option<Res<State<IntroV2State>>>,
-    roster: Option<Res<RosterSize>>,
+    roster: Option<Res<Roster>>,
     tables: Res<Tables>,
     mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut next_state: ResMut<NextState<IntroV2State>>,
@@ -138,7 +144,7 @@ pub fn on_create_activate(
     if fade_timer.is_some() || !lineup_open(state) {
         return;
     }
-    if roster.is_some_and(|roster| roster_full(roster.0)) {
+    if roster.is_some_and(|roster| roster_full(roster.size)) {
         if let Some(line) = lobby_failure_line(&tables.ui_strings, ERROR_ROSTER_FULL) {
             let line = fill_placeholders(&line, &[MAX_CHARACTERS as u32]);
             info_text_writer.write(InfoTextV2Update(line));
@@ -189,7 +195,7 @@ fn send_character_list_request(out: &NetOut) {
 /// roster yet: the last one may be another account's.
 pub fn reset_join_state(mut commands: Commands) {
     commands.remove_resource::<PendingWorldJoin>();
-    commands.remove_resource::<RosterSize>();
+    commands.remove_resource::<Roster>();
 }
 
 /// The mesh raycast backend runs with `require_markers`, so the char-select
@@ -244,6 +250,7 @@ pub fn on_char_selection_action_response(
     mut reader: MessageReader<CharacterSelectionActionResponse>,
     mut commands: Commands,
     origin: Res<WorldOrigin>,
+    time: Res<Time<Real>>,
     existing_characters: Query<Entity, With<SelectableCharacterV2>>,
 ) {
     let char_data = &tables.character_data;
@@ -264,7 +271,10 @@ pub fn on_char_selection_action_response(
         let start =
             origin.to_render(char_select_scene.0.cam_base() * Vec3::new(-1.0, 1.0, 1.0)) + begin;
         if let Some(characters) = &res.characters {
-            commands.insert_resource(RosterSize(characters.characters.len()));
+            commands.insert_resource(Roster {
+                size: characters.characters.len(),
+                at: time.elapsed(),
+            });
             // The server sends a list response more than once — a failed
             // action can arrive twice byte-identical, 20 ms apart, and the
             // packet model says so (`CharacterSelectionActionResponse`).
@@ -582,7 +592,7 @@ pub fn spawn_selection_ui(
     info_query: Query<&CharacterInfoV2>,
     tables: Res<Tables>,
     mut char_info: ResMut<CharInfo>,
-    mut remain: ResMut<DeleteRemain>,
+    mut info_text_writer: MessageWriter<InfoTextV2Update>,
     mut row: ResMut<CharButtons>,
     mut windows: Windows,
 ) {
@@ -592,15 +602,38 @@ pub fn spawn_selection_ui(
     char_info.0 = Some(Shown::of(&info.0, &tables.level_data));
     windows.open(CharInfoWindow::ID);
     // A character awaiting deletion gets Restore + Cancel instead of
-    // Start/Delete/Cancel (#202), and the time it still has.
+    // Start/Delete/Cancel (#202), the time it still has, and the notice of it
+    // [F original client, 1.188].
     if !info.0.is_deleting {
         *row = CharButtons::Selected;
         return;
     }
     *row = CharButtons::Deleting;
-    if let Some(minutes) = info.0.deletion_time {
-        *remain = DeleteRemain::of(minutes, &tables.ui_strings);
+    let notice = tables.ui_strings.get_message_or(
+        "UIO_STT_CHAR_DEL_WAITING",
+        "The character is to be deleted.",
+    );
+    let notice = unescape_newlines(&notice).trim_end().to_string();
+    info_text_writer.write(InfoTextV2Update(notice));
+    if info.0.deletion_time.is_some() {
         windows.open(CharRemainWindow::ID);
+    }
+}
+
+/// Counts the remaining time of the selected character down from the list that
+/// told it.
+pub fn count_down(
+    time: Res<Time<Real>>,
+    selected: Res<SelectedCharacterV2>,
+    roster: Res<Roster>,
+    info_query: Query<&CharacterInfoV2>,
+    tables: Res<Tables>,
+    mut remain: ResMut<DeleteRemain>,
+) {
+    let info = info_query.get(selected.0).ok();
+    if let Some(minutes) = info.and_then(|info| info.0.deletion_time) {
+        let minutes = minutes_left(minutes, time.elapsed().saturating_sub(roster.at));
+        remain.set_if_neq(DeleteRemain::of(minutes, &tables.ui_strings));
     }
 }
 

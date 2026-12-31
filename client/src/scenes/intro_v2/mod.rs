@@ -269,6 +269,9 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
                     character_select::spawn_selection_ui
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
+                    character_select::count_down
+                        .run_if(resource_exists::<character_select::SelectedCharacterV2>)
+                        .run_if(resource_exists::<character_select::Roster>),
                     character_select::on_deselect
                         .run_if(resource_removed::<character_select::SelectedCharacterV2>),
                     character_select::on_character_delete_response,
