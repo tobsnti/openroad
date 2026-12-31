@@ -11,8 +11,9 @@ use packets::Packet;
 use super::{against, hero, until_dead, MANGNYANG, TIGER};
 use crate::features::testing::fight::{arena, attack, over};
 use crate::features::testing::gold::{add_piles, drop_pile, pickup};
-use crate::features::testing::{frames, opcodes, row, send, steps, wire, REGION};
+use crate::features::testing::{frames, opcodes, row, send, shard, steps, wire, REGION};
 use crate::monster::Monster;
+use crate::store::Item;
 use crate::world::{SessionId, World};
 
 /// What Hero's client is sent, with the step it came in, from an attack on the
@@ -112,6 +113,47 @@ fn a_monster_in_reach_is_hit_until_it_dies() {
     assert_eq!(numbered, (1..=swings.len() as u32).collect::<Vec<_>>());
     let every_39 = swings.windows(2).all(|w| w[1].0 - w[0].0 == 39);
     assert!(every_39, "{swings:?}");
+}
+
+/// A staff gathers for 934 ms, which are 29 steps, before it hits and strikes for 732 more
+/// (SKILL_EU_STAFF_BASE_01 of the user's data): one swing begins 53 steps after the other, the
+/// 1666 ms and the pause.
+#[test]
+fn a_staff_gathers_before_each_of_its_swings() {
+    const STAFF: u32 = 10889;
+    let kind = [(1, "10889"), (9, "3"), (10, "1"), (11, "6"), (12, "11")];
+    let white = [(94, "6"), (95, "15"), (96, "16"), (97, "16"), (98, "18")];
+    let base = [(1, "9944"), (3, "SKILL_EU_STAFF_BASE_01"), (7, "1")];
+    let with = [
+        (8, "2"),
+        (12, "934"),
+        (13, "732"),
+        (50, "11"),
+        (51, "255"),
+        (57, "255"),
+    ];
+    let att = [(69, "6386804"), (70, "5"), (71, "60"), (74, "60")];
+    let mut refdata = arena(TIGER);
+    let staff = row(160, &[&kind[..], &white[..]].concat());
+    refdata.add_items(&staff).unwrap();
+    let base = row(119, &[&base[..], &with[..], &att[..]].concat());
+    refdata.add_skills(&base).unwrap();
+    let mut hero = hero();
+    hero.equipment = vec![Item::one(6, STAFF)];
+    let (mut world, cast) = shard(refdata, |_| {}, vec![hero]);
+    let (s, tiger) = (cast[0].0, world.monsters().next().unwrap().0);
+    send(&mut world, s, attack(tiger));
+    let (mut swings, mut hits) = (Vec::new(), Vec::new());
+    for (step, packet) in over(&mut world, s, 120) {
+        match packet {
+            Packet::ObjectActionUpdate(_) => swings.push(step),
+            Packet::SkillEnd(_) => hits.push(step),
+            _ => {}
+        }
+    }
+    let first = swings[0];
+    assert_eq!(swings, [first, first + 53, first + 106]);
+    assert_eq!(hits, [first + 29, first + 82]);
 }
 
 /// Hero, who selected MOB_TK_BONEGENERAL, attacks it. The monster has the
