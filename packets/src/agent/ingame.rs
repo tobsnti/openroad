@@ -4926,7 +4926,8 @@ mod test {
         assert_eq!(refused.desert_gate_users(), None);
     }
 
-    /// The gate to the tombs has one number there. The same witness, and no capture.
+    /// The gate to the tombs has one number there. Witness: OpenVSRO alone,
+    /// `[F OpenVSRO, e404152d5]`; no capture.
     #[test]
     fn a_selected_gate_tells_how_many_tombs_are_open() {
         let told = |result| {
