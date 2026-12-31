@@ -32,7 +32,7 @@
 //! sound palette, the zone table, the weather) find their file themselves and
 //! hand it over with its [`Channel`].
 
-use bevy::audio::{PlaybackMode, SpatialScale, Volume};
+use bevy::audio::{GlobalVolume, PlaybackMode, SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::Rng;
 use sro_ui::fade::FadeOut;
@@ -168,7 +168,10 @@ impl Plugin for AudioEventsPlugin {
         )
         .add_systems(
             PreUpdate,
-            follow_sound_pane.run_if(crate::plugins::settings::live::options_changed),
+            follow_sound_pane.run_if(
+                crate::plugins::settings::live::options_changed
+                    .or_else(resource_changed::<GlobalVolume>),
+            ),
         );
     }
 }
@@ -264,9 +267,9 @@ pub fn playback(audio: &AudioOptions, channel: Channel, gain: f32) -> Option<Pla
 /// A loop that [`spawn_sound`] started; [`follow_sound_pane`] keeps it at the
 /// sound pane's level.
 #[derive(Component)]
-struct Looping {
-    channel: Channel,
-    gain: f32,
+pub(crate) struct Looping {
+    pub(crate) channel: Channel,
+    pub(crate) gain: f32,
 }
 
 /// The one place where a sound of the client starts (KONZEPT/06 §6.6.1). Where
@@ -305,13 +308,18 @@ pub fn spawn_sound<'a>(
 }
 
 /// Carries the live sliders and checkboxes onto every playing loop (#647,
-/// #772), by the same rule that started it.
-fn follow_sound_pane(options: Res<GameOptions>, mut loops: Query<(&mut AudioSink, &Looping)>) {
+/// #772), by the same rule that started it, and the share the focus leaves
+/// (`background_sound`).
+pub(crate) fn follow_sound_pane(
+    options: Res<GameOptions>,
+    volume: Res<GlobalVolume>,
+    mut loops: Query<(&mut AudioSink, &Looping)>,
+) {
     for (mut sink, looping) in &mut loops {
         let Some(now) = playback(&options.audio, looping.channel, looping.gain) else {
             continue;
         };
-        sink.set_volume(now.volume);
+        sink.set_volume(now.volume * volume.volume);
         if now.paused {
             sink.pause();
         } else {

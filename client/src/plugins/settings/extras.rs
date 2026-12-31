@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
+use crate::plugins::config::audio::InBackground;
 use crate::plugins::config::graphics::{FoliageMode, RenderScale};
 use crate::plugins::config::ClientConfig;
 
@@ -51,10 +52,12 @@ pub enum Extra {
     FoliageDensity,
     /// `graphics.foliage.view_distance` in world units; 0 never culls.
     FoliageSightRange,
+    /// `audio.in_background`, kept as a number: 0 full, 1 quiet, 2 mute.
+    SoundInBackground,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 8] = [
+    pub const ALL: [Extra; 9] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
@@ -63,6 +66,7 @@ impl Extra {
         Extra::FoliageMode,
         Extra::FoliageDensity,
         Extra::FoliageSightRange,
+        Extra::SoundInBackground,
     ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
@@ -76,6 +80,7 @@ impl Extra {
             Extra::FoliageMode => "graphics.foliage.mode",
             Extra::FoliageDensity => "graphics.foliage.density",
             Extra::FoliageSightRange => "graphics.foliage.view_distance",
+            Extra::SoundInBackground => "audio.in_background",
         }
     }
 
@@ -98,6 +103,7 @@ impl Extra {
             // (`camera.rs`: 40..400); 0 never culls, which is what shipped
             // before #366 and is kept reachable
             Extra::FoliageSightRange => &[0.0, 150.0, 300.0, 600.0],
+            Extra::SoundInBackground => &[0.0, 1.0, 2.0],
         }
     }
 
@@ -112,7 +118,8 @@ impl Extra {
             | Extra::DynamicResolution
             | Extra::FoliageMode
             | Extra::FoliageDensity
-            | Extra::FoliageSightRange => "",
+            | Extra::FoliageSightRange
+            | Extra::SoundInBackground => "",
         }
     }
 
@@ -144,6 +151,11 @@ impl Extra {
             },
             Extra::FoliageDensity => config.graphics.foliage.density,
             Extra::FoliageSightRange => config.graphics.foliage.view_distance,
+            Extra::SoundInBackground => match config.audio.in_background {
+                InBackground::Full => 0.0,
+                InBackground::Quiet => 1.0,
+                InBackground::Mute => 2.0,
+            },
         }
     }
 
@@ -164,6 +176,13 @@ impl Extra {
             }
             Extra::FoliageDensity => config.graphics.foliage.density = value,
             Extra::FoliageSightRange => config.graphics.foliage.view_distance = value,
+            Extra::SoundInBackground => {
+                config.audio.in_background = match value as usize {
+                    0 => InBackground::Full,
+                    1 => InBackground::Quiet,
+                    _ => InBackground::Mute,
+                }
+            }
         }
     }
 

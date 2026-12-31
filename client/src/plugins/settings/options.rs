@@ -311,7 +311,7 @@ impl AudioOptions {
     /// That distinction is what makes the audio group live (#647): a track
     /// that was never spawned because BGM happened to be off at scene entry
     /// cannot start playing when the user turns BGM on, whereas a paused sink
-    /// can (`apply_background_music_options`).
+    /// can (`plugins::audio_events::follow_sound_pane`).
     pub fn bgm_playback_settings(&self) -> PlaybackSettings {
         PlaybackSettings {
             paused: !self.bgm_enabled,

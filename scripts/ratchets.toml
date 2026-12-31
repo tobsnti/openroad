@@ -370,7 +370,7 @@ gruppe = "welt"
 glob = "client/src/**/*.rs"
 regex = '\bAudioPlayer(?:::new)?\('
 bis_testmodul = true
-grenze = 4
+grenze = 3
 ziel = 1
 herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }

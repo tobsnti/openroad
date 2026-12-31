@@ -15,6 +15,7 @@ use config::Config;
 use serde::Deserialize;
 use std::panic::AssertUnwindSafe;
 
+use crate::plugins::config::audio::AudioSettings;
 use crate::plugins::config::chat::ChatSettings;
 use crate::plugins::config::dev_fast_login::DevFastLoginSettings;
 use crate::plugins::config::fonts::FontSettings;
@@ -27,6 +28,7 @@ use crate::plugins::config::scene::SceneSettings;
 use crate::plugins::config::selection::SelectionSettings;
 use crate::plugins::config::window::WindowSettings;
 
+pub mod audio;
 pub mod chat;
 pub mod combat;
 pub mod dev_fast_login;
@@ -148,6 +150,9 @@ pub struct ClientConfig {
     /// HUD behaviour knobs (skill-window layout source).
     #[serde(default)]
     pub hud: HudSettings,
+    /// What is heard while the window is in the background.
+    #[serde(default)]
+    pub audio: AudioSettings,
     /// Input behaviour knobs (mouse scheme).
     #[serde(default)]
     pub input: InputSettings,

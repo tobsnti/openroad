@@ -806,6 +806,13 @@ selection:
     glow_strength: 0.4          # the whole model glows in its own colours
     rim_boost: true             # selection rim also on sheen weapons/armor
 
+# audio:
+  # What is heard while another window has the focus. A style key.
+  # full (default): the sound goes on
+  # quiet: a quarter of every level
+  # mute: silence, as in the original
+  # in_background: full
+
 # Mouse scheme for the follow camera.
 input:
   # zoom_orbit (default, NON-ORIGINAL): the wheel zooms and the right button

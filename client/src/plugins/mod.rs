@@ -5,6 +5,7 @@ pub mod asset_residency;
 pub mod assets;
 /// Event sounds resolved through `effectsound.txt` handles.
 pub mod audio_events;
+pub mod background_sound;
 pub mod camera;
 pub mod capes;
 pub mod combat;

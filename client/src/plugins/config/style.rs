@@ -53,6 +53,7 @@ mod tests {
 
     use super::*;
     use crate::assets::m::block_splat_material::TerrainSlopeSampling;
+    use crate::plugins::config::audio::InBackground;
     use crate::plugins::config::graphics::{Fireworks, TonemappingConfig};
     use crate::plugins::config::preset::{HostSummary, QualityPreset};
     use crate::plugins::config::{ClientConfig, SavedLayers};
@@ -182,6 +183,7 @@ mod tests {
             assert!(!config.hud.toast_original_warning_color, "{name}");
             assert!(config.hud.hide_statup_when_empty, "{name}");
             assert!(config.hud.party.show_masteries, "{name}");
+            assert_eq!(config.audio.in_background, InBackground::Full, "{name}");
             assert!(config.scenes.soft_transitions, "{name}");
             assert!(!config.fonts.pk2_faces, "{name}");
         }
@@ -212,6 +214,7 @@ mod tests {
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);
         assert!(!config.hud.party.show_masteries);
+        assert_eq!(config.audio.in_background, InBackground::Mute);
         assert!(!config.scenes.soft_transitions);
         assert!(config.fonts.pk2_faces);
         // what is no question of style stays the preset's

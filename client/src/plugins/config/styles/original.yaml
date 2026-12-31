@@ -36,6 +36,9 @@ hud:
   party:
     # the original's roster has no mastery icons
     show_masteries: false
+audio:
+  # silent without the focus [F OpenVSRO, e404152d5]
+  in_background: mute
 scenes:
   # the loading screen goes, and names appear, in one frame [F OpenVSRO, e404152d5]
   soft_transitions: false

@@ -24,7 +24,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::layer;
-use crate::plugins::options_audio::{refresh_audio_rows, spawn_audio_pane};
+use crate::plugins::options_audio::{self, refresh_audio_rows, spawn_audio_pane};
 use crate::plugins::options_beginner_mark::{
     default_beginner_mark, refresh_beginner_mark, save_beginner_mark,
 };
@@ -147,8 +147,8 @@ impl OptionsTab {
     /// The pane's own height from `ifoption.txt` — `GDR_OPTION_WND_*` are
     /// all `11,62,364,H` but H differs per pane: video `:167`, input `:110`
     /// and game `:91` are 313, audio `:148` is 219, camera `:129` is 212.
-    /// Audio carries one group of ours below the data's three, and is that much
-    /// taller (`options_audio::PANE_H`).
+    /// Audio carries a group and rows of ours below the data's three, and is that
+    /// much taller (`options_audio::PANE_H`).
     fn pane_height(self) -> f32 {
         match self {
             OptionsTab::Video | OptionsTab::Game | OptionsTab::Input => CONTENT_H,
@@ -185,7 +185,10 @@ impl OptionsTab {
                 };
                 crate::plugins::options_video::reset_extras(options);
             }
-            OptionsTab::Audio => options.audio = AudioOptions::default(),
+            OptionsTab::Audio => {
+                options.audio = AudioOptions::default();
+                options_audio::reset_extras(options);
+            }
             OptionsTab::Game => {
                 options.gameplay = GameplayOptions::default();
                 crate::plugins::options_game::reset_extras(options);
@@ -252,6 +255,7 @@ impl Plugin for OptionsWindowPlugin {
                 refresh_beginner_mark,
                 refresh_sight_radios,
                 refresh_audio_rows,
+                options_audio::refresh_extra_rows,
             )
                 // `UiTesting` as well as the in-game scene, so a preview
                 // scene renders the *same* window instead of a copy of it —
@@ -742,6 +746,9 @@ mod test {
         edited
             .extras
             .insert(Extra::RenderScale.key().to_string(), 1.5);
+        edited
+            .extras
+            .insert(Extra::SoundInBackground.key().to_string(), 2.0);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -757,8 +764,8 @@ mod test {
                 tab == OptionsTab::Game,
                 "{tab:?}"
             );
-            // the Warning rows are on the Game tab and the Render Scale row is
-            // on the Video tab; both keep their choice in `extras`, outside the
+            // the Warning rows are on the Game tab, the Render Scale row is on
+            // the Video tab, Sound in Background on the Audio tab; all keep their choice in `extras`, outside the
             // group Default replaces
             let kept = |extra: Extra| opts.extras.contains_key(extra.key());
             assert_eq!(
@@ -769,6 +776,11 @@ mod test {
             assert_eq!(
                 kept(Extra::RenderScale),
                 tab != OptionsTab::Video,
+                "{tab:?}"
+            );
+            assert_eq!(
+                kept(Extra::SoundInBackground),
+                tab != OptionsTab::Audio,
                 "{tab:?}"
             );
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");

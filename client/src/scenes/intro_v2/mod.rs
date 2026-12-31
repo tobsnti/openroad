@@ -11,6 +11,7 @@ use crate::assets::intro_scene::{
 };
 use crate::assets::textdata::decode::decode_textdata;
 use crate::plugins::assets::sro::MediaArchive;
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::camera::{
     despawn_cinematic_camera, disable_camera, enable_camera, spawn_cinematic_camera, CameraLayers,
     CinematicCamera, CinematicCamera2,
@@ -205,11 +206,6 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnEnter(IntroV2State::Splash),
                 (start_camera_animation, start_background_audio),
-            )
-            .add_systems(
-                PreUpdate,
-                apply_background_music_options
-                    .run_if(crate::plugins::settings::live::options_changed),
             )
             .add_systems(
                 Update,
@@ -806,31 +802,12 @@ fn start_background_audio(
     // Spawned even when BGM is off — muted is a *paused sink*, not a missing
     // entity, so turning BGM on mid-scene starts the track instead of doing
     // nothing until the next scene load (#647).
-    commands.spawn((
-        AudioPlayer::new(asset_server.load(intro_scene_data.0.music())),
-        options.audio.bgm_playback_settings(),
-        BackgroundMusicV2,
-        Name::from("Background Music V2"),
-    ));
-}
-
-/// Applies the audio options to the playing background music
-/// ([`crate::plugins::settings::live`]).
-///
-/// The volume slider and the BGM checkbox take effect on the track that is
-/// already playing; sound effects need no apply system because every one-shot
-/// reads `fx_playback()` at the moment it is spawned.
-fn apply_background_music_options(
-    options: Res<GameOptions>,
-    mut sinks: Query<&mut AudioSink, With<BackgroundMusicV2>>,
-) {
-    for mut sink in sinks.iter_mut() {
-        sink.set_volume(options.audio.bgm_gain());
-        if options.audio.bgm_enabled {
-            sink.play();
-        } else {
-            sink.pause();
-        }
+    let music = Sound::new(
+        asset_server.load(intro_scene_data.0.music()),
+        Channel::Music,
+    );
+    if let Some(mut music) = spawn_sound(&mut commands, &options.audio, music) {
+        music.insert((BackgroundMusicV2, Name::from("Background Music V2")));
     }
 }
 
