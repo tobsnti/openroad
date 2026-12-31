@@ -1,5 +1,5 @@
 //! A buff that lies on the ground where it was cast and is on who stands there, a foe of its
-//! caster too.
+//! caster too. The buff of a flag or a structure is only for the guild that it is of.
 //!
 //! Idea: what lies there is an object of the world, which clients see like any other
 //! ([`SkillObject`]). It looks around it every 0.3 s, gives its buff to who came in and
@@ -22,6 +22,7 @@ pub(super) fn lay(world: &mut World, uid: u32, buff: &Buff) {
     let object = world.add_skill_object(SkillObject {
         skill: buff.cast.skill,
         caster: uid,
+        guild: None,
         position: caster.character.position,
         ends: world.steps() + buff.dura_ms.map_or(0, steps),
         // Clients see it first, for a trap is gone with its strike.
@@ -45,14 +46,16 @@ pub(super) fn step(world: &mut World) {
             continue;
         };
         let caster = world.player(object.caster);
-        let dead = caster.is_none_or(|p| p.character.hp == 0);
+        // Whoever has laid one for a guild says when it is over.
+        let dead = object.guild.is_none() && caster.is_none_or(|p| p.character.hp == 0);
         let mut ends = running(world, object.caster).iter().filter_map(|b| b.to);
         let loose = buff.link.is_some() && !ends.any(|to| to == uid);
         let over = object.ends <= now || dead || loose;
         let gives = !over && !buff.strikes();
-        let inside = world.players().filter(|(_, p)| {
+        let is_for = |who| object.guild.is_none() || world.guild_of(who) == object.guild;
+        let inside = world.players().filter(|(who, p)| {
             let far = air_distance(object.position, p.character.position);
-            gives && p.character.hp > 0 && far <= area.radius
+            gives && p.character.hp > 0 && far <= area.radius && is_for(*who)
         });
         let inside: Vec<u32> = inside.map(|(who, _)| who).collect();
         let of = Some((uid, 0));
@@ -61,10 +64,12 @@ pub(super) fn step(world: &mut World) {
         for who in gone {
             end(world, who, |b: &Active| b.of == of);
         }
+        let mut left = area.most.saturating_sub(stay.len());
         for who in inside {
             // It takes no place of another, not even of one of its own group.
-            if !stay.contains(&who) && place(world, who, &buff) == Ok(None) {
+            if left > 0 && !stay.contains(&who) && place(world, who, &buff) == Ok(None) {
                 give(world, uid, &buff, (who, 100), Some(0));
+                left -= 1;
             }
         }
         if over {

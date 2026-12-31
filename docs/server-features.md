@@ -426,6 +426,13 @@ That guild also opens the cave of the fortress at the manager, twice a day (`sie
 copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of the guild or of its
 union goes in pays gold and points of the own guild once for each time that the cave is open.
 
+It posts guards in the fortress too, outside of a war (`siege/guards.rs`). Each is a monster with a
+`guard`. It stays over a restart, and in the war it goes for whoever may strike it. What a guild
+puts there in the war goes again after a while (`siege/flags.rs`): the monster of a tablet, and a
+flag, which takes no skill and helps its guild. A defensive position helps the guild that holds the
+fortress. For that help a skill object lies there (`siege/auras.rs`), like the ground buff of a
+player, but for one guild only.
+
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
 the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.

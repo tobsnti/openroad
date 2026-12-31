@@ -429,6 +429,10 @@ pub struct Stone {
     pub every_ms: u32,
 }
 
+/// In [`Area::whom`]: the guild of the flag or the structure that has the skill, without its
+/// union [F OpenVSRO, e404152d5].
+pub(crate) const OF_GUILD: i64 = 32;
+
 /// The monsters an attack hits besides its target, or the characters a heal is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
@@ -441,7 +445,7 @@ pub struct Area {
     /// What each of them takes of what the one before does, in percent.
     pub share: u32,
     /// Whom it takes in, by its bits: 1 the caster, 2 who is on its side, 4 its
-    /// party, 8 and 16 its enemies [F OpenVSRO, e404152d5].
+    /// party, 8 and 16 its enemies, [`OF_GUILD`] [F OpenVSRO, e404152d5].
     pub whom: i64,
 }
 
@@ -1593,7 +1597,7 @@ impl RefData {
         };
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster | Shape::Circle if calms.is_some() => a.whom == 16,
-            Shape::CircleAroundCaster if lies => a.whom == 7,
+            Shape::CircleAroundCaster if lies => matches!(a.whom, 7 | OF_GUILD),
             Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
@@ -2163,6 +2167,31 @@ impl RefData {
         let its = rows.filter(|(_, row)| kind_name(row) == kind);
         its.map(|(model, row)| (row.level().unwrap_or(0), model))
             .collect()
+    }
+
+    /// The flag of a guild with the code name `code`, if it is one.
+    pub(crate) fn flag_named(&self, code: &str) -> Option<u32> {
+        let mut rows = self.characters.0.iter();
+        let (id, _) = rows.find(|(_, row)| {
+            row.guard_kind() == Some(GuardKind::Flag) && row.code_name().as_str() == code
+        })?;
+        u32::try_from(*id).ok()
+    }
+
+    /// The model of `level` that is of the kind `kind`.
+    pub(crate) fn of_kind(&self, kind: &str, level: u32) -> Option<u32> {
+        let mut rows = self.characters.0.iter();
+        let (id, _) = rows.find(|(_, row)| row.level() == Some(level) && kind_name(row) == kind)?;
+        u32::try_from(*id).ok()
+    }
+
+    /// The skill of the flag or the structure `ref_id` whose buff lies around it for its guild.
+    pub(crate) fn aura_of(&self, ref_id: u32) -> Option<u32> {
+        let mut skills = self.row(ref_id)?.default_skills();
+        skills.find(|skill| {
+            let area = self.buff(*skill).and_then(|buff| buff.area);
+            area.is_some_and(|area| area.whom == OF_GUILD)
+        })
     }
 
     /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in

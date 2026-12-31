@@ -14,9 +14,11 @@
 
 pub(crate) mod api;
 mod applications;
+mod auras;
 mod build;
 mod calendar;
 mod cave;
+mod flags;
 mod forge;
 mod guards;
 mod helpers;
@@ -49,6 +51,8 @@ pub(crate) fn register(r: &mut Registrar) {
     cave::register(r);
     forge::register(r);
     guards::register(r);
+    flags::register(r);
+    auras::register(r);
     helpers::register(r);
     officers::register(r);
     portal::register(r);
