@@ -3,7 +3,9 @@
 //! `CreateEurope` of the player's `pscharactercreate*.txt`:
 //! - the screen: the title `GDR_STA_TITLE` and the backdrop
 //!   `GDR_STA_BACKIMAGE` (China's is calligraphy, Europe's file names none),
-//!   at the pixels the data names on every screen, as in the original;
+//!   at their places on the original's 1600x1200 screen, scaled until all of it
+//!   fits. The original leaves them at those pixels [F OpenVSRO, e404152d5],
+//!   where the title lies on the edge of the upper bar on a screen of 1440x900;
 //! - the buttons Confirm and Cancel, which the original places by program, in
 //!   the lower bar at the right edge of the screen.
 
@@ -42,7 +44,7 @@ impl<P: People> WindowSpec for CharCreateScreenWindow<P> {
         section: "Screen",
     };
     const PLACES: Option<&'static str> = Some("or_charcreate.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenPoint(0.0, 0.0);
+    const PLACE: WindowPlace = WindowPlace::Contain;
     type Zustand = CharCreateScreen;
 
     fn bind(_: &CharCreateScreen, _: &mut Bind) {}

@@ -19,7 +19,7 @@ use crate::tick::STEPS_PER_SECOND;
 /// `ITEM_COS_GUARD_CH_SPEAR_01` in the itemdata, the kind of its guards, and that of level 20.
 const SPEAR: u32 = 10589;
 const KIND: &str = "COS_GUARD_CH_SPEAR_01_001";
-const GUARD: u32 = 19229;
+pub(super) const GUARD: u32 = 19229;
 const HP: u32 = 6993;
 
 /// The posts of the battle and of the engineer.
@@ -28,7 +28,7 @@ const ENGINEER: u8 = 32;
 
 /// [`fortress`] with the item and the guards of the levels 1 and 20 as in the user's data, but for
 /// the bites of the Mangnyang, with which they fight here.
-fn with_guards() -> RefData {
+pub(super) fn with_guards() -> RefData {
     let mut refdata = fortress();
     let kind = [(9, "3"), (10, "3"), (11, "3"), (12, "7")];
     // Column 122 is 2 for an item that is only for the time without war.
@@ -62,7 +62,12 @@ fn with_guards() -> RefData {
 }
 
 /// What the character is sent who uses the item for a guard at a spot.
-fn posts(world: &mut World, who: (SessionId, u32), fortress: u32, at: Position) -> Vec<Frame> {
+pub(super) fn posts(
+    world: &mut World,
+    who: (SessionId, u32),
+    fortress: u32,
+    at: Position,
+) -> Vec<Frame> {
     let request = ItemUseRequest::WithSpot {
         slot: 13,
         type_id: 0x39EC,

@@ -323,7 +323,9 @@ impl Load {
             let mut frames = 0;
             for &s in &self.sessions {
                 let sent = self.world.take_frames(s);
-                frames += sent.len() as u64;
+                // A notice (0x300C) goes to everybody at some times of the day, whatever the load.
+                let of_the_load = sent.iter().filter(|frame| frame.opcode != 0x300C);
+                frames += of_the_load.count() as u64;
                 run.bytes += wire_bytes(&sent);
             }
             run.frames.push(frames);
