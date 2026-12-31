@@ -40,6 +40,9 @@ hud:
 input:
   # where the original's wheel ends [F OpenVSRO, e404152d5]
   camera_farthest: 150.0
+audio:
+  # silent without the focus [F OpenVSRO, e404152d5]
+  in_background: mute
 scenes:
   # the loading screen goes, and names appear, in one frame [F OpenVSRO, e404152d5]
   soft_transitions: false

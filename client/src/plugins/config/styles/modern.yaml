@@ -38,6 +38,9 @@ hud:
 input:
   # the wheel lets the camera go this far
   camera_farthest: 400.0
+audio:
+  # the sound goes on without the focus
+  in_background: full
 scenes:
   soft_transitions: true
 fonts:

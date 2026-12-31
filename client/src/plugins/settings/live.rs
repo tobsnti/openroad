@@ -332,6 +332,12 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                it follows on the next open of that window",
     },
     SettingsGroup {
+        field: "audio",
+        liveness: Liveness::Live,
+        note: "background_sound::follow_focus reads in_background from \
+               Res<ClientConfig> on every frame",
+    },
+    SettingsGroup {
         field: "input",
         liveness: Liveness::Live,
         note: "camera::mouse_camera_roles reads config.input.mouse_scheme from \

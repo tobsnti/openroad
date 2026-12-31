@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 
+use crate::plugins::config::audio::InBackground;
 use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderScale};
 use crate::plugins::config::ClientConfig;
 
@@ -67,10 +68,12 @@ pub enum Extra {
     CameraInvertY,
     /// `input.camera_farthest` in world units.
     CameraFarthest,
+    /// `audio.in_background`, kept as a number: 0 full, 1 quiet, 2 mute.
+    SoundInBackground,
 }
 
 impl Extra {
-    pub const ALL: [Extra; 15] = [
+    pub const ALL: [Extra; 16] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
@@ -86,6 +89,7 @@ impl Extra {
         Extra::CameraSensitivity,
         Extra::CameraInvertY,
         Extra::CameraFarthest,
+        Extra::SoundInBackground,
     ];
 
     /// The value's path in `config.yaml`, which is also its key in the saved file.
@@ -106,6 +110,7 @@ impl Extra {
             Extra::CameraSensitivity => "input.camera_sensitivity",
             Extra::CameraInvertY => "input.camera_invert_y",
             Extra::CameraFarthest => "input.camera_farthest",
+            Extra::SoundInBackground => "audio.in_background",
         }
     }
 
@@ -138,6 +143,7 @@ impl Extra {
             Extra::CameraInvertY => &[0.0, 1.0],
             // from the original's end to ours (`config::input`)
             Extra::CameraFarthest => &[150.0, 200.0, 300.0, 400.0],
+            Extra::SoundInBackground => &[0.0, 1.0, 2.0],
         }
     }
 
@@ -159,7 +165,8 @@ impl Extra {
             | Extra::FoliageSightRange
             | Extra::CameraSensitivity
             | Extra::CameraInvertY
-            | Extra::CameraFarthest => "",
+            | Extra::CameraFarthest
+            | Extra::SoundInBackground => "",
         }
     }
 
@@ -205,6 +212,11 @@ impl Extra {
             Extra::CameraSensitivity => config.input.camera_sensitivity,
             Extra::CameraInvertY => f32::from(u8::from(config.input.camera_invert_y)),
             Extra::CameraFarthest => config.input.camera_farthest,
+            Extra::SoundInBackground => match config.audio.in_background {
+                InBackground::Full => 0.0,
+                InBackground::Quiet => 1.0,
+                InBackground::Mute => 2.0,
+            },
         }
     }
 
@@ -238,6 +250,13 @@ impl Extra {
             Extra::CameraSensitivity => config.input.camera_sensitivity = value,
             Extra::CameraInvertY => config.input.camera_invert_y = value > 0.0,
             Extra::CameraFarthest => config.input.camera_farthest = value,
+            Extra::SoundInBackground => {
+                config.audio.in_background = match value as usize {
+                    0 => InBackground::Full,
+                    1 => InBackground::Quiet,
+                    _ => InBackground::Mute,
+                }
+            }
         }
     }
 

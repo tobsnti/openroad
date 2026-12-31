@@ -19,7 +19,9 @@
 
 use bevy::app::{AnimationSystems, App, Plugin, PostUpdate, Startup, Update};
 use bevy::asset::AssetServer;
-use bevy::audio::{AudioSinkPlayback, SpatialAudioSink, SpatialListener, SpatialScale, Volume};
+use bevy::audio::{
+    AudioSinkPlayback, GlobalVolume, SpatialAudioSink, SpatialListener, SpatialScale, Volume,
+};
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::{
@@ -168,6 +170,7 @@ fn place_ear(
 /// palette's sounds last longer than two seconds, and in two seconds he runs
 /// 100 units.
 fn follow_distance(
+    volume: Res<GlobalVolume>,
     ear: Single<&GlobalTransform, With<SpatialListener>>,
     mut voices: Query<(
         &GlobalTransform,
@@ -177,7 +180,7 @@ fn follow_distance(
 ) {
     for (emitter, voice, mut sink) in &mut voices {
         let distance = emitter.translation().distance(ear.translation()) * voice.factor;
-        sink.set_volume(voice.volume * Volume::Linear(rolloff(distance)));
+        sink.set_volume(voice.volume * Volume::Linear(rolloff(distance)) * volume.volume);
     }
 }
 

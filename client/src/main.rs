@@ -264,6 +264,8 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
                 // the other half of event sound: handles addressed by
                 // `effectsound.txt` rather than by a model's palette
                 plugins::audio_events::AudioEventsPlugin,
+                // `audio.in_background`
+                plugins::background_sound::BackgroundSoundPlugin,
                 // a replaced music track fades out before the next one starts
                 plugins::music_fade::MusicFadePlugin,
             ),

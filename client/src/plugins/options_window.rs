@@ -24,7 +24,7 @@ use bevy::ui_widgets::{Activate, Button};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::hud::layer;
-use crate::plugins::options_audio::{refresh_audio_rows, spawn_audio_pane};
+use crate::plugins::options_audio::{self, refresh_audio_rows, spawn_audio_pane};
 use crate::plugins::options_beginner_mark::{
     default_beginner_mark, refresh_beginner_mark, save_beginner_mark,
 };
@@ -186,7 +186,10 @@ impl OptionsTab {
                 };
                 crate::plugins::options_video::reset_extras(options, &EXTRA_ROWS);
             }
-            OptionsTab::Audio => options.audio = AudioOptions::default(),
+            OptionsTab::Audio => {
+                options.audio = AudioOptions::default();
+                options_audio::reset_extras(options);
+            }
             OptionsTab::Game => {
                 options.gameplay = GameplayOptions::default();
                 crate::plugins::options_game::reset_extras(options);
@@ -256,6 +259,7 @@ impl Plugin for OptionsWindowPlugin {
                 refresh_beginner_mark,
                 refresh_sight_radios,
                 refresh_audio_rows,
+                options_audio::refresh_extra_rows,
             )
                 // `UiTesting` as well as the in-game scene, so a preview
                 // scene renders the *same* window instead of a copy of it —
@@ -749,6 +753,9 @@ mod test {
         edited
             .extras
             .insert(Extra::CameraFarthest.key().to_string(), 150.0);
+        edited
+            .extras
+            .insert(Extra::SoundInBackground.key().to_string(), 2.0);
         edited.keymap.mouse_shortcut_swapped = true;
         edited.camera.sight = crate::plugins::settings::options::SightMode::Quarter;
 
@@ -764,8 +771,8 @@ mod test {
                 tab == OptionsTab::Game,
                 "{tab:?}"
             );
-            // the Warning rows are on the Game tab and the Render Scale row is
-            // on the Video tab; both keep their choice in `extras`, outside the
+            // the Warning rows are on the Game tab, the Render Scale row is on
+            // the Video tab, Sound in Background on the Audio tab; all keep their choice in `extras`, outside the
             // group Default replaces
             let kept = |extra: Extra| opts.extras.contains_key(extra.key());
             assert_eq!(
@@ -781,6 +788,11 @@ mod test {
             assert_eq!(
                 kept(Extra::CameraFarthest),
                 tab != OptionsTab::Camera,
+                "{tab:?}"
+            );
+            assert_eq!(
+                kept(Extra::SoundInBackground),
+                tab != OptionsTab::Audio,
                 "{tab:?}"
             );
             assert_eq!(opts.keymap == d.keymap, tab == OptionsTab::Input, "{tab:?}");
