@@ -61,6 +61,7 @@ use crate::plugins::unseen::Unseen;
 use packets::agent::job::Job;
 use packets::agent::spawn_reader::GuildTag;
 use sro_ui::fade::FadeTo;
+use sro_ui::screen::UiScreen;
 
 /// Pooled nameplate nodes: this many labels are on screen at once, see
 /// [`Label::rank`] for who has one in a larger crowd.

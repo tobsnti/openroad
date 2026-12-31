@@ -291,7 +291,8 @@ mod test {
     #[test]
     fn the_bag_moves_under_a_minimap_that_is_placed_after_it() {
         let mut app = App::new();
-        app.add_systems(Update, stand_windows);
+        app.init_resource::<UiScale>()
+            .add_systems(Update, stand_windows);
         app.world_mut().spawn((
             Window {
                 resolution: (1000, 570).into(),
