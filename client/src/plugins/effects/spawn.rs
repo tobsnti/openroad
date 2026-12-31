@@ -249,8 +249,8 @@ impl EffectCommandsExt for Commands<'_, '_> {
     }
 }
 
-/// When a node is emitted and how much of it, exe-RE confirmed (worker
-/// 0xc84e70): `ints = [start_frame, window_frames, period_frames, max_alive]`
+/// When a node is emitted and how much of it, exe-RE confirmed:
+/// `ints = [start_frame, window_frames, period_frames, max_alive]`
 /// and `spawn_rate`. The frames are those of the particle that emits.
 /// See docs/formats/efp-jmxveff.md § Emission.
 #[derive(Clone, Copy)]

@@ -19,6 +19,9 @@ const fn above(layer: GlobalZIndex) -> GlobalZIndex {
 /// The developers' performance panel, behind everything.
 pub const DEBUG: GlobalZIndex = GlobalZIndex(i32::MIN);
 
+/// What stands before the world and behind all of the interface: the character
+/// in the creation.
+pub const STAGE: GlobalZIndex = GlobalZIndex(LIGHTNING.0 - 1);
 /// The light of a flash in the sky, and the one when the own body gets into another state.
 pub const LIGHTNING: GlobalZIndex = GlobalZIndex(0);
 /// The names over the heads.

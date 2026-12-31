@@ -13,6 +13,8 @@ pub trait People: Send + Sync + 'static {
     const CLASS: &'static str;
     /// Its description box ([`super::char_explain_window`]).
     const EXPLAIN: WindowId;
+    /// Our layout file that places it: the two stand at different places.
+    const EXPLAIN_PLACES: &'static str;
     /// Its title and backdrop, and its Confirm and Cancel buttons
     /// ([`super::char_create_screen_window`]).
     const SCREEN: WindowId;
@@ -27,6 +29,7 @@ pub struct Europe;
 impl People for China {
     const CLASS: &'static str = "CPSCharacterCreateChina";
     const EXPLAIN: WindowId = WindowId("char_create_explain_china");
+    const EXPLAIN_PLACES: &'static str = "or_charcreate_china.txt";
     const SCREEN: WindowId = WindowId("char_create_screen_china");
     const BUTTONS: WindowId = WindowId("char_create_buttons_china");
     const CUSTOM: WindowId = WindowId("char_create_custom_china");
@@ -35,6 +38,7 @@ impl People for China {
 impl People for Europe {
     const CLASS: &'static str = "CPSCharacterCreateEurope";
     const EXPLAIN: WindowId = WindowId("char_create_explain_europe");
+    const EXPLAIN_PLACES: &'static str = "or_charcreate.txt";
     const SCREEN: WindowId = WindowId("char_create_screen_europe");
     const BUTTONS: WindowId = WindowId("char_create_buttons_europe");
     const CUSTOM: WindowId = WindowId("char_create_custom_europe");

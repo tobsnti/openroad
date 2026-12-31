@@ -37,22 +37,27 @@ pub fn pointer_over_ui(hover_map: Res<HoverMap>, ui_nodes: Query<(), With<Node>>
         .any(|entity| ui_nodes.contains(*entity))
 }
 
-/// True when the pointer is over a list that scrolls. The wheel moves the list then, and the
-/// camera stays where it is. Over the rest of a window it is the camera's, as in the original
+/// A node that does something of its own with the wheel, as a map that it zooms.
+#[derive(Component)]
+pub struct TakesWheel;
+
+/// True when the pointer is over a list that scrolls or over what [`TakesWheel`]. The wheel moves
+/// that then, and the camera stays where it is. Over the rest of a window it is the camera's, as in
+/// the original
 /// [F OpenVSRO, e404152d5: `CIFScrollManager::OnMouseWheel`, `CGWnd::OnMouseWheel`].
-pub fn pointer_over_list(
+pub fn pointer_over_wheel_taker(
     hover_map: Res<HoverMap>,
-    nodes: Query<&Node>,
+    nodes: Query<(&Node, Has<TakesWheel>)>,
     parents: Query<&ChildOf>,
 ) -> bool {
-    let scrolls = |entity| {
+    let takes = |entity| {
         let node = nodes.get(entity);
-        node.is_ok_and(|node| node.overflow.y == OverflowAxis::Scroll)
+        node.is_ok_and(|(node, takes)| takes || node.overflow.y == OverflowAxis::Scroll)
     };
     hover_map
         .values()
         .flat_map(|hits| hits.keys())
-        .any(|entity| scrolls(*entity) || parents.iter_ancestors(*entity).any(scrolls))
+        .any(|entity| takes(*entity) || parents.iter_ancestors(*entity).any(takes))
 }
 
 /// Which cursor image is (or should be) shown, resolved from the hover target.
@@ -272,8 +277,11 @@ mod test {
             hover_map.insert(PointerId::Mouse, hits.into_iter().collect());
             world.insert_resource(hover_map);
 
-            let over_list = world.run_system_cached(pointer_over_list);
-            assert_eq!(over_list.expect("pointer_over_list failed"), of_the_list);
+            let is_taken = world.run_system_cached(pointer_over_wheel_taker);
+            assert_eq!(is_taken.expect("the system runs"), of_the_list);
+            world.entity_mut(around).insert(TakesWheel);
+            let is_taken = world.run_system_cached(pointer_over_wheel_taker);
+            assert!(is_taken.expect("the system runs"), "a map takes it, too");
         }
     }
 

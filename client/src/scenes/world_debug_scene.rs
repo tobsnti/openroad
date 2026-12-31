@@ -60,7 +60,11 @@ pub struct WorldDebugScenePlugin;
 /// one state inside the normal client.  The normal scene manager registers
 /// every client subsystem even when a scene never spawns its entities; this
 /// entry point intentionally does not register those systems at all.
-pub fn run_terrain_benchmark(config: ClientConfig, assets_dir: PathBuf) {
+pub fn run_terrain_benchmark(
+    config: ClientConfig,
+    sro_assets: SroAssetPlugin,
+    assets_dir: PathBuf,
+) {
     let material_defaults = config.graphics.to_material_defaults();
     let present_mode = config.window_settings.present_mode.to_present_mode();
     let desired_maximum_frame_latency = config.window_settings.frame_latency();
@@ -71,7 +75,7 @@ pub fn run_terrain_benchmark(config: ClientConfig, assets_dir: PathBuf) {
         .insert_resource(config)
         .insert_resource(material_defaults)
         .add_plugins((
-            SroAssetPlugin,
+            sro_assets,
             crate::crash::without_panic_handler(DefaultPlugins.build())
                 .set(bevy::asset::AssetPlugin {
                     file_path: assets_dir.to_string_lossy().into_owned(),

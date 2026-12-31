@@ -46,6 +46,7 @@ pub(super) fn extract_pack_models(
     config: Res<crate::plugins::config::ClientConfig>,
     cutouts: Res<crate::assets::bmt::material::CutoutAlphaToCoverage>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    images: Res<Assets<Image>>,
 ) {
     let scale = config.graphics.foliage.pack.scale.max(0.01);
     let mut remaining = Vec::new();
@@ -80,9 +81,10 @@ pub(super) fn extract_pack_models(
                     reflectance: 0.0,
                     ..Default::default()
                 });
+                let texture_mean = images.get(&handle).map_or(Vec3::ONE, card_mean);
                 library
                     .pack
-                    .push(cross_quad_model(material, TUFT_SIZE * scale));
+                    .push(cross_quad_model(material, TUFT_SIZE * scale, texture_mean));
             }
             _ => remaining.push(handle),
         }
@@ -90,10 +92,40 @@ pub(super) fn extract_pack_models(
     library.pack_loading = remaining;
 }
 
+/// Mean linear color of a card, weighted by alpha: the color its silhouette
+/// shows on average. `ONE` when the pixels are not readable, and in any
+/// channel the card has none of, so the tint never divides by zero.
+fn card_mean(image: &Image) -> Vec3 {
+    let size = image.size();
+    let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
+    for y in 0..size.y {
+        for x in 0..size.x {
+            let Ok(color) = image.get_color_at(x, y) else {
+                return Vec3::ONE;
+            };
+            let alpha = color.alpha();
+            if alpha > 0.0 {
+                let linear = color.to_linear();
+                sum += Vec3::new(linear.red, linear.green, linear.blue) * alpha;
+                weight += alpha;
+            }
+        }
+    }
+    if weight == 0.0 {
+        return Vec3::ONE;
+    }
+    let mean = sum / weight;
+    Vec3::select(mean.cmpgt(Vec3::ZERO), mean, Vec3::ONE)
+}
+
 /// Two vertical quads crossed at 90°, `size` wide and tall, rooted at y=0.
 /// Normals point up so the tuft takes the terrain's lighting instead of
 /// showing a lit and a shadow side per quad.
-fn cross_quad_model(material: Handle<StandardMaterial>, size: f32) -> FoliageModel {
+fn cross_quad_model(
+    material: Handle<StandardMaterial>,
+    size: f32,
+    texture_mean: Vec3,
+) -> FoliageModel {
     let h = size / 2.0;
     let mut positions = Vec::with_capacity(8);
     let mut normals = Vec::with_capacity(8);
@@ -120,5 +152,32 @@ fn cross_quad_model(material: Handle<StandardMaterial>, size: f32) -> FoliageMod
             material,
             color_factor: Vec3::ONE,
         }],
+        texture_mean,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+    #[test]
+    fn card_mean_counts_the_silhouette_only() {
+        // an opaque texel without blue, and a transparent white one
+        let image = Image::new(
+            Extent3d {
+                width: 2,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            vec![64, 128, 0, 255, 255, 255, 255, 0],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let linear = |v: u8| Color::srgb_u8(v, v, v).to_linear().red;
+        let expected = Vec3::new(linear(64), linear(128), 1.0);
+        assert!((card_mean(&image) - expected).abs().max_element() < 1e-6);
     }
 }

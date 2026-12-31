@@ -26,6 +26,7 @@ use packets::agent::prelude::{
 };
 
 use crate::commands::SpawnedFromResource;
+use crate::core::hands::hands_are_free;
 use crate::net::out::NetOut;
 use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::effects::EffectCommandsExt;
@@ -39,8 +40,8 @@ use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
-    resolve_online_swing, CastInstanceInfo, CastInstances, LocalCastEnded, OnlineSwingSpec,
-    RunningSwings, SkillCooldowns, SkillSwing, SkillSwingTimings, SwingTiming,
+    resolve_online_swing, BrokenCasts, CastInstanceInfo, CastInstances, LocalCastEnded,
+    OnlineSwingSpec, RunningSwings, SkillCooldowns, SkillSwing, SkillSwingTimings, SwingTiming,
 };
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::Tables;
@@ -330,8 +331,9 @@ impl Plugin for CombatPlugin {
                 Update,
                 (
                     // Who sits gets up first (`player::sit`).
-                    send_attack_request.run_if(not(player_sits)),
-                    send_pickup_request.run_if(not(player_sits)),
+                    (send_attack_request, send_pickup_request)
+                        .run_if(not(player_sits))
+                        .run_if(hands_are_free),
                     cancel_attack_on_move,
                     clear_attack_on_target_gone,
                     // A refused skill brings a failed 0xB070 as well, which only
@@ -361,7 +363,10 @@ impl Plugin for CombatPlugin {
                     handle_entity_death,
                     close_attack_gap,
                     finish_dying,
-                    on_skill_end.in_set(VitalsSet::Predicted),
+                    // A broken cast is off the body before the next swing takes it.
+                    on_skill_end
+                        .in_set(VitalsSet::Predicted)
+                        .before(crate::plugins::skills::cast::advance_pending_swings),
                     on_ailment_damage,
                     on_part_taken,
                     on_turn.in_set(VitalsSet::Predicted),
@@ -1331,6 +1336,7 @@ fn on_skill_end(
     timings: Res<SkillSwingTimings>,
     mut popups: MessageWriter<DamagePopup>,
     mut local_ends: MessageWriter<LocalCastEnded>,
+    mut broken: BrokenCasts,
     mut held: Local<Vec<(SkillEnd, u8)>>,
     mut commands: Commands,
 ) {
@@ -1383,10 +1389,15 @@ fn on_skill_end(
                 }
             }
             SkillEnd::Failure { error, instance } => {
-                let info = instances.0.remove(instance);
-                debug!("combat: cast {instance} failed at its end ({error:#06x})");
-                if local_uid.is_some() && info.map(|i| i.source) == local_uid {
+                debug!("combat: cast {instance} came to nothing ({error:#06x})");
+                let Some(cast) = instances.0.remove(instance) else {
+                    continue;
+                };
+                if Some(cast.source) == local_uid {
                     local_ends.write(LocalCastEnded);
+                }
+                if let Some(caster) = net.get(cast.source) {
+                    broken.stop(*instance, caster, cast.skill_id, now);
                 }
             }
             SkillEnd::Unknown { result, tail } => debug!(
@@ -1823,6 +1834,7 @@ mod tests {
             .add_message::<LocalAttackLanded>()
             .add_message::<LocalCastEnded>()
             .add_message::<DamagePopup>()
+            .add_message::<crate::plugins::skills::cast::CancelSwing>()
             .add_systems(
                 Update,
                 (on_object_action_update, on_skill_end).in_set(VitalsSet::Predicted),

@@ -22,6 +22,7 @@ use bevy::prelude::*;
 use packets::date::unix_seconds;
 use rand::Rng;
 
+use crate::plugins::animation_sounds::SoundDistanceFactor;
 use crate::plugins::config::graphics::Fireworks;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::server_clock::ServerClock;
@@ -58,9 +59,15 @@ const INTERVAL: Range<f32> = 0.5..1.5;
 /// How far from the player a rocket starts, in world units (ten to the metre).
 /// **Ours**: near enough that a burst 30 to 40 m up is in the usual camera's
 /// picture, far enough that it does not burst on the player's head. Its sounds
-/// are not heard from there: a world sound ends at
-/// [`SOUND_CULL_DISTANCE`](crate::plugins::animation_sounds::SOUND_CULL_DISTANCE).
+/// carry that far by [`ROCKET_SOUND_FACTOR`].
 const DISTANCE: Range<f32> = 200.0..600.0;
+
+/// How many times a rocket's distance from the ear counts for its sounds
+/// ([`SoundDistanceFactor`]). **Ours**, as the show is: at 1.0 no rocket beyond
+/// 300 units would be heard. At 0.39 the nearest (200 units) counts as 78 and
+/// plays at full level, the farthest (600) counts as 234 and plays at -20 dB,
+/// still 10 dB above the curve's floor (`animation_sounds::SOUND_FLOOR_DB`).
+const ROCKET_SOUND_FACTOR: f32 = 0.39;
 
 pub struct FireworksPlugin;
 
@@ -120,7 +127,9 @@ fn launch(
     let offset = Vec2::from_angle(rng.random_range(0.0..TAU)) * rng.random_range(DISTANCE);
     let spot = player.translation + Vec3::new(offset.x, 0.0, offset.y);
     let spot = GlobalTransform::from_translation(spot);
-    light_firework(rocket, &spot, &mut commands);
+    let rocket = light_firework(rocket, &spot, &mut commands);
+    let carries = SoundDistanceFactor(ROCKET_SOUND_FACTOR);
+    commands.entity(rocket).insert(carries);
 }
 
 #[cfg(test)]
@@ -171,6 +180,15 @@ mod tests {
     }
 
     #[test]
+    fn the_rockets_are_heard_from_full_level_down_to_minus_20_db() {
+        use crate::plugins::animation_sounds::rolloff;
+        let db = |distance: f32| 20.0 * rolloff(distance * ROCKET_SOUND_FACTOR).log10();
+        assert_eq!(db(DISTANCE.start), 0.0);
+        let farthest = db(DISTANCE.end);
+        assert!((farthest + 20.0).abs() < 0.5, "{farthest}");
+    }
+
+    #[test]
     fn a_rocket_is_lit_around_the_player_at_his_height() {
         let mut app = App::new();
         app.init_resource::<Time>()
@@ -188,8 +206,11 @@ mod tests {
 
         let world = app.world_mut();
         // The rocket is the one thing here with a child: the place where it goes off.
-        let mut rockets = world.query_filtered::<&Transform, With<Children>>();
-        let spot = rockets.single(world).unwrap().translation;
+        let mut rockets =
+            world.query_filtered::<(&Transform, &SoundDistanceFactor), With<Children>>();
+        let (spot, carries) = rockets.single(world).unwrap();
+        assert_eq!(carries.0, ROCKET_SOUND_FACTOR);
+        let spot = spot.translation;
         assert_eq!(spot.y, player.y);
         let distance = Vec2::new(spot.x, spot.z).length();
         assert!(DISTANCE.contains(&distance), "{distance}");

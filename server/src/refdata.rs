@@ -34,7 +34,9 @@ use sro_textdata::optlevel::{Gifts, OptLevelTable};
 use sro_textdata::quotation::ItemQuotation;
 use sro_textdata::setitem::{SetItem, SetItems};
 use sro_textdata::shops::{ShopCurrency, ShopLayout, ShopTab, ShopTable};
-use sro_textdata::siegefortress::{BattleRankTable, ForgeWare, Fortress, FortressGuard};
+use sro_textdata::siegefortress::{
+    BattleRankTable, ForgeWare, Fortress, FortressCave, FortressGuard,
+};
 use sro_textdata::skilldata::{SkillData, SkillDataRow, Veil};
 use sro_textdata::spawn::SpawnTables;
 use sro_textdata::teleport::TeleportTable;
@@ -432,6 +434,10 @@ pub struct Stone {
     pub every_ms: u32,
 }
 
+/// In [`Area::whom`]: the guild of the flag or the structure that has the skill, without its
+/// union [F OpenVSRO, e404152d5].
+pub(crate) const OF_GUILD: i64 = 32;
+
 /// The monsters an attack hits besides its target, or the characters a heal is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
@@ -444,7 +450,7 @@ pub struct Area {
     /// What each of them takes of what the one before does, in percent.
     pub share: u32,
     /// Whom it takes in, by its bits: 1 the caster, 2 who is on its side, 4 its
-    /// party, 8 and 16 its enemies [F OpenVSRO, e404152d5].
+    /// party, 8 and 16 its enemies, [`OF_GUILD`] [F OpenVSRO, e404152d5].
     pub whom: i64,
 }
 
@@ -760,6 +766,7 @@ pub struct RefData {
     battle_ranks: BattleRankTable,
     forge_wares: Table<ForgeWare>,
     fortress_guards: Table<FortressGuard>,
+    fortress_caves: Table<FortressCave>,
     /// How what a guild puts into a fortress behaves, by the name of its kind ([`kind_name`]).
     guard_tactics: HashMap<String, Tactics>,
     /// The places for structures in them, in the order of `eventzonedata.txt`.
@@ -817,6 +824,7 @@ impl Default for RefData {
             battle_ranks: BattleRankTable::default(),
             forge_wares: Table::default(),
             fortress_guards: Table::default(),
+            fortress_caves: Table::default(),
             guard_tactics: HashMap::new(),
             siege_places: Vec::new(),
             arenas: HashMap::new(),
@@ -846,7 +854,8 @@ impl RefData {
     /// Every `characterdata*.txt`, `itemdata*.txt` and plain `skilldata_*.txt`
     /// under `textdata`, `npcpos.txt`, `siegefortress.txt`,
     /// `siegefortressbattlerank.txt`, `siegefortressitemforge.txt`,
-    /// `siegefortressguard.txt`, `levelgold.txt`, `leveldata.txt`, `refregion.txt`, `fmntidgroupmapdata.txt`,
+    /// `siegefortressguard.txt`, `refsiegedungeon.txt`, `levelgold.txt`, `leveldata.txt`,
+    /// `refregion.txt`, `fmntidgroupmapdata.txt`,
     /// `magicoption.txt`, the seven
     /// files of the stores ([`SHOP_FILES`]), the two of the item mall
     /// ([`MALL_FILES`]), the three of the teleporters
@@ -898,6 +907,9 @@ impl RefData {
                     .map_err(std::io::Error::other)?;
             } else if name == "siegefortressguard.txt" {
                 guards = decode_textdata(&std::fs::read(&path)?);
+            } else if name == "refsiegedungeon.txt" {
+                data.add_fortress_caves(&decode_textdata(&std::fs::read(&path)?))
+                    .map_err(std::io::Error::other)?;
             } else if name == "siegefortressitemforge.txt" {
                 data.add_forge_wares(&decode_textdata(&std::fs::read(&path)?))
                     .map_err(std::io::Error::other)?;
@@ -1594,7 +1606,7 @@ impl RefData {
         };
         let near = |a: Area| match a.shape {
             Shape::CircleAroundCaster | Shape::Circle if calms.is_some() => a.whom == 16,
-            Shape::CircleAroundCaster if lies => a.whom == 7,
+            Shape::CircleAroundCaster if lies => matches!(a.whom, 7 | OF_GUILD),
             Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
             Shape::Chain => matches!(a.whom, 4 | 5 | 7),
@@ -2109,6 +2121,18 @@ impl RefData {
         wares.find(|ware| (ware.fortress_id, ware.item) == (fortress_id, item))
     }
 
+    /// The caves of the fortresses, from `refsiegedungeon.txt`.
+    pub fn add_fortress_caves(&mut self, text: &str) -> Result<(), LoadError> {
+        self.fortress_caves = Table::parse(text)?;
+        Ok(())
+    }
+
+    /// The cave that the guild of the fortress may open.
+    pub(crate) fn fortress_cave(&self, fortress_id: u32) -> Option<&FortressCave> {
+        let mut rows = self.fortress_caves.rows().iter();
+        rows.find(|row| row.fortress_id == fortress_id)
+    }
+
     /// The guards that may stand in the fortresses, from `siegefortressguard.txt`, and how they
     /// behave, from `reftactics.tsv`, which names only the first level of a kind. The rows of
     /// characterdata come before ([`RefData::add_characters`]).
@@ -2146,6 +2170,31 @@ impl RefData {
         let its = rows.filter(|(_, row)| kind_name(row) == kind);
         its.map(|(model, row)| (row.level().unwrap_or(0), model))
             .collect()
+    }
+
+    /// The flag of a guild with the code name `code`, if it is one.
+    pub(crate) fn flag_named(&self, code: &str) -> Option<u32> {
+        let mut rows = self.characters.0.iter();
+        let (id, _) = rows.find(|(_, row)| {
+            row.guard_kind() == Some(GuardKind::Flag) && row.code_name().as_str() == code
+        })?;
+        u32::try_from(*id).ok()
+    }
+
+    /// The model of `level` that is of the kind `kind`.
+    pub(crate) fn of_kind(&self, kind: &str, level: u32) -> Option<u32> {
+        let mut rows = self.characters.0.iter();
+        let (id, _) = rows.find(|(_, row)| row.level() == Some(level) && kind_name(row) == kind)?;
+        u32::try_from(*id).ok()
+    }
+
+    /// The skill of the flag or the structure `ref_id` whose buff lies around it for its guild.
+    pub(crate) fn aura_of(&self, ref_id: u32) -> Option<u32> {
+        let mut skills = self.row(ref_id)?.default_skills();
+        skills.find(|skill| {
+            let area = self.buff(*skill).and_then(|buff| buff.area);
+            area.is_some_and(|area| area.whom == OF_GUILD)
+        })
     }
 
     /// The places in the fortresses for structures, from the tables of [`SIEGE_FILES`] in

@@ -102,6 +102,7 @@ fn a_trap_strikes_far_from_its_caster_while_he_lives() {
     world.add_skill_object(SkillObject {
         skill: 9432,
         caster: uid,
+        guild: None,
         position,
         ends,
         strikes_at: 0,

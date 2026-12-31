@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use super::sroptionset::{OptionRecord, OptionValue};
 use super::window_positions::WindowPositions;
 use crate::plugins::config::preset::QualityPreset;
+use crate::plugins::config::style::Style;
 
 /// One of the two graphics profiles the client stores (Graphic 1 / Graphic 2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +86,17 @@ impl Default for GraphicProfile {
             quality: BTreeMap::new(),
         }
     }
+}
+
+/// Which of the two graphics profiles is in force, and so which one the Video tab
+/// edits. The original keeps the same number in its option file, under id 9999
+/// [F OpenVSRO, e404152d5].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveProfile {
+    #[default]
+    Graphic1,
+    Graphic2,
 }
 
 /// The three camera view modes of the original's Camera options pane.
@@ -151,6 +163,8 @@ pub struct VideoOptions {
     pub graphic1: GraphicProfile,
     #[serde(default)]
     pub graphic2: GraphicProfile,
+    #[serde(default)]
+    pub active_profile: ActiveProfile,
     /// `isWindowMode` (id 2015) — windowed vs fullscreen, as a **session-only**
     /// override of `config.yaml`'s `window_settings.mode`.
     ///
@@ -184,6 +198,10 @@ pub struct VideoOptions {
     /// "next start" and this field has to survive one.
     #[serde(default)]
     pub preset_override: Option<QualityPreset>,
+    /// The Video pane's Style row (`style`), kept and applied like
+    /// [`preset_override`](Self::preset_override).
+    #[serde(default)]
+    pub style_override: Option<Style>,
 }
 
 impl Default for VideoOptions {
@@ -191,8 +209,27 @@ impl Default for VideoOptions {
         Self {
             graphic1: GraphicProfile::default(),
             graphic2: GraphicProfile::default(),
+            active_profile: ActiveProfile::default(),
             window_mode_override: None,
             preset_override: None,
+            style_override: None,
+        }
+    }
+}
+
+impl VideoOptions {
+    /// The values of the profile in force.
+    pub fn bank(&self) -> &GraphicProfile {
+        match self.active_profile {
+            ActiveProfile::Graphic1 => &self.graphic1,
+            ActiveProfile::Graphic2 => &self.graphic2,
+        }
+    }
+
+    pub fn bank_mut(&mut self) -> &mut GraphicProfile {
+        match self.active_profile {
+            ActiveProfile::Graphic1 => &mut self.graphic1,
+            ActiveProfile::Graphic2 => &mut self.graphic2,
         }
     }
 }
@@ -274,7 +311,7 @@ impl AudioOptions {
     /// That distinction is what makes the audio group live (#647): a track
     /// that was never spawned because BGM happened to be off at scene entry
     /// cannot start playing when the user turns BGM on, whereas a paused sink
-    /// can (`apply_background_music_options`).
+    /// can (`plugins::audio_events::follow_sound_pane`).
     pub fn bgm_playback_settings(&self) -> PlaybackSettings {
         PlaybackSettings {
             paused: !self.bgm_enabled,
@@ -762,6 +799,7 @@ mod tests {
         o.audio.bgm_volume = 33;
         o.keymap.bindings.insert(3001, 0x42);
         o.gameplay.toggles.insert(2001, false);
+        o.video.active_profile = ActiveProfile::Graphic2;
         let yaml = serde_yaml::to_string(&o).expect("serialize");
         let back: GameOptions = serde_yaml::from_str(&yaml).expect("deserialize");
         assert_eq!(o, back);

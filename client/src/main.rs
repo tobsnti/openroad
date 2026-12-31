@@ -1,7 +1,7 @@
 use std::env;
 
 use crate::assets::SroAssetStructsPlugin;
-use crate::plugins::assets::sro::SroAssetPlugin;
+use crate::plugins::assets::sro::{pk2_dir, SroAssetPlugin};
 use crate::plugins::config::ConfigPlugin;
 use crate::plugins::cursor::CursorPlugin;
 use crate::plugins::dev::DevPlugin;
@@ -14,6 +14,7 @@ use bevy::render::render_asset::RenderAssetBytesPerFrame;
 use bevy_brp_extras::BrpExtrasPlugin;
 use bevy_egui::{EguiGlobalSettings, EguiPlugin, UiRenderOrder};
 use bevy_inspector_egui::quick::StateInspectorPlugin;
+use bevy_pk2::Pk2Key;
 use bevy_tweening::TweeningPlugin;
 
 #[cfg(test)]
@@ -28,6 +29,7 @@ mod net;
 mod netcheck;
 mod plugins;
 mod scenes;
+mod start_error;
 mod util;
 
 /// Per-frame GPU upload budget (textures + meshes), see the
@@ -262,6 +264,8 @@ fn add_client_plugins(app: &mut App, dev_tools: bool, diagnostics: bool) {
                 // the other half of event sound: handles addressed by
                 // `effectsound.txt` rather than by a model's palette
                 plugins::audio_events::AudioEventsPlugin,
+                // `audio.in_background`
+                plugins::background_sound::BackgroundSoundPlugin,
                 // a replaced music track fades out before the next one starts
                 plugins::music_fade::MusicFadePlugin,
             ),
@@ -418,20 +422,25 @@ fn main() {
     // Loaded before the App is built: plugin registration below is decided by
     // config values (`dev_tools`, network), and NetworkPlugin reads the
     // resource during Plugin::build.
-    // Read before the config, because the saved Graphics Preset row decides
-    // which preset layer goes *under* config.yaml while it is parsed.
+    // Read before the config, because the saved Style and Graphics Preset rows
+    // decide which layers go *under* config.yaml while it is parsed.
     let saved_options = plugins::settings::persistence::read_user_settings();
     let mut config = plugins::config::ClientConfig::load(
         saved_options
             .as_ref()
-            .and_then(|options| options.video.preset_override),
-    );
+            .map(|options| plugins::config::SavedLayers {
+                style: options.video.style_override,
+                preset: options.video.preset_override,
+            })
+            .unwrap_or_default(),
+    )
+    .unwrap_or_else(|error| start_error::leave(error));
     // The options window's saved graphics rows outrank config.yaml (as the
     // original's options file does), and some are read only while the app is
     // built (the sampler, the sheen materials): lay them over it now, not on
     // the first frame.
     if let Some(options) = &saved_options {
-        plugins::options_video::overlay_saved_rows(&options.video.graphic1, &mut config);
+        plugins::options_video::overlay_saved_rows(options.video.bank(), &mut config);
     }
 
     // Headless net-check mode: drive the full network roundtrip with no window
@@ -440,6 +449,9 @@ fn main() {
         netcheck::run_headless(config);
         return;
     }
+
+    let sro_assets = SroAssetPlugin::open(&pk2_dir(), Pk2Key::resolve())
+        .unwrap_or_else(|error| start_error::leave(error));
 
     // `world_debug` is a renderer-floor benchmark, not a normal game scene.
     // Starting it through SceneManagerPlugin still registers the rest of the
@@ -452,7 +464,7 @@ fn main() {
         .is_some_and(|scene| scene.eq_ignore_ascii_case("world_debug"))
         || (scene_override.is_none() && config.scenes.startup.eq_ignore_ascii_case("world_debug"));
     if run_terrain_benchmark {
-        scenes::world_debug_scene::run_terrain_benchmark(config, assets_dir);
+        scenes::world_debug_scene::run_terrain_benchmark(config, sro_assets, assets_dir);
         return;
     }
 
@@ -492,7 +504,7 @@ fn main() {
         .insert_resource(plugins::config::division::DivisionInfo::load_or_fallback())
         .insert_resource(material_defaults)
         .add_plugins((
-            SroAssetPlugin,
+            sro_assets,
             engine
                 // Nothing in the client reads gamepads, yet gilrs would poll
                 // every one each frame. (`GltfPlugin` is just as unused but

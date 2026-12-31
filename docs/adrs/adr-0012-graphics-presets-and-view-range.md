@@ -118,3 +118,15 @@ when the environment profiles pull the fog in to 800-1200.
   a miss falls back to the device-type rule, and the log names the rule that fired.
 - `OPENROAD_HOST_CORES` and `OPENROAD_HOST_MEMORY_GIB` override what `auto` reads,
   the way `OPENROAD_GPU_BASELINE` emulates the GPU floor.
+
+## Amendment (2026-12-31): the look is a layer of its own
+
+- **`style: modern | original`** at the top of `config.yaml` says how the client looks;
+  the preset keeps saying what the machine can carry. A style is a compiled-in YAML layer
+  like a preset (`config/styles/`), and both styles set the same keys.
+- **The order decides a shared key.** `modern` lies under the preset, which may switch off
+  an effect that costs too much. `original` lies over the preset, because it only takes
+  additions away. `config.yaml` and the saved rows win over both.
+- A preset therefore names a look key only as a veto: the original's value, or the cheaper
+  step of the slope sampling. `config/style.rs` holds this as tests, and also the look of
+  `modern` on every preset, which is the look from before the styles.

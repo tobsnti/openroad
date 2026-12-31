@@ -75,7 +75,10 @@ pub(super) fn extract_model(
             color_factor,
         });
     }
-    Some(FoliageModel { parts })
+    Some(FoliageModel {
+        parts,
+        texture_mean: Vec3::ONE,
+    })
 }
 
 /// The shared double-sided clone of a `.bmt` labeled Masked material, plus

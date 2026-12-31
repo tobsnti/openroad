@@ -11,9 +11,9 @@
 //! overrides everything below, and importing a `.dat` is the only way to learn
 //! what *that* player uses.
 //!
-//! The defaults below are the shipped ones: every binding carries its
-//! `SROptionSet.dat` id and VK code, and the six actions that stay `None` are
-//! stored there as VK `0x00`, i.e. they ship unbound.
+//! The defaults below are the shipped ones, but for `KeyTargetEnemy`: every binding
+//! carries its `SROptionSet.dat` id and VK code, and the five actions that stay `None`
+//! are stored there as VK `0x00`, i.e. they ship unbound.
 //!
 //! A second source agrees with the option stream:
 //! `Media/server_dep/silkroad/textdata/textuisystem.txt` prints fourteen of the
@@ -40,7 +40,7 @@
 //! * `Option ( ESC )` (L2265), `System ( Esc )` (L2274) and `Stall network ( F )`
 //!   (L2272) name no `OptionSet.csv` action, so there is nothing to bind them to.
 //! * Six actions (3029-3032 `KeyTarget*`, 3034/3035 `KeyHide*`) ship unbound: the
-//!   `.dat` stores VK `0x00` for them.
+//!   `.dat` stores VK `0x00` for them. The first has a default of our own.
 //!
 //! **Three COS defaults come from the same kind of text**: the original prints
 //! its own bindings inside the button captions in `textuisystem.txt` —
@@ -104,7 +104,7 @@ pub struct KeyAction {
 pub const KEY_ACTIONS: [KeyAction; 32] = [
     // Every default below is a byte out of `SROptionSet.dat`, cited per entry as
     // `id NNNN = 0xVV`. Fifteen of them also appear in the textuisystem
-    // L2250-2274 literals, so those citations are kept alongside. The six
+    // L2250-2274 literals, so those citations are kept alongside. The five
     // actions with no `default_key` store VK `0x00`: shipped unbound.
     KeyAction {
         id: 3001,
@@ -177,9 +177,8 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
         // a full hwan gauge, pressing TAB in the world sends `c2s 0x70A7` with
         // the single action byte `01` — three presses, three frames; with the
         // gauge at 0 the same three presses send nothing. The binary agrees:
-        // `sro_client.exe@0x778ac0` is the handler for key code `0x09` (TAB),
-        // it gates on `cmp byte [character+0x886], 5` and its only call is the
-        // 0x70A7 builder at `0x81e690`. `textuisystem.txt` prints no letter for
+        // its handler for key code `0x09` (TAB) checks for a full gauge and
+        // calls only the 0x70A7 builder. `textuisystem.txt` prints no letter for
         // this action, so the client's own behaviour is the evidence.
         default_key: Some(KeyCode::Tab),
     },
@@ -302,8 +301,10 @@ pub const KEY_ACTIONS: [KeyAction; 32] = [
         id: 3029,
         name: "KeyTargetEnemy",
         caption: "UIIT_STT_ENEMYUSER_SELECT_KEY",
-        // SROptionSet.dat id 3029 = 0x00 = unbound.
-        default_key: None,
+        // **Ours.** SROptionSet.dat id 3029 = 0x00 = unbound: a key nobody has is a key
+        // nobody finds. `D` is free in the original and lies next to the hand on the
+        // digits.
+        default_key: Some(KeyCode::KeyD),
     },
     KeyAction {
         id: 3030,
@@ -356,6 +357,8 @@ pub const KEY_CHARACTER: u16 = 3001;
 pub const KEY_COS_INFO: u16 = 3016;
 /// Uses the mouse's quickslot, the one left of the bar (`hud::underbar::keys`).
 pub const KEY_MOUSE_QUICK_SLOT: u16 = 3013;
+/// Selects the next enemy (`hud::next_target`). Ships unbound; the `D` is ours.
+pub const KEY_TARGET_ENEMY: u16 = 3029;
 /// Selects the last target again (`hud::shortcuts`). Ships unbound.
 pub const KEY_TARGET_RECENT: u16 = 3030;
 /// Turns the camera to the target (`hud::shortcuts`). Ships unbound.
@@ -410,7 +413,7 @@ pub const KEY_COMMUNITY: u16 = 3007;
 pub const KEY_HELP: u16 = 3011;
 /// Sits down or stands up, as the action panel's sit/stand slot does.
 pub const KEY_SIT_STAND: u16 = 3014;
-/// Orders the nearest item in reach (`hud::shortcuts`).
+/// Picks up what lies around (`hud::gather`).
 pub const KEY_AUTO_PICKUP: u16 = 3015;
 /// Opens the chat input addressed to the last whisper's sender.
 pub const KEY_REPLY_WHISPER: u16 = 3023;
@@ -868,20 +871,20 @@ pub(crate) mod tests {
     /// The shipped keymap: 26 of the 32 actions carry a binding and exactly 6
     /// do not. Both halves come from the `SROptionSet.dat` KeyMap block — the
     /// unbound six are stored there as VK `0x00`, so "unbound" is a value the
-    /// file states, not a gap we left.
+    /// file states, not a gap we left. One of the six has a default of our own.
     #[test]
-    fn the_keymap_binds_26_actions_and_leaves_6_unbound() {
+    fn the_keymap_binds_27_actions_and_leaves_5_unbound() {
         let opts = GameOptions::default();
         let bound = KEY_ACTIONS
             .iter()
             .filter(|a| opts.key_for(a.id).is_some())
             .count();
-        assert_eq!(bound, 26);
-        assert_eq!(KEY_ACTIONS.len() - bound, 6);
+        assert_eq!(bound, 27);
+        assert_eq!(KEY_ACTIONS.len() - bound, 5);
 
-        // The six the file stores as 0 — the four target keys, hide-friends,
+        // Of the six the file stores as 0, those left: three target keys, hide-friends,
         // hide-enemies. These are the data saying "unbound".
-        for id in [3029u16, 3030, 3031, 3032, 3034, 3035] {
+        for id in [3030u16, 3031, 3032, 3034, 3035] {
             assert_eq!(opts.key_for(id), None, "{id} is 0 in SROptionSet.dat");
         }
     }
@@ -890,9 +893,9 @@ pub(crate) mod tests {
     /// *behaviour*, not only by the option byte: the original client sends
     /// `c2s 0x70A7 01` when TAB is pressed with a full gauge (measured
     /// 2026-10-02 through a capturing proxy, three presses -> three frames),
-    /// and `sro_client.exe@0x778ac0` — the handler for key code `0x09` — is
-    /// what calls the 0x70A7 builder. Pinned so a later "no evidence for this
-    /// one" sweep does not silently unbind it.
+    /// and the original's handler for key code `0x09` is what calls the 0x70A7
+    /// builder. Pinned so a later "no evidence for this one" sweep does not
+    /// silently unbind it.
     #[test]
     fn the_berserk_key_defaults_to_the_original_s_tab() {
         let opts = GameOptions::default();
@@ -1025,17 +1028,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// The six actions the original itself leaves unbound. Same two files, same
-    /// read: their stored VK is `0x00`, which is not a key — so openroad must
-    /// not invent one either.
+    /// Five of the six actions the original itself leaves unbound. Same two files,
+    /// same read: their stored VK is `0x00`, which is not a key. The sixth,
+    /// `KeyTargetEnemy`, has a default of our own.
     ///
     /// Positive control on the same read path: id 3033 `KeyAcademy` comes out
     /// of that same `.dat` block with `0x4C`, so a table that had lost its
     /// bindings wholesale would fail here instead of passing this test.
     #[test]
-    fn the_six_actions_with_vk_zero_stay_unbound() {
-        const UNBOUND: [(u16, &str); 6] = [
-            (3029, "KeyTargetEnemy"),
+    fn five_actions_with_vk_zero_stay_unbound() {
+        const UNBOUND: [(u16, &str); 5] = [
             (3030, "KeyTargetRecent"),
             (3031, "KeyTargetSupport"),
             (3032, "KeyTargetSee"),

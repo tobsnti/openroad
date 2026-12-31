@@ -15,7 +15,7 @@ use serde::Deserialize;
 use crate::assets::m::block_splat_material::TerrainSlopeSampling;
 use crate::plugins::map::water_hq_material::DEFAULT_SHORE_FADE;
 
-/// The two lighting modes the client can run, mutually exclusive — see
+/// The lighting modes the client can run, mutually exclusive — see
 /// [`crate::plugins::environment::EnvironmentSettings`] (the live/hotkey
 /// half) and `plugins::environment::apply_render_mode` (what each mode
 /// actually switches: the Sun's directional light + shadow maps, the terrain
@@ -32,6 +32,23 @@ pub enum RenderMode {
     /// Dynamic cascaded shadows + PBR directional lighting over the terrain
     /// (lightmap off).
     Pbr,
+    /// The baked light of `Vanilla`, and shadow maps for the characters alone.
+    /// The Sun gives no light of its own; it stands where the baked shadows
+    /// say it does, so both fall the same way.
+    Hybrid,
+}
+
+impl RenderMode {
+    /// Whether the light the world was baked with is shown: the ground's
+    /// lightmap and the light pictures of the buildings.
+    pub fn baked(self) -> bool {
+        self != Self::Pbr
+    }
+
+    /// Whether the Sun may render shadow maps (`graphics.shadows.enabled`).
+    pub fn casts_shadows(self) -> bool {
+        self != Self::Vanilla
+    }
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -51,7 +68,7 @@ pub struct GraphicsSettings {
     pub sheen: SheenGraphicsSettings,
     #[serde(default)]
     pub rim: RimGraphicsSettings,
-    /// Vanilla vs. PBR lighting — see [`RenderMode`].
+    /// Baked, dynamic or mixed lighting — see [`RenderMode`].
     #[serde(default)]
     pub render_mode: RenderMode,
     #[serde(default)]
@@ -80,12 +97,15 @@ pub struct GraphicsSettings {
     pub animation_lod: AnimationLodSettings,
     #[serde(default)]
     pub msaa: MsaaSamples,
-    /// FXAA post pass on the window cameras — see [`FxaaSetting`].
+    /// The pass that smooths edges on the window cameras — see [`EdgeSmoothing`].
     #[serde(default)]
-    pub fxaa: FxaaSetting,
-    /// Contrast-adaptive sharpening behind FXAA — see [`Sharpening`].
+    pub edge_smoothing: EdgeSmoothing,
+    /// Contrast-adaptive sharpening behind it — see [`Sharpening`].
     #[serde(default)]
     pub sharpening: Sharpening,
+    /// Brightness, contrast and saturation of the world — see [`PictureSettings`].
+    #[serde(default)]
+    pub picture: PictureSettings,
     /// Mip levels dropped from world textures — see [`TextureDetail`].
     #[serde(default)]
     pub texture_detail: TextureDetail,
@@ -106,7 +126,7 @@ pub struct GraphicsSettings {
     ///
     /// Not transcribed from the original, which had no such parameter: a
     /// deliberate addition under ADR-0009, so the number is a free choice and
-    /// is anchored rather than measured — the presets use 10, about half the
+    /// is anchored rather than measured — the modern style uses 10, about half the
     /// height of an unscaled ~19-unit character
     /// (`scenes/intro_v2/character_select.rs:110`), which is the scale effect
     /// plates are authored at. Whether that is the *best* band needs a
@@ -689,7 +709,7 @@ impl Anisotropy {
 /// (`graphics.sharpening`), 0.0 (off) to 1.0.
 ///
 /// The pass exists because the two cheapest quality levers this client has
-/// both pay in sharpness: [`FxaaSetting`] smooths edges by blurring them, and
+/// both pay in sharpness: [`EdgeSmoothing`] smooths edges by blurring them, and
 /// [`RenderScale`] below 1.0 renders fewer pixels than the window shows. CAS
 /// raises local contrast where there is detail and leaves flat areas alone,
 /// which is what the pairing was built for — see
@@ -739,23 +759,80 @@ impl Sharpening {
     }
 }
 
-/// Whether the window cameras run Bevy's FXAA post pass (`graphics.fxaa`).
+/// `graphics.picture`: the player's own brightness, contrast and saturation of the world, not
+/// of the windows and the HUD. 1.0 each is neutral, the default of every preset and style, and
+/// costs nothing (`camera::picture`). Applies live.
 ///
-/// It is a full-screen pass, about 1 ms at 1920x1080 on an integrated GPU
-/// (`docs/perf-remote.md`), and the only edge smoothing left once MSAA is
-/// off. On by default, as it always was. The low preset turns it off: on a
-/// DX10-class card a full-screen pass costs proportionally more, and that
-/// preset also renders below window resolution, where the upscale softens
-/// edges anyway. A newtype so the derived `GraphicsSettings::default()`
-/// agrees with the serde default.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(transparent)]
-pub struct FxaaSetting(pub bool);
+/// The original has only its brightness steps, so contrast and saturation are a deliberate
+/// addition (ADR 0009): displays and eyes differ.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(default)]
+pub struct PictureSettings {
+    /// Factor on the shown colour.
+    pub brightness: f32,
+    /// Factor on the distance from middle grey.
+    pub contrast: f32,
+    /// 0 would be grey; above 1 the colours get stronger.
+    pub saturation: f32,
+}
 
-impl Default for FxaaSetting {
+impl Default for PictureSettings {
     fn default() -> Self {
-        Self(true)
+        Self {
+            brightness: 1.0,
+            contrast: 1.0,
+            saturation: 1.0,
+        }
     }
+}
+
+impl PictureSettings {
+    /// Half to one and a half: the game stays recognisable at both ends, whatever the other two
+    /// values are.
+    pub const MIN: f32 = 0.5;
+    pub const MAX: f32 = 1.5;
+
+    /// The values in effect: one outside the range clamps into it, one that is no number is
+    /// neutral, both with a warning.
+    pub fn usable(self) -> Self {
+        Self {
+            brightness: Self::usable_value("brightness", self.brightness),
+            contrast: Self::usable_value("contrast", self.contrast),
+            saturation: Self::usable_value("saturation", self.saturation),
+        }
+    }
+
+    fn usable_value(key: &str, value: f32) -> f32 {
+        let usable = if value.is_finite() {
+            value.clamp(Self::MIN, Self::MAX)
+        } else {
+            1.0
+        };
+        if usable != value {
+            bevy::log::warn_once!("graphics.picture.{key}: {value} is not usable; using {usable}");
+        }
+        usable
+    }
+}
+
+/// The post pass that smooths edges on the window cameras
+/// (`graphics.edge_smoothing`), the only smoothing left once MSAA is off.
+///
+/// One key for both passes, because running one behind the other would blur
+/// twice. The low presets turn it off: on a DX10-class card a full-screen pass
+/// costs proportionally more, and their upscale softens edges anyway. With
+/// `graphics.msaa` above 1 the pass still runs, on the resolved image.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeSmoothing {
+    Off,
+    /// One full-screen pass, about 1 ms at 1920x1080 on an integrated GPU
+    /// (`docs/perf-remote.md`). It blurs fine texture along with the edges.
+    #[default]
+    Fxaa,
+    /// Three passes that find the edges first and blend only along those: smoother
+    /// lines and sharper textures, at a higher cost.
+    Smaa,
 }
 
 /// Whether the GPU sorts and culls the meshes and writes its own draw calls
@@ -1283,9 +1360,9 @@ pub struct FoliageSettings {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct FoliageTintSettings {
-    /// 0..1: how much of the underlying tile's average color tints pack
-    /// tufts. The photoreal pack cards are neutral-colored scans; 1.0
-    /// grounds them fully in the local terrain palette.
+    /// 0..1: how far pack tufts take on the underlying tile's average color.
+    /// The cards are green scans, so their own mean color is divided out
+    /// first: at 1.0 a tuft's mean color is the tile's.
     pub tile_blend_pack: f32,
     /// Same for native grass — subtle by default, its textures are already
     /// SRO-authored to match the tiles they were placed on. 0.0 = faithful.
@@ -1349,14 +1426,15 @@ impl Default for PackFoliageSettings {
     }
 }
 
-/// Dynamic sun shadows via Bevy's cascaded shadow maps, **PBR mode only**
+/// Dynamic sun shadows via Bevy's cascaded shadow maps, in the PBR mode from
+/// everything and in the hybrid mode from the characters, never in vanilla
 /// (`RenderMode::Vanilla` disables the Sun's shadow maps entirely — gap #9 in
 /// `docs/rendering-mobile-shader-comparison.md`; acceptance per backlog
 /// EP-28.10 is a measured `make perf` budget). Besides its baked terrain
 /// lightmap, the original has a shadow row with three steps: no shadow,
 /// shadows simplified to circles, and detailed ones (`UIIT_STT_NONE`,
 /// `_CIRCLE` and `_DETAIL` in `textuisystem.txt`). `circle` and `enabled` give
-/// the same three: both off, `circle` alone, and both on, where in PBR mode
+/// the same three: both off, `circle` alone, and both on, where outside vanilla
 /// the Sun's shadow maps replace the circles. The render-debug panel's
 /// `enable_shadows` toggles the shadow maps live on top of `enabled`, still
 /// PBR-mode only.
@@ -1368,12 +1446,12 @@ pub struct ShadowSettings {
     /// player (`plugins::shadow_circle`), drawn while no light casts shadow
     /// maps. On by default, as in the original [F OpenVSRO, 4999d7a2b].
     pub circle: bool,
-    /// Shadow cascade count, **PBR mode only**. Bevy's default 4 over a huge
+    /// Shadow cascade count, not in vanilla mode. Bevy's default 4 over a huge
     /// range re-renders all loaded terrain/objects several times per frame;
     /// few short cascades keep the cost bounded.
     pub cascades: usize,
     /// How far past the character the Sun's shadows reach, in world units,
-    /// **PBR mode only**; the cascades follow the zoom (`map::sun_shadow`).
+    /// not in vanilla mode; the cascades follow the zoom (`map::sun_shadow`).
     /// Bevy cuts the last cascade off on a hard straight line with no fade,
     /// so this is also where that line crosses the ground: at the start view
     /// 240 puts it a quarter of the way down the picture, well above the
@@ -1461,8 +1539,8 @@ pub enum TerrainPipeline {
 impl TerrainGraphicsSettings {
     /// `render_mode` comes from the sibling [`GraphicsSettings::render_mode`]
     /// field, not `self` — it decides the terrain shader's lighting model:
-    /// `Vanilla` → fully baked (`albedo × lightmap`), `Pbr` → dynamic PBR sun
-    /// + ambient over the baked lightmap.
+    /// `Vanilla` and `Hybrid` → fully baked (`albedo × lightmap`), `Pbr` →
+    /// dynamic PBR sun + ambient, without the lightmap.
     pub fn to_render_params(
         &self,
         render_mode: RenderMode,
@@ -1471,11 +1549,12 @@ impl TerrainGraphicsSettings {
         TerrainRenderParams {
             lightmap_flip_v: self.lightmap_flip_v,
             slope_sampling: self.slope_sampling,
-            lighting_mode: match render_mode {
-                RenderMode::Vanilla => TerrainLightingMode::Baked,
-                RenderMode::Pbr => TerrainLightingMode::Dynamic,
+            lighting_mode: if render_mode.baked() {
+                TerrainLightingMode::Baked
+            } else {
+                TerrainLightingMode::Dynamic
             },
-            lightmap_enabled: render_mode == RenderMode::Vanilla,
+            lightmap_enabled: render_mode.baked(),
             // splat 24/32 repeat factors are a calibration in progress
             // (render-debug sliders), not a config concern
             ..TerrainRenderParams::default()
@@ -1675,28 +1754,6 @@ impl BloomSettings {
 mod gpu_option_tests {
     use super::*;
 
-    /// The tiers have to stay ordered in work, and `low` has to stay off:
-    /// it is the preset `auto` picks for a GL-baseline GPU, where two extra
-    /// texture samples per steep fragment are the last thing wanted.
-    #[test]
-    fn slope_sampling_is_off_by_default_and_rises_with_the_tier() {
-        use crate::plugins::config::preset::QualityPreset;
-        let empty: GraphicsSettings = serde_yaml::from_str("{}").unwrap();
-        assert_eq!(empty.terrain.slope_sampling, TerrainSlopeSampling::Off);
-
-        let tier = |preset: QualityPreset| -> TerrainSlopeSampling {
-            let yaml = preset.layer().expect("concrete tiers have a layer");
-            let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
-            let graphics: GraphicsSettings =
-                serde_yaml::from_value(value.as_mapping().unwrap()["graphics"].clone()).unwrap();
-            graphics.terrain.slope_sampling
-        };
-        assert_eq!(tier(QualityPreset::Low), TerrainSlopeSampling::Off);
-        assert_eq!(tier(QualityPreset::Medium), TerrainSlopeSampling::Blend);
-        assert_eq!(tier(QualityPreset::High), TerrainSlopeSampling::Full);
-        assert_eq!(tier(QualityPreset::Ultra), TerrainSlopeSampling::Full);
-    }
-
     /// The key reaches the GPU: `to_render_params` is the only path from this
     /// config to `terrain_params[2].w`.
     #[test]
@@ -1705,6 +1762,15 @@ mod gpu_option_tests {
             serde_yaml::from_str("slope_sampling: full").unwrap();
         let params = settings.to_render_params(RenderMode::Vanilla);
         assert_eq!(params.slope_sampling, TerrainSlopeSampling::Full);
+    }
+
+    #[test]
+    fn the_hybrid_ground_is_lit_as_in_vanilla() {
+        let graphics: GraphicsSettings = serde_yaml::from_str("render_mode: hybrid").unwrap();
+        assert_eq!(graphics.render_mode, RenderMode::Hybrid);
+        let params = |mode| graphics.terrain.to_render_params(mode);
+        assert!(params(RenderMode::Hybrid) == params(RenderMode::Vanilla));
+        assert!(params(RenderMode::Hybrid) != params(RenderMode::Pbr));
     }
 
     #[test]
@@ -1731,6 +1797,40 @@ mod gpu_option_tests {
         assert_eq!(read("{}"), GraphicsSettings::default().indirect_drawing);
         assert!(read("indirect_drawing: true").0);
         assert!(!read("indirect_drawing: false").0);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn an_absent_key_is_neutral_and_one_key_leaves_the_others() {
+        let neutral = PictureSettings::default();
+        let empty: GraphicsSettings = serde_yaml::from_str("{}").unwrap();
+        assert_eq!(empty.picture, neutral);
+        assert_eq!(GraphicsSettings::default().picture, neutral);
+        let set: GraphicsSettings = serde_yaml::from_str("picture: {contrast: 1.2}").unwrap();
+        let expected = PictureSettings {
+            contrast: 1.2,
+            ..neutral
+        };
+        assert_eq!(set.picture, expected);
+    }
+
+    #[test]
+    fn unusable_values_are_limited() {
+        let picture = PictureSettings {
+            brightness: 0.0,
+            contrast: 9.0,
+            saturation: f32::NAN,
+        };
+        let expected = PictureSettings {
+            brightness: PictureSettings::MIN,
+            contrast: PictureSettings::MAX,
+            saturation: 1.0,
+        };
+        assert_eq!(picture.usable(), expected);
     }
 }
 

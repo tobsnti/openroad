@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use bevy::time::common_conditions::on_timer;
 
 use crate::core::keys::KeyAppExt;
+use crate::plugins::camera::CameraLayers;
 use crate::plugins::cursor::pointer_over_ui;
 
 /// Self-registration for the inventory window (#558). The HUD registry holds one line per
@@ -81,7 +82,10 @@ impl Plugin for InventoryPlugin {
                         tooltip::refresh_tooltip,
                         tooltip::position_tooltip,
                         paperdoll::maintain_paperdoll_clone,
-                        paperdoll::tag_paperdoll_meshes,
+                        paperdoll::tag_meshes::<
+                            paperdoll::PaperDollClone,
+                            { CameraLayers::PaperDoll as usize },
+                        >,
                         paperdoll::aim_paperdoll_camera,
                         (
                             paperdoll::update_paperdoll_activity,
@@ -106,6 +110,7 @@ impl Plugin for InventoryPlugin {
                         model::run_times.run_if(on_timer(Duration::from_secs(1))),
                         paperdoll::turn_paperdoll,
                         wear::flash_repaired,
+                        wear::wear_from_quickslot,
                         split::sync_split_modal,
                         split::watch_split_modal,
                     ),

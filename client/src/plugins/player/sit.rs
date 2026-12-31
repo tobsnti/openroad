@@ -29,6 +29,7 @@ use super::{
 };
 use crate::commands::AnimationLibrary;
 use crate::core::animation::Act;
+use crate::core::chat::{Case, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::combat::{AttackOrder, PickupOrder};
 use crate::plugins::net::entities::NetworkEntities;
@@ -126,6 +127,20 @@ pub(super) fn on_motion_update(
         if let Some(posture) = Posture::told(now, sits) {
             commands.entity(character).try_insert(posture);
         }
+    }
+}
+
+/// `UIIT_STT_CHAT_COMMAND_SITDOWN`, textuisystem L670. It does what the action
+/// "Sit/Stand" does, so it gets one that sits up again.
+pub(crate) const SIT_COMMAND: ChatCommand = ChatCommand {
+    words: &["/SitDown"],
+    case: Case::Exact,
+};
+
+/// `/SitDown` typed in the chat.
+pub(crate) fn sit_by_chat(mut used: MessageReader<ChatCommandUsed>, out: NetOut) {
+    for _ in used.read().filter(|used| SIT_COMMAND.owns(used)) {
+        out.send(CharacterActionRequest::sit_stand());
     }
 }
 

@@ -35,6 +35,7 @@ impl Plugin for SettingsPlugin {
             // window's baseline stands, so Cancel undoes it
             // (`persistence::ImportOriginalSettings`).
             .add_message::<persistence::ImportOriginalSettings>()
+            .add_message::<window_positions::ResetWindowPlaces>()
             // Chained: the import is a migration *onto* the player's own file,
             // so it has to see what that file loaded and then overwrite it —
             // running the two in an unspecified order would make the result

@@ -139,7 +139,7 @@ fn wire_slot(state: &StorageState, cell: usize) -> u8 {
 #[allow(clippy::too_many_arguments)]
 pub fn sync_storage_window(
     state: Res<StorageState>,
-    existing: Query<(Entity, &Node), With<StorageWindowRoot>>,
+    existing: Query<Entity, With<StorageWindowRoot>>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
     asset_server: Res<AssetServer>,
@@ -151,10 +151,7 @@ pub fn sync_storage_window(
     if !state.is_changed() {
         return;
     }
-    // page flips + applied acks rebuild the window — keep a dragged position
-    let mut anchor = None;
-    for (entity, node) in existing.iter() {
-        anchor = game_window::anchor_of(node);
+    for entity in &existing {
         commands.entity(entity).insert(StorageClosing);
     }
     if state.session.is_none() {
@@ -173,15 +170,14 @@ pub fn sync_storage_window(
         camera,
         ui_strings.get_or("UIIT_STT_STORAGEROOM", "Storage"),
         (CONTENT_W, CONTENT_H),
-        anchor.unwrap_or_default(),
+        default(),
         s,
     );
-    commands
-        .entity(window.root)
-        .insert((StorageWindowRoot, PersistedWindow(WndPosSlot::StorageRoom)));
-    if anchor.is_none() {
-        commands.entity(window.root).insert(Stand::LeftMiddle);
-    }
+    commands.entity(window.root).insert((
+        StorageWindowRoot,
+        PersistedWindow(WndPosSlot::StorageRoom),
+        Stand::LeftMiddle,
+    ));
     commands
         .entity(window.expect_close_button())
         .observe(on_close_button);

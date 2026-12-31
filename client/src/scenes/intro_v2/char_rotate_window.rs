@@ -3,10 +3,8 @@
 //! `pscharactercreate_europe.txt` (the China file has the same section). Its
 //! frame `GDR_STA_ROTATE` stands in the screen's section at `0,0`; our
 //! `or_charcreate.txt` brings it in. The buttons write
-//! [`CharCreatePreviewView`]; [`apply_preview_view`] turns the preview,
-//! moves the camera and swaps the zoom button's faces.
-//!
-//! [`apply_preview_view`]: super::character_create::apply_preview_view
+//! [`CharCreatePreviewView`], which the character and its camera follow
+//! (`char_preview`).
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
@@ -18,7 +16,7 @@ use sro_ui::windows::WindowRoot;
 use crate::plugins::ui_v2::style::{ButtonSound, ImageButtonStyle};
 
 use super::assets::IntroV2Assets;
-use super::character_create::{CharCreatePreviewView, PREVIEW_ROTATE_STEP};
+use super::char_preview::CharCreatePreviewView;
 
 /// The controls of section `Rotate`, by their NAME.
 const LEFT: &str = "GDR_BTN_LROTATE";
@@ -41,16 +39,14 @@ impl WindowSpec for CharRotateWindow {
         section: "Rotate",
     };
     const PLACES: Option<&'static str> = Some("or_charcreate.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(1.0, super::chrome::LOWER_BAR);
     type Zustand = CharRotate;
 
     fn bind(_: &CharRotate, _: &mut Bind) {}
 }
 
-/// The zoom button's other faces; [`apply_preview_view`] swaps them with the
-/// shown ones when the zoom changes.
-///
-/// [`apply_preview_view`]: super::character_create::apply_preview_view
+/// The zoom button's other faces; [`show_zoom_face`] swaps them with the shown
+/// ones when the zoom changes.
 #[derive(Component)]
 pub struct ZoomFaces {
     pub other: ImageButtonStyle,
@@ -79,9 +75,9 @@ pub fn wire_char_rotate(
             continue;
         }
         let mut control = commands.entity(entity);
-        let step = match ctl.0.key.0.as_str() {
-            LEFT => -PREVIEW_ROTATE_STEP,
-            RIGHT => PREVIEW_ROTATE_STEP,
+        let push = match ctl.0.key.0.as_str() {
+            LEFT => -CharCreatePreviewView::PUSH,
+            RIGHT => CharCreatePreviewView::PUSH,
             ZOOM => {
                 let zoom_out = asset_server.load(ZOOM_OUT_ART);
                 if let Some(other) =
@@ -105,9 +101,22 @@ pub fn wire_char_rotate(
             .insert(ButtonSound(assets.sound_button_sound_a.clone()))
             .observe(
                 move |_: On<Activate>, mut view: ResMut<CharCreatePreviewView>| {
-                    view.yaw += step;
+                    view.push(push);
                 },
             );
+    }
+}
+
+/// Shows `zoomin` or `zoomout`, as the state is.
+pub fn show_zoom_face(
+    view: Res<CharCreatePreviewView>,
+    mut button: Query<(&mut ImageButtonStyle, &mut ZoomFaces)>,
+) {
+    for (mut style, mut faces) in &mut button {
+        if faces.zoomed_in != view.zoomed_in {
+            std::mem::swap(&mut *style, &mut faces.other);
+            faces.zoomed_in = view.zoomed_in;
+        }
     }
 }
 
@@ -125,7 +134,7 @@ mod tests {
     #[test]
     fn our_rotate_bar_only_places_its_frame() {
         let section = our_section_in(OURS, "Rotate");
-        assert_eq!(section.rect, [0, 164, 152, 56]);
+        assert_eq!(section.rect, [-165, -69, 152, 56]);
         let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["GDR_STA_ROTATE"]);
         assert!(section.structs.iter().all(is_placement));

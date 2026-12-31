@@ -3,6 +3,7 @@
 //! server starts.
 
 use super::applications::{Application, Applications};
+use super::cave::{Cave, Caves};
 use super::forge::{Maker, Order, Orders};
 use super::guards::{Guards, Posted};
 use super::helpers::{Helpers, Hired};
@@ -223,6 +224,46 @@ impl Persist for Helpers {
         let rows = store.read(&HELPERS, &[])?;
         let helpers: Result<Kept<Hired>, String> = rows.iter().map(hired).collect();
         Ok(Self(helpers?))
+    }
+
+    fn changed(&mut self, before: &mut Rows, after: &mut Rows) {
+        self.0.changed(before, after);
+    }
+}
+
+static CAVES: Table = Table {
+    name: "siege_caves",
+    key: 1,
+    columns: &["fortress_id", "day", "openings"],
+    unique: &[],
+};
+
+impl Record for Cave {
+    fn add_rows(&self, fortress: u32, rows: &mut Rows) {
+        let row = vec![fortress.into(), self.day.into(), self.openings.into()];
+        rows.add(&CAVES, row);
+    }
+}
+
+impl Persist for Caves {
+    fn load(store: &dyn Store) -> Result<Self, String> {
+        let cave = |row: &Row| -> Result<(u32, Cave), String> {
+            let mut row = Reader::new(&CAVES, row);
+            let fortress = row.take()?;
+            let (day, openings) = (row.take()?, row.take()?);
+            let open = None;
+            Ok((
+                fortress,
+                Cave {
+                    day,
+                    openings,
+                    open,
+                },
+            ))
+        };
+        let rows = store.read(&CAVES, &[])?;
+        let caves: Result<Kept<Cave>, String> = rows.iter().map(cave).collect();
+        Ok(Self(caves?))
     }
 
     fn changed(&mut self, before: &mut Rows, after: &mut Rows) {

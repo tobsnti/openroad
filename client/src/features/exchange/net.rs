@@ -12,7 +12,7 @@ use packets::agent::exchange::{
     ExchangeExitResponse, ExchangeGoldUpdate, ExchangeItemsUpdate, ExchangePlayerConfirmed,
     ExchangeStarted,
 };
-use packets::agent::ingame::ExchangeInviteResponse;
+use packets::agent::ingame::{ExchangeInviteResponse, GameReset};
 use packets::agent::inventory::InventoryOperationResponse;
 use packets::agent::spawn_reader::GuildTag;
 
@@ -166,5 +166,12 @@ pub fn on_exit_response(
 ) {
     for msg in reader.read() {
         refusals.write_batch(state.apply_exit_response(msg));
+    }
+}
+
+/// Who is taken elsewhere trades no more, whether or not the server says so.
+pub fn on_game_reset(mut resets: MessageReader<GameReset>, mut state: ResMut<ExchangeState>) {
+    if resets.read().count() > 0 {
+        state.session = None;
     }
 }

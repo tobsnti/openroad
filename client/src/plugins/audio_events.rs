@@ -32,7 +32,7 @@
 //! sound palette, the zone table, the weather) find their file themselves and
 //! hand it over with its [`Channel`].
 
-use bevy::audio::{PlaybackMode, SpatialScale, Volume};
+use bevy::audio::{GlobalVolume, PlaybackMode, SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::Rng;
 use sro_ui::fade::FadeOut;
@@ -40,9 +40,12 @@ use sro_ui::focus::is_shown;
 
 use crate::assets::textdata::effectsound::{EffectSound, SoundAddress};
 use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::plugins::background_sound::HeardInBackground;
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::chat::blocked::Unheard;
 use crate::plugins::hud::inventory::wear::DurabilityChanged;
 use crate::plugins::hud::message_box::MessageBoxRoot;
+use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::underbar::cast::unpack_type_id;
 use crate::plugins::hud::window_order::WindowToggled;
@@ -52,6 +55,7 @@ use crate::plugins::player::Player;
 use crate::plugins::settings::options::{AudioOptions, GameOptions};
 use crate::plugins::textdata::{ClientEffectSounds, Tables};
 
+use packets::agent::chat::ChatUpdate;
 use packets::agent::prelude::{EntityEquip, EntityLevelUp, ItemUseResponse};
 use packets::agent::quest::{QuestNotice, QUEST_FINISHED};
 
@@ -102,8 +106,7 @@ pub const INTRO_FALLBACK_SOUNDS: [(&str, &str, &str); 4] = [
 /// volume.
 const WINDOW_OPEN: (&str, &str) = ("UI", "SND_WINDOW_OPEN");
 /// `UI / SND_WINDOW_CLOSE` -> `ui\uiwinclose.wav`, volume 80
-/// (`…/textdata/effectsound.txt:55`, "윈도우 클로즈"). The handle literal
-/// `0x00d9b18c` has
+/// (`…/textdata/effectsound.txt:55`, "윈도우 클로즈"). The handle literal has
 /// **30** xrefs in the original, every one an `IFxxx` window class
 /// (`docs/re/ui/ui-motion-and-sound.md` §1.4) — which is why no window plays it
 /// itself ([`play_window_sounds`]).
@@ -121,6 +124,10 @@ const BROKEN: (&str, &str) = ("UI", "SND_EQBREAK");
 const NEARLY_BROKEN: (&str, &str) = ("UI", "SND_EQDANGER");
 /// `UI / SND_QUEST_END` -> `ui\ItQuest.wav` (80).
 const QUEST_END: (&str, &str) = ("UI", "SND_QUEST_END");
+/// `UI / SND_QUEST` -> `ui\QuestOpen.wav` (80): a whisper. The original has no
+/// sound for one [F OpenVSRO, e404152d5] and the table no handle. This is the one
+/// it plays when a mark at the edge of the screen asks the player to look.
+const WHISPER: (&str, &str) = ("UI", "SND_QUEST");
 /// `UI / SND_POTION` -> `ui\itpotiondrink.wav` (80).
 const POTION: (&str, &str) = ("UI", "SND_POTION");
 /// `UI / SND_WARNING` -> `ui\Biff.wav` (80), described as a warning beep
@@ -158,6 +165,7 @@ impl Plugin for AudioEventsPlugin {
                 play_window_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
                 // The boxes are the HUD's, as the windows are.
                 play_box_sounds.run_if(resource_exists::<Messages<WindowToggled>>),
+                play_whisper_sound.run_if(resource_exists::<Messages<ChatUpdate>>),
                 play_level_up_sound.run_if(resource_exists::<Messages<EntityLevelUp>>),
                 play_durability_sounds.run_if(resource_exists::<Messages<DurabilityChanged>>),
                 play_quest_end_sound.run_if(resource_exists::<Messages<QuestNotice>>),
@@ -169,7 +177,10 @@ impl Plugin for AudioEventsPlugin {
         )
         .add_systems(
             PreUpdate,
-            follow_sound_pane.run_if(crate::plugins::settings::live::options_changed),
+            follow_sound_pane.run_if(
+                crate::plugins::settings::live::options_changed
+                    .or_else(resource_changed::<GlobalVolume>),
+            ),
         );
     }
 }
@@ -233,6 +244,8 @@ pub struct Sound {
     /// Heard from where its entity stands, at this scale from world units to
     /// the ear's; `None` plays at the ear.
     pub spatial: Option<SpatialScale>,
+    /// 1.0 is the file's own. The pitch goes with it.
+    pub speed: f32,
 }
 
 impl Sound {
@@ -243,6 +256,7 @@ impl Sound {
             channel,
             gain: 1.0,
             spatial: None,
+            speed: 1.0,
         }
     }
 }
@@ -265,9 +279,9 @@ pub fn playback(audio: &AudioOptions, channel: Channel, gain: f32) -> Option<Pla
 /// A loop that [`spawn_sound`] started; [`follow_sound_pane`] keeps it at the
 /// sound pane's level.
 #[derive(Component)]
-struct Looping {
-    channel: Channel,
-    gain: f32,
+pub(crate) struct Looping {
+    pub(crate) channel: Channel,
+    pub(crate) gain: f32,
 }
 
 /// The one place where a sound of the client starts (KONZEPT/06 §6.6.1). Where
@@ -283,6 +297,7 @@ pub fn spawn_sound<'a>(
     let settings = PlaybackSettings {
         spatial: sound.spatial.is_some(),
         spatial_scale: sound.spatial,
+        speed: sound.speed,
         ..playback(audio, sound.channel, sound.gain)?
     };
     // Every reason not to play returns silently on purpose, so without this
@@ -306,13 +321,18 @@ pub fn spawn_sound<'a>(
 }
 
 /// Carries the live sliders and checkboxes onto every playing loop (#647,
-/// #772), by the same rule that started it.
-fn follow_sound_pane(options: Res<GameOptions>, mut loops: Query<(&mut AudioSink, &Looping)>) {
+/// #772), by the same rule that started it, and the share the focus leaves
+/// (`background_sound`).
+pub(crate) fn follow_sound_pane(
+    options: Res<GameOptions>,
+    volume: Res<GlobalVolume>,
+    mut loops: Query<(&mut AudioSink, &Looping)>,
+) {
     for (mut sink, looping) in &mut loops {
         let Some(now) = playback(&options.audio, looping.channel, looping.gain) else {
             continue;
         };
-        sink.set_volume(now.volume);
+        sink.set_volume(now.volume * volume.volume);
         if now.paused {
             sink.pause();
         } else {
@@ -333,16 +353,25 @@ pub fn play(
     audio: &AudioOptions,
     address: &SoundAddress,
 ) {
+    start(commands, asset_server, sounds, audio, address);
+}
+
+/// [`play`], with the entity of the sound for the caller's own components.
+fn start<'a>(
+    commands: &'a mut Commands,
+    asset_server: &AssetServer,
+    sounds: &impl SoundLookup,
+    audio: &AudioOptions,
+    address: &SoundAddress,
+) -> Option<EntityCommands<'a>> {
     let rows = sounds.rows(address);
-    let Some(row) = pick_variant(rows, rand::rng().random::<f32>()) else {
-        return;
-    };
+    let row = pick_variant(rows, rand::rng().random::<f32>())?;
     let source = asset_server.load(row.asset_path());
     let sound = Sound {
         gain: row.gain(),
         ..Sound::new(source, Channel::Effect)
     };
-    spawn_sound(commands, audio, sound);
+    spawn_sound(commands, audio, sound)
 }
 
 /// The `(object, handle)` pair as an address.
@@ -409,10 +438,14 @@ fn box_sound(was: &[Entity], now: &[Entity]) -> Option<(&'static str, &'static s
 /// The sounds of the message boxes: the window's open sound when a box is shown, its close
 /// sound when it is hidden, fades out or is taken down. The original's boxes sound like this
 /// on their own, apart from the order of the windows. A box built hidden, while it measures
-/// its words, sounds when it is shown.
+/// its words, sounds when it is shown. A question from another player is a call
+/// (`audio.call_sounds`).
+#[allow(clippy::too_many_arguments)]
 fn play_box_sounds(
     boxes: Boxes,
     mut was: Local<Vec<Entity>>,
+    asked: Option<Res<PendingPetition>>,
+    config: Res<ClientConfig>,
     options: Res<GameOptions>,
     tables: Option<Res<Tables>>,
     asset_server: Res<AssetServer>,
@@ -424,13 +457,48 @@ fn play_box_sounds(
     let (Some(tables), Some(sound)) = (tables, sound) else {
         return;
     };
-    play(
+    let started = start(
         &mut commands,
         &asset_server,
         &tables.effect_sounds,
         &options.audio,
         &address(sound),
     );
+    let question = asked.as_ref().and_then(|asked| asked.0.as_ref());
+    let is_a_call = sound == WINDOW_OPEN && question.is_some_and(Question::is_a_call);
+    if let Some(mut started) = started.filter(|_| is_a_call && config.audio.call_sounds) {
+        started.insert(HeardInBackground);
+    }
+}
+
+/// [`WHISPER`] when somebody whispers whose lines are shown, unless
+/// `audio.call_sounds` is off. Several at once are one sound.
+fn play_whisper_sound(
+    mut reader: MessageReader<ChatUpdate>,
+    unheard: Unheard,
+    config: Res<ClientConfig>,
+    options: Res<GameOptions>,
+    tables: Option<Res<Tables>>,
+    asset_server: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let whispers = reader
+        .read()
+        .filter(|line| matches!(line, ChatUpdate::Pm { .. }) && !unheard.says(line))
+        .count();
+    let Some(tables) = tables.filter(|_| whispers > 0 && config.audio.call_sounds) else {
+        return;
+    };
+    let started = start(
+        &mut commands,
+        &asset_server,
+        &tables.effect_sounds,
+        &options.audio,
+        &address(WHISPER),
+    );
+    if let Some(mut started) = started {
+        started.insert(HeardInBackground);
+    }
 }
 
 /// The address `SND_LEVUP` actually answers to (see [`LEVUP_RACES`]).

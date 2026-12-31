@@ -112,8 +112,8 @@ pub struct Guard {
     pub fortress: u32,
     /// The number of the guild.
     pub guild: u32,
-    /// Its own number among those of all fortresses.
-    pub number: u32,
+    /// Its own number among those that stand there over a restart too, if it is one of them.
+    pub number: Option<u32>,
 }
 
 impl Monster {
@@ -139,6 +139,13 @@ impl Monster {
             structure: None,
             guard: None,
         }
+    }
+
+    /// Whether only a plain attack hurts it, no skill: a structure or a flag of a fortress
+    /// [F OpenVSRO, e404152d5].
+    pub(crate) fn takes_no_skill(&self) -> bool {
+        let is_flag = |its: Guard| its.kind == GuardKind::Flag;
+        self.structure.is_some() || self.guard.is_some_and(is_flag)
     }
 
     /// Whether it is a gate that is open or destroyed, or a place where nothing is built yet:

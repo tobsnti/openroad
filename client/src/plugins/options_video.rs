@@ -33,12 +33,13 @@ use bevy::window::{Monitor, PrimaryWindow};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::plugins::camera::{shows_the_world, RenderScaled};
-use crate::plugins::config::graphics::{FoliageMode, RenderMode, WaterQuality};
+use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderMode, WaterQuality};
 use crate::plugins::config::preset::QualityPreset;
+use crate::plugins::config::style::Style;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::settings::extras::Extra;
-use crate::plugins::settings::options::{GameOptions, GraphicProfile};
+use crate::plugins::settings::options::{ActiveProfile, GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
@@ -70,7 +71,7 @@ const LIST_W: f32 = 336.0;
 const LIST_H: f32 = 191.0;
 /// Row pitch of the 4th-gen slot list; the classic tree carries no pitch, and
 /// the row inventory there is `[U]`.
-const ROW_H: f32 = 22.0;
+pub(crate) const ROW_H: f32 = 22.0;
 /// The bar of the list is 16 px wide, its arrows and its thumb 16 px high
 /// (`ifverticalscroll.txt`).
 const BAR: f32 = 16.0;
@@ -103,25 +104,9 @@ const UNBACKED_COLOR: Color = Color::srgb(0.45, 0.45, 0.45);
 #[allow(clippy::approx_constant)]
 const ACTIVE_PROFILE_COLOR: Color = Color::srgb(1.0, 0.816, 0.318);
 
-/// Which of the two graphics banks the pane is editing. The original keeps two
-/// complete profiles — ids `1..=15`/`501..=504` and `101..=115`/`601..=604` —
-/// selected by the Graphic 1 / Graphic 2 tabs.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum GraphicProfileTab {
-    #[default]
-    One,
-    Two,
-}
-
-/// Root of the Video pane content; carries the selected profile.
-#[derive(Component, Default)]
-pub(crate) struct VideoPane {
-    pub(crate) profile: GraphicProfileTab,
-}
-
 /// A profile tab caption, recolored when the selection changes.
 #[derive(Component)]
-pub(crate) struct ProfileTabLabel(GraphicProfileTab);
+pub(crate) struct ProfileTabLabel(ActiveProfile);
 
 /// A detail row's value text, refreshed from [`GameOptions`].
 #[derive(Component)]
@@ -197,11 +182,9 @@ impl ConfigRow {
 enum Requirement {
     /// Nothing outside the key refuses it.
     Always,
-    /// The Detail step of Shadow Detail: shadow maps are drawn in PBR lighting
-    /// only (`map::setup_lighting` sets `shadow_maps_enabled: is_pbr &&
-    /// shadows.enabled`), and `render_mode: vanilla` — the faithful default —
-    /// is the mode that draws none. The circles under the characters do not
-    /// need it.
+    /// The Detail step of Shadow Detail: `render_mode: vanilla` — the faithful
+    /// default — draws no shadow maps (`RenderMode::casts_shadows`). The circles
+    /// under the characters do not need any.
     PbrLighting,
     /// Only the high water tier reflects anything: the low tier's material
     /// drops the whole reflection term (`map::water_material`), so there is
@@ -218,7 +201,7 @@ impl Requirement {
     fn met(self, config: &ClientConfig) -> bool {
         match self {
             Requirement::Always => true,
-            Requirement::PbrLighting => config.graphics.render_mode == RenderMode::Pbr,
+            Requirement::PbrLighting => config.graphics.render_mode.casts_shadows(),
             Requirement::HighWater => config.graphics.water.quality == WaterQuality::High,
             Requirement::BloomSwitch => config.graphics.bloom.enabled,
         }
@@ -447,16 +430,8 @@ pub(crate) struct ConfigRowValue {
 /// startup (the options resource is loaded then) and on every change. Writes
 /// only rows whose saved step differs from what the config already says,
 /// because every `ClientConfig` write re-runs the config's apply systems.
-pub(crate) fn apply_config_rows(
-    options: Res<GameOptions>,
-    panes: Query<&VideoPane>,
-    mut config: ResMut<ClientConfig>,
-) {
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
+pub(crate) fn apply_config_rows(options: Res<GameOptions>, mut config: ResMut<ClientConfig>) {
+    let bank = options.video.bank();
     // read first: a write through `ResMut` would mark the config changed
     if overlay_needed(bank, &config) {
         overlay_saved_rows(bank, &mut config);
@@ -479,7 +454,7 @@ fn overlay_needed(bank: &GraphicProfile, config: &ClientConfig) -> bool {
 }
 
 /// Lays the config-backed rows saved in `bank` over `config`. Also called by
-/// `main` before the app is built, with the saved Graphic 1 bank, so the rows
+/// `main` before the app is built, with the saved active bank, so the rows
 /// whose settings are read once at startup (Texture Filtering, Metallic
 /// Sheen, Water Detail...) take effect on the next launch.
 pub(crate) fn overlay_saved_rows(bank: &GraphicProfile, config: &mut ClientConfig) {
@@ -552,7 +527,7 @@ const DETAIL_ROWS: [DetailRow; 13] = [
     // (`config_row_step`). Circle is `shadow_circle::place_circles`, read every
     // frame; Detail is the Sun's cascaded shadow maps, which
     // `environment::options::apply_shadow_detail_option` follows from `enabled`
-    // while the game runs. PBR mode only: vanilla has no dynamic shadows, which
+    // while the game runs. Not in vanilla, which has no dynamic shadows; that
     // is what `Requirement::PbrLighting` says for Detail.
     DetailRow {
         id: 1,
@@ -658,14 +633,6 @@ fn live_row_value(bank: &GraphicProfile, id: u16) -> u16 {
 fn toggle_live_row(bank: &mut GraphicProfile, id: u16) {
     let current = live_row_value(bank, id);
     bank.quality.insert(id, u16::from(current == 0));
-}
-
-/// The bank of `profile`.
-fn bank_of(options: &GameOptions, profile: GraphicProfileTab) -> &GraphicProfile {
-    match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    }
 }
 
 /// The original's hover help for the quality rows: `UIIT_STT_VIDIO_TTDESC_*`
@@ -798,7 +765,7 @@ pub(crate) fn spawn_video_pane(
         RESOLUTION_LABEL_Y,
         LABEL_COLOR,
     );
-    let profile = &options.video.graphic1;
+    let profile = options.video.bank();
     spawn_resolution_control(pane, &font, ui_strings, profile);
 
     spawn_static_label(
@@ -818,14 +785,8 @@ pub(crate) fn spawn_video_pane(
     );
     brightness.insert((BrightnessValue, Button, Hovered::default()));
     brightness.observe(
-        move |_activate: On<Activate>,
-              panes: Query<&VideoPane>,
-              mut options: ResMut<GameOptions>| {
-            let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-            let bank = match profile {
-                GraphicProfileTab::One => &mut options.video.graphic1,
-                GraphicProfileTab::Two => &mut options.video.graphic2,
-            };
+        move |_activate: On<Activate>, mut options: ResMut<GameOptions>| {
+            let bank = options.video.bank_mut();
             bank.brightness = next_brightness(bank.brightness);
         },
     );
@@ -844,12 +805,12 @@ pub(crate) fn spawn_video_pane(
     let tab_style = asset_server.load::<Image>(TAB_DDJ);
     for (index, (tab, key, english)) in [
         (
-            GraphicProfileTab::One,
+            ActiveProfile::Graphic1,
             "UIIT_STT_GRAPHIC_QUALITY_CONTROL1",
             "Graphic 1",
         ),
         (
-            GraphicProfileTab::Two,
+            ActiveProfile::Graphic2,
             "UIIT_STT_GRAPHIC_QUALITY_CONTROL2",
             "Graphic 2",
         ),
@@ -873,10 +834,8 @@ pub(crate) fn spawn_video_pane(
             },
         ))
         .observe(
-            move |_activate: On<Activate>, mut panes: Query<&mut VideoPane>| {
-                for mut pane in panes.iter_mut() {
-                    pane.profile = tab;
-                }
+            move |_activate: On<Activate>, mut options: ResMut<GameOptions>| {
+                options.video.active_profile = tab;
             },
         )
         .with_children(|b| {
@@ -888,11 +847,7 @@ pub(crate) fn spawn_video_pane(
                     font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
                     ..default()
                 },
-                TextColor(if index == 0 {
-                    ACTIVE_PROFILE_COLOR
-                } else {
-                    VALUE_COLOR
-                }),
+                TextColor(profile_tab_color(tab, options)),
                 Pickable::IGNORE,
             ));
         });
@@ -947,7 +902,8 @@ pub(crate) fn spawn_video_pane(
 // — no restart, no scene reload.
 // ---------------------------------------------------------------------------
 
-/// openroad-added rows, drawn below the original's detail list.
+/// openroad-added rows, drawn below the original's detail list, or below the
+/// sight modes of the View tab ([`CAMERA_ROWS`]).
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ExtraRow {
     /// `graphics.foliage.mode`.
@@ -972,6 +928,12 @@ pub(crate) enum ExtraRow {
     /// `window_settings.fps_limit`: the cap on the frame rate while the window
     /// has focus, 0 for none. Live (`frame_pacing`).
     FpsLimit,
+    /// `graphics.edge_smoothing`: off, FXAA or SMAA. Live.
+    EdgeSmoothing,
+    /// `graphics.picture`: the world's picture, not the windows and the HUD. Live.
+    PictureBrightness,
+    PictureContrast,
+    PictureSaturation,
     /// The graphics preset (`graphics.preset`): the one row that moves every
     /// other value at once, which is what a weak machine needs first.
     ///
@@ -982,13 +944,34 @@ pub(crate) enum ExtraRow {
     /// would mean a second precedence path beside `apply_config_rows`, so the
     /// row states the restart instead, exactly as the config-backed rows do.
     Preset,
+    /// The look (`style`), a layer under `config.yaml` like the preset and kept
+    /// the same way, so it takes effect at the next start too.
+    Style,
+    /// `input.camera_sensitivity`. Live.
+    CameraSensitivity,
+    /// `input.camera_invert_y`. Live.
+    CameraInvertY,
+    /// `input.camera_farthest`. Live.
+    CameraFarthest,
 }
 
-const EXTRA_ROWS: [ExtraRow; 7] = [
+/// Our rows of the View tab (`options_camera`).
+pub(crate) const CAMERA_ROWS: [ExtraRow; 3] = [
+    ExtraRow::CameraSensitivity,
+    ExtraRow::CameraInvertY,
+    ExtraRow::CameraFarthest,
+];
+
+pub(crate) const EXTRA_ROWS: [ExtraRow; 12] = [
     ExtraRow::Preset,
+    ExtraRow::Style,
     ExtraRow::RenderScale,
     ExtraRow::DynamicResolution,
     ExtraRow::FpsLimit,
+    ExtraRow::EdgeSmoothing,
+    ExtraRow::PictureBrightness,
+    ExtraRow::PictureContrast,
+    ExtraRow::PictureSaturation,
     ExtraRow::FoliageMode,
     ExtraRow::FoliageDensity,
     ExtraRow::FoliageSightRange,
@@ -1007,6 +990,10 @@ const PRESET_STEPS: [Option<QualityPreset>; 7] = [
     Some(QualityPreset::High),
     Some(QualityPreset::Ultra),
 ];
+
+/// Style steps; `None` as in [`PRESET_STEPS`].
+const STYLE_STEPS: [Option<Style>; 3] = [None, Some(Style::Original), Some(Style::Modern)];
+
 /// Openroad additions are drawn in their own colour so a screenshot never
 /// suggests the original had this control.
 pub(crate) const OPENROAD_COLOR: Color = Color::srgb(0.63, 0.84, 1.0);
@@ -1018,24 +1005,39 @@ impl ExtraRow {
             ExtraRow::FoliageDensity => "Grass Density (openroad)",
             ExtraRow::FoliageSightRange => "Grass Sight Range (openroad)",
             ExtraRow::Preset => "Graphics Preset (openroad)",
+            ExtraRow::Style => "Style (openroad)",
             ExtraRow::RenderScale => "Render Scale (openroad)",
             ExtraRow::DynamicResolution => "Dynamic Resolution (openroad)",
             ExtraRow::FpsLimit => "FPS Limit (openroad)",
+            ExtraRow::EdgeSmoothing => "Edge Smoothing (openroad)",
+            ExtraRow::PictureBrightness => "Picture Brightness (openroad)",
+            ExtraRow::PictureContrast => "Picture Contrast (openroad)",
+            ExtraRow::PictureSaturation => "Picture Saturation (openroad)",
+            ExtraRow::CameraSensitivity => "Mouse Speed (openroad)",
+            ExtraRow::CameraInvertY => "Invert Up/Down (openroad)",
+            ExtraRow::CameraFarthest => "Farthest Zoom (openroad)",
         }
     }
 
     /// The value of `config.yaml` the row steps. A click saves the next step in
-    /// `GameOptions::extras`, where it is kept. The preset is no value of the
-    /// config but a choice read before the config exists, and keeps its own.
+    /// `GameOptions::extras`, where it is kept. The preset and the style are no values
+    /// of the config but choices read before it exists, and keep their own.
     fn extra(self) -> Option<Extra> {
         match self {
-            ExtraRow::Preset => None,
+            ExtraRow::Preset | ExtraRow::Style => None,
             ExtraRow::RenderScale => Some(Extra::RenderScale),
             ExtraRow::DynamicResolution => Some(Extra::DynamicResolution),
             ExtraRow::FpsLimit => Some(Extra::FpsLimit),
+            ExtraRow::EdgeSmoothing => Some(Extra::EdgeSmoothing),
+            ExtraRow::PictureBrightness => Some(Extra::PictureBrightness),
+            ExtraRow::PictureContrast => Some(Extra::PictureContrast),
+            ExtraRow::PictureSaturation => Some(Extra::PictureSaturation),
             ExtraRow::FoliageMode => Some(Extra::FoliageMode),
             ExtraRow::FoliageDensity => Some(Extra::FoliageDensity),
             ExtraRow::FoliageSightRange => Some(Extra::FoliageSightRange),
+            ExtraRow::CameraSensitivity => Some(Extra::CameraSensitivity),
+            ExtraRow::CameraInvertY => Some(Extra::CameraInvertY),
+            ExtraRow::CameraFarthest => Some(Extra::CameraFarthest),
         }
     }
 
@@ -1045,6 +1047,11 @@ impl ExtraRow {
             ExtraRow::Preset => {
                 "Quality tier, applied at the next start. config: config.yaml decides. \
                  yours: your saved tier is running. next: your saved tier waits for a restart."
+            }
+            ExtraRow::Style => {
+                "The original's look or openroad's own, applied at the next start. config: \
+                 config.yaml decides. yours: your saved style is running. next: your saved \
+                 style waits for a restart."
             }
             ExtraRow::RenderScale => {
                 "Size of the 3D view against the window. Below 100% buys frames, \
@@ -1061,6 +1068,22 @@ impl ExtraRow {
                  the graphics card allows, which runs a laptop hot; a cap at or above your \
                  display's refresh rate costs nothing you can see."
             }
+            ExtraRow::EdgeSmoothing => {
+                "Smooths the jagged edges of the world. FXAA is cheap and blurs textures a \
+                 little; SMAA gives smoother lines and keeps textures sharp, and costs more."
+            }
+            ExtraRow::PictureBrightness => {
+                "Brightness of the whole picture of the world, sky and effects included. \
+                 Windows and the HUD keep their colours. 100% changes nothing."
+            }
+            ExtraRow::PictureContrast => {
+                "Distance of the world's colours from middle grey. Windows and the HUD keep \
+                 theirs. 100% changes nothing."
+            }
+            ExtraRow::PictureSaturation => {
+                "Strength of the world's colours. Windows and the HUD keep theirs. 100% \
+                 changes nothing."
+            }
             ExtraRow::FoliageMode => {
                 "Grass the original never draws. Off is the original, Authored takes the \
                  tufts placed in your own data, Bundled scatters the pack that ships with \
@@ -1073,6 +1096,15 @@ impl ExtraRow {
             ExtraRow::FoliageSightRange => {
                 "How far from the camera grass is drawn, in world units. Unlimited draws \
                  all of it and costs frames."
+            }
+            ExtraRow::CameraSensitivity => {
+                "How far the camera turns when you drag the mouse. 100% is the original's speed."
+            }
+            ExtraRow::CameraInvertY => {
+                "Off: dragging down raises the camera, as in the original. On: it lowers it."
+            }
+            ExtraRow::CameraFarthest => {
+                "How far away the wheel lets the camera go. The original ends at 150."
             }
         }
     }
@@ -1118,6 +1150,17 @@ impl ExtraRow {
                     "Unlimited".to_string()
                 }
             }
+            ExtraRow::EdgeSmoothing => match config.graphics.edge_smoothing {
+                EdgeSmoothing::Off => "Off".to_string(),
+                EdgeSmoothing::Fxaa => "FXAA".to_string(),
+                EdgeSmoothing::Smaa => "SMAA".to_string(),
+            },
+            ExtraRow::PictureBrightness
+            | ExtraRow::PictureContrast
+            | ExtraRow::PictureSaturation => {
+                let value = self.extra().map_or(1.0, |extra| extra.get(config));
+                format!("{:.0}%", value * 100.0)
+            }
             ExtraRow::FoliageSightRange => {
                 if foliage.view_distance > 0.0 {
                     format!("{:.0}", foliage.view_distance)
@@ -1125,6 +1168,17 @@ impl ExtraRow {
                     "Unlimited".to_string()
                 }
             }
+            ExtraRow::CameraSensitivity => {
+                format!("{:.0}%", config.input.camera_sensitivity * 100.0)
+            }
+            ExtraRow::CameraInvertY => {
+                if config.input.camera_invert_y {
+                    "On".to_string()
+                } else {
+                    "Off".to_string()
+                }
+            }
+            ExtraRow::CameraFarthest => format!("{:.0}", config.input.camera_farthest),
             ExtraRow::Preset => {
                 let Some(resolved) = &config.graphics.resolved_preset else {
                     return "none".to_string();
@@ -1141,31 +1195,45 @@ impl ExtraRow {
                     Some(saved) => format!("{}, next {}", resolved.tier.name(), saved.name()),
                 }
             }
+            ExtraRow::Style => {
+                let running = config.style.name();
+                match options.video.style_override {
+                    None => format!("{running}; config"),
+                    Some(saved) if saved == config.style => format!("{running}; yours"),
+                    Some(saved) => format!("{running}, next {}", saved.name()),
+                }
+            }
         }
     }
 
     /// Advances the row one step. A value of the config is saved as the next
-    /// [`Extra`] step, counted from the value in effect; the preset writes its
-    /// own choice, which is read before the next `ClientConfig` exists.
+    /// [`Extra`] step, counted from the value in effect; the preset and the
+    /// style write their own choice, which is read before the next `ClientConfig`
+    /// exists.
     fn cycle(self, config: &ClientConfig, options: &mut GameOptions) {
-        match self.extra() {
-            Some(extra) => extra.step(options, config),
-            None => {
-                let at = PRESET_STEPS
-                    .iter()
-                    .position(|step| *step == options.video.preset_override)
-                    .unwrap_or(0);
-                options.video.preset_override = PRESET_STEPS[(at + 1) % PRESET_STEPS.len()];
-            }
+        if let Some(extra) = self.extra() {
+            extra.step(options, config);
+            return;
+        }
+        let video = &mut options.video;
+        match self {
+            ExtraRow::Style => video.style_override = next_step(&STYLE_STEPS, video.style_override),
+            _ => video.preset_override = next_step(&PRESET_STEPS, video.preset_override),
         }
     }
 }
 
-/// The Default button of this tab takes back the choices of these rows too. They
-/// are kept in `extras`, outside the `video` group the button replaces, so they
-/// would stand otherwise.
-pub(crate) fn reset_extras(options: &mut GameOptions) {
-    for extra in EXTRA_ROWS.into_iter().filter_map(ExtraRow::extra) {
+/// The step after `current`, round the end to the first.
+fn next_step<T: Copy + PartialEq>(steps: &[T], current: T) -> T {
+    let at = steps.iter().position(|step| *step == current).unwrap_or(0);
+    steps[(at + 1) % steps.len()]
+}
+
+/// The Default button of a tab takes back the choices of its `rows` too. They
+/// are kept in `extras`, outside the group the button replaces, so they would
+/// stand otherwise.
+pub(crate) fn reset_extras(options: &mut GameOptions, rows: &[ExtraRow]) {
+    for extra in rows.iter().copied().filter_map(ExtraRow::extra) {
         options.extras.remove(extra.key());
     }
 }
@@ -1174,7 +1242,7 @@ pub(crate) fn reset_extras(options: &mut GameOptions) {
 /// *of the original's list*, so they take that list's `FontIndex` like the
 /// thirteen vanilla rows above them ([`TEXT_FONT_INDEX`]). Their colour and
 /// their "(openroad)" caption are what mark them as ours, not a second size.
-fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: ExtraRow) {
+pub(crate) fn spawn_extra_row(list: &mut ChildSpawnerCommands, font: &Handle<Font>, row: ExtraRow) {
     let mut entity = list.spawn((
         Node {
             width: Val::Percent(100.0),
@@ -1276,33 +1344,20 @@ fn spawn_detail_row(
         // `apply_config_rows` lays it over the config
         entity.observe(
             move |_activate: On<Activate>,
-                  panes: Query<&VideoPane>,
                   config: Res<ClientConfig>,
                   mut options: ResMut<GameOptions>| {
                 let Some(def) = config_row(id) else {
                     return;
                 };
                 let next = (config_row_step(id, &config) + 1) % def.steps.len();
-                let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-                let bank = match profile {
-                    GraphicProfileTab::One => &mut options.video.graphic1,
-                    GraphicProfileTab::Two => &mut options.video.graphic2,
-                };
-                bank.quality.insert(id, next as u16);
+                options.video.bank_mut().quality.insert(id, next as u16);
             },
         );
     } else if live {
         entity.insert((Button, Hovered::default(), Pickable::default()));
         entity.observe(
-            move |_activate: On<Activate>,
-                  panes: Query<&VideoPane>,
-                  mut options: ResMut<GameOptions>| {
-                let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-                let bank = match profile {
-                    GraphicProfileTab::One => &mut options.video.graphic1,
-                    GraphicProfileTab::Two => &mut options.video.graphic2,
-                };
-                toggle_live_row(bank, id);
+            move |_activate: On<Activate>, mut options: ResMut<GameOptions>| {
+                toggle_live_row(options.video.bank_mut(), id);
             },
         );
     }
@@ -1329,7 +1384,7 @@ fn spawn_detail_row(
             Pickable::IGNORE,
         ));
         let mut value = r.spawn((
-            Text::new(row_value_text(row, options, GraphicProfileTab::One)),
+            Text::new(row_value_text(row, options)),
             // a second line would lie over the row below
             TextLayout::no_wrap(),
             TextFont {
@@ -1351,8 +1406,8 @@ fn spawn_detail_row(
 
 /// What a row shows. Backed rows render their state; unbacked ones say so
 /// instead of borrowing a value word from the original's vocabulary.
-fn row_value_text(row: &DetailRow, options: &GameOptions, profile: GraphicProfileTab) -> String {
-    let value = live_row_value(bank_of(options, profile), row.id);
+fn row_value_text(row: &DetailRow, options: &GameOptions) -> String {
+    let value = live_row_value(options.video.bank(), row.id);
     match row.backing {
         Backing::Live => if value == 0 { "Off" } else { "On" }.to_string(),
         // filled from the config by `refresh_config_rows`
@@ -1370,13 +1425,8 @@ fn live_row_requires(id: u16) -> Requirement {
 
 /// What a live row shows in the pane: its value, and the condition in the way
 /// if there is one, as [`config_row_text`] does for the rows of the config.
-fn live_row_text(
-    row: &DetailRow,
-    options: &GameOptions,
-    profile: GraphicProfileTab,
-    config: &ClientConfig,
-) -> String {
-    let text = row_value_text(row, options, profile);
+fn live_row_text(row: &DetailRow, options: &GameOptions, config: &ClientConfig) -> String {
+    let text = row_value_text(row, options);
     let requires = live_row_requires(row.id);
     match requires.unmet_note() {
         Some(note) if !requires.met(config) => format!("{text} ({note})"),
@@ -1478,15 +1528,10 @@ fn spawn_resolution_control(
     value.insert((ResolutionValue, Button, Hovered::default()));
     value.observe(
         move |_activate: On<Activate>,
-              panes: Query<&VideoPane>,
               monitors: Query<&Monitor>,
               mut options: ResMut<GameOptions>| {
             let modes = available_resolutions(monitors.iter());
-            let selected = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-            let bank = match selected {
-                GraphicProfileTab::One => &mut options.video.graphic1,
-                GraphicProfileTab::Two => &mut options.video.graphic2,
-            };
+            let bank = options.video.bank_mut();
             match next_resolution(&modes, (bank.width, bank.height)) {
                 Some((width, height)) => {
                     bank.width = width;
@@ -1569,20 +1614,24 @@ fn next_resolution(modes: &[(u32, u32)], current: (u32, u32)) -> Option<(u32, u3
     }
 }
 
-/// Recolors the profile tabs when the selected profile changes.
+fn profile_tab_color(tab: ActiveProfile, options: &GameOptions) -> Color {
+    if tab == options.video.active_profile {
+        ACTIVE_PROFILE_COLOR
+    } else {
+        VALUE_COLOR
+    }
+}
+
+/// Recolors the profile tabs when the active profile changes.
 pub(crate) fn apply_profile_tab(
-    panes: Query<&VideoPane, Changed<VideoPane>>,
+    options: Res<GameOptions>,
     mut labels: Query<(&ProfileTabLabel, &mut TextColor)>,
 ) {
-    let Some(pane) = panes.iter().next() else {
+    if !options.is_changed() {
         return;
-    };
+    }
     for (label, mut color) in labels.iter_mut() {
-        color.0 = if label.0 == pane.profile {
-            ACTIVE_PROFILE_COLOR
-        } else {
-            VALUE_COLOR
-        };
+        color.0 = profile_tab_color(label.0, &options);
     }
 }
 
@@ -1596,7 +1645,6 @@ pub(crate) fn refresh_row_values(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
     tables: Res<Tables>,
-    panes: Query<&VideoPane>,
     windows: Query<&Window, With<PrimaryWindow>>,
     // The `Without`s are not cosmetic: without them the `&mut Text` queries
     // overlap and Bevy's access check panics the whole schedule at startup
@@ -1608,8 +1656,7 @@ pub(crate) fn refresh_row_values(
     mut resolution: Query<&mut Text, (With<ResolutionValue>, Without<BrightnessValue>)>,
     mut brightness: Query<&mut Text, (With<BrightnessValue>, Without<ResolutionValue>)>,
 ) {
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = bank_of(&options, profile);
+    let bank = options.video.bank();
     let window = windows
         .iter()
         .next()
@@ -1631,7 +1678,7 @@ pub(crate) fn refresh_row_values(
         let Some(row) = DETAIL_ROWS.iter().find(|r| r.id == value.id) else {
             continue;
         };
-        let wanted = live_row_text(row, &options, profile, &config);
+        let wanted = live_row_text(row, &options, &config);
         if text.0 != wanted {
             *text = Text::new(wanted);
         }
@@ -1670,7 +1717,6 @@ pub(crate) fn refresh_row_values(
 pub(crate) fn apply_bloom_option(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
-    panes: Query<&VideoPane>,
     cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>), With<Camera3d>>,
     ui_cameras: Query<Entity, With<Camera2d>>,
     added: Query<(), Added<Camera>>,
@@ -1679,8 +1725,7 @@ pub(crate) fn apply_bloom_option(
     if !(options.is_changed() || !added.is_empty()) || !config.graphics.bloom.enabled {
         return;
     }
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let on = live_row_value(bank_of(&options, profile), BLOOM_ID) != 0;
+    let on = live_row_value(options.video.bank(), BLOOM_ID) != 0;
 
     for (entity, target, scaled) in cameras.iter() {
         if !shows_the_world(target, scaled) {
@@ -1788,12 +1833,10 @@ pub(crate) struct BrightnessValue;
 /// own exposure back.
 pub(crate) fn apply_brightness_option(
     options: Res<GameOptions>,
-    panes: Query<&VideoPane>,
     cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>, Option<&Exposure>), With<Camera3d>>,
     mut commands: Commands,
 ) {
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let wanted = brightness_exposure(bank_of(&options, profile).brightness);
+    let wanted = brightness_exposure(options.video.bank().brightness);
     for (entity, target, scaled, exposure) in cameras.iter() {
         if !shows_the_world(target, scaled) || exposure.map(|e| e.ev100) == wanted.map(|e| e.ev100)
         {
@@ -1834,7 +1877,7 @@ mod tests {
         app
     }
 
-    /// The list shows nine of its 18 rows. The others, among them the preset,
+    /// The list shows nine of its 19 rows. The others, among them the preset,
     /// the render scale and the grass, have to be there at their full height,
     /// for the wheel and the bar to reach them.
     #[test]
@@ -2017,7 +2060,7 @@ mod tests {
         // render a value word that the client does not act on.
         let options = GameOptions::default();
         for row in &DETAIL_ROWS {
-            let text = row_value_text(row, &options, GraphicProfileTab::One);
+            let text = row_value_text(row, &options);
             match row.backing {
                 Backing::Live => assert!(
                     text == "On" || text == "Off",
@@ -2115,14 +2158,40 @@ mod tests {
         options.video.graphic1.quality.insert(BLOOM_ID, 1);
         options.video.graphic2.quality.insert(BLOOM_ID, 0);
         let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
-        assert_eq!(
-            row_value_text(bloom, &options, GraphicProfileTab::One),
-            "On"
-        );
-        assert_eq!(
-            row_value_text(bloom, &options, GraphicProfileTab::Two),
-            "Off"
-        );
+        assert_eq!(row_value_text(bloom, &options), "On");
+        options.video.active_profile = ActiveProfile::Graphic2;
+        assert_eq!(row_value_text(bloom, &options), "Off");
+    }
+
+    /// The options change for many reasons while the window is closed (a volume,
+    /// a dragged window). Each used to lay Graphic 1 over the player's Graphic 2.
+    #[test]
+    fn an_unrelated_change_leaves_graphic_2_in_force() {
+        const SIGHT_RANGE: u16 = 2;
+        let mut options = GameOptions::default();
+        options.video.graphic1.quality.insert(SIGHT_RANGE, 3);
+        options.video.graphic2.quality.insert(SIGHT_RANGE, 0);
+        options.video.active_profile = ActiveProfile::Graphic2;
+        let mut app = App::new();
+        app.insert_resource(options)
+            .insert_resource(test_config())
+            .add_systems(
+                Update,
+                apply_config_rows.run_if(crate::plugins::settings::live::options_changed),
+            );
+        let distance = |app: &App| {
+            let config = app.world().resource::<ClientConfig>();
+            config.graphics.view.view_distance
+        };
+        app.update();
+        assert_eq!(distance(&app), SIGHT_STEPS[0]);
+
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .audio
+            .bgm_volume = 7;
+        app.update();
+        assert_eq!(distance(&app), SIGHT_STEPS[0]);
     }
 
     /// A profile nobody has touched is empty, and the cameras show bloom then.
@@ -2132,7 +2201,7 @@ mod tests {
     fn a_fresh_profile_shows_bloom_on_and_the_first_click_turns_it_off() {
         let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
         let mut options = GameOptions::default();
-        let shown = |options: &GameOptions| row_value_text(bloom, options, GraphicProfileTab::One);
+        let shown = |options: &GameOptions| row_value_text(bloom, options);
         assert_eq!(shown(&options), "On");
         toggle_live_row(&mut options.video.graphic1, BLOOM_ID);
         assert_eq!(shown(&options), "Off");
@@ -2146,8 +2215,7 @@ mod tests {
     fn bloom_that_the_config_switches_off_says_so() {
         let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
         let options = GameOptions::default();
-        let shown =
-            |config: &ClientConfig| live_row_text(bloom, &options, GraphicProfileTab::One, config);
+        let shown = |config: &ClientConfig| live_row_text(bloom, &options, config);
         let mut config = test_config();
         config.graphics.bloom.enabled = true;
         assert_eq!(shown(&config), "On");
@@ -2261,7 +2329,7 @@ mod tests {
     /// have, so every extra row has to say "openroad" in its label.
     #[test]
     fn every_extra_row_declares_itself_an_openroad_addition() {
-        for row in EXTRA_ROWS {
+        for row in EXTRA_ROWS.into_iter().chain(CAMERA_ROWS) {
             assert!(
                 row.label().contains("openroad"),
                 "{row:?} does not mark itself as an addition: {:?}",
@@ -2269,7 +2337,7 @@ mod tests {
             );
         }
         // ...and none of them borrows an original row's caption.
-        for row in EXTRA_ROWS {
+        for row in EXTRA_ROWS.into_iter().chain(CAMERA_ROWS) {
             assert!(
                 !DETAIL_ROWS.iter().any(|d| d.english == row.label()),
                 "{row:?} reuses an original caption"
@@ -2281,11 +2349,12 @@ mod tests {
     /// past the value they wanted can never get back to it.
     #[test]
     fn every_extra_row_cycles_back_to_its_starting_value() {
-        for row in EXTRA_ROWS {
+        for row in EXTRA_ROWS.into_iter().chain(CAMERA_ROWS) {
             let mut app = settled();
-            let steps = match row.extra() {
-                Some(extra) => extra.steps().len(),
-                None => PRESET_STEPS.len(),
+            let steps = match row {
+                ExtraRow::Preset => PRESET_STEPS.len(),
+                ExtraRow::Style => STYLE_STEPS.len(),
+                _ => row.extra().expect("a config value").steps().len(),
             };
             let mut seen = vec![shown(&app, row)];
             for _ in 0..steps {
@@ -2334,6 +2403,20 @@ mod tests {
         );
     }
 
+    /// The style row says the same three things as the preset row.
+    #[test]
+    fn the_style_row_names_the_file_the_running_style_and_a_pending_choice() {
+        let config = test_config();
+        let mut options = GameOptions::default();
+        let mut shown = |saved: Option<Style>| {
+            options.video.style_override = saved;
+            ExtraRow::Style.value_text(&config, &options)
+        };
+        assert_eq!(shown(None), "modern; config");
+        assert_eq!(shown(Some(Style::Modern)), "modern; yours");
+        assert_eq!(shown(Some(Style::Original)), "modern, next original");
+    }
+
     /// The shipped default is `render_mode: vanilla`, which draws no shadow
     /// maps at all (`map::setup_lighting`). So the Shadow Detail row can hold
     /// Detail and change nothing, and it has to name that condition. With the
@@ -2356,12 +2439,15 @@ mod tests {
             "the row has to name the condition"
         );
 
-        config.graphics.render_mode = RenderMode::Pbr;
-        let text = config_row_text(1, &config, &strings).expect("Shadow Detail is config-backed");
-        assert_eq!(
-            text, "Detail",
-            "with the condition met the row is live and has nothing to note"
-        );
+        for mode in [RenderMode::Pbr, RenderMode::Hybrid] {
+            config.graphics.render_mode = mode;
+            let text =
+                config_row_text(1, &config, &strings).expect("Shadow Detail is config-backed");
+            assert_eq!(
+                text, "Detail",
+                "with the condition met the row is live and has nothing to note"
+            );
+        }
     }
 
     /// Nothing and Circle work in every mode, because the circles are drawn
@@ -2491,6 +2577,25 @@ mod tests {
         );
         config.window_settings.fps_limit = 144.0;
         assert_eq!(ExtraRow::FpsLimit.value_text(&config, &options), "144 fps");
+    }
+
+    /// The picture rows start neutral, and a click changes the config and is kept.
+    #[test]
+    fn the_picture_rows_start_at_100_and_save_their_step() {
+        for row in [
+            ExtraRow::PictureBrightness,
+            ExtraRow::PictureContrast,
+            ExtraRow::PictureSaturation,
+        ] {
+            assert!(EXTRA_ROWS.contains(&row));
+            let mut app = settled();
+            assert_eq!(shown(&app, row), "100%");
+            click(&mut app, row);
+            assert_eq!(shown(&app, row), "110%");
+            let extra = row.extra().unwrap();
+            let options = app.world().resource::<GameOptions>();
+            assert_eq!(options.extras.get(extra.key()), Some(&1.1));
+        }
     }
 
     /// A switch: one click turns it over, a second turns it back, and the row

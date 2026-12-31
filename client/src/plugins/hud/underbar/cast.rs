@@ -37,12 +37,13 @@ use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
 use crate::plugins::hud::cos_command::{bar_subject, CompanionOrder, CosBarSubject};
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
+use crate::plugins::hud::inventory::ui::wear_request;
 use crate::plugins::hud::item_waits::ItemWaits;
-use crate::plugins::hud::siege::guards::GUARD;
+use crate::plugins::hud::siege::guards::{FLAG, GUARD, TABLET};
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
-use crate::plugins::net::inventory::Inventory;
+use crate::plugins::net::inventory::{Inventory, BAG_FIRST_SLOT};
 use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
 use crate::plugins::skills::cast::CastRequest;
@@ -229,7 +230,7 @@ pub fn dispatch_item_use(
     mut refusals: MessageWriter<Refusal>,
     mut uses: ItemUses,
 ) {
-    let held = casts.iter().any(Cast::holds_items);
+    let held = casts.iter().any(Cast::is_gathering);
     let item_data = &tables.item_data;
     for request in requests.read() {
         let Ok(inventory) = players.single() else {
@@ -253,10 +254,22 @@ pub fn dispatch_item_use(
             );
             continue;
         };
+        // What is to wear is put on instead (`inventory::wear`).
+        if item.slot < BAG_FIRST_SLOT || wear_request(item.slot, type_ids, inventory).is_some() {
+            continue;
+        }
         if is_used_here(row.code_name())
             || matches!(
                 type_ids,
-                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM | DEVIL_SPIRIT | GUARD
+                GLOBAL_CHAT
+                    | RECALL
+                    | CREST
+                    | OTHER_LOOKS
+                    | MORE_ROOM
+                    | DEVIL_SPIRIT
+                    | TABLET
+                    | GUARD
+                    | FLAG
             )
         {
             continue;

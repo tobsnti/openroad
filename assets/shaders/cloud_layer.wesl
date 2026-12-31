@@ -3,9 +3,9 @@
 // sky instead of ending in an edge. The fade is computed per-fragment from the planar
 // UVs rather than baked into vertex alpha: the rim quads span tens of thousands of
 // units nearly edge-on, and perspective-correct vertex interpolation compresses a
-// vertex-alpha fade into a few pixels at the far end — a visible line. The tint comes
-// from the environment profile's diffuse color (white at noon, warm at dusk, near-black
-// at night), since an unlit cloud would otherwise glow through the night.
+// vertex-alpha fade into a few pixels at the far end — a visible line. Tint and
+// opacity come from the environment profile (graphs 4 and 12, see `plugins/environment`),
+// since an unlit cloud would otherwise glow through the night.
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, globals};
 @if(TONEMAP_IN_SHADER) import bevy_core_pipeline::tonemapping::tone_mapping;

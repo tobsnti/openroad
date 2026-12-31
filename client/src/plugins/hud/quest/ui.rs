@@ -31,14 +31,13 @@ use crate::plugins::hud::quest::model::{
 use crate::plugins::hud::quest_reward::pay;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::{turn_wheel, Lists};
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Content size whose shell is exactly the MainPopup rect: `outer_size` adds
 /// 24 across and 52 down, so `364 x 356` frames to `388 x 408`.
 const CONTENT_SIZE: (f32, f32) = (364.0, 356.0);
-/// Authored MainPopup origin `595,262` on the 1024-wide canvas leaves
-/// `1024 - 595 - 388 = 41` to the right edge.
-const ANCHOR_RIGHT_TOP: (f32, f32) = (41.0, 262.0);
 
 /// openroad layout (see the module note), content-local.
 const TAB_W: f32 = 120.0;
@@ -95,12 +94,18 @@ pub fn spawn_quest_window(
         camera,
         ui_strings.get_or("UIIT_STT_QUEST", "Quest"),
         CONTENT_SIZE,
-        ANCHOR_RIGHT_TOP,
+        default(),
         hud_scale(),
     );
     // Hidden by `apply_quest_visibility` on its first run, like the other
     // spawn-once windows.
-    commands.entity(window.root).insert(QuestWindowRoot);
+    commands.entity(window.root).insert((
+        QuestWindowRoot,
+        // a page of the main window, at the left like the character page
+        // [F OpenVSRO, e404152d5]
+        PersistedWindow(WndPosSlot::MainPopup),
+        Stand::Left,
+    ));
     let close_button = window.expect_close_button();
     commands.entity(close_button).observe(
         |_: On<Activate>, mut state: ResMut<QuestWindowState>| {
@@ -467,7 +472,6 @@ mod test {
     #[test]
     fn the_shell_is_the_main_popup_rect() {
         assert_eq!(outer_size(CONTENT_SIZE), (388.0, 408.0));
-        assert_eq!(1024.0 - 595.0 - 388.0, ANCHOR_RIGHT_TOP.0);
     }
 
     /// Tabs, list and detail stack inside the content box without overlap.

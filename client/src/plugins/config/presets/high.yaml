@@ -1,5 +1,5 @@
 # graphics.preset: high — the look the client shipped with before presets
-# existed, but single-sampled (msaa 1 with FXAA; ultra keeps 4x), for current
+# existed, but single-sampled (msaa 1 with one smoothing pass; ultra keeps 4x), for current
 # discrete GPUs. Every key here is a default that config.yaml can override; see
 # plugins/config/preset.rs.
 graphics:
@@ -11,25 +11,19 @@ graphics:
     terrain_lod: "off"
     # other players, NPCs and monsters drawn this far (0 = all the server sends)
     character_distance: 0.0
-  # single-sampled, edges from the FXAA pass: the original presents
+  # single-sampled, edges from the smoothing pass: the original presents
   # single-sampled too, and 4x MSAA paid twice for edge quality on top of FXAA
   # (docs/perf-remote.md, "MSAA is the prepare_windows lever"). ultra keeps 4x.
   msaa: 1
-  fxaa: true
-  # bevy's own default, and the FXAA above is what it compensates
+  # no `edge_smoothing`: the style decides, smaa in modern and fxaa in original
+  # bevy's own default, and the smoothing pass is what it compensates
   sharpening: 0.6
   texture_detail: full
   anisotropy: 4
   bloom:
     enabled: true
-  tonemapping: tony_mc_mapface
   water:
     quality: high
-    # Soft shore and depth absorption. Both need `depth_prepass`, which is
-    # false here today, so they are inert until that switch is measured
-    # (GFX-MODERN-RANGLISTE.md 3.2) - set, not guessed, when it flips.
-    shore_fade: 30.0
-    absorption: 1.0
   objects:
     factor: 150.0
     min_distance: 1200.0
@@ -73,11 +67,6 @@ graphics:
     map_size: 2048
   # particle caps (Effect Quality) and the sun's lens flare
   effect_quality: high
-  # armed, but dormant until depth_prepass is on (ultra-only today)
-  effect_soft_fade: 10.0
   lens_flare: true
   dungeon:
     max_lights: 16
-  # Both side projections on steep ground, cross-faded by the normal.
-  terrain:
-    slope_sampling: full

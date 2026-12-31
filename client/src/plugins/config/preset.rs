@@ -8,6 +8,9 @@
 //! before. A fresh one copied from `config.example.yaml`, where the
 //! preset-controlled keys are commented out, follows the preset.
 //!
+//! How the client looks is no preset's business but the style's (`style.rs`). A
+//! preset names one of its keys only to switch an effect off that costs too much.
+//!
 //! `auto`, the default, resolves the tier from the GPU before the App exists
 //! ([`super::gpu_probe`]), because the preset decides restart-only settings
 //! such as the requested wgpu features.

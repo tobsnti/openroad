@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::{ConfigureLoadingState, LoadingStateAppExt, LoadingStateConfig};
 use bevy_tweening::TweenAnim;
@@ -10,11 +11,13 @@ use crate::assets::intro_scene::{
 };
 use crate::assets::textdata::decode::decode_textdata;
 use crate::plugins::assets::sro::MediaArchive;
+use crate::plugins::audio_events::{spawn_sound, Channel, Sound};
 use crate::plugins::camera::{
-    despawn_cinematic_camera, disable_camera, enable_camera, spawn_cinematic_camera,
+    despawn_cinematic_camera, disable_camera, enable_camera, spawn_cinematic_camera, CameraLayers,
     CinematicCamera, CinematicCamera2,
 };
 use crate::plugins::config::ClientConfig;
+use crate::plugins::hud::inventory::paperdoll::tag_meshes;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::net::gateway::shard_list::ShardList;
 use crate::plugins::settings::options::GameOptions;
@@ -39,6 +42,7 @@ pub mod char_delete_window;
 pub mod char_explain_window;
 pub mod char_info_window;
 pub mod char_loading_window;
+pub mod char_preview;
 pub mod char_rotate_window;
 pub mod character_create;
 pub mod character_select;
@@ -79,11 +83,11 @@ pub enum IntroV2State {
     /// `pscharactercreate{china,_europe}.txt` with its own red chrome
     /// (`docs/re/ui/scene-intro-character-create.md` §3, honoured by
     /// [`chrome::bar_tree`]). But a screen is not a scene: that tree draws
-    /// `GDR_CWND_CHARACTER 0,0,1600,1200` over the *same* char-select stage, so
-    /// creation shares this scene's terrain, world origin, cinematic camera and
-    /// live agent connection (`character_select::disconnect_from_agent_server`
+    /// `GDR_CWND_CHARACTER 0,0,1600,1200` over the same world, seen from the
+    /// homeland of the picked people, so creation shares this scene's terrain,
+    /// cinematic camera and live agent connection (`character_select::disconnect_from_agent_server`
     /// is held across the whole sub-flow on purpose). A separate `SceneState`
-    /// tears all four down and rebuilds them, which changes behaviour rather
+    /// tears all three down and rebuilds them, which changes behaviour rather
     /// than fixing it — the same call #372 made for the world scenes.
     ///
     /// The RE data pushes the same way: `docs/re/ui/scene-intro-region-select.md`
@@ -106,6 +110,7 @@ pub struct IntroV2ScenePlugin;
 impl Plugin for IntroV2ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiV2Plugin)
+            .add_plugins(UiMaterialPlugin::<char_preview::PreviewPicture>::default())
             .register_type::<IntroV2State>()
             .add_sub_state::<IntroV2State>()
             .add_message::<fade::FadeToBlack>()
@@ -203,11 +208,6 @@ impl Plugin for IntroV2ScenePlugin {
                 (start_camera_animation, start_background_audio),
             )
             .add_systems(
-                PreUpdate,
-                apply_background_music_options
-                    .run_if(crate::plugins::settings::live::options_changed),
-            )
-            .add_systems(
                 Update,
                 splash::on_splash_click.run_if(in_state(IntroV2State::Splash)),
             )
@@ -251,7 +251,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::enable_mesh_picking_camera,
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
-                    fade::brighten,
+                    fade::brighten::<128>,
                     character_select::request_character_list,
                     character_select::open_char_buttons,
                     region_select::spawn_select_title,
@@ -287,7 +287,6 @@ impl Plugin for IntroV2ScenePlugin {
                 Update,
                 (
                     character_select::maintain_preview_hit_proxies,
-                    camera_flight::fly_camera,
                     pose::pose_figures,
                     pose::thin_waiting,
                 )
@@ -314,6 +313,17 @@ impl Plugin for IntroV2ScenePlugin {
                     .run_if(not(resource_exists::<
                         character_create::EnteringCharacterCreate,
                     >)),
+            )
+            .add_systems(
+                OnTransition {
+                    exited: IntroV2State::CharacterCreate,
+                    entered: IntroV2State::CharacterList,
+                },
+                region_select::cover_way_back,
+            )
+            .add_systems(
+                OnExit(IntroV2State::CharacterList),
+                region_select::despawn_loading_cut,
             )
             // The region-select board sits between the list and creation. Its
             // Cancel flies back to the lineup, which therefore stays, with its
@@ -352,12 +362,13 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnEnter(IntroV2State::CharacterCreate),
                 (
-                    character_select::set_origin_to_char_select,
+                    character_create::set_origin_to_creation,
                     disable_camera::<CinematicCamera>,
                     spawn_cinematic_camera::<CinematicCamera2>,
                     enable_camera::<CinematicCamera2>,
-                    character_create::set_create_camera_pose,
                     character_create::enter_character_create,
+                    character_create::turn_world_camera,
+                    char_preview::open_preview,
                 )
                     .chain(),
             )
@@ -377,22 +388,36 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_exists::<character_create::CharCreateFocus>),
                     character_create::update_slider_thumbs
                         .run_if(resource_exists::<character_create::CharCreateSelection>),
-                    // `Section = Rotate`: yaw + zoom are applied whenever the
-                    // view state changes (and once on enter, via the added
-                    // resource), so the preview keeps them across re-spawns.
-                    character_create::apply_preview_view.run_if(
-                        resource_exists_and_changed::<character_create::CharCreatePreviewView>,
-                    ),
+                    character_create::turn_world_camera,
+                    char_rotate_window::show_zoom_face,
+                    char_preview::turn_preview,
+                    char_preview::aim_preview,
+                    char_preview::fit_picture,
                     character_create::on_check_name_response,
                     character_create::on_character_create_response,
-                    region_select::tick_loading_cut,
                 )
                     .run_if(in_state(IntroV2State::CharacterCreate)),
+            )
+            // Before the first picture of a new mesh, or it flashes up in the world.
+            .add_systems(
+                PostUpdate,
+                tag_meshes::<
+                    character_create::CharCreatePreview,
+                    { CameraLayers::Creation as usize },
+                >
+                    .before(VisibilitySystems::CheckVisibility)
+                    .run_if(in_state(IntroV2State::CharacterCreate)),
+            )
+            .add_systems(
+                Update,
+                (camera_flight::fly_camera, region_select::tick_loading_cut)
+                    .run_if(in_state(SceneState::IntroV2)),
             )
             .add_systems(
                 OnExit(IntroV2State::CharacterCreate),
                 (
                     character_create::despawn_character_create,
+                    char_preview::close_preview,
                     region_select::despawn_loading_cut,
                     despawn_cinematic_camera::<CinematicCamera2>,
                 ),
@@ -777,31 +802,12 @@ fn start_background_audio(
     // Spawned even when BGM is off — muted is a *paused sink*, not a missing
     // entity, so turning BGM on mid-scene starts the track instead of doing
     // nothing until the next scene load (#647).
-    commands.spawn((
-        AudioPlayer::new(asset_server.load(intro_scene_data.0.music())),
-        options.audio.bgm_playback_settings(),
-        BackgroundMusicV2,
-        Name::from("Background Music V2"),
-    ));
-}
-
-/// Applies the audio options to the playing background music
-/// ([`crate::plugins::settings::live`]).
-///
-/// The volume slider and the BGM checkbox take effect on the track that is
-/// already playing; sound effects need no apply system because every one-shot
-/// reads `fx_playback()` at the moment it is spawned.
-fn apply_background_music_options(
-    options: Res<GameOptions>,
-    mut sinks: Query<&mut AudioSink, With<BackgroundMusicV2>>,
-) {
-    for mut sink in sinks.iter_mut() {
-        sink.set_volume(options.audio.bgm_gain());
-        if options.audio.bgm_enabled {
-            sink.play();
-        } else {
-            sink.pause();
-        }
+    let music = Sound::new(
+        asset_server.load(intro_scene_data.0.music()),
+        Channel::Music,
+    );
+    if let Some(mut music) = spawn_sound(&mut commands, &options.audio, music) {
+        music.insert((BackgroundMusicV2, Name::from("Background Music V2")));
     }
 }
 
@@ -864,9 +870,9 @@ mod test {
     }
 
     /// #645, ownership half: character creation lives *inside* the intro scene.
-    /// The state graph is what makes creation share the char-select stage,
-    /// world origin, cinematic camera and agent connection — promoting
-    /// `CharacterCreate` to its own `SceneState` would tear all four down on
+    /// The state graph is what makes creation share the terrain,
+    /// cinematic camera and agent connection — promoting
+    /// `CharacterCreate` to its own `SceneState` would tear all three down on
     /// entry. Pinned here so the promotion cannot happen silently; the
     /// rationale and its citations sit on the variant itself.
     #[test]

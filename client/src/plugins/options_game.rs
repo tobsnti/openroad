@@ -75,6 +75,7 @@ use crate::plugins::settings::extras::Extra;
 use crate::plugins::settings::options::{default_toggle, GameOptions};
 use crate::plugins::settings::persistence::{sroptionset_import_path, ImportOriginalSettings};
 use crate::plugins::settings::tooltip::attach_tooltip;
+use crate::plugins::settings::window_positions::ResetWindowPlaces;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
 /// Section header positions, pane-local (`ifoption_game.txt:31,50`).
@@ -451,15 +452,12 @@ const COMMUNITY_ROWS: [ToggleRow; 2] = [
     },
 ];
 
-/// The import control's pane-local rect. openroad-only, so there is no
-/// `ifoption_game.txt` line to cite: it fills the empty band to the right of
-/// the first section header (`NAME_VIEW_HEADER` at x 13, viewport starts at
-/// y 46), which is the only free space in the pane no other control claims.
-const IMPORT_BUTTON: (f32, f32, f32, f32) = (206.0, 17.0, 144.0, 16.0);
-
-/// Marks the import control so its observer can tell it from a toggle row.
-#[derive(Component)]
-struct ImportOriginalSettingsButton;
+/// The pane-local rect of a control of ours beside a section header. openroad-only, so
+/// there is no `ifoption_game.txt` line to cite: it fills the empty band to the right of the
+/// header and above the viewport, which no other control claims.
+fn beside(header: (f32, f32)) -> (f32, f32, f32, f32) {
+    (206.0, header.1 - 2.0, 144.0, 16.0)
+}
 
 /// A checkbox bound to an `SROptionSet` id.
 #[derive(Component, Clone, Copy)]
@@ -602,6 +600,7 @@ pub(crate) fn spawn_game_pane(
     }
 
     spawn_import_button(pane, font);
+    spawn_reset_places_button(pane, font);
 }
 
 /// openroad-only control, stated as a deviation per ADR 0009: the original has
@@ -617,12 +616,59 @@ pub(crate) fn spawn_game_pane(
 /// click only writes the live options, so Cancel restores the baseline
 /// (`settings::edit_session`).
 fn spawn_import_button(pane: &mut RelatedSpawnerCommands<ChildOf>, font: &Handle<Font>) {
+    spawn_pane_button(
+        pane,
+        font,
+        "Import SROptionSet.dat",
+        beside(NAME_VIEW_HEADER),
+        format!(
+            "openroad only: read the original client's settings from {} \
+             (Cancel undoes it).",
+            sroptionset_import_path().display()
+        ),
+    )
+    // A message, not a direct write, so the import lands in the same live
+    // `GameOptions` every pane edits and `settings::persistence` stays the one
+    // place that knows how to read a `.dat`.
+    .observe(
+        |_: On<Activate>, mut requests: MessageWriter<ImportOriginalSettings>| {
+            requests.write(ImportOriginalSettings { path: None });
+        },
+    );
+}
+
+/// openroad only (ADR-0009): the original keeps the places in a file the player would have
+/// to delete. Where the windows stand is not among what Cancel takes back, so it says so.
+fn spawn_reset_places_button(pane: &mut RelatedSpawnerCommands<ChildOf>, font: &Handle<Font>) {
+    spawn_pane_button(
+        pane,
+        font,
+        "Reset window places",
+        beside(GAME_SET_HEADER),
+        "openroad only: put every window back where it first opened (at once; Cancel does \
+         not undo it).",
+    )
+    .observe(
+        |_: On<Activate>, mut requests: MessageWriter<ResetWindowPlaces>| {
+            requests.write(ResetWindowPlaces);
+        },
+    );
+}
+
+/// A button of ours in the pane. The original has none here and so no textuisystem key:
+/// label and help are openroad's own.
+fn spawn_pane_button<'a>(
+    pane: &'a mut RelatedSpawnerCommands<ChildOf>,
+    font: &Handle<Font>,
+    label: &'static str,
+    rect: (f32, f32, f32, f32),
+    help: impl Into<String>,
+) -> EntityCommands<'a> {
     let mut entity = pane.spawn((
-        ImportOriginalSettingsButton,
-        Name::from("Options Setting Import Button"),
+        Name::from(format!("Options Setting Button {label}")),
         Button,
         Hovered::default(),
-        Text::new("Import SROptionSet.dat"),
+        Text::new(label),
         TextFont {
             font: font.clone().into(),
             font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
@@ -632,33 +678,11 @@ fn spawn_import_button(pane: &mut RelatedSpawnerCommands<ChildOf>, font: &Handle
         // "rendered but nothing reads it" (see the constant), and this button
         // works.
         TextColor(LABEL_COLOR),
-        abs(IMPORT_BUTTON),
+        abs(rect),
         Pickable::default(),
     ));
-    // No textuisystem key exists for this control (it has no original), so the
-    // help text is openroad's own and names the file it reads.
-    attach_tooltip(
-        &mut entity,
-        format!(
-            "openroad only: read the original client's settings from {} \
-             (Cancel undoes it).",
-            sroptionset_import_path().display()
-        ),
-    );
-    entity.observe(on_import_activate);
-}
-
-/// The click: a message, not a direct write, so the import lands in the same
-/// live `GameOptions` every pane edits and `settings::persistence` stays the one
-/// place that knows how to read a `.dat`.
-fn on_import_activate(
-    activate: On<Activate>,
-    buttons: Query<&ImportOriginalSettingsButton>,
-    mut requests: MessageWriter<ImportOriginalSettings>,
-) {
-    if buttons.get(activate.entity).is_ok() {
-        requests.write(ImportOriginalSettings { path: None });
-    }
+    attach_tooltip(&mut entity, help);
+    entity
 }
 
 fn header_fallback(key: &str) -> &'static str {
@@ -1338,23 +1362,23 @@ mod test {
         assert_eq!(COMMUNITY_ROWS.len(), 2);
     }
 
-    /// The openroad-only import control must not sit on top of anything the
+    /// The openroad-only controls must not sit on top of anything the
     /// data placed: `ifoption_game.txt` puts the headers at x 13 and both
-    /// scroll viewports at y 46..147 / 189..290, so the band above the first
+    /// scroll viewports at y 46..147 / 189..290, so the band above each
     /// viewport, right of the header, is the only free space in the pane.
     #[test]
-    fn the_import_button_stays_out_of_every_rect() {
-        let (x, y, w, h) = IMPORT_BUTTON;
-        assert!(
-            y + h <= NAME_VIEW_VIEWPORT.1,
-            "the button must end above the first scroll viewport"
-        );
-        assert!(
-            x > NAME_VIEW_HEADER.0 + 100.0,
-            "and start right of the section header"
-        );
-        // Inside the pane (`ifoption.txt:82` GDR_OPTION_WND_GAME 11,62,364,313).
-        assert!(x + w <= 364.0);
+    fn our_buttons_stay_out_of_every_rect() {
+        let above = NAME_VIEW_VIEWPORT.1 + NAME_VIEW_VIEWPORT.3;
+        for (above, header, below) in [
+            (0.0, NAME_VIEW_HEADER, NAME_VIEW_VIEWPORT),
+            (above, GAME_SET_HEADER, GAME_SET_VIEWPORT),
+        ] {
+            let (x, y, w, h) = beside(header);
+            assert!(y >= above && y + h <= below.1, "between the viewports");
+            assert!(x > header.0 + 100.0, "and right of the section header");
+            // Inside the pane (`ifoption.txt:82` GDR_OPTION_WND_GAME 11,62,364,313).
+            assert!(x + w <= 364.0);
+        }
     }
 
     /// The second static column (`ifgameoptionslot.txt:25`, rect

@@ -273,6 +273,8 @@ pub fn show_new_lines(
                 ..default()
             },
             LineHeight::Px(text_px(LINE_H, s)),
+            // the path of a picture may be wider than the window
+            TextLayout::linebreak(LineBreak::WordOrCharacter),
             TextColor(LINE_COLOR),
             Node {
                 flex_shrink: 0.0,

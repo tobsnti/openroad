@@ -43,7 +43,7 @@ use crate::assets::FontAssets;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::window_order::raise_by_title_bar;
-use crate::plugins::hud::window_positions::{record_dragged_window, Stand};
+use crate::plugins::hud::window_positions::{drop_window, InReach, Moved};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
 /// Art extents of the frame pieces.
@@ -317,6 +317,7 @@ impl GameWindow {
 /// do, a shop and the person who keeps it carry the same one. A window the window
 /// service builds from data has no such place; it goes by its name.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(InReach)]
 pub struct WindowAnchor(Anchor);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,7 +351,7 @@ struct ChromeDragStart {
 
 /// Build the framed-window shell. The root is anchored by its right/top
 /// corner (`anchor_right_top`, physical px) — the drag observers rely on
-/// that anchoring. A window that gets a [`Stand`] passes `default()`.
+/// that anchoring. A window that gets a `Stand` passes `default()`.
 #[allow(clippy::too_many_arguments)]
 #[track_caller]
 pub fn spawn_game_window(
@@ -515,7 +516,7 @@ pub fn spawn_game_window_with(
             .observe(raise_by_title_bar)
             .observe(on_chrome_drag_start)
             .observe(on_chrome_drag)
-            .observe(record_dragged_window)
+            .observe(drop_window)
             .with_children(|bar| {
                 // an empty caption is real data, not a missing string:
                 // `GDR_MAINPOPUP` declares one, so it gets no text node
@@ -718,7 +719,7 @@ pub fn anchor_of(root: &Node) -> Option<(f32, f32)> {
 }
 
 /// Start a window drag from the title bar: remember the root's anchor. From here on the
-/// window is where the player wants it, so it gives up its [`Stand`].
+/// window is where the player wants it ([`Moved`]).
 fn on_chrome_drag_start(
     drag: On<PointerDragStart>,
     targets: Query<&ChromeDragTarget>,
@@ -737,7 +738,8 @@ fn on_chrome_drag_start(
     commands
         .entity(drag.entity)
         .insert(ChromeDragStart { right, top });
-    commands.entity(target.0).remove::<Stand>();
+    let from = (right, top);
+    commands.entity(target.0).insert_if_new(Moved { from });
 }
 
 /// Move the window with the pointer (the root is right/top-anchored).
@@ -775,6 +777,7 @@ fn on_box_drag(
     grips: Query<&ChildOf>,
     mut plates: Query<&mut Node>,
     screen: UiScreen,
+    mut commands: Commands,
 ) {
     if drag.button != PointerButton::Primary {
         return;
@@ -792,6 +795,7 @@ fn on_box_drag(
     let by = screen.ui(drag.delta);
     plate.left = moved(plate.left, by.x);
     plate.top = moved(plate.top, by.y);
+    commands.entity(grip.parent()).insert_if_new(InReach);
 }
 
 #[cfg(test)]

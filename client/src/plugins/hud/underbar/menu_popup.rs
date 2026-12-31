@@ -37,10 +37,12 @@ use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::LineHeight;
 use bevy::ui_widgets::{Activate, Button};
-use sro_ui::windows::{popup_closes, popup_opens};
+use sro_ui::bind::WindowSpec;
+use sro_ui::windows::{popup_closes, popup_opens, Windows};
 
 use crate::assets::resinfo::interface_text::font_index_px;
 use crate::assets::FontAssets;
+use crate::core::hands::Hands;
 use crate::plugins::hud::academy::AcademyWindowState;
 use crate::plugins::hud::action::ActionWindowState;
 use crate::plugins::hud::alchemy::model::AlchemyState;
@@ -55,7 +57,7 @@ use crate::plugins::hud::scale::text_px;
 use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::hud::stall_network::model::ToggleStallNetwork;
 use crate::plugins::hud::unavailable::Unavailable;
-use crate::plugins::system_window::{spawn_system_window, SystemWindow};
+use crate::plugins::system_window::SystemMenu;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
 
@@ -401,6 +403,7 @@ fn spawn_menu_popup(
 pub struct MenuRowTargets<'w> {
     academy: ResMut<'w, AcademyWindowState>,
     alchemy: ResMut<'w, AlchemyState>,
+    hands: Option<Res<'w, Hands>>,
     action: ResMut<'w, ActionWindowState>,
     collection: ResMut<'w, CollectionWindowState>,
     party: ResMut<'w, PartyWindowState>,
@@ -434,12 +437,7 @@ impl MenuRowTargets<'_> {
             AUTO_POTION_ROW_ID => toggle(&mut self.autopotion.open),
             QUEST_ROW_ID => toggle(&mut self.quest.open),
             ALCHEMY_ROW_ID => {
-                // the only toggle with a teardown: closing the box drops what
-                // was staged in it
-                self.alchemy.open = !self.alchemy.open;
-                if !self.alchemy.open {
-                    self.alchemy.clear();
-                }
+                self.alchemy.toggle(self.hands.as_deref());
                 true
             }
             STALL_ROW_ID => {
@@ -464,11 +462,9 @@ fn on_row_activate(
     activate: On<Activate>,
     rows: Query<&MenuRow>,
     popups: Query<Entity, With<MenuPopupRoot>>,
-    window: Query<Entity, With<SystemWindow>>,
-    cameras: Query<Entity, With<Camera2d>>,
-    asset_server: Res<AssetServer>,
     tables: Res<Tables>,
     mut targets: MenuRowTargets,
+    mut windows: Windows,
     mut unavailable: MessageWriter<Unavailable>,
     mut commands: Commands,
 ) {
@@ -477,14 +473,10 @@ fn on_row_activate(
         return;
     };
     let handled = match *id {
+        // the one row whose target is a window of the window service rather
+        // than a state flag
         SYSTEM_ROW_ID => {
-            // the one row whose target is a spawned window rather than a state
-            // flag, so its "close" is a despawn
-            if let Ok(open) = window.single() {
-                commands.entity(open).despawn();
-            } else if let Some(camera) = cameras.iter().next() {
-                spawn_system_window(&mut commands, &asset_server, &ui_strings, camera);
-            }
+            windows.toggle(SystemMenu::ID);
             true
         }
         row => targets.activate(row),
@@ -517,6 +509,8 @@ fn toggle(open: &mut bool) -> bool {
 #[cfg(test)]
 pub(crate) mod test {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use sro_ui::windows::{UiAppExt, WindowStack};
 
     /// The client rect is DERIVED from the piece size, not transcribed: all
     /// eight `ub_new_wnd_` pieces are 20x20, and deflating the authored frame
@@ -679,7 +673,7 @@ pub(crate) mod test {
     /// Through the real click: a row without a target says so by its own text
     /// — the player's row, not our fallback — and a wired row reaches its
     /// target and says nothing. Quest flips the state the Q key flips, Stall
-    /// writes the message `/Stall` writes.
+    /// writes the message `/Stall` writes, System opens and closes the menu.
     #[test]
     fn a_row_reaches_its_target_or_says_so_by_its_own_text() {
         let mut app = App::new();
@@ -694,9 +688,11 @@ pub(crate) mod test {
             )]),
             ..Default::default()
         })
-        .add_message::<Unavailable>();
+        .add_message::<Unavailable>()
+        .init_resource::<WindowStack>()
+        .add_window::<SystemMenu>();
         init_row_targets(&mut app);
-        let mut click = |id: u32| -> Vec<String> {
+        let click = |app: &mut App, id: u32| -> Vec<String> {
             let row = app
                 .world_mut()
                 .spawn(MenuRow(id))
@@ -709,10 +705,20 @@ pub(crate) mod test {
                 .map(|said| said.0)
                 .collect()
         };
-        assert_eq!(click(102), ["Guardian Matching, from the data"]);
-        assert!(click(PARTY_ROW_ID).is_empty());
-        assert!(click(QUEST_ROW_ID).is_empty());
-        assert!(click(STALL_ROW_ID).is_empty());
+        let menu_open = |app: &mut App| -> bool {
+            app.world_mut()
+                .run_system_once(|windows: Windows| windows.is_open(SystemMenu::ID))
+                .unwrap()
+        };
+        assert_eq!(click(&mut app, 102), ["Guardian Matching, from the data"]);
+        assert!(click(&mut app, PARTY_ROW_ID).is_empty());
+        assert!(click(&mut app, QUEST_ROW_ID).is_empty());
+        assert!(click(&mut app, STALL_ROW_ID).is_empty());
+        assert!(!menu_open(&mut app));
+        assert!(click(&mut app, SYSTEM_ROW_ID).is_empty());
+        assert!(menu_open(&mut app));
+        assert!(click(&mut app, SYSTEM_ROW_ID).is_empty());
+        assert!(!menu_open(&mut app));
         assert!(app.world().resource::<QuestWindowState>().open);
         let sent: Vec<_> = app
             .world_mut()

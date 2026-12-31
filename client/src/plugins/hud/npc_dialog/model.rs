@@ -28,6 +28,7 @@ use crate::plugins::cursor::interactions::entity_select::SelectedEntity;
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::npc_dialog::arena::{ArenaManager, ArenaRound};
+use crate::plugins::hud::npc_dialog::cave::CaveState;
 use crate::plugins::hud::npc_dialog::flag_war::FlagWarHost;
 use crate::plugins::hud::npc_dialog::taxes::NpcTax;
 use crate::plugins::hud::npc_dialog::winch::WinchGate;
@@ -66,6 +67,8 @@ pub const FORTRESS_TRAINER: u8 = 0x1B;
 pub const MAGIC_OPTION: u8 = 0x20;
 /// The option of an NPC that sells the goods of the players [F OpenVSRO, e404152d5].
 pub const CONSIGNMENT: u8 = 0x23;
+/// The option of the teleporter in the cave of a fortress [F OpenVSRO, e404152d5].
+pub const CAVE_EXIT: u8 = 0x28;
 
 /// Which page of the dialog is showing.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +85,8 @@ pub enum DialogPage {
     Mercenaries,
     /// Who can be hired to work in a fortress, and who does, a bit each.
     Staff(u8),
+    /// The cave of the fortress, to open it and to go in.
+    Cave(CaveState),
     /// The rules of a round of the Battle Arena, and to register for it.
     Arena(ArenaRound),
 }
@@ -104,6 +109,14 @@ impl NpcDialogState {
             NpcDialogState::Closed => None,
             NpcDialogState::Open { npc, .. } => Some(*npc),
         }
+    }
+
+    /// Whether the NPC has said something and waits for what the player says to it.
+    pub fn waits_for_an_answer(&self) -> bool {
+        let NpcDialogState::Open { page, .. } = self else {
+            return false;
+        };
+        matches!(page, DialogPage::Menu(_))
     }
 
     /// What the NPC offers, while the lines for it are showing.

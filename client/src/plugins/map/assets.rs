@@ -25,6 +25,4 @@ pub struct MapsAssets {
     pub environment_info: Handle<IFOAsset>,
     #[asset(path = "map://skybox/cloud1.ddj")]
     pub cloud_layer_1: Handle<Image>,
-    #[asset(path = "map://skybox/cloud99.ddj")]
-    pub cloud_layer_2: Handle<Image>,
 }

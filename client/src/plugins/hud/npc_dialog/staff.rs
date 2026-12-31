@@ -8,6 +8,7 @@
 use bevy::prelude::*;
 use packets::agent::siege_request::{SiegeAsk, SiegeDone, SiegeResponse};
 
+use super::cave;
 use super::model::{DialogPage, NpcDialogState, FORTRESS_MANAGER};
 use crate::plugins::hud::gold_amount::format_thousands;
 use crate::plugins::hud::siege::forge::wares;
@@ -100,22 +101,25 @@ pub fn lines(
 }
 
 /// The page opens with who works there, and is written anew when the player has hired somebody.
-pub fn show_staff(mut answers: MessageReader<SiegeResponse>, mut state: ResMut<NpcDialogState>) {
+/// So does the page of the cave, with how it is with it.
+pub fn show_page(mut answers: MessageReader<SiegeResponse>, mut state: ResMut<NpcDialogState>) {
     for answer in answers.read() {
-        let SiegeResponse::Done(SiegeDone::Helpers { hired } | SiegeDone::HelpersHired { hired }) =
-            answer
+        let (SiegeResponse::Done(done), NpcDialogState::Open { page, offers, .. }) =
+            (answer, &*state)
         else {
             continue;
-        };
-        let offers = match &*state {
-            NpcDialogState::Open { offers, .. } => offers,
-            NpcDialogState::Closed => continue,
         };
         if !offers.contains(&FORTRESS_MANAGER) {
             continue;
         }
-        if let NpcDialogState::Open { page, .. } = &mut *state {
-            *page = DialogPage::Staff(*hired);
+        let shown = match done {
+            SiegeDone::Helpers { hired } | SiegeDone::HelpersHired { hired } => {
+                Some(DialogPage::Staff(*hired))
+            }
+            _ => cave::page(done, page),
+        };
+        if let (Some(shown), NpcDialogState::Open { page, .. }) = (shown, &mut *state) {
+            *page = shown;
         }
     }
 }

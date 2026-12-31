@@ -1,0 +1,63 @@
+# style: modern (the default) — the client's own look. It lies under the quality
+# preset, so a preset can switch off what a weak GPU cannot carry. original.yaml
+# holds the same keys but one; config.yaml overrides both. See plugins/config/style.rs.
+graphics:
+  # the subtle rim light of the mobile version
+  rim:
+    enabled: true
+  sheen:
+    # a narrower, crisper +N streak
+    shine_pow: 2.0
+  # smoother edges and less blur than fxaa. original.yaml leaves this key out: it
+  # lies over the presets and would switch the pass back on where they save it.
+  edge_smoothing: smaa
+  # the curve that bloom needs
+  tonemapping: tony_mc_mapface
+  terrain:
+    # both side projections on steep ground, cross-faded by the normal
+    slope_sampling: full
+  water:
+    # Soft shore and depth absorption. Both measure the water column in the
+    # depth prepass, so without `depth_prepass` they do nothing.
+    shore_fade: 30.0
+    absorption: 1.0
+    underwater_view: true
+  # soft particles; needs `depth_prepass` too
+  effect_soft_fade: 10.0
+  weather:
+    snow_cover: true
+  fireworks: new_year
+combat:
+  # the key for the next enemy finds monsters too, those in the picture
+  target_key_finds_monsters: true
+  # one press of the pickup key takes all that lies around
+  gather_all: true
+hud:
+  window_fades: true
+  # the life of the target as a number, too
+  target_percent: true
+  # a window let go near an edge goes onto it
+  window_snap: true
+  # a click anywhere in a window brings it to the front
+  raise_on_click: true
+  # an amber warning, told apart from the quest update
+  toast_original_warning_color: false
+  # the stat-up button appears only when there are points to spend
+  hide_statup_when_empty: true
+  party:
+    show_masteries: true
+input:
+  # the wheel lets the camera go this far
+  camera_farthest: 400.0
+audio:
+  # the sound goes on without the focus
+  in_background: full
+  # a whisper sounds, and calls are heard in the background
+  call_sounds: true
+  # steps and hits differ a little in pitch
+  pitch_spread: 0.04
+scenes:
+  soft_transitions: true
+fonts:
+  # the bundled face
+  pk2_faces: false

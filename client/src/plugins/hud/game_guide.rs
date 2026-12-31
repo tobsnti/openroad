@@ -47,6 +47,8 @@ use crate::plugins::hud::game_window::{abs_node, spawn_game_window};
 use crate::plugins::hud::hints::Hints;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::{ClientGameGuide, Tables};
 use crate::scenes::SceneState;
 
@@ -221,10 +223,15 @@ pub fn spawn_game_guide_window(
         // `Text "UIIT_STT_HELP"` on the registry entry.
         ui_strings.get_or("UIIT_STT_HELP", "Help"),
         (CONTENT_W, CONTENT_H),
-        (160.0, 100.0),
+        default(),
         hud_scale(),
     );
-    commands.entity(window.root).insert(GameGuideWindowRoot);
+    // The original puts it in the middle when it arranges its windows [F OpenVSRO, e404152d5].
+    commands.entity(window.root).insert((
+        GameGuideWindowRoot,
+        PersistedWindow(WndPosSlot::GameGuide),
+        Stand::Middle,
+    ));
     commands.entity(window.expect_close_button()).observe(
         |_: On<Activate>, mut state: ResMut<GameGuideWindowState>| {
             state.open = false;

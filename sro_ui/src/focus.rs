@@ -18,6 +18,8 @@
 //! a rebuild-on-change tree, ending a session — so Escape reuses that path
 //! instead of duplicating it, and the two cannot drift apart. Opting a window
 //! in is one line next to the close-button wiring it already has.
+//! The press makes no click (`sound`): the original closes the window without
+//! pressing its button [F OpenVSRO, e404152d5].
 //!
 //! # The Escape chain
 //!
@@ -42,6 +44,8 @@
 //! so Enter reuses those handlers untouched and cannot drift from what the
 //! mouse does. Opting in is one line next to the button the dialog already
 //! builds.
+//! No click either: the original's message box calls its handler on Enter
+//! [F OpenVSRO, e404152d5].
 //!
 //! Enter has its own chain, because it already had an owner: pressing it with
 //! no dialog up opens the chat box (`chat::input::handle_chat_enter`). So

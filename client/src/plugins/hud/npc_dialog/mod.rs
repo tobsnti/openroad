@@ -1,5 +1,6 @@
 pub mod academy;
 pub mod arena;
+pub mod cave;
 pub mod flag_war;
 pub mod former_jobs;
 pub mod guild;
@@ -17,6 +18,8 @@ pub mod ui;
 pub mod winch;
 
 use bevy::prelude::*;
+
+use crate::core::hands::HandsAppExt;
 
 /// The window an NPC talks in.
 pub struct NpcDialogPlugin;
@@ -43,6 +46,7 @@ impl Plugin for NpcDialogPlugin {
             .add_message::<guild::GuildLine>()
             .add_message::<job::JobLine>()
             .add_message::<trade_info::OpenTradeInfo>()
+            .hold_hands_while(|state: Res<model::NpcDialogState>| state.waits_for_an_answer())
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (trade_info::request_layouts, ranking::request_layouts),
@@ -76,7 +80,7 @@ impl Plugin for NpcDialogPlugin {
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
                         winch::end_with_the_gate,
-                        staff::show_staff,
+                        staff::show_page,
                     )
                         .chain(),
                     (

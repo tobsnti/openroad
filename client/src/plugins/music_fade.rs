@@ -18,7 +18,7 @@
 //! Deliberate deviation: the ramp is smooth instead of ten steps; at full
 //! volume one step is 30 dB / 10 = 3 dB, which is heard as a stair.
 
-use bevy::audio::Volume;
+use bevy::audio::{GlobalVolume, Volume};
 use bevy::prelude::*;
 
 use crate::plugins::audio_events::{playback, Channel};
@@ -47,6 +47,7 @@ fn faded(from: Volume, elapsed: f32) -> Option<Volume> {
 fn fade_out_music(
     time: Res<Time>,
     options: Res<GameOptions>,
+    volume: Res<GlobalVolume>,
     mut fading: Query<(Entity, &mut MusicFadeOut, Option<&mut AudioSink>)>,
     mut commands: Commands,
 ) {
@@ -58,7 +59,7 @@ fn fade_out_music(
         // muted, or not loaded yet: nothing is heard, so it simply stops
         let heard = sink.filter(|_| !music.paused);
         match heard.zip(faded(music.volume, fade.elapsed)) {
-            Some((mut sink, level)) => sink.set_volume(level),
+            Some((mut sink, level)) => sink.set_volume(level * volume.volume),
             None => commands.entity(entity).despawn(),
         }
     }

@@ -5,8 +5,8 @@
 //! identically every time, so grass reappears in the same spots when a region
 //! streams back in. A splitmix64 stream seeded purely from
 //! (region, block, tile-or-cell, layer, pair) provides that; per tuft the
-//! stream is consumed in a fixed order (cell pick where applicable, jitter-x,
-//! jitter-z, yaw[, variant]).
+//! stream is consumed in a fixed order (native: cell pick, pack: variant; then
+//! jitter-x, jitter-z, yaw, size).
 //!
 //! All tufts of a block are baked into one mesh per material (positions
 //! pre-transformed, block-local space) instead of spawning per-tuft entities:
@@ -36,6 +36,11 @@ use super::{FoliageLibrary, FoliageModel, NativeModelState};
 const CELLS_PER_SIDE: usize = 16;
 /// World units per cell.
 const CELL_SIZE: f32 = 20.0;
+/// How far a tuft's size strays from its model either way (0.25: 0.75 to
+/// 1.25). Our own look value: the original never draws ground foliage
+/// (docs/formats/2dti-jmxv2dti.md), so there is no number to take, and
+/// without it every tuft of a model stands exactly as tall as the next.
+const TUFT_SIZE_SPREAD: f32 = 0.25;
 
 /// Scatter stream layer ids — native and pack draws must never correlate.
 pub const LAYER_NATIVE: u8 = 0;
@@ -77,8 +82,8 @@ pub struct FoliageBuild {
 /// Environment tint inputs of one block build. Colors are baked as vertex
 /// colors (linear Float32x4 — bevy's `ATTRIBUTE_COLOR` accepts only its
 /// canonical format) — one flat color per tuft: the underlying tile's
-/// average color lerped in by the per-layer blend, darkened by the region's
-/// baked per-cell light.
+/// average color over the model's texture mean (`tuft_base`), lerped in by
+/// the per-layer blend, darkened by the region's baked per-cell light.
 pub struct TintContext<'a> {
     /// Linear-space average color per grass tile id.
     pub tile_tints: &'a HashMap<u16, bevy::math::Vec3>,
@@ -159,8 +164,6 @@ pub fn build_block_foliage(
         let cells = &covered[&tile_id];
         let recipe = &library.tile_recipes[&tile_id];
         let tile_avg = tint.tile_tints.get(&tile_id).copied().unwrap_or(Vec3::ONE);
-        let native_base = Vec3::ONE.lerp(tile_avg, tint.blend_native.clamp(0.0, 1.0));
-        let pack_base = Vec3::ONE.lerp(tile_avg, tint.blend_pack.clamp(0.0, 1.0));
         let coverage = cells.len() as f32 / (CELLS_PER_SIDE * CELLS_PER_SIDE) as f32;
 
         if native_active {
@@ -168,6 +171,7 @@ pub fn build_block_foliage(
                 let Some(NativeModelState::Ready(model)) = library.native.get(model_id) else {
                     continue;
                 };
+                let base = tuft_base(tile_avg, tint.blend_native, model);
                 let tufts = (*count as f32 * native_density * coverage).round() as u32;
                 // the tile id (10-bit) rides in the seed's cell slot: the
                 // stream is per (block, tile, pair) now that placement is
@@ -181,7 +185,7 @@ pub fn build_block_foliage(
                 );
                 for _ in 0..tufts {
                     let (cx, cz) = cells[(splitmix64(&mut rng) % cells.len() as u64) as usize];
-                    let rgb = native_base * cell_light_factor(tint, block, cx, cz);
+                    let rgb = base * cell_light_factor(tint, block, cx, cz);
                     stamp_tuft(block, cx, cz, model, rgb, &mut rng, &mut merged);
                 }
             }
@@ -195,10 +199,11 @@ pub fn build_block_foliage(
                 let cell_idx = (cz * CELLS_PER_SIDE + cx) as u16;
                 let tufts = pack_density.round() as u32;
                 let mut rng = cell_seed(region, block_idx, cell_idx, LAYER_PACK, 0);
-                let rgb = pack_base * cell_light_factor(tint, block, cx, cz);
+                let light = cell_light_factor(tint, block, cx, cz);
                 for _ in 0..tufts {
                     let variant = (splitmix64(&mut rng) % library.pack.len() as u64) as usize;
                     let model = &library.pack[variant];
+                    let rgb = tuft_base(tile_avg, tint.blend_pack, model) * light;
                     stamp_tuft(block, cx, cz, model, rgb, &mut rng, &mut merged);
                 }
             }
@@ -242,10 +247,12 @@ pub fn build_block_foliage(
 }
 
 /// Stamp one tuft of `model` into the per-material merge buffers. Consumes the
-/// rng in fixed order (jx, jz, yaw) — keep in sync with the determinism test.
-/// `rgb` is the cell's linear environment tint; each part multiplies in its
-/// own authored `color_factor` and lands as a flat Unorm8x4 vertex color
-/// (alpha 255 — vertex color feeds the alpha mask, so it must stay opaque).
+/// rng in fixed order (jx, jz, yaw, size) — keep in sync with the determinism
+/// test. All four are drawn before the water check, so a drowned tuft leaves
+/// the stream where a dry one would.
+/// `rgb` is the tuft's linear environment tint; each part multiplies in its
+/// own authored `color_factor` and lands as a flat Float32x4 vertex color
+/// (alpha 1 — vertex color feeds the alpha mask, so it must stay opaque).
 fn stamp_tuft(
     block: &TerrainBlock,
     cx: usize,
@@ -258,6 +265,7 @@ fn stamp_tuft(
     let jx = unit_f32(rng) * CELL_SIZE;
     let jz = unit_f32(rng) * CELL_SIZE;
     let yaw = unit_f32(rng) * std::f32::consts::TAU;
+    let size = 1.0 + TUFT_SIZE_SPREAD * (2.0 * unit_f32(rng) - 1.0);
 
     let y = cell_height(block, cx, cz, jx / CELL_SIZE, jz / CELL_SIZE);
     // authored underwater terrain gets no grass
@@ -273,12 +281,16 @@ fn stamp_tuft(
         if buffers.material.is_none() {
             buffers.material = Some(part.material.clone());
         }
-        let tinted = (rgb * part.color_factor).clamp(Vec3::ZERO, Vec3::ONE);
+        // no ceiling at 1: in a channel where the card is darker than the
+        // ground (the blue of a green card) only a factor above 1 reaches it
+        let tinted = rgb * part.color_factor;
         // alpha stays 1.0: the vertex color participates in the alpha mask
         let color = [tinted.x, tinted.y, tinted.z, 1.0];
         let base = buffers.positions.len() as u32;
         for p in &part.positions {
-            buffers.positions.push((rot * *p + offset).to_array());
+            buffers
+                .positions
+                .push((rot * (*p * size) + offset).to_array());
         }
         for n in &part.normals {
             buffers.normals.push((rot * *n).to_array());
@@ -296,6 +308,14 @@ fn stamp_tuft(
             buffers.tufts += 1;
         }
     }
+}
+
+/// The color a tuft is tinted toward: the tile's average color over the
+/// model's own texture mean, so a card that is already green takes on the
+/// ground's color instead of multiplying it in a second time. `blend` moves
+/// from white (the texture as drawn) to that target.
+fn tuft_base(tile_avg: Vec3, blend: f32, model: &FoliageModel) -> Vec3 {
+    Vec3::ONE.lerp(tile_avg / model.texture_mean, blend.clamp(0.0, 1.0))
 }
 
 /// Baked-light darkening for a cell from the region's 96×96 `tile_light`
@@ -410,6 +430,7 @@ mod tests {
                 material,
                 color_factor: Vec3::ONE,
             }],
+            texture_mean: Vec3::ONE,
         }
     }
 
@@ -505,9 +526,25 @@ mod tests {
         let block = flat_block(7);
         let library = test_library();
         let builds = neutral_build(&block, 0, &library, false);
-        // quad_model roots are at y=0 relative to the ground; flat height 5.0
+        // quad_model roots are at y=0 relative to the ground and its tips at 2,
+        // scaled by the tuft's size; flat height 5.0
         let ys: Vec<f32> = positions(&builds[0]).iter().map(|p| p[1]).collect();
-        assert!(ys.iter().all(|y| (5.0..=7.0).contains(y)));
+        let tip = 2.0 * (1.0 - TUFT_SIZE_SPREAD)..=2.0 * (1.0 + TUFT_SIZE_SPREAD);
+        assert!(ys.iter().all(|y| *y == 5.0 || tip.contains(&(y - 5.0))));
+    }
+
+    /// One model, yet the tufts do not all stand equally tall.
+    #[test]
+    fn tufts_vary_in_size() {
+        let block = flat_block(7);
+        let library = test_library();
+        let builds = neutral_build(&block, 0, &library, false);
+        // four vertices per quad_model tuft, the third one a tip
+        let tips: Vec<f32> = positions(&builds[0])
+            .chunks(4)
+            .map(|quad| quad[2][1])
+            .collect();
+        assert!(tips.windows(2).any(|pair| pair[0] != pair[1]));
     }
 
     #[test]
@@ -530,6 +567,34 @@ mod tests {
         };
         assert!(!colors.is_empty());
         assert!(colors.iter().all(|c| *c == [0.5, 0.25, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn pack_tint_divides_out_the_card_mean() {
+        let block = flat_block(7);
+        let mut library = test_library();
+        let mut card = quad_model(Handle::default());
+        card.texture_mean = Vec3::new(0.25, 0.5, 0.125);
+        library.pack.push(card);
+        let tints = HashMap::from([(7u16, Vec3::new(0.05, 0.1, 0.025))]);
+        let tint = TintContext {
+            tile_tints: &tints,
+            blend_native: 0.0,
+            blend_pack: 1.0,
+            tile_light: None,
+            light_strength: 0.0,
+        };
+        let builds = build_block_foliage(&block, 0, &library, false, 1.0, true, 1.0, false, &tint);
+        let colors = match builds[0].mesh.attribute(Mesh::ATTRIBUTE_COLOR).unwrap() {
+            VertexAttributeValues::Float32x4(v) => v.clone(),
+            _ => panic!("colors are Float32x4"),
+        };
+        // ground / card mean: the card's mean color times this is the ground's
+        let expected = Vec3::splat(0.2);
+        assert!(!colors.is_empty());
+        assert!(colors
+            .iter()
+            .all(|c| (Vec3::from_slice(&c[..3]) - expected).length() < 1e-6));
     }
 
     #[test]

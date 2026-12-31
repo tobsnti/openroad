@@ -249,9 +249,9 @@ fn summon_seed(growth: Option<CosGrowth>, held: Option<&Cos>) -> (Option<u16>, u
 /// `0x30C9` arm 3 — the pet's exp gain, and the level-up it may trigger.
 ///
 /// **The client levels the pet, not the server.** That is the original's own
-/// design: `FUN_008aa340`'s arm 3 *"drives a level-up loop over
-/// `FUN_00937f20(pet+0x12)`"*, while arm 7's handler swaps the model and the
-/// refdata and never touches `pet+0x12`. Arm 7 is the level-up *notification*
+/// design: arm 3 of its handler drives a level-up loop over the `leveldata.txt`
+/// rows from the pet's level on, while arm 7 swaps the model and the refdata and
+/// never touches the level. Arm 7 is the level-up *notification*
 /// (a growth stage is one characterdata row per level, so levelling up is a
 /// model swap) but it carries no level for us to read, and arm 3's body is
 /// `{i64 delta, u32 source}` with no level field either.

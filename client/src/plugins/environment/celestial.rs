@@ -34,7 +34,7 @@ const NEW_MOON: u16 = 29;
 fn moon_texture_path(day: u16) -> String {
     format!("map://sun/moon{:02}.ddj", day % MOON_PHASES + 1)
 }
-/// Distance from the camera — deliberately *below* the cloud discs' 14k/17k heights so
+/// Distance from the camera — deliberately *below* the cloud disc's 14k height so
 /// the transparent-phase sort draws sun and moon after (over) the clouds: additively
 /// blended, they read as glowing through the cloud layer instead of being swallowed by
 /// it. Terrain still occludes them normally via the depth test.
@@ -42,9 +42,9 @@ const CELESTIAL_DISTANCE: f32 = 10_000.0;
 const SUN_SIZE: f32 = 1_500.0;
 const MOON_SIZE: f32 = 1_100.0;
 /// Transparent-phase sort bias: Bevy sorts by view-space depth of the mesh *origin*
-/// plus this bias (bigger = drawn later). The cloud discs' origins float almost
-/// directly above the camera — nearly zero forward depth — so without biases they
-/// always sort "closest" and composite over the sun/moon. The sky stack is pinned to
+/// plus this bias (bigger = drawn later). The cloud disc's origin floats almost
+/// directly above the camera — nearly zero forward depth — so without biases it
+/// always sorts "closest" and composites over the sun/moon. The sky stack is pinned to
 /// the very back of the phase instead: clouds first (see `spawn_cloud_layer`), then
 /// these discs, then all regular world transparents.
 pub const CELESTIAL_DEPTH_BIAS: f32 = -900_000.0;

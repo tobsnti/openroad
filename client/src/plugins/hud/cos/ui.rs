@@ -18,9 +18,8 @@
 //! No layout has the tabs over the pages; the original builds them in code, and
 //! so do we ([`TABS`]).
 //!
-//! The window's default position is `[U]` — `wndpos.dat` window[5] persists it
-//! per user (`docs/formats/wndpos.md:21,44`) and openroad has no wndpos parser
-//! yet, so the spawn anchor below is ours, not vanilla's.
+//! It opens in the middle of the screen until the player moves it, as in the original
+//! [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
@@ -34,6 +33,8 @@ use crate::plugins::hud::cos::state::ShownCos;
 use crate::plugins::hud::game_window::{self, abs_node};
 use crate::plugins::hud::modal_dialog::plate_node;
 use crate::plugins::hud::scale::{hud_scale, text_px};
+use crate::plugins::hud::window_positions::{PersistedWindow, Stand};
+use crate::plugins::settings::window_positions::WndPosSlot;
 use crate::plugins::textdata::Tables;
 
 // --- Layout constants (resinfo, window units) -------------------------------
@@ -75,11 +76,6 @@ const TABS: [(CosPage, &str, &str); 3] = [
 /// The first tab in the content (18, 44 in the window), and how far it is to the next.
 const TABS_AT: (f32, f32) = (6.0, 8.0);
 const TAB_STEP: f32 = 78.0;
-
-/// Spawn anchor (right/top, physical px). **Ours**, not vanilla's — see the
-/// module note on `wndpos.dat`.
-const WINDOW_RIGHT: f32 = 360.0;
-const WINDOW_TOP: f32 = 80.0;
 
 /// `PAGE_RECT_WINDOW` rebased into the shell's content space.
 fn page_rect() -> (f32, f32, f32, f32) {
@@ -149,12 +145,17 @@ pub fn spawn_cos_window(
         camera,
         &pet_display_name(None, ui_strings),
         (CONTENT_W, CONTENT_H),
-        (WINDOW_RIGHT, WINDOW_TOP),
+        default(),
         s,
     );
     commands
         .entity(window.root)
-        .insert((CosWindowRoot, Name::from("COS Window")))
+        .insert((
+            CosWindowRoot,
+            Name::from("COS Window"),
+            PersistedWindow(WndPosSlot::CosWnd),
+            Stand::Middle,
+        ))
         .entry::<Node>()
         .and_modify(|mut node| node.display = Display::None);
     commands

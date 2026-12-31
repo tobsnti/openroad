@@ -7,28 +7,18 @@
 //! park in [`ChatState::pending`] under the request's rolling `chat_index`
 //! and enter the history when the 0xB025 ack confirms (see `net.rs`).
 
-use bevy::ecs::system::SystemParam;
 use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextEdit};
 use bevy::ui_widgets::{Activate, Button};
 
-use packets::agent::chat::{chat_type, ChatRequest, WhisperBlockAction};
-use packets::agent::friend::FriendAddRequest;
-use packets::agent::prelude::CharacterActionRequest;
+use packets::agent::chat::{chat_type, ChatRequest};
 
 use crate::assets::FontAssets;
+use crate::core::chat::{ChatCommandUsed, ChatCommands};
 use crate::net::out::NetOut;
-use crate::plugins::gm::SlashCommand;
-use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder};
-use crate::plugins::hud::cos_command::CosOrder;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
-use crate::plugins::hud::stall::owner::OpenStallCommand;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
-use crate::plugins::hud::target_menu::{TargetAction, TargetMenuAction};
-use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
-use crate::plugins::net::guild::GuildAction;
-use crate::plugins::net::party::{PartyAction, PartyRoster};
 use crate::plugins::textdata::Tables;
 
 use super::model::{ChatHistory, ChatLine, ChatLineKind, ChatState, ChatTab};
@@ -91,67 +81,6 @@ const WHISPER_COMMANDS: [&str; 4] = ["/Whisper", "/whisper", "/W", "/w"];
 /// newest whisper without retyping the name.
 const REPLY_COMMANDS: [&str; 4] = ["/Reply", "/r", "/re", "/R"];
 
-/// The three commands that ask somebody by name to become a friend (0x7302),
-/// textuisystem L681, L682 and L691. The original's client acts on the first two
-/// `[F OpenVSRO, e404152d5]`; the third is in the data with them.
-const FRIEND_COMMANDS: [&str; 3] = ["/invite", "/friend", "/f"];
-
-/// The commands that put a name on one of the two block lists, or take it off
-/// [F OpenVSRO, e404152d5: CIFChatViewer::ProcessChatCommand].
-const BLOCK_COMMANDS: [(&str, BlockList, WhisperBlockAction); 4] = [
-    ("/ban", BlockList::Chat, WhisperBlockAction::Block), // L687 _BLOCK
-    ("/unban", BlockList::Chat, WhisperBlockAction::Unblock), // L688 _ADMISSION
-    ("/mute", BlockList::Whispers, WhisperBlockAction::Block), // L689 _WHISPER_BLOCK
-    ("/unmute", BlockList::Whispers, WhisperBlockAction::Unblock), // L690 _WHISPER_ADMISSION
-];
-
-/// The commands for the summon whose bar is up, `UIIT_KEY_COS_*` in
-/// textuisystem.
-const PET_COMMANDS: [(&str, CosOrder); 9] = [
-    ("/attack", CosOrder::Attack),              // L2025 _ATTACK
-    ("/charm", CosOrder::Charm),                // L2026 _CHARM
-    ("/unsummon", CosOrder::Recall),            // L2027 _RETURN
-    ("/board", CosOrder::Ride),                 // L2028 _RIDING
-    ("/dismount", CosOrder::Ride),              // L2029 _DISMOUNT
-    ("/vanish", CosOrder::Release),             // L2030 _LEAVEOUT
-    ("/follow", CosOrder::Follow),              // L2031 _FOLLOW
-    ("/offensive", CosOrder::Offensive(true)),  // L2032 _AGGRESSIVE
-    ("/defensive", CosOrder::Offensive(false)), // L2033 _DEFENSIVE
-];
-
-/// What a command asks a player nearby for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ask {
-    Trade,
-    Party,
-    Guild,
-}
-
-/// The commands that ask a player nearby for something, each with its line in
-/// textuisystem.
-///
-/// All three requests (0x7081, 0x7060 or 0x7062, 0x70F3) carry the spawn id of
-/// the player and never a name, so the name is looked up among the *visible*
-/// ones. One that resolves to nobody is reported, not sent as id 0.
-const ASK_COMMANDS: [(&str, Ask); 7] = [
-    ("/Exchange", Ask::Trade),      // L664 _TRADE
-    ("/InviteToParty", Ask::Party), // L666 _PARTY_INVITE
-    ("/party", Ask::Party),         // L683 _PARTY_INVITE2
-    ("/join", Ask::Guild),          // L684 _GUILD_INVITE1
-    ("/guild", Ask::Guild),         // L685 _GUILD_INVITE2
-    ("/trade", Ask::Trade),         // L686 _TRADE2
-    ("/g", Ask::Guild),             // L692 _GUILD_INVITE
-];
-
-/// The two party verbs that ask nobody nearby: L667 `_PARTY_EXPEL` names a
-/// member, whom the party roster knows, and L671 `_PARTY_EXIT` takes nothing.
-const PARTY_EXPEL_COMMAND: &str = "/BanishFromParty";
-const PARTY_LEAVE_COMMAND: &str = "/LeaveTheParty";
-
-/// `UIIT_STT_CHAT_COMMAND_SITDOWN`, textuisystem L670. It does what the action
-/// "Sit/Stand" does, so it gets one that sits up again.
-const SIT_COMMAND: &str = "/SitDown";
-
 /// The rest of the original's vocabulary, verbatim from the same table. Its own
 /// client does nothing on any of them [F OpenVSRO, e404152d5:
 /// CIFChatViewer::ProcessChatCommand], so they are **named here rather than
@@ -170,17 +99,6 @@ const UNSUPPORTED_COMMANDS: [&str; 8] = [
     "/AcceptTradeInvitation",  // L4589 _TRADE_ADMISSION
 ];
 
-/// `UIIT_STT_CHAT_COMMAND_PARTY_*` needs a target and did not get one, or the
-/// name matched nobody. Our wording — the original's own "no such user" string
-/// is not bound to these commands by any source we have.
-pub const NO_SUCH_PLAYER_FALLBACK: &str = "No such player nearby.";
-pub const NO_SUCH_MEMBER_FALLBACK: &str = "No party member by that name.";
-
-/// `UIIT_STT_CHAT_COMMAND_STREETSTORE`, textuisystem L669 — the one command
-/// this file has moved OUT of [`UNSUPPORTED_COMMANDS`], because `0x70B1` now
-/// gives it the request path it was missing (#781).
-const STALL_COMMAND: &str = "/Stall";
-
 /// `UIIT_CHATERR_INVALID_COMMAND`, textuisystem L1730.
 pub const INVALID_COMMAND_KEY: &str = "UIIT_CHATERR_INVALID_COMMAND";
 pub const INVALID_COMMAND_FALLBACK: &str = "Invalid chat command.";
@@ -198,55 +116,18 @@ pub enum SlashRoute {
     /// Answered with `UIIT_CHATERR_INVALID_COMMAND` and logged — never
     /// swallowed, because a parsed command with no effect is a dead wire.
     Unsupported,
-    /// Not in the chat vocabulary — a client-side GM command.
-    Gm,
-    /// Ask the character of this name to become a friend. The wire takes the
-    /// name, so there is nothing to resolve.
-    Friend(String),
-    /// Put a name on a block list, or take it off.
-    Block(BlockOrder),
-    /// Ask the player of this name for something. The name is still unresolved
-    /// here: `route_slash` is a pure parser with no view of the world or the
-    /// roster, so resolution happens at the call site.
-    Ask(Ask, String),
-    /// One of the two other party verbs, its name as unresolved.
-    Party(PartySlash),
-    /// Sit down, or get up again.
-    Sit,
-    /// Tell the summon whose bar is up. Without one nothing happens.
-    Pet(CosOrder),
-    /// `/Stall [title]` (`UIIT_STT_CHAT_COMMAND_STREETSTORE`, L669): open a
-    /// player stall. It left [`SlashRoute::Unsupported`] the moment its
-    /// request path existed — `0x70B1 StallCreateRequest{title}` (#781).
-    /// `None` means the command carried no title, and the player is asked for
-    /// it.
-    OpenStall(Option<String>),
-}
-
-/// A parsed party command, before its name (if any) is resolved to an id.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PartySlash {
-    /// Expel a party member.
-    Expel(String),
-    /// Leave the party — no argument.
-    Leave,
-}
-
-/// What a command does that takes a name. A missing one is Incomplete, exactly
-/// like a whisper without a message — parsed, nothing to send.
-fn named(rest: &str, route: impl FnOnce(String) -> SlashRoute) -> SlashRoute {
-    match rest.trim() {
-        "" => SlashRoute::Incomplete,
-        name => route(name.to_string()),
-    }
+    /// Not in the chat vocabulary: one of the chat commands features add
+    /// (`core::chat`), or none.
+    Command,
 }
 
 /// Idea: the original ships a localizable slash-command vocabulary
 /// (`UIIT_STT_CHAT_COMMAND_*`, textuisystem L663-692 and L4584-4589, and
 /// `UIIT_KEY_COS_*`, L2025-2033) that is resolved *before* anything else looks
-/// at the leading `/`. We implement the commands whose request path exists, name
-/// the rest as [`SlashRoute::Unsupported`], and leave everything outside the
-/// vocabulary to the GM dispatcher.
+/// at the leading `/`. This file keeps the commands that are the chat's own
+/// (whisper and reply) and names the ones without a request path as
+/// [`SlashRoute::Unsupported`]; the others belong to the features that carry
+/// them out, which add them as chat commands (`core::chat`).
 ///
 /// `last_whisper_from` is [`ChatState::last_whisper_from`], recorded on the
 /// incoming-whisper path in `net.rs`; it is the only source for `/Reply`'s
@@ -287,50 +168,11 @@ pub fn route_slash(text: &str, last_whisper_from: Option<&str>) -> SlashRoute {
         });
     }
 
-    if command == PARTY_LEAVE_COMMAND {
-        return SlashRoute::Party(PartySlash::Leave);
-    }
-    if let Some((_, ask)) = ASK_COMMANDS.iter().find(|(word, _)| *word == command) {
-        return named(rest, |name| SlashRoute::Ask(*ask, name));
-    }
-    if command == PARTY_EXPEL_COMMAND {
-        return named(rest, |name| SlashRoute::Party(PartySlash::Expel(name)));
-    }
-    if FRIEND_COMMANDS.contains(&command) {
-        return named(rest, SlashRoute::Friend);
-    }
-
-    if command == SIT_COMMAND {
-        return SlashRoute::Sit;
-    }
-    if let Some((_, order)) = PET_COMMANDS.iter().find(|(word, _)| *word == command) {
-        return SlashRoute::Pet(*order);
-    }
-
-    let block = BLOCK_COMMANDS.iter().find(|(word, ..)| *word == command);
-    if let Some((_, list, action)) = block {
-        // A name is blocked whether or not somebody has it, so a word too many
-        // must not become part of it.
-        let Some(name) = rest.split_whitespace().next() else {
-            return SlashRoute::Incomplete;
-        };
-        return SlashRoute::Block(BlockOrder {
-            list: *list,
-            action: *action,
-            name: name.to_string(),
-        });
-    }
-
-    if command == STALL_COMMAND {
-        let title = rest.trim();
-        return SlashRoute::OpenStall((!title.is_empty()).then(|| title.to_string()));
-    }
-
     if UNSUPPORTED_COMMANDS.contains(&command) {
         return SlashRoute::Unsupported;
     }
 
-    SlashRoute::Gm
+    SlashRoute::Command
 }
 
 /// The optimistic own-line parked until the server ack.
@@ -353,18 +195,6 @@ fn own_line(outgoing: &Outgoing, own_name: &str) -> ChatLine {
     }
 }
 
-/// What a command has others carry out.
-#[derive(SystemParam)]
-pub struct Orders<'w> {
-    gm: MessageWriter<'w, SlashCommand>,
-    party: MessageWriter<'w, PartyAction>,
-    guild: MessageWriter<'w, GuildAction>,
-    target: MessageWriter<'w, TargetMenuAction>,
-    stall: MessageWriter<'w, OpenStallCommand>,
-    block: MessageWriter<'w, BlockOrder>,
-    pet: MessageWriter<'w, CosOrder>,
-}
-
 /// Enter/Esc handling for the input row (vanilla toggle behavior).
 #[allow(clippy::too_many_arguments)]
 pub fn handle_chat_enter(
@@ -378,10 +208,9 @@ pub fn handle_chat_enter(
     out: NetOut,
     tables: Res<Tables>,
     mut log: ResMut<SystemMessageLog>,
-    nearby: Query<(Entity, &DisplayName, &NetworkId, &RemoteEntity)>,
-    roster: Res<PartyRoster>,
     listeners: Listeners,
-    mut orders: Orders,
+    commands: Option<Res<ChatCommands>>,
+    mut used: MessageWriter<ChatCommandUsed>,
 ) {
     let ui_strings = &tables.ui_strings;
     let Ok((entity, mut editable)) = input.single_mut() else {
@@ -431,10 +260,10 @@ pub fn handle_chat_enter(
 
     let text = editable.value().to_string();
     // A leading '/' is either one of the original's chat commands (`/w Foo hi`
-    // is a whisper and must reach the server) or a client-side GM command
-    // (e.g. /invisible). Resolve the chat vocabulary first, then fall back to
-    // the GM handler.
-    let outgoing = if let Some(gm_command) = text.trim().strip_prefix('/') {
+    // is a whisper and must reach the server) or a chat command a feature
+    // added (`core::chat`, e.g. GM's /invisible). Resolve the chat vocabulary
+    // first, then the added commands.
+    let outgoing = if text.trim().starts_with('/') {
         match route_slash(&text, state.last_whisper_from.as_deref()) {
             SlashRoute::Chat(outgoing) => Some(outgoing),
             SlashRoute::Incomplete => None,
@@ -446,75 +275,17 @@ pub fn handle_chat_enter(
                 log.tell(ui_strings.get_plain_or(INVALID_COMMAND_KEY, INVALID_COMMAND_FALLBACK));
                 None
             }
-            SlashRoute::Friend(name) => {
-                out.send(FriendAddRequest { name });
-                None
-            }
-            SlashRoute::Block(order) => {
-                orders.block.write(order);
-                None
-            }
-            SlashRoute::Pet(order) => {
-                orders.pet.write(order);
-                None
-            }
-            SlashRoute::Sit => {
-                out.send(CharacterActionRequest::sit_stand());
-                None
-            }
-            SlashRoute::Ask(ask, name) => {
-                let asked = nearby
-                    .iter()
-                    .find(|(_, shown, _, kind)| **kind == RemoteEntity::Player && shown.0 == name);
-                if let Some((target, _, id, _)) = asked {
-                    match ask {
-                        Ask::Trade => {
-                            let action = TargetAction::Exchange;
-                            orders.target.write(TargetMenuAction { target, action });
-                        }
-                        Ask::Party => {
-                            orders.party.write(PartyAction::Invite(id.0));
-                        }
-                        Ask::Guild => {
-                            orders.guild.write(GuildAction::Invite(id.0));
-                        }
+            SlashRoute::Command => {
+                let mut words = text.split_whitespace();
+                let typed = words.next().unwrap_or("/");
+                let known = commands.as_ref().and_then(|c| c.find(typed));
+                match known {
+                    Some(word) => {
+                        let args = words.map(str::to_owned).collect();
+                        used.write(ChatCommandUsed { word, args });
                     }
-                } else {
-                    warn!("chat: {} resolved to nobody", text.trim());
-                    log.tell(NO_SUCH_PLAYER_FALLBACK);
-                }
-                None
-            }
-            SlashRoute::Party(PartySlash::Leave) => {
-                orders.party.write(PartyAction::Leave);
-                None
-            }
-            SlashRoute::Party(PartySlash::Expel(name)) => {
-                // Both halves are presence-masked, so a member the server
-                // has not named — or not given an id — cannot be kicked by
-                // name; that resolves to the "no such member" line rather
-                // than to a kick aimed at id 0.
-                let member = roster
-                    .members
-                    .iter()
-                    .find(|member| member.name.as_deref() == Some(name.as_str()))
-                    .and_then(|member| member.member_id);
-                if let Some(id) = member {
-                    orders.party.write(PartyAction::Kick(id));
-                } else {
-                    warn!("chat: {} resolved to nobody", text.trim());
-                    log.tell(NO_SUCH_MEMBER_FALLBACK);
-                }
-                None
-            }
-            SlashRoute::OpenStall(title) => {
-                orders.stall.write(OpenStallCommand { title });
-                None
-            }
-            SlashRoute::Gm => {
-                let gm_command = gm_command.trim();
-                if !gm_command.is_empty() {
-                    orders.gm.write(SlashCommand(gm_command.to_string()));
+                    None if typed != "/" => log.tell(format!("There is no command {typed}")),
+                    None => {}
                 }
                 None
             }
@@ -753,20 +524,15 @@ mod tests {
     #[test]
     fn whisper_command_vocabulary_is_the_data_one() {
         assert_eq!(WHISPER_COMMANDS, ["/Whisper", "/whisper", "/W", "/w"]);
-        assert_eq!(route_slash("/WHISPER Foo hi", None), SlashRoute::Gm);
+        assert_eq!(route_slash("/WHISPER Foo hi", None), SlashRoute::Command);
     }
 
-    /// Everything outside the chat vocabulary stays with the GM dispatcher;
-    /// an incomplete whisper is dropped instead of leaking to it. `/party` is
-    /// in the vocabulary (L683) and now has a request path, so it routes to
-    /// `Ask` — never to `Gm` (#606, then #32).
+    /// Everything outside the chat vocabulary is looked up among the added
+    /// commands; an incomplete whisper is dropped instead of leaking to them.
     #[test]
-    fn non_chat_slash_commands_stay_with_the_gm_dispatcher() {
-        assert_eq!(route_slash("/invisible", None), SlashRoute::Gm);
-        assert_eq!(
-            route_slash("/party come", None),
-            SlashRoute::Ask(Ask::Party, "come".to_string())
-        );
+    fn non_chat_slash_commands_go_to_the_added_commands() {
+        assert_eq!(route_slash("/invisible", None), SlashRoute::Command);
+        assert_eq!(route_slash("/party come", None), SlashRoute::Command);
         assert_eq!(route_slash("/w Foo", None), SlashRoute::Incomplete);
         assert_eq!(route_slash("/w Foo   ", None), SlashRoute::Incomplete);
         assert_eq!(route_slash("/w", None), SlashRoute::Incomplete);
@@ -790,7 +556,7 @@ mod tests {
     }
 
     /// Without a partner there is nothing to send, so the line is dropped
-    /// rather than guessed at or leaked to the GM dispatcher.
+    /// rather than guessed at or leaked to the added commands.
     #[test]
     fn reply_without_a_partner_or_message_is_dropped() {
         assert_eq!(route_slash("/r hi", None), SlashRoute::Incomplete);
@@ -802,24 +568,32 @@ mod tests {
     /// strings of textuisystem L663-692 and L4584-4589 (36 keys, whose values
     /// collapse to 34 distinct commands because `_WHISPER3`-`_WHISPER5` all
     /// spell `/w`). The total is a property of the data and must not move when
-    /// a command gains a request path — only its column does.
+    /// a command gains a request path — only its owner does.
     #[test]
     fn the_vocabulary_is_the_whole_data_table() {
+        use crate::plugins::hud::chat::blocked::BLOCK_COMMAND;
+        use crate::plugins::hud::stall::owner::STALL_COMMAND;
+        use crate::plugins::hud::target_menu::TRADE_COMMAND;
+        use crate::plugins::net::friend::FRIEND_COMMAND;
+        use crate::plugins::net::guild::GUILD_COMMAND;
+        use crate::plugins::net::party::PARTY_COMMAND;
+        use crate::plugins::player::sit::SIT_COMMAND;
+
         assert_eq!(WHISPER_COMMANDS.len(), 4);
         assert_eq!(REPLY_COMMANDS, ["/Reply", "/r", "/re", "/R"]);
-        let single = [
-            STALL_COMMAND,
+        let owned = [
+            FRIEND_COMMAND,
+            TRADE_COMMAND,
+            PARTY_COMMAND,
+            GUILD_COMMAND,
+            BLOCK_COMMAND,
             SIT_COMMAND,
-            PARTY_EXPEL_COMMAND,
-            PARTY_LEAVE_COMMAND,
+            STALL_COMMAND,
         ];
         let mut all: Vec<&str> = WHISPER_COMMANDS
             .iter()
             .chain(REPLY_COMMANDS.iter())
-            .chain(FRIEND_COMMANDS.iter())
-            .chain(ASK_COMMANDS.iter().map(|(command, _)| command))
-            .chain(BLOCK_COMMANDS.iter().map(|(command, ..)| command))
-            .chain(single.iter())
+            .chain(owned.iter().flat_map(|command| command.words))
             .chain(UNSUPPORTED_COMMANDS.iter())
             .copied()
             .collect();
@@ -854,46 +628,27 @@ mod tests {
         assert_eq!(INVALID_COMMAND_KEY, "UIIT_CHATERR_INVALID_COMMAND");
     }
 
-    /// Who is asked and who is expelled stays a name — to resolve it takes the
-    /// world or the roster, neither of which `route_slash` can see.
-    #[test]
-    fn a_name_is_parsed_and_not_resolved() {
-        assert_eq!(
-            route_slash("/LeaveTheParty", None),
-            SlashRoute::Party(PartySlash::Leave)
-        );
-        // leave takes no argument, and a trailing one does not change it
-        assert_eq!(
-            route_slash("/LeaveTheParty now", None),
-            SlashRoute::Party(PartySlash::Leave)
-        );
-        for (command, ask) in ASK_COMMANDS {
-            assert_eq!(
-                route_slash(&format!("{command} Alice"), None),
-                SlashRoute::Ask(ask, "Alice".to_string()),
-                "{command}"
-            );
-            // no name is nothing to send, exactly like an empty whisper
-            assert_eq!(
-                route_slash(command, None),
-                SlashRoute::Incomplete,
-                "{command}"
-            );
-        }
-        assert_eq!(
-            route_slash("/BanishFromParty Bob", None),
-            SlashRoute::Party(PartySlash::Expel("Bob".to_string()))
-        );
-        assert_eq!(
-            route_slash("/BanishFromParty   ", None),
-            SlashRoute::Incomplete
-        );
-    }
-
     /// What is typed reaches whoever carries it out: for the player of that
-    /// name, not for a monster that has it too, and for nobody else.
+    /// name, not for a monster that has it too, and for nobody else. A name
+    /// nobody has and a word no feature added are told; a missing name is
+    /// nothing to send. Every word the game adds is added here, so two that
+    /// clash fail this test, not the player's start.
     #[test]
     fn a_typed_command_is_carried_out() {
+        use packets::agent::chat::WhisperBlockAction;
+
+        use crate::core::chat::ChatAppExt;
+        use crate::plugins::gm::GM_COMMAND;
+        use crate::plugins::hud::chat::blocked::{self, BlockList, BlockOrder};
+        use crate::plugins::hud::cos_command::{self, CosOrder};
+        use crate::plugins::hud::stall::owner::{self, OpenStallCommand};
+        use crate::plugins::hud::target_menu::{self, TargetAction, TargetMenuAction};
+        use crate::plugins::net::entities::{DisplayName, NetworkId, RemoteEntity};
+        use crate::plugins::net::friend;
+        use crate::plugins::net::guild::{self, GuildAction};
+        use crate::plugins::net::party::{self, PartyAction, PartyRoster};
+        use crate::plugins::player::sit;
+
         fn drained<M: Message>(app: &mut App) -> Vec<M> {
             let mut messages = app.world_mut().resource_mut::<Messages<M>>();
             messages.drain().collect()
@@ -913,14 +668,38 @@ mod tests {
             .init_resource::<GuildRoster>()
             .init_resource::<AcademyRoster>()
             .init_resource::<NetworkEntities>()
-            .add_message::<SlashCommand>()
             .add_message::<PartyAction>()
             .add_message::<GuildAction>()
             .add_message::<TargetMenuAction>()
             .add_message::<OpenStallCommand>()
             .add_message::<BlockOrder>()
             .add_message::<CosOrder>()
-            .add_systems(Update, handle_chat_enter);
+            .add_chat_command(target_menu::TRADE_COMMAND)
+            .add_chat_command(party::PARTY_COMMAND)
+            .add_chat_command(guild::GUILD_COMMAND)
+            .add_chat_command(blocked::BLOCK_COMMAND)
+            .add_chat_command(cos_command::PET_COMMAND)
+            .add_chat_command(owner::STALL_COMMAND)
+            .add_chat_command(friend::FRIEND_COMMAND)
+            .add_chat_command(sit::SIT_COMMAND)
+            .add_chat_command(GM_COMMAND)
+            .add_systems(
+                Update,
+                (
+                    handle_chat_enter,
+                    (
+                        target_menu::trade_by_chat,
+                        party::party_by_chat,
+                        guild::guild_by_chat,
+                        blocked::block_by_chat,
+                        cos_command::pet_by_chat,
+                        owner::stall_by_chat,
+                        friend::befriend_by_chat,
+                        sit::sit_by_chat,
+                    ),
+                )
+                    .chain(),
+            );
         let world = app.world_mut();
         world.spawn((connection, AgentConnection));
         let ann = |id| (DisplayName("Ann".into()), NetworkId(id));
@@ -938,86 +717,55 @@ mod tests {
             app.update();
             assert_eq!(app.world().resource::<InputFocus>().get(), None, "{line}");
         };
+        let told = |app: &App| app.world().resource::<SystemMessageLog>().pushed();
 
         enter(&mut app, "/trade Ann");
         let trades = drained::<TargetMenuAction>(&mut app);
         let trades: Vec<_> = trades.iter().map(|ask| (ask.target, ask.action)).collect();
         assert_eq!(trades, [(player, TargetAction::Exchange)]);
         enter(&mut app, "/party Ann");
-        assert_eq!(drained::<PartyAction>(&mut app), [PartyAction::Invite(7)]);
+        enter(&mut app, "/party");
+        enter(&mut app, "/LeaveTheParty now");
+        let party = [PartyAction::Invite(7), PartyAction::Leave];
+        assert_eq!(drained::<PartyAction>(&mut app), party);
         enter(&mut app, "/guild Ann");
         assert_eq!(drained::<GuildAction>(&mut app), [GuildAction::Invite(7)]);
-        enter(&mut app, "/ban Ann");
-        assert_eq!(drained::<BlockOrder>(&mut app).len(), 1);
+        enter(&mut app, "/ban Ann please");
+        enter(&mut app, "/ban");
+        let ban = BlockOrder {
+            list: BlockList::Chat,
+            action: WhisperBlockAction::Block,
+            name: "Ann".into(),
+        };
+        assert_eq!(drained::<BlockOrder>(&mut app), [ban]);
         enter(&mut app, "/follow");
         assert_eq!(drained::<CosOrder>(&mut app), [CosOrder::Follow]);
+        enter(&mut app, "/Stall Cheap potions");
+        enter(&mut app, "/Stall");
+        let titles: Vec<_> = drained::<OpenStallCommand>(&mut app);
+        let titles: Vec<_> = titles.into_iter().map(|open| open.title).collect();
+        assert_eq!(titles, [Some("Cheap potions".to_string()), None]);
+        assert_eq!(told(&app), 0);
 
         enter(&mut app, "/guild Bob");
         assert!(drained::<GuildAction>(&mut app).is_empty());
-        assert_eq!(app.world().resource::<SystemMessageLog>().pushed(), 1);
+        enter(&mut app, "/BanishFromParty Bob");
+        assert!(drained::<PartyAction>(&mut app).is_empty());
+        assert_eq!(told(&app), 2);
 
+        drained::<ChatCommandUsed>(&mut app);
+        enter(&mut app, "/MoveToUser Ann");
+        let used = drained::<ChatCommandUsed>(&mut app);
+        let used: Vec<_> = used.iter().map(|c| (c.word, c.args.clone())).collect();
+        assert_eq!(used, [("/movetouser", vec!["Ann".to_string()])]);
+        enter(&mut app, "/nod");
+        assert!(drained::<ChatCommandUsed>(&mut app).is_empty());
+        assert_eq!(told(&app), 3);
+
+        enter(&mut app, "/friend Alice");
         enter(&mut app, "/SitDown");
         let sent = queued::<AgentConnection>(app.world_mut());
         let opcodes: Vec<_> = sent.iter().map(|(opcode, _)| *opcode).collect();
-        assert_eq!(opcodes, [0x704F]);
-    }
-
-    /// The name goes out as it was typed; without one there is nothing to send.
-    #[test]
-    fn the_friend_commands_ask_by_name() {
-        for command in FRIEND_COMMANDS {
-            assert_eq!(
-                route_slash(&format!("{command} Alice "), None),
-                SlashRoute::Friend("Alice".to_string()),
-                "{command}"
-            );
-            assert_eq!(
-                route_slash(command, None),
-                SlashRoute::Incomplete,
-                "{command}"
-            );
-        }
-    }
-
-    /// Only the first word is the name.
-    #[test]
-    fn a_block_command_changes_its_list_by_a_name() {
-        use WhisperBlockAction::{Block, Unblock};
-
-        for (command, list, action) in [
-            ("/ban", BlockList::Chat, Block),
-            ("/unban", BlockList::Chat, Unblock),
-            ("/mute", BlockList::Whispers, Block),
-            ("/unmute", BlockList::Whispers, Unblock),
-        ] {
-            let name = "Alice".to_string();
-            let order = SlashRoute::Block(BlockOrder { list, action, name });
-            for typed in ["Alice", " Alice ", "Alice please"] {
-                assert_eq!(route_slash(&format!("{command} {typed}"), None), order);
-            }
-            for nobody in ["", "  "] {
-                let route = route_slash(&format!("{command}{nobody}"), None);
-                assert_eq!(route, SlashRoute::Incomplete, "{command}");
-            }
-        }
-    }
-
-    /// `/Stall` left [`UNSUPPORTED_COMMANDS`] as the party verbs did: its
-    /// request path (`0x70B1`) now exists, and this file's own rule is that a
-    /// command with a path is wired rather than answered with
-    /// `UIIT_CHATERR_INVALID_COMMAND` (#781).
-    #[test]
-    fn the_stall_command_routes_to_a_stall_open_and_no_longer_reads_unsupported() {
-        assert_eq!(
-            route_slash("/Stall Cheap potions", None),
-            SlashRoute::OpenStall(Some("Cheap potions".into()))
-        );
-        // no title -> the player is asked for it
-        assert_eq!(route_slash("/Stall", None), SlashRoute::OpenStall(None));
-        assert_eq!(route_slash("/Stall   ", None), SlashRoute::OpenStall(None));
-        // the original's table is case-sensitive (see WHISPER_COMMANDS), so
-        // the lowercase spelling is not in the vocabulary at all
-        assert_eq!(route_slash("/stall", None), SlashRoute::Gm);
-        assert!(!UNSUPPORTED_COMMANDS.contains(&"/Stall"));
+        assert_eq!(opcodes, [0x7302, 0x704F]);
     }
 }

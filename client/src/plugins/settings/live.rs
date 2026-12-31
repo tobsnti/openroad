@@ -129,6 +129,15 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                WindowIntent so a VSync change never re-asserts the size",
     },
     SettingsGroup {
+        field: "style",
+        liveness: Liveness::Restart,
+        note: "decides which built-in layer goes under config.yaml while the \
+               file is read (ClientConfig::from_file_with_preset); nothing \
+               re-reads it later. The Video pane's Style row saves \
+               `video.style_override`, which main hands to ClientConfig::load, \
+               and says that it waits for the next start",
+    },
+    SettingsGroup {
         field: "gpu",
         liveness: Liveness::Restart,
         note: "not a setting: the adapter class config::gpu_probe reads while \
@@ -230,8 +239,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                Next \
                camera spawn, i.e. the next scene: `depth_prepass`, \
                `sky_reflections` (camera::apply_window_camera_msaa on \
-               Added<Camera>, which re-applies `msaa`, `fxaa` and \
-               `sharpening` on every change, so those three are live), \
+               Added<Camera>, which re-applies `msaa`, `edge_smoothing`, \
+               `sharpening` and `picture` on every change, so those four are live), \
                `tonemapping` and `shadows.filtering` (the spawn sites). \
                Every original quality row of the options window except \
                Bloom writes its key over the file: saved steps outrank \
@@ -283,7 +292,7 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                render_mode does not move the live Sun. `shadows.enabled` is \
                the one field of that light which does follow the config: \
                environment::options::apply_shadow_detail_option carries it \
-               into the Sun on every change, in PBR mode only, which is what \
+               into the Sun on every change, except in vanilla, which is what \
                lets the Video pane's Shadow Detail row drop its restart note. \
                `shadows.circle` is live in every mode: \
                shadow_circle::place_circles reads it each frame, so the row's \
@@ -323,11 +332,19 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
                it follows on the next open of that window",
     },
     SettingsGroup {
+        field: "audio",
+        liveness: Liveness::Live,
+        note: "background_sound::follow_focus reads in_background from \
+               Res<ClientConfig> on every frame, audio_events reads call_sounds \
+               when a call comes, animation_sounds pitch_spread when a sound starts",
+    },
+    SettingsGroup {
         field: "input",
         liveness: Liveness::Live,
         note: "camera::mouse_camera_roles reads config.input.mouse_scheme from \
                Res<ClientConfig> in the scroll/drag systems themselves, so a \
-               change lands on the next frame with no apply system needed",
+               change lands on the next frame with no apply system needed; the \
+               camera_* values are read the same way in follow_player_camera",
     },
     SettingsGroup {
         field: "fonts",

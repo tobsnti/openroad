@@ -13,6 +13,8 @@ use sro_ui::windows::WindowRoot;
 use crate::assets::textdata::leveldata::max_hp_or_mp;
 use crate::plugins::textdata::ClientLevelData;
 
+use super::chrome::UPPER_BAR_END;
+
 /// The controls of section `Info`, by their NAME.
 const NAME: &str = "GDR_STA_NAME";
 const LEVEL: &str = "GDR_STA_LEVEL";
@@ -76,7 +78,7 @@ impl WindowSpec for CharInfoWindow {
         section: "Info",
     };
     const PLACES: Option<&'static str> = Some("or_charselect.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(1.0, UPPER_BAR_END);
     type Zustand = CharInfo;
 
     fn bind(z: &CharInfo, b: &mut Bind) {
@@ -172,7 +174,7 @@ pub(super) mod tests {
         use sro_layout::places::is_placement;
 
         let section = our_section("Info");
-        assert_eq!(section.rect, [243, -103, 228, 140]);
+        assert_eq!(section.rect, [-271, 41, 228, 140]);
         let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["GDR_STA_CHARINFO"]);
         assert!(section.structs.iter().all(is_placement));

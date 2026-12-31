@@ -155,7 +155,8 @@ pub trait UiAppExt {
 impl UiAppExt for App {
     fn add_window<W: WindowSpec>(&mut self) -> &mut Self {
         // a feature's plugin may be built before the window service's
-        self.init_resource::<WindowRegister>();
+        self.init_resource::<WindowRegister>()
+            .init_resource::<WindowLook>();
         let mut register = self.world_mut().resource_mut::<WindowRegister>();
         register.0.insert(
             W::ID,
@@ -169,8 +170,8 @@ impl UiAppExt for App {
         );
         match W::PLACE {
             WindowPlace::Design => {}
-            WindowPlace::ScreenCenter => {
-                self.add_observer(center_on_screen::<W>);
+            WindowPlace::ScreenCenter | WindowPlace::ScreenPoint(..) => {
+                self.add_observer(stand_on_screen::<W>);
             }
             WindowPlace::Contain => {
                 self.add_observer(contain_on_screen::<W>);
@@ -270,29 +271,16 @@ fn resolve(layout: LayoutRef) -> Option<(String, String, Option<&'static str>)> 
     }
 }
 
-/// A window counted from the middle of the screen ([`WindowPlace`]): its
-/// built root keeps its size, and its place becomes the distance from there.
-fn center_on_screen<W: WindowSpec>(
+/// A window counted from a point of the screen: see [`WindowPlace::stand`].
+fn stand_on_screen<W: WindowSpec>(
     add: On<Add<WindowRoot>>,
-    roots: Query<&WindowRoot>,
-    mut nodes: Query<&mut Node>,
+    mut roots: Query<(&WindowRoot, &mut Node)>,
 ) {
-    let (Ok(WindowRoot(id)), Ok(mut node)) = (roots.get(add.entity), nodes.get_mut(add.entity))
-    else {
-        return;
-    };
-    if *id != W::ID {
-        return;
+    if let Ok((WindowRoot(id), mut node)) = roots.get_mut(add.entity) {
+        if *id == W::ID {
+            W::PLACE.stand(&mut node);
+        }
     }
-    let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) =
-        (node.left, node.top, node.width, node.height)
-    else {
-        return;
-    };
-    node.left = Val::Percent(50.0);
-    node.top = Val::Percent(50.0);
-    node.margin.left = Val::Px(x - w / 2.0);
-    node.margin.top = Val::Px(y - h / 2.0);
 }
 
 /// A contained window stands in the middle of the screen at its built size;
@@ -644,6 +632,21 @@ mod tests {
         assert!(!is_open(&mut app, Trade::ID));
         open(&mut app, |w| w.open(WindowId("party")));
         assert!(!is_open(&mut app, WindowId("party")));
+    }
+
+    /// A feature's plugin may add its window before the window service is
+    /// built; the service keeps it registered.
+    #[test]
+    fn a_window_added_before_the_service_stays_registered() {
+        let mut app = App::new();
+        app.add_window::<Trade>()
+            .add_plugins(WindowServicePlugin::<NoStrings>::default());
+        open(&mut app, |w| w.open(Trade::ID));
+        let is_open = app
+            .world_mut()
+            .run_system_once(|windows: Windows| windows.is_open(Trade::ID))
+            .unwrap();
+        assert!(is_open);
     }
 
     /// A built window goes when it is closed, at once where windows do not fade.

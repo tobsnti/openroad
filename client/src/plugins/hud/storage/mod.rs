@@ -11,6 +11,8 @@ pub mod windows;
 
 use bevy::prelude::*;
 
+use crate::core::hands::HandsAppExt;
+
 /// Self-registration for the storage (warehouse) window (#558). The HUD registry holds one line per
 /// window, so two windows landing in the same lap no longer collide on it.
 pub struct StoragePlugin;
@@ -25,6 +27,7 @@ impl Plugin for StoragePlugin {
             .init_resource::<model::StorageHoveredItem>()
             .init_resource::<ui::StorageCarry>()
             .init_resource::<gold::GoldModal>()
+            .hold_hands_while(|state: Res<model::StorageState>| state.session.is_some())
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_storage)
             .add_systems(PostUpdate, ui::despawn_closing_storage)
             .add_systems(

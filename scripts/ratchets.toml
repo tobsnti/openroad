@@ -39,7 +39,7 @@ glob = ["client/src/plugins/hud/**/*.rs", "client/src/features/**/*.rs", "client
 regex = '(?:const|static)\s+[A-Z_0-9]+:\s*\(f32,\s*f32,\s*f32,\s*f32\)'
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs"]
 bis_testmodul = true
-grenze = 373
+grenze = 369
 ziel = 0
 herkunft = "A3 §3 (628); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "const RECT: (f32, f32, f32, f32) = (1.0, 2.0, 3.0, 4.0);" }
@@ -55,7 +55,7 @@ regex = 'Val::Px\('
 # (`canvas_size`, `tile_px`, `16.0 * s`; 34 matches).
 ohne = ["client/src/plugins/hud/game_window.rs", "client/src/plugins/hud/gauge.rs", "client/src/plugins/hud/layout.rs", "client/src/plugins/hud/window_positions.rs", "client/src/plugins/hud/toast.rs", "client/src/plugins/hud/world_map/ui.rs"]
 bis_testmodul = true
-grenze = 389
+grenze = 373
 ziel = 0
 herkunft = "A3 §3 (768); KONZEPT/06 6.5.1"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "left: Val::Px(1.0)," }
@@ -313,7 +313,7 @@ glob = "client/src/**/*.rs"
 regex = 'ButtonInput<KeyCode>'
 ohne = ["client/src/core/keys.rs", "client/src/plugins/settings/keymap.rs", "client/src/plugins/dev/**", "client/src/plugins/options_input_tab.rs", "client/src/plugins/input_watchdog.rs", "client/src/scenes/testing/**", "client/src/plugins/print_screen.rs", "client/src/scenes/intro_v2/net.rs"]
 bis_testmodul = true
-grenze = 2
+grenze = 1
 ziel = 0
 herkunft = "A3 §4 (>= 21 Direktleser); PLAN M3.3b; 54 in 40 files at 233e1d2d1, 51 after inventory, character, map, 42 after action, autopotion, shortcuts, mouse slot"
 pflanze = { datei = "client/src/plugins/hud/x.rs", zeile = "fn toggle(keys: Res<ButtonInput<KeyCode>>) {}" }
@@ -370,7 +370,22 @@ gruppe = "welt"
 glob = "client/src/**/*.rs"
 regex = '\bAudioPlayer(?:::new)?\('
 bis_testmodul = true
-grenze = 4
+grenze = 3
 ziel = 1
 herkunft = "12 places in 10 files on 233e1d2d1 (KONZEPT/06 6.5.1: 11 in 9 on 33da32fa); KONZEPT/06 6.6.1"
 pflanze = { datei = "client/src/plugins/x.rs", zeile = "commands.spawn(AudioPlayer::new(sound));" }
+
+# The chat input carries a command to its owner through `core::chat`, not by
+# naming the owner's module: each line here is a feature the chat knows. Not
+# counted: unheard.rs, which reads the rosters to say who can hear a line.
+[[ratsche]]
+name = "chat_kennt_fremde"
+gruppe = "ui"
+glob = "client/src/plugins/hud/chat/**/*.rs"
+regex = 'use crate::plugins::(?:gm|hud::(?:chat::blocked|cos_command|stall|target_menu)|net::(?:guild|party))\b'
+ohne = ["client/src/plugins/hud/chat/unheard.rs"]
+bis_testmodul = true
+grenze = 0
+ziel = 0
+herkunft = "PLAN M3.3b (Chat-Befehle); KONZEPT/06 6.4.6; 7 at 233e1d2d1, 6 after GM"
+pflanze = { datei = "client/src/plugins/hud/chat/x.rs", zeile = "use crate::plugins::gm::GmState;" }

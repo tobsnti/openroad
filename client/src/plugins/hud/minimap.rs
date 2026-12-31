@@ -1,5 +1,6 @@
 //! Minimap (top-right): a 3x3 grid of per-region terrain tiles centered on
-//! the player, entity dots, an area-name/coordinate readout and zoom buttons.
+//! the player, entity dots, an area-name/coordinate readout and zoom buttons. Ours: the
+//! wheel over the window steps the zoom as the buttons do.
 //!
 //! Idea: the window is built from the player's own data, like every window the
 //! renderer draws (`sro_ui::build`): `ifminimap.txt` gives the controls and
@@ -19,19 +20,23 @@
 //! (tiles 0, dots 1, player arrow 2).
 
 use bevy::asset::LoadState;
+use bevy::input::mouse::MouseScrollPixelsPerLine;
 use bevy::log::warn_once;
+use bevy::picking::events::PointerScroll;
 use bevy::prelude::*;
 use bevy::ui::{Overflow, UiTargetCamera, UiTransform};
 use bevy::ui_widgets::Activate;
 use sro_layout::register::Register;
 use sro_layout::tree::{CtlKey, IRect, LayoutDoc};
 use sro_ui::build::spawn_window;
+use sro_ui::scroll_bar::notches;
 
 use crate::assets::dof::DofAsset;
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::textdata::worldmap::DUNGEON_CENTER_REGION;
 use crate::assets::FontAssets;
 use crate::plugins::assets::sro::MediaArchive;
+use crate::plugins::cursor::TakesWheel;
 use crate::plugins::dungeon::ActiveDungeon;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::HudLayouts;
@@ -229,6 +234,30 @@ impl Default for MinimapState {
             zoom_idx: DEFAULT_ZOOM_IDX,
             center_region: None,
         }
+    }
+}
+
+impl MinimapState {
+    /// `steps` nearer, or farther below zero.
+    fn zoom_by(&mut self, steps: isize) {
+        let idx = self.zoom_idx.saturating_add_signed(steps);
+        self.zoom_idx = idx.min(ZOOM_LEVELS.len() - 1);
+    }
+}
+
+/// The wheel over the window: a step for each notch, which a trackpad tells in small pieces.
+fn zoom_with_wheel(
+    mut wheel: On<PointerScroll>,
+    pixels_per_line: Res<MouseScrollPixelsPerLine>,
+    mut state: ResMut<MinimapState>,
+    mut turned: Local<f32>,
+) {
+    wheel.propagate(false);
+    *turned += notches(wheel.unit, wheel.y, *pixels_per_line);
+    let steps = turned.trunc();
+    *turned -= steps;
+    if steps != 0.0 {
+        state.zoom_by(steps as isize);
     }
 }
 
@@ -590,14 +619,18 @@ pub fn build_minimap(
         s,
     );
     commands.entity(shell).insert(ChildOf(root));
-    commands.entity(root).insert(Node {
+    let node = Node {
         position_type: PositionType::Absolute,
         top: px(place.y as f32 * s),
         right: px((DESIGN_SCREEN_W - (place.x + place.w) as f32) * s),
         width: px(place.w as f32 * s),
         height: px(place.h as f32 * s),
         ..default()
-    });
+    };
+    let mut window_root = commands.entity(root);
+    window_root
+        .insert((node, TakesWheel))
+        .observe(zoom_with_wheel);
     // what lies over the map takes the clicks that would walk the character
     commands
         .entity(drawn.by_name[FRAME])
@@ -657,14 +690,14 @@ pub fn build_minimap(
         commands
             .entity(button)
             .observe(|_: On<Activate>, mut state: ResMut<MinimapState>| {
-                state.zoom_idx = (state.zoom_idx + 1).min(ZOOM_LEVELS.len() - 1);
+                state.zoom_by(1);
             });
     }
     if let Some(&button) = drawn.by_name.get(ZOOM_OUT) {
         commands
             .entity(button)
             .observe(|_: On<Activate>, mut state: ResMut<MinimapState>| {
-                state.zoom_idx = state.zoom_idx.saturating_sub(1);
+                state.zoom_by(-1);
             });
     }
     // world-map toggle (same behavior as the M key)
@@ -1756,6 +1789,48 @@ mod tests {
                 want,
                 "{control}"
             );
+        }
+    }
+
+    /// The wheel over the frame reaches the window: a notch is a step, a trackpad needs the pixels
+    /// of a notch for one, and the steps end where the buttons end.
+    #[test]
+    fn the_wheel_steps_the_zoom_as_the_buttons_do() {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::input::mouse::MouseScrollUnit::{self, Line, Pixel};
+        use bevy::input::touch::TouchPhase;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::events::Pointer;
+        use bevy::picking::pointer::{Location, PointerId};
+
+        let mut app = minimap_app();
+        app.init_resource::<MouseScrollPixelsPerLine>();
+        let notch = **app.world().resource::<MouseScrollPixelsPerLine>();
+        let entity = named(app.world_mut(), FRAME);
+        let target = NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        };
+        let position = Vec2::ZERO;
+        let pointer = Pointer::new(PointerId::Mouse, Location { target, position });
+        let turns: [(MouseScrollUnit, f32, usize); 5] = [
+            (Line, 1.0, DEFAULT_ZOOM_IDX + 1),
+            (Pixel, notch * -0.5, DEFAULT_ZOOM_IDX + 1),
+            (Pixel, notch * -0.5, DEFAULT_ZOOM_IDX),
+            (Line, 9.0, ZOOM_LEVELS.len() - 1),
+            (Line, -9.0, 0),
+        ];
+        for (unit, y, want) in turns {
+            app.world_mut().trigger(PointerScroll {
+                entity,
+                pointer: pointer.clone(),
+                unit,
+                x: 0.0,
+                y,
+                hit: HitData::new(entity, 0.0, None, None),
+                phase: TouchPhase::Moved,
+            });
+            assert_eq!(app.world().resource::<MinimapState>().zoom_idx, want);
         }
     }
 

@@ -52,9 +52,11 @@ use self::crest::{worn, CrestPictures, Crests};
 use self::election::Election;
 use self::news::{ELECTION_RUNS, FOUNDED, GIVEN, HANDED_OVER, NOT_YET};
 use self::war::War;
+use crate::core::chat::{Case, ChatAppExt, ChatCommand, ChatCommandUsed};
 use crate::net::out::NetOut;
 use crate::plugins::error_text::{Refusal, GUILD_QUESTION_EXPIRED};
-use crate::plugins::net::entities::NetworkEntities;
+use crate::plugins::hud::system_message::model::SystemMessageLog;
+use crate::plugins::net::entities::{NetworkEntities, PlayersInSight, NO_SUCH_PLAYER_FALLBACK};
 use crate::plugins::net::news::{News, NewsTeller};
 use crate::scenes::SceneState;
 
@@ -316,6 +318,37 @@ impl GuildAction {
             | GuildAction::StartElection { npc }
             | GuildAction::Vote { npc, .. } => Some(*npc),
             _ => None,
+        }
+    }
+}
+
+/// The chat commands that ask a player in sight into the guild, verbatim from
+/// textuisystem L684 `_GUILD_INVITE1`, L685 `_GUILD_INVITE2` and L692
+/// `_GUILD_INVITE`.
+pub(crate) const GUILD_COMMAND: ChatCommand = ChatCommand {
+    words: &["/join", "/guild", "/g"],
+    case: Case::Exact,
+};
+
+/// A guild invite typed in the chat, to the player of that name in sight.
+pub(crate) fn guild_by_chat(
+    mut used: MessageReader<ChatCommandUsed>,
+    players: PlayersInSight,
+    mut log: Option<ResMut<SystemMessageLog>>,
+    mut actions: MessageWriter<GuildAction>,
+) {
+    for used in used.read().filter(|used| GUILD_COMMAND.owns(used)) {
+        let name = used.rest();
+        if name.is_empty() {
+            continue;
+        }
+        match (players.named(&name), log.as_mut()) {
+            (Some((_, id)), _) => {
+                actions.write(GuildAction::Invite(id));
+            }
+            (None, Some(log)) => log.tell(NO_SUCH_PLAYER_FALLBACK),
+            // This plugin runs without a HUD too, and then nobody is told.
+            (None, None) => {}
         }
     }
 }
@@ -582,7 +615,7 @@ impl Plugin for GuildPlugin {
                     nickname::on_nicknames,
                     nickname::on_nickname_ack,
                     (posts::on_posts, posts::on_post_ack),
-                    send_guild_actions,
+                    (guild_by_chat, send_guild_actions).chain(),
                     on_guild_command_acks,
                     on_guild_master_acks,
                     on_guild_level_acks,
@@ -591,6 +624,7 @@ impl Plugin for GuildPlugin {
                 ),
             )
             .add_message::<GuildAction>()
+            .add_chat_command(GUILD_COMMAND)
             // The window's alone otherwise, and this plugin runs without one too.
             .add_message::<Refusal>();
     }
