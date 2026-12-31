@@ -457,6 +457,8 @@ pub fn party_error_key(code: u16) -> Option<&'static str> {
         11299 => "UIIT_MSG_PARTY_USER_MISSMATCH",
         11301 => "UIIT_MSG_PARTYMATCH_RECORD_ERROR_INVITE",
         11302 => "UIIT_MSG_JOBITEM_WEAR_ERR_PARTYMATCH",
+        11304 => "UIIT_MGS_ARENA_ERR_CANT_PARTY_WITH_OPPONENT_IN_BATTLE_ARENA",
+        11305 => "UIIT_MGS_ARENA_ERR_FREGIST_PARTY_IN_BATTLE_ARENA",
         // 0, 1, 11273, 11275, 11285, 11286, 11289, 11290, 11296..11298, 11303
         // and anything outside both spaces: the original's empty branch.
         _ => return None,
