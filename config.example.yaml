@@ -806,12 +806,11 @@ selection:
 
 # Mouse scheme for the follow camera.
 input:
-  # zoom_orbit (default, NON-ORIGINAL): wheel zooms and the right button orbits,
-  #   so both devices drive the camera and neither is free for shortcuts.
+  # zoom_orbit (default, NON-ORIGINAL): the wheel zooms and the right button
+  #   orbits; a click of the wheel uses the mouse's quickslot.
   # vanilla: the original's two-state pair (textuisystem 917/918), selected by
-  #   the persisted SROptionSet id 3101 — exactly one device changes the view
-  #   and the other is reserved for shortcut use (which openroad does not
-  #   implement yet, so that device currently does nothing).
+  #   the persisted SROptionSet id 3101 — one device changes the view and the
+  #   other uses the mouse's quickslot.
   mouse_scheme: zoom_orbit
 
 # fonts:
