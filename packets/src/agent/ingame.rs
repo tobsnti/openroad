@@ -3327,7 +3327,9 @@ empty_packet!(TransitionCastingCancelRequest);
 /// `[V original handler]`: `result == 1` is bare and
 /// shows `UIIT_MSG_TRANSITION_CANCEL_RESULT`; `result == 2` carries a `u16` the
 /// original reads but never displays. Same shape as [`LogoutCancelResponse`],
-/// which is the other "cancel a pending countdown" pair.
+/// which is the other "cancel a pending countdown" pair. The original's server
+/// sends the second alone, with 6 when there was nothing to cancel: that a cast
+/// ends is told by the state of who cast it [F OpenVSRO, e404152d5].
 ///
 /// Unobserved in any capture of ours — see the request's note.
 #[derive(Message, Serialize, Deserialize, ByteSize, Clone, Debug)]

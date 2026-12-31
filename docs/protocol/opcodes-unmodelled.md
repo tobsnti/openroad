@@ -60,6 +60,7 @@ registers a handler for the first ones:
 | `0x0FFC` | says that the connection timed out; the message comes from the client's own network code, never over the wire |
 | `0x0FFD`, `0x3076`, `0x30A6` | nothing, it is empty |
 | `0x2000` | writes a list of the requests sent into the debug log and stops; a developer's tool |
+| `0x3055` | closes every window and loads the region it names, as `0x34B5` does, but does not answer; the server never sends it |
 | `0x30C1`, `0x30C2`, `0x30C3` | gathers records of NPCs that come in pieces, drops what they say and ends the talk with each; the server never sends them |
 | `0x30CF` | reads a unique id and a byte and drops them; the server sends it when the job state changes |
 | `0xB0C0`, `0xB462` | reads the result, of the first also an error code, and drops it |

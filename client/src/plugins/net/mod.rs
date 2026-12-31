@@ -15,6 +15,7 @@ pub mod own_ailments;
 pub mod packet_dump;
 pub mod packet_send;
 pub mod party;
+pub mod penalty;
 pub mod plugin;
 pub mod quest;
 pub mod server_clock;

@@ -348,7 +348,7 @@ Landed with `feat/ui-windows` (PR #81): NPC dialog, teleporter, storage, repair.
 | `0x705A` | TeleportRequest | C→S | wired |  |
 | `0xB05A` | TeleportResponse | S→C | wired |  |
 | `0x705B` | TransitionCastingCancelRequest | C→S | wired | cancels a teleport/transition cast in progress |
-| `0xB05B` | TransitionCastingCancelResponse | S→C | wired | ack for the cancel above |
+| `0xB05B` | TransitionCastingCancelResponse | S→C | wired | `02` + `u16` 6 when there was nothing to cancel, of which the client shows nothing. A cancel that works has no answer: the state of who used the scroll (`0x30BF`, kind 11) goes back to 0 `[F OpenVSRO, e404152d5]` |
 | `0x7059` | TeleportRecallRequest | C→S | wired | designate a teleporter as the recall point |
 | `0xB059` | TeleportRecallResponse | S→C | wired | `01` alone, or `02` + u16 code (original reader and server) |
 | `0x34B5` | GameReset | S→C | wired | teleport handshake |

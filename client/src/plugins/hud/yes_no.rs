@@ -47,14 +47,18 @@ pub enum Asker {
     UnsummonTransport,
     /// `features::forgotten_world`: coming when the leader of the party calls.
     PartyCall,
+    /// [`super::npc_dialog::return_point`]: making a gate the return point.
+    ReturnPoint,
 }
 
 impl Asker {
-    /// The title of its box. The original calls the transport's question an agreement
-    /// (`textuisystem.txt` L1056) [F OpenVSRO, e404152d5].
+    /// The title of its box. The original calls the questions of the transport and of the return
+    /// point an agreement (`textuisystem.txt` L1056) [F OpenVSRO, e404152d5].
     fn title(self) -> UiText {
         match self {
-            Self::UnsummonTransport => ("UIIT_STT_AGREEMENT_BOX", "Agreement window"),
+            Self::UnsummonTransport | Self::ReturnPoint => {
+                ("UIIT_STT_AGREEMENT_BOX", "Agreement window")
+            }
             _ => TITLE,
         }
     }
