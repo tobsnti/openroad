@@ -75,7 +75,8 @@ fn an_answer_closes_the_quest_itself_for_another() {
 #[test]
 fn a_quest_can_wait_until_another_is_done_several_times() {
     for (times, asks) in [(2, false), (3, true)] {
-        let refdata = given_answers("-", "", "QNO_CH_SOLDIER_EA1_1=3");
+        let texts = "1,1,3,6,7,0,8,9,0,0";
+        let refdata = given_answers(texts, "", "QNO_CH_SOLDIER_EA1_1=3");
         let (mut world, s, uid) = hero_among(with_givers(refdata), 5);
         let journal = Journal {
             finished: BTreeMap::from([(5, times)]),
