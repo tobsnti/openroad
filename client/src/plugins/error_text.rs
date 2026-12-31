@@ -893,10 +893,22 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not allowed to use the items.",
     },
     ErrorRow {
+        code: 0x18D9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_NOT_USE_ITEM",
+        fallback: "You are not allowed to use the items.",
+    },
+    ErrorRow {
         code: 0x18DA,
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_PARTY_INVENTORY_FULL",
         fallback: "Inventory slot of the target to be distributed to is full, thus item distribution has failed.",
+    },
+    ErrorRow {
+        code: 0x18E1,
+        shown: Shown::Line,
+        key: "UIIT_STT_FORT_ITEMUSE_ERROR_FORTIN",
+        fallback: "The items are available only within the fortress.",
     },
     ErrorRow {
         code: 0x18E2,
@@ -923,6 +935,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not authorized.",
     },
     ErrorRow {
+        code: 0x18E7,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
         code: 0x18E8,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_NOTBUILD",
@@ -934,6 +952,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
         fallback:
             "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x18EE,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_SCROLL_FAIL",
+        fallback: "Unable to summon during fortress war.",
     },
     ErrorRow {
         code: 0x18EF,
