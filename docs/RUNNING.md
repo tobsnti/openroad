@@ -215,6 +215,10 @@ On a card with 1-2 GB of memory, `graphics.texture_detail: half` (or
 `quarter`) uploads model and ground textures one (or two) mip levels down; the
 HUD stays sharp. It needs a restart.
 
+`graphics.picture` sets the brightness, contrast and saturation of the world, 0.5 to
+1.5 each; the windows and the HUD keep their colours. The Video options have a row for
+each, and they apply at once.
+
 The view settings apply while the game runs. So do `window_settings.fps_limit` and
 `unfocused_fps_limit`, which cap the frame rate. An uncapped old laptop runs hot
 until it throttles, so a cap at what it sustains keeps the frame rate steadier.

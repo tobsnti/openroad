@@ -19,10 +19,12 @@ use std::f32::consts::{PI, TAU};
 
 pub mod arrival;
 pub mod obstacle;
+pub mod picture;
 mod reach;
 pub mod shake;
 pub mod told;
 use obstacle::Obstacles;
+use picture::PictureControls;
 
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
 #[derive(Component, Default)]
@@ -274,7 +276,7 @@ impl Plugin for CameraPlugin {
         require_screen_space_transmission(app);
         app
             // TODO: ThirdPersonCameraPlugin removed - no Bevy 0.16 compatible version
-            .add_plugins(FreeCameraPlugin)
+            .add_plugins((FreeCameraPlugin, picture::PicturePlugin))
             // The 2d UI camera, moved here with `setup_ui_camera` (#56-C).
             .add_systems(OnEnter(GameState::Loading), setup_ui_camera)
             .init_resource::<CameraRig>()
@@ -1096,8 +1098,8 @@ fn main_view_render_settings(
 }
 
 /// Keep every camera that draws to the window on the configured sample count
-/// (`graphics.msaa`), FXAA switch (`graphics.fxaa`) and sharpening
-/// (`graphics.sharpening`), at spawn and again on every config edit, and give
+/// (`graphics.msaa`), FXAA switch (`graphics.fxaa`), sharpening
+/// (`graphics.sharpening`) and picture (`graphics.picture`), at spawn and again on every config edit, and give
 /// a new camera the switches it only takes at spawn: `depth_prepass` and
 /// `sky_reflections`.
 ///
@@ -1204,6 +1206,14 @@ fn apply_window_camera_msaa(
             commands
                 .entity(entity)
                 .insert(config.graphics.sharpening.to_cas());
+            match PictureControls::from_settings(config.graphics.picture) {
+                Some(controls) => {
+                    commands.entity(entity).insert(controls);
+                }
+                None => {
+                    commands.entity(entity).remove::<PictureControls>();
+                }
+            }
         }
     }
 }
@@ -2229,5 +2239,37 @@ mod render_scale_tests {
         app.world_mut().resource_mut::<ClientConfig>().graphics.fxaa = FxaaSetting(true);
         app.update();
         assert!(app.world().get::<Fxaa>(main).unwrap().enabled);
+    }
+
+    /// `graphics.picture` reaches the world cameras that already exist, and only those: neutral
+    /// hangs nothing on them, a change does, and back at neutral it is gone.
+    #[test]
+    fn the_picture_controls_come_and_go_with_the_setting() {
+        let mut app = App::new();
+        app.insert_resource(test_config())
+            .add_systems(Update, apply_window_camera_msaa);
+        let window = || RenderTarget::Window(bevy::window::WindowRef::Primary);
+        let offscreen = RenderTarget::Image(ImageRenderTarget {
+            handle: Handle::default(),
+            scale_factor: 1.0,
+        });
+        let world = app.world_mut();
+        let main = world.spawn((Camera3d::default(), window())).id();
+        let ui = world.spawn((Camera2d, window())).id();
+        let portrait = world.spawn((Camera3d::default(), offscreen)).id();
+        app.update();
+        let has = |app: &App, camera| app.world().get::<PictureControls>(camera).is_some();
+        assert!(!has(&app, main), "neutral");
+
+        let contrast = |app: &mut App, value| {
+            let mut config = app.world_mut().resource_mut::<ClientConfig>();
+            config.graphics.picture.contrast = value;
+            app.update();
+        };
+        contrast(&mut app, 1.3);
+        assert!(has(&app, main));
+        assert!(!has(&app, ui) && !has(&app, portrait));
+        contrast(&mut app, 1.0);
+        assert!(!has(&app, main), "neutral again");
     }
 }
