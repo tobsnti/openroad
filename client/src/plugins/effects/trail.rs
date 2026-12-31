@@ -379,7 +379,6 @@ mod tests {
             let mut sheets = world.query_filtered::<&Mesh3d, With<Sheet>>();
             let sheets: Vec<Mesh3d> = sheets.iter(world).cloned().collect();
             let meshes = world.resource::<Assets<Mesh>>();
-            assert_eq!(meshes.len(), sheets.len());
             let shown = sheets.iter().map(|sheet| {
                 let mesh = meshes.get(&sheet.0).unwrap();
                 let floats = |attribute| mesh.attribute(attribute).cloned().unwrap();
@@ -430,6 +429,7 @@ mod tests {
             point.as_mut().unwrap().material = LIGHT;
         }
         assert_eq!(stage.bands(), [2, 1]);
+        assert_eq!(stage.app.world().resource::<Assets<Mesh>>().len(), 2);
     }
 
     /// The doll in the inventory is seen by a camera of its own.
@@ -446,7 +446,8 @@ mod tests {
         assert_eq!(stage.bands(), [1, 1]);
         let world = stage.app.world_mut();
         let mut sheets = world.query_filtered::<&RenderLayers, With<Sheet>>();
-        let layers: Vec<_> = sheets.iter(world).cloned().collect();
+        let mut layers: Vec<_> = sheets.iter(world).cloned().collect();
+        layers.sort_unstable();
         assert_eq!(layers, [RenderLayers::default(), doll]);
     }
 
