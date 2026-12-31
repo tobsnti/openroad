@@ -24,20 +24,16 @@
 //!   new value every frame, and `persistence::save_on_change` would rewrite
 //!   the settings file every frame with it.
 //!
-//! **The restore is clamped, and that clamp is ours, not the data's.** A saved
-//! position can be off-screen — the original's own sample stores `y = -8`, and
-//! a resolution change can strand a window far outside the viewport. Since our
-//! title bar *is* the drag handle, an off-screen title bar is an unrecoverable
-//! window for a player who cannot drag it back (WCAG 2.2 AA, and
-//! `docs/re/ui/wndpos-persistence.md` §8 step 5 calls for exactly this). So the
-//! restore keeps the title bar reachable. No fidelity is lost: we never load
-//! the original's file, so its legal negative offsets never reach this code.
+//! **No window gets out of reach** ([`keep_in_reach`]). Its title bar is the only handle
+//! it has, so one that has left the screen could not be fetched back (WCAG 2.2 AA). One
+//! system holds every window that has [`InReach`], whatever moved it: a drag, the place it
+//! opens at, a smaller screen.
 
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use sro_ui::screen::UiScreen;
 
-use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget};
+use crate::plugins::hud::game_window::{anchor_of, ChromeDragTarget, TITLE_RIGHT_RESERVED};
 use crate::plugins::hud::minimap::MinimapRoot;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::hud::underbar::ui::BAR_H;
@@ -82,7 +78,7 @@ impl Stand {
         let at_left = viewport.0 - size.0 - SIDE_GAP * s;
         let low = viewport.1 - size.1 - BOTTOM_GAP * s;
         let halfway = (viewport.1 - size.1) / 2.0;
-        let anchor = match self {
+        match self {
             // Ours, not the original's (ADR-0009): its rule clears the minimap from a screen
             // 798 units high (408 + 200 + 190); at HUD scale 1.5 a 1440 x 900 screen has 600.
             // Under the minimap, or where there is no room for both just above the underbar,
@@ -94,14 +90,17 @@ impl Stand {
             Stand::Left => (at_left, low),
             Stand::LeftMiddle => (at_left, halfway),
             Stand::Middle => ((viewport.0 - size.0) / 2.0, halfway),
-        };
-        clamp_anchor(anchor, size, viewport)
+        }
     }
 }
 
-/// How much of a restored window must stay inside the viewport for its title
-/// bar to remain grabbable. One title-bar height's worth of chrome.
-const MIN_VISIBLE_PX: f32 = 48.0;
+/// On the root of everything the player moves: [`keep_in_reach`] holds it.
+#[derive(Component, Default)]
+pub struct InReach;
+
+/// How much of a window stays on the screen, in window units. The original pulls one back
+/// whose edge is this close to the other side [F OpenVSRO, e404152d5].
+const EDGE: f32 = 24.0;
 
 pub struct WindowPositionsPlugin;
 
@@ -110,28 +109,86 @@ impl Plugin for WindowPositionsPlugin {
         // before the layout, so that a window is never drawn anywhere else first
         app.add_systems(
             PostUpdate,
-            (stand_windows, restore_window_positions)
+            (stand_windows, restore_window_positions, keep_in_reach)
                 .chain()
                 .before(UiSystems::Layout),
         );
     }
 }
 
-/// Clamp a saved `(right, top)` anchor so the title bar stays reachable in a
-/// `viewport`-sized window for a window of `size`.
-///
-/// The root is right/top anchored, so the window spans
-/// `x = viewport.0 - right - width ..= viewport.0 - right`.
-pub fn clamp_anchor(anchor: (f32, f32), size: (f32, f32), viewport: (f32, f32)) -> (f32, f32) {
-    let (right, top) = anchor;
-    // at least MIN_VISIBLE_PX of the window inside the left and right edges
-    let right_min = MIN_VISIBLE_PX - size.0;
-    let right_max = (viewport.0 - MIN_VISIBLE_PX).max(right_min);
-    // the title bar sits at the very top of the window, so it must not go
-    // above the viewport at all — unlike the side edges there is nothing left
-    // to grab once it does
-    let top_max = (viewport.1 - MIN_VISIBLE_PX).max(0.0);
-    (right.clamp(right_min, right_max), top.clamp(0.0, top_max))
+/// The nearest place to `corner` where a window can still be taken by its title bar. The
+/// whole bar stays below the upper edge, and at the left there is some of it beside the
+/// close button.
+fn in_reach(corner: Vec2, size: Vec2, screen: Vec2, s: f32) -> Vec2 {
+    let left = ((TITLE_RIGHT_RESERVED + EDGE) * s - size.x).min(0.0);
+    corner.clamp(Vec2::new(left, 0.0), (screen - EDGE * s).max(Vec2::ZERO))
+}
+
+/// Where a window opens that belongs at `corner`, or goes when the screen changes: one that
+/// is out of reach there comes back whole, as in the original.
+fn pulled_in(corner: Vec2, size: Vec2, screen: Vec2, s: f32) -> Vec2 {
+    let whole = corner.clamp(Vec2::ZERO, (screen - size).max(Vec2::ZERO));
+    let fits = corner.cmpeq(in_reach(corner, size, screen, s));
+    Vec2::select(fits, corner, whole)
+}
+
+/// The upper left corner of a window and its size. A box counts from the middle of the
+/// screen, where its scrim puts it. `None` for what hangs on a share of the screen.
+fn rect_of(node: &Node, screen: Vec2) -> Option<(Vec2, Vec2)> {
+    let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
+        return None;
+    };
+    let size = Vec2::new(w, h);
+    let corner = match (node.position_type, node.left, node.right, node.top) {
+        (PositionType::Relative, left, _, top) => {
+            let off = |side| if let Val::Px(by) = side { by } else { 0.0 };
+            (screen - size) / 2.0 + Vec2::new(off(left), off(top))
+        }
+        (_, Val::Px(left), _, Val::Px(top)) => Vec2::new(left, top),
+        (_, _, Val::Px(right), Val::Px(top)) => Vec2::new(screen.x - right - w, top),
+        _ => return None,
+    };
+    Some((corner, size))
+}
+
+/// Moves a window, whichever side it hangs from.
+fn move_by(node: &mut Node, by: Vec2) {
+    let moved = |side: Val, by: f32| match side {
+        Val::Px(at) => Val::Px(at + by),
+        _ => Val::Px(by),
+    };
+    if node.position_type == PositionType::Relative || node.left != Val::Auto {
+        node.left = moved(node.left, by.x);
+    } else {
+        node.right = moved(node.right, -by.x);
+    }
+    node.top = moved(node.top, by.y);
+}
+
+fn keep_in_reach(
+    screen: UiScreen,
+    mut windows: Query<(Ref<InReach>, &mut Node)>,
+    mut last: Local<Option<Vec2>>,
+) {
+    let Some(size) = screen.size() else {
+        return;
+    };
+    let resized = last.replace(size) != Some(size);
+    for (window, mut node) in &mut windows {
+        let placed = resized || window.is_added();
+        if !placed && !node.is_changed() {
+            continue;
+        }
+        let Some((corner, extent)) = rect_of(&node, size) else {
+            continue;
+        };
+        let hold = if placed { pulled_in } else { in_reach };
+        let by = hold(corner, extent, size, hud_scale()) - corner;
+        // less is what the conversion between the sides rounds
+        if by.abs().max_element() > 0.01 {
+            move_by(&mut node, by);
+        }
+    }
 }
 
 /// The screen in UI pixels, the units of `Val::Px`.
@@ -182,22 +239,13 @@ fn stand_windows(
 /// Apply the saved anchor to a window that just spawned.
 fn restore_window_positions(
     options: Res<GameOptions>,
-    screen: UiScreen,
     mut windows: Query<(Entity, &PersistedWindow, &mut Node), Added<PersistedWindow>>,
     mut commands: Commands,
 ) {
-    if windows.is_empty() {
-        return;
-    }
-    let viewport = viewport_size(&screen);
     for (root, persisted, mut node) in windows.iter_mut() {
-        let Some(anchor) = options.windows.get(persisted.0) else {
+        let Some((right, top)) = options.windows.get(persisted.0) else {
             continue;
         };
-        let (Val::Px(w), Val::Px(h)) = (node.width, node.height) else {
-            continue;
-        };
-        let (right, top) = clamp_anchor(anchor, (w, h), viewport);
         node.right = Val::Px(right);
         node.top = Val::Px(top);
         commands.entity(root).remove::<Stand>();
@@ -389,41 +437,123 @@ mod test {
         assert_eq!(centre, Vec2::new(720.0, 450.0));
     }
 
-    /// A window saved at a sane position is restored verbatim.
-    #[test]
-    fn a_sane_anchor_survives_the_clamp() {
-        let anchor = clamp_anchor((120.0, 80.0), (400.0, 300.0), (1920.0, 1080.0));
-        assert_eq!(anchor, (120.0, 80.0));
+    const SCREEN: Vec2 = Vec2::new(800.0, 600.0);
+
+    /// An app with [`keep_in_reach`] on a screen of 800 x 600, and `node` in it.
+    fn held(node: Node) -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.init_resource::<UiScale>()
+            .add_systems(Update, keep_in_reach);
+        let window = Window {
+            resolution: (800, 600).into(),
+            ..default()
+        };
+        let screen = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let root = app.world_mut().spawn((node, InReach)).id();
+        app.update();
+        (app, screen, root)
     }
 
-    /// A position saved on a wider screen, or dragged past an edge, must not
-    /// strand the title bar outside the viewport — our title bar is the only
-    /// drag handle, so an unreachable one is an unrecoverable window.
+    fn shell(right: f32, top: f32) -> Node {
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(right),
+            top: Val::Px(top),
+            width: Val::Px(400.0),
+            height: Val::Px(300.0),
+            ..default()
+        }
+    }
+
+    fn corner(app: &App, root: Entity) -> Vec2 {
+        let node = app.world().get::<Node>(root).unwrap();
+        rect_of(node, SCREEN).unwrap().0
+    }
+
+    /// Dragged past an edge, a window stops where its title bar can still be taken, and
+    /// one that is only partly outside stays as it is.
     #[test]
-    fn an_offscreen_anchor_keeps_the_title_bar_reachable() {
-        let viewport = (800.0, 600.0);
-        let size = (400.0, 300.0);
-        // saved on a 1920-wide screen: `right` far beyond this viewport
-        let (right, _) = clamp_anchor((1600.0, 40.0), size, viewport);
-        assert!(right <= viewport.0 - MIN_VISIBLE_PX);
-        // dragged off the right edge: still MIN_VISIBLE_PX of window on screen
-        let (right, _) = clamp_anchor((-900.0, 40.0), size, viewport);
-        assert_eq!(right, MIN_VISIBLE_PX - size.0);
-        assert!(viewport.0 - right - size.0 <= viewport.0 - MIN_VISIBLE_PX);
-        // above the top edge, and below the bottom edge
-        assert_eq!(clamp_anchor((10.0, -50.0), size, viewport).1, 0.0);
-        assert_eq!(
-            clamp_anchor((10.0, 5000.0), size, viewport).1,
-            viewport.1 - MIN_VISIBLE_PX
+    fn a_dragged_window_stays_in_reach() {
+        let size = Vec2::new(400.0, 300.0);
+        // the close button reserves 30 units at the right end of the title bar
+        for (x, y, want) in [
+            (1300.0, 100.0, Vec2::new(764.0, 100.0)),
+            (-1200.0, 100.0, Vec2::new(81.0 - 400.0, 100.0)),
+            (300.0, -50.0, Vec2::new(300.0, 0.0)),
+            (300.0, 5000.0, Vec2::new(300.0, 564.0)),
+            (500.0, 400.0, Vec2::new(500.0, 400.0)),
+        ] {
+            assert_eq!(in_reach(Vec2::new(x, y), size, SCREEN, 1.5), want);
+        }
+    }
+
+    /// While it is dragged it is held, not brought back whole.
+    #[test]
+    fn a_drag_past_the_edge_leaves_the_window_there() {
+        let (mut app, _, root) = held(shell(100.0, 100.0));
+        *app.world_mut().get_mut::<Node>(root).unwrap() = shell(-900.0, 100.0);
+        app.update();
+        let at = corner(&app, root);
+        assert!(at.x > 400.0 && at.x < 800.0 && at.y == 100.0, "{at}");
+    }
+
+    /// One that would open out of reach opens whole, whichever side it hangs from.
+    #[test]
+    fn a_window_opens_on_the_screen() {
+        let (app, _, root) = held(shell(-500.0, 5000.0));
+        assert_eq!(corner(&app, root), Vec2::new(400.0, 300.0));
+        let by_the_left = Node {
+            left: Val::Px(900.0),
+            right: Val::Auto,
+            ..shell(0.0, 50.0)
+        };
+        let (app, _, root) = held(by_the_left);
+        assert_eq!(corner(&app, root), Vec2::new(400.0, 50.0));
+    }
+
+    /// A smaller screen brings back what it would cut off, a window that hangs at the left
+    /// too; what is in reach on it stays.
+    #[test]
+    fn a_smaller_screen_brings_the_windows_back() {
+        let at = |left, top| Node {
+            left: Val::Px(left),
+            right: Val::Auto,
+            ..shell(0.0, top)
+        };
+        let (mut app, screen, far) = held(at(700.0, 100.0));
+        let near = app.world_mut().spawn((at(100.0, 100.0), InReach)).id();
+        app.update();
+        let mut window = app.world_mut().get_mut::<Window>(screen).unwrap();
+        window.resolution.set(600.0, 500.0);
+        app.update();
+        assert_eq!(corner(&app, far), Vec2::new(200.0, 100.0));
+        assert_eq!(corner(&app, near), Vec2::new(100.0, 100.0));
+    }
+
+    /// A box counts from the middle of the screen.
+    #[test]
+    fn a_box_stays_in_reach() {
+        let plate = Node {
+            width: Val::Px(200.0),
+            height: Val::Px(100.0),
+            ..default()
+        };
+        let (mut app, _, root) = held(plate);
+        assert_eq!(corner(&app, root), Vec2::new(300.0, 250.0));
+        app.world_mut().get_mut::<Node>(root).unwrap().top = Val::Px(-400.0);
+        app.update();
+        assert_eq!(corner(&app, root), Vec2::new(300.0, 0.0));
+    }
+
+    /// A screen smaller than the window must not panic on an inverted range.
+    #[test]
+    fn a_tiny_screen_does_not_invert_the_clamp() {
+        let at = pulled_in(
+            Vec2::splat(10.0),
+            Vec2::splat(400.0),
+            Vec2::splat(20.0),
+            1.5,
         );
-    }
-
-    /// A viewport smaller than the margin must still produce a finite, ordered
-    /// clamp rather than panicking on an inverted range.
-    #[test]
-    fn a_tiny_viewport_does_not_invert_the_clamp() {
-        let anchor = clamp_anchor((10.0, 10.0), (400.0, 300.0), (20.0, 20.0));
-        assert!(anchor.0.is_finite() && anchor.1.is_finite());
-        assert_eq!(anchor.1, 0.0);
+        assert_eq!(at, Vec2::ZERO);
     }
 }

@@ -21,6 +21,7 @@ use crate::plugins::hud::game_window::anchor_of;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::layout::spawn_node;
 use crate::plugins::hud::scale::hud_scale;
+use crate::plugins::hud::window_positions::InReach;
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
@@ -43,6 +44,7 @@ pub struct Layout(Handle<TwoDtAsset>);
 
 /// The window, and what in it changes with the count.
 #[derive(Component)]
+#[require(InReach)]
 pub struct MissionWindow {
     count: Entity,
     gauge: Entity,
