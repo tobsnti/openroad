@@ -374,20 +374,30 @@ fn arrived(world: &mut World, uid: u32) {
 }
 
 /// Whoever sees the character `uid` is told that it lives (life state 1) and is
-/// untouchable (body state 2). A game master's body has a state of its own and keeps it.
+/// untouchable ([`spare`]).
 fn lives(world: &mut World, uid: u32) {
     let observers = world.observers(uid);
     world.broadcast(&observers, state(uid, STATE_KIND_LIFE, LIFE_STATE_ALIVE));
-    if world.body_state(uid) != BODY_STATE_NONE {
-        return;
-    }
     let time = match world.in_war(uid) {
         true => UNTOUCHABLE_IN_WAR,
         false => UNTOUCHABLE_STEPS,
     };
+    spare(world, uid, time);
+}
+
+/// The character `uid` is untouchable (body state 2) for `time` steps from now, or as long as it
+/// is already if that is longer. A game master's body has a state of its own and keeps it.
+pub(crate) fn spare(world: &mut World, uid: u32, time: u64) {
     let until = world.steps() + time;
-    let untouchable = &mut world.state_mut::<Risen>().untouchable;
-    untouchable.insert(uid, until);
+    if let Some(ends) = world.state_mut::<Risen>().untouchable.get_mut(&uid) {
+        *ends = until.max(*ends);
+        return;
+    }
+    if world.body_state(uid) != BODY_STATE_NONE {
+        return;
+    }
+    world.state_mut::<Risen>().untouchable.insert(uid, until);
+    let observers = world.observers(uid);
     world.broadcast(
         &observers,
         state(uid, STATE_KIND_BODY, BODY_STATE_UNTOUCHABLE),

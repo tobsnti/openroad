@@ -14,13 +14,16 @@ use super::{bars, encoded, instance_of, removals, told};
 use crate::boosts::{Boosts, Value};
 use crate::features::buff::cast::{barred, finish, running};
 use crate::features::combat::api::kill;
+use crate::features::jobs::goes_by;
 use crate::features::testing::fight::{
     self, arena, armed, cancel, lair, learn, learn_aid, learn_one, over, DIVIDE, MANGNYANG,
 };
+use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
     character, found_party, frames, record, row, send, shard, steps, teleport, REGION,
 };
 use crate::ground::Ground;
+use crate::outfit::SUIT_SLOT;
 use crate::refdata::RefData;
 use crate::store::{Character, Item};
 use crate::values::maxima;
@@ -446,6 +449,9 @@ fn a_link_draws_the_monster() {
         send(&mut world, a, cast(link, uids[1]));
         steps(&mut world, 1);
         let monster = monster(&world);
+        // Until it has chosen its first blow, it goes for the last who hit it.
+        world.hurt(uids[0], monster, 0);
+        steps(&mut world, 9);
         send(&mut world, b, fight::attack(monster));
         assert_eq!(hit(&mut world, uids), struck, "{link}");
     }
@@ -464,6 +470,7 @@ fn a_link_draws_the_monster() {
 /// if `party`, which shares nothing. Near stands 20 units from Hero, Stranger 30 and Far 255.
 pub(super) fn four(party: bool) -> (World, [(SessionId, u32); 4]) {
     let mut refdata = arena(MANGNYANG);
+    add_suits(&mut refdata);
     let around = AROUND.iter().chain([&SPEED, &AURA, &HARMONY]);
     let around = Vec::from_iter(around.map(|line| learn_one(&mut refdata, line, false)));
     let from = FROM_TARGET.map(|line| learn_aid(&mut refdata, line, true));
@@ -702,6 +709,22 @@ fn a_link_is_told_to_its_caster_too() {
         record(&mut world, stranger, uid).state.unwrap().buffs.len()
     });
     assert_eq!(shown, [0, 1]);
+}
+
+/// The partner in a suit is named by its alias, as over its head [F OpenVSRO, e404152d5].
+#[test]
+fn a_link_names_its_partner_by_the_alias() {
+    let (mut world, [(a, _), (_, near), ..]) = four(true);
+    goes_by(&mut world, near, "Fox");
+    let worn = &mut of(&mut world, near).equipment;
+    worn.push(Item::one(SUIT_SLOT, SUITS[0]));
+    send(&mut world, a, cast(8527, near));
+    let sent = over(&mut world, a, 4).into_iter();
+    let named = sent.filter_map(|(_, packet)| match packet {
+        Packet::LinkAdd(link) => Some(link.partner_name),
+        _ => None,
+    });
+    assert_eq!(named.collect::<Vec<_>>(), ["Fox"]);
 }
 
 /// This link is for others of the party (0x3006), for each once (0x300C) and for two at a

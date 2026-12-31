@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
     Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, StateBoard, StateSlot,
     BARS_SOURCE_AILMENT,
@@ -37,24 +38,28 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Combat, step);
     r.boosts(weakened);
     r.dimension("restraint", |world, uid| motion(world, uid).unwrap_or(0));
-    r.look(|world, uid, shown| {
-        let Some(state) = &mut shown.state else {
-            return;
-        };
-        if let Some(motion) = motion(world, uid) {
-            state.motion_state = motion;
-        }
-        let pace = pace(world, uid);
-        if pace != Pace::FULL {
-            state.hwan_speed = 100.0 * pace.lasts;
-        }
-    });
+    r.look(shows);
+    r.companion_look(shows);
     r.on_leave(|world, uid| {
         forget(world, uid);
         let ailments = world.state_mut::<Ailments>();
         ailments.of.remove(&uid);
         ailments.still.remove(&uid);
     });
+}
+
+/// Who comes to see `uid`, which is no monster, is shown how it stands and at what pace it acts.
+fn shows(world: &World, uid: u32, shown: &mut SpawnedEntity) {
+    let Some(state) = &mut shown.state else {
+        return;
+    };
+    if let Some(motion) = motion(world, uid) {
+        state.motion_state = motion;
+    }
+    let pace = pace(world, uid);
+    if pace != Pace::FULL {
+        state.hwan_speed = 100.0 * pace.lasts;
+    }
 }
 
 /// The motions of who is frozen or thaws and of who is stunned, by their numbers in 0x3015
@@ -321,7 +326,7 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                 let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
                 let above = level(uid).saturating_sub(10 * own);
                 let (lasts_ms, chance) = fades(at(0), at(1), above);
-                let chance = boosts.weakened(chance * left / 100, kind.ailment);
+                let chance = boosts.rarer(chance, kind.ailment, at(2)) * left / 100;
                 (own, lasts_ms, chance, [at(3), at(4)])
             }
         };

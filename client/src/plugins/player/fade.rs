@@ -6,16 +6,21 @@
 //! shaders leave out that share of the pixels. The parts keep the materials they share, so a crowd
 //! that comes is drawn as fast as one that stands.
 
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
 use crate::commands::SpawnedFromResource;
+use crate::plugins::camera::CameraRig;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::net::entities::RemoteEntity;
-use crate::plugins::skills::status::{BodyPart, MISSING};
+use crate::plugins::player::Player;
+use crate::plugins::skills::body::{BodyPart, MISSING};
+use crate::scenes::in_playable_world;
 
 const COME_SECS: f32 = 2.0;
 const LEAVE_SECS: f32 = 1.5;
+const THROUGH_SECS: f32 = 0.5;
 
 /// The body of this one comes or goes.
 #[derive(Component)]
@@ -30,20 +35,47 @@ impl Fade {
         Self { timer, leaves }
     }
 
-    /// The share of the body that is missing, as the byte of a tag.
-    fn missing(&self) -> u32 {
-        let share = if self.leaves {
+    /// The share of the body that is missing.
+    fn missing(&self) -> f32 {
+        if self.leaves {
             self.timer.fraction()
         } else {
             self.timer.fraction_remaining()
-        };
-        u32::from((share * 255.0) as u8) << MISSING.trailing_zeros()
+        }
+    }
+}
+
+/// The parts of the bodies, whose tags say how much of them is missing.
+#[derive(SystemParam)]
+struct Parts<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    tags: Query<'w, 's, Option<&'static mut MeshTag>, BodyPart>,
+    commands: Commands<'w, 's>,
+}
+
+impl Parts<'_, '_> {
+    fn leave_out(&mut self, who: Entity, share: f32) {
+        let missing = u32::from((share * 255.0) as u8) << MISSING.trailing_zeros();
+        for part in self.children.iter_descendants(who) {
+            match self.tags.get_mut(part) {
+                Ok(Some(mut tag)) => {
+                    let tint = tag.value & !MISSING;
+                    tag.set_if_neq(MeshTag::new(tint | missing));
+                }
+                Ok(None) => {
+                    let tag = MeshTag::new(missing);
+                    self.commands.entity(part).try_insert(tag);
+                }
+                Err(_) => {}
+            }
+        }
     }
 }
 
 /// The loader hangs a body on in `Update`: it is not there before the first picture of it.
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, (begin_to_come, fade_bodies).chain());
+    app.add_systems(PostUpdate, look_through_oneself.run_if(in_playable_world));
 }
 
 /// A depth prepass draws every pixel of a body, and where one is left out afterwards is a hole in
@@ -102,9 +134,7 @@ fn fade_bodies(
     time: Res<Time>,
     mut fading: Query<(Entity, &mut Fade, &Children)>,
     bodies: Query<(), With<SpawnedFromResource>>,
-    children: Query<&Children>,
-    mut parts: Query<Option<&mut MeshTag>, BodyPart>,
-    mut commands: Commands,
+    mut parts: Parts,
 ) {
     for (who, mut fade, below) in &mut fading {
         if !below.iter().any(|child| bodies.contains(child)) {
@@ -112,25 +142,35 @@ fn fade_bodies(
         }
         let over = fade.timer.tick(time.delta()).just_finished();
         if over && fade.leaves {
-            commands.entity(who).try_despawn();
+            parts.commands.entity(who).try_despawn();
             continue;
         }
-        let missing = fade.missing();
-        for part in children.iter_descendants(who) {
-            match parts.get_mut(part) {
-                Ok(Some(mut tag)) => {
-                    let tint = tag.value & !MISSING;
-                    tag.set_if_neq(MeshTag::new(tint | missing));
-                }
-                Ok(None) => {
-                    commands.entity(part).try_insert(MeshTag::new(missing));
-                }
-                Err(_) => {}
-            }
-        }
+        parts.leave_out(who, fade.missing());
         if over {
-            commands.entity(who).try_remove::<Fade>();
+            parts.commands.entity(who).try_remove::<Fade>();
         }
+    }
+}
+
+/// The camera that looks up from far below looks through the own character, but not through
+/// what he rides [F OpenVSRO, e404152d5: CGInterface].
+fn look_through_oneself(
+    time: Res<Time>,
+    rig: Res<CameraRig>,
+    config: Option<Res<ClientConfig>>,
+    oneself: Query<Entity, With<Player>>,
+    mut parts: Parts,
+    mut missing: Local<f32>,
+) {
+    let through = rig.looks_through_oneself() && can_fade(config);
+    let goal = if through { 1.0 } else { 0.0 };
+    if goal == 0.0 && *missing == 0.0 {
+        return;
+    }
+    let step = time.delta_secs() / THROUGH_SECS;
+    *missing += (goal - *missing).clamp(-step, step);
+    for oneself in &oneself {
+        parts.leave_out(oneself, *missing);
     }
 }
 
@@ -187,6 +227,24 @@ mod tests {
         assert_eq!(place, Vec3::new(1.0, 2.0, 3.0));
         assert_eq!(tag_after(&mut app, part, 0.75), Some(0x7F33_2211));
         assert_eq!(tag_after(&mut app, part, 0.75), None);
+    }
+
+    #[test]
+    fn from_far_below_one_looks_through_oneself() {
+        let (mut app, _, _) = newcomer();
+        app.init_resource::<CameraRig>()
+            .add_systems(Update, look_through_oneself);
+        let world = app.world_mut();
+        let part = MeshMaterial3d::<SroRimMaterial>(Handle::default());
+        let part = world.spawn((part, MeshTag::new(TINT))).id();
+        world.spawn(Player).add_child(part);
+        let mut look = |pitch: f32| {
+            app.world_mut().resource_mut::<CameraRig>().pitch = pitch;
+            tag_after(&mut app, part, 0.25).unwrap()
+        };
+        assert_eq!(look(-0.8), TINT);
+        assert_eq!([look(-1.0), look(-1.0)], [0x7F33_2211, 0xFF33_2211]);
+        assert_eq!([look(-0.8), look(-0.8)], [0x7F33_2211, TINT]);
     }
 
     #[test]

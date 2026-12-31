@@ -1,10 +1,10 @@
 //! What the members of a party share: what they gain by a monster's death, and
 //! who shares what one of them picks up.
 
-use super::roster::{party, party_of};
+use super::roster::{here, party, party_of};
 use crate::store::Position;
 use crate::walk::distance;
-use crate::world::{Player, World};
+use crate::world::World;
 
 /// How far from the killer a member still gains, on the ground
 /// [F OpenVSRO, 3fd41c714].
@@ -35,11 +35,7 @@ pub(super) fn comrades(world: &World, uid: u32) -> Option<Vec<u32>> {
 /// The members of the party `number` that are in the game, by their places in
 /// it: the leader first.
 fn members(world: &World, number: u32) -> Vec<u32> {
-    let party = party(world, number);
-    let place = |(uid, player): (u32, &Player)| Some((party.place_of(player.character.id)?, uid));
-    let mut members: Vec<(usize, u32)> = world.players().filter_map(place).collect();
-    members.sort_unstable();
-    members.into_iter().map(|(_, uid)| uid).collect()
+    here(world, number).map(|(uid, _)| uid).collect()
 }
 
 /// The number of the party the character `uid` shares its EXP with.
@@ -64,10 +60,8 @@ pub(super) fn gainers(world: &World, uid: u32, killer: Position) -> Option<Vec<(
         let others = party.size() - 1;
         return Some(vec![(uid, 1.0 + 0.03 * f32::from(others))]);
     }
-    let near = world.players().filter(|(_, player)| {
-        let c = &player.character;
-        party.has(c.id) && !player.dead && distance(c.position, killer) <= REACH
-    });
+    let near = here(world, number)
+        .filter(|(_, player)| !player.dead && distance(player.character.position, killer) <= REACH);
     let (uids, levels): (Vec<u32>, Vec<u8>) = near.map(|(uid, p)| (uid, p.character.level)).unzip();
     Some(uids.into_iter().zip(shares(&levels)).collect())
 }

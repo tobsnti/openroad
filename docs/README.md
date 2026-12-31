@@ -21,11 +21,16 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
   drops from your own vSRO database backup (`cargo run -p shard_export`)
 - [`cutscene-convert.md`](cutscene-convert.md) — how the intro cutscene is chosen and
   converted from your own `Media.pk2` at startup (`make cutscene convert`)
+- [`launcher-film.md`](launcher-film.md) — recording the launcher frame by frame for a
+  film (`OPENROAD_FILM`)
 - [`perf-remote.md`](perf-remote.md) — remote perf inspection over the Bevy Remote
   Protocol (`make perf ...`), the GPU feature/limit switches, and worked examples of
   every measured lever
 
 ## Client architecture
+- [`client-features.md`](client-features.md) — how a client feature hangs itself in:
+  its folder, `FeaturePlugins`, the extension points in `client/src/core/`, the rules
+  and the checks
 - [`settings-live-apply.md`](settings-live-apply.md) — how a changed setting reaches
   its consumer without a restart, and the audit of every `ClientConfig` group
 - [`ui-windows.md`](ui-windows.md) — how a window is built from the original's layout
@@ -42,8 +47,8 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 - [`protocol/client-send-sites.md`](protocol/client-send-sites.md) — the 157 opcodes
   `sro_client.exe` can send, found by the gate/build/send shape in `.text`; gives the
   c2s side a denominator that does not come from our own ledger
-- [`protocol/opcodes.md`](protocol/opcodes.md) — the opcode coverage ledger; CI fails
-  if it and the `packets!` macro in `packets/src/lib.rs` disagree
+- [`protocol/opcodes.md`](protocol/opcodes.md) — the opcode coverage ledger; `make ci`
+  fails if it and the `packets!` macro in `packets/src/lib.rs` disagree
 - [`net-framing.md`](net-framing.md) — the `SilkroadFrame` codec (6-byte header,
   `0x8000` encryption mask, padding), the inbound accumulator and `0x600D`
   massive-packet reassembly
@@ -78,9 +83,10 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0010 | Revert rationale |
 | 0011 | GPU capability baseline |
 | 0012 | Graphics presets and the configurable view range |
-| 0013 | Where the server work lives (proposed) |
+| 0013 | Where the server work lives |
 | 0014 | One window renderer for all windows (proposed) |
 | 0015 | Server runtime: one writer, typed registrar (proposed) |
 | 0016 | Feature modules, cross-feature rules, extension points (proposed) |
 | 0017 | Wire identity: direction types, strict decoding, collection limits (proposed) |
 | 0018 | Persistence: one transaction per action, fail-closed (proposed) |
+| 0019 | Layers: worlds that lie over each other (proposed) |

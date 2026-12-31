@@ -21,51 +21,51 @@
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::BARS_SOURCE_REGEN;
-use packets::agent::prelude::ITEM_USE_ERROR_REUSE_DELAY;
+use sro_textdata::itemdata::Waiting;
 
 use super::ailment;
 use super::attack::held;
 use super::blow::guard_strikes;
 use crate::boosts::{Boosts, Value};
 use crate::features::movement::api::{motion, Motion};
-use crate::refdata::Cure;
+use crate::refdata::{Cure, EUROPE};
 use crate::registrar::Registrar;
 use crate::store::Character;
 use crate::tick::{fires, Stage, STEPS_PER_SECOND};
 use crate::values::{heal, maxima, stats};
+use crate::waits;
 use crate::world::{Phase, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Potions>();
     r.item_use(
         (3, 3, 1, 1),
-        |world, uid, _| may_drink(world, uid, HP),
+        |world, uid, _| waits::may_use(world, uid, HP),
         |world, uid, potion| drink(world, uid, potion, HP),
     );
     r.item_use(
         (3, 3, 1, 2),
-        |world, uid, _| may_drink(world, uid, MP),
+        |world, uid, _| waits::may_use(world, uid, MP),
         |world, uid, potion| drink(world, uid, potion, MP),
     );
-    r.item_use(
-        (3, 3, 1, 3),
-        |world, uid, _| may_drink(world, uid, VIGOR),
-        |world, uid, potion| drink(world, uid, potion, VIGOR),
-    );
+    r.item_use((3, 3, 1, 3), may_drink_vigor, |world, uid, potion| {
+        drink(world, uid, potion, VIGOR);
+    });
     r.item_use(
         (3, 3, 2, 6),
-        |world, uid, _| may_drink(world, uid, PILL),
-        take_pill,
+        |world, uid, _| waits::may_use(world, uid, PILL),
+        |world, uid, pill| {
+            waits::begin(world, uid, PILL, 1_100);
+            cure(world, uid, pill);
+        },
     );
     r.item_use(
         (3, 3, 2, 1),
-        |world, uid, _| may_drink(world, uid, PURIFICATION),
+        |world, uid, _| waits::may_use(world, uid, PURIFICATION),
         purify,
     );
     r.timer(Stage::Timers, tend);
-    r.on_leave(|world, uid| {
-        world.state_mut::<Potions>().0.remove(&uid);
-    });
+    r.on_leave(stop);
 }
 
 /// Regeneration every fourth beat.
@@ -78,44 +78,32 @@ pub(crate) const SOURCE_POTION: u16 = 0x20;
 /// The parts a potion of a flat amount heals in.
 const PARTS: u32 = 5;
 
-/// The kinds of potions, as they stand in [`Drunk::reuse_at`]. The vigor potions
-/// heal both HP and MP; each kind waits only for its own
-/// [F OpenVSRO, e404152d5].
-const HP: usize = 0;
-const MP: usize = 1;
-const VIGOR: usize = 2;
-/// The pills against the states that hits bring, by their strength.
-const PILL: usize = 3;
+/// The kinds of potions. The vigor potions heal both HP and MP; each kind waits only for its
+/// own [F OpenVSRO, e404152d5].
+const HP: Waiting = Waiting::Kind((3, 3, 1, 1));
+const MP: Waiting = Waiting::Kind((3, 3, 1, 2));
+const VIGOR: Waiting = Waiting::Kind((3, 3, 1, 3));
+/// The pills against the states that hits bring, by their strength. One holds up the next for
+/// 1.1 s [F OpenVSRO, e404152d5].
+const PILL: Waiting = Waiting::Kind((3, 3, 2, 6));
 /// Those against one state with a level.
-const PURIFICATION: usize = 4;
+const PURIFICATION: Waiting = Waiting::Kind((3, 3, 2, 1));
 
-/// The country of the European models (`RefData::country`).
-const EUROPE: u8 = 1;
-
-/// How many steps the next potion of a kind waits: 4.1 s after one of a
+/// How many milliseconds the next potion of a kind waits: 4.1 s after one of a
 /// percentage, 1.1 s after one of a flat amount, and 15.1 s if a European drank
 /// that [F OpenVSRO, e404152d5]. The vSRO server refused one 0.42 s after the
 /// last and took one after 1.65 s (`0xb04c.log:22-24`) [V capture, peer vSRO].
-fn reuse_steps(at_once: bool, european: bool) -> u64 {
-    let ms = match (at_once, european) {
+fn reuse_ms(at_once: bool, european: bool) -> u32 {
+    match (at_once, european) {
         (true, _) => 4_100,
         (false, true) => 15_100,
         (false, false) => 1_100,
-    };
-    ms * STEPS_PER_SECOND / 1000
+    }
 }
 
-/// What each character drank, by its uid.
+/// The potions at work on each character by its uid, on its HP and on its MP.
 #[derive(Default)]
-struct Potions(BTreeMap<u32, Drunk>);
-
-#[derive(Default)]
-struct Drunk {
-    /// The potions at work, on HP and on MP.
-    cures: [Cures; 2],
-    /// The step from which the next potion of each kind may be drunk.
-    reuse_at: [u64; 5],
-}
+struct Potions(BTreeMap<u32, [Cures; 2]>);
 
 /// The potions at work on HP or on MP, of which only the first heals: what each of
 /// its parts gives, and the parts to come [F OpenVSRO, e404152d5].
@@ -171,17 +159,24 @@ pub(crate) fn potion_hp(world: &World, uid: u32, ref_id: u32) -> u32 {
     whole(c, &world.boosts(uid), [param(1), param(2), 0, 0]).0
 }
 
-/// Whether `uid` may drink a potion of `kind` now, or the refusal.
-fn may_drink(world: &World, uid: u32, kind: usize) -> Result<(), u16> {
-    match world.state::<Potions>().0.get(&uid) {
-        Some(drunk) if drunk.reuse_at[kind] > world.steps() => Err(ITEM_USE_ERROR_REUSE_DELAY),
-        _ => Ok(()),
+/// Whether `uid` may drink the vigor potion `ref_id` now, or the refusal.
+fn may_drink_vigor(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
+    match waits_by_its_row(world, ref_id) {
+        true => Ok(()),
+        false => waits::may_use(world, uid, VIGOR),
     }
 }
 
+/// Whether the row of the item `ref_id` says how long it waits. For a vigor potion that is all
+/// it waits for [F OpenVSRO, e404152d5].
+fn waits_by_its_row(world: &World, ref_id: u32) -> bool {
+    let row = world.refdata().item(ref_id);
+    row.is_some_and(|row| row.reuse_delay().is_some())
+}
+
 /// Player `uid` drank the potion `ref_id` of `kind`: it heals, and the next of its
-/// kind waits ([`reuse_steps`]).
-fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
+/// kind waits ([`reuse_ms`]).
+fn drink(world: &mut World, uid: u32, ref_id: u32, kind: Waiting) {
     let refdata = world.refdata();
     let row = refdata.item(ref_id);
     let param = |n| row.and_then(|row| row.param(n)).unwrap_or(0);
@@ -193,35 +188,24 @@ fn drink(world: &mut World, uid: u32, ref_id: u32, kind: usize) {
     let lacking = (max_hp.saturating_sub(c.hp), max_mp.saturating_sub(c.mp));
     let at_once = params[0] == 0 && params[2] == 0;
     let european = refdata.country(c.ref_id) == Some(EUROPE);
-    let now = world.steps();
-    let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
-    drunk.reuse_at[kind] = now + reuse_steps(at_once, european);
-    let [on_hp, on_mp] = &mut drunk.cures;
+    if kind != VIGOR || !waits_by_its_row(world, ref_id) {
+        waits::begin(world, uid, kind, reuse_ms(at_once, european));
+    }
+    let [on_hp, on_mp] = world.state_mut::<Potions>().0.entry(uid).or_default();
     let hp = on_hp.add(hp, at_once, lacking.0);
     let mp = on_mp.add(mp, at_once, lacking.1);
     heal(world, uid, (hp, mp), SOURCE_POTION);
 }
 
-/// Player `uid` took the pill `ref_id`, and the next waits 1.1 s [F OpenVSRO, e404152d5].
-fn take_pill(world: &mut World, uid: u32, ref_id: u32) {
-    let cure = pill(world, ref_id);
-    swallow(world, uid, (PILL, reuse_steps(false, false)), cure);
-}
-
-/// The COS `uid` was given the pill `ref_id`.
+/// The character or COS `uid` was given the pill `ref_id`.
 pub(crate) fn cure(world: &mut World, uid: u32, ref_id: u32) {
-    let cure = pill(world, ref_id);
-    ailment::cure(world, uid, &cure);
-}
-
-/// What the pill `ref_id` does.
-fn pill(world: &World, ref_id: u32) -> Cure {
     let points = params(world, ref_id);
-    Cure {
+    let cure = Cure {
         points,
         most: points.len(),
         ..Cure::default()
-    }
+    };
+    ailment::cure(world, uid, &cure);
 }
 
 /// Player `uid` took the purification pill `ref_id`: it is for one state, and the next waits
@@ -235,8 +219,8 @@ fn purify(world: &mut World, uid: u32, ref_id: u32) {
         most: 1,
         ..Cure::default()
     };
-    let waits = 20_100 * STEPS_PER_SECOND / 1000;
-    swallow(world, uid, (PURIFICATION, waits), cure);
+    waits::begin(world, uid, PURIFICATION, 20_100);
+    ailment::cure(world, uid, &cure);
 }
 
 /// `Param1..5` of the item `ref_id`.
@@ -246,19 +230,9 @@ fn params(world: &World, ref_id: u32) -> [u32; 5] {
     [1, 2, 3, 4, 5].map(|n| param(n).unwrap_or(0))
 }
 
-/// A pill does its `cure` on `uid`, and the next of its kind waits so many steps.
-fn swallow(world: &mut World, uid: u32, (kind, waits): (usize, u64), cure: Cure) {
-    let next = world.steps() + waits;
-    let drunk = world.state_mut::<Potions>().0.entry(uid).or_default();
-    drunk.reuse_at[kind] = next;
-    ailment::cure(world, uid, &cure);
-}
-
 /// The potions at work on `uid` stop.
 pub(super) fn stop(world: &mut World, uid: u32) {
-    if let Some(drunk) = world.state_mut::<Potions>().0.get_mut(&uid) {
-        drunk.cures = Default::default();
-    }
+    world.state_mut::<Potions>().0.remove(&uid);
 }
 
 /// A potion's whole heal for `c` with `boosts` from its `Param1..4`: the flat amounts
@@ -291,8 +265,8 @@ fn tend(world: &mut World) {
         .map(|(uid, p)| (uid, now - p.beat))
         .collect();
     for (uid, age) in beating {
-        let drunk = world.state_mut::<Potions>().0.get_mut(&uid);
-        let [hp, mp] = drunk.map_or([0; 2], |drunk| drunk.cures.each_mut().map(Cures::part));
+        let cures = world.state_mut::<Potions>().0.get_mut(&uid);
+        let [hp, mp] = cures.map_or([0; 2], |cures| cures.each_mut().map(Cures::part));
         heal(world, uid, (hp, mp), SOURCE_POTION);
         if fires(age, REGEN_STEPS) {
             let player = world.player(uid).expect("listed above");

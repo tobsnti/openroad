@@ -1,9 +1,10 @@
-//! A buff that lies on the ground where it was cast and is on who stands there.
+//! A buff that lies on the ground where it was cast and is on who stands there, a foe of its
+//! caster too.
 //!
 //! Idea: what lies there is an object of the world, which clients see like any other
 //! ([`SkillObject`]). It looks around it every 0.3 s, gives its buff to who came in and
-//! takes it from who went out. It stays if its caster leaves, and when its time is up it
-//! goes, and the buff with it [F OpenVSRO, e404152d5].
+//! takes it from who went out. When its time is up it goes, and the buff with it, and also
+//! when its caster is dead or has left the world [F OpenVSRO, e404152d5].
 
 use super::cast::{all, end, give, place, Active};
 use crate::refdata::Buff;
@@ -37,11 +38,11 @@ pub(super) fn step(world: &mut World) {
         let Some((buff, area)) = buff.and_then(|buff| Some((buff, buff.area?))) else {
             continue;
         };
-        let over = object.ends <= now;
-        let inside = world.players().filter(|(who, p)| {
+        let caster = world.player(object.caster);
+        let over = object.ends <= now || caster.is_none_or(|p| p.character.hp == 0);
+        let inside = world.players().filter(|(_, p)| {
             let far = air_distance(object.position, p.character.position);
-            let friend = !world.shuns(object.caster, *who);
-            !over && p.character.hp > 0 && friend && far <= area.radius
+            !over && p.character.hp > 0 && far <= area.radius
         });
         let inside: Vec<u32> = inside.map(|(who, _)| who).collect();
         let of = Some((uid, 0));

@@ -7,7 +7,7 @@ mod rival;
 use packets::agent::cape::CapeRequest;
 use packets::agent::character_data::ItemTypeData;
 use packets::agent::entity_spawn::SpawnKind;
-use packets::agent::ingame::{LogoutRequest, TeleportRequest, TeleportResponse};
+use packets::agent::ingame::{CharacterDied, LogoutRequest, TeleportRequest, TeleportResponse};
 use packets::agent::inventory::{InventoryMoveRequest, InventoryOperationRequest};
 use packets::agent::job::{
     job_error, safe_trade, Job, JobAliasRequest, JobAliasResponse, JobEarningsRow,
@@ -36,6 +36,7 @@ use crate::features::testing::{
 use crate::held::held_item;
 use crate::placed::{lay, Dropped};
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{AccountId, Character, Item};
 use crate::tick::STEPS_PER_SECOND;
 use crate::world::{SessionId, World};
@@ -107,6 +108,10 @@ fn refdata() -> RefData {
 /// Hero and Kiro at level 22 with 2000000 gold and two suits each, whose ids in the
 /// store are 1 and 2.
 fn town() -> (World, SessionId, SessionId) {
+    town_with(|_| {})
+}
+
+fn town_with(extra: fn(&mut Registrar)) -> (World, SessionId, SessionId) {
     let rich = |name| Character {
         level: 22,
         max_level: 22,
@@ -114,7 +119,7 @@ fn town() -> (World, SessionId, SessionId) {
         bag: vec![Item::one(13, TRADERS_SUIT), Item::one(14, HUNTERS_SUIT)],
         ..character(name, 969.0, 1419.0)
     };
-    let (world, entered) = shard(refdata(), |_| {}, vec![rich("Hero"), rich("Kiro")]);
+    let (world, entered) = shard(refdata(), extra, vec![rich("Hero"), rich("Kiro")]);
     let [(hero, _), (kiro, _)] = entered.try_into().expect("two came in");
     (world, hero, kiro)
 }
@@ -355,6 +360,26 @@ fn a_suit_goes_on_and_off_in_ten_seconds() {
         assert_eq!(told.contains(&no_safe_trade), from == SUIT);
         let told = frames(&mut world, kiro);
         assert!(told.iter().any(|(opcode, _)| *opcode == shown));
+        steps(&mut world, TEN_SECONDS);
+        for session in [hero, kiro] {
+            frames(&mut world, session);
+        }
+    }
+}
+
+#[test]
+fn a_suit_stays_on_for_ten_seconds_once_it_is() {
+    let (mut world, hero, _) = fox();
+    let uid = world.uid(hero).unwrap();
+    shift(&mut world, hero, 13, SUIT);
+    for (wait, told) in [
+        (TEN_SECONDS, not_shifted(0x1847)),
+        (TEN_SECONDS - 1, not_shifted(0x1847)),
+        (1, vec![(0x3041, of(uid, &[2, 2, 10]))]),
+    ] {
+        steps(&mut world, wait);
+        frames(&mut world, hero);
+        assert_eq!(shift(&mut world, hero, SUIT, 20), told);
     }
 }
 
@@ -441,24 +466,45 @@ fn a_fight_bars_the_way_out_of_a_suit_and_of_the_game() {
     assert_eq!(logout, [(0xB005, vec![2, 1, 8])]);
 }
 
-/// In their suits a thief and who is none are enemies, without a cape.
-#[test]
-fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
+/// A trader, two thieves and a hunter in their suits, and one who wears none.
+fn in_suits(extra: impl FnOnce(&mut Registrar)) -> (World, [u32; 5]) {
     let mut refdata = RefData::default();
     add_transport(&mut refdata, "1");
     let [trader, thief, hunter] = SUITS;
-    let wearers = [
-        ("Hero", trader),
-        ("Kiro", thief),
-        ("Rin", hunter),
-        ("Bela", thief),
+    let cast = [
+        ("Hero", Some(trader)),
+        ("Kiro", Some(thief)),
+        ("Bela", Some(thief)),
+        ("Rin", Some(hunter)),
+        ("Zoe", None),
     ];
-    let wearers = wearers.map(|(name, suit)| Character {
-        equipment: vec![Item::one(SUIT, suit)],
+    let cast = cast.map(|(name, suit)| Character {
+        equipment: Vec::from_iter(suit.map(|suit| Item::one(SUIT, suit))),
         ..character(name, 969.0, 1419.0)
     });
-    let (world, entered) = shard(refdata, |_| {}, wearers.into());
-    let [trader, thief, hunter, other] = [0, 1, 2, 3].map(|at| entered[at].1);
+    let (world, entered) = shard(refdata, extra, cast.into());
+    (world, [0, 1, 2, 3, 4].map(|at| entered[at].1))
+}
+
+/// The guilds of all are at war with each other here, but between two in suits these say it
+/// [F OpenVSRO, e404152d5].
+#[test]
+fn a_suit_counts_before_a_war_of_guilds() {
+    let at_war = |r: &mut Registrar| r.foes(CharacterDied::GUILD_WAR, |_, _, _| Some(true));
+    let (world, [trader, thief, _, hunter, plain]) = in_suits(at_war);
+    for (a, b, cause) in [
+        (trader, thief, Some(CharacterDied::JOB)),
+        (trader, hunter, None),
+        (trader, plain, Some(CharacterDied::GUILD_WAR)),
+    ] {
+        assert_eq!([world.foes_by(a, b), world.foes_by(b, a)], [cause; 2]);
+    }
+}
+
+/// In their suits a thief and who is none are enemies, without a cape.
+#[test]
+fn a_thief_is_the_enemy_of_the_traders_and_the_hunters() {
+    let (world, [trader, thief, other, hunter, _]) = in_suits(|_| {});
     for (a, b, foes) in [
         (trader, thief, true),
         (thief, hunter, true),
@@ -522,6 +568,16 @@ fn a_suit_is_for_who_has_the_job_and_an_alias() {
     let named = take(&mut world, hero, "Wolf");
     assert_eq!(named, not_named(job_error::IN_SUIT, "Wolf"));
     let code = job_error::IN_SUIT;
+    let stays = [wire(JobLeaveResponse::Refused { code })];
+    assert_eq!(leave(&mut world, hero, TRADERS), stays);
+}
+
+/// Here everybody has one.
+#[test]
+fn who_has_a_quest_for_a_shrine_stays_in_its_guild() {
+    let (mut world, hero, _) = town_with(|r| r.shrine_quest(|_, _| true));
+    join(&mut world, hero, TRADERS, Job::Trader);
+    let code = job_error::ON_QUEST;
     let stays = [wire(JobLeaveResponse::Refused { code })];
     assert_eq!(leave(&mut world, hero, TRADERS), stays);
 }

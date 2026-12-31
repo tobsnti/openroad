@@ -397,6 +397,8 @@ fn skills_scene_window(
                         ready_anim_type: None,
                         wait_anim_type: None,
                         anim_type: None,
+                        blow: true,
+                        waited: false,
                         charge_secs: 0.0,
                         preparing_secs: 0.0,
                         flying_speed: None,

@@ -115,6 +115,7 @@ fn write_report(dir: &Path, text: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::panic::AssertUnwindSafe;
+    use std::sync::Arc;
 
     use super::*;
 
@@ -131,7 +132,8 @@ mod tests {
 
     /// PLAN M3.10: a panic in a system leaves a report with the time, the
     /// build, the last scene and the panic. The hook is the process's, so
-    /// other tests that panic may add files too; this one looks for its own.
+    /// other tests that panic meanwhile add files too; this one looks for its
+    /// own, and puts the hook back that it found.
     #[test]
     fn a_panic_in_a_system_writes_a_report() {
         // Bevy's PanicHandlerPlugin, which app_start's test builds alongside, wraps the hook it
@@ -141,6 +143,9 @@ mod tests {
         App::new().add_plugins(bevy::app::PanicHandlerPlugin);
         let dir = std::env::temp_dir().join(format!("openroad-crash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let found = Arc::new(std::panic::take_hook());
+        let previous = Arc::clone(&found);
+        std::panic::set_hook(Box::new(move |info| previous(info)));
         install(dir.clone());
         let mut app = App::new();
         app.add_plugins((bevy::state::app::StatesPlugin, CrashPlugin))
@@ -151,6 +156,7 @@ mod tests {
             });
         app.update();
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| app.update()));
+        std::panic::set_hook(Box::new(move |info| found(info)));
         assert!(result.is_err());
 
         let reports: Vec<String> = std::fs::read_dir(&dir)
@@ -171,7 +177,6 @@ mod tests {
         assert!(fields[4].contains("crash.rs"), "{report}");
         assert!(report.contains("backtrace:"), "{report}");
 
-        // another test that panics now may still write into it
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 }

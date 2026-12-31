@@ -69,6 +69,10 @@ impl Plugin for ConfigPlugin {
                     crate::plugins::settings::live::config_changed
                         .or_else(crate::plugins::settings::live::options_changed),
                 ),
+            )
+            .add_systems(
+                PreUpdate,
+                window::apply_present_mode.run_if(crate::plugins::settings::live::config_changed),
             );
     }
 }
@@ -717,7 +721,7 @@ pub(crate) mod tests {
         assert!(!graphics.terrain.lightmap_flip_v);
         assert!(graphics.shadows.enabled);
         assert_eq!(graphics.shadows.cascades, 2);
-        assert_eq!(graphics.shadows.distance, 120.0);
+        assert_eq!(graphics.shadows.distance, 240.0);
         // `mode: "off"` must stay quoted in the example — bare `off` is a YAML
         // boolean and would fail the enum. This assertion is what proves the
         // quoting works end to end.

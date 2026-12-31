@@ -8,17 +8,10 @@
 //! Where the two tabs stand is in no file: their place, their art and their captions are
 //! [F OpenVSRO, e404152d5: CIFBlocking::OnCreate]. A press on a row picks the name that
 //! "Remove Block" is about.
-//!
-//! **Two stated deviations (ADR 0009).** The original asks for a new name in an input box
-//! of its own. Here the button begins the chat command of its list, `/mute ` or `/ban `, in
-//! the chat's input, as the Friend page does. And the list scrolls by the mouse wheel and
-//! draws no scroll bar.
 
-use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::text::EditableText;
-use bevy::ui::{Overflow, ScrollPosition};
+use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::chat::{WhisperBlockAction, MOST_BLOCKED_WHISPERS};
@@ -26,15 +19,14 @@ use packets::agent::chat::{WhisperBlockAction, MOST_BLOCKED_WHISPERS};
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::chat::blocked::{BlockList, BlockOrder, WhisperBlocks};
-use crate::plugins::hud::chat::input::prefill_input;
-use crate::plugins::hud::chat::model::ChatState;
-use crate::plugins::hud::chat::ui::ChatInputBox;
 use crate::plugins::hud::community::model::{CommunityPage, CommunityState};
+use crate::plugins::hud::community::name_box::{open_name_box, NameBox};
 use crate::plugins::hud::community::page::{
-    count_text, image, label_static, scroll_by_wheel, spawn_row, spawn_tree, text_font,
-    SelectedPlayer, VALUE_COLOR,
+    count_text, image, label_static, pressed_row, spawn_row, spawn_tree, spawn_tree_list,
+    text_font, tip, VALUE_COLOR,
 };
-use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::layout::{control, section_with, HudLayouts};
+use crate::plugins::hud::modal_dialog::BoxBuilder;
 use crate::plugins::hud::petition::{PendingPetition, Question};
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::settings::options::GameOptions;
@@ -57,6 +49,7 @@ const ROW_PLATE: &str = "_SLOT_BAR_";
 /// What a live value goes into and what there is to press, by its `ID`.
 const COUNT: i32 = 12;
 const HEAD: i32 = 22;
+const HELP: i32 = 24;
 const ADD: i32 = 41;
 const REMOVE: i32 = 42;
 const ROW_RACE: i32 = 11;
@@ -70,6 +63,20 @@ const TABS: [(BlockList, &str, &str); 2] = [
     (BlockList::Whispers, "UIIT_STT_GET_WHISPER", "Whisper"),
     (BlockList::Chat, "UIIT_CTL_WARENETWORK_DETAIL_TOTAL", "All"),
 ];
+
+/// The head of the page while it shows a list, and the tooltip of its tab.
+fn about(list: BlockList) -> (&'static str, &'static str) {
+    match list {
+        BlockList::Whispers => (
+            "UIIT_STT_CHATING_SHUT_SAVE_SERVER",
+            "Block whisper (Stored on server)",
+        ),
+        BlockList::Chat => (
+            "UIIT_STT_CHATING_SHUT_SAVE_PC",
+            "Block all chat (Stored on PC)",
+        ),
+    }
+}
 
 /// Which list the page shows, and the name in it whose row was pressed.
 #[derive(Resource, Default, Debug, PartialEq, Eq)]
@@ -163,7 +170,12 @@ pub fn update_blocking_page(
         let big = text_font(&fonts, s);
         let tab = commands
             .spawn(image(&asset_server, place, s, art))
-            .insert((BlockingButton::Show(list), Button, Pickable::default()))
+            .insert((
+                BlockingButton::Show(list),
+                Button,
+                tip(ui_strings, about(list)),
+                Pickable::default(),
+            ))
             .with_child(label_static(
                 line,
                 text,
@@ -197,23 +209,28 @@ pub fn update_blocking_page(
     );
 
     let names = view.names(&whispers, &options);
-    let (head, count) = match view.list {
+    let (help, count) = match view.list {
         BlockList::Whispers => (
             (
-                "UIIT_STT_CHATING_SHUT_SAVE_SERVER",
-                "Block whisper (Stored on server)",
+                "UIIT_STT_CHATING_SHUT_SAVE_SERVER_HELP",
+                "The server keeps this list for you.",
             ),
             count_text(names.len(), MOST_BLOCKED_WHISPERS),
         ),
         BlockList::Chat => (
             (
-                "UIIT_STT_CHATING_SHUT_SAVE_PC",
-                "Block all chat (Stored on PC)",
+                "UIIT_STT_CHATING_SHUT_SAVE_PC_HELP",
+                "This computer keeps this list, and another one does not know it.",
             ),
             format!(": {}", names.len()),
         ),
     };
-    let head = ui_strings.get_or(head.0, head.1).to_string();
+    if let Some(mark) = parts.by_id.get(&HELP) {
+        let help = (tip(ui_strings, help), Pickable::default());
+        commands.entity(*mark).insert(help);
+    }
+    let (head, english) = about(view.list);
+    let head = ui_strings.get_or(head, english).to_string();
     for (id, text) in [(HEAD, head), (COUNT, count)] {
         if let Some(part) = parts.text_by_id.get(&id) {
             commands.entity(*part).insert(Text::new(text));
@@ -228,23 +245,16 @@ pub fn update_blocking_page(
         }
     }
 
-    let (Some(list), Some(rect)) = (
-        parts.by_name.get(LIST),
-        section_with(list_tree, LIST).and_then(|section| control(section, LIST)),
-    ) else {
+    let Some((list, width)) =
+        spawn_tree_list(&mut commands, &asset_server, (list_tree, LIST), body, s)
+    else {
         return;
     };
-    commands
-        .entity(*list)
-        .insert((BlockedNames, scrolled, Pickable::default()))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
-    let (.., width, _) = control_rect(rect);
+    commands.entity(list).insert((BlockedNames, scrolled));
     for row in 0..names.len().max(plates.len()) {
         let name = names.get(row);
         let picked = name.is_some() && name == view.picked.as_ref();
-        let mut plate = spawn_row(&mut commands, &asset_server, (*list, width), row, picked, s);
+        let mut plate = spawn_row(&mut commands, &asset_server, (list, width), row, picked, s);
         let Some(name) = name else {
             continue;
         };
@@ -277,8 +287,7 @@ fn on_blocked_row(
     rows: Query<&BlockedRow>,
     mut view: ResMut<BlockingView>,
 ) {
-    press.propagate(false);
-    if let Ok(row) = rows.get(press.entity) {
+    if let Some(row) = pressed_row(&mut press, &rows) {
         view.picked = Some(row.0.clone());
     }
 }
@@ -286,11 +295,10 @@ fn on_blocked_row(
 fn on_blocking_button(
     press: On<Activate>,
     buttons: Query<&BlockingButton>,
-    selected: SelectedPlayer,
     (options, whispers): (Res<GameOptions>, Res<WhisperBlocks>),
     (mut view, mut pending): (ResMut<BlockingView>, ResMut<PendingPetition>),
-    (mut focus, mut chat): (ResMut<InputFocus>, ResMut<ChatState>),
-    mut input: Query<(Entity, &mut EditableText), With<ChatInputBox>>,
+    boxes: BoxBuilder,
+    mut commands: Commands,
 ) {
     let Ok(button) = buttons.get(press.entity) else {
         return;
@@ -303,17 +311,7 @@ fn on_blocking_button(
             };
         }
         BlockingButton::Add => {
-            let command = match view.list {
-                BlockList::Whispers => "/mute",
-                BlockList::Chat => "/ban",
-            };
-            let name = selected.name().unwrap_or_default();
-            prefill_input(
-                format!("{command} {name}"),
-                &mut focus,
-                &mut chat,
-                &mut input,
-            );
+            open_name_box(NameBox::Blocked(view.list), "", &boxes, &mut commands);
         }
         BlockingButton::Remove => {
             let names = view.names(&whispers, &options);
@@ -331,8 +329,6 @@ fn on_blocking_button(
 
 #[cfg(test)]
 mod test {
-    use bevy::text::TextEdit;
-
     use super::*;
     use crate::plugins::hud::window_smoke::{click, hud_app, plant_tree};
 
@@ -340,7 +336,7 @@ mod test {
     fn blocking_page() -> App {
         let mut app = hud_app();
         plant_tree(&mut app, PAGE_FILE, &[(PLACE, 21)]);
-        let list = [(COMMAND, ADD), ("REMOVE", REMOVE), (LIST, 24)];
+        let list = [(COMMAND, ADD), ("REMOVE", REMOVE), (LIST, 30)];
         plant_tree(&mut app, LIST_FILE, &list);
         plant_tree(&mut app, ROW_FILE, &[("NAME", ROW_NAME)]);
         let world = app.world_mut();
@@ -358,6 +354,7 @@ mod test {
         let mut buttons = buttons.iter(app.world());
         let (entity, _) = buttons.find(|(_, button)| **button == which).unwrap();
         app.world_mut().trigger(Activate { entity });
+        app.world_mut().flush();
     }
 
     fn rows(app: &mut App) -> Vec<(Entity, String)> {
@@ -368,13 +365,13 @@ mod test {
         rows.iter().filter_map(row).collect()
     }
 
-    /// A tab turns to its list, and "Add Block" begins the command of that list.
+    /// A tab turns to its list, and "Add Block" asks for a name for that list.
     #[test]
     fn a_tab_turns_to_its_list() {
         let mut app = blocking_page();
-        for (list, names, command) in [
-            (BlockList::Chat, vec!["Bear", "Crow"], "/ban "),
-            (BlockList::Whispers, vec!["Wolf"], "/mute "),
+        for (list, names) in [
+            (BlockList::Chat, vec!["Bear", "Crow"]),
+            (BlockList::Whispers, vec!["Wolf"]),
         ] {
             press(&mut app, BlockingButton::Show(list));
             app.update();
@@ -383,9 +380,10 @@ mod test {
 
             press(&mut app, BlockingButton::Add);
             let world = app.world_mut();
-            let mut inputs = world.query_filtered::<&EditableText, With<ChatInputBox>>();
-            let typed = inputs.single(world).unwrap().pending_edits.last();
-            assert_eq!(typed, Some(&TextEdit::Insert(command.into())));
+            let mut boxes = world.query::<(Entity, &NameBox)>();
+            let (entity, asks_for) = boxes.single(world).expect("the box for the name");
+            assert_eq!(*asks_for, NameBox::Blocked(list));
+            world.despawn(entity);
         }
     }
 

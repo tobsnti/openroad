@@ -1,5 +1,5 @@
 //! `F12` takes the HUD away for a clear view, and brings it back
-//! [F OpenVSRO, e404152d5].
+//! [F OpenVSRO, e404152d5]. It is away as well while a scene of a quest plays.
 //!
 //! Idea: every window keeps its own `Visibility`, so one that opens or closes
 //! meanwhile is right when the HUD is back. What is taken is only what bevy
@@ -13,25 +13,33 @@ use bevy::prelude::*;
 use crate::core::keys::{FixedKey, FixedKeys};
 use crate::scenes::SceneState;
 
-/// Whether the HUD is away.
+/// What keeps the HUD away.
 #[derive(Resource, Default)]
-struct Away(bool);
+pub struct Away {
+    /// The player, with the key.
+    asked: bool,
+    pub scene: bool,
+}
+
+/// A node that is there all the same: what a scene shows.
+#[derive(Component, Clone, Copy, Default)]
+pub struct Stays;
 
 fn away(away: Res<Away>) -> bool {
-    away.0
+    away.asked || away.scene
 }
 
 fn toggle(keys: FixedKeys, mut away: ResMut<Away>) {
     if keys.pressed(FixedKey::HideHud).is_some() {
-        away.0 = !away.0;
+        away.asked = !away.asked;
     }
 }
 
 fn bring_back(mut away: ResMut<Away>) {
-    away.0 = false;
+    *away = Away::default();
 }
 
-fn hide(mut nodes: Query<&mut InheritedVisibility, With<Node>>) {
+fn hide(mut nodes: Query<&mut InheritedVisibility, (With<Node>, Without<Stays>)>) {
     for mut visibility in &mut nodes {
         visibility.set_if_neq(InheritedVisibility::HIDDEN);
     }
@@ -106,5 +114,26 @@ mod tests {
         assert_eq!(shown(&app), [[false; 2]; 2]);
         f12(&mut app);
         assert_eq!(shown(&app), [[true; 2]; 2]);
+    }
+
+    #[test]
+    fn a_scene_takes_everything_but_its_own_away() {
+        let (mut app, _) = layout_app(UVec2::new(800, 600));
+        app.add_plugins((StatesPlugin, HideAllPlugin))
+            .insert_state(SceneState::GameWorld);
+        let window = app.world_mut().spawn(Node::default()).id();
+        let text = app.world_mut().spawn((Node::default(), Stays)).id();
+        let shown = |app: &App| {
+            [window, text].map(|node| {
+                let inherited = app.world().get::<InheritedVisibility>(node);
+                inherited.expect("a node has one").get()
+            })
+        };
+        app.world_mut().resource_mut::<Away>().scene = true;
+        app.update();
+        assert_eq!(shown(&app), [false, true]);
+        app.world_mut().resource_mut::<Away>().scene = false;
+        app.update();
+        assert_eq!(shown(&app), [true; 2]);
     }
 }

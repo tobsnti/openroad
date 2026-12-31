@@ -46,6 +46,10 @@
 //! - `BENCH_PER_ADDRESS`: how many connections one address may hold, 1 or
 //!   more (`runtime::PER_ADDRESS`, 64, unless set), so that a swarm of bots
 //!   from 127.0.0.1 can pass the 64 a real address never needs.
+//! - `BENCH_CAPACITY`: how many connections each listener holds at once, 1 to
+//!   65535, which the shard list names as the capacity too (the captured 1000
+//!   unless set), so that a swarm can pass 1000; stderr names each connection
+//!   turned away at the limit.
 //! - `BENCH_STEP_TIMES`: every how many seconds, 1 or more, stderr gets a line
 //!   about what the steps take, how busy their thread is, who is in the game and
 //!   what goes out (`busy`); never unless set.
@@ -176,7 +180,10 @@ fn run() -> Result<(), String> {
 
     let agent_listen = listen_on("BENCH_AGENT", 4012)?;
     let config = Config {
-        gateway: gateway(address_or("BENCH_AGENT_ADVERTISE", agent_listen)?),
+        gateway: gateway(
+            address_or("BENCH_AGENT_ADVERTISE", agent_listen)?,
+            capacity()?,
+        ),
         gateway_listen: listen_on("BENCH_GATEWAY", 4011)?,
         agent_listen,
         handshake: HANDSHAKE,
@@ -464,13 +471,17 @@ fn answer(command: &str, running: &Running) -> Value {
                 _ => json!({"ok": false, "error": "there is a war already, or none to end"}),
             }
         }
-        Some("applications") => {
+        Some(what @ ("applications" | "taxes")) => {
             let open = match command.split_whitespace().skip(1).collect::<Vec<_>>()[..] {
                 ["on"] => true,
                 ["off"] => false,
-                _ => return json!({"ok": false, "error": "usage: applications <on|off>"}),
+                _ => return json!({"ok": false, "error": format!("usage: {what} <on|off>")}),
             };
-            match running.act(move |world| server::take_applications(world, open)) {
+            let take = match what {
+                "taxes" => server::take_taxes,
+                _ => server::take_applications,
+            };
+            match running.act(move |world| take(world, open)) {
                 Some(true) => json!({"ok": true}),
                 _ => json!({"ok": false, "error": "it is so already"}),
             }
@@ -495,6 +506,46 @@ fn answer(command: &str, running: &Running) -> Value {
             }
             running.act(move |world| server::announce(world, text));
             json!({"ok": true})
+        }
+        Some("say") => {
+            let mut args = command.split_whitespace().skip(1);
+            let ref_id = args.next().map(str::parse::<u32>);
+            let (Some(Ok(ref_id)), Some(key), None) = (ref_id, args.next(), args.next()) else {
+                return json!({"ok": false, "error": "usage: say <character> <text key>"});
+            };
+            let key = key.to_owned();
+            match running.act(move |world| server::have_say(world, ref_id, &key)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such NPC or monster in the game"}),
+            }
+        }
+        Some("scene") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let name = args.next();
+            let seconds = args.next().map(str::parse::<u32>);
+            let (Some(Ok(uid)), Some(name), Some(Ok(seconds)), None) =
+                (uid, name, seconds, args.next())
+            else {
+                return json!({"ok": false, "error": "usage: scene <uid> <name> <seconds>"});
+            };
+            let name = name.to_owned();
+            match running.act(move |world| server::play_scene(world, uid, &name, seconds)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
+        }
+        Some("berserk") => {
+            let mut args = command.split_whitespace().skip(1);
+            let uid = args.next().map(str::parse::<u32>);
+            let level = args.next().map(str::parse::<u8>);
+            let (Some(Ok(uid)), Some(Ok(level @ 0..=6)), None) = (uid, level, args.next()) else {
+                return json!({"ok": false, "error": "usage: berserk <uid> <level from 0 to 6>"});
+            };
+            match running.act(move |world| server::set_berserk_level(world, uid, level)) {
+                Some(true) => json!({"ok": true}),
+                _ => json!({"ok": false, "error": "no such player in the game"}),
+            }
         }
         Some("festival" | "snow") => {
             let words = command.split_whitespace();
@@ -679,17 +730,17 @@ fn reason(why: &Why) -> &'static str {
     }
 }
 
-/// The captured vSRO gateway's farm and shard ids and capacity (0xA101: farm
-/// 20, shard 64, capacity 1000 [V capture, peer vSRO]) under our names; the
-/// farm address to ping is the loopback, which that gateway sends as well.
-fn gateway(agent: SocketAddr) -> Gateway {
+/// The captured vSRO gateway's farm and shard ids (0xA101: farm 20, shard 64
+/// [V capture, peer vSRO]) under our names, with `capacity`; the farm address
+/// to ping is the loopback, which that gateway sends as well.
+fn gateway(agent: SocketAddr, capacity: u16) -> Gateway {
     Gateway {
         farm_id: 20,
         farm_name: "OpenRoad".to_owned(),
         farm_ip: Ipv4Addr::LOCALHOST,
         shard_id: 64,
         shard_name: "OpenRoad".to_owned(),
-        capacity: 1000,
+        capacity,
         agent_ip: agent.ip().to_string(),
         agent_port: agent.port(),
     }
@@ -1015,6 +1066,18 @@ fn per_address() -> Result<usize, String> {
     let count = value.parse().ok().filter(|n| *n >= 1);
     let count = count.ok_or(format!("BENCH_PER_ADDRESS is not 1 or more: {value}"))?;
     eprintln!("connections per address: {count} (BENCH_PER_ADDRESS)");
+    Ok(count)
+}
+
+/// `BENCH_CAPACITY`, when set; the log names it. Unset it is the captured
+/// gateway's capacity (0xA101: 1000 [V capture, peer vSRO]).
+fn capacity() -> Result<u16, String> {
+    let Ok(value) = std::env::var("BENCH_CAPACITY") else {
+        return Ok(1000);
+    };
+    let count = value.parse().ok().filter(|n| *n >= 1);
+    let count = count.ok_or(format!("BENCH_CAPACITY is not 1 to 65535: {value}"))?;
+    eprintln!("connections per listener: {count} (BENCH_CAPACITY)");
     Ok(count)
 }
 

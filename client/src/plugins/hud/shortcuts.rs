@@ -57,16 +57,18 @@ fn pressed(presses: &mut MessageReader<KeyActionPressed>, option: u16) -> bool {
 
 /// Flip the window whose key went down. `map_unchanged` lends out each flag
 /// without marking its window changed, so the windows not pressed do not
-/// rebuild.
+/// rebuild. The community window opens on the guild's page.
 pub fn toggle_windows(
     mut presses: MessageReader<KeyActionPressed>,
-    community: ResMut<CommunityState>,
+    mut community: ResMut<CommunityState>,
     guide: ResMut<GameGuideWindowState>,
     academy: ResMut<AcademyWindowState>,
 ) {
     let presses: Vec<u16> = presses.read().map(|press| press.option).collect();
+    if presses.contains(&KEY_COMMUNITY) {
+        community.toggle_guild();
+    }
     for (id, mut open) in [
-        (KEY_COMMUNITY, community.map_unchanged(|w| &mut w.open)),
         (KEY_HELP, guide.map_unchanged(|w| &mut w.open)),
         (KEY_ACADEMY, academy.map_unchanged(|w| &mut w.open)),
     ] {
@@ -283,17 +285,13 @@ mod tests {
         app.world_mut().trigger(Activate { entity: slot });
         assert_eq!(ordered(&mut app), sit);
 
-        // R addresses the chat input to the last whisper's sender.
-        app.world_mut()
-            .resource_mut::<ChatState>()
-            .last_whisper_from = Some("Partner".into());
+        // R addresses the chat input to the last whisper's sender. The test brings
+        // the input, as the chat window is built from the player's data.
+        let world = app.world_mut();
+        let input = world.spawn((ChatInputBox, EditableText::new(""))).id();
+        world.resource_mut::<ChatState>().last_whisper_from = Some("Partner".into());
         key(&mut app, KeyCode::KeyR, ButtonState::Pressed);
-        let mut inputs = app
-            .world_mut()
-            .query_filtered::<(Entity, &EditableText), With<ChatInputBox>>();
-        let (input, text) = inputs
-            .single(app.world())
-            .expect("the chat window spawned its input");
+        let text = app.world().get::<EditableText>(input).expect("a field");
         assert_eq!(
             text.pending_edits.last(),
             Some(&TextEdit::Insert("$Partner ".into()))

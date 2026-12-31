@@ -2,12 +2,12 @@
 //! how long that still takes.
 //!
 //! Its place, size and colour are the original's, which shows one for every
-//! character, through walls too [F OpenVSRO, e404152d5].
+//! character, through walls too, except for whom the player hides [F OpenVSRO, e404152d5].
 
 use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 
-use super::head::Head;
+use super::head::{Head, Rides};
 use super::layer;
 use super::nameplates::NAME_GAP;
 use super::world_anchor::{
@@ -15,6 +15,7 @@ use super::world_anchor::{
 };
 use crate::plugins::camera::PlayerCamera;
 use crate::plugins::capes::OutfitChange;
+use crate::plugins::unseen::Unseen;
 use crate::scenes::SceneState;
 
 const COLOR: Color = Color::srgb(1.0, 238.0 / 255.0, 31.0 / 255.0);
@@ -69,7 +70,8 @@ type Bars<'w, 's> = Query<
 >;
 
 fn show_change_bars(
-    changes: Query<(Entity, &OutfitChange, Head)>,
+    changes: Query<(Entity, &OutfitChange, Head), Without<Unseen>>,
+    rides: Rides,
     mut bars: Bars,
     mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
     camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
@@ -82,7 +84,7 @@ fn show_change_bars(
             commands.entity(root.parent()).despawn();
             continue;
         };
-        let name = head.over(NAME_GAP);
+        let name = rides.label(&head, NAME_GAP);
         let name = camera.and_then(|(camera, eye)| project_world_anchor(camera, eye, name));
         let (Some(name), Ok(mut root)) = (name, roots.get_mut(root.parent())) else {
             visibility.set_if_neq(Visibility::Hidden);

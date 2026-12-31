@@ -7,7 +7,8 @@
 //! never out of date, and a guild that is no more holds nothing. A fortress changes hands in
 //! the war for them ([`war`]), or by the admin command `fortress`. The war comes when its plan
 //! says ([`calendar`]), for the guilds that applied for it ([`applications`]), and whoever dies in
-//! it comes back to its side ([`rise`]).
+//! it comes back to its side ([`rise`]). Who kills enough of the others there gets a rank
+//! ([`ranks`]). Who holds one has the taxes of its town ([`taxes`]).
 
 pub(crate) mod api;
 mod applications;
@@ -15,12 +16,16 @@ mod build;
 mod calendar;
 mod officers;
 mod portal;
+mod ranks;
 mod rise;
 mod structures;
 mod tables;
+mod taxes;
 #[cfg(test)]
 mod tests;
+mod upgrade;
 mod war;
+mod winch;
 
 use packets::agent::siege::{FortressStatus, SiegeUpdate};
 use packets::Packet;
@@ -39,7 +44,9 @@ pub(crate) fn register(r: &mut Registrar) {
     portal::register(r);
     rise::register(r);
     structures::register(r);
+    taxes::register(r);
     war::register(r);
+    ranks::register(r);
 }
 
 /// By the fortresses' ids. One that nobody holds has no entry.
@@ -63,17 +70,20 @@ fn tell_all(world: &mut World, uid: u32) {
     let held = fortresses.iter().find(|held| Some(held.guild_id) == guild);
     let applied = guild.and_then(|guild| applications::of(world, guild));
     let held = held.map(|held| held.fortress_id);
+    let phases = u8::from(war::is_on(world))
+        | u8::from(calendar::takes_applications(world)) << 1
+        | u8::from(calendar::takes_taxes(world)) << 2;
     let list = SiegeUpdate::Fortresses {
         own_fortress: held.or(applied.map(|its| its.fortress)).unwrap_or(0),
-        // The bit 4 is for the taxes, which nobody can set yet.
-        phases: u8::from(war::is_on(world)) | u8::from(calendar::takes_applications(world)) << 1,
+        phases,
         fortresses,
     };
     world.send(session, Packet::SiegeUpdate(list));
 }
 
-/// The guild of the character `uid`, which is in the game, holds the fortress from now on, and
-/// everybody is told [F OpenVSRO, e404152d5]. Whether there is such a fortress and such a guild.
+/// The guild of the character `uid`, which is in the game, holds the fortress from now on, whose
+/// structures stand as at first, and everybody is told [F OpenVSRO, e404152d5]. Whether there is
+/// such a fortress and such a guild.
 pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
     let mut fortresses = world.refdata().fortresses().iter();
     let there = fortresses.any(|row| row.id == fortress_id);
@@ -81,6 +91,7 @@ pub fn give(world: &mut World, fortress_id: u32, uid: u32) -> bool {
         return false;
     };
     hold(world, fortress_id, guild);
+    structures::renew(world, fortress_id);
     true
 }
 
@@ -138,6 +149,12 @@ fn those_in(world: &World, fortress: u32) -> impl Iterator<Item = u32> + '_ {
     players.filter_map(move |(uid, p)| is_in(p.character.position.region).then_some(uid))
 }
 
+/// The fortress that the character `uid` is in.
+fn fortress_of(world: &World, uid: u32) -> Option<u32> {
+    let position = world.player(uid)?.character.position;
+    world.refdata().fortress_at(position.region)
+}
+
 fn tell_those_in(world: &mut World, fortress: u32, update: SiegeUpdate) {
     let sessions = those_in(world, fortress).filter_map(|uid| world.session_of(uid));
     let sessions: Vec<SessionId> = sessions.collect();
@@ -177,6 +194,14 @@ fn leads(world: &World, uid: u32, guild: &KnownGuild) -> bool {
 fn kin(world: &World, a: u32, b: u32) -> bool {
     let union = |guild| Some(world.known_guild(guild)?.union).filter(|union| *union != 0);
     a == b || union(a).is_some_and(|of| union(b) == Some(of))
+}
+
+/// Whether two characters are of one guild or of one union.
+fn are_kin(world: &World, a: u32, b: u32) -> bool {
+    match (world.guild_of(a), world.guild_of(b)) {
+        (Some(a), Some(b)) => kin(world, a, b),
+        _ => false,
+    }
 }
 
 /// The fortress and who holds it. No guild can write a greeting here yet.

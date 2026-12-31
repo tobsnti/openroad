@@ -12,11 +12,12 @@ use packets::agent::prelude::{
 };
 use packets::Packet;
 
-use super::{building, opened_gate, FORTRESS, OPENED_GATE};
+use super::{building, made, made_gate, opened_gate, FORTRESS, OPENED_GATE, WAYS};
 use crate::features::combat::api::kill;
 use crate::features::murder::testing::guilty;
 use crate::features::testing::{character, empty_shard, frames, loading, model_row, send, wire};
 use crate::refdata::RefData;
+use crate::registrar::Registrar;
 use crate::store::{Character, Position};
 use crate::world::{SessionId, World};
 
@@ -78,6 +79,14 @@ fn by_the_tomb() -> Character {
 /// model 1907; the entry's frames are handed back, the rest dropped. Fortress
 /// Jangan is listed and Donwhang's is not, as in the user's data.
 fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
+    entered_with(hero, |_| {})
+}
+
+/// The same with what `extra` registers.
+fn entered_with(
+    hero: Character,
+    extra: impl FnOnce(&mut Registrar),
+) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
     let mut refdata = RefData::default();
     refdata
         .add_characters(&model_row(2003, [1, 2, 2], [0, 0]))
@@ -128,7 +137,7 @@ fn entered(hero: Character) -> (World, SessionId, u32, Vec<(u16, Vec<u8>)>) {
         .add_teleports([TELEPORTERS, LINKS, &buildings.join("\n")])
         .unwrap();
     refdata.add_fortresses(FORTRESS).unwrap();
-    let mut world = empty_shard(refdata, |_| {}, vec![hero]);
+    let mut world = empty_shard(refdata, extra, vec![hero]);
     let s = loading(&mut world, "Hero");
     frames(&mut world, s);
     world.receive(s, 0x3012, Bytes::new());
@@ -332,6 +341,29 @@ fn selecting_an_opened_gate_tells_where_it_leads() {
     let mut answer = [&[1][..], &unique_id.to_le_bytes(), &[1, 0x1C, 1, 2]].concat();
     answer.extend(32484u16.to_le_bytes());
     answer.extend([1063i32, -693, 1125].iter().flat_map(|n| n.to_le_bytes()));
+    assert_eq!(frames(&mut world, s), [(0xB045, answer)]);
+}
+
+/// A gate that a module put up offers 0x1C and the places that the module says, each by its
+/// region and three whole numbers, to whoever selects it.
+/// Witness: [F OpenVSRO, e404152d5] alone, its server and its client.
+#[test]
+fn selecting_a_gate_of_a_module_tells_where_it_leads() {
+    let (mut world, s, _, _) = entered_with(hero(1000.0, 1300.0), |r| r.passage(made));
+    let unique_id = made_gate(&mut world, Position::at(25000, 1000.0, 0.0, 1310.0));
+    frames(&mut world, s);
+    let select = SelectEntityRequest { unique_id };
+    send(&mut world, s, Packet::SelectEntityRequest(select));
+    let mut answer = [&[1][..], &unique_id.to_le_bytes(), &[1, 0x1C, 2]].concat();
+    for to in WAYS {
+        answer.push(2);
+        answer.extend(to.region.to_le_bytes());
+        answer.extend(
+            [to.x, to.y, to.z]
+                .iter()
+                .flat_map(|n| (*n as i32).to_le_bytes()),
+        );
+    }
     assert_eq!(frames(&mut world, s), [(0xB045, answer)]);
 }
 

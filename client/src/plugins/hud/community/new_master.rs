@@ -8,18 +8,20 @@
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{InteractionDisabled, Overflow};
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::guild::GuildMember;
 use packets::agent::guild_leadership::GuildElectionRoster;
 
-use crate::plugins::hud::community::page::{scroll_by_wheel, ROW_HEIGHT, ROW_PITCH};
-use crate::plugins::hud::layout::LayoutEntities;
+use crate::assets::resinfo::interface_text::Value;
+use crate::plugins::hud::community::page::{spawn_list_on, ROW_HEIGHT, ROW_PITCH};
+use crate::plugins::hud::layout::{control_rect, LayoutEntities};
 use crate::plugins::hud::message_box::MessageBoxes;
 use crate::plugins::hud::modal_dialog::{plate_node, Area};
 use crate::plugins::hud::npc_dialog::model::NpcDialogState;
 use crate::plugins::hud::petition::{PendingPetition, Question};
+use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::entities::NetworkId;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
 use crate::scenes::SceneState;
@@ -57,7 +59,6 @@ const ELECTION: Look = Look {
     member: (43.0, 8.0, 127.0, 15.0),
     votes: Some((174.0, 8.0, 35.0, 15.0)),
 };
-const ROW_WIDTH: f32 = 221.0;
 
 // The controls, by their `ID`. Every box draws a ground of its own.
 const GROUND: i32 = 1;
@@ -142,12 +143,17 @@ pub fn clear_master_box(
 fn draw(boxes: &mut MessageBoxes, look: &Look, members: &[&GuildMember]) -> Option<LayoutEntities> {
     let mut controls = boxes.controls_in(look.file, "Create", &[OK, CANCEL])?;
     controls.extend(boxes.controls_in(look.file, "ListWnd", &[LIST])?);
+    let id = Value::Integer(LIST);
+    let list = controls
+        .iter()
+        .find(|control| control.entries.get("ID") == Some(&id));
+    let place = control_rect(list?);
     let gone_with = DespawnOnExit(SceneState::GameWorld);
     let root = (MasterBoxRoot, gone_with, Name::from(look.name));
     let asked = boxes.open(root, look.size, look.title)?;
     let drawn = boxes.draw(&asked, 0.0, &controls, |id| id != GROUND);
 
-    let [ok, cancel, list] = [OK, CANCEL, LIST].map(|id| drawn.by_id[&id]);
+    let [ok, cancel] = [OK, CANCEL].map(|id| drawn.by_id[&id]);
     let button = || (Button, Hovered::default(), Pickable::default());
     let commands = &mut boxes.commands;
     commands
@@ -155,18 +161,14 @@ fn draw(boxes: &mut MessageBoxes, look: &Look, members: &[&GuildMember]) -> Opti
         .insert((Confirms, InteractionDisabled, button()))
         .observe(on_confirm);
     commands.entity(cancel).insert(button()).observe(on_cancel);
-    let scrolls = (ScrollPosition::default(), Pickable::default());
-    commands
-        .entity(list)
-        .insert((Candidates::default(), scrolls))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
+    let (server, s) = (&boxes.asset_server, hud_scale());
+    let (list, width) = spawn_list_on(commands, server, place, asked.plate, s);
+    commands.entity(list).insert(Candidates::default());
     boxes.answers(&asked, None::<Entity>, cancel);
 
     for (place, member) in members.iter().enumerate() {
         let id = member.member_id;
-        let area = (0.0, 1.0 + ROW_PITCH * place as f32, ROW_WIDTH, ROW_HEIGHT);
+        let area = (0.0, 1.0 + ROW_PITCH * place as f32, width, ROW_HEIGHT);
         let row = (Row(id), plate_node(area), button(), ChildOf(list));
         let row = boxes.commands.spawn(row).observe(on_row).id();
         let tick = (plate_node(look.tick), Pickable::IGNORE, ChildOf(row));

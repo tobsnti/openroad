@@ -14,6 +14,7 @@ use packets::agent::ingame::BuffRemainTime;
 use packets::Packet;
 
 use super::cast::{self, Active};
+use crate::casting;
 use crate::persist::Kept;
 use crate::refdata::Buff;
 use crate::registrar::Registrar;
@@ -50,8 +51,7 @@ pub(super) struct Times(pub BTreeMap<u32, u32>);
 /// how long it runs, in ms.
 fn buff(world: &World, ref_id: u32) -> Option<(Buff, u32)> {
     let refdata = world.refdata();
-    let skill = refdata.item(ref_id)?.param_desc(1)?;
-    let buff = refdata.buff(refdata.skill_named(skill)?)?;
+    let buff = refdata.buff(refdata.skill_of_item(ref_id)?)?;
     Some((buff, buff.dura_ms?))
 }
 
@@ -77,6 +77,7 @@ fn used(world: &mut World, uid: u32, ref_id: u32) {
     let mut times = lasting.get(character).cloned().unwrap_or_default();
     times.0.insert(buff.cast.skill, dura_ms);
     lasting.insert(character, times);
+    casting::cool(world, uid, &buff.cast);
     run(world, uid, buff, dura_ms);
 }
 
@@ -90,14 +91,14 @@ fn resume(world: &mut World, uid: u32) {
     }
 }
 
-/// `uid` casts `buff` for `left_ms`, and its client is told how long it runs
+/// `buff` runs on `uid` for `left_ms`, and its client is told how long
 /// (0x3206), which no 0xB0BD says [F OpenVSRO, e404152d5].
 fn run(world: &mut World, uid: u32, buff: Buff, left_ms: u32) {
     let buff = Buff {
         dura_ms: Some(left_ms),
         ..buff
     };
-    let cast = cast::begin(world, uid, &buff, None);
+    let cast = cast::announce(world, uid, &buff, None);
     cast::finish(world, uid, &buff, cast, Some(uid));
     let mut running = cast::running(world, uid).iter();
     let Some(active) = running.find(|b| b.buff.cast.skill == buff.cast.skill) else {

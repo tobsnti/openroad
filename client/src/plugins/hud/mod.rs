@@ -27,6 +27,8 @@ pub mod appearance_change;
 pub mod arena;
 pub mod art;
 pub mod autopotion;
+pub mod berserk_gauge;
+pub mod buff_viewer;
 pub mod cast_gauge;
 pub mod change_bar;
 pub mod character_info;
@@ -60,6 +62,7 @@ pub mod hints;
 pub mod hitcount;
 pub mod inventory;
 pub mod item_mall;
+pub mod item_waits;
 pub use sro_ui::layout;
 pub use sro_ui::scroll_bar;
 pub mod layer;
@@ -89,6 +92,7 @@ pub mod recall;
 pub mod region_banner;
 pub mod scale;
 pub mod shortcuts;
+pub mod shrine_war;
 pub mod siege;
 pub mod skill_window;
 pub mod slot;
@@ -111,6 +115,7 @@ pub mod window_positions;
 pub mod world_anchor;
 pub mod world_map;
 pub mod worn_gear;
+pub mod yes_no;
 
 use bevy::prelude::*;
 
@@ -152,6 +157,7 @@ impl Plugin for HudPlugin {
                 appearance_change::AppearanceChangePlugin,
                 arena::ArenaPlugin,
                 autopotion::AutoPotionPlugin,
+                berserk_gauge::BerserkGaugePlugin,
                 change_bar::ChangeBarPlugin,
                 character_info::CharacterInfoPlugin,
                 chat::ChatPlugin,
@@ -234,12 +240,21 @@ impl Plugin for HudPlugin {
             ),
             (
                 // These have a group of their own because the others are full.
+                // The pictures of what works on somebody, for the windows that show them.
+                buff_viewer::BuffViewerPlugin,
                 recall::RecallPlugin,
+                // For how long an item cannot be used again.
+                item_waits::ItemWaitsPlugin,
                 // What the war for the fortresses tells the player.
                 siege::SiegeHudPlugin,
+                // How both sides stand in the war of the job guilds for the shrines of Egypt.
+                shrine_war::ShrineWarPlugin,
                 // The bars over the heads of the characters the player asked to watch.
                 quick_state::QuickStatePlugin,
                 splat::SplatPlugin,
+                // The gauges that glide to their share.
+                gauge::GaugePlugin,
+                yes_no::YesNoPlugin,
             ),
             (
                 // What serves all windows and is none itself.
@@ -377,8 +392,6 @@ mod test {
         // pooled overlays (#661) — likewise pure functions, no systems and no
         // state; giving it a plugin would hand a helper a schedule it does not
         // need.
-        // `gauge` is the shared CIFGauge crop recipe (#630) — node builders and
-        // one BSN scene, driven by each window's own fill system.
         // `pet_mini_info` is the one child panel that is not a window at all:
         // `ifplayerminiinfo.txt` declares it *inside* the mini-info panel
         // (`53,55,154,40`, #303), so its two systems belong to that panel's
@@ -413,12 +426,11 @@ mod test {
         // of the two windows has a state of its own and runs its one system.
         // `file_window` and `layout_window` build a window from a file of the player for the module
         // that owns it: a parameter for its systems and functions.
-        const HELPERS: [&str; 15] = [
+        const HELPERS: [&str; 14] = [
             "art",
             "game_window",
             "modal_dialog",
             "world_anchor",
-            "gauge",
             "flipbook",
             "pet_mini_info",
             "quest_reward_confirm",

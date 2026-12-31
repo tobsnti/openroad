@@ -15,7 +15,7 @@ use bevy::ui::{UiTransform, Val2};
 use packets::agent::pet::CosKind;
 use sro_ui::gauge::Gauge;
 
-use super::head::Head;
+use super::head::{Head, Rides};
 use super::layer;
 use super::layout::{control_rect, spawn_controls, HudLayouts};
 use super::nameplates::NAME_GAP;
@@ -295,7 +295,7 @@ type Bars<'w, 's> = Query<'w, 's, (&'static QuickBar, &'static ChildOf, &'static
 /// [F OpenVSRO, e404152d5].
 fn show_bars(
     subjects: Res<Subjects>,
-    heads: Query<Head>,
+    (heads, rides): (Query<Head>, Rides),
     mut bars: Bars,
     mut roots: Query<&mut UiTransform, With<WorldAnchorRoot>>,
     mut gauges: Query<&mut Gauge>,
@@ -323,7 +323,8 @@ fn show_bars(
                 gauge.set_if_neq(Gauge(fill));
             }
         }
-        let point = heads.get(bar.who).ok().map(|head| head.over(NAME_GAP));
+        let head = heads.get(bar.who).ok();
+        let point = head.map(|head| rides.label(&head, NAME_GAP));
         let point = point.and_then(|point| {
             camera.and_then(|(camera, eye)| project_world_anchor(camera, eye, point))
         });

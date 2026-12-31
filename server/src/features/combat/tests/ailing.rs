@@ -62,6 +62,7 @@ fn camps(line: &str, capes: &[u8]) -> (World, Vec<(SessionId, u32)>, u32) {
     let imbue = learn(&mut refdata, line)[0];
     let [one, both] = CURES.map(|line| learn_aid(&mut refdata, line, true));
     learn_one(&mut refdata, WARMTH, false);
+    learn_one(&mut refdata, INNOCENT, false);
     let (mut world, cast) = crowd(refdata, &[imbue, one, both], capes);
     let second = &mut world.player_mut(cast[1].1).unwrap().character;
     second.bag.push(Item::new(13, 55, 2));
@@ -81,6 +82,9 @@ const CURES: [&str; 2] = [
 
 /// SKILL_CH_FIRE_SHIELD_A_01.
 const WARMTH: &str = "127 274 1 2 0 2000 5000 16 72 cbuf dura 1814400000 bgra 63 18";
+
+/// SKILL_EU_CLERIC_SAINTA_ABNORMAL_A_01, but it takes 100 percent off the chances and not 50.
+const INNOCENT: &str = "128 275 1 2 0 0 5000 16 72 dura 300000 reat 63 48 real 25145280 100 2";
 
 /// Blue's use of a pill.
 const PILL: ItemUseRequest = ItemUseRequest::Simple {
@@ -437,6 +441,21 @@ fn a_shield_of_fire_weakens_the_states() {
     };
     let board = StateBoard { slots: vec![burns] };
     assert!(heard(&mut world, blue).contains(&wire(board)));
+}
+
+/// A buff that takes more than their strength from some, and all of their chance from the
+/// others, keeps them off [F OpenVSRO, e404152d5].
+#[test]
+fn a_blessing_keeps_the_states_off() {
+    for line in [FIRE, CURSES] {
+        let (mut world, [(_, a), (blue, b)], skill) = foes(line);
+        let blessing = world.refdata().buff(128).unwrap();
+        buff::finish(&mut world, b, &blessing, 0, Some(b));
+        heard(&mut world, blue);
+        bring(&mut world, a, b, skill, 10);
+        let told = heard(&mut world, blue);
+        assert!(!told.iter().any(|(opcode, _)| *opcode == 0x30D2), "{line}");
+    }
 }
 
 /// So does a blue value of what Blue wears. One against stuns keeps them off as often as it

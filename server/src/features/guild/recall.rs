@@ -3,6 +3,7 @@
 //! an hour later, however often its user leaves the game meanwhile [F OpenVSRO, e404152d5].
 
 use packets::agent::inventory::ITEM_USE_ERROR_REUSE_DELAY;
+use packets::agent::wait::WaitUpdate;
 
 use super::codes::*;
 use super::roster::{guild, guild_of, here, player};
@@ -10,12 +11,14 @@ use crate::clock::unix_now;
 use crate::features::travel::api::{call, may_call};
 use crate::persist::Kept;
 use crate::registrar::Registrar;
+use crate::waits;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     let steps = &[include_str!("migrations/0001_recalls.sql")];
     r.persist::<Recalls>("guild_recall", steps);
     r.item_use((3, 3, 12, 3), may_recall, recall);
+    r.on_enter(tell);
     r.on_erase(|world, character| {
         world.state_mut::<Recalls>().0.remove(character.id);
     });
@@ -47,11 +50,24 @@ fn may_recall(world: &World, uid: u32, ref_id: u32) -> Result<(), u16> {
         return Err(NOT_QUALIFIED);
     }
     may_call(world, uid)?;
-    let character = player(world, uid).character.id;
-    match world.state::<Recalls>().0.get(character) {
-        Some(last) if last.again > unix_now() => Err(ITEM_USE_ERROR_REUSE_DELAY),
-        _ => Ok(()),
+    match left(world, uid) {
+        0 => Ok(()),
+        _ => Err(ITEM_USE_ERROR_REUSE_DELAY),
     }
+}
+
+/// For how many seconds more no scroll works for the character `uid`.
+fn left(world: &World, uid: u32) -> u64 {
+    let character = player(world, uid).character.id;
+    let last = world.state::<Recalls>().0.get(character);
+    last.map_or(0, |last| last.again.saturating_sub(unix_now()))
+}
+
+/// The client of the character `uid` is told so, if it still has to wait
+/// [F OpenVSRO, e404152d5].
+fn tell(world: &mut World, uid: u32) {
+    let left = left(world, uid);
+    waits::tell_penalty(world, uid, WaitUpdate::RECALL, left);
 }
 
 fn recall(world: &mut World, uid: u32, ref_id: u32) {
@@ -62,6 +78,7 @@ fn recall(world: &mut World, uid: u32, ref_id: u32) {
     let again = unix_now() + wait;
     let recalls = &mut world.state_mut::<Recalls>().0;
     recalls.insert(character, Recall { again });
+    tell(world, uid);
     let members = here(world, number).map(|(member, _)| member);
     let others = Vec::from_iter(members.filter(|member| *member != uid));
     call(world, uid, &others, seconds);

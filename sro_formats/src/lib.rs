@@ -19,6 +19,7 @@ pub mod nav_mesh_edge_flag;
 pub mod nvm;
 pub mod object_ifo;
 pub mod pk2;
+pub mod scene_script;
 pub mod strings;
 #[cfg(test)]
 mod unpacked;

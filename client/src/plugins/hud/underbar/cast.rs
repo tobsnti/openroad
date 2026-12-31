@@ -10,21 +10,20 @@
 //! does as well ([`ActionOrder`]), and a slot with a command for a summon what its
 //! bar does ([`CompanionOrder`]). Fire-and-forget either way: the server's
 //! ack (0xB074.. for skills, 0xB04C for items) is logged/handled elsewhere,
-//! never used to gate UI state. What it does start is the wait before the next
-//! potion of the same kind ([`Wait`]).
-
-use std::collections::HashMap;
-use std::time::Duration;
+//! never used to gate UI state. What it does start is the wait before the item
+//! can be used again ([`ItemWaits`]).
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use packets::agent::character_data::InventoryItem;
 use packets::agent::pet::CosKind;
-use packets::agent::prelude::{BadStatus, ItemUseRequest, ItemUseResponse, ITEM_USE_ERROR_QUEST};
+use packets::agent::prelude::{
+    ItemUseRequest, ItemUseResponse, ITEM_USE_ERROR_QUEST, ITEM_USE_ERROR_REUSE_DELAY,
+};
 use packets::identity::Service;
 
-use crate::assets::textdata::itemdata::ItemDataRow;
+use crate::features::devil_spirit::DEVIL_SPIRIT;
 use crate::features::reverse_return::REVERSE_RETURN;
 use crate::features::storage_room::MORE_ROOM;
 use crate::net::out::NetOut;
@@ -38,11 +37,10 @@ use crate::plugins::hud::cast_gauge::Cast;
 use crate::plugins::hud::community::guild_scroll::{CREST, RECALL};
 use crate::plugins::hud::cos_command::CompanionOrder;
 use crate::plugins::hud::global_chat::GLOBAL_CHAT;
-use crate::plugins::hud::skill_window::model::SkillTreeRace;
+use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::skill_window::withdrawal::is_used_here;
 use crate::plugins::hud::system_message::model::SystemMessageLog;
 use crate::plugins::hud::underbar::model::SlotAction;
-use crate::plugins::net::entities::EntityAilments;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::placing::{FreePlaces, NO_PLACE};
 use crate::plugins::player::Player;
@@ -142,51 +140,6 @@ impl SlotUse<'_> {
 pub struct ItemUseGate {
     /// Ref id of the request awaiting an ack.
     in_flight: Option<u32>,
-    /// By the type ids of the potion.
-    waits: HashMap<(u32, u32, u32, u32), Wait>,
-}
-
-/// The wait before the next potion of the same kind. The original client keeps
-/// it by itself: it starts with the server's answer, and until it is over a
-/// potion of that kind is not sent, without a word [F OpenVSRO, e404152d5].
-#[derive(Default)]
-struct Wait {
-    /// How long it is after the potion sent last.
-    length: Duration,
-    /// When it is over, on the clock of [`Time::elapsed`].
-    over: Duration,
-}
-
-/// The ailment that slows the HP potions, "Panic" (`PARAM_CURSE_HP`).
-const PANIC: u32 = 1 << 21;
-
-/// The ailment that slows the MP potions, "Combustion" (`PARAM_CURSIE_MP`).
-const COMBUSTION: u32 = 1 << 22;
-
-/// How long the next of its kind waits after this potion, `None` for an item
-/// that is no potion or cure [F OpenVSRO, e404152d5].
-fn potion_wait(row: &ItemDataRow, race: SkillTreeRace, ailments: BadStatus) -> Option<Duration> {
-    let millis = match row.type_ids()? {
-        (3, 3, 1, kind @ 1..=3) => {
-            // The HP and the MP it restores in percent.
-            let in_percent = [2, 4].map(|n| row.param(n).unwrap_or(0)) != [0, 0];
-            let usual = match race {
-                _ if in_percent => 4_000,
-                SkillTreeRace::Chinese => 1_000,
-                SkillTreeRace::European => 15_000,
-            };
-            let slowed = match kind {
-                1 => ailments.0 & PANIC != 0,
-                2 => ailments.0 & COMBUSTION != 0,
-                _ => false,
-            };
-            usual + if slowed { 4_000 } else { 0 }
-        }
-        (3, 3, 2, 1) => 20_000,
-        (3, 3, 2, 6 | 7) => 1_000,
-        _ => return None,
-    };
-    Some(Duration::from_millis(millis))
 }
 
 /// Pack an item's four TypeInfo ids into the 0x704C `type_id` word.
@@ -267,8 +220,8 @@ impl ItemUses<'_, '_> {
 /// the authoritative stack decrement rides the 0xB04C ack's inventory update.
 pub fn dispatch_item_use(
     mut requests: MessageReader<UseItemRequest>,
-    players: Query<(&Inventory, Option<&EntityAilments>), With<Player>>,
-    race: Res<SkillTreeRace>,
+    players: Query<&Inventory, With<Player>>,
+    waits: Res<ItemWaits>,
     time: Res<Time>,
     tables: Res<Tables>,
     summoned: Res<ActiveCosList>,
@@ -280,7 +233,7 @@ pub fn dispatch_item_use(
     let held = casts.iter().any(Cast::holds_items);
     let item_data = &tables.item_data;
     for request in requests.read() {
-        let Ok((inventory, ailments)) = players.single() else {
+        let Ok(inventory) = players.single() else {
             warn!(
                 "underbar: no player inventory to use item {}",
                 request.ref_id
@@ -304,7 +257,7 @@ pub fn dispatch_item_use(
         if is_used_here(row.code_name())
             || matches!(
                 type_ids,
-                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM
+                GLOBAL_CHAT | RECALL | CREST | OTHER_LOOKS | MORE_ROOM | DEVIL_SPIRIT
             )
         {
             continue;
@@ -316,8 +269,12 @@ pub fn dispatch_item_use(
         if type_ids == REVERSE_RETURN && request.target_slot.is_none() {
             continue;
         }
-        let wait = uses.gate.waits.get(&type_ids);
-        if wait.is_some_and(|wait| time.elapsed() < wait.over) {
+        if waits.keep_back(row, time.elapsed()) {
+            // Without a word for a potion, which is pressed again and again
+            // [F OpenVSRO, e404152d5].
+            if !matches!(type_ids, (3, 3, 1 | 2, _)) {
+                refusals.write(Refusal::ItemOperation(ITEM_USE_ERROR_REUSE_DELAY));
+            }
             continue;
         }
         // (A refused item used to be blocked here for 30s; see `ItemUseGate`
@@ -373,21 +330,14 @@ pub fn dispatch_item_use(
             },
             (_, None) => ItemUseRequest::Simple { slot, type_id },
         };
-        if uses.send(request.ref_id, req) {
-            let ailments = ailments.map(|ailments| ailments.0).unwrap_or_default();
-            if let Some(length) = potion_wait(row, *race, ailments) {
-                uses.gate.waits.entry(type_ids).or_default().length = length;
-            }
-        }
+        uses.send(request.ref_id, req);
     }
 }
 
-/// Log the server's 0xB04C item-use result, start the [`Wait`] of a potion and
-/// tell the player what refused an item. Cooldown UI is out of scope
-/// (#135/EP-07); the stack decrement rides the ack's own inventory update.
+/// Log the server's 0xB04C item-use result and tell the player what refused an
+/// item. The stack decrement rides the ack's own inventory update.
 pub fn log_item_use_response(
     mut reader: MessageReader<ItemUseResponse>,
-    time: Res<Time>,
     mut gate: ResMut<ItemUseGate>,
     mut refusals: MessageWriter<Refusal>,
     mut log: ResMut<SystemMessageLog>,
@@ -403,9 +353,6 @@ pub fn log_item_use_response(
                     "item use ok: slot {slot}, {remaining} left, type_id {type_id:#06x} (0xB04C)"
                 );
                 gate.in_flight = None;
-                if let Some(wait) = gate.waits.get_mut(&unpack_type_id(*type_id)) {
-                    wait.over = time.elapsed() + wait.length;
-                }
             }
             ItemUseResponse::Error { code } => {
                 warn!(
@@ -427,15 +374,19 @@ pub fn log_item_use_response(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use packets::agent::character_data::{ItemTypeData, RentInfo};
 
     use super::*;
-    use crate::assets::textdata::itemdata::ItemData;
+    use crate::assets::textdata::itemdata::{ItemData, ItemDataRow};
     use crate::net::connection::{AgentConnection, SilkroadConnection};
     use crate::plugins::config::tests::example_config;
     use crate::plugins::cos::CosStatus;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::hud::cast_gauge::tests::gathering;
+    use crate::plugins::hud::item_waits::wait_after_use;
+    use crate::plugins::hud::skill_window::model::SkillTreeRace;
     use crate::plugins::textdata::ClientItemData;
     use crate::plugins::world_origin::WorldOrigin;
 
@@ -453,38 +404,6 @@ mod tests {
             fields[field] = param.to_string();
         }
         crate::assets::textdata::test_row(fields)
-    }
-
-    #[test]
-    fn how_long_the_next_potion_waits() {
-        use SkillTreeRace::{Chinese, European};
-        let [herb, mana, vigor] = [1, 2, 3].map(|kind| potion(1, kind, [120, 0, 120, 0]));
-        let [grain, share] = [[0, 25, 0, 0], [0, 0, 0, 25]].map(|of| potion(1, 1, of));
-        let kinds = [(2, 6), (2, 7), (2, 1), (1, 6)];
-        let [pill, for_pets, cure, grass] = kinds.map(|(a, b)| potion(a, b, [0; 4]));
-        for (row, race, ailments, seconds) in [
-            (&herb, Chinese, 0, Some(1)),
-            (&herb, European, 0, Some(15)),
-            (&herb, Chinese, PANIC, Some(5)),
-            (&herb, Chinese, COMBUSTION, Some(1)),
-            (&mana, Chinese, COMBUSTION, Some(5)),
-            (&mana, European, PANIC, Some(15)),
-            (&vigor, Chinese, PANIC | COMBUSTION, Some(1)),
-            (&grain, European, 0, Some(4)),
-            (&share, Chinese, PANIC, Some(8)),
-            (&pill, European, 0, Some(1)),
-            (&for_pets, European, 0, Some(1)),
-            (&cure, Chinese, 0, Some(20)),
-            (&grass, Chinese, 0, None),
-        ] {
-            let wait = potion_wait(row, race, BadStatus(ailments));
-            assert_eq!(
-                wait,
-                seconds.map(Duration::from_secs),
-                "{:?}",
-                row.type_ids()
-            );
-        }
     }
 
     /// A player with an HP potion in slot 13, an MP potion in slot 14 and a scroll in slot 15,
@@ -522,13 +441,14 @@ mod tests {
             .init_resource::<Time>()
             .init_resource::<SkillTreeRace>()
             .init_resource::<ItemUseGate>()
+            .init_resource::<ItemWaits>()
             .init_resource::<ActiveCosList>()
             .init_resource::<SystemMessageLog>()
             .init_resource::<WorldOrigin>()
             .add_message::<UseItemRequest>()
             .add_message::<ItemUseResponse>()
             .add_message::<Refusal>()
-            .add_systems(Update, (log_item_use_response, dispatch_item_use).chain());
+            .add_systems(Update, (wait_after_use, dispatch_item_use).chain());
         app.world_mut().spawn((connection, AgentConnection));
         app.world_mut().spawn((Player, inventory));
         app
@@ -609,9 +529,9 @@ mod tests {
         );
     }
 
-    /// The wait after a use and the sound of a potion go by the ack's own
-    /// `type_id`, so the unpack has to be the exact inverse of the pack: a
-    /// shifted field would take every item for another one rather than fail.
+    /// The sound of a potion goes by the ack's own `type_id`, so the unpack has
+    /// to be the exact inverse of the pack: a shifted field would take every
+    /// item for another one rather than fail.
     #[test]
     fn the_type_id_word_round_trips() {
         // one from each family, at the top of each field's range

@@ -577,15 +577,15 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// Where the target of `uid`'s `attack` is, and what the two bodies add to a reach, if it is
 /// there, alive and one to be aimed at: one that `uid` may attack
 /// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
-/// shun ([`World::shuns`]) unless it wants one of the party, but `uid` only for a buff that
-/// goes on its caster. What raises the dead may be aimed at the living too, for nothing
-/// [F OpenVSRO, e404152d5].
+/// shun ([`World::shuns`], but a game master shuns nobody) unless it wants one of the party,
+/// but `uid` only for a buff that goes on its caster. What raises the dead may be aimed at the
+/// living too, for nothing [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
     };
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
-    let friend = !buff.party_only && !world.shuns(uid, target);
+    let friend = !buff.party_only && (world.is_gm(uid) || !world.shuns(uid, target));
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
     let able = character.hp > 0 || buff.revives.is_some();

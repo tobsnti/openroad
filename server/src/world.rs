@@ -27,6 +27,7 @@ use crate::outbox::{Frame, Outbox};
 use crate::persist::tables::Passed;
 use crate::persist::{ask_content, Order, Question, Saving};
 use crate::placed::{Gate, GroundItem, Npc};
+use crate::players::Players;
 use crate::refdata::RefData;
 use crate::registrar::{Outcome, Registrar, States};
 use crate::shown::Shown;
@@ -180,7 +181,7 @@ pub struct World {
     /// its own character.
     shown: Shown,
     /// Characters by unique id, from the join on.
-    players: BTreeMap<u32, Player>,
+    players: Players,
     /// NPCs by unique id, placed from the reference data at the start.
     npcs: BTreeMap<u32, Npc>,
     /// Gate buildings by unique id, placed from the reference data at the
@@ -230,7 +231,7 @@ impl World {
             refdata,
             sessions: BTreeMap::new(),
             shown: Shown::default(),
-            players: BTreeMap::new(),
+            players: Players::default(),
             npcs: BTreeMap::new(),
             gates: BTreeMap::new(),
             monsters: BTreeMap::new(),
@@ -870,7 +871,7 @@ impl World {
         self.step += 1;
         let (mut crossed, mut stopped) = (Vec::new(), Vec::new());
         let mut entered = Vec::new();
-        for (uid, player) in &mut self.players {
+        for (uid, player) in self.players.iter_mut() {
             let (walk, from) = (player.walk, player.character.position);
             if walk::advance(&mut player.walk, &mut player.character.position) {
                 stopped.push(*uid);
@@ -1065,6 +1066,18 @@ impl World {
         self.players.get(&uid)
     }
 
+    /// The character with the id `character` in the store, with its unique id, if it is in
+    /// the game.
+    pub(crate) fn player_of(&self, character: u32) -> Option<(u32, &Player)> {
+        let found = self.players.of(character);
+        found.filter(|(_, player)| self.uid(player.session).is_ok())
+    }
+
+    /// [`World::player_of`] the name `name`. Capitals make no other name.
+    pub(crate) fn player_named(&self, name: &str) -> Option<(u32, &Player)> {
+        self.player_of(self.character_named(name)?)
+    }
+
     /// The characters in `layer`, by unique id, those too whose clients still load it.
     pub(crate) fn characters_in(&self, layer: Layer) -> Vec<u32> {
         let all = self.players.iter();
@@ -1184,7 +1197,8 @@ impl World {
         self.session_on(account).is_some() || self.sessions.values().any(loading)
     }
 
-    /// The session that is logged in to `account`. For the penalties.
+    /// The session that is logged in to `account`. For the penalties and the goods with the
+    /// merchant.
     pub(crate) fn session_on(&self, account: AccountId) -> Option<SessionId> {
         self.saving.holder(account)
     }

@@ -75,12 +75,14 @@ fn at(month: u8, day: u8, hour: u8) -> PlanTime {
 
 /// The week turns on Sunday, and nobody hears of that.
 #[test]
-fn the_plan_of_the_original_has_the_war_on_saturday_and_takes_applications_all_week() {
+fn the_plan_of_the_original_has_the_war_on_saturday_and_the_taxes_from_then_to_sunday_noon() {
     let (mut world, [(hero, _), _]) = town();
     set_plan(&mut world, Plan::default());
-    let opens = [update(SiegeUpdate::ApplicationsOpen)];
-    assert_eq!(hears(&mut world, hero, SUNDAY - HOUR), opens);
+    let open = [SiegeUpdate::ApplicationsOpen, SiegeUpdate::TaxesOpen];
+    assert_eq!(hears(&mut world, hero, SUNDAY - HOUR), open.map(update));
     assert_eq!(hears(&mut world, hero, SUNDAY), []);
+    let closed = [update(SiegeUpdate::TaxesClosed)];
+    assert_eq!(hears(&mut world, hero, SUNDAY + 12 * HOUR), closed);
     let next = SiegeDone::Application {
         war_begins: at(1, 9, 18),
         war_ends: at(1, 9, 20),
@@ -141,7 +143,12 @@ pub(super) fn rises(world: &mut World, (session, uid): (SessionId, u32)) {
 }
 
 /// `session` asks this NPC, and what its client is told then.
-fn asks(world: &mut World, session: SessionId, ref_id: u32, ask: SiegeAsk) -> Vec<(u16, Vec<u8>)> {
+pub(super) fn asks(
+    world: &mut World,
+    session: SessionId,
+    ref_id: u32,
+    ask: SiegeAsk,
+) -> Vec<(u16, Vec<u8>)> {
     let target = npc(world, ref_id);
     select(world, session, target);
     world.take_frames(session);
@@ -158,11 +165,11 @@ fn withdraws(fortress_id: u32) -> SiegeAsk {
     SiegeAsk::Withdraw { fortress_id, side }
 }
 
-fn answered(answer: SiegeResponse) -> (u16, Vec<u8>) {
+pub(super) fn answered(answer: SiegeResponse) -> (u16, Vec<u8>) {
     wire(Packet::SiegeResponse(answer))
 }
 
-fn refused(ask: u8, error_code: u16) -> [(u16, Vec<u8>); 1] {
+pub(super) fn refused(ask: u8, error_code: u16) -> [(u16, Vec<u8>); 1] {
     [answered(SiegeResponse::Refused { ask, error_code })]
 }
 

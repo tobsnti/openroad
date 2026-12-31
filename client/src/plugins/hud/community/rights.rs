@@ -6,25 +6,28 @@
 //! [`GuildPane::Rights`]: "Confirm" sends the members whose rights are others now, in
 //! one packet, and both buttons close the table [F OpenVSRO, e404152d5].
 //!
-//! **Two stated deviations (ADR 0009).** The list scrolls by the mouse wheel and draws
-//! no scroll bar. And no tooltip counts who speaks to the union: a box that would be one
+//! The head of the right to speak to the union counts who has it. A box that would be one
 //! too many stays empty.
+//!
+//! **Stated deviation (ADR 0009).** The count goes with what is ticked. The original counts
+//! what was sent.
 
 use std::collections::BTreeMap;
 
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy::ui::{Overflow, ScrollPosition};
+use bevy::ui::ScrollPosition;
 use bevy::ui_widgets::{Activate, Button};
 
 use packets::agent::guild::{GuildMember, GuildPermissions};
+use sro_ui::tooltip::{Tooltip, TooltipSource};
 
 use crate::assets::resinfo::interface_text::InterfaceTextAsset;
 use crate::assets::FontAssets;
 use crate::plugins::hud::community::guild::GuildPane;
 use crate::plugins::hud::community::members::PAGE_FILE;
-use crate::plugins::hud::community::page::{race_mark, scroll_by_wheel, spawn_row, spawn_tree};
-use crate::plugins::hud::layout::{control, control_rect, section_with, HudLayouts};
+use crate::plugins::hud::community::page::{race_mark, spawn_row, spawn_tree, spawn_tree_list};
+use crate::plugins::hud::layout::{section_with, HudLayouts};
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::hud::scale::hud_scale;
 use crate::plugins::net::guild::{GuildAction, GuildRoster};
@@ -36,9 +39,7 @@ pub(super) const ROW_FILE: &str = "ifguildgrantpowerslot.txt";
 
 /// The place of the table in the tree of the page.
 const TABLE: &str = "GDR_GUILD_GRANT_POWER";
-/// What scrolls, and how wide its rows are: the tree leaves the scroll bar a gutter.
 const LIST: &str = "GDR_GUILD_GRANT_POWER_SCROLLMGR";
-const ROWS: &str = "GDR_GUILD_GRANT_POWER_HOLD_STA";
 
 /// The tree has the word for a name over the right to speak to the union.
 const UNION_HEAD: i32 = 14;
@@ -59,6 +60,11 @@ const TICK_OFF_DDJ: &str = "media://interface/ifcommon/com_checkbutton02_off.ddj
 
 /// So many of a guild may speak to its union, the master among them.
 const UNION_SPEAKERS: usize = 12;
+/// How many do, and how many may.
+const SPEAKERS: (&str, &str) = (
+    "UIIT_MSG_GUILD_UNION_CHAT_TOOLTIP",
+    "Number of union chatting people %d/%d",
+);
 
 /// Where the table is while it is open.
 #[derive(Component)]
@@ -90,6 +96,16 @@ fn rights_of(member: &GuildMember, changes: &BTreeMap<u32, u32>) -> u32 {
     changed.copied().unwrap_or(member.permissions)
 }
 
+/// How many speak to the union once `changes` are sent. The master may do everything.
+fn speakers(members: &[&GuildMember], changes: &BTreeMap<u32, u32>) -> usize {
+    let right = GuildPermissions::UNION_CHAT;
+    let speaks = |member: &GuildMember| rights_of(member, changes) & right != 0;
+    let members = members.iter();
+    members
+        .filter(|member| member.is_master() || speaks(member))
+        .count()
+}
+
 /// Give the member of that box its right, or take it.
 fn turn(roster: &GuildRoster, changes: &mut BTreeMap<u32, u32>, ticked: RightBox) {
     let members = roster.members();
@@ -98,12 +114,9 @@ fn turn(roster: &GuildRoster, changes: &mut BTreeMap<u32, u32>, ticked: RightBox
         return;
     };
     let rights = rights_of(member, changes) ^ ticked.right;
-    if rights & ticked.right & GuildPermissions::UNION_CHAT != 0 {
-        let rights = members.iter().map(|member| rights_of(member, changes));
-        let speakers = rights.filter(|rights| rights & GuildPermissions::UNION_CHAT != 0);
-        if speakers.count() >= UNION_SPEAKERS {
-            return;
-        }
+    let speaks = rights & ticked.right & GuildPermissions::UNION_CHAT != 0;
+    if speaks && speakers(&members, changes) >= UNION_SPEAKERS {
+        return;
     }
     if rights == member.permissions {
         changes.remove(&ticked.member);
@@ -139,10 +152,7 @@ pub fn update_guild_rights(
     else {
         return;
     };
-    let (Some(back), Some(section)) = (
-        section_with(page_tree, TABLE),
-        section_with(table_tree, LIST),
-    ) else {
+    let Some(back) = section_with(page_tree, TABLE) else {
         return;
     };
 
@@ -178,6 +188,14 @@ pub fn update_guild_rights(
             .entity(*head)
             .insert(Text::new(caption.to_string()));
     }
+    let mut members = roster.members();
+    if let Some(head) = parts.by_id.get(&UNION_HEAD) {
+        let count = ui_strings.get_or(SPEAKERS.0, SPEAKERS.1);
+        let count = count.replacen("%d", &speakers(&members, changes).to_string(), 1);
+        let count = count.replacen("%d", &UNION_SPEAKERS.to_string(), 1);
+        let tip = TooltipSource(Tooltip::plain(count));
+        commands.entity(*head).insert((tip, Pickable::default()));
+    }
     for (id, button) in BUTTONS {
         if let Some(part) = parts.by_id.get(&id) {
             commands
@@ -187,15 +205,11 @@ pub fn update_guild_rights(
         }
     }
 
-    let list = parts.by_name[LIST];
-    commands
-        .entity(list)
-        .insert((RightsList, scrolled, Pickable::default()))
-        .observe(scroll_by_wheel)
-        .entry::<Node>()
-        .and_modify(|mut node| node.overflow = Overflow::scroll_y());
-    let width = control(section, ROWS).map_or(0.0, |rows| control_rect(rows).2);
-    let mut members = roster.members();
+    let list = spawn_tree_list(&mut commands, &asset_server, (table_tree, LIST), place, s);
+    let Some((list, width)) = list else {
+        return;
+    };
+    commands.entity(list).insert((RightsList, scrolled));
     members.retain(|member| !member.is_master());
     members.sort_by(|one, other| one.name.cmp(&other.name));
     let own = roster.member(&vitals.name);
@@ -299,7 +313,8 @@ mod test {
         let mut app = hud_app();
         plant_tree(&mut app, PAGE_FILE, &[(TABLE, 150)]);
         let buttons = BUTTONS.map(|(id, _)| ("BUTTON", id));
-        let parts: Vec<_> = buttons.into_iter().chain([(LIST, 6), (ROWS, 8)]).collect();
+        let others = [(LIST, 6), ("HEAD", UNION_HEAD)];
+        let parts: Vec<_> = buttons.into_iter().chain(others).collect();
         plant_tree(&mut app, TABLE_FILE, &parts);
         plant_tree(&mut app, ROW_FILE, &BOXES.map(|(id, _)| ("BOX", id)));
         let world = app.world_mut();
@@ -350,6 +365,20 @@ mod test {
         press(&mut app, RightBox { member, right });
         press(&mut app, RightsButton::Cancel);
         assert_eq!(sent(&mut app), []);
+    }
+
+    #[test]
+    fn the_head_counts_who_speaks_to_the_union() {
+        let mut app = table(1);
+        let right = GuildPermissions::UNION_CHAT;
+        for (member, count) in [(2, 2), (3, 3), (2, 2)] {
+            press(&mut app, RightBox { member, right });
+            let count = SPEAKERS.1.replacen("%d", &count.to_string(), 1);
+            let tip = TooltipSource(Tooltip::plain(count.replacen("%d", "12", 1)));
+            let world = app.world_mut();
+            let mut tips = world.query::<&TooltipSource>();
+            assert!(tips.iter(world).any(|shown| *shown == tip), "{tip:?}");
+        }
     }
 
     #[test]

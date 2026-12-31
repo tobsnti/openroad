@@ -117,8 +117,10 @@ a specific one.
 
 ## 7. Logging in needs a server
 
-openroad is a **client**. No server ships with it, and the project does not
-operate one — it connects to a server you already have access to.
+This download is the **client** only. No server ships in the zip, and the
+project does not operate one — the client connects to a server you already have
+access to. The source tree also holds a server of its own, which you build
+yourself: [Our own server](../README.md#our-own-server).
 
 ```yaml
 network_settings:

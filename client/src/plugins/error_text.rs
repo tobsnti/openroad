@@ -314,6 +314,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Have to unequip the previous job item before wearing a new job item.",
     },
     ErrorRow {
+        code: 0x1847,
+        shown: Shown::Both,
+        key: "UIIT_MSG_STRGERR_WAIT_FOR_JOBCHANGE_COMPLETE",
+        fallback: "Cannot unequip job equipment for 10 seconds after wearing it.",
+    },
+    ErrorRow {
         code: 0x1848,
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_CANT_DETACH_JOBITEM_IN_BATTLESTATE",
@@ -480,6 +486,12 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_STRGERR_NOT_ENOUGH_SILK_TO_BUY_ITEM",
         fallback: "This purchase cannot complete due to insufficient silks.",
+    },
+    ErrorRow {
+        code: 0x1882,
+        shown: Shown::Line,
+        key: "UIIT_MSG_STRGERR_CANT_MUTATE_EQUIPED_ITEM",
+        fallback: "It is unusable on the equipped item.",
     },
     ErrorRow {
         code: 0x1885,
@@ -784,6 +796,13 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "You are not allowed to install more structures.",
     },
     ErrorRow {
+        code: 0x18EB,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ITEMUSE_ERR_NOTPORTAL",
+        fallback:
+            "It is not allowed to use any return scroll within the fortress during the fortress war.",
+    },
+    ErrorRow {
         code: 0x18EF,
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_ITEMUSE_ERR_NUMLIMIT",
@@ -808,6 +827,24 @@ const ITEM_OPERATION: &[ErrorRow] = &[
         fallback: "Unable to use that item at this area.",
     },
     ErrorRow {
+        code: 0x18F8,
+        shown: Shown::Line,
+        key: "UIIT_MSG_NASRUN_EXTENSION_ITEM_USE_AFTER_AWAKE",
+        fallback: "You can wear devil's spirit, after awaken.",
+    },
+    ErrorRow {
+        code: 0x18F9,
+        shown: Shown::Line,
+        key: "UIIT_MSG_NASRUN_NOT_AWAKE_WEAR_ERROR",
+        fallback: "If Devil's spirit's awaken period is passed or not awaken, you can not wear it.",
+    },
+    ErrorRow {
+        code: 0x18FA,
+        shown: Shown::Both,
+        key: SPIRIT_IS_AWAKE.0,
+        fallback: SPIRIT_IS_AWAKE.1,
+    },
+    ErrorRow {
         code: 0x18FE,
         shown: Shown::Line,
         key: "UIIT_STT_STORAGE_EXPANSION_USE_ERORR",
@@ -815,13 +852,21 @@ const ITEM_OPERATION: &[ErrorRow] = &[
     },
 ];
 
+/// A devil's spirit that is awake goes neither into a trade nor into a stall.
+const SPIRIT_IS_AWAKE: (&str, &str) = (
+    "UIIT_CTL_NASRUN_NOT_TRADE",
+    "You can't trade Devil's Spirit during awaken period. Try again when the awaken period is \
+     finished.",
+);
+
 /// What two codes of [`INTERACTION`] are told with, for a gate that wants a key and no suit.
 const NOT_TO_THE_ROC: &str =
     "Either, wearing Job suit, missing Key of bloodline, or not met the require level.";
 
 /// Category 13 — an NPC interaction refused: a teleport (0x705A), a repair
-/// (0x703E) and their kin. The rows are the codes with a text that the original
-/// server answers these two with; their other codes (1, 2, 3, 5, `0x1C09`,
+/// (0x703E) and their kin, and the question of the war for the shrines (0xB4DF) that an NPC of
+/// the other side refuses. The rows are the codes with a text that the original
+/// server answers these with; their other codes (1, 2, 3, 5, `0x1C09`,
 /// `0x1C0F`) have none in the original either.
 const INTERACTION: &[ErrorRow] = &[
     ErrorRow {
@@ -945,6 +990,12 @@ const INTERACTION: &[ErrorRow] = &[
         fallback: "Max number is reached therefore unable to enter.",
     },
     ErrorRow {
+        code: 0x1C26,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_MENU_ERROR_UNIONMEMBER",
+        fallback: "Only members are able to use this.",
+    },
+    ErrorRow {
         code: 0x1C2B,
         shown: Shown::Line,
         key: "UIIT_MSG_FLAGWAR_GAME_JOB_NOT_ENTER",
@@ -955,6 +1006,24 @@ const INTERACTION: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_01",
         fallback: "Unable to move. Level requirement does not match.",
+    },
+    ErrorRow {
+        code: 0x1C2D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_04",
+        fallback: "Team ratio does not match. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_03",
+        fallback: "Character is not wearing Job suit. Therefore unable to move.",
+    },
+    ErrorRow {
+        code: 0x1C2F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_EGYPT_SHRINE_ENTRANCE_CONDITION_ERROR_02",
+        fallback: "Has no right to move on.",
     },
     ErrorRow {
         code: 0x1C30,
@@ -978,7 +1047,8 @@ const INTERACTION: &[ErrorRow] = &[
 ];
 
 /// Category 30 — a request to the NPC of a fortress refused, by 0xB05E. The rows are the codes of
-/// the application for the war and of the tax; the codes of the other requests come with them.
+/// the application for the war, of the tax, of the gates and of what is built and taken down; the
+/// codes of the other requests come with them.
 /// The original's server refuses a request that went to the wrong official with 0x283A, which
 /// the original's client has no text for [F OpenVSRO, e404152d5].
 const FORTRESS: &[ErrorRow] = &[
@@ -987,6 +1057,12 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_STRGERR_INVALID_TARGET",
         fallback: "Cannot find target",
+    },
+    ErrorRow {
+        code: 0x2806,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_POSITION_GRANT_FAIL_05",
+        fallback: "You don't own any fortress.",
     },
     ErrorRow {
         code: 0x2807,
@@ -1065,6 +1141,180 @@ const FORTRESS: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_MSG_FORT_OFFICIAL_FORTWAR_APPLY_ERROR_01",
         fallback: "There is no data of application for fortress war.",
+    },
+    ErrorRow {
+        code: 0x2827,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x2828,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x283C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_02",
+        fallback: "You are not allowed to operate the structures.",
+    },
+    ErrorRow {
+        code: 0x2829,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_03",
+        fallback: "The structure is not available of targeting.",
+    },
+    ErrorRow {
+        code: 0x282A,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_04",
+        fallback: "The behaviors are allowed to the fortress flags and the guards only.",
+    },
+    ErrorRow {
+        code: 0x282B,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_05",
+        fallback: "The behaviors are allowed to the command post and the obstacles.",
+    },
+    ErrorRow {
+        code: 0x282C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282D,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x282F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_06",
+        fallback: "The behavior is not allowed.",
+    },
+    ErrorRow {
+        code: 0x2818,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_ETC_ERROR_WRONGACTION_FORTWAR",
+        fallback: "The action is not allowed during the fortress war.",
+    },
+    ErrorRow {
+        code: 0x281E,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x281F,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2820,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2821,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2822,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2823,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2824,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2825,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2826,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2831,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2832,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_STRUCTURE_ACTION_ERROR_01",
+        fallback: "It is not allowed to construct, repair and upgrade the structures.",
+    },
+    ErrorRow {
+        code: 0x2830,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_REPAIR_FAIL",
+        fallback: "You don't have enough money for repair.",
+    },
+    ErrorRow {
+        code: 0x2833,
+        shown: Shown::Line,
+        key: "UIIT_MSG_GUILDERR_PERMISSION_DENIED",
+        fallback: "You are not authorized.",
+    },
+    ErrorRow {
+        code: 0x2834,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL2",
+        fallback: "Your level is not high enough for the application.",
+    },
+    ErrorRow {
+        code: 0x2835,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL",
+        fallback: "You have paid insufficient upgrade charge.",
+    },
+    ErrorRow {
+        code: 0x2836,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL",
+        fallback: "You have paid insufficient upgrade charge.",
+    },
+    ErrorRow {
+        code: 0x2837,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL3",
+        fallback: "It is not allowed to upgrade the structures yet.",
+    },
+    ErrorRow {
+        code: 0x2839,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLEAIDE_UPGRADE_FAIL4",
+        fallback: "Upgrade is allowed only when the structures are in normal conditions.",
     },
 ];
 
@@ -1221,6 +1471,12 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_MUSICAL_RANGE",
         fallback: "Can only be used within music play area.",
+    },
+    ErrorRow {
+        code: 0x303C,
+        shown: Shown::Line,
+        key: "UIIT_MSG_FORT_BATTLE_ERR_CANT_ATTACK_ALLYGUILD",
+        fallback: "It is not allowed to attack the allied guild during the fortress war.",
     },
     ErrorRow {
         code: 0x303E,
@@ -1534,6 +1790,12 @@ const STALL: &[ErrorRow] = &[
         key: "UIIT_MSG_FLEAMARKET_ERR_INVENTORY_FULL",
         fallback: "Cannot buy due to insufficient space in your inventory.",
     },
+    ErrorRow {
+        code: 0x3C55,
+        shown: Shown::Both,
+        key: SPIRIT_IS_AWAKE.0,
+        fallback: SPIRIT_IS_AWAKE.1,
+    },
     // The client's own refusal of a stall while the box of alchemy is open, which no server sends
     // [F OpenVSRO, e404152d5: `CGInterface`, `CIFSystemMessage`].
     ErrorRow {
@@ -1650,13 +1912,13 @@ const GUILD: &[ErrorRow] = &[
         fallback: "Cannot promote the guild anymore",
     },
     ErrorRow {
-        code: 0x4C22,
+        code: GUILD_NO_NOTICE_TITLE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT_TITLE",
         fallback: "The title has no entry.",
     },
     ErrorRow {
-        code: 0x4C23,
+        code: GUILD_NO_NOTICE_TEXT,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILDERR_INVALID_MASTER_COMMENT",
         fallback: "The title has no entry.",
@@ -1776,6 +2038,14 @@ const GUILD: &[ErrorRow] = &[
         shown: Shown::Both,
         key: "UIIT_MSG_GUILD_ERROR_BREAK_WAR",
         fallback: "Cannot disband the guild during a war",
+    },
+    // Who asks for the storage reads the name of the member instead (`hud::guild_storage`).
+    ErrorRow {
+        code: 0x4C48,
+        shown: Shown::Both,
+        key: "UIIT_MSG_GUILD_WAREHOUSE_INTERRUPT",
+        fallback:
+            "Guild member is using guild storage, so corresponding command cannot be carried out.",
     },
     ErrorRow {
         code: 0x4C4A,
@@ -1947,9 +2217,13 @@ pub const GUILD_NAME_LENGTH: u16 = 0x4C18;
 pub const GUILD_NAME_NOT_ALLOWED: u16 = 0x4C19;
 pub const GUILD_NOT_PERMITTED: u16 = 0x4C1E;
 pub const GUILD_HIGHEST_LEVEL: u16 = 0x4C21;
+pub const GUILD_NO_NOTICE_TITLE: u16 = 0x4C22;
+pub const GUILD_NO_NOTICE_TEXT: u16 = 0x4C23;
 /// The master that declares a war has not the gold it wants to lay down, which a
 /// box tells it in two lines (`net::guild::war`).
 pub const GUILD_NO_STAKE: u16 = 0x4C43;
+/// The notice of an academy has no title or no text.
+pub const ACADEMY_NO_NOTICE: u16 = 0x6817;
 /// A nickname has more than 12 letters, or some that no name may have.
 pub const GUILD_NICKNAME_NOT_ALLOWED: u16 = 0x4C4D;
 /// A guild below level 4 gives its mercenaries no abilities.
@@ -2116,7 +2390,7 @@ const LETTER: &[ErrorRow] = &[
         fallback: "Failed to send the note",
     },
     ErrorRow {
-        code: 0x6414,
+        code: LETTER_BOX_FULL,
         shown: Shown::Notice,
         key: "UIIT_MSG_LETTERERR_FULLLETTERBOX",
         fallback: "You cannot receive a note anymore because your box is full.",
@@ -2126,6 +2400,8 @@ const LETTER: &[ErrorRow] = &[
 /// The category-20 code the write window raises: what the server says of a text
 /// that is too long.
 pub const LETTER_NOT_SENT: u16 = 0x6410;
+/// The category-20 code for a receiver whose letter box is full.
+pub const LETTER_BOX_FULL: u16 = 0x6414;
 
 /// A cape of the free battle refused, by 0xB516, or by the client with one of
 /// its codes. They are no category in the original: its handler of 0xB516 names
@@ -2288,6 +2564,12 @@ const JOB: &[ErrorRow] = &[
         key: "UIIT_MSG_JOBINFO_OLD_NOTEXIST",
         fallback: "There is no past job information.",
     },
+    ErrorRow {
+        code: job_error::ON_QUEST,
+        shown: Shown::Line,
+        key: "UIIT_MSG_JOBGUILD_WITHD_ERR_QUEST",
+        fallback: "You are unble to withdraw from job guild during association quest.",
+    },
 ];
 
 /// Category 34 — the merchant for consigned goods refuses, by 0xB506 to 0xB50E. The
@@ -2442,7 +2724,7 @@ const ACADEMY: &[ErrorRow] = &[
         fallback: "Requested operation has failed.",
     },
     ErrorRow {
-        code: 0x6817,
+        code: ACADEMY_NO_NOTICE,
         shown: Shown::Line,
         key: "UIIT_MSG_GUILD_COMMON_NOTEXIST",
         fallback: "You have no notes.",

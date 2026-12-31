@@ -18,10 +18,12 @@ use bevy::window::PrimaryWindow;
 
 use packets::agent::character_data::{
     EquipmentData, InventoryItem, ItemTypeData, COS_STATE_DEAD, COS_STATE_NEVER_SUMMONED,
-    COS_STATE_SUMMONED,
+    COS_STATE_SUMMONED, COS_STATE_UNSUMMONED,
 };
+use packets::agent::pet::CosKind;
 
 use crate::assets::resinfo::interface_text::font_index_px;
+use crate::assets::textdata::characterdata::CharacterDataRow;
 use crate::assets::textdata::itemdata::{ItemDataRow, SealTier};
 use crate::assets::textdata::job::{rank_name_key, JobType, RankNameSet};
 use crate::assets::textdata::magicoption::{MagicOptionRow, REPAIRS};
@@ -35,6 +37,7 @@ use crate::plugins::hud::inventory::ui::{
     equip_criteria, EquipCriteria, EquipSlotCell, InventoryGridCell, Wearer, MASTERIES,
 };
 use crate::plugins::hud::inventory::white_values::{white_texts, DURABILITY};
+use crate::plugins::hud::item_waits::ItemWaits;
 use crate::plugins::hud::layer;
 use crate::plugins::hud::scale::{hud_scale, text_px};
 use crate::plugins::hud::storage::model::StorageHoveredItem;
@@ -67,11 +70,9 @@ const MAGIC_COLOR: Color = Color::srgb(0.5, 0.7, 1.0);
 /// state wash over artwork, this is a warning in a list of facts about the
 /// item. The two are independent — do not "keep them in step".
 const DEAD_PET_COLOR: Color = Color::srgb(0.95, 0.35, 0.35);
-/// The "Summoned" line on a COS scroll whose pet is out. Matches the slot's
-/// corner badge (`inventory::ui::PET_SUMMONED_BADGE`) — unlike the dead-pet
-/// pair above, these two *are* meant to be read as the same signal, so they
-/// share a colour deliberately.
-const SUMMONED_PET_COLOR: Color = Color::srgb(0.36, 0.9, 0.45);
+/// The heading of a block of lines in a hint, in the colour of the original
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendCosItemHelp].
+const HEADING_COLOR: Color = Color::srgb(0.937, 0.855, 0.643);
 /// A fact about the item that works **against** the player: a requirement this
 /// character does not meet, or a drawback among its magic options.
 ///
@@ -169,6 +170,9 @@ pub fn refresh_tooltip(
     cos_state: Res<CosState>,
     tables: Res<Tables>,
     fonts: Res<FontAssets>,
+    waits: Res<ItemWaits>,
+    time: Res<Time>,
+    mut told: Local<Option<u64>>,
     roots: Query<Entity, With<InventoryTooltipRoot>>,
     mut visibilities: Query<&mut Visibility, With<InventoryTooltipRoot>>,
     mut commands: Commands,
@@ -178,17 +182,6 @@ pub fn refresh_tooltip(
     let char_data = &tables.character_data;
     let names = &tables.text_names;
     let magic_options = &tables.magic_options;
-    if !state.is_changed()
-        && !hovered_storage.is_changed()
-        && !hovered_store.is_changed()
-        && !pointed_good.is_changed()
-        && changed.is_empty()
-    {
-        return;
-    }
-    let Ok(root) = roots.single() else {
-        return;
-    };
     let own = inventories.single().ok();
     let item = own
         .filter(|_| state.open && state.drag.is_none())
@@ -206,19 +199,45 @@ pub fn refresh_tooltip(
             PointedGood::Known(item) => Some(item),
             _ => None,
         });
+    let ref_id = match (item, &*hovered_store, &*pointed_good) {
+        (Some(item), ..) => Some(item.ref_id),
+        (None, StoreHover::Good { ref_id, .. }, _) | (None, _, PointedGood::Kind(ref_id)) => {
+            Some(*ref_id)
+        }
+        _ => None,
+    };
+    let row = ref_id.and_then(|ref_id| item_data.get(&(ref_id as i32)));
+    let reuse = row.and_then(|row| waits.told(row, time.elapsed()));
+    if !state.is_changed()
+        && !hovered_storage.is_changed()
+        && !hovered_store.is_changed()
+        && !pointed_good.is_changed()
+        && changed.is_empty()
+        && reuse == *told
+    {
+        return;
+    }
+    *told = reuse;
+    let Ok(root) = roots.single() else {
+        return;
+    };
     // The requirement lines are reddened for the criteria *this* character
     // fails, through the same evaluator the slot wash uses — see
     // `ui::equip_criteria`.
     let empty_inventory = Inventory::default();
     let inventory = inventories.single().unwrap_or(&empty_inventory);
     let profile = wearer.profile();
+    let pets = PetContext {
+        cos: &cos_state,
+        char_data: &char_data,
+        player_level: profile.level,
+    };
     let criteria = |row: Option<&ItemDataRow>| {
         row.map(|row| equip_criteria(row, profile, &item_data, inventory))
             .unwrap_or(EquipCriteria::MET)
     };
     let lines = match (item, &*hovered_store, &*pointed_good) {
         (Some(item), ..) => {
-            let row = item_data.get(&(item.ref_id as i32));
             // Rarity probe. Seal grade is derived purely from the code-name
             // suffix — there is no rarity column and no wire field — so when a
             // Seal item does not glow in the bag, the only question is what its
@@ -241,15 +260,20 @@ pub fn refresh_tooltip(
                 &ui_strings,
                 &magic_options,
                 criteria(row),
-                PetContext {
-                    cos: &cos_state,
-                    char_data: &char_data,
-                },
+                pets,
+                reuse,
             )
         }
         (None, StoreHover::Good { ref_id, prices }, _) => {
-            let row = item_data.get(&(*ref_id as i32));
-            let mut lines = catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings);
+            let mut lines = catalog_tooltip_lines(
+                *ref_id,
+                row,
+                &names,
+                criteria(row),
+                pets,
+                &ui_strings,
+                reuse,
+            );
             let title = ui_strings.get_or("UIIT_STT_PRICE", "Price");
             lines.push((String::new(), TEXT_COLOR));
             lines.push((format!("<{title}>"), NAME_COLOR));
@@ -257,10 +281,15 @@ pub fn refresh_tooltip(
             lines.extend(price_lines);
             lines
         }
-        (None, _, PointedGood::Kind(ref_id)) => {
-            let row = item_data.get(&(*ref_id as i32));
-            catalog_tooltip_lines(*ref_id, row, &names, criteria(row), &ui_strings)
-        }
+        (None, _, PointedGood::Kind(ref_id)) => catalog_tooltip_lines(
+            *ref_id,
+            row,
+            &names,
+            criteria(row),
+            pets,
+            &ui_strings,
+            reuse,
+        ),
         (None, ..) => {
             for mut visibility in visibilities.iter_mut() {
                 *visibility = Visibility::Hidden;
@@ -408,14 +437,15 @@ fn mastery_lines(
         .collect()
 }
 
-/// What the COS arm needs to name a pet's level.
+/// What the arms for pets, for mounts and for transformations need: where the kind and the
+/// level of an animal come from, and the level of the player to judge them by.
 ///
-/// A pair rather than two more parameters: `tooltip_lines` was already at six,
-/// and these two are only ever used together.
+/// Together rather than three more parameters: `tooltip_lines` was already at six.
 #[derive(Clone, Copy)]
 pub struct PetContext<'a> {
     pub cos: &'a CosState,
     pub char_data: &'a ClientCharacterData,
+    pub player_level: u32,
 }
 
 impl PetContext<'_> {
@@ -451,47 +481,207 @@ impl PetContext<'_> {
     }
 }
 
-/// What the item of a rented pet says of its time [F OpenVSRO, e404152d5], and nothing for
-/// a pet that is not rented.
-fn rent_lines(
+/// What the scroll of a pet says of the pet, as the original does
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendCosItemHelp]: an attack pet has a block of
+/// its own, a rented grab pet says how its rent stands, and a scroll that has called no pet yet
+/// says what its rent will be.
+fn pet_lines(
     row: &ItemDataRow,
     state: u8,
-    left: Option<u32>,
+    name: Option<&str>,
+    cos_ref_id: Option<u32>,
+    rent_seconds: Option<u32>,
+    pets: PetContext<'_>,
     ui_strings: &ClientUiStrings,
 ) -> Vec<(String, Color)> {
-    // The minutes that the first call rents it for; -1 for one that is not rented.
-    let Some(minutes) = row.param(1).filter(|minutes| *minutes >= 0) else {
-        return Vec::new();
+    // The minutes that the first call rents it for; -1 for a scroll that is not rented.
+    let rented = row.param(1).filter(|minutes| *minutes != -1);
+    let pet = cos_ref_id.and_then(|id| pets.char_data.get(&(id as i32)));
+    let Some(pet) = pet else {
+        return match rented {
+            Some(minutes) if state == COS_STATE_NEVER_SUMMONED => {
+                let day = ui_strings.get_or("PARAM_DAY", "Day");
+                let mut lines = rent_lines(state, None, ui_strings);
+                lines.extend(rent_block(
+                    format!("{}{day}", minutes / 60 / 24),
+                    ui_strings,
+                ));
+                lines
+            }
+            _ => Vec::new(),
+        };
     };
-    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_RENTTIME", "Rental period");
-    match (state, left) {
-        (COS_STATE_NEVER_SUMMONED, _) => {
-            let days = minutes / (24 * 60);
-            let day = ui_strings.get_or("PARAM_DAY", "Day");
-            let begins = ui_strings.get_or(
-                "UIIT_STT_COSNEWUI_ITEM_BEFORESUM",
-                "Rental period is applied when first summoned.",
-            );
-            vec![
-                (begins.to_string(), TEXT_COLOR),
-                (format!("{label}: {days}{day}"), TEXT_COLOR),
-            ]
+    match pet.cos_kind() {
+        Some(CosKind::GrowthPet) => {
+            let level = pets.level(cos_ref_id, state == COS_STATE_SUMMONED);
+            attack_pet_lines(state, name, level, pets.player_level, ui_strings)
         }
-        (COS_STATE_DEAD, _) => {
-            let over = ui_strings.get_or(
-                "UIIT_STT_COSNEWUI_ITEM_EXPIRERENT",
-                "The pet's rental period has expired.",
-            );
-            vec![(over.to_string(), DEAD_PET_COLOR)]
-        }
-        (_, Some(left)) => {
-            let time = rent_text(left, ui_strings);
-            vec![(format!("{label}: {time}"), TEXT_COLOR)]
-        }
+        Some(CosKind::GrabPet) if rented.is_some() => rent_lines(state, rent_seconds, ui_strings),
         _ => Vec::new(),
     }
 }
 
+/// The block of an attack pet: under its heading its name, its level (red above the level of
+/// the player) and whether it is dead.
+fn attack_pet_lines(
+    state: u8,
+    name: Option<&str>,
+    level: Option<u32>,
+    player_level: u32,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    let info = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETINFO", "Pet information");
+    let name = name
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| ui_strings.get_or("UIIT_STT_COSNEWUI_TITLE", "No name"));
+    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETNAME", "Pet name");
+    let mut lines = vec![
+        (info.to_string(), HEADING_COLOR),
+        (format!("{label} : {name}"), TEXT_COLOR),
+    ];
+    if let Some(level) = level {
+        let label = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETLEVEL", "Pet level");
+        let color = if player_level < level {
+            WARN_COLOR
+        } else {
+            TEXT_COLOR
+        };
+        lines.push((format!("{label} : {level}"), color));
+    }
+    let (word, color) = if state == COS_STATE_DEAD {
+        let dead = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_DEAD", "Dead");
+        (dead, DEAD_PET_COLOR)
+    } else {
+        let normal = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_NORMAL", "Normal");
+        (normal, TEXT_COLOR)
+    };
+    let label = ui_strings.get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE", "Pet condition");
+    lines.push((format!("{label} : {word}"), color));
+    lines
+}
+
+/// How the rent of a grab pet stands: not begun, over, or the time that is left under its
+/// heading. Nothing in any other state.
+fn rent_lines(state: u8, left: Option<u32>, ui_strings: &ClientUiStrings) -> Vec<(String, Color)> {
+    match state {
+        COS_STATE_NEVER_SUMMONED => {
+            let begins = ui_strings.get_or(
+                "UIIT_STT_COSNEWUI_ITEM_BEFORESUM",
+                "Rental period is applied when first summoned.",
+            );
+            vec![(begins.to_string(), TEXT_COLOR)]
+        }
+        COS_STATE_DEAD => {
+            let over = ui_strings.get_or(
+                "UIIT_STT_COSNEWUI_ITEM_EXPIRERENT",
+                "The pet's rental period has expired.",
+            );
+            vec![(over.to_string(), TEXT_COLOR)]
+        }
+        COS_STATE_SUMMONED | COS_STATE_UNSUMMONED => match left {
+            Some(left) => rent_block(rent_text(left, ui_strings), ui_strings).into(),
+            None => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// The heading of the rent and, under it, what it says.
+fn rent_block(under: String, ui_strings: &ClientUiStrings) -> [(String, Color); 2] {
+    let heading = ui_strings.get_or("UIIT_STT_COSNEWUI_RENTTIME", "Rental period");
+    [(heading.to_string(), HEADING_COLOR), (under, TEXT_COLOR)]
+}
+
+/// The animal that a scroll for a mount or a beast of burden calls: the one of its code or, when it
+/// lists stages, the one of the last stage that the player's level has come to, and of the first
+/// at the least. A stage counts only with a comma behind it, so the last number of a list is none
+/// [F OpenVSRO, e404152d5: CItemData::CollectReferences, CIFSlotWithHelp::AppendPetHelp].
+fn called_animal<'a>(row: &ItemDataRow, pets: PetContext<'a>) -> Option<&'a CharacterDataRow> {
+    let code = row.param_desc(1)?;
+    let named = |name: &str| -> Option<&'a CharacterDataRow> {
+        let table = pets.char_data.data()?;
+        table.values().find(|animal| animal.code_name() == name)
+    };
+    let Some(levels) = row.param_desc(2) else {
+        return named(code);
+    };
+    let (counted, _) = levels.rsplit_once(',')?;
+    let stages: Vec<_> = counted
+        .split(',')
+        .filter_map(|stage| {
+            let level: u8 = stage.parse().ok()?;
+            Some((level, named(&format!("{code}_{level}"))?))
+        })
+        .collect();
+    let reached = stages
+        .iter()
+        .rev()
+        .find(|(level, _)| u32::from(*level) <= pets.player_level);
+    reached.or(stages.first()).map(|(_, animal)| *animal)
+}
+
+/// What the scroll for a mount or a beast of burden says of the animal it calls: what it is, its
+/// HP and its pace, and of a beast of burden how much its bag holds
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendPetHelp].
+fn mount_scroll_lines(
+    row: &ItemDataRow,
+    pets: PetContext<'_>,
+    ui_strings: &ClientUiStrings,
+) -> Vec<(String, Color)> {
+    if !row.is_cos_summon_scroll() {
+        return Vec::new();
+    }
+    let Some(animal) = called_animal(row, pets) else {
+        return Vec::new();
+    };
+    let (key, english) = match animal.cos_kind() {
+        Some(CosKind::Vehicle) => ("SN_TAB_VEHICLE", "Vehicle"),
+        Some(CosKind::Transport) => ("SN_TAB_CART", "Trans"),
+        _ => return Vec::new(),
+    };
+    let summon = ui_strings.get_or("UIIT_STT_ITEM_SUMMON", "Summon item");
+    let kind = ui_strings.get_or(key, english);
+    let hp = ui_strings.get_or("PARAM_HP", "HP");
+    let speed = ui_strings.get_or("PARAM_HSTE", "Moving speed");
+    // A whole number of metres is told with the word of the unit, a fraction with a plain "m".
+    let tenths = animal.run_speed().unwrap_or_default() as i32;
+    let pace = if tenths % 10 == 0 {
+        let unit = ui_strings.get_or("UIIT_STT_DISTANCE_UNIT", "m");
+        format!("{} {unit}", tenths / 10)
+    } else {
+        format!("{:.1} m", f64::from(tenths) / 10.0)
+    };
+    let mut lines = vec![
+        (format!("{summon}: {kind}"), HEADING_COLOR),
+        (
+            format!("{hp} {}", animal.max_hp().unwrap_or_default()),
+            TEXT_COLOR,
+        ),
+        (format!("{speed} {pace}"), TEXT_COLOR),
+    ];
+    if animal.cos_kind() == Some(CosKind::Transport) {
+        let slots = ui_strings.get_or("UIIT_STT_SLOT_AMOUNT", "Maximum number of slots");
+        let room = animal.inventory_size().unwrap_or_default();
+        lines.push((format!("{slots} {room}"), TEXT_COLOR));
+    }
+    lines
+}
+
+/// What the scroll of a transformation says of the monster it makes its user look like
+/// [F OpenVSRO, e404152d5: CIFSlotWithHelp::AppendSpecialConsumableHelp].
+fn monster_line(
+    monster_ref_id: u32,
+    pets: PetContext<'_>,
+    names: &ClientTextNames,
+    ui_strings: &ClientUiStrings,
+) -> Option<(String, Color)> {
+    let monster = pets.char_data.get(&(monster_ref_id as i32))?;
+    let name = names.name(monster.name_key()?)?;
+    let label = ui_strings.get_or("UIIT_STT_MONSTER", "Monster");
+    Some((format!("{label} : {name}"), TEXT_COLOR))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn tooltip_lines(
     item: &InventoryItem,
     row: Option<&ItemDataRow>,
@@ -500,6 +690,7 @@ fn tooltip_lines(
     magic_options: &ClientMagicOptions,
     criteria: EquipCriteria,
     pets: PetContext<'_>,
+    reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -560,6 +751,7 @@ fn tooltip_lines(
                 let probability = ui_strings.get_or("UIIT_STT_PROBABILITY", "Probability");
                 lines.push((format!("{what} {probability}: {percent}%"), TEXT_COLOR));
             }
+            lines.extend(mount_scroll_lines(row, pets, ui_strings));
         }
         ItemTypeData::MagicCube { elixir_count } => {
             lines.push((format!("Contains {elixir_count} elixirs"), TEXT_COLOR));
@@ -570,52 +762,21 @@ fn tooltip_lines(
             cos_ref_id,
             rent_seconds,
             ..
-        } => {
-            // Absent for a never-summoned scroll — there is no pet to name yet.
-            if let Some(name) = name.as_deref().filter(|n| !n.is_empty()) {
-                lines.push((format!("Pet name: {name}"), TEXT_COLOR));
-            }
-            // The level, from the live roster or characterdata's growth stage
-            // (see `PetContext::level`). `UIIT_CTL_COSNEWUI_PETINFO_LEVEL` is
-            // the label the COS info page uses for the same field, so the two
-            // surfaces agree — and unlike the `_PETSTATE_SUMMON` key below, it
-            // is corpus-verified.
-            let summoned = item.data.cos_state() == Some(COS_STATE_SUMMONED);
-            if let Some(level) = pets.level(*cos_ref_id, summoned) {
-                let label = ui_strings.get_or("UIIT_CTL_COSNEWUI_PETINFO_LEVEL", "Level");
-                lines.push((format!("{label}: {level}"), TEXT_COLOR));
-            }
-            let rent = rent_lines(row, *state, *rent_seconds, ui_strings);
-            // A dead pet cannot be summoned until it is revived, and without
-            // saying so the only feedback is the server refusing the scroll.
-            // The word is vanilla's own tooltip string for this state.
-            if item.data.cos_is_dead() && rent.is_empty() {
-                lines.push((
-                    ui_strings
-                        .get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_DEAD", "Dead")
-                        .to_string(),
-                    DEAD_PET_COLOR,
-                ));
-            } else if summoned {
-                // The pet is out. Says in words what the slot's corner badge
-                // says in colour, so the state is readable without knowing what
-                // the pip means.
-                //
-                // The textdata key is inferred from the `_DEAD` sibling's
-                // naming and is NOT corpus-verified; `get_or` falls back to the
-                // English word if the archive has no such row, so a wrong guess
-                // costs a localisation, not a line.
-                lines.push((
-                    ui_strings
-                        .get_or("UIIT_STT_COSNEWUI_TOOLTIP_PETSTATE_SUMMON", "Summoned")
-                        .to_string(),
-                    SUMMONED_PET_COLOR,
-                ));
-            }
-            lines.extend(rent);
+        } => lines.extend(pet_lines(
+            row,
+            *state,
+            name.as_deref(),
+            *cos_ref_id,
+            *rent_seconds,
+            pets,
+            ui_strings,
+        )),
+        ItemTypeData::TransformScroll { mask_ref_id } => {
+            lines.extend(monster_line(*mask_ref_id, pets, names, ui_strings));
         }
-        ItemTypeData::TransformScroll { .. } | ItemTypeData::Unknown => {}
+        ItemTypeData::Unknown => {}
     }
+    lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
 
     // A blank line sets the requirement/origin footer off from the stats.
     if !lines.last().is_some_and(|(text, _)| text.is_empty()) {
@@ -650,6 +811,13 @@ fn tooltip_lines(
     lines
 }
 
+/// How many seconds are left until an item can be used again, or how long that always takes.
+fn reuse_line(seconds: u64, ui_strings: &ClientUiStrings) -> (String, Color) {
+    let time = ui_strings.get_or("UIIT_STT_ITEM_FORMAT_COOLTIME", "Reuse time");
+    let second = ui_strings.get_or("PARAM_SECOND", "Second");
+    (format!("{time} {seconds} {second}"), TEXT_COLOR)
+}
+
 /// Tooltip lines for a CATALOG row — a shop good, which is an item *type* and
 /// not an instance.
 ///
@@ -661,7 +829,9 @@ fn catalog_tooltip_lines(
     row: Option<&ItemDataRow>,
     names: &ClientTextNames,
     criteria: EquipCriteria,
+    pets: PetContext<'_>,
     ui_strings: &ClientUiStrings,
+    reuse: Option<u64>,
 ) -> Vec<(String, Color)> {
     let mut lines: Vec<(String, Color)> = Vec::new();
 
@@ -696,6 +866,8 @@ fn catalog_tooltip_lines(
 
     let before_stats = lines.len();
     white_lines(&mut lines, row, (0, 0), None, ui_strings);
+    lines.extend(mount_scroll_lines(row, pets, ui_strings));
+    lines.extend(reuse.map(|seconds| reuse_line(seconds, ui_strings)));
     if lines.len() > before_stats {
         lines.insert(before_stats, (String::new(), TEXT_COLOR));
     }
@@ -866,8 +1038,13 @@ fn sort_of_item(row: &ItemDataRow) -> Option<&'static str> {
 
 #[cfg(test)]
 mod test {
+    use std::time::Duration;
+
     use super::*;
+    use crate::assets::textdata::characterdata::CharacterData;
+    use crate::assets::textdata::itemdata::Waiting;
     use crate::assets::textdata::magicoption::MagicOptionData;
+    use crate::assets::textdata::names::TextdataNames;
     use crate::assets::textdata::shops::ShopCurrency;
     use crate::plugins::hud::inventory::white_values::test::armour;
     use crate::plugins::hud::underbar::model::PlayerProgress;
@@ -886,18 +1063,18 @@ mod test {
             kind: CosKind::GrowthPet,
             body: CosBody {
                 hp: 360,
-                unk_b: 0,
+                mp: 0,
                 growth: Some(CosGrowth {
                     exp: 0,
                     level,
                     hgp: 9492,
                 }),
-                unk_f: Some(0),
+                settings: Some(0),
                 name: Some(String::new()),
                 inventory_size: 0,
                 items: Vec::new(),
-                unk_g: None,
-                unk_h: None,
+                owner: None,
+                summon_slot: None,
             },
             hgp: Some(9492),
             exp: 0,
@@ -909,23 +1086,252 @@ mod test {
         CosState { cos }
     }
 
-    /// In turn: before its first call, away, when its time is up, and the flute of a wolf.
+    /// The row of a scroll that rents its pet for `minutes`; -1 for one that does not.
+    fn scroll(minutes: &str) -> ItemDataRow {
+        let mut fields = vec![String::from("0"); 161];
+        fields[118] = minutes.into();
+        crate::assets::textdata::test_row(fields)
+    }
+
+    /// The characterdata of pets, each as (ref id, TypeID4, level).
+    fn pet_rows(pets: &[(i32, &str, &str)]) -> ClientCharacterData {
+        let rows = pets.iter().map(|&(ref_id, tid4, level)| {
+            let mut fields = vec![String::from("0"); 105];
+            for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, tid4), (57, level)] {
+                fields[column] = value.into();
+            }
+            (ref_id, crate::assets::textdata::test_row(fields))
+        });
+        ClientCharacterData::from_table(CharacterData(rows.collect()))
+    }
+
+    /// What the scroll `row`, with the pet `(state, name, ref id, rent left)` in it, says to a
+    /// player of level `player_level`.
+    fn pet_hint(
+        row: &ItemDataRow,
+        (state, name, ref_id, left): (u8, Option<&str>, Option<u32>, Option<u32>),
+        char_data: &ClientCharacterData,
+        player_level: u32,
+    ) -> Vec<(String, Color)> {
+        let cos = roster(vec![]);
+        let pets = PetContext {
+            cos: &cos,
+            char_data,
+            player_level,
+        };
+        let words = ClientUiStrings::default();
+        pet_lines(row, state, name, ref_id, left, pets, &words)
+    }
+
+    fn line(text: &str, color: Color) -> (String, Color) {
+        (text.to_string(), color)
+    }
+
+    /// In turn: out, put away and dead. Only a dead pet says so, and in red.
     #[test]
-    fn the_item_of_a_rented_pet_tells_its_time() {
-        let told = |minutes: &str, state, left| {
-            let mut fields = vec![String::from("0"); 161];
-            fields[118] = minutes.into();
-            let row = crate::assets::textdata::test_row(fields);
-            let lines = rent_lines(&row, state, left, &ClientUiStrings::default());
+    fn an_attack_pet_is_normal_until_it_is_dead() {
+        let pets = pet_rows(&[(6106, "3", "1")]);
+        let condition = |state| {
+            let hint = pet_hint(
+                &scroll("-1"),
+                (state, Some("Rex"), Some(6106), None),
+                &pets,
+                50,
+            );
+            hint.last().cloned()
+        };
+        let normal = line("Pet condition : Normal", TEXT_COLOR);
+        let dead = line("Pet condition : Dead", DEAD_PET_COLOR);
+        let states = [COS_STATE_SUMMONED, COS_STATE_UNSUMMONED, COS_STATE_DEAD];
+        let told = states.map(condition);
+        assert_eq!(told, [Some(normal.clone()), Some(normal), Some(dead)]);
+    }
+
+    /// The block of an attack pet from the top: its level is red above the player's own, and
+    /// a pet without a name has the word for that.
+    #[test]
+    fn an_attack_pet_tells_its_name_and_a_level_that_is_red_above_the_players() {
+        let pets = pet_rows(&[(6107, "3", "2")]);
+        let hint = |name, player| {
+            let item = (COS_STATE_SUMMONED, name, Some(6107), None);
+            pet_hint(&scroll("-1"), item, &pets, player)
+        };
+        let lines = hint(Some("Rex"), 2);
+        let words: Vec<_> = lines.iter().map(|(text, _)| text.as_str()).collect();
+        let block = [
+            "Pet information",
+            "Pet name : Rex",
+            "Pet level : 2",
+            "Pet condition : Normal",
+        ];
+        assert_eq!(words, block);
+        assert_eq!(lines[0].1, HEADING_COLOR);
+        assert_eq!(hint(Some("Rex"), 1)[2].1, WARN_COLOR);
+        assert_eq!(hint(None, 2)[1].0, "Pet name : No name");
+    }
+
+    /// A rented grab pet says how its rent stands: not begun, running (out or away), over.
+    /// A grab pet that is not rented says nothing of it.
+    #[test]
+    fn a_rented_grab_pet_tells_how_its_rent_stands() {
+        let pets = pet_rows(&[(7493, "4", "1")]);
+        let told = |minutes, state, left| {
+            let item = (state, Some("Myowon"), Some(7493), left);
+            pet_hint(&scroll(minutes), item, &pets, 50)
+        };
+        let begins = line("Rental period is applied when first summoned.", TEXT_COLOR);
+        assert_eq!(told("40320", COS_STATE_NEVER_SUMMONED, None), [begins]);
+        let running = [
+            line("Rental period", HEADING_COLOR),
+            line("1Day 1Hour 1Minute", TEXT_COLOR),
+        ];
+        assert_eq!(told("40320", COS_STATE_SUMMONED, Some(90_061)), running);
+        assert_eq!(told("40320", COS_STATE_UNSUMMONED, Some(90_061)), running);
+        let over = line("The pet's rental period has expired.", TEXT_COLOR);
+        assert_eq!(told("40320", COS_STATE_DEAD, Some(0)), [over]);
+        assert!(told("-1", COS_STATE_UNSUMMONED, Some(90_061)).is_empty());
+    }
+
+    /// A scroll that has called no pet yet says when its rent begins, and for how many days.
+    #[test]
+    fn a_scroll_that_called_no_pet_yet_tells_the_days_of_its_rent() {
+        let nothing = (COS_STATE_NEVER_SUMMONED, None, None, None);
+        let none = ClientCharacterData::default();
+        let lines = pet_hint(&scroll("4320"), nothing, &none, 50);
+        let begins = line("Rental period is applied when first summoned.", TEXT_COLOR);
+        let days = [
+            begins,
+            line("Rental period", HEADING_COLOR),
+            line("3Day", TEXT_COLOR),
+        ];
+        assert_eq!(lines, days);
+        assert!(pet_hint(&scroll("-1"), nothing, &none, 50).is_empty());
+    }
+
+    /// The row of a scroll for a mount or a beast of burden that calls the animal `code`, with the
+    /// stages of its levels or "xxx" for none.
+    fn animal_scroll(code: &str, stages: &str) -> ItemDataRow {
+        let mut fields = vec![String::from("0"); 161];
+        for (column, value) in [(9, "3"), (10, "3"), (11, "3"), (12, "2")] {
+            fields[column] = value.into();
+        }
+        fields[119] = code.into();
+        fields[121] = stages.into();
+        crate::assets::textdata::test_row(fields)
+    }
+
+    /// The characterdata of animals that a scroll calls, each as (ref id, code name, TypeID4,
+    /// MaxHP, Speed2, InventorySize).
+    fn animal_rows(animals: &[(i32, &str, &str, &str, &str, &str)]) -> ClientCharacterData {
+        let rows = animals
+            .iter()
+            .map(|&(ref_id, code, tid4, hp, speed, slots)| {
+                let mut fields = vec![String::from("0"); 105];
+                for (column, value) in [(9, "1"), (10, "2"), (11, "3"), (12, tid4)] {
+                    fields[column] = value.into();
+                }
+                for (column, value) in [(2, code), (47, speed), (59, hp), (61, slots)] {
+                    fields[column] = value.into();
+                }
+                (ref_id, crate::assets::textdata::test_row(fields))
+            });
+        ClientCharacterData::from_table(CharacterData(rows.collect()))
+    }
+
+    /// The scroll of a mount tells what the animal is, its HP and its pace; one of a beast of
+    /// burden adds the room in its bag. A pace that is no whole number of metres has a decimal.
+    #[test]
+    fn a_scroll_of_a_mount_tells_its_hp_and_its_pace() {
+        let animals = animal_rows(&[
+            (2137, "COS_C_HORSE1", "1", "983", "90", "0"),
+            (2183, "COS_T_DONKEY", "2", "3933", "36", "32"),
+        ]);
+        let told = |code| {
+            let cos = roster(vec![]);
+            let pets = PetContext {
+                cos: &cos,
+                char_data: &animals,
+                player_level: 50,
+            };
+            let words = ClientUiStrings::default();
+            let lines = mount_scroll_lines(&animal_scroll(code, "xxx"), pets, &words);
             lines.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
         };
-        let begins = "Rental period is applied when first summoned.";
-        assert_eq!(told("40320", 1, None), [begins, "Rental period: 28Day"]);
-        let left = "Rental period: 1Day 1Hour 1Minute";
-        assert_eq!(told("40320", 3, Some(90_061)), [left]);
-        let over = "The pet's rental period has expired.";
-        assert_eq!(told("40320", 4, Some(0)), [over]);
-        assert!(told("-1", 4, None).is_empty());
+        let horse = ["Summon item: Vehicle", "HP 983", "Moving speed 9 m"];
+        assert_eq!(told("COS_C_HORSE1"), horse);
+        let donkey = [
+            "Summon item: Trans",
+            "HP 3933",
+            "Moving speed 3.6 m",
+            "Maximum number of slots 32",
+        ];
+        assert_eq!(told("COS_T_DONKEY"), donkey);
+    }
+
+    /// A scroll with stages calls the animal of the last stage that the player's level has come
+    /// to, and of the first at the least. The last number of the list is no stage.
+    #[test]
+    fn a_scroll_with_stages_calls_the_mount_that_the_players_level_reaches() {
+        let stages = animal_rows(&[
+            (1, "COS_C_OSTRICH_5", "1", "100", "90", "0"),
+            (2, "COS_C_OSTRICH_10", "1", "200", "90", "0"),
+            (3, "COS_C_OSTRICH_20", "1", "300", "90", "0"),
+            (4, "COS_C_OSTRICH_30", "1", "400", "90", "0"),
+        ]);
+        let scroll = animal_scroll("COS_C_OSTRICH", "5,10,20,30");
+        let hp_at = |level| {
+            let cos = roster(vec![]);
+            let pets = PetContext {
+                cos: &cos,
+                char_data: &stages,
+                player_level: level,
+            };
+            let lines = mount_scroll_lines(&scroll, pets, &ClientUiStrings::default());
+            lines[1].0.clone()
+        };
+        assert_eq!([1, 12, 99].map(hp_at), ["HP 100", "HP 200", "HP 300"]);
+    }
+
+    /// The scroll of a transformation says which monster its user looks like.
+    #[test]
+    fn a_transformation_scroll_names_the_monster_it_shows() {
+        let mut fields = vec![String::from("0"); 105];
+        fields[5] = "SN_MOB_TIGERWOMAN".into();
+        let row: CharacterDataRow = crate::assets::textdata::test_row(fields);
+        let monsters = ClientCharacterData::from_table(CharacterData([(1910, row)].into()));
+        let names = ClientTextNames::from_table(TextdataNames(
+            [("SN_MOB_TIGERWOMAN".to_string(), "Tiger Woman".to_string())].into(),
+        ));
+        let cos = roster(vec![]);
+        let pets = PetContext {
+            cos: &cos,
+            char_data: &monsters,
+            player_level: 1,
+        };
+        let words = ClientUiStrings::default();
+        let told = monster_line(1910, pets, &names, &words);
+        assert_eq!(told, Some(line("Monster : Tiger Woman", TEXT_COLOR)));
+        assert_eq!(monster_line(7, pets, &names, &words), None);
+    }
+
+    /// A horse for sale tells what it is and how fast, as the scroll of it does in the bag.
+    #[test]
+    fn a_horse_for_sale_tells_its_hp_and_its_pace() {
+        let (mut app, root) = tooltip_app(None);
+        let scroll = animal_scroll("COS_C_HORSE1", "xxx");
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(crate::assets::textdata::itemdata::ItemData(
+            [(107, scroll)].into(),
+        ));
+        tables.character_data = animal_rows(&[(2137, "COS_C_HORSE1", "1", "983", "90", "0")]);
+        *app.world_mut().resource_mut::<StoreHover>() = StoreHover::Good {
+            ref_id: 107,
+            prices: Vec::new(),
+        };
+        app.update();
+        let kind = color_of(&app, root, "Summon item: Vehicle");
+        let pace = color_of(&app, root, "Moving speed 9 m");
+        assert_eq!([kind, pace], [HEADING_COLOR, TEXT_COLOR]);
     }
 
     /// Route 1: the slot's ref matches a pet on the roster, so the wire's own
@@ -937,6 +1343,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         assert_eq!(pets.level(Some(6138), true), Some(33));
     }
@@ -953,6 +1360,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         // 6134 is the level-29 row the slot was last told about.
         assert_eq!(pets.level(Some(6134), true), Some(33));
@@ -967,6 +1375,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         assert_eq!(pets.level(Some(6134), false), None);
     }
@@ -979,6 +1388,7 @@ mod test {
         let pets = PetContext {
             cos: &cos,
             char_data: &char_data,
+            player_level: 1,
         };
         assert_eq!(pets.level(None, false), None);
     }
@@ -1012,6 +1422,8 @@ mod test {
         .init_resource::<StoreHover>()
         .init_resource::<PointedGood>()
         .init_resource::<CosState>()
+        .init_resource::<ItemWaits>()
+        .init_resource::<Time>()
         .init_resource::<crate::plugins::textdata::Tables>()
         .init_resource::<PlayerProgress>()
         .insert_resource(FontAssets {
@@ -1137,6 +1549,36 @@ mod test {
         let mut lines = world.get::<Children>(root).unwrap()[..].iter();
         let told = "Attribute Assimilation Probability: 20%";
         assert!(lines.any(|line| world.get::<Text>(*line).unwrap().0 == told));
+    }
+
+    /// The seconds until its next use run down under the pointer, and afterwards it tells again
+    /// how long that takes.
+    #[test]
+    fn a_repair_kit_counts_down() {
+        let (mut app, root) = tooltip_app(Some(13));
+        let mut columns = vec![String::from("0"); 161];
+        for (column, value) in [(9, "3"), (10, "3"), (11, "1"), (12, "10")] {
+            columns[column] = value.into();
+        }
+        columns[118] = String::from("20000");
+        columns[119] = String::from("COOLTIME:0x000000C9");
+        let kit = crate::assets::textdata::test_row(columns);
+        let items = crate::assets::textdata::itemdata::ItemData([(4, kit)].into());
+        let mut tables = app.world_mut().resource_mut::<Tables>();
+        tables.item_data = ClientItemData::from_data(items);
+        app.update();
+        assert_eq!(color_of(&app, root, "Reuse time 20 Second"), TEXT_COLOR);
+
+        let whole = Duration::from_secs(20);
+        let mut waits = app.world_mut().resource_mut::<ItemWaits>();
+        waits.begin(Waiting::Group(0xC9), whole, whole, Duration::ZERO);
+        for (passed, left) in [(5, 15), (14, 1), (1, 20)] {
+            let mut time = app.world_mut().resource_mut::<Time>();
+            time.advance_by(Duration::from_secs(passed));
+            app.update();
+            let line = format!("Reuse time {left} Second");
+            assert_eq!(color_of(&app, root, &line), TEXT_COLOR);
+        }
     }
 
     /// The panel stays up while the merchant tells all of a good that so far

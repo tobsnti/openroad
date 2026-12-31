@@ -901,6 +901,7 @@ mod test {
     use crate::plugins::net::entities::NetworkEntities;
     use crate::plugins::player::{ahead, PlayerCommands, PlayerMoveOrder};
     use crate::plugins::settings::options::GameOptions;
+    use crate::plugins::siege_sides::tests::at_peace;
 
     /// The panel was built, registered and reachable only from the under-bar
     /// menu: `A` was offered by the Key Map tab and did nothing.
@@ -1027,14 +1028,13 @@ mod test {
     /// is the easy mistake here and nothing in the type system forbids it.
     fn app_with_slot(command_id: u32, select: Option<RemoteEntity>) -> (App, Option<Entity>) {
         let mut app = App::new();
+        at_peace(&mut app);
         app.init_resource::<SelectedEntity>()
-            .init_resource::<Tables>()
             .init_resource::<FreePvpState>()
             .init_resource::<Time>()
             .init_resource::<PlayerCommands>()
             .init_resource::<RiderState>()
             .init_resource::<NetworkEntities>()
-            .init_resource::<GuildRoster>()
             .init_resource::<FortressHolders>()
             .init_resource::<FortressWait>()
             .init_resource::<ButtonInput<KeyCode>>()

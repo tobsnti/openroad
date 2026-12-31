@@ -23,18 +23,19 @@
 //! so this layout is what its data describes either way. If the generation
 //! question later resolves toward the 2DT tree, this pane's row set is scoped
 //! wrong by construction and the `Setting` ids with no home here (2001-2004,
-//! 2009, 2016-2018, 2025-2028) gain one.
+//! 2009, 2016, 2017, 2025-2028) gain one.
 //!
 //! Each row carries its `SROptionSet` id (`docs/formats/sroptionset.md:106-133`)
 //! and its textuisystem key, and writes straight into
 //! `GameOptions.gameplay.toggles`, which is already id-keyed and already
 //! persisted. The ids with a runtime consumer today are the four quick-state
 //! bars 2021-2024 (`hud/quick_state.rs`), the five name indicators
-//! (`hud/nameplates.rs:88-92`), the two Community switches 2002/2003
-//! (`hud/petition.rs::auto_refusal`) and the autohide of the system messages
-//! 2008 (`hud/system_message/ui.rs`) — those are `Backing::Live`; every other
-//! row renders but is inert and dimmed rather than silently doing nothing. The
-//! beginner's mark has no id: it belongs to the own character
+//! (`hud/nameplates.rs:88-92`), the hiding of the grab pets 2018 (`unseen.rs`),
+//! the two Community switches 2002/2003 (`hud/petition.rs::auto_refusal`) and
+//! the autohide of the system messages 2008 (`hud/system_message/ui.rs`) —
+//! those are `Backing::Live`; the rows that step a value of `config.yaml` are
+//! `Backing::Extra`, below. The beginner's
+//! mark has no id: it belongs to the own character
 //! ([`crate::plugins::options_beginner_mark`]).
 //!
 //! 2021/2022/2023/2024 are **one** family, not four features. Their keys are
@@ -54,6 +55,11 @@
 //! then 10 to 50 %), and `settings::extras` keeps the choice. A deviation
 //! (ADR 0009): the player picks the level instead of the game, and HP and MP
 //! cannot be switched apart until their readers look at the two ids.
+//!
+//! The warning tone (`UIIT_STT_CAUTION_SOUND`) has a label and a tooltip but no
+//! id. Its row is of the same kind and switches `hud.low_vitals_caution_sound`,
+//! which `audio_events::play_caution_sound` reads at every drop; the tone
+//! sounds only while the level above is on.
 
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::picking::hover::Hovered;
@@ -288,8 +294,6 @@ enum Backing {
     /// Steps a value of `config.yaml` for the player ([`Extra`]): the row says
     /// what is in effect, and the box is on while that is above 0.
     Extra(Extra),
-    /// Stored and persisted, but nothing consumes it yet.
-    Inert,
     /// No option but the beginner's mark of the own character, see [`MarkRow`].
     Mark,
 }
@@ -350,7 +354,7 @@ const NAME_VIEW_ROWS: [ToggleRow; 6] = [
 /// `Game Settings`. The seven labels the vanilla block offers (textuisystem
 /// :866-872); five of them have tooltips (`UIIT_STT_GAMESET_TTDESC_01..05`) and
 /// two do not, which is why the tooltip count is not the row count.
-const GAME_SET_ROWS: [ToggleRow; 8] = [
+const GAME_SET_ROWS: [ToggleRow; 9] = [
     ToggleRow {
         id: Some(2021),
         key: "UIIT_STT_QUICKSTATE_OWNER",
@@ -375,6 +379,14 @@ const GAME_SET_ROWS: [ToggleRow; 8] = [
         english: "Monster Condition",
         backing: Backing::Live,
     },
+    // Not of the label block either: the original's code puts it right before the
+    // warnings [F OpenVSRO, e404152d5: CIFOption_Game::OnCreate].
+    ToggleRow {
+        id: Some(2018),
+        key: "UIIT_STT_BLIND_SILK_COS",
+        english: "Hide Ability Pets",
+        backing: Backing::Live,
+    },
     // Two rows of the original, one value here: the overlays of both read
     // `hud.low_vitals_caution_percent`, so either row steps it.
     ToggleRow {
@@ -390,12 +402,12 @@ const GAME_SET_ROWS: [ToggleRow; 8] = [
         backing: Backing::Extra(Extra::CautionPercent),
     },
     // The warning *tone* has a label and a tooltip but no id in the documented
-    // 2001..=2028 range.
+    // 2001..=2028 range, so it switches a value of `config.yaml` too.
     ToggleRow {
         id: None,
         key: "UIIT_STT_CAUTION_SOUND",
         english: "Warning Sound",
-        backing: Backing::Inert,
+        backing: Backing::Extra(Extra::CautionSound),
     },
     // Not of the label block: the original's code adds it to the pane
     // [F OpenVSRO, e404152d5].
@@ -883,9 +895,7 @@ fn spawn_toggle_row(
     } else {
         entity.insert(Pickable::IGNORE);
     }
-    // `UIIT_STT_GAMESET_TTDESC_*` (see `ROW_TOOLTIPS`). Inert rows get it too:
-    // hovering is not clicking, and the help text is what a row without a
-    // consumer can still say truthfully.
+    // `UIIT_STT_GAMESET_TTDESC_*` (see `ROW_TOOLTIPS`).
     if let Some(help) = row_tooltip(ui_strings, row.key) {
         attach_tooltip(&mut entity, help);
     }
@@ -1102,12 +1112,13 @@ fn spawn_extra_cells(
     ));
 }
 
-/// The original's word for off, else the number with its unit.
+/// The original's word for off, else the number with its unit; a switch says
+/// its word for on as well.
 fn extra_text(ui_strings: &ClientUiStrings, extra: Extra, value: f32) -> String {
-    if value > 0.0 {
+    if value > 0.0 && !extra.is_switch() {
         format!("{value:.0}{}", extra.unit())
     } else {
-        state_text(ui_strings, false)
+        state_text(ui_strings, value > 0.0)
     }
 }
 
@@ -1232,10 +1243,11 @@ mod test {
     }
 
     /// Every row that claims a backing must be one an actual system reads, and
-    /// every row an actual system reads must claim it. The four readers of the
+    /// every row an actual system reads must claim it. The five readers of the
     /// rows drawn here are `hud/quick_state.rs` (2021..=2024),
     /// `hud/nameplates.rs:88-92` (2010..=2014), `hud/system_message/ui.rs`
-    /// (2008) and `hud/petition.rs::auto_refusal` (2002/2003). Moving a row in
+    /// (2008), `unseen.rs` (2018) and `hud/petition.rs::auto_refusal`
+    /// (2002/2003). Moving a row in
     /// or out of this list has to be a deliberate edit here, in both
     /// directions.
     #[test]
@@ -1259,6 +1271,7 @@ mod test {
                 Some(2022),
                 Some(2023),
                 Some(2024),
+                Some(2018),
                 Some(2008),
                 Some(2002),
                 Some(2003),
@@ -1308,17 +1321,17 @@ mod test {
                 seen.push(id);
             }
         }
-        assert_eq!(seen.len(), 14);
+        assert_eq!(seen.len(), 15);
     }
 
     /// Vanilla's classic pane is two sections of six and seven rows — the row
     /// count is the label block's, not the tooltip block's (five tooltips
-    /// against seven labels, per `docs/re/ui/options-gameplay.md`). The eighth
-    /// row is the autohide of the system messages.
+    /// against seven labels, per `docs/re/ui/options-gameplay.md`). The other two
+    /// are the hiding of the grab pets and the autohide of the system messages.
     #[test]
     fn section_row_counts_match_the_label_blocks() {
         assert_eq!(NAME_VIEW_ROWS.len(), 6);
-        assert_eq!(GAME_SET_ROWS.len(), 8);
+        assert_eq!(GAME_SET_ROWS.len(), 9);
         // The Community pair is ours to place, not a vanilla block of this
         // pane — kept separate so the two counts above stay checkable.
         assert_eq!(COMMUNITY_ROWS.len(), 2);
@@ -1369,8 +1382,8 @@ mod test {
         assert!(GAME_SET_ROWS.len() as f32 * ROW_H > GAME_SET_VIEWPORT.3);
     }
 
-    /// **The reachability proof.** Ten rows in a 101 px viewport means rows
-    /// 5..10 — both Community switches among them — are drawn and then clipped
+    /// **The reachability proof.** Eleven rows in a 101 px viewport means rows
+    /// 5..11 — both Community switches among them — are drawn and then clipped
     /// away, so finding an id in the row table proves nothing. This test is
     /// about *geometry after scrolling* instead.
     #[test]
@@ -1411,7 +1424,7 @@ mod test {
             ));
         }
         // Every row of both sections is reachable, not just the new pair.
-        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 10)] {
+        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 11)] {
             assert_eq!(section_rows, count);
             for index in 0..section_rows {
                 let offset = offset_revealing_row(index, section_rows, viewport_h);
@@ -1456,10 +1469,10 @@ mod test {
         assert_eq!(clamp_scroll(-WHEEL_STEP, rows, h), 0.0);
         assert_eq!(clamp_scroll(WHEEL_STEP, rows, h), ROW_H);
         assert_eq!(max_scroll(rows, h), rows as f32 * ROW_H - h);
-        // Six notches take the list from the top to the bottom of a 10-row
-        // stack (240 - 101 = 139 px, i.e. 5.8 rows).
+        // The last notch to the end of the list is cut short.
+        let notches = (max_scroll(rows, h) / WHEEL_STEP).ceil() as usize;
         let mut offset = 0.0;
-        for _ in 0..6 {
+        for _ in 0..notches {
             offset = clamp_scroll(offset + WHEEL_STEP, rows, h);
         }
         assert_eq!(offset, max_scroll(rows, h));
@@ -1571,10 +1584,11 @@ mod test {
         );
     }
 
-    /// The two warnings are the rows that step a config value, and they step the
-    /// same one: the overlays of HP and of MP read a single level.
+    /// The rows that step a config value: the two warnings step the same one,
+    /// the single level the overlays of HP and of MP read, and the tone beside
+    /// them has no id and switches what the beep reads.
     #[test]
-    fn the_two_warnings_step_the_one_level_the_overlays_read() {
+    fn the_warnings_and_their_tone_step_what_their_readers_read() {
         let stepped: Vec<(Option<u16>, Extra)> = GAME_SET_ROWS
             .iter()
             .filter_map(|row| match row.backing {
@@ -1587,11 +1601,13 @@ mod test {
             vec![
                 (Some(2019), Extra::CautionPercent),
                 (Some(2020), Extra::CautionPercent),
+                (None, Extra::CautionSound),
             ]
         );
     }
 
-    /// The state column says the original's word for off, else the number.
+    /// The state column says the original's word for off, else the number; a
+    /// switch says its word for on, not "1".
     #[test]
     fn an_extra_row_says_off_or_the_number() {
         let strings = ClientUiStrings::default();
@@ -1601,5 +1617,8 @@ mod test {
             state_text(&strings, false)
         );
         assert_eq!(extra_text(&strings, extra, 30.0), "30%");
+        let tone = Extra::CautionSound;
+        assert_eq!(extra_text(&strings, tone, 1.0), state_text(&strings, true));
+        assert_eq!(extra_text(&strings, tone, 0.0), state_text(&strings, false));
     }
 }

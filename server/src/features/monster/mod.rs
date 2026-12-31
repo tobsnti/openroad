@@ -6,6 +6,7 @@
 //! and kills, and that is `features/combat`, which the core may not name (ADR
 //! 0016).
 
+mod crowd;
 mod fight;
 mod life;
 mod raid;
@@ -31,6 +32,7 @@ use crate::world::World;
 
 pub(crate) fn register(r: &mut Registrar) {
     r.state::<Awake>();
+    r.foe_of(fight::foe);
     r.timer(Stage::Ai, think);
     fight::register(r);
     life::register(r);

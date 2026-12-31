@@ -40,6 +40,7 @@ use crate::plugins::nav::decal::{decal_mesh, NavMeshDecal, FOLLOW_EPSILON};
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
 use crate::plugins::net::stall::StallOwner;
 use crate::plugins::player::Player;
+use crate::plugins::unseen::{hide_unwanted, Unseen, UnseenPlugin};
 use crate::scenes::SceneState;
 
 // --- Selection state --------------------------------------------------------
@@ -85,7 +86,8 @@ pub struct EntitySelectionPlugin;
 
 impl Plugin for EntitySelectionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<crate::plugins::config::selection::HighlightColors>()
+        app.add_plugins(UnseenPlugin)
+            .init_resource::<crate::plugins::config::selection::HighlightColors>()
             .init_resource::<crate::plugins::config::selection::SelectionDecalColors>()
             .add_systems(
                 PreUpdate,
@@ -106,9 +108,10 @@ impl Plugin for EntitySelectionPlugin {
                 Update,
                 (
                     enable_entity_picking_camera,
+                    hide_unwanted,
                     tag_hoverable_entities,
                     maintain_hit_proxies,
-                    untarget_dying_entities,
+                    untarget_entities,
                     update_hover_target,
                     // No world select/attack/pickup while the local player is
                     // dead (#142 input lock) or at a stall: it would walk there,
@@ -140,6 +143,9 @@ fn enable_entity_picking_camera(
     }
 }
 
+/// The roots a click can mean.
+type Targetable = (With<RemoteEntity>, Without<Dying>, Without<Unseen>);
+
 /// Give every hoverable root a `Hovered` component and make its descendant
 /// meshes pickable (`RayCastBackfaces` because SRO models render mirrored, so
 /// face winding is unreliable for backface culling). Ground items are hoverable
@@ -162,15 +168,14 @@ fn enable_entity_picking_camera(
 ///   frame times a shallow ancestor chain, whichever part of the world they
 ///   belong to.
 ///
-/// The invariant that makes the second half sufficient: a root never loses and
-/// regains its meshes. `untarget_dying_entities` strips `Pickable` when an
-/// entity starts dying, and `Dying` is never removed — `finish_dying` despawns
-/// the entity outright — so a stripped subtree is gone rather than revived, and
-/// its replacement arrives as a fresh root through the first case.
+/// The invariant that makes the second half sufficient: a root whose meshes lose
+/// their `Pickable` loses its `Hovered` with them. `untarget_entities` strips both
+/// when an entity starts dying or goes [`Unseen`], so one that is seen again comes
+/// as a root without `Hovered`, through the first case.
 fn tag_hoverable_entities(
-    new_roots: Query<Entity, (With<RemoteEntity>, Without<Dying>, Without<Hovered>)>,
+    new_roots: Query<Entity, (Targetable, Without<Hovered>)>,
     new_meshes: Query<Entity, (Added<Mesh3d>, Without<Pickable>)>,
-    hoverable: Query<(), (With<RemoteEntity>, Without<Dying>)>,
+    hoverable: Query<(), Targetable>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     untagged: Query<(), (With<Mesh3d>, Without<Pickable>)>,
@@ -234,11 +239,11 @@ const HIT_PROXY_MIN_EXTENT_ITEM: f32 = 2.5;
 /// to the root's `Hovered` exactly like mesh hits do.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn maintain_hit_proxies(
-    roots: Query<(&GlobalTransform, &RemoteEntity, Option<&HitProxy>), Without<Dying>>,
+    roots: Query<(&GlobalTransform, &RemoteEntity, Option<&HitProxy>), Targetable>,
     // A root with no proxy yet, and every root above an AABB that appeared
     // since this system last ran. Together these are the only ways the merged
     // bounds can become stale — see the note on the walk below.
-    unproxied: Query<Entity, (With<RemoteEntity>, Without<Dying>, Without<HitProxy>)>,
+    unproxied: Query<Entity, (Targetable, Without<HitProxy>)>,
     new_aabbs: Query<Entity, (Added<Aabb>, Without<HitProxyVolume>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
@@ -352,20 +357,21 @@ pub(crate) fn merged_subtree_bounds(
     (sources, min, max)
 }
 
-/// A corpse is scenery: the moment an entity starts dying, strip everything
-/// that made it a click target — the hover tag on the root, the hidden click
-/// volume, and the `Pickable` markers on its meshes — so rays pass through
-/// to whatever is behind it. Runs once per death (`Added<Dying>`); the
-/// hover/proxy maintenance systems skip dying roots so nothing re-tags.
+/// A corpse is scenery, and nobody clicks whom he does not see: the moment an
+/// entity starts dying or goes [`Unseen`], strip everything that made it a
+/// click target — the hover tag on the root, the hidden click volume, and the
+/// `Pickable` markers on its meshes — so rays pass through to whatever is
+/// behind it. The hover/proxy maintenance systems skip these roots, so nothing
+/// re-tags.
 #[allow(clippy::type_complexity)]
-fn untarget_dying_entities(
-    corpses: Query<(Entity, Has<Hovered>), (With<RemoteEntity>, Added<Dying>)>,
+fn untarget_entities(
+    gone: Query<(Entity, Has<Hovered>), (With<RemoteEntity>, Or<(Added<Dying>, Added<Unseen>)>)>,
     children: Query<&Children>,
     volumes: Query<(), With<HitProxyVolume>>,
     pickables: Query<(), With<Pickable>>,
     mut commands: Commands,
 ) {
-    for (root, has_hovered) in corpses.iter() {
+    for (root, has_hovered) in gone.iter() {
         if has_hovered {
             commands.entity(root).remove::<Hovered>();
         }
@@ -772,8 +778,8 @@ mod tests {
     use crate::plugins::capes::WornCape;
     use crate::plugins::cursor::interactions::npcs::TalkOrder;
     use crate::plugins::net::entities::NetworkEntities;
-    use crate::plugins::net::guild::GuildRoster;
     use crate::plugins::player::Player;
+    use crate::plugins::siege_sides::tests::at_peace;
     use packets::agent::cape::Cape;
 
     #[test]
@@ -843,6 +849,32 @@ mod tests {
         assert_eq!(target_over(&mut world, mine, false), None);
     }
 
+    /// Whom the player does not see is no target, nor is what he puts on meanwhile. He is one
+    /// again as he comes back.
+    #[test]
+    fn nobody_clicks_whom_he_does_not_see() {
+        let mut app = App::new();
+        app.add_systems(Update, (tag_hoverable_entities, untarget_entities).chain());
+        let world = app.world_mut();
+        let root = world.spawn(RemoteEntity::Npc).id();
+        let body = world.spawn((Mesh3d::default(), ChildOf(root))).id();
+        let is_target = |app: &mut App, mesh: Entity| {
+            app.update();
+            let is_hoverable = app.world().get::<Hovered>(root).is_some();
+            let is_pickable = app.world().get::<Pickable>(mesh).is_some();
+            assert_eq!(is_hoverable, is_pickable);
+            is_pickable
+        };
+        assert!(is_target(&mut app, body));
+        app.world_mut().entity_mut(root).insert(Unseen);
+        assert!(!is_target(&mut app, body));
+        let hat = app.world_mut().spawn((Mesh3d::default(), ChildOf(root)));
+        let hat = hat.id();
+        assert!(!is_target(&mut app, hat));
+        app.world_mut().entity_mut(root).remove::<Unseen>();
+        assert!([body, hat].map(|mesh| is_target(&mut app, mesh)) == [true; 2]);
+    }
+
     /// The first click on another player selects it, and the second attacks it if it
     /// wears another cape, or yellow like the player, and lives. With Alt held both
     /// attack one that wears none, and with Ctrl both attack a monster.
@@ -865,13 +897,13 @@ mod tests {
             (Monster, Cape::Red, None, true, CTRL, [0, 0]),
         ] {
             let mut app = App::new();
+            at_peace(&mut app);
             app.add_message::<AttackOrder>()
                 .add_message::<PickupOrder>()
                 .add_message::<TalkOrder>()
                 .init_resource::<ChatState>()
                 .init_resource::<SelectedEntity>()
                 .init_resource::<NetworkEntities>()
-                .init_resource::<GuildRoster>()
                 .add_systems(Update, update_selection);
             let world = app.world_mut();
             let mut keys = ButtonInput::default();

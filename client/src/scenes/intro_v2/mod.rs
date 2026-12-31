@@ -22,7 +22,6 @@ use crate::plugins::ui_v2::UiV2Plugin;
 use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::scenes::SceneState;
 
-use crate::plugins::textdata::Tables;
 use assets::IntroV2Assets;
 use scene_data::{
     ActiveCharSelectSceneV2, ActiveIntroSceneV2, DesiredCharSelectSceneV2, DesiredIntroSceneV2,
@@ -31,6 +30,15 @@ use sro_ui::windows::{UiAppExt, WindowLook};
 
 pub mod assets;
 pub mod captcha;
+pub mod char_buttons_window;
+pub mod char_create_confirm_window;
+pub mod char_create_screen_window;
+pub mod char_custom_window;
+pub mod char_delete_window;
+pub mod char_explain_window;
+pub mod char_info_window;
+pub mod char_loading_window;
+pub mod char_rotate_window;
 pub mod character_create;
 pub mod character_select;
 pub mod chrome;
@@ -41,8 +49,10 @@ pub mod login_form;
 pub mod login_window;
 pub mod net;
 pub mod open_options;
+pub mod people;
 pub mod region_select;
 pub mod scene_data;
+pub mod scrim;
 pub mod server_select;
 pub mod splash;
 
@@ -115,11 +125,68 @@ impl Plugin for IntroV2ScenePlugin {
             .init_resource::<login_window::LoginScreen>()
             .add_window::<login_window::LoginWindow>()
             .add_observer(login_window::wire_login)
+            // the server list, from the player's `pstitle.txt` (`server_select`)
+            .init_resource::<server_select::ServerSelectScreen>()
+            .add_window::<server_select::ServerSelectWindow>()
+            .add_observer(server_select::wire_server_select)
+            // the info box of the character selection, from the player's
+            // `pscharacterselect.txt` (`char_info_window`)
+            .init_resource::<char_info_window::CharInfo>()
+            .add_window::<char_info_window::CharInfoWindow>()
+            .add_observer(char_info_window::wire_char_info)
+            // the delete warning and the remaining time of a pending
+            // character, from the same file (`char_delete_window`)
+            .init_resource::<char_delete_window::DeleteWarning>()
+            .init_resource::<char_delete_window::DeleteRemain>()
+            .add_window::<char_delete_window::CharDeleteWindow>()
+            .add_window::<char_delete_window::CharRemainWindow>()
+            .add_observer(char_delete_window::wire_char_delete)
+            .add_observer(scrim::remove_scrim)
+            // the button row of the selection (`char_buttons_window`)
+            .init_resource::<char_buttons_window::CharButtons>()
+            .add_window::<char_buttons_window::CharButtonsWindow>()
+            .add_observer(char_buttons_window::wire_char_buttons)
+            // the loading screen while the world join is in flight (`char_loading_window`)
+            .init_resource::<char_loading_window::CharLoading>()
+            .add_window::<char_loading_window::CharLoadingWindow>()
+            .add_observer(char_loading_window::wire_char_loading)
+            // the question before a character is created (`char_create_confirm_window`)
+            .init_resource::<char_create_confirm_window::CreateConfirm>()
+            .add_window::<char_create_confirm_window::CharCreateConfirmWindow>()
+            .add_observer(char_create_confirm_window::wire_char_create_confirm)
+            // the turn and zoom bar under the preview (`char_rotate_window`)
+            .init_resource::<char_rotate_window::CharRotate>()
+            .add_window::<char_rotate_window::CharRotateWindow>()
+            .add_observer(char_rotate_window::wire_char_rotate)
+            // the description box, one window per people (`char_explain_window`)
+            .init_resource::<char_explain_window::CharExplain>()
+            .add_window::<char_explain_window::CharExplainWindow<people::China>>()
+            .add_window::<char_explain_window::CharExplainWindow<people::Europe>>()
+            .add_observer(char_explain_window::wire_char_explain)
+            // title, backdrop and buttons, two windows per people
+            // (`char_create_screen_window`)
+            .init_resource::<char_create_screen_window::CharCreateScreen>()
+            .add_window::<char_create_screen_window::CharCreateScreenWindow<people::China>>()
+            .add_window::<char_create_screen_window::CharCreateScreenWindow<people::Europe>>()
+            .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::China>>()
+            .add_window::<char_create_screen_window::CharCreateButtonsWindow<people::Europe>>()
+            .add_observer(char_create_screen_window::wire_char_create_screen)
+            // the customize panel, one window per people (`char_custom_window`)
+            .init_resource::<char_custom_window::CharCustom>()
+            .add_window::<char_custom_window::CharCustomWindow<people::China>>()
+            .add_window::<char_custom_window::CharCustomWindow<people::Europe>>()
+            .add_observer(char_custom_window::wire_char_custom)
+            // the image code check of the login, from the player's
+            // `ifconfirmbox.txt` (`captcha`)
+            .init_resource::<captcha::CaptchaScreen>()
+            .add_window::<captcha::CaptchaWindow>()
+            .add_observer(captcha::wire_captcha)
             .add_systems(
                 OnEnter(SceneState::IntroV2),
                 (
                     init_scene_data,
                     spawn_chrome,
+                    server_select::open_server_select,
                     spawn_cinematic_camera::<CinematicCamera>,
                     enable_camera::<CinematicCamera>,
                 )
@@ -169,7 +236,7 @@ impl Plugin for IntroV2ScenePlugin {
                 OnExit(IntroV2State::LoginForm),
                 (
                     fade::hide_screen::<login_form::LoginFormRoot>,
-                    captcha::despawn_captcha_modal,
+                    captcha::drop_captcha,
                 ),
             )
             .add_systems(
@@ -183,8 +250,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
                     character_select::request_character_list,
-                    character_select::spawn_control_buttons,
-                    fade::show_screen::<character_select::CharSelectControls>,
+                    character_select::open_char_buttons,
                 )
                     .chain(),
             )
@@ -200,13 +266,7 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
                     character_select::spawn_selection_ui
                         .run_if(resource_added::<character_select::SelectedCharacterV2>),
-                    // the respawned Create/Cancel row starts transparent, so the
-                    // fade-in is chained right after the teardown
-                    (
-                        character_select::on_deselect,
-                        fade::show_screen::<character_select::CharSelectControls>,
-                    )
-                        .chain()
+                    character_select::on_deselect
                         .run_if(resource_removed::<character_select::SelectedCharacterV2>),
                     character_select::on_character_delete_response,
                     character_select::on_character_join_response,
@@ -216,7 +276,6 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnExit(IntroV2State::CharacterList),
                 (
-                    character_select::despawn_controls,
                     character_select::despawn_selection_ui,
                     character_select::despawn_characters,
                     character_select::disconnect_from_agent_server,
@@ -280,9 +339,8 @@ impl Plugin for IntroV2ScenePlugin {
                     // a focus change.
                     character_create::update_explain_panel
                         .run_if(resource_exists::<character_create::CharCreateFocus>),
-                    character_create::update_slider_thumbs.run_if(
-                        resource_exists_and_changed::<character_create::CharCreateSelection>,
-                    ),
+                    character_create::update_slider_thumbs
+                        .run_if(resource_exists::<character_create::CharCreateSelection>),
                     // `Section = Rotate`: yaw + zoom are applied whenever the
                     // view state changes (and once on enter, via the added
                     // resource), so the preview keeps them across re-spawns.
@@ -364,12 +422,9 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 Update,
-                // A new challenge replaces the modal it finds, it does not
-                // stack a second one on top of it (`close_open_captcha_modal`).
-                (captcha::close_open_captcha_modal, captcha::spawn_captcha)
-                    .chain()
-                    .run_if(in_state(SceneState::IntroV2))
-                    .run_if(resource_added::<captcha::CaptchaImageV2>),
+                // the window follows the challenge, also when it goes with the scene
+                captcha::follow_the_challenge
+                    .run_if(resource_changed_or_removed::<captcha::CaptchaImageV2>),
             )
             // The gateway connect runs off-thread, so a failure can land after
             // the login form is shown — surface it as info text when it does.
@@ -428,6 +483,7 @@ impl Plugin for IntroV2ScenePlugin {
                     disable_camera::<CinematicCamera>,
                     cleanup,
                     login_window::close_login,
+                    server_select::close_server_select,
                 ),
             );
     }
@@ -447,10 +503,8 @@ fn spawn_chrome(
     mut commands: Commands,
     assets: Res<IntroV2Assets>,
     fonts: Res<crate::assets::FontAssets>,
-    tables: Res<Tables>,
     cam_query: Query<Entity, With<Camera2d>>,
 ) {
-    let ui_strings = &tables.ui_strings;
     let Some(camera) = ui_camera(&cam_query) else {
         return;
     };
@@ -478,9 +532,6 @@ fn spawn_chrome(
         },
         scale: 1.0,
     });
-    commands
-        .spawn_scene(server_select::server_window(&assets, &fonts, &ui_strings))
-        .insert((UiTargetCamera(camera), IntroV2Ui));
 }
 
 /// The stock client's own startup options, which name the intro script

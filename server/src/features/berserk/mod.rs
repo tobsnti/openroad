@@ -10,17 +10,22 @@
 //! character leaves, a teleport too: in the original whoever comes into the
 //! world is untouchable at first, which is another state of the body [F OpenVSRO,
 //! e404152d5].
+//!
+//! Quests make it better: with a level ([`level`]) the character takes less damage in it, and
+//! can unite its berserk with that of another one of its party ([`united`]).
 
 pub(crate) mod api;
+mod level;
 mod points;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod united;
 
 use std::collections::BTreeMap;
 
 use packets::agent::ingame::{
-    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BODY_STATE_BERSERK,
+    EntityStateUpdate, HwanActionRequest, HwanActionResponse, BERSERK_SECONDS, BODY_STATE_BERSERK,
     BODY_STATE_GM_INVINCIBLE, BODY_STATE_GM_INVISIBLE, BODY_STATE_NONE, BODY_STATE_UNTOUCHABLE,
     HWAN_ACTION_BERSERK, STATE_KIND_BODY,
 };
@@ -33,9 +38,11 @@ use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
     points::register(r);
+    level::register(r);
     r.state::<Raging>();
     r.handle(request, Phases::GAME);
     r.timer(Stage::World, tend);
+    united::register(r);
     r.on_leave(end);
     r.dimension("body", |world, uid| {
         if world.state::<Raging>().0.contains_key(&uid) {
@@ -46,11 +53,18 @@ pub(crate) fn register(r: &mut Registrar) {
     });
 }
 
-/// The step on which each berserk ends, by the character's uid.
+/// The berserk of each character that is in one, by its uid.
 #[derive(Default)]
-struct Raging(BTreeMap<u32, u64>);
+struct Raging(BTreeMap<u32, Rage>);
 
-const LASTS: u64 = 60 * STEPS_PER_SECOND;
+struct Rage {
+    /// The step on which it ends.
+    until: u64,
+    /// Whether it is united with another one ([`united`]).
+    united: bool,
+}
+
+const LASTS: u64 = BERSERK_SECONDS as u64 * STEPS_PER_SECOND;
 
 /// Why the request is refused (0xB0A7 `02 <code>`) [F OpenVSRO, e404152d5]. The
 /// original also has 5, for a transformed character, which this server has not.
@@ -90,11 +104,13 @@ fn request(
 /// speeds (0x30D0) and its state (0x30BF).
 fn start(world: &mut World, uid: u32) {
     points::spend(world, uid);
-    let until = world.steps() + LASTS;
-    world.state_mut::<Raging>().0.insert(uid, until);
-    // The byte is 1 next to a party member in berserk, if both have a hwan
-    // level. Here nobody has one yet.
-    change(world, uid, BODY_STATE_BERSERK, Some(0));
+    let rage = Rage {
+        until: world.steps() + LASTS,
+        united: false,
+    };
+    world.state_mut::<Raging>().0.insert(uid, rage);
+    update_speeds(world, uid);
+    tell(world, uid, BODY_STATE_BERSERK, Some(0));
 }
 
 /// Each step: a berserk ends that is up, or whose character has died, after its
@@ -102,9 +118,9 @@ fn start(world: &mut World, uid: u32) {
 fn tend(world: &mut World) {
     let now = world.steps();
     let raging = world.state::<Raging>().0.iter();
-    let over = raging.filter(|(uid, until)| {
+    let over = raging.filter(|(uid, rage)| {
         let dead = world.player(**uid).is_some_and(|player| player.dead);
-        dead || **until <= now
+        dead || rage.until <= now
     });
     let over: Vec<u32> = over.map(|(uid, _)| *uid).collect();
     for uid in over {
@@ -115,19 +131,19 @@ fn tend(world: &mut World) {
 /// Ends the berserk of the character `uid`, if it is in one.
 fn end(world: &mut World, uid: u32) {
     if world.state_mut::<Raging>().0.remove(&uid).is_some() {
-        change(world, uid, BODY_STATE_NONE, None);
+        update_speeds(world, uid);
+        tell(world, uid, BODY_STATE_NONE, None);
     }
 }
 
-/// Tells of the body state `value` the character `uid` is in from now on, after
-/// the speeds that come with it.
-fn change(world: &mut World, uid: u32, value: u8, unk_u8_00: Option<u8>) {
-    update_speeds(world, uid);
+/// Whoever sees the character `uid` is told that its body is in the state `value` from now on,
+/// and of a berserk whether it is `united` with another one, 1 for that.
+fn tell(world: &mut World, uid: u32, value: u8, united: Option<u8>) {
     let state = EntityStateUpdate {
         unique_id: uid,
         kind: STATE_KIND_BODY,
         value,
-        unk_u8_00,
+        unk_u8_00: united,
     };
     let observers = world.observers(uid);
     world.broadcast(&observers, Packet::EntityStateUpdate(state));

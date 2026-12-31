@@ -503,10 +503,9 @@ fn apply_rare_aura(
                     .unwrap_or(root);
                 // No hand-added markers or dampeners beyond this: the former
                 // time-scale / intensity / size dampeners compensated the old
-                // 8x-boosted additive pipeline, and the former per-aura leaf
-                // self-emission opt-in is now the engine-wide default
-                // (LeafEmitPolicy) — with the exe-faithful brightness math the
-                // authored efp + ItemRare.txt values are the ground truth.
+                // 8x-boosted additive pipeline — with the exe-faithful
+                // brightness math the authored efp + ItemRare.txt values are
+                // the ground truth.
                 bevy::log::debug!(
                     "rare aura: {} bone={:?} scale={}",
                     req.effect,

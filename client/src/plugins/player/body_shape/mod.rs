@@ -15,7 +15,25 @@ use crate::commands::{SkeletonBinding, SpawnedFromResource};
 /// The byte for the body of a character: its height in the low half and its volume
 /// in the high one.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(Grown)]
 pub struct BodyShape(pub u8);
+
+/// How many times its own height a character has grown to by a skill.
+#[derive(Component)]
+pub struct Grown {
+    pub times: f32,
+    /// How much of its height it gains or loses in a second.
+    pub speed: f32,
+}
+
+impl Default for Grown {
+    fn default() -> Self {
+        Self {
+            times: 1.0,
+            speed: 0.0,
+        }
+    }
+}
 
 /// The middle of both, where the sliders of the create window start.
 impl Default for BodyShape {
@@ -35,9 +53,14 @@ pub(super) fn plugin(app: &mut App) {
 
 /// The height scales all that hangs on the character. Its transform keeps the
 /// mirror of `util::mesh`, which is the sign of its scale.
-fn scale_body(mut bodies: Query<(&BodyShape, &mut Transform), Changed<BodyShape>>) {
-    for (shape, mut transform) in &mut bodies {
-        transform.scale = transform.scale.signum() * figure::height(shape.0);
+fn scale_body(
+    mut bodies: Query<
+        (&BodyShape, &Grown, &mut Transform),
+        Or<(Changed<BodyShape>, Changed<Grown>)>,
+    >,
+) {
+    for (shape, grown, mut transform) in &mut bodies {
+        transform.scale = transform.scale.signum() * figure::height(shape.0) * grown.times;
     }
 }
 

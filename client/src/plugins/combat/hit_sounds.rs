@@ -8,7 +8,6 @@
 
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
-use packets::agent::prelude::BODY_STATE_BERSERK;
 use rand::Rng;
 
 use super::{Blow, DamagePopup};
@@ -16,8 +15,8 @@ use crate::assets::textdata::effectsound::SoundAddress;
 use crate::assets::textdata::skilleffect::{CharacterEffects, SkillAniSet};
 use crate::plugins::animation_sounds::WorldSound;
 use crate::plugins::audio_events::pick_variant;
-use crate::plugins::net::entities::{BodyState, CharacterRef, RemoteEntity};
-use crate::plugins::skills::berserk;
+use crate::plugins::net::entities::{CharacterRef, RemoteEntity};
+use crate::plugins::skills::berserk::Berserk;
 use crate::plugins::skills::sounds::DelayedSound;
 use crate::plugins::skills::status::ActiveBuffs;
 use crate::plugins::textdata::Tables;
@@ -29,11 +28,11 @@ const HEARD_AFTER_SECS: f32 = 0.1;
 const PLAYER: &str = "PLAYER";
 
 #[derive(QueryData)]
-pub(super) struct Fighter {
+pub(crate) struct Fighter {
     kind: Option<&'static RemoteEntity>,
     character: Option<&'static CharacterRef>,
     buffs: Option<&'static ActiveBuffs>,
-    body: Option<&'static BodyState>,
+    berserk: Berserk,
 }
 
 impl FighterItem<'_, '_> {
@@ -43,14 +42,14 @@ impl FighterItem<'_, '_> {
     }
 
     pub(super) fn is_berserk(&self) -> bool {
-        self.body == Some(&BodyState(BODY_STATE_BERSERK))
+        self.berserk.skill().is_some()
     }
 
     /// The skills that run at it, the berserk among them.
     pub(super) fn running(&self) -> impl Iterator<Item = &str> {
         let buffs = self.buffs.into_iter().flat_map(|buffs| &buffs.0);
         let skills = buffs.map(|buff| buff.codename.as_str());
-        skills.chain(self.is_berserk().then_some(berserk::CODENAME))
+        skills.chain(self.berserk.skill())
     }
 
     /// The strongest of its blow and the skills that run at it, of those that show
@@ -76,7 +75,7 @@ impl FighterItem<'_, '_> {
     }
 
     /// Its row of `characterInfo`.
-    pub(super) fn effects<'a>(&self, tables: &'a Tables) -> Option<&'a CharacterEffects> {
+    pub(crate) fn effects<'a>(&self, tables: &'a Tables) -> Option<&'a CharacterEffects> {
         let id = self.character.map(|character| character.0 as i32);
         let row = id.and_then(|id| tables.character_data.get(&id));
         tables.skill_effects.character(row)
@@ -176,6 +175,7 @@ fn blow_addresses(
 #[cfg(test)]
 pub(super) mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use packets::agent::prelude::BODY_STATE_BERSERK;
 
     use super::*;
     use crate::assets::textdata::characterdata::CharacterData;
@@ -183,6 +183,7 @@ pub(super) mod tests {
     use crate::assets::textdata::skilldata::SkillData;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::combat::HitcountSet;
+    use crate::plugins::net::entities::BodyState;
     use crate::plugins::skills::status::BuffInstance;
     use crate::plugins::textdata::{
         ClientCharacterData, ClientEffectSounds, ClientSkillData, ClientSkillEffects,

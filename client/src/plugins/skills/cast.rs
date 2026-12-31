@@ -8,23 +8,22 @@
 //! the whole loop locally: validate against the [`SkillBook`] + skilldata
 //! target rules, resolve the skill's shot animation from skilleffect.txt
 //! ([`SkillSwing`] → played one-shot by the player plugin, which reports the
-//! clip's combat-hit keytimes back as [`SkillSwingStarted`]), fire the
-//! Shot-phase `.efp` emissions timed to those keytimes, schedule flat
-//! per-hit damage ([`PendingHits`]), and apply self-buffs/status effects.
+//! clip's combat-hit keytimes back as [`SkillSwingStarted`], by which
+//! [`super::show`] times all that is seen of it), schedule flat per-hit damage
+//! ([`PendingHits`]), and apply self-buffs/status effects.
 
 use bevy::prelude::*;
 
 use packets::agent::prelude::CharacterFinished;
 
+use crate::assets::efp::JMXVEFF;
 use crate::assets::textdata::skilldata::SkillDataRow;
 use crate::assets::textdata::skilleffect::{
-    slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission,
+    slot_to_anim_type, EffectPhase, SkillAniSet, SkillEmission, SkillEntry,
 };
-use crate::commands::SkeletonBinding;
-use crate::plugins::camera::shake::shake_in;
 use crate::plugins::combat::action_slot::{Action, ActionRefused, ActionSlot};
 use crate::plugins::combat::{
-    ActiveAttack, AttackOrder, AttackSwing, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
+    ActiveAttack, AttackOrder, FaceTarget, HitcountSet, QueuedPopup, TimedEffect,
 };
 use crate::plugins::effects::spawn::DelayedEffect;
 use crate::plugins::effects::OneShotEffect;
@@ -32,18 +31,15 @@ use crate::plugins::error_text::{
     Refusal, SKILL_NOT_ENOUGH_HP, SKILL_NOT_ENOUGH_MP, SKILL_NO_TARGET, SKILL_WRONG_WEAPON,
 };
 use crate::plugins::foes::Foes;
-use crate::plugins::hud::head::Head;
 use crate::plugins::hud::player_mini_info::PlayerVitals;
 use crate::plugins::net::entities::{EntityVitals, RemoteEntity};
 use crate::plugins::player::shapes::Turning;
 use crate::plugins::player::Player;
 use crate::plugins::skills::book::SkillBook;
-use crate::plugins::skills::falling::Fall;
-use crate::plugins::skills::hold::hold;
-use crate::plugins::skills::sounds::sound_in;
 use crate::plugins::skills::status::{apply_status_effects, IncapacitatedFilter};
 use crate::plugins::skills::{EquippedWeapon, LocalCombat};
 use crate::plugins::textdata::{ClientSkillData, ClientSkillEffects, Tables};
+use rand::seq::IndexedRandom;
 
 /// Ask to cast a skill (by skilldata id) at an optional target entity.
 /// Emitted by the underbar; consumed by [`dispatch_casts`].
@@ -78,11 +74,16 @@ pub struct SkillSwing {
     pub wait_anim_type: Option<u32>,
     /// Shot animation type id; `None` falls back to basic-attack cycling.
     pub anim_type: Option<u32>,
+    /// An ordinary blow. The next one ends its clip, and so does setting off.
+    pub blow: bool,
+    /// Whether it waited behind a cast ([`PendingSwings`]). Who is on the way by then does
+    /// not strike any more, and only the numbers of the blow are left.
+    pub waited: bool,
     /// Wind-up before the shot fires, in seconds (skilldata preparing +
     /// casting time) — the charge phase plays the ready clip then the wait
     /// clip (each held for its own authored sub-duration) + READY
-    /// emissions throughout, then the shot lands. Zero where the wind-up is
-    /// in the shot clip itself (see `wind_up`).
+    /// emissions throughout, then the shot lands. Without a wait clip the
+    /// casting time is in the shot clip itself (see `wind_up`).
     pub charge_secs: f32,
     /// The `preparing_secs` (skilldata col 11) portion of `charge_secs` —
     /// the ready pose's own duration; the remainder (`charge_secs -
@@ -99,7 +100,7 @@ pub struct SkillSwing {
     /// The cast's victim, on EVERY path — deliberately independent of
     /// [`Self::damage`], which only the offline sim populates.
     ///
-    /// This is what [`spawn_cast_effects`] needs: every target-directed
+    /// This is what [`super::show`] needs: every target-directed
     /// emission (`AT_MOV_*` projectiles, `AT_TARGET`/`AT_TARGET_F`/
     /// `AT_DMG_POS` impacts, the aniset `DamageEfp`) is gated on knowing where
     /// the victim is. Deriving it from `damage` meant online casts — where
@@ -109,8 +110,7 @@ pub struct SkillSwing {
     pub target: Option<Entity>,
     /// Real server-computed damage popups (`combat::queue_damage_popups`),
     /// released once this swing's clip resolves its combat-hit keytimes —
-    /// each `hit_index` picks the matching keytime, same recipe as
-    /// [`crate::plugins::combat::AttackSwing::popups`]. Online path only;
+    /// each `hit_index` picks the matching keytime. Online path only;
     /// empty for offline sim and for the click-predicted swing (whose real
     /// damage hasn't arrived yet — see [`SkillSwingTimings`]).
     pub popups: Vec<QueuedPopup>,
@@ -140,6 +140,9 @@ pub struct SkillSwingStarted {
     /// Ref skill id carried over from the [`SkillSwing`], when known.
     pub skill_id: Option<u32>,
     pub codename: String,
+    /// The type of its shot clip, carried over from the [`SkillSwing`]. The cuts of an ordinary
+    /// blow lie by it.
+    pub anim_type: Option<u32>,
     pub charge_secs: f32,
     pub hit_times: Vec<f32>,
     /// The played clip's own length, so [`RunningSwings`] knows when the body
@@ -163,33 +166,6 @@ pub struct SkillSwingStarted {
     pub flight_secs: f32,
 }
 
-/// A skill emission flying from the caster toward its target (`AT_MOV_*`
-/// act types); despawned on arrival. `.efp` projectiles start flying once
-/// their [`DelayedEffect`] keytime elapses; `.bsr` model projectiles (bow
-/// arrows) use [`ProjectileLaunch`] instead.
-#[derive(Component)]
-pub struct SkillProjectile {
-    pub to: Vec3,
-    pub speed: f32,
-    /// `MOV_UPR` (effectset MovTypeSpeed col): fly a parabolic arc peaking
-    /// at this height (Param col, SRO units; 0 = derive from the distance).
-    /// `None` = straight line.
-    pub arc: Option<f32>,
-    /// Whether the flyer is a `.bsr` model (−Z forward) or a directional
-    /// `.efp` (+Z forward) — picks the rotation recipe when the arc bends
-    /// the flight tangent.
-    pub model_frame: bool,
-    /// Flight baseline, captured on the first moving tick (after any
-    /// [`LaunchFrom`] re-seat), and the fraction of the path covered.
-    pub from: Option<Vec3>,
-    pub progress: f32,
-}
-
-/// A model projectile ([`SkillProjectile`] on a `.bsr` arrow) held hidden at
-/// its start until the launch delay elapses, then revealed and flown.
-#[derive(Component)]
-pub struct ProjectileLaunch(pub Timer);
-
 /// A bone-parented effect whose WORLD orientation is held fixed at `rotation`
 /// while its position rides the animated bone: [`orient_aimed_bone_effects`]
 /// rewrites the local rotation each frame as inverse(parent affine linear) ×
@@ -199,29 +175,6 @@ pub struct ProjectileLaunch(pub Timer);
 pub struct AimedBoneEffect {
     pub rotation: Quat,
 }
-
-/// Seed this projectile's flight start from an anchor entity's world
-/// position, sampled when `sample` fires (ticked by
-/// [`move_skill_projectiles`], so a `DelayedEffect`-gated projectile starts
-/// counting at its keytime). The bow arrow samples at CHARGE END — the held
-/// full-draw pose — because by the launch keytime the shot clip has already
-/// swung the draw hand (and the nock riding it) down to the waist; `.efp`
-/// projectiles sample immediately (the draw pose develops during the charge,
-/// so the cast-time body-center point is an arm's reach off).
-#[derive(Component)]
-pub struct LaunchFrom {
-    pub anchor: Entity,
-    pub sample: Timer,
-}
-
-/// The draw-phase force aura this arrow adopts on its launch frame: the
-/// wrapper is reparented from the draw hand into the arrow's frame with its
-/// running effect state intact. Vanilla launches the nocked arrow OBJECT
-/// itself, so its aura's age (scale/alpha graphs) carries into flight —
-/// spawning a fresh instance instead restarts those graphs and made the
-/// aura visibly shrink at release.
-#[derive(Component)]
-pub struct AdoptEffectAtLaunch(pub Entity);
 
 /// One scheduled damage application, released at its clip-synced moment.
 pub struct PendingHit {
@@ -249,6 +202,12 @@ impl SkillCooldowns {
     pub fn remaining(&self, skill_id: u32, now: f64) -> f64 {
         self.0.get(&skill_id).map_or(0.0, |&at| (at - now).max(0.0))
     }
+}
+
+/// The next character has cooldowns of its own: the server tells of those that
+/// outlive a visit ([`apply_cooldown_replay`]).
+pub fn forget_cooldowns(mut cooldowns: ResMut<SkillCooldowns>) {
+    cooldowns.0.clear();
 }
 
 /// How early a press may land before its skill's cooldown ends and still be
@@ -327,90 +286,24 @@ pub fn release_queued_press(
 /// How long an emission wrapper outlives its start moment before cleanup —
 /// our effect runtime loops programs, so this is what makes one-shot cast
 /// visuals actually end.
-const EMISSION_LINGER_SECS: f32 = 2.5;
+pub(super) const EMISSION_LINGER_SECS: f32 = 2.5;
 /// Rough mid-body height of a character, in world units (SRO bodies are
 /// ~18 tall) — where projectiles/target flashes anchor.
 pub(super) const EFFECT_MID_HEIGHT: f32 = 9.0;
-/// Last-resort flight duration, for an emission that authors **no** speed at
-/// all — neither an effectset `MovTypeSpeed` nor a skilldata
-/// `Action_FlyingSpeed`. Kept short so the projectile arrives about when the
-/// damage lands (charge + keytime, with no flight added).
-const PROJECTILE_FLIGHT_SECS: f32 = 0.35;
 
-/// The flight speed of one emission, in world units/sec.
-///
-/// **The emission's own `MovTypeSpeed` (skilleffect col 14) wins**, because it
-/// is the only per-object speed the data has. Skilldata's
-/// `Action_FlyingSpeed` (col 16) is not one: censused over the user's
-/// `Media.pk2`, every skill carrying an `AT_MOV_*` emission has col 16 equal
-/// to either **0 (71 skills) or 400 (58 skills)** — a has-a-projectile flag,
-/// not a speed. The effectset meanwhile authors the real spread: 100, 150,
-/// 200, 250, 300, 350, 400, 420, 450, 500, 600, plus a few ramps.
-///
-/// They also disagree almost always — of the 606 `AT_MOV_*` rows, 183 join a
-/// player skilldata row and only **9 agree**. Reading col 16 therefore flew
-/// everything at a uniform 400: Soul Cut Blade's blade force (authored 300
-/// over its 120-unit range) arrived in 0.30 s instead of 0.40, and a bow's
-/// arrow (authored 500) in 0.375 s instead of 0.30.
-///
-/// The `AT_TARGET` motion path already preferred the authored value; this is
-/// what makes the caster→target path agree with it.
-///
-/// Ramped rows (`250,300`, `230,0`) keep only the start speed — constant-speed
-/// flight is the existing simplification, not something changed here.
-/// How long a cast's projectile flies before it reaches a victim `distance`
-/// away: its first SHOT-phase `AT_MOV_*` emission's flight, `0.0` when the
-/// cast flies nothing.
-///
-/// Hits are timed to it because the original lands a projectile's hit when the
-/// projectile arrives. Damage used to land on the launch keytime, so a bow shot
-/// at range showed its number and flinch before the arrow got there. Same
-/// speed rule as the flying effect itself ([`projectile_speed`]), so number
-/// and arrow agree.
-pub fn projectile_flight_secs(
-    entry: &crate::assets::textdata::skilleffect::SkillEntry,
-    flying_speed: Option<f32>,
-    distance: f32,
-) -> f32 {
-    entry
-        .emissions
-        .iter()
-        .find(|em| em.phase == EffectPhase::Shot && em.act_type.starts_with("AT_MOV"))
-        .map_or(0.0, |em| {
-            distance / projectile_speed(em.mov_speed, flying_speed, distance)
-        })
+/// How long what a cast sends off flies until it is at a victim `distance` away, which is when
+/// the cast hits. 0 if it sends nothing off.
+pub fn projectile_flight_secs(entry: &SkillEntry, flying_speed: Option<f32>, distance: f32) -> f32 {
+    let mut rows = entry.emissions.iter();
+    let sent =
+        rows.find(|row| row.phase == EffectPhase::Shot && row.act_type.starts_with("AT_MOV"));
+    let own = sent.map(|row| (row.speed[0] + row.speed[1]) / 2.0);
+    // `Action_FlyingSpeed` is 0 or 400 throughout: whether a skill sends something off, not how
+    // fast.
+    let mut speeds = [own, sent.and(flying_speed)].into_iter().flatten();
+    let speed = speeds.find(|&speed| speed > 0.0);
+    speed.map_or(0.0, |speed| distance / speed)
 }
-
-fn projectile_speed(mov_speed: f32, flying_speed: Option<f32>, distance: f32) -> f32 {
-    if mov_speed > 0.0 {
-        return mov_speed;
-    }
-    flying_speed
-        .filter(|speed| *speed > 0.0)
-        .unwrap_or((distance / PROJECTILE_FLIGHT_SECS).max(1.0))
-}
-/// Flying-projectile model scale. The old 2.5 "visibility bump" was tuned
-/// when the arrow mesh never actually rendered (the group-less `.bsr` bug);
-/// with the real 14-unit shaft visible, authored size is right — anything
-/// larger makes the arrow balloon at launch next to the 1:1 nocked one.
-const ARROW_SCALE: f32 = 1.0;
-/// Arc apex of a `MOV_UPR` projectile: playtest-calibrated reading is that
-/// Param is an initial vertical SPEED (units/s), whose ballistic apex over a
-/// flight of duration `T` is `v·T/4`.
-///
-/// `T` is now the projectile's REAL flight time (distance / its authored
-/// speed). It used to be the fixed [`PROJECTILE_FLIGHT_SECS`] folded into a
-/// constant, which was fair while every projectile flew for 0.35 s — but once
-/// the authored `MovTypeSpeed` is honoured ([`projectile_speed`]) flight time
-/// varies per emission and per range, and a constant apex would make a slow
-/// long lob arc exactly as low as a fast short one. Same numbers as before
-/// wherever the flight really does last 0.35 s.
-fn arc_apex(param: f32, flight_secs: f32) -> f32 {
-    param * flight_secs / 4.0
-}
-/// Arc apex as a distance fraction for the few `MOV_UPR` rows authored with
-/// Param 0.
-const ARC_DEFAULT_FRACTION: f32 = 0.05;
 
 /// 0xB070 cast instances awaiting their 0xB071 end, for damage attribution
 /// (this server delivers targeted skill damage in the 0xB071 tail). Entries
@@ -480,10 +373,6 @@ const PREDICTION_WINDOW_SECS: f64 = 2.0;
 #[derive(Resource, Default)]
 pub struct PredictedCasts {
     skills: std::collections::HashMap<u32, f64>,
-    /// The opening auto-attack swing, which has no skill id to key on: the
-    /// client issues `Attack`, not a numbered skill, and only learns the id the
-    /// server chose when 0xB070 comes back.
-    auto_attack: Option<f64>,
 }
 
 impl PredictedCasts {
@@ -496,19 +385,10 @@ impl PredictedCasts {
     /// already played. Consumes the record, so only the *first* announcement is
     /// suppressed and a genuine second cast still presents.
     pub fn claim_echo(&mut self, skill_id: u32, now: f64) -> bool {
-        Self::claim(&mut self.skills.remove(&skill_id), now)
-    }
-
-    /// Record that we have presented the opening auto-attack swing locally.
-    pub fn record_auto_attack(&mut self, now: f64) {
-        self.auto_attack = Some(now);
-    }
-
-    /// Whether an incoming basic-attack swing is the echo of the opening one we
-    /// already played. Only the first is ever suppressed — the rest of the loop
-    /// stays server-timed, so its cadence cannot drift from the server's.
-    pub fn claim_auto_attack_echo(&mut self, now: f64) -> bool {
-        Self::claim(&mut self.auto_attack.take(), now)
+        // Outside the window the prediction never got its answer (a refused cast, or a very
+        // late packet), so the packet is a genuine presentation and must not be swallowed.
+        let taken = self.skills.remove(&skill_id);
+        taken.is_some_and(|at| now - at <= PREDICTION_WINDOW_SECS)
     }
 
     /// Forget a prediction whose cast the server refused, so the retry that
@@ -522,21 +402,12 @@ impl PredictedCasts {
     pub fn forget(&mut self, skill_id: u32) -> bool {
         self.skills.remove(&skill_id).is_some()
     }
-
-    /// A taken record counts as an echo only inside the window. Outside it the
-    /// prediction never got its answer (a refused cast, or a very late packet),
-    /// so the packet is a genuine presentation and must not be swallowed.
-    fn claim(taken: &mut Option<f64>, now: f64) -> bool {
-        taken
-            .take()
-            .is_some_and(|at| now - at <= PREDICTION_WINDOW_SECS)
-    }
 }
 
 /// One swing's resolved presentation timing: when it started and the
 /// combat-hit keytimes (seconds into the shot clip) its damage lands on.
 /// Recorded from [`SkillSwingStarted`] once the clip actually resolves — the
-/// same data [`spawn_cast_effects`] already uses to time impact VFX, kept
+/// same data [`super::show`] already uses to time impact VFX, kept
 /// here so damage popups can be timed to it too, even when the popup arrives
 /// on a *later* packet than the one that started the swing.
 #[derive(Clone)]
@@ -638,31 +509,14 @@ pub struct CancelSwing(pub Entity);
 /// The damage popups ride their own segment's [`SkillSwing`] (see
 /// [`SkillSwing::popups`]), so holding a segment holds its numbers with it —
 /// they still land on the hit keytime of the swing that produced them.
+///
+/// The ordinary blows queue here as well: the server strikes on the moment a chain ends,
+/// while its clip still plays.
 #[derive(Resource, Default)]
 pub struct PendingSwings {
     /// Per caster: the queued swings, and when the one in flight frees the
     /// body (`Time::elapsed_secs_f64`).
     casters: std::collections::HashMap<Entity, CasterQueue>,
-}
-
-/// One presentation waiting its turn on a caster's body. Basic attacks queue
-/// alongside skill segments because they contend for the same wrapper: the
-/// server restarts its auto-attack loop the moment a chain ends, and an
-/// `AttackSwing` presented on arrival `stop_all()`s whatever skill clip is
-/// still playing (`player::play_attack_swings`) — the "auto attacks between
-/// the skill animation" report.
-pub enum PendingSwing {
-    Skill(Box<SkillSwing>),
-    Attack(AttackSwing),
-}
-
-impl PendingSwing {
-    fn owner(&self) -> Entity {
-        match self {
-            PendingSwing::Skill(s) => s.owner,
-            PendingSwing::Attack(a) => a.owner,
-        }
-    }
 }
 
 /// Anti-stall bound: how long a queued swing may wait for the body to free up
@@ -679,48 +533,42 @@ const MAX_SWING_QUEUE_LAG_SECS: f64 = 6.0;
 #[derive(Default)]
 pub struct CasterQueue {
     /// `(swing, the time it must be released by)`.
-    queued: std::collections::VecDeque<(PendingSwing, f64)>,
+    queued: std::collections::VecDeque<(SkillSwing, f64)>,
 }
 
 impl PendingSwings {
-    /// Offer a server-driven swing. Returns it back when nothing is queued
-    /// ahead of it — the caller presents it and the body-busy check in
-    /// [`advance_pending_swings`] takes over from there; otherwise it is held
-    /// behind what is already waiting.
-    pub fn offer(&mut self, swing: PendingSwing, now: f64) -> Option<PendingSwing> {
-        let queue = self.casters.entry(swing.owner()).or_default();
+    /// Hold a swing that the server told of, behind those of its owner that wait already.
+    pub fn offer(&mut self, swing: SkillSwing, now: f64) {
+        let queue = self.casters.entry(swing.owner).or_default();
         // Bounded: a burst longer than any real combo is a desync, and
         // dropping its tail is better than parking the body for seconds.
         if queue.queued.len() >= MAX_CHAIN_STEPS as usize {
             warn_once!("skills: swing queue full for one caster — dropping a swing");
-            return None;
+            return;
         }
         queue
             .queued
             .push_back((swing, now + MAX_SWING_QUEUE_LAG_SECS));
-        None
     }
 
-    /// Take the swings whose caster's body is free (`is_free`), plus any that
+    /// Take the swings that may begin (`is_free`), plus any that
     /// have waited out [`MAX_SWING_QUEUE_LAG_SECS`].
     ///
     /// One per caster per call: releasing a second in the same frame would
     /// stack it on the clip the first just started.
-    fn drain_due(&mut self, now: f64, is_free: impl Fn(Entity) -> bool) -> Vec<PendingSwing> {
+    fn drain_due(&mut self, now: f64, is_free: impl Fn(&SkillSwing) -> bool) -> Vec<SkillSwing> {
         let mut released = Vec::new();
-        for (owner, queue) in self.casters.iter_mut() {
+        for queue in self.casters.values_mut() {
             let due = queue
                 .queued
                 .front()
-                .is_some_and(|(_, deadline)| now >= *deadline || is_free(*owner));
+                .is_some_and(|(swing, deadline)| now >= *deadline || is_free(swing));
             if due {
                 let (swing, _) = queue.queued.pop_front().expect("checked by front()");
                 released.push(swing);
             }
             for (swing, _) in &mut queue.queued {
-                if let PendingSwing::Attack(blow) = swing {
-                    blow.waited = true;
-                }
+                swing.waited = true;
             }
         }
         self.casters.retain(|_, q| !q.queued.is_empty());
@@ -734,32 +582,26 @@ impl PendingSwings {
 /// budget: the authored `Action_ActionDuration` is not the clip's length, and
 /// a chain's clip runs 2.4-5.1 s where the per-segment numbers are ~0.6 s.
 ///
-/// **Stated deviation (ADR 0009):** whatever is no cast yields, the blow before as
-/// well. What the original shows then is not known. A character's blows play for 1.5 s
-/// on average and the server strikes every 1.27 s: when each waited for the one before
-/// it, the number of the first came after 0.5 s and that of the eighth after 2.3 s.
+/// Whatever is no cast yields, the blow before as well, and so does the same skill when it
+/// comes again: a crossbow shoots before its last shot has played to the end, and so do some
+/// of the monsters. When each waited for the one before it, the numbers fell behind.
+///
+/// **Stated deviation (ADR 0009):** in the original every swing ends the one before it, a
+/// cast as well `[F OpenVSRO, e404152d5]`. Here another skill waits until the cast is over.
 pub fn advance_pending_swings(
     time: Res<Time>,
     mut pending: ResMut<PendingSwings>,
     children: Query<&Children>,
     casting: crate::plugins::player::CastingWrappers,
     turning: Query<(), With<Turning>>,
+    running: Res<RunningSwings>,
     mut swings: MessageWriter<SkillSwing>,
-    mut attacks: MessageWriter<AttackSwing>,
 ) {
-    let released = pending.drain_due(time.elapsed_secs_f64(), |owner| {
-        !turning.contains(owner) && !crate::plugins::player::is_mid_cast(owner, &children, &casting)
+    let released = pending.drain_due(time.elapsed_secs_f64(), |swing| {
+        let mid_cast = || crate::plugins::player::is_mid_cast(swing.owner, &children, &casting);
+        !turning.contains(swing.owner) && (running.is_again(swing) || !mid_cast())
     });
-    for swing in released {
-        match swing {
-            PendingSwing::Skill(skill) => {
-                swings.write(*skill);
-            }
-            PendingSwing::Attack(attack) => {
-                attacks.write(attack);
-            }
-        }
-    }
+    swings.write_batch(released);
 }
 
 /// Record every resolved swing's timing ([`SkillSwingStarted`]) into
@@ -783,6 +625,7 @@ pub fn track_skill_swing_timing(
         };
         running.begin(
             swing.owner,
+            swing.skill_id,
             swing.codename.clone(),
             timing.clone(),
             now + (swing.charge_secs + swing.duration_secs) as f64,
@@ -824,6 +667,9 @@ pub struct RunningSwings(std::collections::HashMap<Entity, RunningSwing>);
 pub struct RunningSwing {
     /// The shared `Basic_Group` — what identifies "still the same chain".
     codename: String,
+    /// The segment that came last. Each has a higher id than the one before it, in all 2524
+    /// that name a next one.
+    segment: Option<u32>,
     timing: SwingTiming,
     /// Which combat-hit keytime the next continuation's damage lands on.
     next_hit: usize,
@@ -837,11 +683,19 @@ pub struct RunningSwing {
 impl RunningSwings {
     /// A fresh clip started on `owner` — later segments of the same chain
     /// attach to it.
-    fn begin(&mut self, owner: Entity, codename: String, timing: SwingTiming, ends_at: f64) {
+    fn begin(
+        &mut self,
+        owner: Entity,
+        segment: Option<u32>,
+        codename: String,
+        timing: SwingTiming,
+        ends_at: f64,
+    ) {
         self.0.insert(
             owner,
             RunningSwing {
                 codename,
+                segment,
                 timing,
                 // Segment 1's own damage rides hit event 0; the next
                 // continuation takes event 1.
@@ -849,6 +703,13 @@ impl RunningSwings {
                 ends_at,
             },
         );
+    }
+
+    /// Whether `swing` is once more what its owner began last, and no later part of it.
+    fn is_again(&self, swing: &SkillSwing) -> bool {
+        self.0.get(&swing.owner).is_some_and(|running| {
+            running.codename == swing.codename && swing.skill_id <= running.segment
+        })
     }
 
     /// Claim `hits` hit events for a continuation of `codename` on `owner`,
@@ -860,17 +721,20 @@ impl RunningSwings {
     /// restarting the clip. (It failed before, and the caller's fallback was to
     /// queue a fresh swing — which replayed the whole 2.4 s combo.)
     ///
-    /// `None` means this genuinely is not a continuation: a different skill, a
-    /// clip that has already finished, or one with no hit events at all.
+    /// `None` means this genuinely is not a continuation: a different skill, the
+    /// same segment again, which is a new swing, a clip that has already finished,
+    /// or one with no hit events at all.
     pub fn claim_continuation(
         &mut self,
         owner: Entity,
+        segment: u32,
         codename: &str,
         hits: usize,
         now: f64,
     ) -> Option<(SwingTiming, usize)> {
         let running = self.0.get_mut(&owner)?;
         if running.codename != codename
+            || Some(segment) <= running.segment
             || running.timing.hit_times.is_empty()
             || now >= running.ends_at
         {
@@ -880,6 +744,7 @@ impl RunningSwings {
             .next_hit
             .min(running.timing.hit_times.len().saturating_sub(1));
         running.next_hit += hits.max(1);
+        running.segment = Some(segment);
         Some((running.timing.clone(), at))
     }
 
@@ -891,42 +756,75 @@ impl RunningSwings {
 
 /// The presentation data a server-announced cast resolves to (a
 /// [`SkillSwing`] minus owner/damage).
+#[derive(Default)]
 pub struct OnlineSwingSpec {
     pub codename: String,
     pub anim_group: Option<String>,
     pub ready_anim_type: Option<u32>,
     pub wait_anim_type: Option<u32>,
     pub anim_type: Option<u32>,
+    pub blow: bool,
     pub charge_secs: f32,
     pub preparing_secs: f32,
     pub flying_speed: Option<f32>,
 }
 
-/// Resolve a 0xB070 `skill_id` into skill-cast presentation, or `None` when
-/// the plain basic-attack path should keep the event. A "real skill" is a
-/// skilldata row whose skilleffect aniset resolves a shot clip — precisely
-/// the condition under which `play_skill_swings` plays a distinct skill
-/// animation. Base auto-attacks (skill ids 1/2 on the reference server) and
-/// any unresolvable row fall through, so auto-attack presentation can never
-/// regress into the skill path.
+impl OnlineSwingSpec {
+    /// The swing of `owner` with this look, as long as the server has not told of it: without
+    /// an instance and without numbers.
+    pub fn by(self, owner: Entity, skill_id: u32, target: Option<Entity>) -> SkillSwing {
+        SkillSwing {
+            owner,
+            skill_id: Some(skill_id),
+            codename: self.codename,
+            anim_group: self.anim_group,
+            ready_anim_type: self.ready_anim_type,
+            wait_anim_type: self.wait_anim_type,
+            anim_type: self.anim_type,
+            blow: self.blow,
+            waited: false,
+            charge_secs: self.charge_secs,
+            preparing_secs: self.preparing_secs,
+            flying_speed: self.flying_speed,
+            damage: None,
+            target,
+            popups: Vec::new(),
+            instance: None,
+        }
+    }
+}
+
+/// How the swing of `skill_id` looks, an ordinary blow as well. `None` if the data has
+/// neither a clip for its shot nor anything to show with it.
+///
+/// Whatever stays out of the skill book and has nothing but a clip to strike with is an
+/// ordinary blow: those of a character, of a monster and of a companion.
 pub fn resolve_online_swing(
     skill_id: u32,
     skill_data: &ClientSkillData,
     skill_effects: &ClientSkillEffects,
 ) -> Option<OnlineSwingSpec> {
-    if skill_id <= 2 {
-        return None;
-    }
     let row = skill_data.get(&(skill_id as i32))?;
     let codename = skill_data.look(skill_id)?.to_string();
-    let aniset = &skill_effects.get(&codename)?.aniset;
-    let anim_type = slot_to_anim_type(&aniset.ani_shot)?;
+    let SkillEntry {
+        aniset, emissions, ..
+    } = skill_effects.get(&codename)?;
+    let shows = |row: &SkillEmission| {
+        matches!(
+            row.phase,
+            EffectPhase::Ready | EffectPhase::Wait | EffectPhase::Shot
+        )
+    };
+    if aniset.ani_shot.is_empty() && !emissions.iter().any(shows) {
+        return None;
+    }
     let (charge_secs, preparing_secs) = wind_up(row, Some(aniset));
     Some(OnlineSwingSpec {
         anim_group: Some(aniset.ani_group.to_lowercase()).filter(|g| !g.is_empty()),
         ready_anim_type: slot_to_anim_type(&aniset.ani_ready),
         wait_anim_type: slot_to_anim_type(&aniset.ani_wait),
-        anim_type: Some(anim_type),
+        anim_type: aniset.ani_shot.choose(&mut rand::rng()).copied(),
+        blow: aniset.strikes && row.ui_grid().is_none(),
         // A packet that brings its hits along zeroes it: see the `SkillSwing`
         // built in `combat::on_object_action_update`.
         charge_secs,
@@ -937,15 +835,17 @@ pub fn resolve_online_swing(
 }
 
 /// How long a cast winds up before its shot, in seconds: in all, and the part of it the
-/// READY clip has. Where the shot is the only clip the wind-up is in it, its hit lying on
-/// the casting time, so it starts at once.
-fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
-    let has = |slot: &str| slot_to_anim_type(slot).is_some();
-    if aniset.is_some_and(|a| has(&a.ani_shot) && !has(&a.ani_ready) && !has(&a.ani_wait)) {
-        return (0.0, 0.0);
-    }
+/// READY clip has. Only a WAIT clip holds the shot back for the casting time. Without one
+/// that time is in the shot, whose hit lies on it [F OpenVSRO, e404152d5].
+pub(super) fn wind_up(row: &SkillDataRow, aniset: Option<&SkillAniSet>) -> (f32, f32) {
     let secs = |ms: u32| ms as f32 / 1000.0;
     let preparing = row.preparing_time_ms();
+    let has = |slot: &str| slot_to_anim_type(slot).is_some();
+    let bare = |clips: &&SkillAniSet| !clips.ani_shot.is_empty() && !has(&clips.ani_wait);
+    if let Some(clips) = aniset.filter(bare) {
+        let ready = if has(&clips.ani_ready) { preparing } else { 0 };
+        return (secs(ready), secs(ready));
+    }
     (secs(preparing + row.casting_time_ms()), secs(preparing))
 }
 
@@ -1043,8 +943,8 @@ fn replay_remaining_ms(raw: u32, reuse_delay_ms: u32) -> u32 {
 /// Replay the join-time cooldowns the server sends in 0x3077.
 ///
 /// Without this the packet is decoded and dropped, so every cooldown is lost
-/// across a relog (docs/re/ui/hud-cooldown.md §6). Item cooldowns are read and
-/// logged only — we have no item-cooldown store yet (#135).
+/// across a relog (docs/re/ui/hud-cooldown.md §6). The items in it belong to
+/// `hud::item_waits`.
 pub fn apply_cooldown_replay(
     time: Res<Time>,
     tables: Res<Tables>,
@@ -1054,12 +954,6 @@ pub fn apply_cooldown_replay(
     let skill_data = &tables.skill_data;
     let now = time.elapsed_secs_f64();
     for msg in finished.read() {
-        if !msg.item_cooldowns.is_empty() {
-            info!(
-                "skills: 0x3077 carries {} item cooldowns — no item-cooldown store yet (#135)",
-                msg.item_cooldowns.len()
-            );
-        }
         let Some(data) = skill_data.data() else {
             if !msg.skill_cooldowns.is_empty() {
                 warn!("skills: 0x3077 cooldown replay dropped — skilldata not loaded yet");
@@ -1106,18 +1000,24 @@ pub fn apply_cooldown_replay(
 /// is not the action type (see [`ActionRefused`]).
 pub fn retract_refused_casts(
     mut refusals: MessageReader<ActionRefused>,
+    weapon: Res<EquippedWeapon>,
     players: Query<Entity, With<Player>>,
     mut predicted: ResMut<PredictedCasts>,
     mut cancels: MessageWriter<CancelSwing>,
 ) {
     for ActionRefused(action) in refusals.read() {
-        let Action::Cast { skill_id, .. } = action else {
-            continue; // a refused attack or pickup animates nothing to retract
+        let skill_id = match action {
+            Action::Cast { skill_id, .. } => Some(*skill_id),
+            Action::Attack(_) => weapon.blow,
+            _ => None, // a refused pickup animates nothing to retract
+        };
+        let Some(skill_id) = skill_id else {
+            continue;
         };
         // Drop the prediction either way, so the server's eventual 0xB070 for
         // a *later* attempt is not mistaken for this one's echo — which would
         // swallow the presentation of the cast that actually succeeded.
-        if predicted.forget(*skill_id) {
+        if predicted.forget(skill_id) {
             info!("skills: cast {skill_id} refused — retracting its predicted swing");
             if let Ok(caster) = players.single() {
                 cancels.write(CancelSwing(caster));
@@ -1367,28 +1267,9 @@ pub fn dispatch_casts(
                         &transforms,
                     )
                 {
-                    swings.write(SkillSwing {
-                        owner: caster,
-                        skill_id: Some(request.skill_id),
-                        codename: spec.codename,
-                        anim_group: spec.anim_group,
-                        ready_anim_type: spec.ready_anim_type,
-                        wait_anim_type: spec.wait_anim_type,
-                        anim_type: spec.anim_type,
-                        charge_secs: spec.charge_secs,
-                        preparing_secs: spec.preparing_secs,
-                        flying_speed: spec.flying_speed,
-                        // Server-owned; see above.
-                        damage: None,
-                        // The victim still travels, so the cast's projectile
-                        // and impact effects have somewhere to fly.
-                        target: wire_target,
-                        popups: Vec::new(),
-                        // No packet yet — SkillSwingStarted files this under
-                        // its skill id, claimed once the server's 0xB070
-                        // names an instance (see SkillSwingTimings).
-                        instance: None,
-                    });
+                    // The victim travels along, so the cast's projectile and impact effects
+                    // have somewhere to fly. The damage is the server's, see above.
+                    swings.write(spec.by(caster, request.skill_id, wire_target));
                     predicted.record(request.skill_id, time.elapsed_secs_f64());
                 }
             }
@@ -1575,7 +1456,9 @@ fn build_swing(
             .filter(|g| !g.is_empty()),
         ready_anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_ready)),
         wait_anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_wait)),
-        anim_type: aniset.and_then(|a| slot_to_anim_type(&a.ani_shot)),
+        anim_type: aniset.and_then(|a| a.ani_shot.choose(&mut rand::rng()).copied()),
+        blow: false,
+        waited: false,
         charge_secs,
         preparing_secs,
         flying_speed: row.flying_speed(),
@@ -1714,7 +1597,7 @@ pub fn advance_chain_casts(
 /// effect visibly repeats).
 #[derive(Component)]
 pub struct OneShotCastEffect {
-    pub handle: Handle<crate::assets::efp::JMXVEFF>,
+    pub handle: Handle<JMXVEFF>,
     /// Seconds already spent (the emission's start delay).
     pub start_delay: f32,
 }
@@ -1725,132 +1608,17 @@ pub struct OneShotCastEffect {
 /// carry it themselves so their `.efp` content mirrors the same single time.
 pub(super) const SRO_MIRROR: Vec3 = Vec3::new(-1.0, 1.0, 1.0);
 
-/// A yaw that maps a directional effect's authored local **+Z** onto the
-/// horizontal caster→target shot direction. These `.efp`s emit their particles
-/// along +Z (verified: `SetVelocity (0,0,+z)`), so a draw aura or impact burst
-/// must point +Z at the target to stream toward it — combined with
-/// [`SRO_MIRROR`] the X-flip leaves +Z untouched. Pure yaw (no roll/pitch);
-/// identity when `from == to`.
-fn shot_rotation(from: Vec3, to: Vec3) -> Quat {
-    let (dx, dz) = (to.x - from.x, to.z - from.z);
-    if dx.abs() < f32::EPSILON && dz.abs() < f32::EPSILON {
-        return Quat::IDENTITY;
-    }
-    Quat::from_rotation_y(dx.atan2(dz))
-}
-
-/// Model-frame variant of [`shot_rotation`]: `.bsr` models are authored
-/// facing local **−Z** like character bodies ("SRO bodies face −Z, so add
-/// PI" — see `combat::face_targets`), so their nose points at the target
-/// when −Z maps onto the shot direction — a half turn from the effect frame.
-pub(super) fn model_shot_rotation(from: Vec3, to: Vec3) -> Quat {
-    shot_rotation(from, to) * Quat::from_rotation_y(std::f32::consts::PI)
-}
-
-/// [`shot_rotation`] with pitch: maps local +Z onto the full 3D `dir` (yaw
-/// about world Y, then pitch about local X, no roll) — holds an arcing
-/// projectile's nose on its flight tangent, where the yaw-only helpers
-/// would fly it level through the parabola.
-pub(super) fn pitched_shot_rotation(dir: Vec3) -> Quat {
-    let horizontal = (dir.x * dir.x + dir.z * dir.z).sqrt();
-    if horizontal < f32::EPSILON && dir.y.abs() < f32::EPSILON {
-        return Quat::IDENTITY;
-    }
-    Quat::from_rotation_y(dir.x.atan2(dir.z)) * Quat::from_rotation_x(-dir.y.atan2(horizontal))
-}
-
-/// How a bow's aniset trail + force effects (`.efp`) are placed. Those two
-/// effects live in the skillaniset2 row (not the effectset), so the arrow
-/// would otherwise fly bare. The `.efp`s are authored along their own Z axis
-/// (particles travel +Z), so they must land in the shot's frame; the draw
-/// aura additionally has to sit AT the drawing hand — a fixed world spawn
-/// point put its ~15-unit authored tail through the caster's hip.
-enum ArrowEffectAnchor {
-    /// Ride the flying arrow entity as a child; `scale` counters the arrow's
-    /// own scale so the `.efp` renders at authored size (single inherited
-    /// mirror). No local rotation: arrow-attached effects live in the
-    /// ARROW's model frame — the same convention as the draw-phase force
-    /// (playtest-calibrated 2026-08-03: with a half-turn mapping +Z onto the
-    /// flight direction they read 180° flipped, pointing at the shooter).
-    /// Cleaned up when the arrow despawns (recursive despawn).
-    Riding { arrow: Entity, scale: Vec3 },
-    /// Parented to the draw-hand bone (position tracks the animated hand for
-    /// free); world orientation held on the shot axis each frame by
-    /// [`AimedBoneEffect`]. No local mirror: the wrapper's `scale.x = -1` is
-    /// inherited once through the bone chain (the inverse-affine rewrite nets
-    /// a single residual reflection — equivalent to the unparented
-    /// [`SRO_MIRROR`] for the Z-axial force content). Lasts `lifetime`.
-    Drawn {
-        bone: Entity,
-        rotation: Quat,
-        lifetime: f32,
-    },
-}
-
-/// Spawn the given aniset `.efp` effects placed by `anchor`, appearing at
-/// `spawn_delay`. Callers pass the trail + force for the flying arrow, but only
-/// the force for the draw — the trail is a flight motion-streak that reads as a
-/// sideways artifact on the stationary nocked arrow.
-fn spawn_arrow_effects(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    effects: &[&Option<String>],
-    spawn_delay: f32,
-    anchor: ArrowEffectAnchor,
-) -> Vec<Entity> {
-    let mut spawned = Vec::new();
-    for efp in effects.iter().copied().flatten() {
-        let delayed = DelayedEffect {
-            handle: asset_server.load(format!("particles://{efp}")),
-            timer: Timer::from_seconds(spawn_delay, TimerMode::Once),
-        };
-        let name = Name::new(format!("arrow effect: {efp}"));
-        let entity = match anchor {
-            ArrowEffectAnchor::Riding { arrow, scale } => commands
-                .spawn((
-                    delayed,
-                    Transform::from_scale(scale),
-                    Visibility::Inherited,
-                    name,
-                    ChildOf(arrow),
-                ))
-                .id(),
-            ArrowEffectAnchor::Drawn {
-                bone,
-                rotation,
-                lifetime,
-            } => commands
-                .spawn((
-                    delayed,
-                    TimedEffect::new(spawn_delay + lifetime),
-                    Transform::IDENTITY,
-                    Visibility::Inherited,
-                    AimedBoneEffect { rotation },
-                    name,
-                    ChildOf(bone),
-                ))
-                .id(),
-        };
-        spawned.push(entity);
-    }
-    spawned
-}
-
-/// Spawn a skill's impact `.efp` (the effectset `ObjName2`) at the target,
-/// unparented with the mirror applied and trimmed to one program cycle — the
-/// authored explosion of a projectile on arrival, or an `AT_TARGET` row's
-/// secondary burst. Oriented by [`shot_rotation`] from `from` (the caster) so
-/// the burst faces along the incoming shot rather than a fixed world axis.
+/// Shows the `.efp` of a hit or a landing once, at a place in the world. It is turned like who
+/// struck or what landed.
 pub(crate) fn spawn_impact_effect(
     commands: &mut Commands,
     asset_server: &AssetServer,
     efp: &str,
-    from: Vec3,
+    looks: Quat,
     at_world: Vec3,
     delay: f32,
 ) {
-    let handle: Handle<crate::assets::efp::JMXVEFF> =
-        asset_server.load(format!("particles://{efp}"));
+    let handle: Handle<JMXVEFF> = asset_server.load(format!("particles://{efp}"));
     commands.spawn((
         DelayedEffect {
             handle: handle.clone(),
@@ -1858,7 +1626,7 @@ pub(crate) fn spawn_impact_effect(
         },
         TimedEffect::new(delay + EMISSION_LINGER_SECS),
         Transform::from_translation(at_world)
-            .with_rotation(shot_rotation(from, at_world))
+            .with_rotation(looks)
             .with_scale(SRO_MIRROR),
         Visibility::Visible,
         Name::new(format!("skill impact: {efp}")),
@@ -1870,468 +1638,11 @@ pub(crate) fn spawn_impact_effect(
     ));
 }
 
-/// When what a row of `phase` shows or sounds like begins, in seconds after the
-/// cast. `None` for the phases of a buff, which `spawn_buff_auras` shows.
-fn begins_at(swing: &SkillSwingStarted, phase: EffectPhase, start_event: u32) -> Option<f32> {
-    match phase {
-        EffectPhase::Ready => Some(0.0),
-        EffectPhase::Shot => {
-            let event = match start_event {
-                0 => 0.0,
-                n => swing
-                    .hit_times
-                    .get(n as usize - 1)
-                    .or(swing.hit_times.last())
-                    .copied()
-                    .unwrap_or(0.0),
-            };
-            Some(swing.charge_secs + event)
-        }
-        _ => None,
-    }
-}
-
-/// Fire a started swing's emissions across both phases: READY at the charge
-/// start (looping through the wind-up, cleaned up when the shot lands), SHOT
-/// at `charge_secs` + the combat-hit keytime, routed by act-type —
-/// projectiles (`AT_MOV_*`, incl. bow-arrow `.bsr` models) fly caster →
-/// target; `AT_TARGET`/`AT_DMG_POS` anchor unparented at the target's ground
-/// (carrying [`SRO_MIRROR`] themselves); the rest anchor to their authored
-/// **caster bone** (hand/finger/pelvis) with the raw offset, inheriting the
-/// single character mirror — the same recipe as the always-on and
-/// animation-effect paths. Reuses the animation-effects [`DelayedEffect`]
-/// path + combat's [`TimedEffect`].
-pub fn spawn_cast_effects(
-    mut started: MessageReader<SkillSwingStarted>,
-    tables: Res<Tables>,
-    skeletons: Query<&SkeletonBinding>,
-    bodies: Query<Head>,
-    others: Query<&RemoteEntity>,
-    asset_server: Res<AssetServer>,
-    mut commands: Commands,
-) {
-    let skill_effects = &tables.skill_effects;
-    for swing in started.read() {
-        let Some(entry) = skill_effects.get(&swing.codename) else {
-            warn_once!(
-                "skills: no skilleffect row for codename {} — this cast plays no effects",
-                swing.codename
-            );
-            continue;
-        };
-        let caster_pos = bodies
-            .get(swing.owner)
-            .map(|caster| caster.feet.translation())
-            .unwrap_or_default();
-        let target = swing.target.and_then(|target| bodies.get(target).ok());
-        let target_pos = target.as_ref().map(|target| target.feet.translation());
-        // What stands at the target is off it in the directions of the target.
-        let off_target = |emission: &SkillEmission| {
-            target.as_ref().map_or(Vec3::ZERO, |target| {
-                let top = target.over(0.0) - target.feet.translation();
-                let from = if emission.over_target {
-                    top
-                } else {
-                    Vec3::ZERO
-                };
-                from + target.feet.rotation() * (emission.target_offset * SRO_MIRROR)
-            })
-        };
-        let caster_bone = |bone: &Option<String>| {
-            skeletons
-                .get(swing.wrapper)
-                .ok()
-                .and_then(|binding| {
-                    bone.as_ref()
-                        .and_then(|bone| binding.bones.get(bone).copied())
-                })
-                .unwrap_or(swing.wrapper)
-        };
-
-        // The READY nocked arrow, so the SHOT projectile can launch exactly
-        // where the nock is at release (READY rows precede SHOT rows in the
-        // effectset; the authored bone is the fallback).
-        let mut nocked_arrow: Option<Entity> = None;
-        // The draw-phase force aura, handed to the flying arrow at launch
-        // (see [`AdoptEffectAtLaunch`]).
-        let mut drawn_force: Option<Entity> = None;
-
-        for sound in &entry.sounds {
-            if let Some(begin) = begins_at(swing, sound.phase, sound.start_event) {
-                let delay = begin + sound.delay_ms as f32 / 1000.0;
-                sound_in(delay, swing.wrapper, &sound.path, &mut commands);
-            }
-        }
-
-        // The skills of other players do not shake the view.
-        let shakes_view = others.get(swing.owner) != Ok(&RemoteEntity::Player);
-        for shake in entry.shakes.iter().filter(|_| shakes_view) {
-            if let Some(delay) = begins_at(swing, shake.phase, shake.start_event) {
-                shake_in(delay, swing.wrapper, shake.shake, &mut commands);
-            }
-        }
-
-        // What a flying object does where it lands: its sound, its shake, and what it
-        // bursts into.
-        let land = |emission: &SkillEmission, secs: f32, at: Vec3, commands: &mut Commands| {
-            if let Some(sound) = &emission.arrival_sound {
-                sound_in(secs, swing.wrapper, sound, commands);
-            }
-            if let Some(shake) = emission.arrival_shake.filter(|_| shakes_view) {
-                shake_in(secs, swing.wrapper, shake, commands);
-            }
-            if let Some(impact) = &emission.impact_efp {
-                spawn_impact_effect(commands, &asset_server, impact, caster_pos, at, secs);
-            }
-        };
-
-        for emission in &entry.emissions {
-            let Some(delay) = begins_at(swing, emission.phase, emission.start_event) else {
-                continue;
-            };
-            let name = Name::new(format!("skill effect: {}", emission.efp_path));
-
-            let fall = target_pos.and_then(|target| Fall::of(emission, target, delay));
-            if let Some(fall) = fall {
-                fall.begin(emission, name, &asset_server, &mut commands);
-                land(emission, fall.lands, fall.to, &mut commands);
-                continue;
-            }
-
-            // READY loops through the whole wind-up, then vanishes as the
-            // shot lands; SHOT one-shots are trimmed to one program cycle.
-            let looping = emission.phase == EffectPhase::Ready;
-            let lifetime = if looping {
-                (swing.charge_secs - delay).max(0.2)
-            } else {
-                EMISSION_LINGER_SECS
-            };
-            let is_mov = emission.act_type.starts_with("AT_MOV");
-            // Every act type that needs to know where the victim is. The
-            // corpus has exactly these families with a target (censused over
-            // `#section skilleffectset`): AT_MOV_{1TAR,OPTION,SPLASH},
-            // AT_TARGET, AT_TARGET_F, AT_DMG_POS. The rest anchor on the
-            // caster and are unaffected by a missing target.
-            let is_target_directed = is_mov
-                || emission.act_type.starts_with("AT_TARGET")
-                || emission.act_type == "AT_DMG_POS";
-
-            // The authored bone a projectile launches from, resolved STRICTLY
-            // (no wrapper fallback — the feet are worse than the body-center
-            // default). The flight start position is sampled from it on the
-            // launch frame, not now: the draw pose develops during the charge.
-            let launch_bone = skeletons.get(swing.wrapper).ok().and_then(|binding| {
-                emission
-                    .start_bone
-                    .as_ref()
-                    .and_then(|bone| binding.bones.get(bone).copied())
-            });
-
-            // A `.bsr` MODEL, not a particle effect — the bow arrow. When it
-            // is an AT_MOV emission it is the flying projectile; otherwise
-            // (a READY nocked arrow) it is held on the draw hand.
-            if emission.efp_path.ends_with(".bsr") {
-                let model = crate::plugins::dynamic_resource_loader::UnloadedResource(
-                    asset_server.load(format!("data://{}", emission.efp_path)),
-                );
-                if let (true, Some(target)) = (is_mov, target_pos) {
-                    let from = caster_pos + Vec3::Y * EFFECT_MID_HEIGHT;
-                    let to = target + Vec3::Y * EFFECT_MID_HEIGHT;
-                    let speed =
-                        projectile_speed(emission.mov_speed, swing.flying_speed, from.distance(to));
-                    let flight_secs = from.distance(to) / speed;
-                    let mut arrow_cmd = commands.spawn((
-                        model,
-                        crate::plugins::dynamic_resource_loader::MirroredResource,
-                        SkillProjectile {
-                            to,
-                            speed,
-                            arc: emission.arc,
-                            model_frame: true,
-                            from: None,
-                            progress: 0.0,
-                        },
-                        ProjectileLaunch(Timer::from_seconds(delay, TimerMode::Once)),
-                        TimedEffect::new(delay + flight_secs + 1.0),
-                        // model frame: cha_arrow_01.bms is authored shaft
-                        // along −Z (measured AABB z ∈ [−13.55, 0.48], nock at
-                        // the origin), so the body-model convention applies.
-                        Transform::from_translation(from)
-                            .with_rotation(model_shot_rotation(from, to))
-                            .with_scale(SRO_MIRROR * ARROW_SCALE),
-                        Visibility::Hidden,
-                        name,
-                    ));
-                    // Launch from the nocked arrow's position, sampled at
-                    // CHARGE END while the draw is still held — the shot
-                    // clip swings the hand (and the nock riding it) down to
-                    // the waist before the launch keytime, so a launch-frame
-                    // sample starts the flight low. Fall back to the
-                    // authored bone.
-                    if let Some(anchor) = nocked_arrow.or(launch_bone) {
-                        arrow_cmd.insert(LaunchFrom {
-                            anchor,
-                            sample: Timer::from_seconds(swing.charge_secs, TimerMode::Once),
-                        });
-                    }
-                    let arrow = arrow_cmd.id();
-                    if let Some(nock) = nocked_arrow {
-                        // Keep the nock alive until the launch frame (plus a
-                        // sampling margin — despawn and snap race in the same
-                        // Update otherwise): a nock that vanishes at charge
-                        // end leaves the hand empty through the shot swing.
-                        commands.entity(nock).insert(TimedEffect::new(delay + 0.05));
-                    }
-                    // The flying arrow carries the aniset trail/force, scaled
-                    // down to net the single mirror at authored size, appearing
-                    // as it launches and despawned with it (recursive despawn).
-                    // The force continues from the draw when one glowed there —
-                    // a fresh instance would restart its grow-in graphs and
-                    // visibly shrink at release — so only the trail (a flight
-                    // streak, correctly starting at launch) spawns new here.
-                    if let Some(force) = drawn_force.take() {
-                        // outlive the draw window it was scheduled for; the
-                        // arrow's recursive despawn cleans it up after adoption
-                        commands
-                            .entity(force)
-                            .insert(TimedEffect::new(delay + flight_secs + 1.0));
-                        commands.entity(arrow).insert(AdoptEffectAtLaunch(force));
-                    } else {
-                        spawn_arrow_effects(
-                            &mut commands,
-                            &asset_server,
-                            &[&entry.aniset.arrow_force],
-                            delay,
-                            ArrowEffectAnchor::Riding {
-                                arrow,
-                                scale: Vec3::splat(1.0 / ARROW_SCALE),
-                            },
-                        );
-                    }
-                    spawn_arrow_effects(
-                        &mut commands,
-                        &asset_server,
-                        &[&entry.aniset.arrow_tail],
-                        delay,
-                        ArrowEffectAnchor::Riding {
-                            arrow,
-                            scale: Vec3::splat(1.0 / ARROW_SCALE),
-                        },
-                    );
-                    let at = target + emission.target_offset;
-                    land(emission, delay + flight_secs, at, &mut commands);
-                } else if is_target_directed {
-                    // A target-directed MODEL. The `.bsr` test above runs
-                    // BEFORE act-type routing, so these used to fall into the
-                    // held-arrow arm below and appear as a prop stuck in the
-                    // caster's hand — which is exactly what a flying sword
-                    // (`AT_MOV_SPLASH res\etc\sword_skill_a.bsr`) looked like
-                    // whenever it had no target to fly at.
-                    let Some(to) = target_pos else {
-                        warn_once!(
-                            "skills: {} is target-directed ({}) but the cast has no target — \
-                             not spawning it",
-                            emission.efp_path,
-                            emission.act_type
-                        );
-                        continue;
-                    };
-                    commands.spawn((
-                        model,
-                        crate::plugins::dynamic_resource_loader::MirroredResource,
-                        TimedEffect::new(delay + lifetime),
-                        Transform::from_translation(to + off_target(emission))
-                            .with_rotation(model_shot_rotation(caster_pos, to))
-                            .with_scale(SRO_MIRROR),
-                        Visibility::Inherited,
-                        name,
-                    ));
-                } else {
-                    // A held arrow model (the nocked READY arrow during the
-                    // draw), on the draw hand. Position rides the animated
-                    // hand bone; orientation is held in WORLD space by
-                    // AimedBoneEffect (model frame: the shaft is authored
-                    // along −Z, so −Z tracks the target through the draw) —
-                    // static bone-frame corrections (HAND_GRIP, the unparsed
-                    // effectset col 24 Rotate=90) proved uncalibratable
-                    // against the twisted draw-hand frame.
-                    // MirroredResource: the bone chain above carries the
-                    // character's `scale.x = -1` (negative determinant), so
-                    // the arrow's winding must be reversed or backface
-                    // culling renders it inside-out/invisible (BRP-verified
-                    // 2026-08-03: the model spawned, resolved, and rode the
-                    // hand — but never showed).
-                    let mut nocked_cmd = commands.spawn((
-                        model,
-                        crate::plugins::dynamic_resource_loader::MirroredResource,
-                        TimedEffect::new(delay + lifetime),
-                        Transform::from_translation(emission.start_offset)
-                            .with_rotation(crate::commands::attach::HAND_GRIP),
-                        Visibility::Inherited,
-                        name,
-                        ChildOf(caster_bone(&emission.start_bone)),
-                    ));
-                    if let Some(target) = target_pos {
-                        nocked_cmd.insert(AimedBoneEffect {
-                            rotation: model_shot_rotation(caster_pos, target),
-                        });
-                    }
-                    nocked_arrow = Some(nocked_cmd.id());
-                    // Only the force aura glows through the draw (the trail is
-                    // a flight streak — sideways on a stationary arrow). It
-                    // rides the draw-hand bone for position (a fixed world
-                    // point put its authored backward tail through the hip)
-                    // while AimedBoneEffect holds its world orientation.
-                    // Playtest-calibrated 2026-08-03: the DRAW-phase force
-                    // faces AWAY from the target (its authored −Z tail runs
-                    // down the drawn shaft toward the string), a half turn
-                    // from the flight convention — hence model_shot_rotation,
-                    // not shot_rotation.
-                    if let Some(target) = target_pos {
-                        drawn_force = spawn_arrow_effects(
-                            &mut commands,
-                            &asset_server,
-                            &[&entry.aniset.arrow_force],
-                            delay,
-                            ArrowEffectAnchor::Drawn {
-                                bone: caster_bone(&emission.start_bone),
-                                rotation: model_shot_rotation(caster_pos, target),
-                                lifetime,
-                            },
-                        )
-                        .first()
-                        .copied();
-                    }
-                }
-                continue;
-            }
-            let handle: Handle<crate::assets::efp::JMXVEFF> =
-                asset_server.load(format!("particles://{}", emission.efp_path));
-
-            // AT_MOV_* — an effect flying from the caster to the target.
-            if is_mov {
-                let Some(target) = target_pos else {
-                    warn_once!(
-                        "skills: projectile {} dropped — the cast has no target to fly at",
-                        emission.efp_path
-                    );
-                    continue;
-                };
-                let from = caster_pos + Vec3::Y * EFFECT_MID_HEIGHT;
-                let to = target + Vec3::Y * EFFECT_MID_HEIGHT;
-                let speed =
-                    projectile_speed(emission.mov_speed, swing.flying_speed, from.distance(to));
-                let flight_secs = from.distance(to) / speed;
-                let mut projectile_cmd = commands.spawn((
-                    DelayedEffect {
-                        handle,
-                        timer: Timer::from_seconds(delay, TimerMode::Once),
-                    },
-                    SkillProjectile {
-                        to,
-                        speed,
-                        arc: emission.arc,
-                        model_frame: false,
-                        from: None,
-                        progress: 0.0,
-                    },
-                    TimedEffect::new(delay + flight_secs + 1.0),
-                    Transform::from_translation(from)
-                        .with_rotation(shot_rotation(from, to))
-                        .with_scale(SRO_MIRROR),
-                    Visibility::Visible,
-                    name,
-                ));
-                if let Some(bone) = launch_bone {
-                    projectile_cmd.insert(LaunchFrom {
-                        anchor: bone,
-                        sample: Timer::from_seconds(0.0, TimerMode::Once),
-                    });
-                }
-                let at = target + emission.target_offset;
-                land(emission, delay + flight_secs, at, &mut commands);
-                continue;
-            }
-
-            // AT_TARGET / AT_DMG_POS — at the target's ground (Earth Shock's
-            // rising rocks, hit flashes). Spawned UNPARENTED at the target's
-            // world position with the mirror applied, rather than parented to
-            // the un-mirrored, yaw-rotated monster root (which sent the
-            // authored rise/spread off-target).
-            if matches!(
-                emission.act_type.as_str(),
-                "AT_TARGET" | "AT_TARGET_F" | "AT_DMG_POS"
-            ) {
-                let Some(to) = target_pos else {
-                    warn_once!(
-                        "skills: target effect {} dropped — the cast has no target",
-                        emission.efp_path
-                    );
-                    continue;
-                };
-                // Its row can let it wait.
-                let delay = delay + emission.mov_delay_ms as f32 / 1000.0;
-                let offset = match emission.act_type.as_str() {
-                    "AT_DMG_POS" => emission.start_offset,
-                    _ => off_target(emission),
-                };
-                commands.spawn((
-                    DelayedEffect {
-                        handle: handle.clone(),
-                        timer: Timer::from_seconds(delay, TimerMode::Once),
-                    },
-                    TimedEffect::new(delay + lifetime),
-                    Transform::from_translation(to + offset)
-                        .with_rotation(shot_rotation(caster_pos, to))
-                        .with_scale(SRO_MIRROR),
-                    Visibility::Visible,
-                    name,
-                    OneShotEffect,
-                    OneShotCastEffect {
-                        handle,
-                        start_delay: delay,
-                    },
-                ));
-                continue;
-            }
-
-            // Everything else (hand glows, imbue auras, cast circles,
-            // hit-on-self bursts) anchors to its authored bone — matching the
-            // proven always-on / animation-effect recipe (`sync_animation_effects`,
-            // `commands/mod.rs`): `ChildOf(bone)` with the raw authored offset,
-            // no per-effect mirror (inherited once through the character
-            // hierarchy). The bone falls back to the wrapper when unnamed.
-            let mut cmd = commands.spawn((
-                DelayedEffect {
-                    handle: handle.clone(),
-                    timer: Timer::from_seconds(delay, TimerMode::Once),
-                },
-                TimedEffect::new(delay + lifetime),
-                Transform::from_translation(emission.start_offset),
-                Visibility::Inherited,
-                name,
-                ChildOf(caster_bone(&emission.start_bone)),
-            ));
-            hold(&mut cmd, emission);
-            // one-shot phases get a precise lifetime once the asset loads
-            if !looping {
-                cmd.insert((
-                    OneShotEffect,
-                    OneShotCastEffect {
-                        handle,
-                        start_delay: delay,
-                    },
-                ));
-            }
-        }
-    }
-}
-
 /// Trim a [`OneShotCastEffect`] to exactly one authored program cycle once
 /// its `.efp` is available — the fixed [`EMISSION_LINGER_SECS`] fallback
 /// otherwise loops a short cast effect two or three times.
 pub fn resolve_oneshot_cast_lifetime(
-    effects: Res<Assets<crate::assets::efp::JMXVEFF>>,
+    effects: Res<Assets<JMXVEFF>>,
     mut pending: Query<(Entity, &OneShotCastEffect, &mut TimedEffect)>,
     mut commands: Commands,
 ) {
@@ -2343,101 +1654,6 @@ pub fn resolve_oneshot_cast_lifetime(
         // start delay + one cycle + a short tail for trailing particles
         timed.set_remaining(oneshot.start_delay + cycle + 0.4);
         commands.entity(entity).remove::<OneShotCastEffect>();
-    }
-}
-
-/// Fly started [`SkillProjectile`] emissions toward their target point —
-/// straight, or on a parabolic arc for `MOV_UPR` rows (Berserker Arrow, the
-/// base bow shot), nose held on the flight tangent; despawn on arrival (the
-/// hit flash is its own emission). `.efp` projectiles wait out their
-/// [`DelayedEffect`] keytime; `.bsr` arrows their [`ProjectileLaunch`] (held
-/// hidden until it fires).
-pub fn move_skill_projectiles(
-    time: Res<Time>,
-    bones: Query<&GlobalTransform>,
-    mut projectiles: Query<
-        (
-            Entity,
-            &mut Transform,
-            &mut SkillProjectile,
-            Option<&mut ProjectileLaunch>,
-            Option<&mut LaunchFrom>,
-            Option<&AdoptEffectAtLaunch>,
-            &mut Visibility,
-        ),
-        Without<DelayedEffect>,
-    >,
-    mut commands: Commands,
-) {
-    for (entity, mut transform, mut projectile, launch, launch_from, adopt, mut visibility) in
-        projectiles.iter_mut()
-    {
-        // Re-seat the (still hidden) flight start once the sample moment
-        // arrives — for the bow arrow that is charge end, before the shot
-        // swing drops the anchor; retried until the anchor's global resolves.
-        if let Some(mut launch_from) = launch_from {
-            launch_from.sample.tick(time.delta());
-            if launch_from.sample.is_finished() {
-                if let Ok(anchor_gt) = bones.get(launch_from.anchor) {
-                    transform.translation = anchor_gt.translation();
-                    commands.entity(entity).remove::<LaunchFrom>();
-                }
-            }
-        }
-        // hold the arrow hidden at its start until the launch delay elapses
-        if let Some(mut launch) = launch {
-            if !launch.0.tick(time.delta()).just_finished() {
-                continue;
-            }
-            *visibility = Visibility::Visible;
-            commands.entity(entity).remove::<ProjectileLaunch>();
-        }
-        // Adopt the draw-phase force aura into the arrow's frame, running
-        // state intact (Riding convention: no local rotation, the inverse
-        // arrow scale nets the single mirror). Its world orientation barely
-        // moves — the draw held it on the same shot axis the arrow flies.
-        if let Some(AdoptEffectAtLaunch(force)) = adopt {
-            if let Ok(mut force_cmd) = commands.get_entity(*force) {
-                force_cmd
-                    .insert((
-                        ChildOf(entity),
-                        Transform::from_scale(Vec3::splat(1.0 / ARROW_SCALE)),
-                    ))
-                    .remove::<(AimedBoneEffect, TimedEffect)>();
-            }
-            commands.entity(entity).remove::<AdoptEffectAtLaunch>();
-        }
-        let from = *projectile.from.get_or_insert(transform.translation);
-        let to = projectile.to;
-        let total = from.distance(to).max(f32::EPSILON);
-        projectile.progress += projectile.speed * time.delta_secs() / total;
-        let t = projectile.progress;
-        if t >= 1.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        let mut position = from.lerp(to, t);
-        if let Some(height) = projectile.arc {
-            let peak = if height > 0.0 {
-                arc_apex(height, total / projectile.speed.max(f32::EPSILON))
-            } else {
-                total * ARC_DEFAULT_FRACTION
-            };
-            // parabola over the straight baseline, peaking mid-flight, with
-            // the nose following the tangent (d/dt of the lift is 4p(1-2t))
-            position.y += 4.0 * peak * t * (1.0 - t);
-            let tangent = (to - from) + Vec3::Y * (4.0 * peak * (1.0 - 2.0 * t));
-            if let Some(dir) = tangent.try_normalize() {
-                transform.rotation = if projectile.model_frame {
-                    // .bsr models fly nose (−Z) first — the same half turn
-                    // as model_shot_rotation
-                    pitched_shot_rotation(dir) * Quat::from_rotation_y(std::f32::consts::PI)
-                } else {
-                    pitched_shot_rotation(dir)
-                };
-            }
-        }
-        transform.translation = position;
     }
 }
 
@@ -2491,30 +1707,19 @@ pub fn apply_pending_hits(
     });
 }
 
-// Pin the two shot-frame conventions so the 0°/180° flip-flop can't recur:
-// `.efp` content is authored traveling local +Z, `.bsr` models face local −Z
-// like bodies, and the riding trail/force child must net the same frame as an
-// unparented effect spawn.
 #[cfg(test)]
 mod tests {
-    use bevy::app::TaskPoolPlugin;
-    use bevy::ecs::system::RunSystemOnce;
-
     use super::*;
-    use crate::assets::bsr::resource::SroResource;
-    use crate::assets::efp::JMXVEFF;
     use crate::assets::textdata::skilleffect::parse_skilleffect;
     use crate::plugins::error_text::refusals_told;
     use crate::plugins::net::entities::NetworkEntities;
-    use crate::plugins::net::guild::GuildRoster;
-    use crate::plugins::skills::sounds::DelayedSound;
+    use crate::plugins::siege_sides::tests::at_peace;
 
     /// A skilldata row from its columns, read the way the table reads it.
     fn skill_row(columns: Vec<String>) -> SkillDataRow {
         let table = sro_textdata::Table::<SkillDataRow>::parse(&columns.join("\t")).unwrap();
         table.into_rows().remove(0)
     }
-    use bevy::math::Mat3;
 
     /// The core of the dedup: one keypress presents once, and the server's
     /// echo of that same cast presents nothing. Without this the clip restarts
@@ -2564,154 +1769,39 @@ mod tests {
         assert!(!predicted.forget(7185), "nothing left to retract");
     }
 
-    /// One thing falls beside the target and bursts where it lands. Another stands there, at
-    /// an offset that turns with the target. Each waits as long as its row says.
+    /// The blade force of Soul Cut Blade flies at its own 300 units a second, not at the 400 of
+    /// its skilldata row. A cast that sends nothing off hits at once.
     #[test]
-    fn a_skill_sets_things_on_its_target() {
-        let row = |cells: &[(usize, &str)]| {
-            let mut row = vec![""; 28];
-            let common = [(1, "SKILL_A"), (2, "SHOT"), (3, "1"), (13, "AT_TARGET")];
-            for (at, cell) in common.iter().chain(cells) {
-                row[*at] = cell;
+    fn a_projectile_flies_at_the_speed_of_its_row() {
+        let flies = |act_type| {
+            let mut row = [""; 28];
+            let cells = [
+                (1, "SKILL_A"),
+                (2, "SHOT"),
+                (13, act_type),
+                (18, "blade.efp"),
+            ];
+            for (at, cell) in cells {
+                row[at] = cell;
             }
-            row.join("\t")
+            row[14] = "MOV_STRAIGHT,0,250,350";
+            let sheet = format!(
+                "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{}",
+                "\t".repeat(24),
+                row.join("\t")
+            );
+            let sheet = ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
+            projectile_flight_secs(sheet.get("SKILL_A").unwrap(), Some(400.0), 120.0)
         };
-        let rock = row(&[
-            (14, "MOV_STRAIGHT,300,200,200"),
-            (18, "rock.bsr"),
-            (20, "10,100,0"),
-            (22, "10,0,0"),
-            (23, "burst.efp"),
-            (27, "thud.wav"),
-        ]);
-        let dust = row(&[
-            (14, "MOV_NONE,200,0,0"),
-            (18, "dust.efp"),
-            (20, "0,50,0"),
-            (22, "0,5,8"),
-        ]);
-        let sheet = format!(
-            "#section\tskillaniset2\n1\t\tSKILL_A{}\n#section\tskilleffectset\n{rock}\n{dust}",
-            "\t".repeat(24)
-        );
-        let mut app = App::new();
-        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
-            .init_asset::<SroResource>()
-            .init_asset::<JMXVEFF>()
-            .add_message::<SkillSwingStarted>()
-            .insert_resource(Tables {
-                skill_effects: ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap()),
-                ..default()
-            });
-        let world = app.world_mut();
-        let caster = world.spawn(GlobalTransform::IDENTITY).id();
-        let place = Transform::from_xyz(0.0, 0.0, 50.0)
-            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
-        let target = world.spawn(GlobalTransform::from(place)).id();
-        world.write_message(SkillSwingStarted {
-            owner: caster,
-            wrapper: caster,
-            skill_id: None,
-            codename: "SKILL_A".into(),
-            charge_secs: 0.0,
-            hit_times: vec![0.5],
-            duration_secs: 1.0,
-            waits: false,
-            target: Some(target),
-            flying_speed: None,
-            instance: None,
-            flight_secs: 0.0,
-        });
-        world.run_system_once(spawn_cast_effects).unwrap();
-
-        let mut rocks = world.query::<(&Transform, &SkillProjectile, &ProjectileLaunch)>();
-        let (from, rock, begins) = rocks.single(world).unwrap();
-        assert_eq!(from.translation, Vec3::new(-10.0, 100.0, 50.0));
-        assert_eq!(rock.to, Vec3::new(-10.0, 0.0, 50.0));
-        assert_eq!(begins.0.duration().as_millis(), 800);
-
-        let mut effects = world.query::<(&Transform, &DelayedEffect)>();
-        let effects = effects.iter(world).map(|(at, effect)| {
-            let begins = (effect.timer.duration().as_secs_f32() * 1000.0).round() as u32;
-            (begins, at.translation.round())
-        });
-        let dust = (700, Vec3::new(8.0, 5.0, 50.0));
-        let burst = (1300, Vec3::new(-10.0, 0.0, 50.0));
-        let mut effects: Vec<_> = effects.collect();
-        effects.sort_by_key(|(begins, _)| *begins);
-        assert_eq!(effects, [dust, burst]);
-        assert_eq!(world.query::<&DelayedSound>().iter(world).count(), 1);
+        assert_eq!(flies("AT_MOV_1TAR"), 0.4);
+        assert_eq!(flies("AT_TARGET"), 0.0);
     }
 
-    /// The emission's own authored speed wins over skilldata's, which is a
-    /// has-a-projectile flag (0 or 400 corpus-wide), not a speed. Real rows:
-    /// Soul Cut Blade authors 300 against skilldata's 400, a bow arrow 500.
-    #[test]
-    fn an_emissions_own_authored_speed_wins() {
-        assert_eq!(projectile_speed(300.0, Some(400.0), 120.0), 300.0);
-        assert_eq!(projectile_speed(500.0, Some(400.0), 150.0), 500.0);
-        // no per-emission speed: skilldata's is better than nothing
-        assert_eq!(projectile_speed(0.0, Some(400.0), 120.0), 400.0);
-        // neither authored → the fixed presentation window
-        assert!((projectile_speed(0.0, None, 120.0) - 120.0 / PROJECTILE_FLIGHT_SECS).abs() < 1e-3);
-        // a zero skilldata speed is "no projectile speed", not "instant"
-        assert!((projectile_speed(0.0, Some(0.0), 35.0) - 100.0).abs() < 1e-3);
+    /// A bare swing for the queue tests.
+    fn skill(owner: Entity, skill_id: u32) -> SkillSwing {
+        OnlineSwingSpec::default().by(owner, skill_id, None)
     }
 
-    /// Soul Cut Blade's blade force: authored 300 u/s over its authored
-    /// 120-unit range is a 0.4 s flight. Flying it at skilldata's 400 made it
-    /// 0.3 s — a third too fast — which is what the speed report was about.
-    #[test]
-    fn the_blade_force_flight_matches_its_authored_speed() {
-        let range = 120.0;
-        let flight = range / projectile_speed(300.0, Some(400.0), range);
-        assert!((flight - 0.4).abs() < 1e-3, "{flight}");
-    }
-
-    /// The arc apex follows the projectile's REAL flight time, so a slow long
-    /// lob arcs higher than a fast short one instead of both getting the apex
-    /// the old fixed-window constant baked in.
-    #[test]
-    fn arc_apex_scales_with_actual_flight_time() {
-        // the old constant was PROJECTILE_FLIGHT_SECS / 4, so a 0.35 s flight
-        // must still land on exactly the previously calibrated value
-        assert!((arc_apex(60.0, PROJECTILE_FLIGHT_SECS) - 60.0 * 0.35 / 4.0).abs() < 1e-4);
-        // twice the flight time, twice the apex
-        assert!((arc_apex(60.0, 0.7) - 2.0 * arc_apex(60.0, 0.35)).abs() < 1e-4);
-    }
-
-    /// A bare queued skill swing for the queue tests.
-    fn skill(owner: Entity, skill_id: u32) -> PendingSwing {
-        PendingSwing::Skill(Box::new(queued_swing(owner, skill_id)))
-    }
-
-    /// The skill id of a released queue entry, for the ordering assertions.
-    fn skill_id_of(swing: &PendingSwing) -> Option<u32> {
-        match swing {
-            PendingSwing::Skill(s) => s.skill_id,
-            PendingSwing::Attack(_) => None,
-        }
-    }
-
-    /// A bare swing for the queue tests — only `owner` is read there.
-    fn queued_swing(owner: Entity, skill_id: u32) -> SkillSwing {
-        SkillSwing {
-            owner,
-            skill_id: Some(skill_id),
-            codename: String::new(),
-            anim_group: None,
-            ready_anim_type: None,
-            wait_anim_type: None,
-            anim_type: None,
-            charge_secs: 0.0,
-            preparing_secs: 0.0,
-            flying_speed: None,
-            damage: None,
-            target: None,
-            popups: Vec::new(),
-            instance: None,
-        }
-    }
     /// A press inside the queue window is held until the cooldown ends, then
     /// handed back as an ordinary request; a newer press drops it.
     #[test]
@@ -2754,15 +1844,16 @@ mod tests {
         let mut running = RunningSwings::default();
         running.begin(
             caster,
+            Some(1),
             "SKILL_CH_SWORD_CHAIN_B".into(),
             timing_with_hits(0.0, &[0.266, 0.596, 1.198, 1.803]),
             2.433,
         );
 
         // the real wire arrivals: segments 2, 3 and 4 each take the next event
-        for (arrival, expected) in [(0.18, 1), (0.81, 2), (1.47, 3)] {
+        for (segment, arrival, expected) in [(2, 0.18, 1), (3, 0.81, 2), (4, 1.47, 3)] {
             let (_, at) = running
-                .claim_continuation(caster, "SKILL_CH_SWORD_CHAIN_B", 1, arrival)
+                .claim_continuation(caster, segment, "SKILL_CH_SWORD_CHAIN_B", 1, arrival)
                 .expect("a continuation of the running clip");
             assert_eq!(at, expected);
         }
@@ -2771,14 +1862,14 @@ mod tests {
         // never a fresh clip: failing here made the caller queue a new swing
         // and replay the whole 2433 ms combo.
         let (_, at) = running
-            .claim_continuation(caster, "SKILL_CH_SWORD_CHAIN_B", 1, 2.0)
+            .claim_continuation(caster, 5, "SKILL_CH_SWORD_CHAIN_B", 1, 2.0)
             .expect("a surplus segment still rides the running clip");
         assert_eq!(at, 3, "clamped to the clip's last hit event");
 
         // Once the clip has actually stopped, the same skill is a NEW cast and
         // must animate again.
         assert!(running
-            .claim_continuation(caster, "SKILL_CH_SWORD_CHAIN_B", 1, 2.5)
+            .claim_continuation(caster, 6, "SKILL_CH_SWORD_CHAIN_B", 1, 2.5)
             .is_none());
     }
 
@@ -2789,13 +1880,26 @@ mod tests {
         let mut running = RunningSwings::default();
         running.begin(
             caster,
+            Some(1),
             "SKILL_CH_SWORD_CHAIN_B".into(),
             timing_with_hits(0.0, &[0.266, 0.596]),
             1.0,
         );
         assert!(running
-            .claim_continuation(caster, "SKILL_CH_SWORD_GEOMGI_A", 1, 0.1)
+            .claim_continuation(caster, 2, "SKILL_CH_SWORD_GEOMGI_A", 1, 0.1)
             .is_none());
+    }
+
+    /// Nor is the same segment once more: an ordinary blow comes again before the last one
+    /// has played to its end, and has a clip of its own.
+    #[test]
+    fn the_same_blow_again_is_a_new_one() {
+        let archer = Entity::from_raw_u32(1).unwrap();
+        let mut running = RunningSwings::default();
+        let timing = timing_with_hits(0.0, &[0.4]);
+        running.begin(archer, Some(70), "SKILL_CH_BOW_BASE".into(), timing, 0.766);
+        let again = running.claim_continuation(archer, 70, "SKILL_CH_BOW_BASE", 1, 0.7);
+        assert!(again.is_none());
     }
 
     /// A finished clip must not swallow a later press of the same skill: the
@@ -2806,17 +1910,18 @@ mod tests {
         let mut running = RunningSwings::default();
         running.begin(
             caster,
+            Some(1),
             "SKILL_CH_SWORD_CHAIN_B".into(),
             timing_with_hits(0.0, &[0.266, 0.596]),
             0.9,
         );
         // still playing
         assert!(running
-            .claim_continuation(caster, "SKILL_CH_SWORD_CHAIN_B", 1, 0.5)
+            .claim_continuation(caster, 2, "SKILL_CH_SWORD_CHAIN_B", 1, 0.5)
             .is_some());
         // stopped
         assert!(running
-            .claim_continuation(caster, "SKILL_CH_SWORD_CHAIN_B", 1, 0.9)
+            .claim_continuation(caster, 3, "SKILL_CH_SWORD_CHAIN_B", 1, 0.9)
             .is_none());
     }
 
@@ -2826,8 +1931,8 @@ mod tests {
     fn a_clip_without_hit_events_is_not_continued() {
         let caster = Entity::from_raw_u32(1).unwrap();
         let mut running = RunningSwings::default();
-        running.begin(caster, "X".into(), timing_with_hits(0.0, &[]), 1.0);
-        assert!(running.claim_continuation(caster, "X", 1, 0.1).is_none());
+        running.begin(caster, Some(1), "X".into(), timing_with_hits(0.0, &[]), 1.0);
+        assert!(running.claim_continuation(caster, 2, "X", 1, 0.1).is_none());
     }
 
     /// A multi-hit segment consumes as many events as it carried, so the next
@@ -2838,13 +1943,14 @@ mod tests {
         let mut running = RunningSwings::default();
         running.begin(
             caster,
+            Some(1),
             "X".into(),
             timing_with_hits(0.0, &[0.1, 0.2, 0.3, 0.4, 0.5]),
             1.0,
         );
-        let (_, at) = running.claim_continuation(caster, "X", 2, 0.05).unwrap();
+        let (_, at) = running.claim_continuation(caster, 2, "X", 2, 0.05).unwrap();
         assert_eq!(at, 1);
-        let (_, at) = running.claim_continuation(caster, "X", 1, 0.15).unwrap();
+        let (_, at) = running.claim_continuation(caster, 3, "X", 1, 0.15).unwrap();
         assert_eq!(at, 3, "the two-hit segment took events 1 and 2");
     }
 
@@ -2855,14 +1961,14 @@ mod tests {
     fn the_queue_releases_when_the_body_is_free() {
         let caster = Entity::from_raw_u32(1).unwrap();
         let mut pending = PendingSwings::default();
-        assert!(pending.offer(skill(caster, 6), 0.0).is_none());
+        pending.offer(skill(caster, 6), 0.0);
 
         assert!(
             pending.drain_due(0.5, |_| false).is_empty(),
             "held while the body is playing something"
         );
         let released = pending.drain_due(1.0, |_| true);
-        assert_eq!(skill_id_of(released.first().expect("released")), Some(6));
+        assert_eq!(released.first().expect("released").skill_id, Some(6));
     }
 
     /// Only one swing per caster per frame — releasing two would stack the
@@ -2894,45 +2000,49 @@ mod tests {
         );
     }
 
-    /// A blow takes the place of the one before it, and waits only for a cast to end.
+    /// A blow takes the place of the one before it, and waits only for a cast to end. The same
+    /// skill once more waits for nothing, but a later part of it does.
     #[test]
-    fn a_blow_waits_for_a_cast_but_for_no_other_blow() {
+    fn a_swing_waits_for_the_cast_of_another_skill() {
         use crate::plugins::player::{ClipPriority, OneShotAttack};
 
         let mut app = App::new();
         app.init_resource::<Time>()
             .init_resource::<PendingSwings>()
+            .init_resource::<RunningSwings>()
             .add_message::<SkillSwing>()
-            .add_message::<AttackSwing>()
             .add_systems(Update, advance_pending_swings);
         let body = app.world_mut().spawn_empty().id();
         let owner = app.world_mut().spawn_empty().add_child(body).id();
+        let mut running = app.world_mut().resource_mut::<RunningSwings>();
+        let timing = timing_with_hits(0.0, &[]);
+        running.begin(owner, Some(7), "BITE".into(), timing, 1.0);
 
-        // The blows that go out, by whether they waited, while the body plays a clip of
-        // that rank and the server tells of one more blow, or of none.
-        let mut go_out = |playing: ClipPriority, one_more: bool| {
+        // The swings that go out, by whether they waited, while the body plays a clip of
+        // that rank and the server tells of one more, or of none.
+        let mut go_out = |playing: ClipPriority, one_more: Option<(&str, u32)>| {
             let world = app.world_mut();
             world.entity_mut(body).insert(OneShotAttack(playing));
-            if one_more {
-                let blow = AttackSwing {
-                    owner,
-                    skill: None,
-                    popups: Vec::new(),
-                    replay_clip: true,
-                    waited: false,
+            if let Some((codename, skill_id)) = one_more {
+                let swing = SkillSwing {
+                    codename: codename.into(),
+                    ..skill(owner, skill_id)
                 };
-                let mut pending = world.resource_mut::<PendingSwings>();
-                pending.offer(PendingSwing::Attack(blow), 0.0);
+                world.resource_mut::<PendingSwings>().offer(swing, 0.0);
             }
             app.update();
-            let mut blows = app.world_mut().resource_mut::<Messages<AttackSwing>>();
-            blows.drain().map(|blow| blow.waited).collect::<Vec<_>>()
+            let mut swings = app.world_mut().resource_mut::<Messages<SkillSwing>>();
+            swings.drain().map(|swing| swing.waited).collect::<Vec<_>>()
         };
-        assert_eq!(go_out(ClipPriority::Action, true), [false]);
-        assert_eq!(go_out(ClipPriority::Reaction, true), [false]);
-        assert!(go_out(ClipPriority::Cast, true).is_empty());
-        assert!(go_out(ClipPriority::Cast, false).is_empty());
-        assert_eq!(go_out(ClipPriority::Action, false), [true]);
+        for (other, skill_id) in [("BLOW", 1), ("BITE", 8)] {
+            let other = Some((other, skill_id));
+            assert_eq!(go_out(ClipPriority::Action, other), [false]);
+            assert_eq!(go_out(ClipPriority::Reaction, other), [false]);
+            assert_eq!(go_out(ClipPriority::Cast, Some(("BITE", 7))), [false]);
+            assert!(go_out(ClipPriority::Cast, other).is_empty());
+            assert!(go_out(ClipPriority::Cast, None).is_empty());
+            assert_eq!(go_out(ClipPriority::Action, None), [true]);
+        }
     }
 
     /// Two casters never block each other — the queue is per body.
@@ -2944,7 +2054,7 @@ mod tests {
         pending.offer(skill(a, 6), 0.0);
         pending.offer(skill(b, 6), 0.0);
         // only `b` reports free; `a` stays held
-        let released = pending.drain_due(0.1, |owner| owner == b);
+        let released = pending.drain_due(0.1, |swing| swing.owner == b);
         assert_eq!(released.len(), 1);
     }
 
@@ -2981,6 +2091,10 @@ mod tests {
         fn cancels_for(refused: Action, predict: bool) -> usize {
             let mut app = App::new();
             app.init_resource::<PredictedCasts>()
+                .insert_resource(EquippedWeapon {
+                    blow: Some(7185),
+                    ..Default::default()
+                })
                 .add_message::<ActionRefused>()
                 .add_message::<CancelSwing>()
                 .add_systems(Update, retract_refused_casts);
@@ -3012,28 +2126,20 @@ mod tests {
             0,
             "a refused cast we never predicted must not touch the body"
         );
-        // A refused attack or pickup animates nothing through this path, so it
-        // must never reach for the body either.
+        // A refused attack goes the same way with the blow of the weapon.
+        let attack = Action::Attack(Entity::from_raw_u32(1).unwrap());
         assert_eq!(
-            cancels_for(Action::Attack(Entity::from_raw_u32(1).unwrap()), true),
-            0,
-            "only casts are retracted here"
+            [true, false].map(|predict| cancels_for(attack, predict)),
+            [1, 0]
         );
-    }
-
-    /// The auto-attack slot is independent of the skill map, and only the
-    /// opening swing is ever suppressed — the rest of the loop stays
-    /// server-timed so its cadence cannot drift.
-    #[test]
-    fn only_the_opening_auto_attack_swing_is_suppressed() {
-        let mut predicted = PredictedCasts::default();
-        predicted.record_auto_attack(100.0);
-        assert!(predicted.claim_auto_attack_echo(100.1));
-        assert!(!predicted.claim_auto_attack_echo(100.2));
-        // and it does not collide with a skill prediction
-        predicted.record(7185, 100.0);
-        assert!(!predicted.claim_auto_attack_echo(100.1));
-        assert!(predicted.claim_echo(7185, 100.1));
+        // A refused pickup animates nothing through this path, so it
+        // must never reach for the body either.
+        let pickup = Action::Pickup(Entity::from_raw_u32(1).unwrap());
+        assert_eq!(
+            cancels_for(pickup, true),
+            0,
+            "only swings are retracted here"
+        );
     }
 
     /// Real chain rows from the user's `skilldata_5000.txt`:
@@ -3068,56 +2174,6 @@ mod tests {
         assert!((segment_secs(&chain_row("7229", "0", "0", "1188")) - 1.188).abs() < 1e-6);
     }
 
-    /// The Skills test-scene geometry (character → dummy).
-    const FROM: Vec3 = Vec3::new(40.0, 0.0, 0.0);
-    const TO: Vec3 = Vec3::new(85.0, 0.0, 15.0);
-
-    fn shot_dir() -> Vec3 {
-        (TO - FROM).normalize()
-    }
-
-    #[test]
-    fn shot_rotation_maps_plus_z_onto_shot_dir() {
-        let rotated = shot_rotation(FROM, TO) * Vec3::Z;
-        assert!(rotated.abs_diff_eq(shot_dir(), 1e-6), "{rotated:?}");
-        // azimuth of the scene shot: atan2(45, 15) ≈ 71.6°
-        assert!((45.0f32.atan2(15.0).to_degrees() - 71.565).abs() < 0.01);
-    }
-
-    #[test]
-    fn model_shot_rotation_maps_minus_z_onto_shot_dir() {
-        let rotated = model_shot_rotation(FROM, TO) * Vec3::NEG_Z;
-        assert!(rotated.abs_diff_eq(shot_dir(), 1e-6), "{rotated:?}");
-    }
-
-    #[test]
-    fn pitched_shot_rotation_maps_plus_z_onto_full_dir() {
-        // an arc tangent: the horizontal shot direction plus climb
-        let dir = (shot_dir() + Vec3::Y * 0.6).normalize();
-        let rotated = pitched_shot_rotation(dir) * Vec3::Z;
-        assert!(rotated.abs_diff_eq(dir, 1e-6), "{rotated:?}");
-        // level input degenerates to the yaw-only shot_rotation
-        let level = pitched_shot_rotation(shot_dir()) * Vec3::Z;
-        assert!(level.abs_diff_eq(shot_dir(), 1e-6), "{level:?}");
-    }
-
-    #[test]
-    fn riding_child_keeps_the_arrow_model_frame_at_authored_scale() {
-        // arrow: model frame + mirror·scale; child: counter-scale only —
-        // arrow-attached effects live in the ARROW's frame (playtest: a
-        // half-turn onto the flight direction read 180° flipped).
-        let arrow = Mat3::from_quat(model_shot_rotation(FROM, TO))
-            * Mat3::from_diagonal(SRO_MIRROR * ARROW_SCALE);
-        let child = Mat3::from_diagonal(Vec3::splat(1.0 / ARROW_SCALE));
-        let expected =
-            Mat3::from_quat(model_shot_rotation(FROM, TO)) * Mat3::from_diagonal(SRO_MIRROR);
-        assert!(
-            (arrow * child).abs_diff_eq(expected, 1e-5),
-            "{:?} vs {expected:?}",
-            arrow * child
-        );
-    }
-
     /// 0x3077's per-entry record is UNVERIFIED (the only capture has both
     /// lists empty), so a replayed remaining time is clamped to the skill's
     /// own `Action_ReuseDelay` — a wrong unit can then cost at most one full
@@ -3133,9 +2189,9 @@ mod tests {
         assert_eq!(replay_remaining_ms(0, 3_000), 0);
     }
 
-    /// The swing of `BITE_CLON`, a copy of `BITE` with times of its own. `BITE` has these
-    /// clips: ready, wait, shot.
-    fn copied_swing(clips: [&str; 3]) -> OnlineSwingSpec {
+    /// How `BITE_CLON` looks, a copy of `BITE` with times of its own, on this tab of the skill
+    /// window. `BITE` has these clips, ready, wait and shot, and an effect in this phase.
+    fn look_of_copy(clips: [&str; 3], tab: &str, phase: &str) -> Option<OnlineSwingSpec> {
         let row = |code: &str, original: &str, casting: &str| {
             let mut row = vec![String::from("0"); 119];
             row[3] = code.into();
@@ -3143,6 +2199,7 @@ mod tests {
             row[6] = original.into();
             row[11] = "200".into();
             row[12] = casting.into();
+            row[57] = tab.into();
             skill_row(row)
         };
         let bite = (3, row("BITE", "0", "500"));
@@ -3152,9 +2209,46 @@ mod tests {
         aniset[0] = "1";
         aniset[2] = "BITE";
         aniset[7..10].copy_from_slice(&clips);
-        let sheet = format!("#section\tskillaniset2\n{}", aniset.join("\t"));
+        let mut effect = [""; 28];
+        [effect[1], effect[2], effect[18]] = ["BITE", phase, "bite.efp"];
+        let sheet = format!(
+            "#section\tskillaniset2\n{}\n#section\tskilleffectset\n{}",
+            aniset.join("\t"),
+            effect.join("\t")
+        );
         let effects = ClientSkillEffects::from_table(parse_skilleffect(&sheet).unwrap());
-        resolve_online_swing(4, &skills, &effects).unwrap()
+        resolve_online_swing(4, &skills, &effects)
+    }
+
+    /// The swing of a copy in the skill window.
+    fn copied_swing(clips: [&str; 3]) -> OnlineSwingSpec {
+        look_of_copy(clips, "0", "ACT_L").unwrap()
+    }
+
+    /// What strikes and stays out of the skill window is an ordinary blow, with any of its
+    /// clips. The skills of a harp strike as well.
+    #[test]
+    fn an_ordinary_blow_does_nothing_but_strike() {
+        let blow = |clips, tab| look_of_copy(clips, tab, "SHOT").unwrap().blow;
+        assert!(blow(["none", "none", "ANI_ATTACK1,ANI_ATTACK2"], "255"));
+        assert!(!blow(["none", "none", "ANI_ATTACK1"], "3"));
+        assert!(!blow(["ANI_READY01", "none", "ANI_ATTACK1"], "255"));
+        assert!(!blow(["none", "none", "ANI_SKILL_1"], "255"));
+
+        let clips = (0..64).filter_map(|_| {
+            let clips = ["none", "none", "ANI_ATTACK1,ANI_ATTACK2"];
+            look_of_copy(clips, "255", "SHOT").unwrap().anim_type
+        });
+        let clips: std::collections::BTreeSet<u32> = clips.collect();
+        assert_eq!(Vec::from_iter(clips), [2, 5]);
+    }
+
+    /// A tower has no clip, but what it shoots flies. What only lasts is no swing.
+    #[test]
+    fn a_shot_without_a_clip_is_a_swing_too() {
+        let none = ["none"; 3];
+        assert!(look_of_copy(none, "255", "SHOT").is_some());
+        assert!(look_of_copy(none, "255", "ACT_L").is_none());
     }
 
     /// `skilleffect.txt` has nothing under the name of a copy, so it is shown as its original
@@ -3167,7 +2261,8 @@ mod tests {
         assert_eq!((swing.charge_secs, swing.preparing_secs), (0.9, 0.2));
     }
 
-    /// A shot with no clip before it starts at once, for the wind-up is in the shot.
+    /// A shot starts at once, or when the clip before it is over. Only one that has to wait
+    /// is held back for the casting time.
     #[test]
     fn only_a_clip_before_the_shot_holds_it_back() {
         let wind_up = |clips| {
@@ -3175,7 +2270,7 @@ mod tests {
             (swing.charge_secs, swing.preparing_secs)
         };
         assert_eq!(wind_up(["none", "none", "ANI_ATTACK2"]), (0.0, 0.0));
-        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.9, 0.2));
+        assert_eq!(wind_up(["ANI_READY01", "none", "ANI_ATTACK2"]), (0.2, 0.2));
         assert_eq!(wind_up(["none", "ANI_WAIT01", "ANI_ATTACK2"]), (0.9, 0.2));
     }
 
@@ -3183,6 +2278,7 @@ mod tests {
     fn cast_app<const N: usize>(rows: [Vec<String>; N]) -> App {
         let rows = (1..).zip(rows).map(|(id, row)| (id, skill_row(row)));
         let mut app = App::new();
+        at_peace(&mut app);
         app.insert_resource(crate::plugins::textdata::Tables {
             skill_data: ClientSkillData::from_rows(rows),
             ..Default::default()
@@ -3199,7 +2295,6 @@ mod tests {
         .init_resource::<PredictedCasts>()
         .init_resource::<QueuedPress>()
         .init_resource::<NetworkEntities>()
-        .init_resource::<GuildRoster>()
         .init_resource::<ButtonInput<KeyCode>>()
         .add_message::<CastRequest>()
         .add_message::<SkillSwing>()
