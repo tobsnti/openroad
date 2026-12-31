@@ -302,7 +302,7 @@ impl Field {
 }
 
 /// What the admin socket answers to `command`.
-fn ask(socket: &str, command: &str) -> Result<Value, String> {
+pub(crate) fn ask(socket: &str, command: &str) -> Result<Value, String> {
     let link = UnixStream::connect(socket).map_err(|e| format!("{socket}: {e}"))?;
     let mut answer = String::new();
     writeln!(&link, "{command}")
