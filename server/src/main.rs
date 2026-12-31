@@ -1308,7 +1308,7 @@ mod tests {
 
     #[test]
     fn an_account_names_up_to_four_characters_of_its_own() {
-        let entry = |name| {
+        let entry = |name: &str| {
             serde_json::json!({ "name": name, "ref": 1907, "level": 1, "exp": 0,
             "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 })
         };
