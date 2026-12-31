@@ -7,6 +7,7 @@ Bots that log in to a server **on this machine** through the real protocol and s
 2. Agent: `AgentLoginRequest`, character list, `Join` of the first character, `GameReady` after the world arrived.
 3. If its account has a `probe` in the world file, it sends those frames once (see **Probe**).
 4. In the world, every beat (`beat_ms`, each varied by a third) it draws one action from the scene: stand, walk to a random spot within the radius, sit or stand up, say a line, play an emote.
+5. A bot that sent nothing for 5 s sends a heartbeat (`0x2002`), as the client does: the server ends a connection that is silent for 60 s.
 
 The handshake, the framing and the checksums are `sro_net`'s client role (the same code as the client); nothing is encrypted or checksummed here by hand. A bot refuses every address that is not a loopback address.
 
