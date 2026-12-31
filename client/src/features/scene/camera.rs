@@ -11,6 +11,7 @@ use sro_formats::scene_script::{Step, View};
 use super::{here, Cue, Over, Playing, Tell};
 use crate::plugins::camera::told::CameraTold;
 use crate::plugins::camera::CameraRig;
+use crate::plugins::config::ClientConfig;
 use crate::plugins::world_origin::WorldOrigin;
 
 pub(super) fn plugin(app: &mut App) {
@@ -68,6 +69,7 @@ impl Shake {
 
 fn direct(
     time: Res<Time>,
+    config: Res<ClientConfig>,
     origin: Res<WorldOrigin>,
     mut cues: MessageReader<Cue>,
     mut director: ResMut<Director>,
@@ -115,7 +117,8 @@ fn direct(
 
     let mut off = Vec2::ZERO;
     if let Some(shake) = &mut director.shake {
-        if shake.pass(secs, || rand::rng().random_range(-1.0..=1.0)) {
+        let share = config.input.camera_shake.share();
+        if shake.pass(secs, || share * rand::rng().random_range(-1.0..=1.0)) {
             off = shake.off;
         } else {
             director.shake = None;

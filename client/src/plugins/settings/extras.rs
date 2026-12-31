@@ -19,6 +19,7 @@ use bevy::prelude::*;
 
 use crate::plugins::config::audio::InBackground;
 use crate::plugins::config::graphics::{EdgeSmoothing, FoliageMode, RenderScale};
+use crate::plugins::config::input::CameraShake;
 use crate::plugins::config::ClientConfig;
 
 use super::options::GameOptions;
@@ -68,6 +69,8 @@ pub enum Extra {
     CameraInvertY,
     /// `input.camera_farthest` in world units.
     CameraFarthest,
+    /// `input.camera_shake`, kept as a number: 0 off, 1 weak, 2 full.
+    CameraShake,
     /// `audio.in_background`, kept as a number: 0 full, 1 quiet, 2 mute.
     SoundInBackground,
     /// `audio.call_sounds`: the sound of a whisper, and calls heard in the
@@ -76,7 +79,7 @@ pub enum Extra {
 }
 
 impl Extra {
-    pub const ALL: [Extra; 17] = [
+    pub const ALL: [Extra; 18] = [
         Extra::CautionPercent,
         Extra::CautionSound,
         Extra::RenderScale,
@@ -92,6 +95,7 @@ impl Extra {
         Extra::CameraSensitivity,
         Extra::CameraInvertY,
         Extra::CameraFarthest,
+        Extra::CameraShake,
         Extra::SoundInBackground,
         Extra::CallSounds,
     ];
@@ -114,6 +118,7 @@ impl Extra {
             Extra::CameraSensitivity => "input.camera_sensitivity",
             Extra::CameraInvertY => "input.camera_invert_y",
             Extra::CameraFarthest => "input.camera_farthest",
+            Extra::CameraShake => "input.camera_shake",
             Extra::SoundInBackground => "audio.in_background",
             Extra::CallSounds => "audio.call_sounds",
         }
@@ -148,7 +153,7 @@ impl Extra {
             Extra::CameraInvertY => &[0.0, 1.0],
             // from the original's end to ours (`config::input`)
             Extra::CameraFarthest => &[150.0, 200.0, 300.0, 400.0],
-            Extra::SoundInBackground => &[0.0, 1.0, 2.0],
+            Extra::CameraShake | Extra::SoundInBackground => &[0.0, 1.0, 2.0],
             Extra::CallSounds => &[0.0, 1.0],
         }
     }
@@ -172,6 +177,7 @@ impl Extra {
             | Extra::CameraSensitivity
             | Extra::CameraInvertY
             | Extra::CameraFarthest
+            | Extra::CameraShake
             | Extra::SoundInBackground
             | Extra::CallSounds => "",
         }
@@ -222,6 +228,11 @@ impl Extra {
             Extra::CameraSensitivity => config.input.camera_sensitivity,
             Extra::CameraInvertY => f32::from(u8::from(config.input.camera_invert_y)),
             Extra::CameraFarthest => config.input.camera_farthest,
+            Extra::CameraShake => match config.input.camera_shake {
+                CameraShake::Off => 0.0,
+                CameraShake::Weak => 1.0,
+                CameraShake::Full => 2.0,
+            },
             Extra::SoundInBackground => match config.audio.in_background {
                 InBackground::Full => 0.0,
                 InBackground::Quiet => 1.0,
@@ -261,6 +272,13 @@ impl Extra {
             Extra::CameraSensitivity => config.input.camera_sensitivity = value,
             Extra::CameraInvertY => config.input.camera_invert_y = value > 0.0,
             Extra::CameraFarthest => config.input.camera_farthest = value,
+            Extra::CameraShake => {
+                config.input.camera_shake = match value as usize {
+                    0 => CameraShake::Off,
+                    1 => CameraShake::Weak,
+                    _ => CameraShake::Full,
+                }
+            }
             Extra::SoundInBackground => {
                 config.audio.in_background = match value as usize {
                     0 => InBackground::Full,

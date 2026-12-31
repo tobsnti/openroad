@@ -7,6 +7,7 @@ use rand::Rng;
 
 use super::PlayerCamera;
 use crate::assets::textdata::skilleffect::Shake;
+use crate::plugins::config::ClientConfig;
 
 /// How long a shake is, in seconds.
 const LASTS: f32 = 0.5;
@@ -70,10 +71,12 @@ pub(super) fn rest(mut cameras: Query<(&mut Transform, &Shaking), With<PlayerCam
 /// that begin together the strongest counts.
 pub(super) fn shake(
     time: Res<Time>,
+    config: Res<ClientConfig>,
     mut waiting: Query<(Entity, &mut DelayedShake)>,
     mut cameras: Query<(&mut Transform, &mut Shaking), With<PlayerCamera>>,
     mut commands: Commands,
 ) {
+    let share = config.input.camera_shake.share();
     let mut begins = None;
     for (entity, mut waits) in &mut waiting {
         if waits.timer.tick(time.delta()).is_finished() {
@@ -85,7 +88,9 @@ pub(super) fn shake(
         if let Some(shake) = begins {
             shaking.now = Some((shake, 0.0));
         }
-        shaking.pass(time.delta_secs(), || rand::rng().random_range(-1.0..=1.0));
+        shaking.pass(time.delta_secs(), || {
+            share * rand::rng().random_range(-1.0..=1.0)
+        });
         if shaking.off != Vec3::ZERO {
             at.translation += shaking.off;
         }
@@ -99,6 +104,8 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::plugins::camera::tests::test_config;
+    use crate::plugins::config::input::CameraShake;
 
     #[test]
     fn a_shake_dies_down_in_half_a_second() {
@@ -122,6 +129,7 @@ mod tests {
     fn the_strongest_of_the_shakes_that_begin_together_counts() {
         let mut world = World::new();
         world.init_resource::<Time>();
+        world.insert_resource(test_config());
         let place = Transform::from_xyz(3.0, 40.0, -7.0);
         let camera = world.spawn((PlayerCamera, place)).id();
         let [caster, gone] = [(); 2].map(|()| world.spawn_empty().id());
@@ -150,5 +158,21 @@ mod tests {
         let (now, off) = pass(500);
         assert_eq!(now, None);
         assert!(off < 0.001, "it is {off} off");
+    }
+
+    #[test]
+    fn the_view_stands_still_with_the_shaking_off() {
+        let mut world = World::new();
+        world.init_resource::<Time>();
+        let mut config = test_config();
+        config.input.camera_shake = CameraShake::Off;
+        world.insert_resource(config);
+        let camera = world.spawn((PlayerCamera, Transform::default())).id();
+        world.get_mut::<Shaking>(camera).unwrap().now = Some((Shake::Strongest, 0.0));
+        let mut time = world.resource_mut::<Time>();
+        time.advance_by(Duration::from_millis(100));
+        world.run_system_once(shake).unwrap();
+        let at = world.get::<Transform>(camera).unwrap();
+        assert_eq!(at.translation, Vec3::ZERO);
     }
 }

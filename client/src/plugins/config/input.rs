@@ -26,6 +26,29 @@ pub enum MouseScheme {
     Vanilla,
 }
 
+/// How far the view goes when a blow, a skill or a scene shakes it.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraShake {
+    Off,
+    /// Half as far: a hard blow is still felt.
+    Weak,
+    /// As far as in the original, which has no such choice.
+    #[default]
+    Full,
+}
+
+impl CameraShake {
+    /// The share of the original's reach.
+    pub fn share(self) -> f32 {
+        match self {
+            CameraShake::Off => 0.0,
+            CameraShake::Weak => 0.5,
+            CameraShake::Full => 1.0,
+        }
+    }
+}
+
 /// Input behaviour knobs.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(default)]
@@ -43,6 +66,8 @@ pub struct InputSettings {
     /// A style key: the original ends at 150 [F OpenVSRO, e404152d5]. 400 is
     /// ours, to see a whole siege or a large monster at once.
     pub camera_farthest: f32,
+    /// See [`CameraShake`].
+    pub camera_shake: CameraShake,
 }
 
 impl Default for InputSettings {
@@ -52,6 +77,7 @@ impl Default for InputSettings {
             camera_sensitivity: 1.0,
             camera_invert_y: false,
             camera_farthest: 400.0,
+            camera_shake: CameraShake::default(),
         }
     }
 }

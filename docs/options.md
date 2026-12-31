@@ -208,5 +208,6 @@ Cancel puts it back.
 | HP and MP warnings | One level for both, which the player steps from off to 50 % | The original's level is not in its data | `options_game.rs` |
 | Mouse | `zoom_orbit` by default; the original's pair only with `vanilla` | The scheme our gameplay code is built around | `config/input.rs` |
 | Camera | The wheel goes out to 400 by default, the original's to 150; the player steps it, the speed and the direction of the drag | To see a siege or a large monster at once; the `original` style has the 150 | `config/input.rs` |
+| Camera shake | Full as in the original; the player can halve it or switch it off | A shaking view makes some people sick | `config/input.rs` |
 | View tab | The mode's title and the original's two lines of description, not its caption markup; the whole row is the click target | No renderer for the caption markup; target size (WCAG 2.2 AA) | `options_camera.rs` |
 | Window positions | Right and top, in `user_settings.yaml`; the original keeps left and top in `wndpos.dat`. A window keeps its title bar on the screen. | Our windows stand by right and top, so the round trip is exact; we write no file of the original. A title bar off the screen cannot be dragged back. | `settings/window_positions.rs`, `hud/window_positions.rs` |

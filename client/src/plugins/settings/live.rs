@@ -345,7 +345,8 @@ pub const SETTINGS_AUDIT: &[SettingsGroup] = &[
         note: "camera::mouse_camera_roles reads config.input.mouse_scheme from \
                Res<ClientConfig> in the scroll/drag systems themselves, so a \
                change lands on the next frame with no apply system needed; the \
-               camera_* values are read the same way in follow_player_camera",
+               camera_* values are read the same way in follow_player_camera, \
+               camera_shake where the view shakes",
     },
     SettingsGroup {
         field: "fonts",

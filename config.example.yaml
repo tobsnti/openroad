@@ -872,6 +872,9 @@ input:
   # How far the wheel lets it go, in world units: 400 (modern) or the original's
   # 150. A style key.
   # camera_farthest: 400.0
+  # How far blows, skills and scenes shake the view: off | weak (half) | full (the
+  # original's).
+  camera_shake: full
 
 # fonts:
   # Which face the HUD draws with. A style key.
