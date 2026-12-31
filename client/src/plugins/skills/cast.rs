@@ -491,8 +491,29 @@ impl SkillSwingTimings {
 /// that never happened — which is exactly what a precondition-gated skill
 /// (one needing a knocked-down target, say) looked like: a phantom swing, then
 /// nothing. Consumed by `player::cancel_swings`.
+///
+/// Written as well when a cast comes to nothing on the way ([`BrokenCasts`]).
 #[derive(Message)]
 pub struct CancelSwing(pub Entity);
+
+/// Stops the swing of a cast that the server broke off (0xB071 `02`), say because its target
+/// died: the clip blends out within 0.2 s, what the caster held of the skill goes, and what was
+/// yet to come of it does not `[F OpenVSRO, e404152d5]`.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct BrokenCasts<'w> {
+    pending: ResMut<'w, PendingSwings>,
+    running: ResMut<'w, RunningSwings>,
+    cancels: MessageWriter<'w, CancelSwing>,
+}
+
+impl BrokenCasts<'_> {
+    /// Stops the cast `instance` of `skill_id`, but nothing else that the caster does by now.
+    pub fn stop(&mut self, instance: u32, caster: Entity, skill_id: u32, now: f64) {
+        if !self.pending.forget(instance) && self.running.breaks_off(caster, skill_id, now) {
+            self.cancels.write(CancelSwing(caster));
+        }
+    }
+}
 
 /// Server-driven swings waiting for the caster's current cast to finish.
 ///
@@ -552,6 +573,17 @@ impl PendingSwings {
         queue
             .queued
             .push_back((swing, now + MAX_SWING_QUEUE_LAG_SECS));
+    }
+
+    /// Drops the swing of the cast `instance` if it still waits, and says whether it did.
+    fn forget(&mut self, instance: u32) -> bool {
+        self.casters.values_mut().any(|queue| {
+            let waiting = queue.queued.len();
+            queue
+                .queued
+                .retain(|(swing, _)| swing.instance != Some(instance));
+            queue.queued.len() < waiting
+        })
     }
 
     /// Take the swings that may begin (`is_free`), plus any that
@@ -713,6 +745,18 @@ impl RunningSwings {
         self.0.get(&swing.owner).is_some_and(|running| {
             running.codename == swing.codename && swing.skill_id <= running.segment
         })
+    }
+
+    /// Forgets the clip of `owner` if it still plays `skill_id`, and says whether it did.
+    fn breaks_off(&mut self, owner: Entity, skill_id: u32, now: f64) -> bool {
+        let plays = self
+            .0
+            .get(&owner)
+            .is_some_and(|running| running.segment == Some(skill_id) && now < running.ends_at);
+        if plays {
+            self.0.remove(&owner);
+        }
+        plays
     }
 
     /// Claim `hits` hit events for a continuation of `codename` on `owner`,
@@ -2092,6 +2136,45 @@ mod tests {
             released, MAX_CHAIN_STEPS as usize,
             "only the bounded queue's worth is ever replayed"
         );
+    }
+
+    /// The server breaks off a cast, and what its caster did before or does by now goes on.
+    #[test]
+    fn a_broken_cast_stops_only_its_own_swing() {
+        let mut world = World::new();
+        world.init_resource::<PendingSwings>();
+        world.init_resource::<RunningSwings>();
+        world.init_resource::<Messages<CancelSwing>>();
+        let caster = world.spawn_empty().id();
+        let (timing, name) = (timing_with_hits(0.0, &[]), "SPELL".to_owned());
+        let mut running = world.resource_mut::<RunningSwings>();
+        running.begin(caster, Some(7), name, timing, 2.0);
+        let waits = SkillSwing {
+            instance: Some(2),
+            ..OnlineSwingSpec::default().by(caster, 7, None)
+        };
+        let mut pending = world.resource_mut::<PendingSwings>();
+        pending.offer(waits, 0.0);
+
+        let mut stops = |instance, skill_id, now| {
+            let breaks =
+                move |mut broken: BrokenCasts| broken.stop(instance, caster, skill_id, now);
+            world.run_system_once(breaks).unwrap();
+            let stopped = world
+                .resource_mut::<Messages<CancelSwing>>()
+                .drain()
+                .count();
+            let waiting = world.resource::<PendingSwings>().casters[&caster]
+                .queued
+                .len();
+            (stopped, waiting)
+        };
+        assert_eq!(stops(1, 6, 0.5), (0, 1));
+        assert_eq!(stops(1, 7, 2.5), (0, 1));
+        // The one that still waits for the body never begins.
+        assert_eq!(stops(2, 7, 0.5), (0, 0));
+        assert_eq!(stops(1, 7, 0.5), (1, 0));
+        assert_eq!(stops(1, 7, 0.5), (0, 0));
     }
 
     /// A refusal retracts the swing it refused — and ONLY that one.
