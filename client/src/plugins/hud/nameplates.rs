@@ -241,7 +241,7 @@ struct Label {
     rank: f32,
     /// The point in the world it hangs at.
     head: Vec3,
-    /// In pixels of the viewport.
+    /// In UI pixels (`sro_ui::screen`).
     at: Vec2,
     name: String,
     color: Color,
@@ -284,6 +284,7 @@ pub struct NameplateInput<'w, 's> {
     tables: Res<'w, Tables>,
     foes: Foes<'w, 's>,
     entities: Res<'w, NetworkEntities>,
+    screen: UiScreen<'w, 's>,
 }
 
 /// The texts of a plate besides the name. The filters keep them apart from the
@@ -698,10 +699,12 @@ pub fn update_nameplates(
     let cam_pos = cam_gt.translation();
     let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
 
-    // World head point → viewport px, or None if behind the camera or off-screen.
+    // World head point → UI px, or None if behind the camera or off-screen
+    // (checked in viewport px).
     let project = |world: Vec3| -> Option<Vec2> {
         let px = camera.world_to_viewport(cam_gt, world).ok()?;
-        (px.x >= 0.0 && px.x <= viewport.x && px.y >= 0.0 && px.y <= viewport.y).then_some(px)
+        (px.x >= 0.0 && px.x <= viewport.x && px.y >= 0.0 && px.y <= viewport.y)
+            .then(|| input.screen.ui(px))
     };
 
     // Line-of-sight test against the static world (terrain, buildings, walls).
