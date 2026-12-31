@@ -21,12 +21,6 @@ region_camera:
     shot: { point: [ 150.0, -10.0, 642.0 ], pitch: -0.01, yaw: 1.8, distance: 30.0 }
   - secs: 5.0
     shot: { point: [ 165.2, -33.9, 640.3 ], pitch: 0.62, yaw: 2.53, distance: 30.0 }
-create_camera_transforms:
-  - frame: 0.0
-    rx: 81.0
-    rz: 105.0
-    offset: [ 56.0, -12.0, 697.6 ]
-    rotation: [ -0.1, 0.1415, 0.0 ]
 # The map table, the lizard on it and the two idols: place and turn [F original client, 1.188].
 # `look_at` is where the camera looks when the idol is chosen.
 region_props:

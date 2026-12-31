@@ -2,6 +2,7 @@ use std::f32::consts::PI;
 use std::time::Duration;
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
 use bevy::image::ImageLoaderSettings;
 use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
@@ -10,6 +11,7 @@ use bevy_asset_loader::prelude::{ConfigureLoadingState, LoadingStateAppExt, Load
 
 use crate::assets::m::block_splat_material::TerrainAmbientRatioPlugin;
 use crate::assets::m::block_splat_material::TerrainBlockSplatMaterial;
+use crate::plugins::camera::CameraLayers;
 use crate::plugins::config::graphics::TerrainPipeline;
 use crate::plugins::map::assets::{MapsAssets, TileAssets};
 use crate::plugins::map::objects::*;
@@ -384,6 +386,8 @@ pub fn setup_lighting(
         Transform::from_rotation(Quat::from_rotation_x(-PI / 4.)),
         crate::plugins::environment::sun_visibility(render_mode),
         crate::plugins::environment::Sun,
+        // it shines on the character of the creation as on the world
+        RenderLayers::from_layers(&[CameraLayers::Main.into(), CameraLayers::Creation.into()]),
         Name::from("Sun"),
     ));
 }
