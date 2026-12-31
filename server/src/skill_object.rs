@@ -14,6 +14,10 @@ pub(crate) fn register(r: &mut Registrar) {
     r.state::<SkillObjects>();
 }
 
+/// How many steps pass before what does something to who comes near looks around it again,
+/// 0.3 s [F OpenVSRO, e404152d5].
+pub(crate) const LOOKS: u64 = 9;
+
 /// Those there are, by unique id.
 #[derive(Default)]
 struct SkillObjects(BTreeMap<u32, SkillObject>);
@@ -26,6 +30,10 @@ pub struct SkillObject {
     pub position: Position,
     /// The step it goes at.
     pub ends: u64,
+    /// The first step in which it strikes again, if it does ([`Buff::pulse_ms`]).
+    ///
+    /// [`Buff::pulse_ms`]: crate::refdata::Buff::pulse_ms
+    pub strikes_at: u64,
 }
 
 /// Its record in a spawn. The 0x54 is what the original writes [F OpenVSRO, e404152d5];
@@ -75,5 +83,9 @@ impl World {
 
     pub(crate) fn skill_object(&self, uid: u32) -> Option<&SkillObject> {
         self.state::<SkillObjects>().0.get(&uid)
+    }
+
+    pub(crate) fn skill_object_mut(&mut self, uid: u32) -> Option<&mut SkillObject> {
+        self.state_mut::<SkillObjects>().0.get_mut(&uid)
     }
 }

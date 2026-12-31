@@ -4,17 +4,15 @@
 //! Idea: what lies there is an object of the world, which clients see like any other
 //! ([`SkillObject`]). It looks around it every 0.3 s, gives its buff to who came in and
 //! takes it from who went out. When its time is up it goes, and the buff with it, and also
-//! when its caster is dead or has left the world [F OpenVSRO, e404152d5].
+//! when its caster is dead or has left the world. What strikes who comes near
+//! ([`Buff::pulse_ms`]) gives them nothing: a fight says what it does [F OpenVSRO, e404152d5].
 
 use super::cast::{all, end, give, place, Active};
 use crate::refdata::Buff;
-use crate::skill_object::SkillObject;
+use crate::skill_object::{SkillObject, LOOKS};
 use crate::tick::steps;
 use crate::walk::air_distance;
 use crate::world::World;
-
-/// How many steps pass before it looks around it again, 0.3 s.
-const LOOKS: u64 = 9;
 
 /// `buff` of the character `uid` lies where that one stands from here.
 pub(super) fn lay(world: &mut World, uid: u32, buff: &Buff) {
@@ -24,6 +22,7 @@ pub(super) fn lay(world: &mut World, uid: u32, buff: &Buff) {
         caster: uid,
         position: caster.character.position,
         ends: world.steps() + buff.dura_ms.map_or(0, steps),
+        strikes_at: 0,
     });
 }
 
@@ -40,9 +39,10 @@ pub(super) fn step(world: &mut World) {
         };
         let caster = world.player(object.caster);
         let over = object.ends <= now || caster.is_none_or(|p| p.character.hp == 0);
+        let gives = !over && buff.pulse_ms.is_none();
         let inside = world.players().filter(|(_, p)| {
             let far = air_distance(object.position, p.character.position);
-            !over && p.character.hp > 0 && far <= area.radius
+            gives && p.character.hp > 0 && far <= area.radius
         });
         let inside: Vec<u32> = inside.map(|(who, _)| who).collect();
         let of = Some((uid, 0));

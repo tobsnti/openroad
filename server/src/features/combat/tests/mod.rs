@@ -14,6 +14,7 @@ mod foes;
 mod kill;
 mod knockdown;
 mod leap;
+mod poisons;
 mod recovery;
 mod returns;
 mod revive;

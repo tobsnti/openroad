@@ -17,7 +17,7 @@ use crate::monster::Monster;
 use crate::refdata::Snare;
 use crate::registrar::Registrar;
 use crate::sight;
-use crate::skill_object::SkillObject;
+use crate::skill_object::{SkillObject, LOOKS};
 use crate::store::Position;
 use crate::tick::{steps, Stage};
 use crate::walk::air_distance;
@@ -27,9 +27,6 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, look);
     r.on_leave(leaves);
 }
-
-/// How many steps pass before a snare looks around it again, 0.3 s.
-const LOOKS: u64 = 9;
 
 /// How many times as far as it reaches a snare must be from every monster when it is laid
 /// [F OpenVSRO, e404152d5].
@@ -76,6 +73,7 @@ pub(super) fn lay(world: &mut World, uid: u32, item: u32) -> bool {
         caster: uid,
         position: player.character.position,
         ends: world.steps() + steps(snare.lasts_ms),
+        strikes_at: 0,
     });
     true
 }
