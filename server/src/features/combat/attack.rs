@@ -65,7 +65,7 @@ use crate::sight;
 use crate::store::Position;
 use crate::tick::Stage;
 use crate::values::{weapon, weapon_threat};
-use crate::walk::{apart, distance, in_world, on_one_floor, short_of, span, Point};
+use crate::walk::{ahead, apart, distance, in_world, on_one_floor, short_of, span, Point};
 use crate::world::{Reason, SessionId, World};
 
 pub(crate) fn register(r: &mut Registrar) {
@@ -921,7 +921,8 @@ pub(super) fn reached(
 }
 
 /// Whom an attack of `uid` takes in ([`target::taken_in`]) in `area` ([`covers`]) of `skill`,
-/// which it casts on `target`, nobody once that is dead. Another floor shelters them, a wall
+/// which it casts on `target`, nobody once that is dead, or [`AttackSkill::ahead`] as far as it
+/// reaches. Another floor shelters them, a wall
 /// does not: the original looks for one only on the way to the target, before the cast. A chain takes the nearest first. Otherwise the original goes
 /// by the cells of its map [F OpenVSRO, e404152d5], this server by their uids, so where
 /// more stand in the area than the skill hits, it may hit others.
@@ -935,11 +936,16 @@ fn around(
     let used = Some(skill.cast.skill);
     let (from, _) = target::at(world, uid).expect("an attacker is there");
     let own = blow::radius(world, uid);
-    let centre = target.map_or(Some(from), |t| Some(target::aim(world, uid, t, used)?.0));
+    let here = in_world(from);
+    let centre = match target {
+        Some(target) => target::aim(world, uid, target, used).map(|(at, _)| in_world(at)),
+        None if skill.ahead => Some(ahead(here, from.heading, skill.reach)),
+        None => Some(here),
+    };
     let Some(centre) = centre else {
         return Vec::new();
     };
-    let way = [from, centre].map(in_world);
+    let way = [here, centre];
     let around = target::known(world, uid, used).filter(|&(other, at, radius)| {
         Some(other) != target
             && on_one_floor(from, at)

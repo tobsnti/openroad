@@ -31,7 +31,7 @@ use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::{Death, Registrar};
 use crate::tick::{steps, Stage};
 use crate::values;
-use crate::walk::distance;
+use crate::walk::{distance, heading, in_world, radians};
 use crate::world::World;
 
 /// How near those of the party are that take a part of each hit [F OpenVSRO, e404152d5].
@@ -185,7 +185,8 @@ pub(super) fn drain(world: &mut World, by: u32, tolls: &[(u32, Toll)]) {
 
 /// Monster or companion `by` strikes `target` with `skill`, and who sees both is
 /// told (0xB070). The hits come along, or in a 0xB071 a casting time later (18
-/// of 18) [V capture, peer vSRO]. A curse comes with them ([`curse::lay`]).
+/// of 18) [V capture, peer vSRO]. A curse comes with them ([`curse::lay`]). For one that goes
+/// [`AttackSkill::ahead`], a monster turns to `target` now and looks that way until it lands.
 pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill) {
     let blow = Blow {
         by,
@@ -194,14 +195,17 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
         skill,
         instance: world.next_action(),
     };
+    let after = skill.follows(target);
+    let angle = after.is_none().then(|| turn(world, by, target));
     let at_once = skill.cast.casting_ms == 0;
     let (kind, tolls) = if at_once {
-        struck(world, by, target, &skill)
+        struck(world, by, after, &skill)
     } else {
         let at = world.steps() + steps(skill.cast.casting_ms);
         let landing = &mut world.state_mut::<Blows>().landing;
         landing.entry(at).or_default().push(blow);
-        (ActionKind::None, Vec::new())
+        let begins = angle.map_or(ActionKind::None, |angle| ActionKind::Ahead { angle });
+        (begins, Vec::new())
     };
     let update = ObjectActionUpdate::Success {
         unknown: SWING_WORD,
@@ -215,8 +219,18 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
     world.broadcast(&both, Packet::ObjectActionUpdate(update));
     if at_once {
         landed(world, by, &skill, tolls);
-        curse::lay(world, by, Some(target), &skill);
+        curse::lay(world, by, after, &skill);
     }
+}
+
+/// Monster `by` turns to where `target` stands: the way it looks then, in radians.
+fn turn(world: &mut World, by: u32, target: u32) -> f32 {
+    let [from, to] = [by, target].map(|uid| target::at(world, uid).map(|(at, _)| in_world(at)));
+    let way = from.zip(to).map_or(0, |(from, to)| heading(from, to));
+    if let Some(monster) = world.monster_mut(by) {
+        monster.position.heading = way;
+    }
+    radians(way)
 }
 
 /// The [`hits`] of `by` with `skill` on `target` as its frame tells them, and what they do; a
@@ -224,19 +238,20 @@ pub(crate) fn strike(world: &mut World, by: u32, target: u32, skill: AttackSkill
 fn struck(
     world: &mut World,
     by: u32,
-    target: u32,
+    target: Option<u32>,
     skill: &AttackSkill,
 ) -> (ActionKind, Vec<(u32, Toll)>) {
     if skill.curse.is_some() {
         return (ActionKind::None, Vec::new());
     }
-    let (damage, tolls) = hits(world, by, Some(target), skill);
+    let (damage, tolls) = hits(world, by, target, skill);
     let damage = Some(damage);
     (ActionKind::Attack { damage }, tolls)
 }
 
 /// Each step: the hits that are due land, unless who strikes has died or froze,
-/// the target cannot be attacked any more, or it got on or off a mount since.
+/// the target cannot be attacked any more, or it got on or off a mount since. What goes
+/// [`AttackSkill::ahead`] lands whatever became of its target.
 fn step(world: &mut World) {
     let now = world.steps();
     let due = world.state_mut::<Blows>().landing.remove(&now);
@@ -248,20 +263,21 @@ fn step(world: &mut World) {
                 lives && !attack::held(world, blow.by)
             }
         };
-        let there = world.mover(blow.target) == blow.takes;
-        if !strikes || !there || !death::attackable(world, blow.target) {
+        let after = blow.skill.follows(blow.target);
+        let there = |uid| world.mover(uid) == blow.takes && death::attackable(world, uid);
+        if !strikes || !after.is_none_or(there) {
             continue;
         }
-        let (kind, tolls) = struck(world, blow.by, blow.target, &blow.skill);
+        let (kind, tolls) = struck(world, blow.by, after, &blow.skill);
         let end = SkillEnd::Success {
             instance: blow.instance,
             target: blow.takes,
             kind,
         };
-        let both = seeing_both(world, blow.target, Some(blow.by));
-        world.broadcast(&both, Packet::SkillEnd(end));
+        let seeing = seeing_both(world, blow.by, after);
+        world.broadcast(&seeing, Packet::SkillEnd(end));
         landed(world, blow.by, &blow.skill, tolls);
-        curse::lay(world, blow.by, Some(blow.target), &blow.skill);
+        curse::lay(world, blow.by, after, &blow.skill);
     }
 }
 

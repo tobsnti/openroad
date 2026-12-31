@@ -337,6 +337,9 @@ pub struct AttackSkill {
     pub targeted: bool,
     /// How it brings its caster to another place, if it does.
     pub leaps: Option<Leap>,
+    /// Whether it goes the way its caster turned as the cast began, to where its target stood
+    /// then, and hits whoever stands there as it lands (`'fitp'`) [F OpenVSRO, e404152d5].
+    pub ahead: bool,
     /// Where it hits others than its target.
     pub area: Option<Area>,
     /// How its hits come again and again, if they do.
@@ -347,6 +350,11 @@ impl AttackSkill {
     /// Whether it does something for its caster alone, so that no target has to be near.
     pub fn is_for_itself(&self) -> bool {
         self.calls || self.turns.is_some()
+    }
+
+    /// Whom it is after once it is cast at `target`: nobody, if it goes `ahead`.
+    pub fn follows(&self, target: u32) -> Option<u32> {
+        (!self.ahead).then_some(target)
     }
 }
 
@@ -2288,6 +2296,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         weight: row.ai_attack_chance(),
         targeted: row.target_required() && leaps.is_none_or(|leap| leap.kind == LeapKind::Charge),
         leaps,
+        ahead: row.carries("fitp"),
         area: area(row, 1),
         curse: curse(row),
     })
