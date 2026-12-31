@@ -93,19 +93,22 @@ pub fn on_fade_to_black(
     commands.entity(fade_entity).insert(TweenAnim::new(tween));
 }
 
-/// The lineup comes out of half the dark, in half a second
-/// [F OpenVSRO, e404152d5].
-pub fn brighten(query: Query<Entity, With<FadeScreenV2>>, mut commands: Commands) {
+/// The picture comes out of the dark in half a second: the lineup out of half of
+/// it, `FROM` 128, what was covered out of all, 255 [F OpenVSRO, e404152d5].
+pub fn brighten<const FROM: u8>(query: Query<Entity, With<FadeScreenV2>>, mut commands: Commands) {
+    let start = Color::srgba_u8(0, 0, 0, FROM);
     let tween = Tween::new::<BackgroundColor, _>(
         EaseMethod::EaseFunction(EaseFunction::Linear),
         Duration::from_millis(500),
         BackgroundColorLens {
-            start: Vec4::new(0.0, 0.0, 0.0, 128.0 / 255.0),
+            start: start.to_srgba().to_vec4(),
             end: Vec4::ZERO,
         },
     );
     if let Ok(screen) = query.single() {
-        commands.entity(screen).insert(TweenAnim::new(tween));
+        // dark at once: the tween starts a frame later
+        let dark = (BackgroundColor(start), TweenAnim::new(tween));
+        commands.entity(screen).insert(dark);
     }
 }
 

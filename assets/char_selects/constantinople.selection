@@ -43,3 +43,7 @@ region_europe:
     offset: [ 157.0, -20.0, 654.4 ]
     turn: 3.31
   look_at: [ 168.5, -34.9, 639.1 ]
+# Where the world is seen from while a character of the people is made: the region (x, z) and the
+# point in it [F OpenVSRO, e404152d5].
+creation_china: { region: [ 168, 98 ], point: [ 960.41888, 50.0, 458.25977 ] }
+creation_europe: { region: [ 79, 105 ], point: [ 335.0, 140.0, 1460.0 ] }

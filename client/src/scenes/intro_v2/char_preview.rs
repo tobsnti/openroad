@@ -28,7 +28,9 @@ use crate::plugins::hud::layer;
 use crate::plugins::world_origin::WorldOrigin;
 
 use super::camera_flight::set_off;
-use super::character_create::{CharCreatePreview, CharCreateSelection, Gender};
+use super::character_create::{
+    creation_place, CharCreatePreview, CharCreateSelection, Gender, Race,
+};
 use super::scene_data::ActiveCharSelectSceneV2;
 
 /// Where the character stands.
@@ -102,10 +104,19 @@ impl CharCreatePreviewView {
     }
 }
 
-/// Where the stage is, and from what side it is looked at: from that of the
-/// lineup, so the sun falls on the character as it does there.
-pub fn stage(scene: &ActiveCharSelectSceneV2, origin: &WorldOrigin) -> Option<CameraShot> {
-    scene.0.row_shot(origin.0)
+/// Where the stage is, and from what side it is looked at. It stands where the
+/// camera of the world does, for the sky and the animations go by that one, and
+/// is looked at like the lineup, so the sun falls on the character as it does
+/// there.
+pub fn stage(
+    scene: &ActiveCharSelectSceneV2,
+    origin: &WorldOrigin,
+    race: Race,
+) -> Option<CameraShot> {
+    Some(CameraShot {
+        point: origin.to_render(creation_place(scene, race).sro()),
+        ..scene.0.row_shot(origin.0)?
+    })
 }
 
 /// A place of the original's stage in render space, which is its mirror image.
@@ -167,7 +178,7 @@ pub fn open_preview(
     let (Ok(window), Some(ui_camera), Some(stage)) = (
         window.single(),
         ui_camera.iter().next(),
-        stage(&scene, &origin),
+        stage(&scene, &origin, selection.race),
     ) else {
         return;
     };
@@ -250,6 +261,7 @@ pub fn fit_picture(
 /// Lets the character turn on.
 pub fn turn_preview(
     time: Res<Time>,
+    selection: Res<CharCreateSelection>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
     mut view: ResMut<CharCreatePreviewView>,
@@ -259,7 +271,7 @@ pub fn turn_preview(
         return;
     }
     view.advance(time.delta_secs());
-    if let Some(stage) = stage(&scene, &origin) {
+    if let Some(stage) = stage(&scene, &origin, selection.race) {
         for mut transform in &mut preview {
             transform.rotation = view.figure(&stage).rotation;
         }
@@ -275,7 +287,8 @@ pub fn aim_preview(
     mut camera: Query<(Entity, &CameraShot, &mut PreviewCamera)>,
     mut commands: Commands,
 ) {
-    let (Ok((camera, here, mut goal)), Some(stage)) = (camera.single_mut(), stage(&scene, &origin))
+    let (Ok((camera, here, mut goal)), Some(stage)) =
+        (camera.single_mut(), stage(&scene, &origin, selection.race))
     else {
         return;
     };

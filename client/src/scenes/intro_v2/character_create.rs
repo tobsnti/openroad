@@ -18,13 +18,15 @@ use sro_ui::windows::Windows;
 
 use packets::agent::prelude::*;
 
+use crate::assets::char_select_scene::{CameraShot, CreationPlace};
 use crate::net::out::NetOut;
 use crate::plugins::camera::CinematicCamera2;
 use crate::plugins::dynamic_resource_loader::{MirroredResource, UnloadedResource};
+use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::textdata::{ClientCharacterData, ClientItemIndex, ClientUiStrings, Tables};
 use crate::plugins::ui_v2::style::ImageButtonStyle;
-use crate::plugins::world_origin::WorldOrigin;
+use crate::plugins::world_origin::{set_world_origin, WorldOrigin};
 use crate::util::mesh::mirrored;
 
 use super::assets::IntroV2Assets;
@@ -518,16 +520,53 @@ pub fn enter_character_create(
     }
 }
 
-/// `OnEnter(CharacterCreate)`: puts the camera of the world where the lineup was
-/// looked at.
-pub fn set_create_camera_pose(
-    mut camera: Query<&mut Transform, With<CinematicCamera2>>,
+/// How the camera of the world stands during the creation: where it looks at
+/// first, in radians, and how long it takes for each more
+/// [F OpenVSRO, e404152d5].
+const WORLD_YAW: f32 = 0.390955;
+const WORLD_SECS_PER_RADIAN: f32 = 30.0;
+/// How far it stands off the point it turns around [F OpenVSRO, e404152d5].
+const WORLD_DISTANCE: f32 = 0.1;
+
+/// Where the world is seen from while a character of `race` is made.
+pub fn creation_place(scene: &ActiveCharSelectSceneV2, race: Race) -> &CreationPlace {
+    match race {
+        Race::Chinese => &scene.0.creation_china,
+        Race::European => &scene.0.creation_europe,
+    }
+}
+
+/// `OnEnter(CharacterCreate)`, first: moves the origin of the world to the place of
+/// the picked people.
+pub fn set_origin_to_creation(
+    selection: Option<Res<CharCreateSelection>>,
+    scene: Res<ActiveCharSelectSceneV2>,
+    mut origin: ResMut<WorldOrigin>,
+    mut terrain: Query<&mut Transform, With<Terrain>>,
+) {
+    let race = selection.map_or_else(Race::default, |picked| picked.race);
+    let anchor = creation_place(&scene, race).sro();
+    set_world_origin(anchor, &mut origin, &mut terrain);
+}
+
+/// Lets the camera of the world look slowly around the place of the people.
+pub fn turn_world_camera(
+    time: Res<Time>,
+    selection: Res<CharCreateSelection>,
     scene: Res<ActiveCharSelectSceneV2>,
     origin: Res<WorldOrigin>,
+    mut camera: Query<&mut Transform, With<CinematicCamera2>>,
 ) {
-    if let (Ok(mut transform), Some(shot)) = (camera.single_mut(), scene.0.row_shot(origin.0)) {
-        *transform = shot.pose();
-    }
+    let Ok(mut transform) = camera.single_mut() else {
+        return;
+    };
+    let shot = CameraShot {
+        point: origin.to_render(creation_place(&scene, selection.race).sro()),
+        pitch: 0.0,
+        yaw: WORLD_YAW + time.elapsed_secs() / WORLD_SECS_PER_RADIAN,
+        distance: WORLD_DISTANCE,
+    };
+    *transform = shot.pose();
 }
 
 /// Re-spawns the 3d preview whenever another model or other gear is picked (and
@@ -574,7 +613,7 @@ pub fn update_preview(
         return;
     };
 
-    let Some(stage) = stage(&scene, &origin) else {
+    let Some(stage) = stage(&scene, &origin, selection.race) else {
         return;
     };
     // The re-spawn keeps whatever the rotate buttons have set, so changing

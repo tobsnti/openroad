@@ -32,6 +32,7 @@ pub mod foliage;
 mod fortress_flags;
 pub mod objects;
 mod sun_shadow;
+pub mod surroundings;
 pub mod terrain;
 pub mod view_range;
 pub mod water_hq_material;

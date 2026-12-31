@@ -82,11 +82,11 @@ pub enum IntroV2State {
     /// `pscharactercreate{china,_europe}.txt` with its own red chrome
     /// (`docs/re/ui/scene-intro-character-create.md` §3, honoured by
     /// [`chrome::bar_tree`]). But a screen is not a scene: that tree draws
-    /// `GDR_CWND_CHARACTER 0,0,1600,1200` over the *same* char-select stage, so
-    /// creation shares this scene's terrain, world origin, cinematic camera and
-    /// live agent connection (`character_select::disconnect_from_agent_server`
+    /// `GDR_CWND_CHARACTER 0,0,1600,1200` over the same world, seen from the
+    /// homeland of the picked people, so creation shares this scene's terrain,
+    /// cinematic camera and live agent connection (`character_select::disconnect_from_agent_server`
     /// is held across the whole sub-flow on purpose). A separate `SceneState`
-    /// tears all four down and rebuilds them, which changes behaviour rather
+    /// tears all three down and rebuilds them, which changes behaviour rather
     /// than fixing it — the same call #372 made for the world scenes.
     ///
     /// The RE data pushes the same way: `docs/re/ui/scene-intro-region-select.md`
@@ -255,7 +255,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::enable_mesh_picking_camera,
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
-                    fade::brighten,
+                    fade::brighten::<128>,
                     character_select::request_character_list,
                     character_select::open_char_buttons,
                     region_select::spawn_select_title,
@@ -318,6 +318,17 @@ impl Plugin for IntroV2ScenePlugin {
                         character_create::EnteringCharacterCreate,
                     >)),
             )
+            .add_systems(
+                OnTransition {
+                    exited: IntroV2State::CharacterCreate,
+                    entered: IntroV2State::CharacterList,
+                },
+                region_select::cover_way_back,
+            )
+            .add_systems(
+                OnExit(IntroV2State::CharacterList),
+                region_select::despawn_loading_cut,
+            )
             // The region-select board sits between the list and creation. Its
             // Cancel flies back to the lineup, which therefore stays, with its
             // camera and the agent connection, until creation takes over.
@@ -355,12 +366,12 @@ impl Plugin for IntroV2ScenePlugin {
             .add_systems(
                 OnEnter(IntroV2State::CharacterCreate),
                 (
-                    character_select::set_origin_to_char_select,
+                    character_create::set_origin_to_creation,
                     disable_camera::<CinematicCamera>,
                     spawn_cinematic_camera::<CinematicCamera2>,
                     enable_camera::<CinematicCamera2>,
-                    character_create::set_create_camera_pose,
                     character_create::enter_character_create,
+                    character_create::turn_world_camera,
                     char_preview::open_preview,
                 )
                     .chain(),
@@ -381,13 +392,13 @@ impl Plugin for IntroV2ScenePlugin {
                         .run_if(resource_exists::<character_create::CharCreateFocus>),
                     character_create::update_slider_thumbs
                         .run_if(resource_exists::<character_create::CharCreateSelection>),
+                    character_create::turn_world_camera,
                     char_rotate_window::show_zoom_face,
                     char_preview::turn_preview,
                     char_preview::aim_preview,
                     char_preview::fit_picture,
                     character_create::on_check_name_response,
                     character_create::on_character_create_response,
-                    region_select::tick_loading_cut,
                 )
                     .run_if(in_state(IntroV2State::CharacterCreate)),
             )
@@ -403,7 +414,8 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 Update,
-                camera_flight::fly_camera.run_if(in_state(SceneState::IntroV2)),
+                (camera_flight::fly_camera, region_select::tick_loading_cut)
+                    .run_if(in_state(SceneState::IntroV2)),
             )
             .add_systems(
                 OnExit(IntroV2State::CharacterCreate),
@@ -881,9 +893,9 @@ mod test {
     }
 
     /// #645, ownership half: character creation lives *inside* the intro scene.
-    /// The state graph is what makes creation share the char-select stage,
-    /// world origin, cinematic camera and agent connection — promoting
-    /// `CharacterCreate` to its own `SceneState` would tear all four down on
+    /// The state graph is what makes creation share the terrain,
+    /// cinematic camera and agent connection — promoting
+    /// `CharacterCreate` to its own `SceneState` would tear all three down on
     /// entry. Pinned here so the promotion cannot happen silently; the
     /// rationale and its citations sit on the variant itself.
     #[test]
