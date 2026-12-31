@@ -37,21 +37,21 @@ commit they show, the films are the files of two releases,
 
 | | |
 |---|---|
-| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow that stays on the ground, shadows of the sun, feasts at Christmas, New Year and Halloween, the name of every area as you walk in, minimap and world map |
+| **World** | Streamed terrain and buildings, walls that stop you, bridges to walk under, day and night, rain that makes rings on the water, snow that stays on the ground and the roofs, shadows of the sun, feasts at Christmas, New Year and Halloween, the name of every area as you walk in, minimap and world map |
 | **Dungeons** | On foot through the gate and back out, room by room, lit by their torches, with monsters that find you through the doors |
 | **Characters** | Login, creation with height and build, deletion with seven days to think again, equipment, stats, masteries and skills, fifty quick slots and automatic potions |
 | **Combat** | Weapons and nearly all Chinese skills, taunts that draw monsters off others, buffs, healing, area attacks, burning, freezing, poison, bleeding, shock and knock-downs, arrows for the bow, fights between players with capes, a mark for murderers, sounds when a skill starts and when it lands, for hits and for blocks, hits that show on the body, blades that leave a trail of light, levelling up, death and resurrection |
-| **Monsters** | Nests, champions and giants, party monsters, unique monsters that call helpers and change their shape, loot from the drop tables |
-| **Quests** | 458 of them, with log, counters, rewards, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
-| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, other looks, a bigger storage, a mall for silk with a basket |
+| **Monsters** | Nests, champions and giants, party monsters, unique monsters that call helpers and change their shape, monsters that strengthen each other, loot from the drop tables |
+| **Quests** | 458 of them, with log, counters, rewards, small films that tell them, signs over the NPCs and on the maps, shared progress in a party, and hints for new players |
+| **Items** | Inventory, storage, shops, repair, wear, consignment, costumes, loot with values of its own, alchemy with elixirs, attribute and magic stones, stones made of tablets, taking gear apart, a book of talismans, scrolls for a second life, the way back and more experience, other looks, a bigger storage, a mall for silk with a basket, and a clock on whatever has to wait before you use it again |
 | **Players** | Chat with block lists, parties, friends, letters, exchange, market stalls with a search through the whole town, guilds with points, five levels, a shared storage, crests, wars, elections and mercenaries, unions of guilds, academies in which stronger players take in new ones until they graduate, with a board to find each other and a list of the best |
-| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress |
-| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars, safe trips and special goods for traders, a war for the shrines, and a list of the best |
+| **Fortresses** | Guilds sign up, and the war comes by its timetable: gates, towers and the heart can be broken, attackers put up command posts and barricades, and the guild that hurts the heart most owns the fortress, takes the taxes of its town, and upgrades and repairs it on a plan |
+| **Jobs** | Traders, thieves and hunters with their guilds, trade between the towns with a transport, robbers on the road, thieves who take the load, stars, safe trips and special goods for traders, a war for the shrines, errands of the job guilds, and a list of the best |
 | **Companions** | Horse, a wolf that fights, grows and listens to your words and to your quick slots, a transport and a pet that picks up loot |
 | **Game masters** | Commands for travel, monsters and items, with a console in the client; the operator hands out the rights and can announce to everyone |
 
-**Not there yet:** the upgrades and repairs of a fortress, its smith and its trainer. European skills cannot be learned
-on our server yet. This is early development: expect rough edges.
+**Not there yet:** the smith and the trainer of a fortress, and European characters. This is early development:
+expect rough edges.
 
 The client is not tied to our server. Many of its packets are pinned to captures of a real
 vSRO server: login, character select, movement, combat and a good part of the windows.
