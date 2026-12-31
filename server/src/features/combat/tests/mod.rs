@@ -27,6 +27,7 @@ mod states;
 mod stone;
 mod stun;
 mod taunt;
+mod traps;
 mod wall;
 mod weaken;
 mod wear;

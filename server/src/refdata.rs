@@ -450,7 +450,7 @@ pub struct Heal {
     /// The percent of the maxima of whom it heals that it gives besides.
     pub of_max: [u32; 2],
     /// The percent of its caster's weapon it gives besides
-    /// ([`crate::values::weapon_heal`], `'mwhh'` and `'mwmh'`).
+    /// ([`crate::values::weapon_magic`], `'mwhh'` and `'mwmh'`).
     pub of_weapon: [u32; 2],
     /// How long until it gives them again, while it runs (`'puls'`).
     pub every_ms: Option<u32>,
@@ -474,6 +474,16 @@ pub struct Cure {
     pub level: u32,
     /// How many states it is for (`'rcur'`).
     pub most: usize,
+}
+
+/// How much less a skill lets the monsters in its area feel threatened by whom it is on
+/// ([`Registrar::on_calm`](crate::registrar::Registrar::on_calm)) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Calm {
+    /// So much (`'dtnt'`). Its percents are 0 in all 26 rows of the user's skilldata.
+    pub fixed: u32,
+    /// The percent of its caster's weapon besides ([`crate::values::weapon_magic`], `'mwdt'`).
+    pub of_weapon: u32,
 }
 
 /// Where the others stand that an attack hits.
@@ -530,8 +540,8 @@ pub struct Buff {
     /// it takes from this, and how many it adds to their physical attack (`'spda'`)
     /// [F OpenVSRO, e404152d5].
     pub of_shield: Option<[u32; 2]>,
-    /// `None` for a heal that works once, and for what has an [`Upkeep`] or only ends when
-    /// who gave it takes it back.
+    /// `None` for what works once, and for what has an [`Upkeep`] or only ends when who gave it
+    /// takes it back.
     pub dura_ms: Option<u32>,
     /// Whether it goes on through a death, and its wearer cannot end it (`'nbuf'`)
     /// [F OpenVSRO, e404152d5].
@@ -563,9 +573,12 @@ pub struct Buff {
     /// The percent of the threat of whom it is on that counts for its caster instead
     /// (`'lkag'`) [F OpenVSRO, e404152d5].
     pub draws: Option<u32>,
+    /// What its caster gets of each hit of whom it is on.
+    pub feeds: Option<Feed>,
     pub heal: Option<Heal>,
     pub revives: Option<Revival>,
     pub cures: Option<Cure>,
+    pub calms: Option<Calm>,
     /// Whether no other of its group takes its place (`'cbuf'`).
     pub kept: bool,
     /// Basic_GroupID and Basic_Level (columns 2 and 7).
@@ -580,6 +593,8 @@ pub struct Buff {
     /// Every how many ms it strikes the enemies around who has it, or around where it
     /// [lies](Self::lies) ([`RefData::pulse`]).
     pub pulse_ms: Option<u32>,
+    /// Whether it [lies](Self::lies) in wait for an enemy of its caster ([`RefData::trap`]).
+    pub traps: bool,
     /// The hits of its caster on whom it is on, again and again.
     pub curse: Option<Curse>,
     /// What it adds to the values of whom it is on while it runs.
@@ -590,6 +605,11 @@ impl Buff {
     /// Whether it runs on whom it is on, or works once.
     pub fn runs(&self) -> bool {
         self.dura_ms.is_some() || self.upkeep.is_some() || self.stays
+    }
+
+    /// Whether it strikes who comes near instead of being on them.
+    pub fn strikes(&self) -> bool {
+        self.traps || self.pulse_ms.is_some()
     }
 
     /// The word of its 0xB070 (37 of 37 casts of imbues) [V capture, peer vSRO], and that of a
@@ -653,12 +673,22 @@ pub struct Revival {
     pub of_max: [u32; 2],
 }
 
-/// A buff that its caster holds together with whom it is on: it ends for both once one
-/// of them lost it, or once they are further than `range` apart, if that is not 0. A
-/// caster holds `most` of one row [F OpenVSRO, e404152d5].
+/// A buff that its caster holds together with whom it is on, or with what it laid: it ends for
+/// both once one of them lost it, or once they are further than `range` apart, if that is not
+/// 0. A caster holds `most` of one row, or any number if that is 0, and none of another row
+/// of the same `kind`, unless that is 0 [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Link {
+    pub kind: i64,
     pub range: f32,
+    pub most: u32,
+}
+
+/// The HP and MP that who holds a link gets of each hit of whom it is on, in percent of what
+/// that took, but no more than `most` of either (`'lkdh'`) [F OpenVSRO, e404152d5].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Feed {
+    pub percent: [u32; 2],
     pub most: u32,
 }
 
@@ -1414,8 +1444,8 @@ impl RefData {
     /// does [V original server]. The original adds the attack's own 'ru', and
     /// through 'CBRA' a passive's bonus, to either [V original server]; only
     /// bow skills name them in the user's skilldata [S], so neither is added
-    /// yet. A trap (`'trap'`, 25 rows) lies in wait instead of hitting, which
-    /// is not read yet. What else a row without `'att'` does, combat has to know.
+    /// yet. A trap lies in wait instead of hitting ([`Self::trap`]). What else a row
+    /// without `'att'` does, combat has to know.
     pub fn attack_skill(
         &self,
         id: u32,
@@ -1440,6 +1470,14 @@ impl RefData {
             ..skill
         };
         Some((every_ms, skill))
+    }
+
+    /// How near an enemy has to come to spring the trap `id`, and what that strikes with then
+    /// ([`Buff::traps`]).
+    pub fn trap(&self, id: u32) -> Option<(f32, AttackSkill)> {
+        let row = self.skill(id)?;
+        let radius = trap(row)?;
+        Some((radius, attack(i32::try_from(id).ok()?, row, 0.0)?))
     }
 
     /// What a monster of model `ref_id` and of `class`, the low four bits of its
@@ -1497,15 +1535,16 @@ impl RefData {
     /// Column 68 is 3 for a buff [V original server]: one of what [`Boosts`] reads
     /// or links, [`Music`] (61 auras), a [`Wall`] (44), a [`Falcon`] (17), or one
     /// that heals over its time (41: 31 and 10, and 12 auras). It is 0 for what works once, a
-    /// heal (181: 84 and 49) or a cure (59: 44 and 15) [F OpenVSRO, e404152d5]. Of those of
-    /// monsters, 38 are for a [`Buff::squad`], and 12 for who killed it, an enemy
-    /// ([`Self::last_skills`]).
+    /// heal (181: 84 and 49), a cure (59: 44 and 15) or a [`Calm`] (26)
+    /// [F OpenVSRO, e404152d5]. Of those of monsters, 38 are for a [`Buff::squad`], and 12 for
+    /// who killed it, an enemy ([`Self::last_skills`]).
     pub fn buff(&self, id: u32) -> Option<Buff> {
         let row = self.skill(id)?;
         let at_once = row.activity() == 1;
         let imbue = at_once && row.param("att").is_some();
         let heals = row.param("heal").is_some();
         let pulse = pulse(row);
+        let traps = trap(row).is_some();
         let read = |key| match key {
             "dura" | "cbuf" | "nbuf" | "reqi" | "getv" | "efr" | "efta" | "eshp" => true,
             "mscc" => true,
@@ -1513,12 +1552,14 @@ impl RefData {
             "bbuf" => !row.target_required(),
             "heal" | "mwhh" | "mwmh" | "puls" | "resu" => true,
             "curt" | "curl" | "rcur" => true,
-            "lnks" | "lkdd" | "lkdr" | "lkag" => true,
+            "dtnt" | "mwdt" => true,
+            "lnks" | "lks2" | "lkdd" | "lkdr" | "lkag" | "lkdh" => true,
             "onff" | "scls" | "reqc" | "skc" | "ovl2" | "pw" | "spda" | "summ" => true,
             "dtt" | "dttp" => true,
             // Only of an attack does the original ask what it says.
             "tnt2" => row.column_68() == 3,
             "pdmg" | "ps" => pulse.is_some(),
+            "trap" | "att" | "bu" => traps,
             _ => Boosts::reads(key),
         };
         let aura = row.param("efta").is_some();
@@ -1533,7 +1574,17 @@ impl RefData {
         });
         let whole = |n: i64| u32::try_from(n).ok();
         let reveals = row.veil("dttp");
+        let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
+        let calms = match row.param("dtnt") {
+            Some(&[fixed, 0, ..]) => Some(Calm {
+                fixed: whole(fixed)?,
+                of_weapon: of_weapon("mwdt")?,
+            }),
+            Some(_) => return None,
+            None => None,
+        };
         let near = |a: Area| match a.shape {
+            Shape::CircleAroundCaster | Shape::Circle if calms.is_some() => a.whom == 16,
             Shape::CircleAroundCaster if lies => a.whom == 7,
             Shape::CircleAroundCaster if reveals.is_some() => matches!(a.whom, 10 | 26),
             Shape::CircleAroundCaster => matches!(a.whom, 4 | 5),
@@ -1545,7 +1596,7 @@ impl RefData {
         // The area of what sees is how far its client shows the hidden.
         let sees = row.veil("dtt");
         let none = row.param("efr").is_none() || sees.is_some();
-        let near = none || squad || pulse.is_some() || area.is_some_and(near);
+        let near = none || squad || traps || pulse.is_some() || area.is_some_and(near);
         if !imbue && !(all_read && near) {
             return None;
         }
@@ -1574,7 +1625,7 @@ impl RefData {
             3 if upkeep.is_some() => None,
             3 if stays => row.duration_ms(),
             3 => Some(falcon_ms.or(row.duration_ms())?),
-            0 if heals || cures.is_some() => None,
+            0 if heals || cures.is_some() || calms.is_some() => None,
             _ => return None,
         };
         let music = match (row.param_after("scls"), row.param_after("reqc")) {
@@ -1591,7 +1642,6 @@ impl RefData {
             Some(_) => return None,
             None => (0, false),
         };
-        let of_weapon = |key| whole(row.param_after(key).unwrap_or(0));
         let revives = match (row.param("resu"), row.param("heal")) {
             (Some(&[level, exp, ..]), Some(&[hp, of_hp, mp, of_mp])) => Some(Revival {
                 most_level: u8::try_from(level).ok()?,
@@ -1612,8 +1662,11 @@ impl RefData {
             Some(_) => return None,
             None => None,
         };
+        // One that keeps to itself: no other has to give way to it, nor it to them.
+        let alone = row.carries("lks2");
         let link = match row.param("lnks") {
-            Some(&[_, range, most, ..]) => Some(Link {
+            Some(&[kind, range, most, ..]) => Some(Link {
+                kind: if alone { 0 } else { kind },
                 range: range as f32,
                 most: whole(most)?,
             }),
@@ -1626,6 +1679,13 @@ impl RefData {
             }
             Some(_) => return None,
             None => [0; 2],
+        };
+        let feeds = match row.param("lkdh") {
+            Some(&[hp, mp, most, ..]) => Some(Feed {
+                percent: [whole(hp)?, whole(mp)?],
+                most: whole(most)?,
+            }),
+            _ => None,
         };
         let wall = match row.param("pw") {
             Some(&[kinds, holds, defense, absorption, ..]) => Some(Wall {
@@ -1650,8 +1710,7 @@ impl RefData {
             _ => None,
         };
         let whose = row.targets_dead() == revives.is_some();
-        let friends = row.targets_ally() && !row.targets_enemy();
-        let others = (friends || row.ai_type() == b'D') && whose;
+        let others = (row.targets_ally() || row.ai_type() == b'D') && whose;
         if !row.is_castable() || row.target_required() && !others {
             return None;
         }
@@ -1680,7 +1739,8 @@ impl RefData {
             music,
             breaks,
             ends_by_acts,
-            hides: row.veil("hide"),
+            // A trap hides itself: whose client shows it knows that.
+            hides: row.veil("hide").filter(|_| !traps),
             sees,
             reveals,
             longer_ms: (row.carries("STDU") || row.carries("RPBU")).then_some(0),
@@ -1688,16 +1748,19 @@ impl RefData {
             divides: row.param_after("lkdd").and_then(whole),
             takes,
             draws: row.param_after("lkag").and_then(whole),
+            feeds,
             heal,
             revives,
             cures,
+            calms,
             kept: row.param("cbuf").is_some(),
-            group_id: row.group_id(),
+            group_id: if alone { 0 } else { row.group_id() },
             level: row.basic_level(),
             places,
             wall,
             falcon,
             pulse_ms: pulse.map(|(every_ms, _)| every_ms),
+            traps,
             curse: None,
             boosts: Boosts::of(row),
         })
@@ -2399,6 +2462,13 @@ fn pulse(row: &SkillDataRow) -> Option<(u32, Area)> {
     Some((every_ms, aura.or_else(field)?))
 }
 
+/// How near one has to come to spring what a skill lays on the ground, if that is a trap that
+/// strikes around it (`'trap'` with an `'efr'` of kind 1).
+fn trap(row: &SkillDataRow) -> Option<f32> {
+    let strikes = row.param("trap").is_some() && area(row, 1).is_some();
+    Some(area(row, 3).filter(|_| strikes)?.radius)
+}
+
 fn curse(row: &SkillDataRow) -> Option<Curse> {
     let turns = || {
         Some(Turns {
@@ -2441,12 +2511,12 @@ pub(crate) struct Snare {
 /// with its shape, its radius, how many it hits with the target, 0 for any number, and
 /// how much less each takes than the one before, in percent [F OpenVSRO, e404152d5].
 pub(crate) fn area(row: &SkillDataRow, kind: i64) -> Option<Area> {
-    let &[of, shape, radius, most, less, whom] = row.param("efr")? else {
+    let named = row.params().filter(|(key, _)| *key == "efr");
+    let mut named = named.map(|(_, args)| args);
+    let of_kind = named.find(|args| args.first() == Some(&kind))?;
+    let &[_, shape, radius, most, less, whom] = of_kind else {
         return None;
     };
-    if of != kind {
-        return None;
-    }
     let shape = match shape {
         1 => Shape::CircleAroundCaster,
         2 => Shape::Circle,

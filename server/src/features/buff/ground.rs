@@ -4,26 +4,33 @@
 //! Idea: what lies there is an object of the world, which clients see like any other
 //! ([`SkillObject`]). It looks around it every 0.3 s, gives its buff to who came in and
 //! takes it from who went out. When its time is up it goes, and the buff with it, and also
-//! when its caster is dead or has left the world. What strikes who comes near
-//! ([`Buff::pulse_ms`]) gives them nothing: a fight says what it does [F OpenVSRO, e404152d5].
+//! when its caster is dead, has left the world or lost their end of the link to it. What
+//! strikes who comes near ([`Buff::strikes`]) gives them nothing: a fight says what it does
+//! [F OpenVSRO, e404152d5].
 
-use super::cast::{all, end, give, place, Active};
+use super::cast::{all, end, give, place, running, tie, Active};
 use crate::refdata::Buff;
 use crate::skill_object::{SkillObject, LOOKS};
 use crate::tick::steps;
 use crate::walk::air_distance;
 use crate::world::World;
 
-/// `buff` of the character `uid` lies where that one stands from here.
+/// `buff` of the character `uid` lies where that one stands from here, tied to them if it has
+/// a link.
 pub(super) fn lay(world: &mut World, uid: u32, buff: &Buff) {
     let caster = world.player(uid).expect("it cast it");
-    world.add_skill_object(SkillObject {
+    let object = world.add_skill_object(SkillObject {
         skill: buff.cast.skill,
         caster: uid,
         position: caster.character.position,
         ends: world.steps() + buff.dura_ms.map_or(0, steps),
-        strikes_at: 0,
+        // Clients see it first, for a trap is gone with its strike.
+        strikes_at: world.steps() + LOOKS,
     });
+    if buff.link.is_some() {
+        let instance = world.next_action();
+        tie(world, uid, buff, instance, object);
+    }
 }
 
 pub(super) fn step(world: &mut World) {
@@ -38,8 +45,11 @@ pub(super) fn step(world: &mut World) {
             continue;
         };
         let caster = world.player(object.caster);
-        let over = object.ends <= now || caster.is_none_or(|p| p.character.hp == 0);
-        let gives = !over && buff.pulse_ms.is_none();
+        let dead = caster.is_none_or(|p| p.character.hp == 0);
+        let mut ends = running(world, object.caster).iter().filter_map(|b| b.to);
+        let loose = buff.link.is_some() && !ends.any(|to| to == uid);
+        let over = object.ends <= now || dead || loose;
+        let gives = !over && !buff.strikes();
         let inside = world.players().filter(|(_, p)| {
             let far = air_distance(object.position, p.character.position);
             gives && p.character.hp > 0 && far <= area.radius

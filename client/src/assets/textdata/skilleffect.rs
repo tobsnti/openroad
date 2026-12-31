@@ -116,7 +116,9 @@ pub enum EffectPhase {
     Wait,
     /// One-shot burst when the skill/state ends.
     Deact,
-    /// S_RETURN / ACT_OS / ACT_OL — parsed but not played.
+    /// One-shot burst when what the skill left behind goes off (S_RETURN).
+    Return,
+    /// ACT_OS / ACT_OL — parsed but not played.
     Other,
 }
 
@@ -595,6 +597,7 @@ fn parse_phase(value: &str) -> EffectPhase {
         "READY" => EffectPhase::Ready,
         "WAIT" => EffectPhase::Wait,
         "DEACT" => EffectPhase::Deact,
+        "S_RETURN" => EffectPhase::Return,
         _ => EffectPhase::Other,
     }
 }

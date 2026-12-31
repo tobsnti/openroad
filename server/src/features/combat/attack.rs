@@ -667,7 +667,7 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let refusal = match &buff {
         Some(buff) => {
             // What strikes from the ground is an attack around `uid` too.
-            let around = || target::barred(world, uid, None).filter(|_| buff.pulse_ms.is_some());
+            let around = || target::barred(world, uid, None).filter(|_| buff.strikes());
             buff_refusal(world, uid, buff).or_else(around)
         }
         None => {
@@ -1195,7 +1195,8 @@ pub(crate) fn tell_hp(world: &mut World, uid: u32, source: u16) {
 }
 
 /// After `uid`'s hits, with what they did to each target: `uid`'s weapon may lose a point,
-/// it is in a fight if there are any, and the damage is told, for a monster by [`lost`] and
+/// it is in a fight if there are any, who holds a link to it may get a part of them
+/// ([`buff::feed`]), and the damage is told, for a monster by [`lost`] and
 /// for a character by [`blow::hurt`]. In the end it takes what they give back of it.
 pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Vec<(u32, Toll)>) {
     wear::weapon(
@@ -1211,6 +1212,7 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
     let mut given = Vec::new();
     for (target, mut toll) in tolls {
         given.push((target, mem::take(&mut toll.back)));
+        buff::feed(world, uid, toll.took);
         if skill.harmless {
             // It tells the states, which else go with what a hit took.
             let struck = world.mover(target);

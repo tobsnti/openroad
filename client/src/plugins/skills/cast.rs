@@ -2467,8 +2467,16 @@ mod tests {
     fn a_skill_that_helps_others_goes_to_a_player() {
         let mut world = World::new();
         let [caster, player, monster] = std::array::from_fn(|_| world.spawn_empty().id());
-        for (own, otherwise) in [("1", Some(caster)), ("0", None)] {
-            let row = skill_row(aid_columns(own));
+        // One that names foes too, but does them no harm.
+        let mut link = aid_columns("0");
+        (link[29], link[30]) = ("1".into(), "1".into());
+        link[69] = u32::from_be_bytes(*b"lkdh").to_string();
+        for (columns, otherwise) in [
+            (aid_columns("1"), Some(caster)),
+            (aid_columns("0"), None),
+            (link, None),
+        ] {
+            let row = skill_row(columns);
             let targets = [Some(player), Some(monster), Some(caster), None]
                 .map(|selected| wire_target(&row, selected, |e| e == player, Some(caster)));
             assert_eq!(targets, [Some(player), otherwise, otherwise, otherwise]);
