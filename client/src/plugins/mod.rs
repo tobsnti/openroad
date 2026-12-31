@@ -9,6 +9,7 @@ pub mod background_sound;
 pub mod camera;
 pub mod capes;
 pub mod combat;
+pub mod cues;
 pub mod diagnostics;
 pub mod dynamic_resolution;
 pub mod environment;

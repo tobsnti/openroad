@@ -23,6 +23,11 @@ pub struct AudioSettings {
     /// The ambience of one zone, or of day and night, goes over into the next.
     /// The original stops the one and starts the other [F OpenVSRO, e404152d5].
     pub ambience_fades: bool,
+    /// Our own short sounds where the original is silent [F OpenVSRO,
+    /// e404152d5]: a click on ground nobody can stand on, a picture taken, and
+    /// a whisper, which without them has a sound of the original's
+    /// (`plugins::cues`).
+    pub own_cues: bool,
 }
 
 impl AudioSettings {
@@ -40,6 +45,7 @@ impl Default for AudioSettings {
             call_sounds: true,
             pitch_spread: 0.04,
             ambience_fades: true,
+            own_cues: true,
         }
     }
 }

@@ -858,6 +858,10 @@ selection:
   # The wind of one zone, or of the day, goes over into the next in 2.5 s.
   # false: it is cut, as in the original. A style key.
   # ambience_fades: true
+  # openroad's own short sounds where the original is silent: a click on ground
+  # nobody can stand on, a picture taken with Print Screen, a whisper (which has
+  # a sound of the original's without them, see call_sounds). A style key.
+  # own_cues: true
 
 # Mouse scheme for the follow camera.
 input:

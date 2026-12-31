@@ -70,6 +70,15 @@ A click on a window's button goes the same way: `sro_ui` writes `UiSound` and th
 client plays it through `audio_events::play` (see
 [`ui-windows.md`](ui-windows.md#sounds)).
 
+### Our own cues
+
+Three things have a short sound that is ours (`cues.rs`, `audio.own_cues`), because
+the original is silent there and nothing else tells the player at once: a whisper, a
+click on ground where nobody can stand, and a picture taken with Print Screen.
+`scripts/make_cues.py` computes the files in `assets/sounds/`; nothing of the
+original's sounds is in them. A feature writes a `Cue`. Without the key a whisper
+plays `SND_QUEST`, if `audio.call_sounds` is on.
+
 ### Animations
 
 A model's `.bsr` file carries sound tracks: a name such as `SND_RUN1`, a keytime in
@@ -156,6 +165,7 @@ once, and the nearest have the voices (`MAX_ANIMATION_SOUNDS`). The decision and
 | Zone ambience changes | a hard cut, and day or night only with the next zone [F OpenVSRO, e404152d5] | the beds go over into each other, at dawn and dusk too | a cut in the wind is heard as a fault | `audio.ambience_fades` for the fade |
 | Without the focus | silent [F OpenVSRO, e404152d5] | everything goes on | two clients, or a look at a browser | `audio.in_background` |
 | A whisper | silent [F OpenVSRO, e404152d5] | has a sound; calls are heard in the background | who looks elsewhere misses it | `audio.call_sounds` |
+| A click on ground nobody can stand on, a picture taken | silent [F OpenVSRO, e404152d5] | a cue of our own | nothing else says that the click or the key was taken | `audio.own_cues` |
 | Pitch of steps and hits | always the file's [F OpenVSRO, e404152d5] | up to 4% off | the same file many times sounds like a machine | `audio.pitch_spread` |
 | Zone without music | not known | the track that plays goes on | silence would look like a fault | none |
 | Ambience | not known | at the ear | the table gives a zone, not a place | none |

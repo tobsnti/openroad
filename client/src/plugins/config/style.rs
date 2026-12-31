@@ -196,6 +196,7 @@ mod tests {
             assert!(config.audio.call_sounds, "{name}");
             assert_eq!(config.audio.pitch_spread, 0.04, "{name}");
             assert!(config.audio.ambience_fades, "{name}");
+            assert!(config.audio.own_cues, "{name}");
             assert!(config.scenes.soft_transitions, "{name}");
             assert!(!config.fonts.pk2_faces, "{name}");
         }
@@ -267,6 +268,7 @@ mod tests {
         assert!(!config.audio.call_sounds);
         assert_eq!(config.audio.pitch_spread, 0.0);
         assert!(!config.audio.ambience_fades);
+        assert!(!config.audio.own_cues);
         assert!(!config.scenes.soft_transitions);
         assert!(config.fonts.pk2_faces);
         // what is no question of style stays the preset's
