@@ -388,6 +388,8 @@ pub enum Disguise {
     Monster(u32),
     /// As another character, which is a matter of looks alone.
     Character,
+    /// As itself, risen in the form of a beast, which only keeps it from going berserk.
+    Beast,
 }
 
 /// What a module adds to what a character gains by a kill ([`Registrar::kill_bonus`]).
@@ -1888,7 +1890,7 @@ impl World {
     pub(crate) fn goes_as(&self, uid: u32) -> Option<u32> {
         match self.disguise(uid)? {
             Disguise::Monster(model) => Some(model),
-            Disguise::Character => None,
+            Disguise::Character | Disguise::Beast => None,
         }
     }
 

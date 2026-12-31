@@ -4288,6 +4288,8 @@ pub const PETITION_PARTY_INVITATION: u8 = 3;
 pub const PETITION_RESURRECTION: u8 = 4;
 pub const PETITION_GUILD: u8 = 5;
 pub const PETITION_UNION: u8 = 6;
+/// As 4, but who says yes stands up in the form of a beast [F OpenVSRO, e404152d5].
+pub const PETITION_REBIRTH: u8 = 8;
 pub const PETITION_ACADEMY: u8 = 9;
 /// [F OpenVSRO, e404152d5]
 pub const PETITION_GUILD_WAR: u8 = 10;
