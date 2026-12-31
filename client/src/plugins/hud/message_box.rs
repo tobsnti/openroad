@@ -229,7 +229,10 @@ impl MessageBoxes<'_, '_> {
     /// Write into a control. One the file has no text for gets none either.
     pub fn write(&mut self, drawn: &LayoutEntities, id: i32, text: String) {
         if let Some(&entity) = drawn.text_by_id.get(&id) {
-            self.commands.entity(entity).insert(Text(text));
+            // the data makes an edit of some controls in which nobody types, as the price of a sale
+            let mut line = self.commands.entity(entity);
+            line.remove::<(TextInput, EditableText)>();
+            line.insert((Text(text), Node::default(), Pickable::IGNORE));
         }
     }
 
@@ -394,6 +397,28 @@ pub fn read_number(mut field: Mut<EditableText>, most: u64) -> Option<u64> {
         write_number(&mut field, most);
     }
     Some(typed.min(most))
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::testing::box_app;
+    use super::*;
+
+    #[test]
+    fn what_is_written_into_an_edit_is_shown() {
+        const PRICE: i32 = 85;
+        let mut app = box_app();
+        let world = app.world_mut();
+        let edit = world.spawn((TextInput, EditableText::new(""))).id();
+        let mut drawn = LayoutEntities::default();
+        drawn.text_by_id.insert(PRICE, edit);
+        let write = move |mut boxes: MessageBoxes| boxes.write(&drawn, PRICE, "30".into());
+        world.run_system_once(write).unwrap();
+        assert_eq!(world.get::<Text>(edit).unwrap().0, "30");
+        assert!(world.get::<EditableText>(edit).is_none());
+    }
 }
 
 #[cfg(test)]
