@@ -118,8 +118,20 @@ pub enum EffectPhase {
     Deact,
     /// One-shot burst when what the skill left behind goes off (S_RETURN).
     Return,
-    /// ACT_OS / ACT_OL — parsed but not played.
+    /// [`Self::ActS`] on the caster of an aura, which has rows of its own
+    /// `[F OpenVSRO, e404152d5]`.
+    ActOs,
+    /// [`Self::ActL`] on the caster of an aura.
+    ActOl,
+    /// None of these.
     Other,
+}
+
+impl EffectPhase {
+    /// Whether its effects are there as long as the skill or state is.
+    pub fn lasts(self) -> bool {
+        matches!(self, Self::ActL | Self::ActOl)
+    }
 }
 
 /// How an effect goes along with the body it starts on, by the first letter of its `StartBone`.
@@ -598,6 +610,8 @@ fn parse_phase(value: &str) -> EffectPhase {
         "WAIT" => EffectPhase::Wait,
         "DEACT" => EffectPhase::Deact,
         "S_RETURN" => EffectPhase::Return,
+        "ACT_OS" => EffectPhase::ActOs,
+        "ACT_OL" => EffectPhase::ActOl,
         _ => EffectPhase::Other,
     }
 }
