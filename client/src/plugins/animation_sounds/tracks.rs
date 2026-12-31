@@ -439,7 +439,8 @@ mod tests {
         let world = app.world_mut();
         world.despawn(body);
         let mut sounds = world.resource_mut::<Messages<WorldSound>>();
-        sounds.drain().map(|sound| sound.path).collect()
+        let name = |path: String| path.trim_start_matches("prim/snd/").to_owned();
+        sounds.drain().map(|sound| name(sound.path)).collect()
     }
 
     /// `who` casts `skill` for as long as the clip of what this returns goes on.

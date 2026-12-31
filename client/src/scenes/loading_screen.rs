@@ -899,7 +899,8 @@ mod test {
             ..default()
         };
         world.spawn((window, bevy::window::PrimaryWindow));
-        let surface = world.spawn(design_fit_node()).id();
+        let surface = (design_fit_node(), DesignFit::CONTAIN);
+        let surface = world.spawn(surface).id();
         world.run_system_cached(fit_design_surfaces).unwrap();
         let node = world.get::<Node>(surface).unwrap();
         assert_eq!((node.width, node.height), (px(800), px(600)));
