@@ -473,6 +473,7 @@ pub fn cleanup_inventory_window(
         Or<(
             With<InventoryRoot>,
             With<tooltip::InventoryTooltipRoot>,
+            With<tooltip::WornTooltipRoot>,
             With<DragGhost>,
             With<crate::plugins::hud::inventory::paperdoll::PaperDollClone>,
             // The split box is its own root (it targets the UI camera, not the
