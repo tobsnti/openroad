@@ -5,7 +5,7 @@ pub(crate) use super::attack::{actions, break_off, casts, held, picked, pickers,
 pub(crate) use super::blow::{cast, choose, draw, forget, help, pause, radius, strike};
 pub(crate) use super::credit::groups;
 pub use super::death::kill;
-pub(crate) use super::death::rise_at;
+pub(crate) use super::death::{rise_at, spare};
 #[cfg(test)]
 pub(crate) use super::death::unspare;
 pub(crate) use super::penalty::SPARED_LEVEL;
