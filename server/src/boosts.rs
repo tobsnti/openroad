@@ -461,15 +461,16 @@ impl Boosts {
         resists.leaves(chance.saturating_sub(taken))
     }
 
-    /// Whether anything is added to a value; an imbue adds to none.
+    /// Whether anything is added to a value or taken from it; an imbue adds to none.
     pub fn changes_any(&self) -> bool {
-        let values = self.fixed.iter().chain(&self.percent);
+        let values = self.fixed.iter().chain(&self.percent).chain(&self.lost);
         values.chain(&self.spared).any(|n| *n != 0.0)
     }
 
-    /// Whether anything is added to `value`.
+    /// Whether anything is added to `value` or taken from it.
     pub fn changes(&self, value: Value) -> bool {
-        self.fixed[value as usize] != 0.0 || self.percent[value as usize] != 0.0
+        let all = [&self.fixed, &self.percent, &self.lost];
+        all.iter().any(|of| of[value as usize] != 0.0)
     }
 
     /// Whether a monster of this `rarity` and `level` passes the character by while it looks

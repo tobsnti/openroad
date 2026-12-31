@@ -15,7 +15,7 @@ use crate::boosts::{Boosts, Value};
 use crate::durability::set_wear;
 use crate::features::combat::api::kill;
 use crate::features::testing::fight::{
-    against, arena, armed, attack, cancel, cast, lair, learn, over, MANGNYANG,
+    against, arena, armed, attack, cancel, cast, lair, learn, learn_one, over, MANGNYANG,
 };
 use crate::features::testing::{
     arrive, character, frames, opcodes, record, row, send, shard, steps, teleport, REGION,
@@ -412,14 +412,17 @@ fn a_buff_adds_to_its_casters_values_until_it_ends() {
 /// an attack is asked for [F OpenVSRO, e404152d5]. The second costs half of the HP.
 #[test]
 fn a_buff_costs_its_caster_a_part_of_its_values() {
-    let costly = "\
-        8452 538 1 2 500 1166 120000 44 52 dura 900000 hpi 583 0 tnt2 0 300 \
-        pmdg 900000 35 35 2\n\
-        9501 609 1 2 0 1166 20000 73 52 dura 900000 dru 75 0 apau 18 0 \
-        pmhp 900000 0 50 2 pmdp 900000 40 0 2";
+    let costly = [
+        "8452 538 1 2 500 1166 120000 44 52 dura 900000 hpi 583 0 tnt2 0 300 \
+         pmdg 900000 35 35 2",
+        "9501 609 1 2 0 1166 20000 73 52 dura 900000 dru 75 0 apau 18 0 \
+         pmhp 900000 0 50 2 pmdp 900000 40 0 2",
+    ];
     let mut refdata = arena(MANGNYANG);
     let hero = Character {
-        skills: learn(&mut refdata, costly),
+        skills: costly
+            .map(|line| learn_one(&mut refdata, line, false))
+            .into(),
         mp: 239,
         ..character("Hero", 969.0, 1419.0)
     };

@@ -1,5 +1,5 @@
 //! Who hides, what ends that, and who sees through it: Hero and Foe stand near the Mangnyang
-//! of [`arena`].
+//! of [`arena`], where characters may fight.
 
 use packets::agent::cape::CapeRequest;
 use packets::agent::ingame::{SelectEntityRequest, BODY_STATE_NONE, BODY_STATE_STEALTH};
@@ -9,7 +9,7 @@ use crate::features::buff::api::struck;
 use crate::features::buff::cast::running;
 use crate::features::combat::api::{barred, engage, stands};
 use crate::features::testing::fight::{arena, cast, hide, learn_one, HIDING, MANGNYANG};
-use crate::features::testing::{character, frames, send, shard, steps};
+use crate::features::testing::{character, frames, send, shard, steps, REGION};
 use crate::store::Character;
 use crate::world::{SessionId, World};
 
@@ -30,6 +30,9 @@ const PASSIVES: [&str; 2] = [
 /// the other two, 20 units from him.
 fn two(hers: &[&str]) -> (World, [(SessionId, u32); 2]) {
     let mut refdata = arena(MANGNYANG);
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
     let mut learn = |lines: &[&str]| -> Vec<u32> {
         let ids = lines
             .iter()
