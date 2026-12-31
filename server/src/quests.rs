@@ -35,10 +35,10 @@ pub const QUEST_FILES: [&str; 8] = [
 
 /// The quests that are given; where some of them send the character, if their texts do
 /// not say all of it; the trials of some; who can take those that are not for everybody
-/// from ten levels below, or not right after those before them; the tools of some; and what
+/// with their level, or not right after those before them; the tools of some; and what
 /// others have the character catch. Each asks for kills, for what monsters drop or a tool gives,
-/// for a way to other NPCs, for a trial or for a monster alive, pays in gold, experience, skill
-/// points, points for a shrine and items, none of them to choose from, and follows only quests
+/// for a way to other NPCs, for a trial, for a monster alive or for a collection, pays in gold,
+/// experience, skill points, points for a shrine and items, and follows only quests
 /// that are given, too: the user's files say so of every one. The last lists say how often
 /// monsters drop something, what a character can answer to an offer besides yes and no, and what
 /// is given only for a time or only to a few.
@@ -73,8 +73,8 @@ pub struct Lists<'a> {
 pub const HEARTS: &str = "QSP_ALL_POTION_1";
 
 /// A quest that asks for kills, for what monsters drop or a tool gives, for a way to other
-/// NPCs, for a trial or for a monster alive, and gives gold, experience, skill points, points
-/// for a shrine and items.
+/// NPCs, for a trial, for a monster alive or for a collection, and gives gold, experience, skill
+/// points, points for a shrine and items.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quest {
     pub id: u32,

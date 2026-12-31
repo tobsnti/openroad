@@ -1025,6 +1025,26 @@ fn a_quest_whose_texts_leave_something_open_is_an_error() {
     }
 }
 
+/// A quest without a level for that is given from ten levels below its own on.
+#[test]
+fn the_files_or_the_list_say_from_which_level_on_a_quest_is_given() {
+    let from = |file: &str, list: &str| {
+        let mut tables = tables();
+        let keys = format!("SN_CON_{TIGERS}\t{}\t0\t", ["xxx"; 7].join("\t"));
+        tables[1] = tables[1].replace(&format!("{keys}xxx"), &format!("{keys}{file}"));
+        let takers = format!("{TIGERS}\t{list}\t-\t-\t-\n");
+        let lists = Lists {
+            quests: THREE,
+            takers: &takers,
+            ..Lists::default()
+        };
+        listed(lists, tables).unwrap().quests()[1].from
+    };
+    assert_eq!(from("xxx", "-"), 3);
+    assert_eq!(from("5", "-"), 5);
+    assert_eq!(from("5", "4"), 4);
+}
+
 /// The suit of one job, or anything but that.
 #[test]
 fn the_list_says_what_to_wear_for_a_quest() {

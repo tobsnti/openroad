@@ -34,9 +34,14 @@
 //! several), `[5..=12]` up to eight
 //! `SN_CON_*` objective keys, and `[4]` 1 if a character that gives the quest up
 //! can take it again: the original client asks it with another text for 0, which 61
-//! of the 985 rows have [F OpenVSRO, e404152d5]. **Not read:** `[1]` Korean
-//! description, `[2]` (∈ {0,1,3}, unlabelled), `[13]`/`[16]` 0/1 flags,
-//! `[14]`/`[15]` `xxx`.
+//! of the 985 rows have [F OpenVSRO, e404152d5]. `[14]` is the level that a character
+//! needs to take the quest, in 442 rows, and `xxx` in the others. The original client
+//! drops the column. The original server has the levels of 26 of these quests in its
+//! code, and all of them are the same there [F OpenVSRO, e404152d5]. **Not read:** `[1]`
+//! Korean description, `[2]` (∈ {0,1,3}, unlabelled), `[13]` 1 where the quest is only for
+//! some minutes: without a number of them from the server the client says that none are
+//! left [F OpenVSRO, e404152d5], `[15]` `xxx`, but the first of six quests that belong
+//! together (`QNO_RM_MEETROC_*`) in the rows of these, `[16]` a 0/1 flag.
 
 use std::collections::HashMap;
 
@@ -70,6 +75,15 @@ pub struct QuestContentsRow {
     pub follow_ups: String,
     pub again: u8,
     pub objective_keys: [String; 8],
+    #[row(skip = 1, with = least_level)]
+    pub least_level: Option<u8>,
+}
+
+fn least_level(raw: &str) -> Option<Option<u8>> {
+    match raw.trim() {
+        NONE_MARKER => Some(None),
+        level => level.parse().ok().map(Some),
+    }
 }
 
 /// One `questdata.txt` row, reduced to what a journal shows.
@@ -105,6 +119,8 @@ pub struct QuestContents {
     /// journal cross-check the wire against the table instead of trusting
     /// either alone.
     pub objective_keys: Vec<String>,
+    /// The level that a character needs to take the quest (column 14), where the row says it.
+    pub least_level: Option<u8>,
 }
 
 /// Both tables, joined the two ways a wire-first journal needs them.
@@ -145,6 +161,7 @@ impl QuestTable {
                         .iter()
                         .filter_map(|k| present(k))
                         .collect(),
+                    least_level: row.least_level,
                 };
                 Some((present(&row.codename)?, quest))
             })
@@ -220,13 +237,14 @@ mod test {
          //DBtoMedia";
 
     /// Real rows: the three-objective quest, the single-objective one, the two
-    /// codenames whose **ids** are missing from `questdata.txt`, and one that
-    /// leads to two quests.
+    /// codenames whose **ids** are missing from `questdata.txt`, one that
+    /// leads to two quests, and one that says from which level on it is given.
     const QUESTCONTENTS: &str = "QNO_CH_GENARAL_1\t<KOR>\t0\tQNO_CH_GENARAL_2\t1\tSN_CON_QNO_CH_GENARAL_1_01\tSN_CON_QNO_CH_GENARAL_1_02\tSN_CON_QNO_CH_GENARAL_1_03\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
          QNO_CH_SMITH_1\t<KOR>\t0\txxx\t1\tSN_CON_QNO_CH_SMITH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
          QSP_CH_EXINVENTORY_1\t<KOR>\t0\tQSP_WC_EXINVENTORY_2\t1\tSN_CON_QSP_CH_EXINVENTORY_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
          QTUTORIAL2_CH_1\t<KOR>\t0\tQTUTORIAL2_CH_2\t0\tSN_CON_QTUTORIAL2_CH_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
-         QNO_KT_SOLDIER_WE2_1\t<KOR>\t3\tQNO_KT_SOLDIER_WE2_2, QNO_KT_SOLDIER_WIFE_1\t1\tSN_CON_QNO_KT_SOLDIER_WE2_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0";
+         QNO_KT_SOLDIER_WE2_1\t<KOR>\t3\tQNO_KT_SOLDIER_WE2_2, QNO_KT_SOLDIER_WIFE_1\t1\tSN_CON_QNO_KT_SOLDIER_WE2_1\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\txxx\txxx\t0\n\
+         QNO_EU_EASTEU_11\t<KOR>\t1\tQNO_EU_EASTEU_11_1\t1\tSN_CON_QNO_EU_EASTEU_11\txxx\txxx\txxx\txxx\txxx\txxx\txxx\t0\t5\txxx\t0";
 
     fn table() -> QuestTable {
         QuestTable::parse(QUESTDATA, QUESTCONTENTS).unwrap()
@@ -276,6 +294,8 @@ mod test {
         assert_eq!(genaral.follow_ups, ["QNO_CH_GENARAL_2"]);
         let tutorial = table.contents("QTUTORIAL2_CH_1").expect("row");
         assert_eq!([genaral.once, tutorial.once], [false, true]);
+        let hunt = table.contents("QNO_EU_EASTEU_11").expect("row");
+        assert_eq!([genaral.least_level, hunt.least_level], [None, Some(5)]);
         let soldier = table.contents("QNO_KT_SOLDIER_WE2_1").expect("row");
         assert_eq!(
             soldier.follow_ups,
