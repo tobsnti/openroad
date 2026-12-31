@@ -1693,6 +1693,12 @@ const SKILL_USE: &[ErrorRow] = &[
         fallback: "Invalid target",
     },
     ErrorRow {
+        code: 0x3008,
+        shown: Shown::Notice,
+        key: "UIIT_SKILL_USE_FAIL_NOTENOUGHLEVEL",
+        fallback: "Cannot use because your level is low",
+    },
+    ErrorRow {
         code: 0x300C,
         shown: Shown::Line,
         key: "UIIT_SKILL_USE_FAIL_OVERLAP",
@@ -1796,6 +1802,19 @@ const SKILL_USE: &[ErrorRow] = &[
         key: "UIIT_STT_SKILL_USE_FAIL_OVERLAP_COUNT",
         fallback: "The available number of people for this skill is maxed.",
     },
+    // Who goes about as a monster has no skills, and a berserk one goes about as nobody else.
+    ErrorRow {
+        code: 0x3030,
+        shown: Shown::Line,
+        key: "UIIT_STT_EU_BAN_TRANS_SKILL",
+        fallback: "Selected skill cannot be used under the transformation state",
+    },
+    ErrorRow {
+        code: 0x3031,
+        shown: Shown::Line,
+        key: "UIIT_STT_EU_BAN_HAWN_TRANS",
+        fallback: "Selected skill cannot be used under berserk state.",
+    },
     ErrorRow {
         code: 0x3032,
         shown: Shown::Line,
@@ -1807,6 +1826,18 @@ const SKILL_USE: &[ErrorRow] = &[
         shown: Shown::Line,
         key: "UIIT_STT_SKILL_USE_FAIL_MONSTER_CLASS",
         fallback: "The skill can be used on general monsters.",
+    },
+    ErrorRow {
+        code: 0x3035,
+        shown: Shown::Line,
+        key: "UIIT_STT_SKILL_USE_FAIL_TARGET_LV",
+        fallback: "Skill cannot be used because the target's level is too high.",
+    },
+    ErrorRow {
+        code: 0x3039,
+        shown: Shown::Line,
+        key: "UIIT_SKILL_USE_FAIL_DUPLICATE",
+        fallback: "Cannot be used when you or the opponent is under job or free",
     },
     ErrorRow {
         code: 0x303C,

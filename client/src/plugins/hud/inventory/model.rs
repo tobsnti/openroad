@@ -40,6 +40,7 @@ use crate::plugins::net::inventory::{came_in, Inventory, AMMO_SLOT};
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::KEY_INVENTORY;
 use crate::plugins::textdata::{item_name, Tables};
+use crate::scenes::disguise::Masked;
 use crate::util::commands_ext::CommandsExt;
 
 #[derive(Resource, Default)]
@@ -555,8 +556,8 @@ pub(crate) fn body_wrapper(
 /// character wore there, and let weapons switch the animation stance.
 pub fn on_entity_equip(
     mut reader: MessageReader<EntityEquip>,
-    player: Query<(Entity, &NetworkId), With<Player>>,
-    remote_players: Query<(Entity, &NetworkId, &RemoteEntity), Without<Player>>,
+    player: Query<(Entity, &NetworkId), (With<Player>, Without<Masked>)>,
+    remote_players: Query<(Entity, &NetworkId, &RemoteEntity), (Without<Player>, Without<Masked>)>,
     tables: Res<Tables>,
     asset_server: Res<AssetServer>,
     mut commands: Commands,
@@ -632,8 +633,8 @@ pub fn on_entity_equip(
 #[allow(clippy::too_many_arguments)]
 pub fn on_entity_unequip(
     mut reader: MessageReader<EntityUnequip>,
-    player: Query<(Entity, &NetworkId), With<Player>>,
-    remote_players: Query<(Entity, &NetworkId, &RemoteEntity), Without<Player>>,
+    player: Query<(Entity, &NetworkId), (With<Player>, Without<Masked>)>,
+    remote_players: Query<(Entity, &NetworkId, &RemoteEntity), (Without<Player>, Without<Masked>)>,
     children: Query<&Children>,
     wrappers: Query<(), With<SkeletonBinding>>,
     pending: Query<(Entity, &PendingItemAttachment, &ChildOf)>,

@@ -82,7 +82,7 @@ use crate::plugins::net::name_flags::NameFlags;
 use crate::plugins::net::stall::{StallModel, StallOwner};
 use crate::plugins::player::body_shape::BodyShape;
 use crate::plugins::player::fade::fade_away;
-use crate::plugins::player::shapes;
+use crate::plugins::player::shapes::{self, Turning};
 use crate::plugins::player::sit::{player_sits, Posture};
 use crate::plugins::player::structure::{PostedGuard, SiegeStructure};
 use crate::plugins::player::{
@@ -93,6 +93,7 @@ use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::teams;
 use crate::plugins::textdata::{Tables, TextdataResolver};
 use crate::plugins::world_origin::{set_dungeon_origin, set_world_origin, WorldOrigin};
+use crate::scenes::disguise::{self, GoesAs};
 use crate::scenes::ground_item;
 use crate::scenes::intro_v2::character_select::{JoiningCharacter, PendingWorldJoin};
 use crate::scenes::loading_screen::{spawn_loading_surface, Journey, LoadingProgress};
@@ -132,7 +133,7 @@ pub struct GameScenePlugin;
 impl Plugin for GameScenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LocalPlayer>()
-            .add_plugins(look_round::plugin)
+            .add_plugins((look_round::plugin, disguise::plugin))
             .add_systems(
                 OnEnter(SceneState::GameWorld),
                 (
@@ -1721,6 +1722,7 @@ fn spawn_remote_entity(
             stall,
             guild_after_name,
             guild_tail,
+            mask,
             ..
         } => {
             let Some(row) = char_data.get(&(entity.ref_id as i32)) else {
@@ -1757,6 +1759,10 @@ fn spawn_remote_entity(
             }
             if let Some(path) = row.resource_path() {
                 parent_cmd.insert(UnloadedResource(asset_server.load(path)));
+            }
+            // Its own body stays out of sight.
+            if let Some(mask) = mask.clone() {
+                parent_cmd.insert((GoesAs::new(mask), Turning));
             }
             // guilded players only — the nameplate's guild line
             if let Some(guild) = entity.guild.clone() {
