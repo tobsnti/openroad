@@ -38,7 +38,7 @@ use crate::plugins::config::preset::QualityPreset;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::hud::scroll_bar::spawn_scroll_list;
 use crate::plugins::settings::extras::Extra;
-use crate::plugins::settings::options::{GameOptions, GraphicProfile};
+use crate::plugins::settings::options::{ActiveProfile, GameOptions, GraphicProfile};
 use crate::plugins::settings::tooltip::attach_tooltip;
 use crate::plugins::textdata::{ClientUiStrings, Tables};
 
@@ -103,25 +103,9 @@ const UNBACKED_COLOR: Color = Color::srgb(0.45, 0.45, 0.45);
 #[allow(clippy::approx_constant)]
 const ACTIVE_PROFILE_COLOR: Color = Color::srgb(1.0, 0.816, 0.318);
 
-/// Which of the two graphics banks the pane is editing. The original keeps two
-/// complete profiles — ids `1..=15`/`501..=504` and `101..=115`/`601..=604` —
-/// selected by the Graphic 1 / Graphic 2 tabs.
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum GraphicProfileTab {
-    #[default]
-    One,
-    Two,
-}
-
-/// Root of the Video pane content; carries the selected profile.
-#[derive(Component, Default)]
-pub(crate) struct VideoPane {
-    pub(crate) profile: GraphicProfileTab,
-}
-
 /// A profile tab caption, recolored when the selection changes.
 #[derive(Component)]
-pub(crate) struct ProfileTabLabel(GraphicProfileTab);
+pub(crate) struct ProfileTabLabel(ActiveProfile);
 
 /// A detail row's value text, refreshed from [`GameOptions`].
 #[derive(Component)]
@@ -447,16 +431,8 @@ pub(crate) struct ConfigRowValue {
 /// startup (the options resource is loaded then) and on every change. Writes
 /// only rows whose saved step differs from what the config already says,
 /// because every `ClientConfig` write re-runs the config's apply systems.
-pub(crate) fn apply_config_rows(
-    options: Res<GameOptions>,
-    panes: Query<&VideoPane>,
-    mut config: ResMut<ClientConfig>,
-) {
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    };
+pub(crate) fn apply_config_rows(options: Res<GameOptions>, mut config: ResMut<ClientConfig>) {
+    let bank = options.video.bank();
     // read first: a write through `ResMut` would mark the config changed
     if overlay_needed(bank, &config) {
         overlay_saved_rows(bank, &mut config);
@@ -479,7 +455,7 @@ fn overlay_needed(bank: &GraphicProfile, config: &ClientConfig) -> bool {
 }
 
 /// Lays the config-backed rows saved in `bank` over `config`. Also called by
-/// `main` before the app is built, with the saved Graphic 1 bank, so the rows
+/// `main` before the app is built, with the saved active bank, so the rows
 /// whose settings are read once at startup (Texture Filtering, Metallic
 /// Sheen, Water Detail...) take effect on the next launch.
 pub(crate) fn overlay_saved_rows(bank: &GraphicProfile, config: &mut ClientConfig) {
@@ -660,14 +636,6 @@ fn toggle_live_row(bank: &mut GraphicProfile, id: u16) {
     bank.quality.insert(id, u16::from(current == 0));
 }
 
-/// The bank of `profile`.
-fn bank_of(options: &GameOptions, profile: GraphicProfileTab) -> &GraphicProfile {
-    match profile {
-        GraphicProfileTab::One => &options.video.graphic1,
-        GraphicProfileTab::Two => &options.video.graphic2,
-    }
-}
-
 /// The original's hover help for the quality rows: `UIIT_STT_VIDIO_TTDESC_*`
 /// (textuisystem :968-984, **17** strings). The key block is spelled
 /// `VIDIO`, not `VIDEO` — a typo in the original's own data, and the reason a
@@ -798,7 +766,7 @@ pub(crate) fn spawn_video_pane(
         RESOLUTION_LABEL_Y,
         LABEL_COLOR,
     );
-    let profile = &options.video.graphic1;
+    let profile = options.video.bank();
     spawn_resolution_control(pane, &font, ui_strings, profile);
 
     spawn_static_label(
@@ -818,14 +786,8 @@ pub(crate) fn spawn_video_pane(
     );
     brightness.insert((BrightnessValue, Button, Hovered::default()));
     brightness.observe(
-        move |_activate: On<Activate>,
-              panes: Query<&VideoPane>,
-              mut options: ResMut<GameOptions>| {
-            let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-            let bank = match profile {
-                GraphicProfileTab::One => &mut options.video.graphic1,
-                GraphicProfileTab::Two => &mut options.video.graphic2,
-            };
+        move |_activate: On<Activate>, mut options: ResMut<GameOptions>| {
+            let bank = options.video.bank_mut();
             bank.brightness = next_brightness(bank.brightness);
         },
     );
@@ -844,12 +806,12 @@ pub(crate) fn spawn_video_pane(
     let tab_style = asset_server.load::<Image>(TAB_DDJ);
     for (index, (tab, key, english)) in [
         (
-            GraphicProfileTab::One,
+            ActiveProfile::Graphic1,
             "UIIT_STT_GRAPHIC_QUALITY_CONTROL1",
             "Graphic 1",
         ),
         (
-            GraphicProfileTab::Two,
+            ActiveProfile::Graphic2,
             "UIIT_STT_GRAPHIC_QUALITY_CONTROL2",
             "Graphic 2",
         ),
@@ -873,10 +835,8 @@ pub(crate) fn spawn_video_pane(
             },
         ))
         .observe(
-            move |_activate: On<Activate>, mut panes: Query<&mut VideoPane>| {
-                for mut pane in panes.iter_mut() {
-                    pane.profile = tab;
-                }
+            move |_activate: On<Activate>, mut options: ResMut<GameOptions>| {
+                options.video.active_profile = tab;
             },
         )
         .with_children(|b| {
@@ -888,11 +848,7 @@ pub(crate) fn spawn_video_pane(
                     font_size: FontSize::Px(font_index_px(TEXT_FONT_INDEX)),
                     ..default()
                 },
-                TextColor(if index == 0 {
-                    ACTIVE_PROFILE_COLOR
-                } else {
-                    VALUE_COLOR
-                }),
+                TextColor(profile_tab_color(tab, options)),
                 Pickable::IGNORE,
             ));
         });
@@ -1276,33 +1232,20 @@ fn spawn_detail_row(
         // `apply_config_rows` lays it over the config
         entity.observe(
             move |_activate: On<Activate>,
-                  panes: Query<&VideoPane>,
                   config: Res<ClientConfig>,
                   mut options: ResMut<GameOptions>| {
                 let Some(def) = config_row(id) else {
                     return;
                 };
                 let next = (config_row_step(id, &config) + 1) % def.steps.len();
-                let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-                let bank = match profile {
-                    GraphicProfileTab::One => &mut options.video.graphic1,
-                    GraphicProfileTab::Two => &mut options.video.graphic2,
-                };
-                bank.quality.insert(id, next as u16);
+                options.video.bank_mut().quality.insert(id, next as u16);
             },
         );
     } else if live {
         entity.insert((Button, Hovered::default(), Pickable::default()));
         entity.observe(
-            move |_activate: On<Activate>,
-                  panes: Query<&VideoPane>,
-                  mut options: ResMut<GameOptions>| {
-                let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-                let bank = match profile {
-                    GraphicProfileTab::One => &mut options.video.graphic1,
-                    GraphicProfileTab::Two => &mut options.video.graphic2,
-                };
-                toggle_live_row(bank, id);
+            move |_activate: On<Activate>, mut options: ResMut<GameOptions>| {
+                toggle_live_row(options.video.bank_mut(), id);
             },
         );
     }
@@ -1329,7 +1272,7 @@ fn spawn_detail_row(
             Pickable::IGNORE,
         ));
         let mut value = r.spawn((
-            Text::new(row_value_text(row, options, GraphicProfileTab::One)),
+            Text::new(row_value_text(row, options)),
             // a second line would lie over the row below
             TextLayout::no_wrap(),
             TextFont {
@@ -1351,8 +1294,8 @@ fn spawn_detail_row(
 
 /// What a row shows. Backed rows render their state; unbacked ones say so
 /// instead of borrowing a value word from the original's vocabulary.
-fn row_value_text(row: &DetailRow, options: &GameOptions, profile: GraphicProfileTab) -> String {
-    let value = live_row_value(bank_of(options, profile), row.id);
+fn row_value_text(row: &DetailRow, options: &GameOptions) -> String {
+    let value = live_row_value(options.video.bank(), row.id);
     match row.backing {
         Backing::Live => if value == 0 { "Off" } else { "On" }.to_string(),
         // filled from the config by `refresh_config_rows`
@@ -1370,13 +1313,8 @@ fn live_row_requires(id: u16) -> Requirement {
 
 /// What a live row shows in the pane: its value, and the condition in the way
 /// if there is one, as [`config_row_text`] does for the rows of the config.
-fn live_row_text(
-    row: &DetailRow,
-    options: &GameOptions,
-    profile: GraphicProfileTab,
-    config: &ClientConfig,
-) -> String {
-    let text = row_value_text(row, options, profile);
+fn live_row_text(row: &DetailRow, options: &GameOptions, config: &ClientConfig) -> String {
+    let text = row_value_text(row, options);
     let requires = live_row_requires(row.id);
     match requires.unmet_note() {
         Some(note) if !requires.met(config) => format!("{text} ({note})"),
@@ -1478,15 +1416,10 @@ fn spawn_resolution_control(
     value.insert((ResolutionValue, Button, Hovered::default()));
     value.observe(
         move |_activate: On<Activate>,
-              panes: Query<&VideoPane>,
               monitors: Query<&Monitor>,
               mut options: ResMut<GameOptions>| {
             let modes = available_resolutions(monitors.iter());
-            let selected = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-            let bank = match selected {
-                GraphicProfileTab::One => &mut options.video.graphic1,
-                GraphicProfileTab::Two => &mut options.video.graphic2,
-            };
+            let bank = options.video.bank_mut();
             match next_resolution(&modes, (bank.width, bank.height)) {
                 Some((width, height)) => {
                     bank.width = width;
@@ -1569,20 +1502,24 @@ fn next_resolution(modes: &[(u32, u32)], current: (u32, u32)) -> Option<(u32, u3
     }
 }
 
-/// Recolors the profile tabs when the selected profile changes.
+fn profile_tab_color(tab: ActiveProfile, options: &GameOptions) -> Color {
+    if tab == options.video.active_profile {
+        ACTIVE_PROFILE_COLOR
+    } else {
+        VALUE_COLOR
+    }
+}
+
+/// Recolors the profile tabs when the active profile changes.
 pub(crate) fn apply_profile_tab(
-    panes: Query<&VideoPane, Changed<VideoPane>>,
+    options: Res<GameOptions>,
     mut labels: Query<(&ProfileTabLabel, &mut TextColor)>,
 ) {
-    let Some(pane) = panes.iter().next() else {
+    if !options.is_changed() {
         return;
-    };
+    }
     for (label, mut color) in labels.iter_mut() {
-        color.0 = if label.0 == pane.profile {
-            ACTIVE_PROFILE_COLOR
-        } else {
-            VALUE_COLOR
-        };
+        color.0 = profile_tab_color(label.0, &options);
     }
 }
 
@@ -1596,7 +1533,6 @@ pub(crate) fn refresh_row_values(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
     tables: Res<Tables>,
-    panes: Query<&VideoPane>,
     windows: Query<&Window, With<PrimaryWindow>>,
     // The `Without`s are not cosmetic: without them the `&mut Text` queries
     // overlap and Bevy's access check panics the whole schedule at startup
@@ -1608,8 +1544,7 @@ pub(crate) fn refresh_row_values(
     mut resolution: Query<&mut Text, (With<ResolutionValue>, Without<BrightnessValue>)>,
     mut brightness: Query<&mut Text, (With<BrightnessValue>, Without<ResolutionValue>)>,
 ) {
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let bank = bank_of(&options, profile);
+    let bank = options.video.bank();
     let window = windows
         .iter()
         .next()
@@ -1631,7 +1566,7 @@ pub(crate) fn refresh_row_values(
         let Some(row) = DETAIL_ROWS.iter().find(|r| r.id == value.id) else {
             continue;
         };
-        let wanted = live_row_text(row, &options, profile, &config);
+        let wanted = live_row_text(row, &options, &config);
         if text.0 != wanted {
             *text = Text::new(wanted);
         }
@@ -1670,7 +1605,6 @@ pub(crate) fn refresh_row_values(
 pub(crate) fn apply_bloom_option(
     options: Res<GameOptions>,
     config: Res<ClientConfig>,
-    panes: Query<&VideoPane>,
     cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>), With<Camera3d>>,
     ui_cameras: Query<Entity, With<Camera2d>>,
     added: Query<(), Added<Camera>>,
@@ -1679,8 +1613,7 @@ pub(crate) fn apply_bloom_option(
     if !(options.is_changed() || !added.is_empty()) || !config.graphics.bloom.enabled {
         return;
     }
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let on = live_row_value(bank_of(&options, profile), BLOOM_ID) != 0;
+    let on = live_row_value(options.video.bank(), BLOOM_ID) != 0;
 
     for (entity, target, scaled) in cameras.iter() {
         if !shows_the_world(target, scaled) {
@@ -1788,12 +1721,10 @@ pub(crate) struct BrightnessValue;
 /// own exposure back.
 pub(crate) fn apply_brightness_option(
     options: Res<GameOptions>,
-    panes: Query<&VideoPane>,
     cameras: Query<(Entity, &RenderTarget, Has<RenderScaled>, Option<&Exposure>), With<Camera3d>>,
     mut commands: Commands,
 ) {
-    let profile = panes.iter().next().map(|p| p.profile).unwrap_or_default();
-    let wanted = brightness_exposure(bank_of(&options, profile).brightness);
+    let wanted = brightness_exposure(options.video.bank().brightness);
     for (entity, target, scaled, exposure) in cameras.iter() {
         if !shows_the_world(target, scaled) || exposure.map(|e| e.ev100) == wanted.map(|e| e.ev100)
         {
@@ -2017,7 +1948,7 @@ mod tests {
         // render a value word that the client does not act on.
         let options = GameOptions::default();
         for row in &DETAIL_ROWS {
-            let text = row_value_text(row, &options, GraphicProfileTab::One);
+            let text = row_value_text(row, &options);
             match row.backing {
                 Backing::Live => assert!(
                     text == "On" || text == "Off",
@@ -2115,14 +2046,40 @@ mod tests {
         options.video.graphic1.quality.insert(BLOOM_ID, 1);
         options.video.graphic2.quality.insert(BLOOM_ID, 0);
         let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
-        assert_eq!(
-            row_value_text(bloom, &options, GraphicProfileTab::One),
-            "On"
-        );
-        assert_eq!(
-            row_value_text(bloom, &options, GraphicProfileTab::Two),
-            "Off"
-        );
+        assert_eq!(row_value_text(bloom, &options), "On");
+        options.video.active_profile = ActiveProfile::Graphic2;
+        assert_eq!(row_value_text(bloom, &options), "Off");
+    }
+
+    /// The options change for many reasons while the window is closed (a volume,
+    /// a dragged window). Each used to lay Graphic 1 over the player's Graphic 2.
+    #[test]
+    fn an_unrelated_change_leaves_graphic_2_in_force() {
+        const SIGHT_RANGE: u16 = 2;
+        let mut options = GameOptions::default();
+        options.video.graphic1.quality.insert(SIGHT_RANGE, 3);
+        options.video.graphic2.quality.insert(SIGHT_RANGE, 0);
+        options.video.active_profile = ActiveProfile::Graphic2;
+        let mut app = App::new();
+        app.insert_resource(options)
+            .insert_resource(test_config())
+            .add_systems(
+                Update,
+                apply_config_rows.run_if(crate::plugins::settings::live::options_changed),
+            );
+        let distance = |app: &App| {
+            let config = app.world().resource::<ClientConfig>();
+            config.graphics.view.view_distance
+        };
+        app.update();
+        assert_eq!(distance(&app), SIGHT_STEPS[0]);
+
+        app.world_mut()
+            .resource_mut::<GameOptions>()
+            .audio
+            .bgm_volume = 7;
+        app.update();
+        assert_eq!(distance(&app), SIGHT_STEPS[0]);
     }
 
     /// A profile nobody has touched is empty, and the cameras show bloom then.
@@ -2132,7 +2089,7 @@ mod tests {
     fn a_fresh_profile_shows_bloom_on_and_the_first_click_turns_it_off() {
         let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
         let mut options = GameOptions::default();
-        let shown = |options: &GameOptions| row_value_text(bloom, options, GraphicProfileTab::One);
+        let shown = |options: &GameOptions| row_value_text(bloom, options);
         assert_eq!(shown(&options), "On");
         toggle_live_row(&mut options.video.graphic1, BLOOM_ID);
         assert_eq!(shown(&options), "Off");
@@ -2146,8 +2103,7 @@ mod tests {
     fn bloom_that_the_config_switches_off_says_so() {
         let bloom = DETAIL_ROWS.iter().find(|r| r.id == BLOOM_ID).unwrap();
         let options = GameOptions::default();
-        let shown =
-            |config: &ClientConfig| live_row_text(bloom, &options, GraphicProfileTab::One, config);
+        let shown = |config: &ClientConfig| live_row_text(bloom, &options, config);
         let mut config = test_config();
         config.graphics.bloom.enabled = true;
         assert_eq!(shown(&config), "On");

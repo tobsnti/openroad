@@ -431,7 +431,7 @@ fn main() {
     // built (the sampler, the sheen materials): lay them over it now, not on
     // the first frame.
     if let Some(options) = &saved_options {
-        plugins::options_video::overlay_saved_rows(&options.video.graphic1, &mut config);
+        plugins::options_video::overlay_saved_rows(options.video.bank(), &mut config);
     }
 
     // Headless net-check mode: drive the full network roundtrip with no window

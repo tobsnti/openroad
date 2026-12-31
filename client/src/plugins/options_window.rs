@@ -33,7 +33,7 @@ use crate::plugins::options_game::{refresh_game_extras, refresh_game_toggles, sp
 use crate::plugins::options_input_tab::{build_input_pane, reset_all_bindings};
 use crate::plugins::options_video::{
     apply_bloom_option, apply_brightness_option, apply_config_rows, apply_profile_tab,
-    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane, VideoPane,
+    refresh_config_rows, refresh_extra_rows, refresh_row_values, spawn_video_pane,
 };
 use crate::plugins::settings::edit_session::OptionsEditSession;
 use crate::plugins::settings::extras::apply_extras;
@@ -176,9 +176,11 @@ impl OptionsTab {
                 // `config.yaml` at the next start (`VideoOptions::window_mode`,
                 // `apply_window_mode`). Stamping it back here would be a change
                 // the button did not visibly make, so it is kept.
-                let window_mode = options.video.window_mode_override;
+                // The profile in force is no value of the tab either: the
+                // original's Default keeps it [F OpenVSRO, e404152d5].
                 options.video = VideoOptions {
-                    window_mode_override: window_mode,
+                    window_mode_override: options.video.window_mode_override,
+                    active_profile: options.video.active_profile,
                     ..VideoOptions::default()
                 };
                 crate::plugins::options_video::reset_extras(options);
@@ -447,7 +449,6 @@ pub(crate) fn spawn_options_window(
                 // Each tab's body lives in its own module: #195 video, #198
                 // game, #197 key map.
                 if tab == OptionsTab::Video {
-                    pane.insert(VideoPane::default());
                     pane.with_children(|p| {
                         spawn_video_pane(p, asset_server, ui_strings, options);
                     });
@@ -635,6 +636,7 @@ fn on_close(
 mod test {
     use super::*;
     use crate::plugins::settings::extras::Extra;
+    use crate::plugins::settings::options::ActiveProfile;
 
     /// The title and the footer take their size from the two blocks this file
     /// already transcribes: `GDR_OPTION:CIFOption` and
@@ -758,13 +760,15 @@ mod test {
     /// hand the window to `config.yaml` mid-session — a change the button did
     /// not visibly make (`VideoOptions::window_mode_override`).
     #[test]
-    fn video_default_keeps_the_window_mode_preference() {
+    fn video_default_keeps_the_window_mode_and_the_profile() {
         let mut opts = GameOptions::default();
         opts.video.window_mode_override = Some(true);
         opts.video.graphic2.brightness = 3;
+        opts.video.active_profile = ActiveProfile::Graphic2;
 
         OptionsTab::Video.apply_defaults(&mut opts);
         assert_eq!(opts.video.window_mode_override, Some(true));
+        assert_eq!(opts.video.active_profile, ActiveProfile::Graphic2);
         assert_eq!(
             opts.video.graphic2,
             GameOptions::default().video.graphic2,
