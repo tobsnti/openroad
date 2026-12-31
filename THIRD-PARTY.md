@@ -12,11 +12,11 @@ OpenRoad itself is **GPL-3.0-or-later** throughout; see `LICENSE`.
 | Component | Path | Upstream | Licence |
 |---|---|---|---|
 | Blowfish block cipher | `sro_formats/src/pk2/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
-| Blowfish block cipher | `client/src/net/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
+| Blowfish block cipher | `sro_net/src/blowfish.rs` | [RustCrypto/block-ciphers](https://github.com/RustCrypto/block-ciphers) | Apache-2.0 OR MIT, © RustCrypto Developers |
 
 Both are adapted copies rather than verbatim ones: the API surface was reduced,
 and the SRO-specific key handling around them (the PK2 salt fold in
-`gen_final_blowfish_key_inplace`, the keyless `new` in the client copy) is
+`gen_final_blowfish_key_inplace`, the `new` without a salt in `sro_net`) is
 OpenRoad's own. Upstream's licence terms require the copyright notice to
 accompany the code, which is why each file carries a header. The full texts are in
 `licenses/RustCrypto-MIT.txt` and `licenses/RustCrypto-Apache-2.0.txt`.
@@ -26,9 +26,8 @@ GPL-3.0-or-later tree is fine — the notice obligation is what survives, and it
 satisfied above.
 
 > Known duplication: the two copies are near-identical, differing only in that
-> the client's `new` takes no salt. Collapsing them onto the upstream `blowfish`
-> crate would remove both the duplication and this attribution burden. (The
-> unused `blowfish` dependency `client` used to declare has been removed.)
+> the `new` in `sro_net` takes no salt. Collapsing them onto the upstream
+> `blowfish` crate would remove both the duplication and this attribution burden.
 
 ## Fonts
 

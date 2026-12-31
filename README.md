@@ -489,6 +489,9 @@ Do not hand-edit the workspace version — the workflow owns it.
 
 Copyright (C) 2026 The OpenRoad Authors.
 
+This repository is a changed version of [ferdoran/openroad](https://github.com/ferdoran/openroad),
+changed since September 2026; [`CHANGELOG.md`](CHANGELOG.md) and the commits say what and when.
+
 Every crate is licensed **GPL-3.0-or-later** (`LICENSE`). This program is
 distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.

@@ -2,7 +2,8 @@
 
 New here? Begin with [`architecture/`](architecture/README.md): what the parts are, how they fit
 together and where to change something. What is new in each merge is in
-[`../CHANGELOG.md`](../CHANGELOG.md).
+[`../CHANGELOG.md`](../CHANGELOG.md), and what the game can do now is at the top of
+[`../README.md`](../README.md).
 
 The documentation openroad publishes is deliberately small: what a user needs to
 run a build, what a contributor needs to work on the code, the decisions that
