@@ -299,6 +299,7 @@ fn heard(
         emitter,
         path: row.path.clone(),
         volume: row.gain(),
+        varied: false,
     })
 }
 

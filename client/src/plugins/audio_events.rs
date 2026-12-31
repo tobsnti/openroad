@@ -244,6 +244,8 @@ pub struct Sound {
     /// Heard from where its entity stands, at this scale from world units to
     /// the ear's; `None` plays at the ear.
     pub spatial: Option<SpatialScale>,
+    /// 1.0 is the file's own. The pitch goes with it.
+    pub speed: f32,
 }
 
 impl Sound {
@@ -254,6 +256,7 @@ impl Sound {
             channel,
             gain: 1.0,
             spatial: None,
+            speed: 1.0,
         }
     }
 }
@@ -294,6 +297,7 @@ pub fn spawn_sound<'a>(
     let settings = PlaybackSettings {
         spatial: sound.spatial.is_some(),
         spatial_scale: sound.spatial,
+        speed: sound.speed,
         ..playback(audio, sound.channel, sound.gain)?
     };
     // Every reason not to play returns silently on purpose, so without this

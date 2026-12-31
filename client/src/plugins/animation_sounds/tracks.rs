@@ -314,6 +314,9 @@ impl Names<'_, '_> {
             emitter: body,
             path: row.path.clone(),
             volume: row.gain(),
+            varied: ["SND_WALK", "SND_RUN"]
+                .iter()
+                .any(|step| name.starts_with(step)),
         })
     }
 }
