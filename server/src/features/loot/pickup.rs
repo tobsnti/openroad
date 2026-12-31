@@ -16,7 +16,7 @@ use crate::features::movement::api::{approach, halt};
 use crate::held::held_item;
 use crate::placed::{Dropped, GroundItem, Owner};
 use crate::registrar::Registrar;
-use crate::store::{Item, Position};
+use crate::store::{AccountId, Item, Position};
 use crate::tick::Stage;
 use crate::walk::{distance, in_world, on_one_floor, span, Walk};
 use crate::world::World;
@@ -128,13 +128,11 @@ pub(super) fn leads_to(walk: Walk, there: Position) -> bool {
 /// is kept for is in the game and does not share it with `uid`
 /// [F OpenVSRO, 3fd41c714].
 pub(super) fn is_kept_from(world: &World, uid: u32, owner: Option<Owner>, shared: bool) -> bool {
-    let owns = |uid| owner.is_some_and(|owner| world.jid(uid) == Some(owner.jid));
-    let sharers = match shared {
-        true => world.sharers(uid),
-        false => vec![uid],
+    let session = owner.and_then(|owner| world.session_on(AccountId(owner.jid)));
+    let Some(Ok(owner)) = session.map(|session| world.uid(session)) else {
+        return false;
     };
-    let mut players = world.players().map(|(player, _)| player);
-    players.any(|player| owns(player) && !sharers.contains(&player))
+    owner != uid && !(shared && world.sharers(uid).contains(&owner))
 }
 
 /// The character `uid` picks up `find`, which is `item`, if it may. As from the

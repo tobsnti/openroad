@@ -204,7 +204,8 @@ fn at_gate(world: &mut World, uid: u32, zone: &str) {
     let from = f32::from(here.heading) / 65_536.0 * TAU + PI;
     let (Ok(before) | Err(before)) = world.refdata().ground.beside(here, from, BACK);
     let player = world.player_mut(uid).expect("it was just there");
-    (player.walk, player.character.position) = (None, before);
+    player.walk = None;
+    sight::put(world, uid, before);
     world.tell_stop(uid);
     notify(world, uid, FlagWarNotice::GateShut);
 }

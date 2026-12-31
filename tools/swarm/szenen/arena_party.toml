@@ -1,0 +1,41 @@
+# Rounds of the Battle Arena for parties, from registering to the reward. Each eight bots are a party, and its first bot
+# registers it for the game for points; the server takes parties of five and more, and two of them are one match. So 16
+# bots are one match, and 160 are ten at a time. For flags instead of points put `game = "flag"`.
+# A round opens by the clock, or when the server's admin socket is told so. So once the program prints `bereit`, write
+# `arena party`, and half a minute later `arena party now`: the teams come in a minute after that.
+# The server asks into a party only who stands within 600 units: `swarm welt --per-square 8` puts each eight in one
+# square of its sight. The characters need level 20 and a weapon (README, `--vorlage`).
+name = "arena_party"
+region = 25000
+x = 969
+y = 0
+z = 1419
+
+[fight]
+beat_ms = [1500, 2500]
+
+[[fight.side]]
+prefix = "schwarm"
+teams = true
+party = 8
+
+# Asking all eight in takes seven seconds.
+[[ablauf]]
+name = "leader"
+every = 8
+steps = [
+    { until = { opcode = 0x34D2, lead = [2, 1], within = 3600 } },
+    { pause = 15.0 },
+    { arena = { kind = "party", game = "score" } },
+    { until = { opcode = 0x34B5, within = 900 } },
+    { until = { opcode = 0x34D2, lead = [9], within = 1200 } },
+    { until = { opcode = 0x34B5, within = 120 } },
+]
+
+[[ablauf]]
+name = "member"
+steps = [
+    { until = { opcode = 0x34B5, within = 3600 } },
+    { until = { opcode = 0x34D2, lead = [9], within = 1200 } },
+    { until = { opcode = 0x34B5, within = 120 } },
+]

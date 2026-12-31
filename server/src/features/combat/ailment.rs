@@ -10,10 +10,12 @@
 
 use std::collections::BTreeMap;
 
+use bytes::Bytes;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
-    Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, StateBoard, StateSlot,
-    BARS_SOURCE_AILMENT,
+    Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, SelectEntityRequest,
+    SelectEntityResponse, SkillEvent, StateBoard, StateSlot, BARS_SOURCE_AILMENT,
+    BARS_SOURCE_DAMAGE,
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
@@ -28,6 +30,7 @@ use crate::features::movement::api::{halt, update_speeds};
 use crate::monster::Pace;
 use crate::refdata::{AttackSkill, Cure, RefData};
 use crate::registrar::Registrar;
+use crate::store::Character;
 use crate::tick::{steps, Stage, STEPS_PER_SECOND};
 use crate::values;
 use crate::walk::in_world;
@@ -37,6 +40,16 @@ pub(super) fn register(r: &mut Registrar) {
     r.state::<Ailments>();
     r.timer(Stage::Combat, step);
     r.boosts(weakened);
+    r.roots(rooted);
+    r.bars_request::<SelectEntityRequest>(|world, uid, request| {
+        let refused = SelectEntityResponse {
+            result: 2,
+            unique_id: 0,
+            tail: Bytes::from_static(&[FEARED]),
+        };
+        let fears = fears(world, uid, request.unique_id);
+        fears.then(|| vec![Packet::SelectEntityResponse(refused)])
+    });
     r.dimension("restraint", |world, uid| motion(world, uid).unwrap_or(0));
     r.look(shows);
     r.companion_look(shows);
@@ -62,10 +75,14 @@ fn shows(world: &World, uid: u32, shown: &mut SpawnedEntity) {
     }
 }
 
-/// The motions of who is frozen or thaws and of who is stunned, by their numbers in 0x3015
-/// and in the dimension `restraint` of `server/data/msgfilter.tsv`.
+/// Why a character cannot pick whom it fears (0xB045) [F OpenVSRO, e404152d5].
+const FEARED: u8 = 3;
+
+/// The motions of who is frozen or thaws, of who is stunned and of who sleeps, by their numbers
+/// in 0x3015 and in the dimension `restraint` of `server/data/msgfilter.tsv`.
 const MOTION_FROZEN: u8 = 10;
 const MOTION_STUNNED: u8 = 9;
+const MOTION_ASLEEP: u8 = 19;
 
 /// A state and the parameter of a skill row that brings it.
 struct Kind {
@@ -84,9 +101,9 @@ enum Runs {
     /// `ms` for each point of its strength, and `pill` is which of the `points` of a pill
     /// are against it ([`cure`]).
     Strength { ms: u32, pill: usize },
-    /// How long it lasts in ms, its chance in percent, and its level: a tenth of that of
-    /// who brings it, if it is 0 ([`fades`]) [F OpenVSRO, e404152d5]. Then two for what the
-    /// state does.
+    /// How long it lasts in ms, its chance in percent, and its level ([`fades`]). One of level
+    /// 0 never comes, but for the slowness and the stun, which take a tenth of the level of who
+    /// brings them [F OpenVSRO, e404152d5]. Then three for what the state does.
     Level,
 }
 
@@ -98,13 +115,34 @@ enum Effect {
     Freezes,
     /// It goes and acts at this pace, but of two such states only the slower one counts.
     Slows(Pace),
-    /// It has less of its parry, by its value in percent.
-    Shocks,
+    /// It has less of this value, by its own in percent.
+    Loses(Value),
+    /// It hits worse, by its value in percent.
+    Blinds,
     /// It takes its value every [`TICK`], the last HP too, and who has it has less of both
     /// its defenses, by its second value in percent.
     Bleeds,
     /// It stands still, until a hit wakes it ([`rouse`]).
     Stuns,
+    /// It stands still, until the first hit ([`rouse`]).
+    Sleeps,
+    /// It goes nowhere, until the first magical hit ([`rouse`]), but strikes and casts.
+    Roots,
+    /// It neither picks nor attacks who brought it ([`fears`]).
+    Scares,
+    /// Any state comes onto it more often, by its value in percent, and as if it had one more
+    /// level ([`bring`]).
+    Sickens,
+    /// A monster goes for other monsters ([`confused`]).
+    Confuses,
+    /// The first value is the most HP or MP it can have, of which it has less, by its value in
+    /// percent, and the second one what it regains of them, less by its second one. Every
+    /// [`TICK`] it loses a part of the most it can have now, by its third one ([`drain`]).
+    Drains([Value; 2]),
+    /// It takes its value, the last HP too, when it runs out, but not if it is cured. Until then
+    /// nothing wakes who has it ([`rouse`]). How long that is chance says: one of the bytes of
+    /// its first argument that are not 0, in s, whoever has it.
+    Explodes,
     /// It has less of this defense, by its value, but at most by [`spare`].
     Lowers(Value),
     /// Its hits deal less, by its value in percent.
@@ -119,7 +157,7 @@ enum Effect {
 /// percent off, burned 14.3 and 25.5 s, but burn 13.5 and 24.0 s here: only 36
 /// percent were kept off there, and why is not known [U]. A poison takes its
 /// value, but never the last HP. Only fires were captured.
-static KINDS: [Kind; 13] = [
+static KINDS: [Kind; 23] = [
     Kind {
         key: "fz",
         ailment: Ailment::Freezing,
@@ -142,7 +180,7 @@ static KINDS: [Kind; 13] = [
         ailment: Ailment::ElectricShock,
         resist: |monster| monster.shock,
         runs: Runs::Strength { ms: 500, pill: 3 },
-        effect: Effect::Shocks,
+        effect: Effect::Loses(Value::Parry),
     },
     Kind {
         key: "bu",
@@ -166,6 +204,20 @@ static KINDS: [Kind; 13] = [
         effect: Effect::Spoils,
     },
     Kind {
+        key: "se",
+        ailment: Ailment::Sleep,
+        resist: |monster| monster.sleep,
+        runs: Runs::Level,
+        effect: Effect::Sleeps,
+    },
+    Kind {
+        key: "rt",
+        ailment: Ailment::Bind,
+        resist: |monster| monster.root,
+        runs: Runs::Level,
+        effect: Effect::Roots,
+    },
+    Kind {
         key: "sl",
         ailment: Ailment::Dull,
         resist: |monster| monster.slow,
@@ -176,6 +228,20 @@ static KINDS: [Kind; 13] = [
         }),
     },
     Kind {
+        key: "fe",
+        ailment: Ailment::Fear,
+        resist: |monster| monster.fear,
+        runs: Runs::Level,
+        effect: Effect::Scares,
+    },
+    Kind {
+        key: "my",
+        ailment: Ailment::ShortSight,
+        resist: |monster| monster.myopia,
+        runs: Runs::Level,
+        effect: Effect::Loses(Value::Range),
+    },
+    Kind {
         key: "bl",
         ailment: Ailment::Bleed,
         resist: |monster| monster.bleeding,
@@ -183,11 +249,32 @@ static KINDS: [Kind; 13] = [
         effect: Effect::Bleeds,
     },
     Kind {
+        key: "dn",
+        ailment: Ailment::Darkness,
+        resist: |monster| monster.darkness,
+        runs: Runs::Level,
+        effect: Effect::Blinds,
+    },
+    Kind {
         key: "st",
         ailment: Ailment::Stun,
         resist: |monster| monster.stun,
         runs: Runs::Level,
         effect: Effect::Stuns,
+    },
+    Kind {
+        key: "ds",
+        ailment: Ailment::Disease,
+        resist: |monster| monster.disease,
+        runs: Runs::Level,
+        effect: Effect::Sickens,
+    },
+    Kind {
+        key: "ca",
+        ailment: Ailment::Confusion,
+        resist: |monster| monster.confusion,
+        runs: Runs::Level,
+        effect: Effect::Confuses,
     },
     Kind {
         key: "cspd",
@@ -217,6 +304,27 @@ static KINDS: [Kind; 13] = [
         runs: Runs::Level,
         effect: Effect::Bares,
     },
+    Kind {
+        key: "cshp",
+        ailment: Ailment::Panic,
+        resist: |monster| monster.panic,
+        runs: Runs::Level,
+        effect: Effect::Drains([Value::MaxHp, Value::HpRegained]),
+    },
+    Kind {
+        key: "csmp",
+        ailment: Ailment::Combustion,
+        resist: |monster| monster.combustion,
+        runs: Runs::Level,
+        effect: Effect::Drains([Value::MaxMp, Value::MpRegained]),
+    },
+    Kind {
+        key: "tb",
+        ailment: Ailment::TimeBomb,
+        resist: |monster| monster.bomb,
+        runs: Runs::Level,
+        effect: Effect::Explodes,
+    },
 ];
 
 /// How often a state takes HP: every 2.07 to 2.13 s [V capture, peer vSRO], as
@@ -226,6 +334,9 @@ const TICK: u64 = 21 * STEPS_PER_SECOND / 10;
 /// How long who was frozen still stands when it is frozen no more: 1.5 s
 /// [F OpenVSRO, e404152d5].
 const THAW: u64 = 3 * STEPS_PER_SECOND / 2;
+
+/// The refusal of a skill whose target is not to be confused ([`refused`]).
+const TOO_STRONG: u16 = 0x3033;
 
 /// How often a hit wakes who is stunned, in percent [F OpenVSRO, e404152d5].
 const WAKES: i32 = 25;
@@ -273,7 +384,7 @@ struct Running {
     strength: u32,
     lasts_ms: u32,
     /// What the last arguments of its parameter say of its effect.
-    values: [u32; 2],
+    values: [u32; 3],
     /// Whose hit brought it.
     by: u32,
     ends: u64,
@@ -318,25 +429,55 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         return;
     }
     let resists = target::creature(world, uid).map_or_else(RefObjChar::default, |c| c.resists);
+    let bomb = world.refdata().skill(skill).and_then(|row| row.param("tb"));
+    let times = bomb.map_or(0, |bomb| bomb[0] as u32).to_le_bytes();
+    let times: Vec<_> = times.into_iter().filter(|time| *time > 0).collect();
+    let fuse = world.chance().choice(times);
     let now = world.steps();
     let boosts = world.boosts(uid);
     let level = |uid| u32::from(target::level(world, uid));
     let row = world.refdata().skill(skill);
+    // What the passive skills of who brings it add to a poison.
+    let learned = world.player(by).map(|player| &player.character.skills);
+    let adds = |name| {
+        let named = row.is_some_and(|row| row.carries(name));
+        let learned = learned.filter(|_| named);
+        learned.map_or(0, |skills| {
+            world.refdata().passive(skills, Some(name)) as u32
+        })
+    };
+    let sick = running(world, uid).find(|r| matches!(r.kind.effect, Effect::Sickens));
+    let more = sick.map_or(0, |r| r.values[0]);
     let arguments = |kind: &'static Kind| {
         let arguments = row?.param(kind.key)?;
         let at = |n: usize| arguments.get(n).map_or(0, |argument| *argument as u32);
         let left = 100 - (kind.resist)(&resists).min(100);
         let (strength, lasts_ms, chance, values) = match kind.runs {
             Runs::Strength { ms, .. } => {
-                let strength = boosts.weakened(at(0) * left / 100, kind.ailment);
-                (strength, strength * ms, at(1), [at(2), 0])
+                let own = match kind.ailment {
+                    Ailment::Poison if left > 0 => [adds("RPTU"), adds("RPDU")],
+                    _ => [0; 2],
+                };
+                let strength = boosts.weakened(at(0) * left / 100 + own[0], kind.ailment);
+                (
+                    strength,
+                    strength * ms,
+                    at(1) + more,
+                    [at(2) + own[1], 0, 0],
+                )
             }
             Runs::Level => {
-                let own = if at(2) == 0 { level(by) / 10 } else { at(2) };
-                let above = level(uid).saturating_sub(10 * own);
-                let (lasts_ms, chance) = fades(at(0), at(1), above);
-                let chance = boosts.rarer(chance, kind.ailment, at(2)) * left / 100;
-                (own, lasts_ms, chance, [at(3), at(4)])
+                let own = match kind.key {
+                    "sl" | "st" if at(2) == 0 => level(by) / 10,
+                    _ => at(2),
+                };
+                let above = level(uid).saturating_sub(10 * (own + u32::from(more > 0)));
+                let (lasts_ms, chance) = match kind.effect {
+                    Effect::Explodes => (1000 * u32::from(fuse?), fades(0, at(1), above).1),
+                    _ => fades(at(0), at(1), above),
+                };
+                let chance = boosts.rarer(chance + more, kind.ailment, at(2)) * left / 100;
+                (own, lasts_ms, chance, [at(3), at(4), at(5)])
             }
         };
         let state = Running {
@@ -365,8 +506,16 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
             continue;
         }
         running.retain(|r| !same(r));
-        if let Effect::Lowers(defense) = kind.effect {
-            state.values[0] = state.values[0].min(spare(world, uid, defense));
+        match kind.effect {
+            Effect::Lowers(defense) => {
+                state.values[0] = state.values[0].min(spare(world, uid, defense));
+            }
+            Effect::Explodes => {
+                let adds = |c: &Character| world.refdata().passive(&c.skills, Some("TRAA"));
+                state.values[0] += world.player(by).map_or(0.0, |p| adds(&p.character)) as u32;
+                state.takes_at = state.ends;
+            }
+            _ => {}
         }
         let ailments = world.state_mut::<Ailments>();
         let running = &mut ailments.of.entry(uid).or_default().running;
@@ -375,7 +524,6 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
         running.sort_by_key(|r| r.kind.ailment.bit());
         brought = true;
         match kind.effect {
-            Effect::Takes(_) | Effect::Dulls | Effect::Bares | Effect::Spoils => {}
             Effect::Freezes => {
                 let until = state.ends + THAW;
                 hold(world, uid, until);
@@ -383,9 +531,9 @@ pub(super) fn bring(world: &mut World, by: u32, uid: u32, skill: u32, struck: u3
                     world.state_mut::<Ailments>().still.insert(uid, until);
                 }
             }
-            Effect::Stuns => hold(world, uid, state.ends),
-            Effect::Slows(_) => set_pace(world, uid),
-            Effect::Shocks | Effect::Bleeds | Effect::Lowers(_) => tell_values(world, uid),
+            Effect::Stuns | Effect::Sleeps => hold(world, uid, state.ends),
+            Effect::Roots => stop(world, uid),
+            _ => changed(world, uid, &kind.effect),
         }
     }
     if brought {
@@ -422,25 +570,31 @@ pub(super) fn forget(world: &mut World, uid: u32) {
     world.state_mut::<Ailments>().counters.remove(&uid);
 }
 
-/// `struck` hits took HP off `uid`, or off the mount under it: if that is stunned, each may
-/// wake it.
-pub(super) fn rouse(world: &mut World, uid: u32, struck: u32) {
+/// Hits came upon `uid`, or on the mount under it. Even if all are blocked they wake who sleeps,
+/// and one time in four who is stunned, but neither while it has a bomb. What is `magical` in
+/// them ends a root [F OpenVSRO, e404152d5].
+pub(super) fn rouse(world: &mut World, uid: u32, magical: bool) {
     let uid = world.mover(uid);
-    if !stunned(world, uid) || !draws(world, (uid, "wakes"), WAKES, struck) {
-        return;
-    }
+    let bomb = running(world, uid).any(|r| matches!(r.kind.effect, Effect::Explodes));
+    let wakes = !bomb && stunned(world, uid) && draws(world, (uid, "wakes"), WAKES, 1);
     let now = world.steps();
-    let sufferer = world.state_mut::<Ailments>().of.get_mut(&uid);
+    let Some(sufferer) = world.state_mut::<Ailments>().of.get_mut(&uid) else {
+        return;
+    };
+    let mut woken = false;
     let mut until = now;
-    // [`step`] tells that it ends.
-    for r in &mut sufferer.expect("it suffers").running {
+    // [`step`] tells of those that end.
+    for r in &mut sufferer.running {
         match r.kind.effect {
-            Effect::Stuns => r.ends = now,
-            Effect::Freezes => until = r.ends + THAW,
+            Effect::Stuns if wakes => (r.ends, woken) = (now, true),
+            Effect::Sleeps if !bomb => (r.ends, woken) = (now, true),
+            Effect::Roots if magical => r.ends = now,
+            Effect::Stuns | Effect::Sleeps => until = until.max(r.ends),
+            Effect::Freezes => until = until.max(r.ends + THAW),
             _ => {}
         }
     }
-    if let Some(monster) = world.monster_mut(uid) {
+    if let Some(monster) = world.monster_mut(uid).filter(|_| woken) {
         monster.still_until = until;
     }
 }
@@ -507,15 +661,21 @@ pub(super) fn lives(world: &World, uid: u32) -> bool {
 pub(crate) fn hold(world: &mut World, uid: u32, until: u64) {
     if let Some(monster) = world.monster_mut(uid) {
         monster.still_until = monster.still_until.max(until);
+    } else if world.player(uid).is_some() {
+        break_off(world, uid);
+        buff::let_go(world, uid);
+    }
+    stop(world, uid);
+}
+
+/// `uid` stands where it is, and a mount with who rides it.
+fn stop(world: &mut World, uid: u32) {
+    if world.monster(uid).is_some() {
         world.halt_monster(uid);
     } else if world.companion(uid).is_some() {
         world.halt_companion(uid);
-    } else if let Some((rider, _)) = world.ridden(uid) {
-        halt(world, rider);
     } else {
-        break_off(world, uid);
-        buff::let_go(world, uid);
-        halt(world, uid);
+        halt(world, world.rider(uid));
     }
 }
 
@@ -562,10 +722,21 @@ fn set_pace(world: &mut World, uid: u32) {
     world.broadcast(&observers, Packet::EntityHwanSpeedUpdate(acts));
 }
 
-/// What weakens `uid` came or went: a character is told its values.
-fn tell_values(world: &mut World, uid: u32) {
-    if world.player(uid).is_some() {
-        values::tell(world, uid);
+/// `effect` came onto `uid` or went: it goes at another pace, or a character is told its values
+/// if they are others now.
+fn changed(world: &mut World, uid: u32, effect: &Effect) {
+    match effect {
+        Effect::Slows(_) => set_pace(world, uid),
+        Effect::Loses(_)
+        | Effect::Blinds
+        | Effect::Bleeds
+        | Effect::Lowers(_)
+        | Effect::Drains(_)
+            if world.player(uid).is_some() =>
+        {
+            values::tell(world, uid)
+        }
+        _ => {}
     }
 }
 
@@ -574,10 +745,38 @@ fn running(world: &World, uid: u32) -> impl Iterator<Item = &Running> {
     suffers.into_iter().flat_map(|s| &s.running)
 }
 
-/// Whether `uid` is frozen or stunned: it does nothing then. While it thaws it only stands
-/// [F OpenVSRO, e404152d5].
+/// Whether `uid` is frozen or stunned or sleeps: it does nothing then. While it thaws it only
+/// stands [F OpenVSRO, e404152d5].
 pub(super) fn helpless(world: &World, uid: u32) -> bool {
-    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Freezes | Effect::Stuns))
+    let holds = |effect| matches!(effect, &Effect::Freezes | &Effect::Stuns | &Effect::Sleeps);
+    running(world, uid).any(|r| holds(&r.kind.effect))
+}
+
+/// Whether a root holds `uid`.
+fn rooted(world: &World, uid: u32) -> bool {
+    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Roots))
+}
+
+/// Whether `uid` is afraid of `other`: it neither picks nor attacks it [F OpenVSRO, e404152d5].
+pub(super) fn fears(world: &World, uid: u32, other: u32) -> bool {
+    running(world, uid).any(|r| matches!(r.kind.effect, Effect::Scares) && r.by == other)
+}
+
+/// Since which step `uid` is confused, and by whom, if it is: a monster lets go of a character
+/// then and goes for the next monster, and what it deals that counts for who confused it
+/// [F OpenVSRO, e404152d5].
+pub(crate) fn confused(world: &World, uid: u32) -> Option<(u64, u32)> {
+    let mut all = running(world, uid);
+    let state = all.find(|r| matches!(r.kind.effect, Effect::Confuses))?;
+    Some((state.ends - steps(state.lasts_ms), state.by))
+}
+
+/// Why `skill` may not be for `target`, if it may not: a champion, a giant or a unique is not
+/// to be confused [F OpenVSRO, e404152d5].
+pub(super) fn refused(world: &World, skill: u32, target: u32) -> Option<u16> {
+    let confuses = world.refdata().skill(skill)?.param("ca").is_some();
+    let is_strong = world.monster(target)?.data.rarity & 0xf != 0;
+    (confuses && is_strong).then_some(TOO_STRONG)
 }
 
 /// Whether `uid` is a zombie: a potion takes the HP off it that it would give, and it regains
@@ -590,11 +789,15 @@ fn stunned(world: &World, uid: u32) -> bool {
     running(world, uid).any(|r| matches!(r.kind.effect, Effect::Stuns))
 }
 
-/// The motion of `uid`, which is no monster, while it stands still: stunned, frozen or thawing.
+/// The motion of `uid`, which is no monster, while it stands still: stunned, frozen or thawing,
+/// or asleep.
 fn motion(world: &World, uid: u32) -> Option<u8> {
     let thaws = world.state::<Ailments>().still.contains_key(&uid);
     let stunned = stunned(world, uid).then_some(MOTION_STUNNED);
-    stunned.or(thaws.then_some(MOTION_FROZEN))
+    let mut states = running(world, uid);
+    let sleeps = states.any(|r| matches!(r.kind.effect, Effect::Sleeps));
+    let frozen = thaws.then_some(MOTION_FROZEN);
+    stunned.or(frozen).or(sleeps.then_some(MOTION_ASLEEP))
 }
 
 /// Whether `uid`, which is no monster, stands still.
@@ -614,7 +817,13 @@ fn weakened(world: &World, uid: u32) -> Boosts {
         Effect::Slows(pace) if pace == slowest => {
             Boosts::losing(Value::Speed, ((1.0 - pace.goes) * 100.0) as u32)
         }
-        Effect::Shocks => Boosts::losing(Value::Parry, r.values[0]),
+        Effect::Loses(value) => Boosts::losing(value, r.values[0]),
+        Effect::Blinds => Boosts::percent(Value::Hit, -(r.values[0] as f32)),
+        Effect::Drains([most, regained]) => {
+            let less = Boosts::losing(most, r.values[0].min(99));
+            let regains = Boosts::losing(regained, r.values[1]);
+            [less, regains].into_iter().sum()
+        }
         Effect::Bleeds => {
             let defenses = [Value::PhyDefense, Value::MagDefense];
             let less = -(r.values[1] as f32);
@@ -628,9 +837,7 @@ fn weakened(world: &World, uid: u32) -> Boosts {
         }
         Effect::Dulls => Boosts::percent(Value::Dealt, -(r.values[0] as f32)),
         Effect::Bares => Boosts::percent(Value::Suffered, r.values[0] as f32),
-        Effect::Takes(_) | Effect::Freezes | Effect::Slows(_) | Effect::Stuns | Effect::Spoils => {
-            Boosts::default()
-        }
+        _ => Boosts::default(),
     };
     running(world, uid).map(loses).sum()
 }
@@ -696,15 +903,9 @@ fn step(world: &mut World) {
             taking.push(*r);
         }
         for r in &ended {
-            match r.kind.effect {
-                Effect::Slows(_) => set_pace(world, uid),
-                Effect::Shocks | Effect::Bleeds | Effect::Lowers(_) => tell_values(world, uid),
-                Effect::Takes(_)
-                | Effect::Freezes
-                | Effect::Stuns
-                | Effect::Dulls
-                | Effect::Bares
-                | Effect::Spoils => {}
+            changed(world, uid, &r.kind.effect);
+            if matches!(r.kind.effect, Effect::Explodes) && r.takes_at <= now {
+                taking.push(*r);
             }
         }
         if !ended.is_empty() {
@@ -723,19 +924,24 @@ fn step(world: &mut World) {
 }
 
 /// `uid`, if it still lives, loses what `state` takes, which counts for the character that
-/// brought it as a hit does, and is told to it and to a character that loses it (0x3058).
-/// While that one is dead or gone, only the kill counts for it [F OpenVSRO, e404152d5].
+/// brought it as a hit does, and is told to it and to a character that loses it (0x3058), but
+/// what a bomb takes to all who see that one (0xB0BC). A bomb wakes it as a hit does. While who
+/// brought it is dead or gone, only the kill counts for it [F OpenVSRO, e404152d5].
 fn take(world: &mut World, uid: u32, state: &Running) {
     let takes: fn(u32, f32, u32) -> u32 = match state.kind.effect {
         Effect::Takes(takes) => takes,
-        Effect::Bleeds => |damage, _, _| damage,
+        Effect::Bleeds | Effect::Explodes => |damage, _, _| damage,
+        Effect::Drains([most, _]) => return drain(world, uid, most, state.values[2]),
         _ => return,
     };
     // A mount that died of another one is gone.
     if !lives(world, uid) {
         return;
     }
-    let on_character = world.player(uid).is_some();
+    let bomb = matches!(state.kind.effect, Effect::Explodes);
+    if bomb {
+        rouse(world, uid, true);
+    }
     let absorption = match target::creature(world, uid) {
         Some(creature) => creature.mag_absorption,
         None => values::now(world, uid).mag_absorption,
@@ -748,26 +954,63 @@ fn take(world: &mut World, uid: u32, state: &Running) {
     *hp = hp.saturating_sub(damage);
     let lives = *hp > 0;
     let counts = !lives || world.player(state.by).is_some_and(|p| !p.dead);
-    let number = AilmentDamage {
-        unique_id: uid,
-        damage,
-    };
-    let told = [counts.then_some(state.by), on_character.then_some(uid)];
-    let told = told.into_iter().flatten();
-    let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
-    world.broadcast(&told, Packet::AilmentDamage(number));
-    if world.monster(uid).is_none() {
-        blow::bled(world, uid, state.by, BARS_SOURCE_AILMENT);
-    } else if counts {
-        lost(
-            world,
-            state.by,
-            uid,
-            &blow::Toll::plain(damage),
-            BARS_SOURCE_AILMENT,
-        );
+    let source = if bomb {
+        let burst = SkillEvent::Explosion {
+            killing_blow: !lives,
+            target: uid,
+            damage: damage as u16,
+        };
+        let observers = world.observers(uid);
+        world.broadcast(&observers, Packet::SkillEvent(burst));
+        BARS_SOURCE_DAMAGE
     } else {
-        tell_hp(world, uid, BARS_SOURCE_AILMENT);
+        let number = AilmentDamage {
+            unique_id: uid,
+            damage,
+        };
+        let on_character = world.player(uid).is_some();
+        let told = [counts.then_some(state.by), on_character.then_some(uid)];
+        let told = told.into_iter().flatten();
+        let told: Vec<_> = told.filter_map(|uid| world.session_of(uid)).collect();
+        world.broadcast(&told, Packet::AilmentDamage(number));
+        BARS_SOURCE_AILMENT
+    };
+    if world.monster(uid).is_none() {
+        blow::bled(world, uid, state.by, source);
+    } else if counts {
+        let toll = blow::Toll::plain(damage);
+        lost(world, state.by, uid, &toll, source);
+    } else {
+        tell_hp(world, uid, source);
+    }
+}
+
+/// `uid`, if it still lives, loses `percent` of the most HP or MP, by `most`, that it can have
+/// now, and what it has above that, but never its last HP. No hit does so, so it counts for
+/// nobody and wakes nobody [F OpenVSRO, e404152d5].
+fn drain(world: &mut World, uid: u32, most: Value, percent: u32) {
+    if !lives(world, uid) {
+        return;
+    }
+    let left = |has: u32, most: u32| {
+        let taken = (u64::from(most) * u64::from(percent) / 100) as u32;
+        has.saturating_sub(taken).min(most)
+    };
+    if let Some(player) = world.player(uid) {
+        let c = &player.character;
+        let (max_hp, max_mp) = values::maxima(c, &world.boosts(uid));
+        let taken = match most {
+            Value::MaxHp => (c.hp - left(c.hp, max_hp), 0),
+            _ => (0, c.mp - left(c.mp, max_mp)),
+        };
+        values::consume(world, uid, taken, BARS_SOURCE_AILMENT);
+    } else if most == Value::MaxHp {
+        let most = target::most_own_hp(world, uid);
+        let hp = target::own_hp(world, uid);
+        let had = std::mem::replace(hp, left(*hp, most).max(1));
+        if had != *hp {
+            tell_hp(world, uid, BARS_SOURCE_AILMENT);
+        }
     }
 }
 

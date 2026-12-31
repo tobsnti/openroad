@@ -393,7 +393,8 @@ state says that it is destroyed. The module that has the structures says so with
 
 - `barred` gives the code a character is refused with that may not strike the structure, `None` if
   it may. It is asked before every basic attack.
-- `struck` is called when a hit has taken HP of the structure, with how many.
+- `struck` is called when a hit has taken HP of the structure, with how many, and when one has
+  killed a guard.
 
 Players build two of them with an item while there is war (`siege/build.rs`): a guild that holds a
 fortress a barricade, one that attacks its command post. A destroyed one is gone, and its place is
@@ -422,6 +423,17 @@ once its master has hired them at the manager (`siege/helpers.rs`). `talk::optio
 NPC offers a character, and asks `World::serves` for it. The module that has the fortresses
 answers with `r.fortress_npcs(percent, income, serves)`.
 
+That guild also opens the cave of the fortress at the manager, twice a day (`siege/cave.rs`). It is a
+copy of a world, so `travel::open` and `travel::way_in` do the rest. Whoever of the guild or of its
+union goes in pays gold and points of the own guild once for each time that the cave is open.
+
+It posts guards in the fortress too, outside of a war (`siege/guards.rs`). Each is a monster with a
+`guard`. It stays over a restart, and in the war it goes for whoever may strike it. What a guild
+puts there in the war goes again after a while (`siege/flags.rs`): the monster of a tablet, and a
+flag, which takes no skill and helps its guild. A defensive position helps the guild that holds the
+fortress. For that help a skill object lies there (`siege/auras.rs`), like the ground buff of a
+player, but for one guild only.
+
 Whoever dies in a fortress in the war comes back to its side (`siege/rise.rs`): the guild that holds
 it and its union by the gates in it, an attacker around the command post of its guild or else before
 the fortress. The module that has the war says so with `r.fortress_war(in_war, comes_back, part)`.
@@ -439,6 +451,14 @@ goes back to it from anywhere, once in ten minutes (0x705D, `siege/portal.rs`).
 Who kills others in the war gets ranks by it (`siege/ranks.rs`), as `siegefortressbattlerank.txt` has
 them, and with each the buff of its skill (`r.earned_buffs(skills, earned)`). Its party around it
 shares its kills. The ranks and the numbers of all kills and deaths end with the war.
+
+What a war brings is in three tables of the original's server database (`docs/shard-export.md`).
+Without them it brings nothing. Whoever has brought down so many towers, gates, hearts, flags,
+command posts, guards or characters gets an item or SP-EXP for it at once (`siege/deeds.rs`). It
+counts for the character that did the most damage, and its party around it shares in it. When the
+war ends, the guild that holds a fortress gets what there is for that one (`siege/reward.rs`): an
+item for its master, if that one is in the game, and SP-EXP for everybody of its union in the
+fortress.
 
 ## What the operator can do
 
@@ -620,6 +640,10 @@ What the arena has to know of the other features they say through the registrar:
   is how it leaves its party (`server/src/features/party/leave.rs`).
 - The buff of who carries a flag is one of `r.earned_buffs(skills, earned)`. That is looked at once
   a second, so the buff comes and goes up to a second after the flag.
+
+What who is in a match may not do meanwhile stands in `bars.rs` alone: the registrar asks there
+before the handler of such a request (`r.bars_request`). `refdata.is_arena(layer)` says whether a
+place is in the Battle Arena.
 
 Nothing of a round is stored. A restart of the server ends the matches, and who was in one is back
 where it came from. The worlds are those of the user's data (`docs/shard-export.md`). Without them

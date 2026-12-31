@@ -1,5 +1,6 @@
 pub mod academy;
 pub mod arena;
+pub mod cave;
 pub mod flag_war;
 pub mod former_jobs;
 pub mod guild;
@@ -76,7 +77,7 @@ impl Plugin for NpcDialogPlugin {
                         job_alias::sync_alias_box,
                         guild::close_guild_questions,
                         winch::end_with_the_gate,
-                        staff::show_staff,
+                        staff::show_page,
                     )
                         .chain(),
                     (

@@ -809,11 +809,14 @@ pub enum Ailment {
     Weaken,
     Impotent,
     Division,
+    Panic,
+    Combustion,
+    TimeBomb,
 }
 
 impl Ailment {
-    /// Every ailment, in bit order — index `n` is bit `1 << n`.
-    pub const ALL: [Ailment; 21] = [
+    /// Every ailment, in bit order.
+    pub const ALL: [Ailment; 24] = [
         Ailment::Freezing,
         Ailment::Frostbite,
         Ailment::ElectricShock,
@@ -835,11 +838,18 @@ impl Ailment {
         Ailment::Weaken,
         Ailment::Impotent,
         Ailment::Division,
+        Ailment::Panic,
+        Ailment::Combustion,
+        Ailment::TimeBomb,
     ];
 
     /// This ailment's mask bit.
     pub fn bit(self) -> u32 {
-        1 << Ailment::ALL.iter().position(|a| *a == self).unwrap_or(0)
+        match self {
+            // No ailment has bit 23 [F OpenVSRO, e404152d5].
+            Ailment::TimeBomb => 1 << 24,
+            _ => 1 << self as u32,
+        }
     }
 
     /// The archive's own name for this ailment's authored debuff effect, as
@@ -883,17 +893,18 @@ impl Ailment {
             Ailment::Stun => "stun",
             Ailment::Disease => "disease",
             Ailment::Confusion => "confusion",
-            // No `status_bad_` file reads as fear or as one of the four curses
-            // of values. The unclaimed behavioural files (`panic`, `control`,
-            // `temptation`) most likely belong to the ailments ABOVE Division
-            // that this enum does not carry yet — note the icon set has a separate
-            // `s_fear_icon` AND `s_panic_icon`, so pairing Fear to
-            // `status_bad_panic.efp` would almost certainly be wrong.
+            // The icon set has a separate `s_fear_icon` AND `s_panic_icon`, so
+            // this file is not the one of Fear.
+            Ailment::Panic => "panic",
+            // No `status_bad_` file reads as fear, as one of the four curses of
+            // values, as combustion or as a bomb.
             Ailment::Fear
             | Ailment::Decay
             | Ailment::Weaken
             | Ailment::Impotent
-            | Ailment::Division => return None,
+            | Ailment::Division
+            | Ailment::Combustion
+            | Ailment::TimeBomb => return None,
         })
     }
 
@@ -902,7 +913,7 @@ impl Ailment {
     /// **Every name is a real file**, enumerated from the user's `Media.pk2`,
     /// and this set is what raises confidence in the SPEC bit ORDER from
     /// "plausible" to "well corroborated": all bits below pair to a distinct
-    /// authored icon, and those of Decay to Division are so in the original
+    /// authored icon, and those from Decay on are so in the original
     /// client [F OpenVSRO, e404152d5]. Three independent artifacts — the enum, the RE'd
     /// [`BAD_STATUS_LEVELED`] partition, and this icon set — agree.
     ///
@@ -910,10 +921,6 @@ impl Ailment {
     /// it indexes the archive, so that is what a lookup must use — the
     /// archive's own mixed casing (`S_Burn_Icon.ddj` beside
     /// `s_bleeding_icon.ddj`) never reaches us.
-    ///
-    /// Unclaimed icons (`s_combustion_icon`, `s_incubation_icon`,
-    /// `s_panic_icon`) are those of ailments above Division that this enum does
-    /// not carry yet.
     pub fn icon_name(self) -> &'static str {
         match self {
             Ailment::Freezing => "s_freeze_icon",
@@ -937,6 +944,9 @@ impl Ailment {
             Ailment::Weaken => "s_weakness_icon",
             Ailment::Impotent => "s_powerless_icon",
             Ailment::Division => "s_dissociation_icon",
+            Ailment::Panic => "s_panic_icon",
+            Ailment::Combustion => "s_combustion_icon",
+            Ailment::TimeBomb => "s_incubation_icon",
         }
     }
 }
@@ -3517,6 +3527,15 @@ pub enum SkillEvent {
         ref_skill_id: u32,
         damage: DamageContent,
     },
+    /// `3`: the hits that a skill deals from `object`, which it laid on the ground. A client
+    /// that does not know that skips them.
+    Object { object: u32, damage: DamageContent },
+    /// `4`: the time bomb on `target` went off, which lost so much.
+    Explosion {
+        killing_blow: bool,
+        target: u32,
+        damage: u16,
+    },
     /// A body that is not read here, whole.
     Other { kind: u8, body: Bytes },
 }
@@ -3524,7 +3543,17 @@ pub enum SkillEvent {
 impl SkillEvent {
     const DAMAGE: u8 = 1;
     const PULSE: u8 = 2;
+    const OBJECT: u8 = 3;
+    const EXPLOSION: u8 = 4;
     const KILLING_BLOW: u8 = 0x80;
+
+    fn flags(killing_blow: bool) -> u8 {
+        if killing_blow {
+            Self::KILLING_BLOW
+        } else {
+            0
+        }
+    }
 }
 
 impl TryFrom<Bytes> for SkillEvent {
@@ -3541,6 +3570,19 @@ impl TryFrom<Bytes> for SkillEvent {
                     damage,
                 });
             }
+        }
+        if kind == Self::OBJECT {
+            let object = r.u32()?;
+            if let Some(damage) = ObjectActionUpdate::parse_damage(&mut r) {
+                return Ok(SkillEvent::Object { object, damage });
+            }
+        }
+        if kind == Self::EXPLOSION {
+            return Ok(SkillEvent::Explosion {
+                killing_blow: r.u8()? & Self::KILLING_BLOW != 0,
+                target: r.u32()?,
+                damage: r.u16()?,
+            });
         }
         if kind != Self::DAMAGE {
             let body = value.slice(1..);
@@ -3575,11 +3617,7 @@ impl From<SkillEvent> for Bytes {
             } => {
                 buf.put_u8(SkillEvent::DAMAGE);
                 buf.put_u32_le(ref_skill_id);
-                buf.put_u8(if killing_blow {
-                    SkillEvent::KILLING_BLOW
-                } else {
-                    0
-                });
+                buf.put_u8(SkillEvent::flags(killing_blow));
                 buf.put_u32_le(target);
                 buf.put_u8(damage.len() as u8);
                 for amount in damage {
@@ -3595,6 +3633,21 @@ impl From<SkillEvent> for Bytes {
                 buf.put_u32_le(source);
                 buf.put_u32_le(ref_skill_id);
                 write_damage(&mut buf, &damage);
+            }
+            SkillEvent::Object { object, damage } => {
+                buf.put_u8(SkillEvent::OBJECT);
+                buf.put_u32_le(object);
+                write_damage(&mut buf, &damage);
+            }
+            SkillEvent::Explosion {
+                killing_blow,
+                target,
+                damage,
+            } => {
+                buf.put_u8(SkillEvent::EXPLOSION);
+                buf.put_u8(SkillEvent::flags(killing_blow));
+                buf.put_u32_le(target);
+                buf.put_u16_le(damage);
             }
             SkillEvent::Other { kind, body } => {
                 buf.put_u8(kind);
@@ -7034,6 +7087,20 @@ mod test {
         let hit = &damage.entities[0];
         let value = hit.hits[0].value().unwrap();
         assert_eq!((hit.target, value.amount), (0xC40C, 151));
+        assert_eq!(Bytes::from(event)[..], body);
+    }
+
+    /// Witness: OpenVSRO alone, `[F OpenVSRO, e404152d5]`; no capture.
+    #[test]
+    fn a_trap_tells_whom_it_hits() {
+        let body = [
+            3, 0x28, 0x62, 0x05, 0, 1, 1, 0x0C, 0xC4, 0, 0, 0, 1, 0x97, 0, 0, 0, 0, 0, 0,
+        ];
+        let event = SkillEvent::try_from(Bytes::copy_from_slice(&body)).unwrap();
+        let SkillEvent::Object { object, damage } = &event else {
+            panic!("{event:?}");
+        };
+        assert_eq!((*object, damage.entities[0].target), (352808, 0xC40C));
         assert_eq!(Bytes::from(event)[..], body);
     }
 

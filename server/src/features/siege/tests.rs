@@ -3,11 +3,16 @@
 mod applications;
 mod bound;
 mod build;
+mod cave;
+mod deeds;
+mod flags;
 mod forge;
+mod guards;
 mod helpers;
 mod officers;
 mod portal;
 mod ranks;
+mod reward;
 mod rise;
 mod structures;
 mod taxes;

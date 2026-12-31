@@ -23,7 +23,7 @@ Line 1 is the file's own legend:
 | 2 | `handle` | what happens: `SND_DMG`, `SND_SWING1`, `VOC_SHOUT1`, `SND_BUTTON_CLICK`, … |
 | 3 | `skill_ID` | the skill this row belongs to, or `-` |
 | 4-6 | `event1..3` | sub-qualifiers: weapon type (`SWORD`), ground (`FIELD`/`DIRT`), variant |
-| 7 | `blank` | 0-23, unused by us |
+| 7 | `blank` | how many times the row then stays silent, 0-23 (below) |
 | 8 | `folder` | subfolder under `Data.pk2:prim/snd/`, back-slashed, sometimes without the trailing `\` |
 | 9 | `filename` | the `.wav`, or `-` for a deliberately silent row |
 | 10 | `volume` | 0-100, per row; `-` where unstated |
@@ -31,6 +31,11 @@ Line 1 is the file's own legend:
 
 A sound is therefore addressed by the **tuple** `(object, handle, skill_ID,
 event1..3)`, not by an id, and `-` is the wildcard/none marker in every column.
+
+Of several rows at one address the original picks one at random. A row with a number in
+column 7 plays, and then stays silent that many times it is picked, whoever asks for it:
+so a crowd that stands about does not growl at once. 110 rows have one, up to 23
+[F OpenVSRO, e404152d5].
 
 ## Shape of the shipped v1.188 table
 
@@ -89,12 +94,33 @@ as its original.
 Two are heard at who is hit: `PLAYER / SND_BLOCKING / - / - / NORMAL` when a shield
 blocks, and `PLAYER / SND_DDMG / <wall>` instead of the blow while a wall stands.
 
-## UNKNOWN
+## What an animation sounds like
 
-- How the original picks among the variants of a multi-row address
-  (`uibutton_a` vs `uibutton_b`, `itRepair_a/b/c`) — random or round-robin.
-  We keep them in file order and let the caller choose.
-- What `blank` means. It is never referenced by anything we have seen.
+`client/src/plugins/animation_sounds/tracks.rs`. A sound track of a model names a handle
+([`bsr-jmxvres.md`](bsr-jmxvres.md)), and who plays the animation gives the rest of the
+address [F OpenVSRO, e404152d5]. The class is col 1 of `characterInfo`, the skill that of
+the animation, as for a hit.
+
+| handle | player | everybody else |
+|---|---|---|
+| `SND_WALK1..3`, `SND_RUN1..3` | `PLAYER / <handle> / - / FIELD / <ground>` | `<class> / <handle>` |
+| `SND_SWING1..4` | `PLAYER / <handle> / - / <weapon>`, `PUNCH` without one | `<class> / <handle> / <skill>` |
+| the same in berserk | `PLAYER / SND_SWING3 / - / HWAN / <weapon>` | |
+| `SND_SWING_S1..4` | `PLAYER / <handle> / <skill>` | `<class> / <handle> / <skill>` |
+| `VOC_SHOUT1..2` | `<class> / <handle>` | `<class> / <handle> / <skill>` |
+| `VOC_MOAN` | `<class> / <handle> / - / NORMAL`, `CRITYCAL` when the last hit was one | the same |
+| `SND_BLOCKING` | `PLAYER / <handle> / - / - / NORMAL`, or `CRITYCAL` | silent |
+| `SND_STAND`, `SND_STAND1..4`, `SND_DEATH`, `SND_DEATH1..2`, `VOC_DEATH` | `<class> / <handle>` | the same |
+| `SND_PICKUP` | `ITEM / <handle>` | the same |
+
+Every other handle is silent, among them two that many models have: `SND_RUN` and
+`SND_WALK` without a number. So is an address without a row: a glaive has none for
+`SND_SWING1`, and its plain blow makes no sound.
+
+The ground is that of the tile the player stands on
+([`nvm-jmxvnvm.md`](nvm-jmxvnvm.md#tilemap)), and `DIRT` on what is not the terrain, such
+as a bridge. All 14 grounds have their rows; `DEEPWATER`, `ASHFIELD`, `METAL`, `WOOD` and
+`CLOUD` have no tile in this build.
 
 ## Verified against the running client
 

@@ -37,11 +37,11 @@ fn a_stun_ends_sooner_on_who_is_of_a_higher_level() {
 }
 
 /// Hero and a Mangnyang strike each other. Who of them is stunned strikes no more, and a
-/// blow of the other wakes it, as one in four does. It is told with its level
+/// blow of the other wakes it, as one in four does, blocked or not. It is told with its level
 /// [F OpenVSRO, e404152d5].
 #[test]
 fn a_blow_wakes_who_is_stunned() {
-    for on_monster in [true, false] {
+    for (on_monster, block) in [(true, 0), (true, 100), (false, 0)] {
         let mut refdata = lair(MANGNYANG, "0");
         let stun = learn(&mut refdata, &STUN.replace("5000", "60000"))[0];
         let (mut world, session, hero, mob) = against(refdata, novice());
@@ -60,6 +60,7 @@ fn a_blow_wakes_who_is_stunned() {
         };
         while blow(&over(&mut world, session, 1), mob).is_none() {}
 
+        world.monster_mut(mob).unwrap().data.block = block;
         let stunned = if on_monster { mob } else { hero };
         bring(&mut world, hero, stunned, stun, 1);
         tell_hp(&mut world, stunned, BARS_SOURCE_DAMAGE);

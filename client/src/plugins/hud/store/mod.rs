@@ -6,6 +6,8 @@ pub mod quick;
 pub mod sell_all;
 pub mod stable;
 pub mod ui;
+pub mod view;
+pub mod windows;
 
 use bevy::prelude::*;
 
@@ -37,6 +39,12 @@ impl Plugin for StorePlugin {
             .add_observer(sell_all::wire_button)
             .add_systems(OnExit(SceneState::GameWorld), ui::cleanup_store)
             .add_systems(PostUpdate, ui::despawn_closing_store)
+            .add_systems(
+                Update,
+                view::refresh_shown
+                    .before(ui::sync_store_window)
+                    .run_if(super::hud_scenes),
+            )
             .add_systems(
                 Update,
                 (

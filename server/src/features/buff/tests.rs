@@ -26,6 +26,7 @@ use crate::values::{self, maxima};
 use crate::world::{Event, Reason, SessionId, World};
 
 mod earned;
+mod feed;
 mod ground;
 mod hidden;
 mod music;

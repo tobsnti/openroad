@@ -10,7 +10,7 @@ use super::kill::novice;
 use super::skill::cast;
 use crate::boosts::Value;
 use crate::features::testing::fight::{self, against, arena, lair, learn, over, MANGNYANG};
-use crate::features::testing::send;
+use crate::features::testing::{send, REGION};
 use crate::refdata::RefData;
 use crate::store::Character;
 use crate::world::{SessionId, World};
@@ -31,6 +31,15 @@ pub(super) fn versed(skills: &str, mut refdata: RefData) -> (World, SessionId, u
     let (mut world, a, uid, mob) = against(refdata, Character { skills, ..novice() });
     world.monster_mut(mob).unwrap().hp = 9000;
     (world, a, uid, mob)
+}
+
+/// [`arena`] outside of the towns.
+pub(super) fn outside(npcpos: &str) -> RefData {
+    let mut refdata = arena(npcpos);
+    refdata
+        .add_regions(&format!("{REGION}\t0\t0\tx\tx\t1\t1\t-1\n"))
+        .unwrap();
+    refdata
 }
 
 /// The hits of the turns in `told`: when, on whom, and the damage.
@@ -126,7 +135,7 @@ const CHAOS: &str = "41 678 1 2 0 1000 2000 0 21 dura 16000 puls 2000 efr 2 1 50
 /// here less the 35 percent that already the first is spared [F OpenVSRO, e404152d5].
 #[test]
 fn an_aura_strikes_those_around() {
-    let (mut world, a, _, mob) = versed(CHAOS, arena(MANGNYANG));
+    let (mut world, a, _, mob) = versed(CHAOS, outside(MANGNYANG));
     send(&mut world, a, fight::cast(41));
     let turns = turns(&over(&mut world, a, 700));
     let began = turns[0].0;

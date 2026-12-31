@@ -316,6 +316,17 @@ pub enum StructureKind {
     Barricade,
 }
 
+/// What a guild can put into a fortress that it holds or attacks [V PK2].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardKind {
+    /// `COS_GUARD_*`: it stays until it dies or its guild sends it away.
+    Guard,
+    /// `STRUCTURE_*_FLAG`: only in a war and not for long.
+    Flag,
+    /// `MOB_FW_*`: only in a war, for longer.
+    Monster,
+}
+
 /// What the structure of a fortress costs its guild [V PK2]. What the columns mean is
 /// [F OpenVSRO, e404152d5].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -584,6 +595,17 @@ impl CharacterDataRow {
             (1, 2, 5, 4) => Some(StructureKind::Defence),
             (1, 2, 5, 5) => Some(StructureKind::CommandPost),
             (1, 2, 5, 6) => Some(StructureKind::Barricade),
+            _ => None,
+        }
+    }
+
+    /// What the row is that a guild can put into a fortress (`TID1/2/3 == 1/2/4`). The two kinds
+    /// of guards differ in nothing here.
+    pub fn guard_kind(&self) -> Option<GuardKind> {
+        match self.type_ids()? {
+            (1, 2, 4, 1 | 4) => Some(GuardKind::Guard),
+            (1, 2, 4, 2) => Some(GuardKind::Flag),
+            (1, 2, 4, 3) => Some(GuardKind::Monster),
             _ => None,
         }
     }
@@ -871,6 +893,18 @@ mod test {
         // COS rows are neither player nor monster.
         let cos = typed_row((1, 2, 3, 2));
         assert!(!cos.is_player() && !cos.is_monster());
+    }
+
+    #[test]
+    fn a_guild_puts_guards_monsters_and_flags_into_a_fortress() {
+        let kind = |tid3, tid4| typed_row((1, 2, tid3, tid4)).guard_kind();
+        assert_eq!(
+            [1, 4].map(|tid4| kind(4, tid4)),
+            [Some(GuardKind::Guard); 2]
+        );
+        assert_eq!(kind(4, 2), Some(GuardKind::Flag));
+        assert_eq!(kind(4, 3), Some(GuardKind::Monster));
+        assert_eq!([kind(3, 1), kind(4, 5)], [None; 2]);
     }
 
     #[test]

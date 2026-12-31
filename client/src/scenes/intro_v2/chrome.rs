@@ -36,26 +36,20 @@ use super::assets::IntroV2Assets;
 use super::IntroV2State;
 
 /// Bar rects, verbatim: `Rect="0,0,1600,172"` and `Rect="0,1030,1600,172"` in
-/// the trees' 1600x1200 design space. Height is expressed as a percentage of
-/// that space so the bars scale with the window, as they did before; 1030+172
-/// overruns the 1200 canvas by 2px, which is why the bottom bar is anchored to
-/// the bottom edge instead of to y=1030.
+/// the trees' 1600x1200 design space, as shares of it, so the bars scale with the
+/// window. The lower one overruns the canvas by 2px on purpose: the last two rows
+/// of its art are transparent, and the world would show through them.
 const DESIGN_H: f32 = 1200.0;
 const BAR_H: f32 = 172.0;
-/// 172/1200 = 14.33%. The previous 15% was unsourced and 8px too tall at the
-/// design size.
-const BAR_H_PCT: f32 = 100.0 * BAR_H / DESIGN_H;
-
-/// Hangs a window on the lower bar: its place is how far its left edge is from
-/// the middle of the screen and its top from the top of the bar. The bar is a
-/// share of the screen, so a window counted from the middle leaves it on
-/// another screen.
-pub fn hang_on_lower_bar(node: &mut Node) {
-    node.margin.left = node.left;
-    node.margin.top = node.top;
-    node.left = percent(50);
-    node.top = percent(100.0 - BAR_H_PCT);
-}
+const LOWER_BAR_TOP: f32 = 1030.0;
+/// Where the upper bar ends and the lower one begins, and halfway between them, as
+/// shares of the screen's height: what the lobby's windows are placed from
+/// ([`WindowPlace::ScreenPoint`](sro_ui::bind::WindowPlace::ScreenPoint)).
+pub const UPPER_BAR_END: f32 = BAR_H / DESIGN_H;
+pub const LOWER_BAR: f32 = LOWER_BAR_TOP / DESIGN_H;
+pub const BETWEEN_THE_BARS: f32 = (UPPER_BAR_END + LOWER_BAR) / 2.0;
+const BAR_H_PCT: f32 = 100.0 * UPPER_BAR_END;
+const LOWER_BAR_TOP_PCT: f32 = 100.0 * LOWER_BAR;
 
 /// Notice-line colour: `GDR_TEXT_MESSAGE` (`CIFTextBox`, id 500)
 /// `FontColor="255,255,103,29"` — resinfo COLOR is ARGB, so RGB(255,103,29).
@@ -157,7 +151,7 @@ pub fn footer(assets: &IntroV2Assets) -> impl Scene {
             left: px(0),
             right: px(0),
             height: percent(BAR_H_PCT),
-            bottom: px(0),
+            top: percent(LOWER_BAR_TOP_PCT),
         }
         Pickable::IGNORE
     }
@@ -178,7 +172,7 @@ pub fn info_text(fonts: &FontAssets) -> impl Bundle {
         TextColor(NOTICE_COLOR),
         Node {
             position_type: PositionType::Absolute,
-            top: percent(100.0 - BAR_H_PCT),
+            top: percent(LOWER_BAR_TOP_PCT),
             left: px(0),
             right: px(0),
             ..default()
@@ -255,9 +249,86 @@ pub fn update_info_text(
 #[cfg(test)]
 mod test {
     use bevy::ui::UiGlobalTransform;
+    use sro_ui::bind::{LayoutRef, WindowSpec};
 
+    use super::super::char_buttons_window::CharButtonsWindow;
+    use super::super::char_create_screen_window::CharCreateButtonsWindow;
+    use super::super::char_custom_window::CharCustomWindow;
+    use super::super::char_delete_window::{CharDeleteWindow, CharRemainWindow};
+    use super::super::char_explain_window::CharExplainWindow;
+    use super::super::char_info_window::tests::our_section_in;
+    use super::super::char_info_window::CharInfoWindow;
+    use super::super::char_rotate_window::CharRotateWindow;
+    use super::super::people::{China, Europe};
     use super::*;
     use crate::plugins::hud::window_smoke::layout_app;
+
+    /// Where the upper left corner of window `W` is on a screen of `size`.
+    fn corner_of<W: WindowSpec>(size: UVec2) -> (i32, i32) {
+        let LayoutRef::ClassSection { section, .. } = W::LAYOUT else {
+            panic!("{:?} has no section", W::ID);
+        };
+        let place = our_section_in(W::PLACES.unwrap(), section).rect;
+        let [left, top, width, height] = place.map(|side| px(side as f32));
+        let mut node = Node {
+            position_type: PositionType::Absolute,
+            left,
+            top,
+            width,
+            height,
+            ..default()
+        };
+        W::PLACE.stand(&mut node);
+        let (mut app, _) = layout_app(size);
+        let root = app.world_mut().spawn(node).id();
+        app.update();
+        let world = app.world();
+        let middle = world.get::<UiGlobalTransform>(root).unwrap().translation;
+        let half = world.get::<ComputedNode>(root).unwrap().size() / 2.0;
+        let corner = (middle - half).round().as_ivec2();
+        (corner.x, corner.y)
+    }
+
+    /// Every window of the lobby stands where the original has it, on a screen
+    /// of any size [F OpenVSRO, e404152d5].
+    #[test]
+    fn the_windows_stand_at_the_edges_of_the_screen() {
+        for (w, h) in [(800, 600), (1440, 900), (1920, 1080)] {
+            let size = UVec2::new(w as u32, h as u32);
+            let on_screen = |y: i32| (y * h + 600) / 1200;
+            let (upper, lower) = (on_screen(172), on_screen(1030));
+            let info = corner_of::<CharInfoWindow>(size);
+            assert_eq!(info, (w - 271, upper + 41));
+            let start = corner_of::<CharButtonsWindow>(size);
+            assert_eq!(start, (w - 313, lower + 27));
+            let remain = corner_of::<CharRemainWindow>(size);
+            assert_eq!(remain, ((w - 328) / 2, lower - 102));
+            let warning = corner_of::<CharDeleteWindow>(size);
+            assert_eq!(warning, ((w - 344) / 2, (h - 192) / 2));
+
+            let confirm = corner_of::<CharCreateButtonsWindow<Europe>>(size);
+            assert_eq!(confirm, (w - 209, lower + 27));
+            let turn = corner_of::<CharRotateWindow>(size);
+            assert_eq!(turn, (w - 165, lower - 69));
+            let china = corner_of::<CharExplainWindow<China>>(size);
+            assert_eq!(china, (w - 224, lower - 288));
+            let europe = corner_of::<CharExplainWindow<Europe>>(size);
+            assert_eq!(europe, (w - 234, lower - 339));
+            // the original rounds the middle down, so ours may be one lower
+            let (left, top) = corner_of::<CharCustomWindow<China>>(size);
+            let middle = (upper + lower) / 2;
+            assert_eq!(left, 75);
+            assert!((0..=1).contains(&(top - (middle - 155))), "{w}x{h}: {top}");
+        }
+    }
+
+    /// Measured on the original at 800x600 (capture-orig 28-12-selected.jpg).
+    #[test]
+    fn the_selection_stands_as_on_the_picture_of_the_original() {
+        let size = UVec2::new(800, 600);
+        assert_eq!(corner_of::<CharInfoWindow>(size), (529, 127));
+        assert_eq!(corner_of::<CharButtonsWindow>(size), (487, 542));
+    }
 
     /// The bar height is the authored one, not a round percentage: 172 of the
     /// 1600x1200 design space. The old 15% was unsourced and 8px too tall.
@@ -266,8 +337,31 @@ mod test {
         assert_eq!(BAR_H, 172.0);
         assert!((BAR_H_PCT - 14.3333).abs() < 0.001);
         assert_ne!(BAR_H_PCT, 15.0);
-        // the authored bottom bar starts at 1030 and overruns the canvas by 2px
-        assert_eq!(1030.0 + BAR_H - DESIGN_H, 2.0);
+    }
+
+    /// The middle of the first and of the last row of the screen lie in the drawn
+    /// rows of the art: all but the last two of its 172.
+    #[test]
+    fn the_bars_reach_the_edges_of_the_screen() {
+        for (width, height) in [(1600, 1200), (1920, 1080), (1440, 900), (800, 600)] {
+            let (mut app, _) = layout_app(UVec2::new(width, height));
+            app.add_plugins(bevy::scene::ScenePlugin);
+            let assets = IntroV2Assets::default();
+            let world = app.world_mut();
+            let upper = world.spawn_scene(header(&assets)).unwrap().id();
+            let lower = world.spawn_scene(footer(&assets)).unwrap().id();
+            app.update();
+            let row_at = |bar: Entity, y: f32| {
+                let world = app.world();
+                let middle = world.get::<UiGlobalTransform>(bar).unwrap().translation;
+                let size = world.get::<ComputedNode>(bar).unwrap().size();
+                (y - (middle.y - size.y / 2.0)) / size.y * BAR_H
+            };
+            let drawn = 0.0..BAR_H - 2.0;
+            let last = height as f32 - 0.5;
+            assert!(drawn.contains(&row_at(upper, 0.5)), "{width}x{height}");
+            assert!(drawn.contains(&row_at(lower, last)), "{width}x{height}");
+        }
     }
 
     /// The line begins in the lower bar, where the original has it on each
@@ -288,7 +382,7 @@ mod test {
         let written_in = &app.world().get::<TextFont>(line).unwrap().font;
         assert_eq!(*written_in, font.into());
 
-        let bar = 768.0 - (768.0 * BAR_H / DESIGN_H).round();
+        let bar = (768.0 * LOWER_BAR_TOP / DESIGN_H).round();
         for (state, corner, color) in [
             (IntroV2State::LoginForm, (9.0, bar + 24.0), NOTICE_COLOR),
             (

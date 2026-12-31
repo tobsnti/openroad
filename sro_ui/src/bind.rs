@@ -8,7 +8,7 @@
 //! is and what it is cut from come from the layout alone: `Bind` has no
 //! operation for them, and a window that needs one is missing a building block.
 
-use bevy::prelude::Resource;
+use bevy::prelude::{Node, Resource, Val};
 use sro_layout::tree::{CtlKey, LayoutNode, LayoutWindow};
 
 use crate::command::WindowId;
@@ -38,7 +38,7 @@ pub trait WindowSpec: Send + Sync + 'static {
 }
 
 /// What a window's place counts from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPlace {
     /// The original's design space, from its top left corner (the register's
     /// place, else the section's, else its middle).
@@ -47,10 +47,35 @@ pub enum WindowPlace {
     /// window stands from there. For the pre-game screens, which the original
     /// places by program on whatever screen it has.
     ScreenCenter,
+    /// A point of the screen, as shares of its width and height: the place of the
+    /// section is how far the window's upper left corner stands from there. `1.0,
+    /// 0.0` is the upper right corner of the screen, on whatever screen.
+    ScreenPoint(f32, f32),
     /// The whole screen: the section is the original's screen (a loading
     /// screen, `0,0,1600,1200`), scaled from our screen's middle until all of
     /// it fits, with bars on the longer axis.
     Contain,
+}
+
+impl WindowPlace {
+    /// Moves a built root to where its place on the screen is, for the two that
+    /// count from a point of it. It follows a screen that changes its size.
+    pub fn stand(self, node: &mut Node) {
+        let ((x, y), corner) = match self {
+            Self::ScreenCenter => ((0.5, 0.5), 0.5),
+            Self::ScreenPoint(x, y) => ((x, y), 0.0),
+            Self::Design | Self::Contain => return,
+        };
+        let (Val::Px(left), Val::Px(top), Val::Px(w), Val::Px(h)) =
+            (node.left, node.top, node.width, node.height)
+        else {
+            return;
+        };
+        node.left = Val::Percent(100.0 * x);
+        node.top = Val::Percent(100.0 * y);
+        node.margin.left = Val::Px(left - w * corner);
+        node.margin.top = Val::Px(top - h * corner);
+    }
 }
 
 /// Where a window's layout comes from.

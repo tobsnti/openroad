@@ -2,7 +2,7 @@
 //! service: section `Explain` of the player's `pscharactercreate*.txt`, one
 //! window per people ([`People`]). Its frame `GDR_STA_EXPLAIN` stands in the
 //! screen's section at `0,0` with the people's own art and size (China
-//! 212x180, Europe 212x250); our `or_charcreate.txt` brings it in. The box
+//! 212x180, Europe 212x250); our layout file of the people brings it in. The box
 //! names the focused row and describes it ([`update_explain_panel`]).
 //!
 //! [`update_explain_panel`]: super::character_create::update_explain_panel
@@ -15,6 +15,7 @@ use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
 use sro_ui::command::WindowId;
 use sro_ui::windows::WindowRoot;
 
+use super::chrome::LOWER_BAR;
 use super::people::{China, Europe, People};
 
 /// The controls of section `Explain`, by their NAME.
@@ -36,8 +37,8 @@ impl<P: People> WindowSpec for CharExplainWindow<P> {
         class: P::CLASS,
         section: "Explain",
     };
-    const PLACES: Option<&'static str> = Some("or_charcreate.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
+    const PLACES: Option<&'static str> = Some(P::EXPLAIN_PLACES);
+    const PLACE: WindowPlace = WindowPlace::ScreenPoint(1.0, LOWER_BAR);
     type Zustand = CharExplain;
 
     fn bind(z: &CharExplain, b: &mut Bind) {
@@ -72,17 +73,20 @@ mod tests {
     use super::super::char_info_window::tests::{our_section_in, placed_in};
     use super::*;
 
-    const OURS: &str = "or_charcreate.txt";
-
     /// Our layout file builds without the player's data: the section only
     /// brings in its frame as the original has it.
     #[test]
     fn our_description_box_only_places_its_frame() {
-        let section = our_section_in(OURS, "Explain");
-        assert_eq!(section.rect, [270, -43, 212, 250]);
-        let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["GDR_STA_EXPLAIN"]);
-        assert!(section.structs.iter().all(is_placement));
+        for (ours, rect) in [
+            (China::EXPLAIN_PLACES, [-224, -288, 212, 180]),
+            (Europe::EXPLAIN_PLACES, [-234, -339, 212, 250]),
+        ] {
+            let section = our_section_in(ours, "Explain");
+            assert_eq!(section.rect, rect);
+            let names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
+            assert_eq!(names, ["GDR_STA_EXPLAIN"]);
+            assert!(section.structs.iter().all(is_placement));
+        }
     }
 
     /// Each people's file has the controls `bind` writes, and its frame at
@@ -91,11 +95,11 @@ mod tests {
     #[test]
     #[ignore = "reads the player's unpacked Media.pk2 (SRO_MEDIA_DIR)"]
     fn each_people_has_its_own_description_box() {
-        for (original, height) in [
-            ("pscharactercreatechina.txt", 180),
-            ("pscharactercreate_europe.txt", 250),
+        for (original, ours, height) in [
+            ("pscharactercreatechina.txt", China::EXPLAIN_PLACES, 180),
+            ("pscharactercreate_europe.txt", Europe::EXPLAIN_PLACES, 250),
         ] {
-            let window = placed_in(original, OURS, "Explain");
+            let window = placed_in(original, ours, "Explain");
             for name in [NAME, TEXT] {
                 assert!(
                     window.root.iter().any(|n| n.name == name),

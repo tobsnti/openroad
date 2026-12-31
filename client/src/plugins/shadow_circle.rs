@@ -99,13 +99,10 @@ fn place_circles(
     config: Res<ClientConfig>,
     tables: Res<Tables>,
     lights: Query<&DirectionalLight>,
-    player: Query<
-        (Entity, &Transform, &InheritedVisibility),
-        (With<Player>, Without<ShadowCircle>),
-    >,
-    others: Query<
+    player: Query<&Transform, (With<Player>, Without<ShadowCircle>)>,
+    characters: Query<
         (Entity, &Transform, &InheritedVisibility, &CharacterRef),
-        (Without<Player>, Without<ShadowCircle>),
+        Without<ShadowCircle>,
     >,
     mut circles: Query<(
         &mut ShadowCircle,
@@ -113,44 +110,24 @@ fn place_circles(
         &mut Transform,
         &mut Visibility,
     )>,
-    mut own_radius: Local<Option<u32>>,
 ) {
-    // The player carries no row of the table yet. Every CHAR_* row has the
-    // same BCRadius (4, `characterdata.rs`), so theirs stands in.
-    if own_radius.is_none() {
-        *own_radius = tables.character_data.data().and_then(|data| {
-            data.values()
-                .filter(|row| row.code_name().starts_with("CHAR_"))
-                .map(|row| row.radius())
-                .max()
-        });
-    }
-
     let shown =
         config.graphics.shadows.circle && !lights.iter().any(|light| light.shadow_maps_enabled);
     let chosen = match player.single() {
-        Ok((me, own, visible)) if shown => {
+        Ok(own) if shown => {
             let radius = |character: &CharacterRef| {
                 let row = tables.character_data.get(&(character.0 as i32));
                 row.map_or(0, |row| row.radius())
             };
-            let mut candidates: Vec<Candidate> = others
+            let candidates = characters
                 .iter()
                 .filter(|(_, _, visibility, _)| visibility.get())
                 .map(|(entity, transform, _, character)| Candidate {
                     entity,
                     at: transform.translation,
                     radius: radius(character),
-                })
-                .collect();
-            if visible.get() {
-                candidates.push(Candidate {
-                    entity: me,
-                    at: own.translation,
-                    radius: own_radius.unwrap_or(0),
                 });
-            }
-            nearest(own.translation, candidates)
+            nearest(own.translation, candidates.collect())
         }
         _ => Vec::new(),
     };

@@ -74,8 +74,15 @@ pub struct BuffInstance {
     /// The skill it was cast from, which a request to end it names. The
     /// codename does not tell: all levels of a skill share it.
     pub skill_id: Option<u32>,
-    /// Whom the entity holds with its end of a link (0xB0BE).
-    pub partner: Option<String>,
+    /// What the entity holds with its end of a link (0xB0BE).
+    pub partner: Option<Partner>,
+}
+
+/// What a link holds: a character, or a trap, which has no name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Partner {
+    pub uid: u32,
+    pub name: String,
 }
 
 /// An entity's active buffs: the local player's and, online, every networked
@@ -489,7 +496,7 @@ pub fn apply_network_buffs(
     let mut adopt = |owner: Entity,
                      skill_id: u32,
                      instance_id: u32,
-                     partner: Option<&str>,
+                     partner: Option<Partner>,
                      begins: bool,
                      fields: &[u8]| {
         let row = skill_data.get(&(skill_id as i32));
@@ -554,7 +561,7 @@ pub fn apply_network_buffs(
                 icon: row.icon_path(),
                 instance_id: Some(instance_id),
                 skill_id: Some(skill_id),
-                partner: partner.map(str::to_string),
+                partner,
             },
         );
     };
@@ -570,7 +577,10 @@ pub fn apply_network_buffs(
     }
     for link in links.read() {
         if let Ok(owner) = player.single() {
-            let partner = Some(link.partner_name.as_str());
+            let partner = Some(Partner {
+                uid: link.partner,
+                name: link.partner_name.clone(),
+            });
             adopt(
                 owner,
                 link.ref_skill_id,
@@ -1074,7 +1084,7 @@ mod tests {
         app.update();
         let partners = |app: &App| {
             let buffs = app.world().get::<ActiveBuffs>(holder).unwrap().0.iter();
-            Vec::from_iter(buffs.map(|b| b.partner.clone().unwrap()))
+            Vec::from_iter(buffs.map(|b| b.partner.as_ref().unwrap().name.clone()))
         };
         assert_eq!(partners(&app), ["Near", "Third"]);
         app.world_mut().write_message(BuffRemove {

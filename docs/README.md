@@ -39,6 +39,9 @@ evidence — are not published; see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)
 - [`ui-windows.md`](ui-windows.md) — how a window is built from the original's layout
   data: adding one with `add_window`, `WindowSpec` and `Bind`, opening it, where it
   stands, the building blocks and the tests behind them
+- [`audio.md`](audio.md) — how the client plays sound: the channels and the sound pane,
+  where each sound comes from (`effectsound.txt`, animations, zones), sound in the room,
+  and the deviations from the original
 
 ## Server architecture
 - [`server-features.md`](server-features.md) — how a server module registers the client
@@ -96,3 +99,4 @@ ADRs live in [`adrs/`](adrs/) and are numbered:
 | 0018 | Persistence: one transaction per action, fail-closed (proposed) |
 | 0019 | Layers: worlds that lie over each other (proposed) |
 | 0020 | Connections are tasks on a few threads, tokio at the sockets only (proposed) |
+| 0021 | Positional sound and the distance curve (proposed) |

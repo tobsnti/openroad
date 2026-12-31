@@ -13,6 +13,7 @@ use bevy::ui::{ComputedNode, ScrollPosition};
 use bevy::ui_widgets::{Activate, Button};
 
 use crate::node::abs_node;
+use crate::screen::UiScreen;
 use crate::skin::ImageButtonStyle;
 
 pub struct ScrollBarPlugin;
@@ -146,6 +147,7 @@ fn on_drag(
     thumbs: Query<(&ScrollThumb, &ChildOf)>,
     nodes: Query<&ComputedNode>,
     mut lists: Lists,
+    screen: UiScreen,
 ) {
     let Ok((thumb, track)) = thumbs.get(drag.entity) else {
         return;
@@ -154,7 +156,7 @@ fn on_drag(
         return;
     };
     let whole = lists.get(thumb.list).map_or(0.0, |(_, list)| depth(list));
-    let by = drag.delta.y / travel(track, node).max(1.0) * whole;
+    let by = screen.ui(drag.delta).y / travel(track, node).max(1.0) * whole;
     scroll(&mut lists, thumb.list, by);
 }
 

@@ -134,6 +134,7 @@ fn take_exp(world: &mut World, uid: u32, loss: u64) {
     world.send(session, Packet::ReceiveExperience(lost));
     if level < before {
         values::tell(world, uid);
+        world.changed_level(uid);
     }
 }
 

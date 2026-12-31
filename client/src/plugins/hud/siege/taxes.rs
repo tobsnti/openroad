@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::ui::{Checked, InteractionDisabled};
 use bevy::ui_widgets::Activate;
+use sro_ui::screen::UiScreen;
 
 use packets::agent::siege_request::{SiegeAsk, SiegeRequest};
 
@@ -297,9 +298,10 @@ fn pull(
     drag: On<PointerDrag>,
     thumbs: Query<&Thumb>,
     mut windows: Query<(&mut TaxWindow, &LayoutWindow)>,
+    screen: UiScreen,
 ) {
     if let (Ok((mut window, layout)), Ok(thumb)) = (windows.single_mut(), thumbs.get(drag.entity)) {
-        window.percent = dragged(thumb.from, drag.distance.x / layout.scale);
+        window.percent = dragged(thumb.from, screen.ui(drag.distance).x / layout.scale);
     }
 }
 

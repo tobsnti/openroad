@@ -15,12 +15,12 @@ use crate::tick::STEPS_PER_SECOND;
 
 type Cast = [(SessionId, u32); 3];
 
-/// Hero kills Kiro, whom one blow is enough for and who has 2,000 EXP.
-fn blow(world: &mut World, [(hero, uid), (_, kiro), _]: Cast) {
+/// Hero kills Kiro, whom one blow is enough for and who has `exp` EXP.
+fn blow(world: &mut World, [(hero, uid), (_, kiro), _]: Cast, exp: u64) {
     let own = &mut world.player_mut(uid).unwrap().character;
     *own = armed(own.clone());
     let other = &mut world.player_mut(kiro).unwrap().character;
-    (other.hp, other.exp) = (1, 2_000);
+    (other.hp, other.exp) = (1, exp);
     send(world, hero, attack(kiro));
     steps(world, STEPS_PER_SECOND);
 }
@@ -39,7 +39,7 @@ fn who_kills_an_enemy_brings_its_guild_points() {
     let [(hero, hero_uid), (kiro, kiro_uid), (_, rin_uid)] = cast;
     assert!(world.foes(hero_uid, kiro_uid) && world.foes(kiro_uid, hero_uid));
     assert!(!world.foes(hero_uid, rin_uid));
-    blow(&mut world, cast);
+    blow(&mut world, cast, 2_000);
     assert_eq!(told(&mut world, hero), [kill(1, 1, &text("Kiro"))]);
     let frames = testing::frames(&mut world, kiro);
     assert!(frames.contains(&(0x3011, vec![5])));
@@ -59,9 +59,19 @@ fn who_kills_an_enemy_brings_its_guild_points() {
 #[test]
 fn a_death_in_a_war_costs_exp_and_brings_some() {
     let (mut world, cast, _) = at_war(FREE);
-    blow(&mut world, cast);
+    blow(&mut world, cast, 2_000);
     let exp = [0, 1].map(|at: usize| world.player(cast[at].1).unwrap().character.exp);
     assert_eq!(exp, [512, 2_000 - 1_128]);
+}
+
+/// Kiro has no EXP to lose, and falls a level. Its guild hears of that.
+#[test]
+fn who_dies_without_exp_falls_a_level() {
+    let (mut world, cast, _) = at_war(FREE);
+    blow(&mut world, cast, 0);
+    let [_, (kiro, uid), _] = cast;
+    assert_eq!(world.player(uid).unwrap().character.level, 19);
+    assert!(told(&mut world, kiro).contains(&change(2, 1, &[19])));
 }
 
 /// Kiro is in the suit of a job, whose alias it does not have yet.
@@ -70,7 +80,7 @@ fn who_wears_a_suit_is_named_by_its_alias() {
     let (mut world, cast, _) = at_war(FREE);
     let worn = &mut world.player_mut(cast[1].1).unwrap().character.equipment;
     worn.push(Item::one(SUIT_SLOT, SUITS[0]));
-    blow(&mut world, cast);
+    blow(&mut world, cast, 2_000);
     let nameless = [text(""), text("")].concat();
     assert_eq!(told(&mut world, cast[0].0), [kill(1, 1, &nameless)]);
 }
@@ -97,7 +107,7 @@ fn the_points_of_the_goal_win_a_war() {
     };
     let (mut world, cast, _) = at_war(terms);
     war(&mut world).points = [4_900, 9_000];
-    blow(&mut world, cast);
+    blow(&mut world, cast, 2_000);
     let over = [
         kill(1, 1, &text("Kiro")),
         news(28, &[1, 0, 0, 0]),

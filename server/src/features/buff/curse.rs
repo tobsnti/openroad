@@ -20,6 +20,7 @@ fn on_targets(world: &World, skill: &AttackSkill) -> Option<Buff> {
     let curse = skill.curse?;
     let row = world.refdata().skill(skill.cast.skill)?;
     let link = Link {
+        kind: 0,
         range: 0.0,
         most: 0,
     };

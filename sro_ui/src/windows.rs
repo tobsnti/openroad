@@ -169,8 +169,8 @@ impl UiAppExt for App {
         );
         match W::PLACE {
             WindowPlace::Design => {}
-            WindowPlace::ScreenCenter => {
-                self.add_observer(center_on_screen::<W>);
+            WindowPlace::ScreenCenter | WindowPlace::ScreenPoint(..) => {
+                self.add_observer(stand_on_screen::<W>);
             }
             WindowPlace::Contain => {
                 self.add_observer(contain_on_screen::<W>);
@@ -270,29 +270,16 @@ fn resolve(layout: LayoutRef) -> Option<(String, String, Option<&'static str>)> 
     }
 }
 
-/// A window counted from the middle of the screen ([`WindowPlace`]): its
-/// built root keeps its size, and its place becomes the distance from there.
-fn center_on_screen<W: WindowSpec>(
+/// A window counted from a point of the screen: see [`WindowPlace::stand`].
+fn stand_on_screen<W: WindowSpec>(
     add: On<Add<WindowRoot>>,
-    roots: Query<&WindowRoot>,
-    mut nodes: Query<&mut Node>,
+    mut roots: Query<(&WindowRoot, &mut Node)>,
 ) {
-    let (Ok(WindowRoot(id)), Ok(mut node)) = (roots.get(add.entity), nodes.get_mut(add.entity))
-    else {
-        return;
-    };
-    if *id != W::ID {
-        return;
+    if let Ok((WindowRoot(id), mut node)) = roots.get_mut(add.entity) {
+        if *id == W::ID {
+            W::PLACE.stand(&mut node);
+        }
     }
-    let (Val::Px(x), Val::Px(y), Val::Px(w), Val::Px(h)) =
-        (node.left, node.top, node.width, node.height)
-    else {
-        return;
-    };
-    node.left = Val::Percent(50.0);
-    node.top = Val::Percent(50.0);
-    node.margin.left = Val::Px(x - w / 2.0);
-    node.margin.top = Val::Px(y - h / 2.0);
 }
 
 /// A contained window stands in the middle of the screen at its built size;

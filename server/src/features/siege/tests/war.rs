@@ -41,26 +41,31 @@ fn war() -> (World, [(SessionId, u32); 4]) {
 }
 
 pub(super) fn war_in(refdata: RefData) -> (World, [(SessionId, u32); 4]) {
-    let (mut world, [hero, kiro, zoe, nemo]) = siege_in(refdata);
-    assert!(begin(&mut world, 60));
-    steps(&mut world, 6 * STEPS_PER_SECOND);
-    let mut back = |(session, _)| {
-        let uid = arrive(&mut world, session);
-        (session, goes_in(&mut world, (session, uid)))
-    };
-    let cast = [
-        hero,
-        back(kiro),
-        back(zoe),
-        (nemo.0, arrive(&mut world, nemo.0)),
-    ];
-    drop_frames(&mut world, &cast);
+    let (mut world, cast) = siege_in(refdata);
+    let cast = comes_to_war(&mut world, cast);
     (world, cast)
+}
+
+/// The same in a world that [`siege_in`] made; the new unique ids.
+pub(super) fn comes_to_war(
+    world: &mut World,
+    cast: [(SessionId, u32); 4],
+) -> [(SessionId, u32); 4] {
+    let [hero, kiro, zoe, nemo] = cast;
+    assert!(begin(world, 60));
+    steps(world, 6 * STEPS_PER_SECOND);
+    let mut back = |(session, _)| {
+        let uid = arrive(world, session);
+        (session, goes_in(world, (session, uid)))
+    };
+    let cast = [hero, back(kiro), back(zoe), (nemo.0, arrive(world, nemo.0))];
+    drop_frames(world, &cast);
+    cast
 }
 
 /// The character of `session` takes the last HP of `target`, once a swing at something else is
 /// over, and stands idle again.
-fn fells(world: &mut World, session: SessionId, target: u32) {
+pub(super) fn fells(world: &mut World, session: SessionId, target: u32) {
     world.monster_mut(target).unwrap().hp = 1;
     send(world, session, attack(target));
     steps(world, 4 * STEPS_PER_SECOND);

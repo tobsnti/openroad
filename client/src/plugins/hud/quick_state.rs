@@ -14,6 +14,7 @@ use bevy::prelude::*;
 use bevy::ui::{UiTransform, Val2};
 use packets::agent::pet::CosKind;
 use sro_ui::gauge::Gauge;
+use sro_ui::screen::UiScreen;
 
 use super::head::{Head, Rides};
 use super::layer;
@@ -308,6 +309,7 @@ fn show_bars(
     ),
     mut warned: Local<bool>,
     mut commands: Commands,
+    screen: UiScreen,
 ) {
     let camera = camera.iter().find(|(camera, _)| camera.is_active);
     for (bar, root, mut visibility) in bars.iter_mut() {
@@ -332,7 +334,7 @@ fn show_bars(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        move_ui_node(&mut root, point);
+        move_ui_node(&mut root, screen.ui(point));
         visibility.set_if_neq(Visibility::Inherited);
     }
 

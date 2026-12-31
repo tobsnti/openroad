@@ -27,6 +27,8 @@ pub enum Value {
     Parry,
     /// How far the weapon reaches, for an attack whose own row does not say.
     Reach,
+    /// How far all reaches that it attacks with or casts on another.
+    Range,
     /// The percent the damage of a hit grows by.
     PhyDamage,
     MagDamage,
@@ -45,9 +47,12 @@ pub enum Value {
     /// The most HP and MP the character can have.
     MaxHp,
     MaxMp,
-    /// How much of these it regains.
+    /// How much of these it regains by itself.
     HpRegen,
     MpRegen,
+    /// What it gets of the HP and MP that anything gives it.
+    HpRegained,
+    MpRegained,
     /// The percent by which the HP and MP grow that its heals give, but for what they
     /// have of its weapon.
     HealHp,
@@ -236,19 +241,22 @@ const ABSORBS: &str = "dara";
 
 /// The states that a blue value of a worn item is against, by the tag of its row
 /// [F OpenVSRO, e404152d5]. Those of states that nothing brings here are not among them.
-const RESISTS: [(&str, Ailment); 7] = [
+const RESISTS: [(&str, Ailment); 11] = [
     ("bu", Ailment::Burn),
     ("es", Ailment::ElectricShock),
     ("fz", Ailment::Freezing),
     ("fz", Ailment::Frostbite),
     ("ps", Ailment::Poison),
+    ("rcsi", Ailment::Combustion),
+    ("rdii", Ailment::Disease),
+    ("rfei", Ailment::Fear),
+    ("rsli", Ailment::Sleep),
     ("rsti", Ailment::Stun),
     ("zb", Ailment::Zombie),
 ];
 
-/// The blue value of a set that is against so many states at once, also against those that
-/// nothing brings here yet [F OpenVSRO, e404152d5].
-const RESISTS_ALL: (&str, [Ailment; 9]) = (
+/// The blue value of a set that is against so many states at once [F OpenVSRO, e404152d5].
+const RESISTS_ALL: (&str, [Ailment; 10]) = (
     "rals",
     [
         Ailment::Freezing,
@@ -260,6 +268,7 @@ const RESISTS_ALL: (&str, [Ailment; 9]) = (
         Ailment::Sleep,
         Ailment::Fear,
         Ailment::Disease,
+        Ailment::Combustion,
     ],
 );
 
@@ -371,6 +380,11 @@ impl Boosts {
         let mut boosts = Boosts::default();
         boosts.lost[value as usize] = percent.min(100) as f32;
         boosts
+    }
+
+    /// The percent of `value` that is lost.
+    pub fn lost(&self, value: Value) -> u32 {
+        self.lost[value as usize] as u32
     }
 
     /// Whom they slow down is faster by `percent` of what that leaves them.

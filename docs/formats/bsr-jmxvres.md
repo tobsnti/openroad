@@ -23,7 +23,7 @@ https://github.com/DummkopfOfHachtenduden/SilkroadDoc/wiki/JMXVRES
 | Skeleton | optional `.bsk` path plus an attachment bone |
 | Animation | animation group table — group name, then per entry a `.ban` path and an animation type |
 | Mesh groups | named groups of mesh indices (`PrimitiveGroupData`) |
-| Animation groups | named groups of animation entries (`PrimitiveAnimationGroupData`) |
+| Animation groups | named groups of animation entries (`PrimitiveAnimationGroupData`), each with its events: a keytime in milliseconds, a type and two parameters. Type 1 is the hit of a blow, type 2 a foot that comes down, the right one if the second parameter is 1 [F OpenVSRO, e404152d5] |
 | Collision mesh | a `CollisionMesh` — see `bsr/collision_mesh.rs` |
 | Mod palette | the render modifiers below |
 
@@ -37,7 +37,7 @@ index. openroad models these entries:
 | mod | fields |
 |---|---|
 | `ParticleMod` (effect) | effect path, optional bone, positional offset, delay (ms), a night-only flag, scale, and an owner |
-| `SoundMod` | sound path, key time (ms), animation group name, animation type |
+| `SoundMod` | sound name, key time (ms), animation group name, animation type |
 | `TexAniMod` | optional material index, UV scroll speed (`Vec2`) |
 | `BlendMod` | optional material index, alpha mode |
 | `DyVertexMod` | optional material index — cloth/dynamic vertices |
@@ -295,11 +295,12 @@ the still-`[U]` parts of the nested container (the 11 config dwords). Census
 over the extracted corpus: **615 files / 45,086 tracks**, against the EOF-exact
 walk's 615 / 45,098 (99.97%); the 12 misses carry CP949 (non-ASCII) paths.
 Owning set types: 39,783 animation-linked (typ 1), 5,300 external (typ 0), 3
-ambient (typ 2). `eventLen == 0` is legal (602 tracks) and `keyTimeMs` maxes at
-5,856 ms. Two data notes that cost real sounds if ignored: 105 of the 1,896
-distinct paths carry a leading `sound\` component that has no counterpart in
-the archive (104 resolve once it is dropped), and the client keeps only the
-typ-1 tracks — those are the ones a playing animation can drive.
+ambient (typ 2). `keyTimeMs` maxes at 5,856 ms. The client keeps only the typ-1
+tracks — those are the ones a playing animation can drive. `event` is the name of the
+sound, such as `snd_run1`, and
+[`effectsound.txt`](textdata-effectsound.md#what-an-animation-sounds-like) says what it
+sounds like; the `.wav` beside it is for the original's tools, the game does not load it
+[F OpenVSRO, e404152d5]. 602 tracks have no name (`eventLen == 0`) and are silent.
 
 **TexAni scan (fixed 2026-08-15, #282/#443):** the scan used to reject an entry
 when any of `+20/+24/+28/+32` was nonzero, but `+32` is

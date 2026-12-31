@@ -9,6 +9,7 @@ use bevy::shader::ShaderRef;
 use bevy::ui::{Overflow, PositionType, Val};
 use iyes_progress::ProgressTracker;
 use rand::Rng;
+use sro_ui::screen::UiScreen;
 
 use crate::plugins::camera::CameraLayers;
 use crate::scenes::SceneState;
@@ -35,8 +36,7 @@ impl Plugin for LoadingScenePlugin {
             .add_systems(Update, loaded_system.run_if(in_state(GameState::Loaded)))
             // ungated on purpose: the same boxes carry the world-entry
             // overlay, the creation cut and the char-select join overlay,
-            // which live in other scenes. Query-only, so it is safe there and
-            // in the headless harnesses. `attach_backdrop_material` and
+            // which live in other scenes. `attach_backdrop_material` and
             // `backdrop_follows_fade` ride along for the same reason: the
             // backdrop is spawned on all four surfaces and only this plugin
             // owns its material store.
@@ -311,18 +311,13 @@ pub fn design_fit_rect(win_w: f32, win_h: f32, fit: DesignFit) -> (f32, f32, f32
 
 /// Size every [`DesignFit`] box against the current window.
 ///
-/// A plain `Query`-only system, so it is safe in every scene and in the
-/// headless harnesses (no scene resource, nothing to fail parameter
-/// validation on) — with no window and no tagged entity it does nothing.
+/// It asks for nothing of a scene, so it is safe in every one — with no window
+/// and no tagged entity it does nothing.
 /// Writes are guarded so an idle frame marks no node changed.
-pub fn fit_design_surfaces(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut fitted: Query<(&DesignFit, &mut Node)>,
-) {
-    let Ok(window) = windows.single() else {
+pub fn fit_design_surfaces(screen: UiScreen, mut fitted: Query<(&DesignFit, &mut Node)>) {
+    let Some(Vec2 { x: win_w, y: win_h }) = screen.size() else {
         return;
     };
-    let (win_w, win_h) = (window.resolution.width(), window.resolution.height());
     if win_w <= 0.0 || win_h <= 0.0 {
         return;
     }
@@ -891,6 +886,24 @@ mod test {
             design_fit_rect(1024.0, 768.0, DesignFit::COVER),
             design_fit_rect(1024.0, 768.0, DesignFit::CONTAIN)
         );
+    }
+
+    /// Bevy draws `Val::Px` times `UiScale`, so at 1.5 the box of a 1200 x 900
+    /// window, which it fills, is 800 x 600.
+    #[test]
+    fn the_surface_fills_the_window_under_ui_scale() {
+        let mut world = World::new();
+        world.insert_resource(bevy::ui::UiScale(1.5));
+        let window = Window {
+            resolution: (1200, 900).into(),
+            ..default()
+        };
+        world.spawn((window, bevy::window::PrimaryWindow));
+        let surface = (design_fit_node(), DesignFit::CONTAIN);
+        let surface = world.spawn(surface).id();
+        world.run_system_cached(fit_design_surfaces).unwrap();
+        let node = world.get::<Node>(surface).unwrap();
+        assert_eq!((node.width, node.height), (px(800), px(600)));
     }
 
     /// The surface is backdrop + painting + chrome, the backdrop covers, the

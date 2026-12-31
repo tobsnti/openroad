@@ -2,6 +2,7 @@ use std::cmp::Reverse;
 use std::time::Duration;
 
 use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::picking::hover::Hovered;
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::prelude::*;
@@ -21,7 +22,7 @@ use crate::plugins::cursor::interactions::entity_select::{
     merged_subtree_bounds, HitProxyVolume, HIT_PROXY_MIN_EXTENT, HIT_PROXY_PADDING,
 };
 use crate::plugins::dynamic_resource_loader::{
-    hang_item, AttachmentShine, MirroredResource, PreferredAnimationGroup, UnloadedResource,
+    hang_item, Armed, AttachmentShine, MirroredResource, UnloadedResource,
 };
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::player::body_shape::BodyShape;
@@ -405,10 +406,8 @@ pub(super) fn attach_equipment(
         };
         // the equipped weapon decides which animation set the character plays
         // (e.g. the spear or bow stance)
-        if let Some(group) = item_row.animation_group() {
-            commands
-                .entity(char_entity)
-                .insert(PreferredAnimationGroup(group.to_string()));
+        if let Some(armed) = Armed::with(item_row) {
+            commands.entity(char_entity).insert(armed);
         }
         // items without a 3d resource (e.g. pure stat items) cannot be rendered
         let Some(mut attachment) = hang_item(commands, asset_server, tables, char_entity, item_row)
@@ -440,6 +439,10 @@ pub struct PreviewHitProxy {
 /// events on the volume bubble up to the root's `Hovered` and its
 /// `on_character_clicked` observer like mesh hits did.
 ///
+/// The meshes are drawn wherever their own boxes are: those are of the bind pose,
+/// and before a sitting figure the camera is so low that the box of its head is out
+/// of the picture.
+///
 /// Walks every preview's subtree each frame: there are at most a handful of
 /// previews, so this costs nothing worth tracking `Added<Aabb>` for.
 #[allow(clippy::type_complexity)]
@@ -464,6 +467,8 @@ pub fn maintain_preview_hit_proxies(
         for child in children.iter_descendants(root) {
             if volumes.contains(child) {
                 commands.entity(child).despawn();
+            } else if aabbs.contains(child) {
+                commands.entity(child).insert(NoFrustumCulling);
             }
         }
         let unit_cube = unit_cube
@@ -1016,7 +1021,25 @@ pub fn spawn_lobby_character(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+
+    /// What streams in later, like armor, too.
+    #[test]
+    fn every_part_of_a_figure_is_drawn_wherever_its_box_is() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let figure = world
+            .spawn((SelectableCharacterV2, GlobalTransform::default()))
+            .id();
+        for _ in 0..2 {
+            let part = (Aabb::default(), GlobalTransform::default(), ChildOf(figure));
+            let part = world.spawn(part).id();
+            world.run_system_once(maintain_preview_hit_proxies).unwrap();
+            assert!(world.get::<NoFrustumCulling>(part).is_some());
+        }
+    }
 
     #[test]
     fn a_fifth_character_has_no_place() {
