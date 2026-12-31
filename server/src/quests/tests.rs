@@ -1601,10 +1601,17 @@ fn the_list_says_how_monsters_drop_something() {
     let data = read("MOB_CH_TIGER_CLON=40+MOB_CH_TIGER=1.5\tx").unwrap();
     let drops = Drops {
         chances: vec![(1946, 40.0), (1947, 1.5)],
+        others: None,
         several: true,
     };
     assert_eq!(data.quests()[1].drops, drops);
     assert_eq!(data.quests()[0].drops, Drops::default());
+    let data = read("MOB_CH_TIGER=40+1.5\t-").unwrap();
+    let drops = &data.quests()[1].drops;
+    assert_eq!(
+        (&drops.chances[..], drops.others),
+        (&[(1947, 40.0)][..], Some(1.5))
+    );
     for wrong in ["MOB_CH_TIGER", "MOB_CH_TIGER=x", "MOB_CH_NOBODY=1"] {
         assert!(read(&format!("{wrong}\t-")).is_err(), "{wrong}");
     }

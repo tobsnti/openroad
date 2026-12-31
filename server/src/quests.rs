@@ -361,6 +361,8 @@ pub struct Supply {
 pub struct Drops {
     /// How many of 100 of these monsters do.
     pub chances: Vec<(u32, f32)>,
+    /// How many of 100 of the others do.
+    pub others: Option<f32>,
     /// Whether one monster can drop several of these things.
     pub several: bool,
 }

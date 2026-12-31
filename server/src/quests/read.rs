@@ -961,7 +961,10 @@ impl Tables<'_> {
             ..Default::default()
         };
         for drop in parts(chances, '+') {
-            let (code, chance) = drop.split_once('=').ok_or("a drop has no chance")?;
+            let Some((code, chance)) = drop.split_once('=') else {
+                drops.others = Some(whole(drop)?);
+                continue;
+            };
             let (monsters, chance) = (self.monster(code)?, whole(chance)?);
             let chances = monsters.into_iter().map(|monster| (monster, chance));
             drops.chances.extend(chances);
