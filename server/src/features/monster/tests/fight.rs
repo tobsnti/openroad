@@ -12,7 +12,7 @@ use super::hero;
 use crate::boosts::Boosts;
 use crate::features::combat::api as combat;
 use crate::features::monster::fight::foe;
-use crate::features::testing::fight::{armed, attack, lair, over};
+use crate::features::testing::fight::{armed, attack, lair, lair_with, over};
 use crate::features::testing::{character, frames, send, shard, REGION};
 use crate::monster::Pace;
 use crate::store::Character;
@@ -312,6 +312,44 @@ fn a_monster_lets_go_of_who_gets_too_far() {
         }
     }
     panic!("it does not run home: {stopped:?}");
+}
+
+/// Hero dies while the Mangnyang casts at him, and Second hits it. It lets go of Hero at once,
+/// if its blow does not go ahead, but strikes nobody before the blow of 5.4 s is over.
+#[test]
+fn a_monster_ends_its_blow_before_it_strikes_the_next() {
+    for (more, ahead) in [("", false), ("1718187120 6645362 1 3 10 0", true)] {
+        let cast = [hero(), character("Second", 989.0, 1419.0)].map(armed);
+        let refdata = lair_with(BESIDE, "3000", more);
+        let (mut world, cast) = shard(refdata, |_| {}, cast.into());
+        let mob = world.monsters().next().expect("it is placed").0;
+        let [(watcher, hero), (_, second)] = cast[..] else {
+            unreachable!();
+        };
+        let begins = |world: &mut World| {
+            (0..450).find_map(|_| {
+                let seen = over(world, watcher, 1).into_iter();
+                let mut blows = seen.filter_map(|(_, packet)| match packet {
+                    Packet::ObjectActionUpdate(ObjectActionUpdate::Success {
+                        source,
+                        target,
+                        ..
+                    }) if source == mob => Some(target),
+                    _ => None,
+                });
+                blows.next().map(|target| (world.steps(), target))
+            })
+        };
+        hurt(&mut world, cast[0], mob, 0);
+        let (first, at) = begins(&mut world).expect("it strikes Hero");
+        world.player_mut(hero).unwrap().dead = true;
+        over(&mut world, watcher, 15);
+        assert_eq!(foe(&world, mob), ahead.then_some(hero));
+        hurt(&mut world, cast[1], mob, 0);
+        let (next, then) = begins(&mut world).expect("it strikes Second");
+        assert_eq!((at, then), (hero, second));
+        assert!(next >= first + 162, "{first} {next}");
+    }
 }
 
 /// After a bite of 2.4 s the Mangnyang does nothing for one to two times as long, whatever its
