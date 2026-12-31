@@ -209,7 +209,7 @@ fn a_client_is_shown_a_structure_as_one() {
     assert_eq!(shown.kind, whole);
 }
 
-/// The original refuses the second with a code that our packet has no room for.
+/// Whoever clicks on it then is told so (0x6008) [F OpenVSRO, e404152d5].
 #[test]
 fn a_gate_is_selected_until_it_is_destroyed() {
     let (mut world, [(hero, _), ..]) = siege();
@@ -227,5 +227,5 @@ fn a_gate_is_selected_until_it_is_destroyed() {
     assert!(told[0].1.starts_with(&hp), "{told:?}");
     world.monster_mut(gate).unwrap().hp = 0;
     select(&mut world, hero, gate);
-    assert_eq!(frames(&mut world, hero), []);
+    assert_eq!(frames(&mut world, hero), [(0xB045, vec![2, 0x08, 0x60])]);
 }

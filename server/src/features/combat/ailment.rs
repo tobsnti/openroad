@@ -10,12 +10,11 @@
 
 use std::collections::BTreeMap;
 
-use bytes::Bytes;
 use packets::agent::entity_spawn::SpawnedEntity;
 use packets::agent::ingame::{
     Ailment, AilmentDamage, EntityHwanSpeedUpdate, EntitySpeedUpdate, SelectEntityRequest,
     SelectEntityResponse, SkillEvent, StateBoard, StateSlot, BARS_SOURCE_AILMENT,
-    BARS_SOURCE_DAMAGE,
+    BARS_SOURCE_DAMAGE, SELECT_NO_TARGET,
 };
 use packets::Packet;
 use sro_textdata::nest::RefObjChar;
@@ -42,13 +41,10 @@ pub(super) fn register(r: &mut Registrar) {
     r.boosts(weakened);
     r.roots(rooted);
     r.bars_request::<SelectEntityRequest>(|world, uid, request| {
-        let refused = SelectEntityResponse {
-            result: 2,
-            unique_id: 0,
-            tail: Bytes::from_static(&[FEARED]),
-        };
-        let fears = fears(world, uid, request.unique_id);
-        fears.then(|| vec![Packet::SelectEntityResponse(refused)])
+        let picks = request.unique_id;
+        let baited = buff::baited(world, uid).is_some_and(|by| by != picks);
+        let refused = SelectEntityResponse::refused(SELECT_NO_TARGET);
+        (baited || fears(world, uid, picks)).then(|| vec![Packet::SelectEntityResponse(refused)])
     });
     r.dimension("restraint", |world, uid| motion(world, uid).unwrap_or(0));
     r.look(shows);
@@ -74,9 +70,6 @@ fn shows(world: &World, uid: u32, shown: &mut SpawnedEntity) {
         state.hwan_speed = 100.0 * pace.lasts;
     }
 }
-
-/// Why a character cannot pick whom it fears (0xB045) [F OpenVSRO, e404152d5].
-const FEARED: u8 = 3;
 
 /// The motions of who is frozen or thaws, of who is stunned and of who sleeps, by their numbers
 /// in 0x3015 and in the dimension `restraint` of `server/data/msgfilter.tsv`.

@@ -137,7 +137,7 @@ fn nobody_goes_for_whom_it_fears() {
     heard(&mut world, blue);
     let picks = SelectEntityRequest { unique_id: a };
     send(&mut world, blue, picks.clone());
-    assert_eq!(heard(&mut world, blue), [(0xB045, vec![2, 3])]);
+    assert_eq!(heard(&mut world, blue), [(0xB045, vec![2, 3, 0])]);
     assert_eq!(refused(&mut world, blue, attack(a)), Some(0x3006));
     steps(&mut world, 300);
     heard(&mut world, blue);

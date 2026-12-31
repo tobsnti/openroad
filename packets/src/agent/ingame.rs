@@ -1077,7 +1077,7 @@ pub struct SelectEntityRequest {
 /// 249, 2062 — not go-sro's hardcoded zero.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct SelectEntityResponse {
-    /// 1 = ok, anything else = failure (tail then carries an error byte).
+    /// 1 = ok, 2 = refused, and the tail is the reason then ([`Self::refused`]).
     pub result: u8,
     /// Echo of the selected unique id (0 on failure).
     pub unique_id: u32,
@@ -1085,7 +1085,26 @@ pub struct SelectEntityResponse {
     pub tail: Bytes,
 }
 
+/// Why a click picks nobody ([`SelectEntityResponse::refused`]) [F OpenVSRO, e404152d5]: there is
+/// no such object, or the character cannot aim at it.
+pub const SELECT_NO_TARGET: u16 = 3;
+/// It is hidden from the character.
+pub const SELECT_HIDDEN: u16 = 0;
+/// It is a structure of a fortress that is open, destroyed or not built.
+pub const SELECT_VACANT: u16 = 0x6008;
+
 impl SelectEntityResponse {
+    /// The answer to a click that picks nobody. The original's client reads the two bytes of the
+    /// reason, and lets its player click on no NPC while it waits for an answer
+    /// [F OpenVSRO, e404152d5].
+    pub fn refused(reason: u16) -> Self {
+        SelectEntityResponse {
+            result: 2,
+            unique_id: 0,
+            tail: Bytes::copy_from_slice(&reason.to_le_bytes()),
+        }
+    }
+
     /// The answer to a click on a player. `job` is the job state it is shown at: 4 without
     /// the suit of a job, else the job (1 trader, 2 thief, 3 hunter) and then `level` is how
     /// far it came in it [F OpenVSRO, e404152d5].
