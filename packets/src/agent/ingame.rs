@@ -809,11 +809,14 @@ pub enum Ailment {
     Weaken,
     Impotent,
     Division,
+    Panic,
+    Combustion,
+    TimeBomb,
 }
 
 impl Ailment {
-    /// Every ailment, in bit order — index `n` is bit `1 << n`.
-    pub const ALL: [Ailment; 21] = [
+    /// Every ailment, in bit order.
+    pub const ALL: [Ailment; 24] = [
         Ailment::Freezing,
         Ailment::Frostbite,
         Ailment::ElectricShock,
@@ -835,11 +838,18 @@ impl Ailment {
         Ailment::Weaken,
         Ailment::Impotent,
         Ailment::Division,
+        Ailment::Panic,
+        Ailment::Combustion,
+        Ailment::TimeBomb,
     ];
 
     /// This ailment's mask bit.
     pub fn bit(self) -> u32 {
-        1 << Ailment::ALL.iter().position(|a| *a == self).unwrap_or(0)
+        match self {
+            // No ailment has bit 23 [F OpenVSRO, e404152d5].
+            Ailment::TimeBomb => 1 << 24,
+            _ => 1 << self as u32,
+        }
     }
 
     /// The archive's own name for this ailment's authored debuff effect, as
@@ -883,17 +893,18 @@ impl Ailment {
             Ailment::Stun => "stun",
             Ailment::Disease => "disease",
             Ailment::Confusion => "confusion",
-            // No `status_bad_` file reads as fear or as one of the four curses
-            // of values. The unclaimed behavioural files (`panic`, `control`,
-            // `temptation`) most likely belong to the ailments ABOVE Division
-            // that this enum does not carry yet — note the icon set has a separate
-            // `s_fear_icon` AND `s_panic_icon`, so pairing Fear to
-            // `status_bad_panic.efp` would almost certainly be wrong.
+            // The icon set has a separate `s_fear_icon` AND `s_panic_icon`, so
+            // this file is not the one of Fear.
+            Ailment::Panic => "panic",
+            // No `status_bad_` file reads as fear, as one of the four curses of
+            // values, as combustion or as a bomb.
             Ailment::Fear
             | Ailment::Decay
             | Ailment::Weaken
             | Ailment::Impotent
-            | Ailment::Division => return None,
+            | Ailment::Division
+            | Ailment::Combustion
+            | Ailment::TimeBomb => return None,
         })
     }
 
@@ -902,7 +913,7 @@ impl Ailment {
     /// **Every name is a real file**, enumerated from the user's `Media.pk2`,
     /// and this set is what raises confidence in the SPEC bit ORDER from
     /// "plausible" to "well corroborated": all bits below pair to a distinct
-    /// authored icon, and those of Decay to Division are so in the original
+    /// authored icon, and those from Decay on are so in the original
     /// client [F OpenVSRO, e404152d5]. Three independent artifacts — the enum, the RE'd
     /// [`BAD_STATUS_LEVELED`] partition, and this icon set — agree.
     ///
@@ -910,10 +921,6 @@ impl Ailment {
     /// it indexes the archive, so that is what a lookup must use — the
     /// archive's own mixed casing (`S_Burn_Icon.ddj` beside
     /// `s_bleeding_icon.ddj`) never reaches us.
-    ///
-    /// Unclaimed icons (`s_combustion_icon`, `s_incubation_icon`,
-    /// `s_panic_icon`) are those of ailments above Division that this enum does
-    /// not carry yet.
     pub fn icon_name(self) -> &'static str {
         match self {
             Ailment::Freezing => "s_freeze_icon",
@@ -937,6 +944,9 @@ impl Ailment {
             Ailment::Weaken => "s_weakness_icon",
             Ailment::Impotent => "s_powerless_icon",
             Ailment::Division => "s_dissociation_icon",
+            Ailment::Panic => "s_panic_icon",
+            Ailment::Combustion => "s_combustion_icon",
+            Ailment::TimeBomb => "s_incubation_icon",
         }
     }
 }

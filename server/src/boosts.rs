@@ -236,19 +236,22 @@ const ABSORBS: &str = "dara";
 
 /// The states that a blue value of a worn item is against, by the tag of its row
 /// [F OpenVSRO, e404152d5]. Those of states that nothing brings here are not among them.
-const RESISTS: [(&str, Ailment); 7] = [
+const RESISTS: [(&str, Ailment); 11] = [
     ("bu", Ailment::Burn),
     ("es", Ailment::ElectricShock),
     ("fz", Ailment::Freezing),
     ("fz", Ailment::Frostbite),
     ("ps", Ailment::Poison),
+    ("rcsi", Ailment::Combustion),
+    ("rdii", Ailment::Disease),
+    ("rfei", Ailment::Fear),
+    ("rsli", Ailment::Sleep),
     ("rsti", Ailment::Stun),
     ("zb", Ailment::Zombie),
 ];
 
-/// The blue value of a set that is against so many states at once, also against those that
-/// nothing brings here yet [F OpenVSRO, e404152d5].
-const RESISTS_ALL: (&str, [Ailment; 9]) = (
+/// The blue value of a set that is against so many states at once [F OpenVSRO, e404152d5].
+const RESISTS_ALL: (&str, [Ailment; 10]) = (
     "rals",
     [
         Ailment::Freezing,
@@ -260,6 +263,7 @@ const RESISTS_ALL: (&str, [Ailment; 9]) = (
         Ailment::Sleep,
         Ailment::Fear,
         Ailment::Disease,
+        Ailment::Combustion,
     ],
 );
 
