@@ -4,8 +4,9 @@
 //! The original server keeps in its shard database what the client's
 //! `textdata` lacks: where monsters come from, how they behave and what they
 //! resist ([`sro_textdata::nest`]), what they drop ([`sro_textdata::drops`]),
-//! what the weather is like ([`sro_textdata::climate`]) and what a trade good is
-//! worth in another town ([`sro_textdata::quotation`]).
+//! what the weather is like ([`sro_textdata::climate`]), what a trade good is
+//! worth in another town ([`sro_textdata::quotation`]) and what the war for the
+//! fortresses brings ([`sro_textdata::siegereward`]).
 //! This tool reads a backup of that database as plain data ([`backup`]) and
 //! writes those tables next to the `textdata` ones, so one reader serves
 //! both. The files are the user's game data and never go into the repository.
@@ -26,6 +27,7 @@ use sro_textdata::nest::{
     RefAiSkill, RefHive, RefNest, RefObjChar, RefObjCharExtraSkill, RefObjCommon, RefTactics,
 };
 use sro_textdata::quotation::ItemQuotation;
+use sro_textdata::siegereward::{RefSiegeFortressReward, RefSiegeQuest, RefSiegeQuestReward};
 use sro_textdata::{Row, Table};
 
 fn main() -> ExitCode {
@@ -61,6 +63,9 @@ fn run(path: &Path, folder: &Path) -> Result<(), String> {
     export::<RefWorldGroup>(&backup, "_RefGameWorldBindGameWorldGroup", folder)?;
     export::<RefGameWorldNpc>(&backup, "_RefGameWorldNPC", folder)?;
     export::<ItemQuotation>(&backup, "_ItemQuotation", folder)?;
+    export::<RefSiegeFortressReward>(&backup, "_RefSiegeFortressRewards", folder)?;
+    export::<RefSiegeQuest>(&backup, "_RefSiegeQuest", folder)?;
+    export::<RefSiegeQuestReward>(&backup, "_RefSiegeQuestReward", folder)?;
     export::<RefDropGold>(&backup, "_RefDropGold", folder)?;
     export::<RefDropOptLvlSel>(&backup, "_RefDropOptLvlSel", folder)?;
     export::<RefDropClassSelEquip>(&backup, "_RefDropClassSel_Equip", folder)?;

@@ -66,7 +66,7 @@ fn died(world: &mut World, death: Death) {
     };
     record_mut(world, uid).deaths += 1;
     tell(world, uid, fortress);
-    for uid in killers(world, by) {
+    for uid in sharers(world, by) {
         record_mut(world, uid).kills += 1;
         promote(world, uid, fortress);
         tell(world, uid, fortress);
@@ -74,7 +74,7 @@ fn died(world: &mut World, death: Death) {
 }
 
 /// The character `by`, and those alive of its party around it.
-fn killers(world: &World, by: u32) -> Vec<u32> {
+pub(super) fn sharers(world: &World, by: u32) -> Vec<u32> {
     let own = world.player(by).expect("it is there").character.position;
     let is_near = |uid: &u32| {
         let other = world.player(*uid);

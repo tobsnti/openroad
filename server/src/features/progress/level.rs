@@ -199,6 +199,7 @@ pub(super) fn gain_with(
             bad_status_levels: Vec::new(),
         };
         world.send(session, Packet::EntityBarsUpdate(filled));
+        world.changed_level(uid);
     }
     if new > 0 {
         world.rose(uid, highest);

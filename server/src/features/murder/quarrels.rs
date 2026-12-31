@@ -38,7 +38,7 @@ pub(super) fn with(world: &World, uid: u32, other: u32) -> bool {
 
 /// The character `by` struck the character `uid`: who is neither a foe nor a murderer has not
 /// earned it. An assaulter has a quarrel with everybody that strikes it.
-fn struck(world: &mut World, by: u32, uid: u32) {
+fn struck(world: &mut World, by: u32, uid: u32, _: u32) {
     let mark = world.guilt(uid).mark;
     if mark == Mark::Assaulter {
         begin(world, uid, by);

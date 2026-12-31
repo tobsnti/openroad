@@ -15,15 +15,14 @@ use super::roster::{self, guild, guild_mut, guild_of, player, tell};
 use super::{crest, union, war};
 use crate::clock::unix_now;
 use crate::registrar::Registrar;
-use crate::tick::Stage;
-use crate::world::{Player, SessionId, World};
+use crate::world::{SessionId, World};
 
 pub(super) fn register(r: &mut Registrar) {
     r.look(look);
     r.on_enter(enters);
     r.on_leave(leaves);
     r.channel(chat_type::GUILD, hearers);
-    r.timer(Stage::Timers, tell_levels);
+    r.on_level(tell_level);
 }
 
 /// A character is in the game, by its login or a teleport, or it has just
@@ -52,6 +51,7 @@ pub(super) fn enters(world: &mut World, uid: u32) {
         world.send(session, Packet::GuildWarInfo(wars));
     }
     comes_in(world, uid, number, place);
+    tell_level(world, uid);
 }
 
 /// The member at `place`, the character `uid`, is in the game: who sees it is
@@ -109,23 +109,21 @@ fn leaves(world: &mut World, uid: u32) {
     tell(world, number, change);
 }
 
-/// Tells the guilds which of their members have another level since the last
-/// step [F OpenVSRO, 3fd41c714].
-fn tell_levels(world: &mut World) {
-    let changed = |(uid, player): (u32, &Player)| {
-        let (number, place) = guild_of(world, uid)?;
-        let level = player.character.level;
-        let told = guild(world, number).members[place].level;
-        (level != told).then_some((number, place, level))
+/// Tells the guild of the character `uid` its level, if the guild knows another one
+/// [F OpenVSRO, e404152d5].
+fn tell_level(world: &mut World, uid: u32) {
+    let Some((number, place)) = guild_of(world, uid) else {
+        return;
     };
-    let changed: Vec<(u32, usize, u8)> = world.players().filter_map(changed).collect();
-    for (number, place, level) in changed {
-        let member = &mut guild_mut(world, number).members[place];
-        member.level = level;
-        let member_id = member.member_id;
-        let change = GuildMemberChange::level(level);
-        tell(world, number, GuildUpdate::Member { member_id, change });
+    let level = player(world, uid).character.level;
+    if guild(world, number).members[place].level == level {
+        return;
     }
+    let member = &mut guild_mut(world, number).members[place];
+    member.level = level;
+    let member_id = member.member_id;
+    let change = GuildMemberChange::level(level);
+    tell(world, number, GuildUpdate::Member { member_id, change });
 }
 
 /// Adds its guild to how others are shown the character `uid`.

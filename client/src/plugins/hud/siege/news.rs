@@ -86,6 +86,19 @@ const REPAIRED: Row = Row(
     "[%s] Repair is complete.",
 );
 
+/// The original tells this one too if there was no room for the item. Its own line for that is in
+/// the user's data, and tells the player what became of it.
+const REWARDED: Row = Row(
+    Shown::Both,
+    "UIIT_STT_FORT_REWARD_MESSAGE_MASTER",
+    "Reward item has been given out to you.",
+);
+const REWARD_LOST: Row = Row(
+    Shown::Both,
+    "UIIT_STT_FORT_REWARD_MESSAGE_MASTER_ERR",
+    "Unable to give reward item, because inventory has no empty space.",
+);
+
 const CAVE_OPENED: Row = Row(
     Shown::Both,
     "UIIT_MSG_FORTRESS_DUNGEON_CREATE_COMPLATE_MSG",
@@ -241,6 +254,8 @@ fn news_of(update: &SiegeUpdate, war: &FortressWar, tables: &Tables) -> Option<N
         SiegeUpdate::WarEndsInOneMinute => said(BEFORE_END, 1),
         SiegeUpdate::WarEnds => Some(News(ENDED, Vec::new())),
         SiegeUpdate::SealBroken { .. } => Some(News(SEAL_BROKEN, Vec::new())),
+        SiegeUpdate::Rewarded => Some(News(REWARDED, Vec::new())),
+        SiegeUpdate::RewardDidNotFit { other: 0 } => Some(News(REWARD_LOST, Vec::new())),
         SiegeUpdate::CaveOpened => Some(News(CAVE_OPENED, Vec::new())),
         SiegeUpdate::CaveClosed => Some(News(CAVE_CLOSED, Vec::new())),
         SiegeUpdate::Applied { fortress_id, side } => {
@@ -370,6 +385,15 @@ mod tests {
         assert_eq!(opened, Some(News(CAVE_OPENED, vec![])));
         let closed = told(SiegeUpdate::CaveClosed);
         assert_eq!(closed, Some(News(CAVE_CLOSED, vec![])));
+    }
+
+    #[test]
+    fn the_reward_for_a_fortress_is_told_and_whether_it_is_lost() {
+        let told = |update| news_of(&update, &FortressWar::default(), &Tables::default());
+        assert_eq!(told(SiegeUpdate::Rewarded), Some(News(REWARDED, vec![])));
+        let lost = |other| told(SiegeUpdate::RewardDidNotFit { other });
+        assert_eq!(lost(0), Some(News(REWARD_LOST, vec![])));
+        assert_eq!(lost(1), None, "it is no word to the master");
     }
 
     /// A destroyed gate is told by its name. A gate that opens or shuts is not told, nor is a

@@ -5,6 +5,7 @@ use packets::agent::party::PartyCreationRequest;
 
 use super::*;
 use crate::features::guild::crest::Crest;
+use crate::features::progress::api::gain;
 use crate::features::testing::{enter, steps, teleport};
 
 fn contains(body: &[u8], part: &[u8]) -> bool {
@@ -61,14 +62,25 @@ fn a_member_is_shown_with_its_guild() {
     assert_eq!(with_guild.map(|f| f.0).collect::<Vec<_>>(), [0x3015]);
 }
 
+/// Kiro gains what level 20 takes.
 #[test]
 fn the_members_hear_of_a_new_level() {
     let (mut world, [(hero, _), (kiro, kiro_uid), _], _) = two();
-    world.player_mut(kiro_uid).unwrap().character.level = 21;
-    steps(&mut world, 2);
+    gain(&mut world, kiro_uid, kiro_uid, 282_000, 0).unwrap();
     for session in [hero, kiro] {
         assert_eq!(told(&mut world, session), [change(2, 1, &[21])]);
     }
+}
+
+/// The guild knows another level than the character has.
+#[test]
+fn a_member_that_logs_in_brings_its_level() {
+    let (mut world, [(hero, _), (kiro, _), _], _) = two();
+    world.disconnect(kiro);
+    roster::guild_mut(&mut world, 1).members[1].level = 19;
+    enter(&mut world, "Kiro");
+    let heard = told(&mut world, hero);
+    assert!(heard.ends_with(&[there(2, true), change(2, 1, &[20])]));
 }
 
 #[test]
