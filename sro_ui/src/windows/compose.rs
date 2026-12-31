@@ -12,6 +12,7 @@ use sro_layout::resinfo::InterfaceText;
 use sro_layout::tree::{Art, CtlKey, IRect, LayoutDoc, LayoutNode, LayoutWindow};
 
 use super::{place, REGISTER_FILE};
+use crate::bind::WindowPlace;
 use crate::command::WindowId;
 
 /// The two controls a register block adds to its window: the frame, and the
@@ -36,6 +37,7 @@ pub(super) struct Wanted<'a> {
     pub(super) section: &'a str,
     pub(super) class: Option<&'static str>,
     pub(super) register: Option<&'static str>,
+    pub(super) counted_from: WindowPlace,
 }
 
 /// The window of `doc` that `wanted` names (placed by `places` where the window
@@ -53,6 +55,7 @@ pub(super) fn compose(
         section,
         class,
         register: named,
+        counted_from,
     } = *wanted;
     let found = match places {
         None => doc.windows.into_iter().find(|w| w.section == section),
@@ -85,7 +88,12 @@ pub(super) fn compose(
             warn!("window {:?}: {REGISTER_FILE} has no block {name}", id.0);
         }
     }
-    window.rect = place(block.map(|block| block.rect), window.rect);
+    let own = window.rect;
+    window.rect = place(block.map(|block| block.rect), own);
+    if counted_from != WindowPlace::Design {
+        // `0,0` is the point itself there, not a place left open
+        (window.rect.x, window.rect.y) = (own.x, own.y);
+    }
     let mut root = block
         .map(|block| register_nodes(block, window.rect))
         .unwrap_or_default();
@@ -257,6 +265,7 @@ mod tests {
             section: "Create",
             class,
             register,
+            counted_from: WindowPlace::Design,
         }
     }
 
@@ -296,6 +305,25 @@ mod tests {
         let exchange = wanted(Some("CIFExchange"), None);
         let (window, _) = compose(&exchange, layout_doc(), None, Some(&register)).unwrap();
         assert_eq!(window.rect, rect(200, 200, 254, 361));
+    }
+
+    /// A window counted from a point of the screen stands at it with `0,0`: neither the
+    /// middle of the design space nor its register's place is added to that.
+    #[test]
+    fn nought_is_the_point_of_the_screen() {
+        let register = ginterface();
+        let corner = WindowPlace::ScreenPoint(1.0, 0.0);
+        for (class, counted_from) in [
+            ("CIFExchange", WindowPlace::ScreenCenter),
+            ("CIFSystemMessage", corner),
+        ] {
+            let window = Wanted {
+                counted_from,
+                ..wanted(Some(class), None)
+            };
+            let (window, _) = compose(&window, layout_doc(), None, Some(&register)).unwrap();
+            assert_eq!((window.rect.x, window.rect.y), (0, 0), "{class}");
+        }
     }
 
     /// A block whose art is no frame sizes its window and adds nothing; a class

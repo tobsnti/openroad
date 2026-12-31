@@ -1,0 +1,41 @@
+# Rounds of the Battle Arena, from registering to the reward. Each bot registers alone, every second one for the game
+# for points and the others for that for flags. The server makes as many matches as there are bots for, of up to sixteen
+# each and of four at least, or eight from level 51 on: eight bots are two matches at a time, and 320 are twenty. Who is
+# left over sits the round out.
+# A round opens by the clock, or when the server's admin socket is told so. So once the program prints `bereit`, write
+# `arena random`, and a few seconds later `arena random now`: the teams come in a minute after that.
+# The characters need level 20 and a weapon (README, `--vorlage`).
+name = "arena"
+region = 25000
+x = 969
+y = 0
+z = 1419
+
+[fight]
+beat_ms = [1500, 2500]
+
+[[fight.side]]
+prefix = "schwarm"
+teams = true
+
+# It opens for who comes alone, the bot registers and comes in, is told its reward and comes home.
+[[ablauf]]
+name = "score"
+every = 2
+steps = [
+    { until = { opcode = 0x34D2, lead = [2, 0], within = 3600 } },
+    { arena = { kind = "random", game = "score" } },
+    { until = { opcode = 0x34B5, within = 900 } },
+    { until = { opcode = 0x34D2, lead = [9], within = 1200 } },
+    { until = { opcode = 0x34B5, within = 120 } },
+]
+
+[[ablauf]]
+name = "flag"
+steps = [
+    { until = { opcode = 0x34D2, lead = [2, 0], within = 3600 } },
+    { arena = { kind = "random", game = "flag" } },
+    { until = { opcode = 0x34B5, within = 900 } },
+    { until = { opcode = 0x34D2, lead = [9], within = 1200 } },
+    { until = { opcode = 0x34B5, within = 120 } },
+]

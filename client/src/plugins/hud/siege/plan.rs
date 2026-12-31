@@ -805,6 +805,12 @@ mod tests {
             times: vec![wait],
         };
         hear(&mut app, times);
+        // The planted controls are labels.
+        let world = app.world_mut();
+        let mut buttons = world.query_filtered::<Entity, (With<Part>, Without<Text>)>();
+        for button in buttons.iter(world).collect::<Vec<_>>() {
+            world.entity_mut(button).insert(Button);
+        }
         app
     }
 
@@ -966,7 +972,10 @@ mod tests {
             place: HEART.0,
             choice: 0,
         };
-        hear(&mut app, done);
+        app.update();
+        app.world_mut().write_message(SiegeResponse::Done(done));
+        // What is asked for goes out after `Update`.
+        app.world_mut().run_schedule(Update);
         let connection = app.world().get::<SilkroadConnection>(agent).unwrap();
         let asked = (0x705E_u16, vec![7_u8, 0, 0, 0, 24, 1, 0, 0, 0]);
         assert_eq!(connection.queued(), [asked]);

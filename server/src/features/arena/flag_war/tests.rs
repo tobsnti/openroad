@@ -2,12 +2,14 @@
 //! is expected of it is the original's [F OpenVSRO, e404152d5].
 
 use packets::agent::barena::ArenaSide;
+use packets::agent::cape::CapeRequest;
 use packets::agent::flagwar::{FlagWarNotice, FlagWarOffer, FlagWarRequest, FlagWarUpdate};
+use packets::agent::guild_war::{GuildWarStartRequest, GuildWarTerms};
 use packets::agent::ingame::{CharacterDied, MovementRequest};
 use packets::Packet;
 
 use super::rounds::{hurry, open, Rounds};
-use crate::features::arena::matches::side;
+use crate::features::arena::matches::{side, team_in_match};
 use crate::features::combat::api::slay;
 use crate::features::testing::client::select;
 use crate::features::testing::fight::{self, armed, attack, died, learn_one, over, refused};
@@ -312,10 +314,13 @@ fn who_carries_a_flag_has_its_buff() {
         told
     };
     seconds(&mut world, 10);
-    go(&mut world, ada, 992.0, -330.0);
+    let a = go(&mut world, ada, 992.0, -330.0);
+    let carries = |world: &World| team_in_match(world, a).map(|[.., carries]| carries);
+    assert_eq!(carries(&world), Some(0));
     click(&mut world, ada, FLAG);
     seconds(&mut world, 6);
     assert_eq!(buffs(&mut world), [0xB0BD]);
+    assert_eq!(carries(&world), Some(1));
     seconds(&mut world, 58);
     assert_eq!(buffs(&mut world), [0; 0]);
     seconds(&mut world, 2);
@@ -414,4 +419,30 @@ fn a_key_opens_the_gate_of_who_finds_it() {
     assert_eq!(told_to_all(&mut world), [found.clone(), found, vec![]]);
     assert_eq!(key(&world), None);
     assert_eq!(through(&mut world), (1_600.0, vec![]));
+}
+
+/// Nobody puts a cape on, and no guild declares war on another.
+#[test]
+fn nobody_changes_its_foes_in_a_round() {
+    let (mut world, [first, _]) = two_against_two(refdata());
+    let (session, _) = first[0];
+    let cape = CapeRequest { cape: 1 };
+    let war = GuildWarStartRequest {
+        guild: String::from("Guild"),
+        terms: GuildWarTerms {
+            kind: 0,
+            period: GuildWarTerms::lasting(0, 1, 0),
+            goal: 0,
+            stake: 0,
+        },
+    };
+    let asked = [
+        (Packet::from(cape), 0xB516, [2, 0x06, 0x80]),
+        (war.into(), 0xB110, [2, 0x79, 0x4C]),
+    ];
+    for (request, opcode, refused) in asked {
+        frames(&mut world, session);
+        send(&mut world, session, request);
+        assert!(frames(&mut world, session).contains(&(opcode, refused.to_vec())));
+    }
 }

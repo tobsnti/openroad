@@ -155,12 +155,14 @@ mod tests {
         let name = DisplayName("Barricade".to_owned());
         let target = world.spawn((NetworkId(7), barricade, name)).id();
         app.insert_resource(SelectedEntity(Some(target)));
+        // The window of the target is built from a file that a test does not have.
+        app.world_mut().spawn((TargetWindowRoot, Node::default()));
         app
     }
 
-    /// The player has this post in the guild that holds the fortress, and there is a war or
-    /// not. Whether the window of a guard of this guild has the button.
-    fn sends_away(post: u8, is_war: bool, guild: u32) -> bool {
+    /// The player has this post in the guild that holds the fortress, there is a war or not, and
+    /// a guard of this guild is the target.
+    fn at_a_guard(post: u8, is_war: bool, guild: u32) -> App {
         let mut app = hud();
         let (region, ..) = to_server_position(Vec3::ZERO, &WorldOrigin::default(), None);
         let world = app.world_mut();
@@ -174,22 +176,17 @@ mod tests {
         let guard = world.spawn((NetworkId(8), PostedGuard, GuildNumber(guild), name));
         let guard = guard.id();
         app.insert_resource(SelectedEntity(Some(guard)));
-        let Some(button) = button(&mut app) else {
-            return false;
-        };
-        let request = app.world().get::<Ask>(button).unwrap().request.clone();
-        let ask = SiegeAsk::RemoveGuard { fortress_id: 1 };
-        assert_eq!(request, SiegeRequest { target: 8, ask });
-        true
+        app
     }
 
     #[test]
     fn a_guard_is_sent_away_by_its_guild_outside_the_war() {
         let own = record().guild_id;
-        assert!(sends_away(1, false, own) && sends_away(4, false, own));
-        assert!(!sends_away(2, false, own));
-        assert!(!sends_away(4, true, own));
-        assert!(!sends_away(4, false, own + 1));
+        let is_sent = |post, is_war, guild| button(&mut at_a_guard(post, is_war, guild)).is_some();
+        assert!(is_sent(1, false, own) && is_sent(4, false, own));
+        assert!(!is_sent(2, false, own));
+        assert!(!is_sent(4, true, own));
+        assert!(!is_sent(4, false, own + 1));
     }
 
     fn button(app: &mut App) -> Option<Entity> {
@@ -201,19 +198,26 @@ mod tests {
         buttons.iter(world).next()
     }
 
+    /// Neither has the menu of an NPC, so the question stays without one.
     #[test]
-    fn a_press_asks_before_the_barricade_is_taken_down() {
-        let mut app = hud();
-        let entity = button(&mut app).expect("a button");
-        app.world_mut().trigger(Activate { entity });
-        app.update();
-        let pending = app.world_mut().resource_mut::<PendingPetition>().0.take();
-        let Some(Question::Fortress { request, lines }) = pending else {
-            panic!("a press asks");
-        };
-        let ask = SiegeAsk::RemoveBarricade { fortress_id: 1 };
-        assert_eq!(request, SiegeRequest { target: 7, ask });
-        assert_eq!(lines, ["Do you want to remove [Barricade]?"]);
+    fn a_press_asks_before_a_barricade_or_a_guard_goes() {
+        let barricade = SiegeAsk::RemoveBarricade { fortress_id: 1 };
+        let guard = SiegeAsk::RemoveGuard { fortress_id: 1 };
+        let own = record().guild_id;
+        for (mut app, target, ask, name) in [
+            (hud(), 7, barricade, "Barricade"),
+            (at_a_guard(1, false, own), 8, guard, "Spear Guard"),
+        ] {
+            let entity = button(&mut app).expect("a button");
+            app.world_mut().trigger(Activate { entity });
+            app.update();
+            let pending = app.world_mut().resource_mut::<PendingPetition>().0.take();
+            let Some(Question::Fortress { request, lines }) = pending else {
+                panic!("{name}: a press asks");
+            };
+            assert_eq!(request, SiegeRequest { target, ask });
+            assert_eq!(lines, [format!("Do you want to remove [{name}]?")]);
+        }
     }
 
     #[test]

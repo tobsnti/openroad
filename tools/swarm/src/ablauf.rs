@@ -17,7 +17,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use packets::agent::barena::{ArenaGame, ArenaKind, ArenaRequest};
 use packets::agent::chat::{chat_type, ChatRequest};
+use packets::agent::flagwar::FlagWarRequest;
 use packets::agent::ingame::{
     InviteResponse, PartyInviteRequest, PARTY_SETUP_EXP_SHARED, PARTY_SETUP_ITEM_SHARED,
     PETITION_PARTY_CREATION, PETITION_PARTY_INVITATION,
@@ -43,6 +45,11 @@ const CAME: Done = (0x3864, &[2]);
 const LEFT: Done = (0x3864, &[1, 3]);
 const SAID: Done = (0xB025, &[1]);
 const ANY: &[u8] = &[];
+/// Who registers for a round hears yes and no in one notice: a 0, or why it may not
+/// (`ArenaNotice`, `FlagWarNotice`).
+const NOTICE: &[u8] = &[0xFF];
+const ARENA: Done = (0x34D2, NOTICE);
+const FLAG_WAR: Done = (0x34B1, NOTICE);
 /// Longer than the server lets a question wait (30 s, `server/src/question.rs`),
 /// so that its refusal is still counted.
 const WITHIN: Duration = Duration::from_secs(35);
@@ -92,10 +99,44 @@ pub enum Step {
     /// A packet of this opcode, as the roster (0x3065) of the party it was asked into.
     Wait(u16),
     Pause(f64),
+    /// Registers for a round of the Battle Arena that is open: the bot alone, or its party if it
+    /// leads one. No bot can name those of its guild yet, so for a guild the server says no.
+    Arena {
+        #[serde(with = "KindName")]
+        kind: ArenaKind,
+        #[serde(with = "GameName")]
+        game: ArenaGame,
+    },
+    /// Registers for Capture the Flag.
+    FlagWar,
+    /// A packet of this opcode that begins with `lead`, for as many seconds as `within` says:
+    /// a round takes longer than [`WITHIN`].
+    Until {
+        opcode: u16,
+        #[serde(default)]
+        lead: Vec<u8>,
+        within: f64,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "ArenaKind", rename_all = "snake_case")]
+enum KindName {
+    Random,
+    Party,
+    Guild,
+    Job,
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "ArenaGame", rename_all = "snake_case")]
+enum GameName {
+    Score,
+    Flag,
 }
 
 pub fn check(roles: &[Role]) -> Result<(), String> {
-    let back = |s: &Step| matches!(s, Step::Pause(p) if *p < 0.0);
+    let back = |s: &Step| matches!(s, Step::Pause(p) | Step::Until { within: p, .. } if *p < 0.0);
     let bad = |r: &Role| r.steps.is_empty() || r.every == Some(0) || r.at < 0.0 || r.each < 0.0;
     match roles.iter().find(|r| bad(r) || r.steps.iter().any(back)) {
         Some(r) => Err(format!(
@@ -173,7 +214,10 @@ pub struct Runner {
 struct Waiting {
     step: usize,
     since: Instant,
+    within: Duration,
     done: Done,
+    /// What the packet of `done` begins with.
+    lead: Vec<u8>,
     refused: Option<u16>,
 }
 
@@ -201,8 +245,13 @@ impl Runner {
                 "refused {:#06X}",
                 u16::from_le_bytes([*lo, *hi])
             ))),
+            [0xFF, why @ 1..=0xFF, ..] if w.done == (opcode, NOTICE) => {
+                Some(Err(format!("refused {why}")))
+            }
             [lead, ..]
-                if opcode == w.done.0 && (w.done.1.is_empty() || w.done.1.contains(lead)) =>
+                if opcode == w.done.0
+                    && data.starts_with(&w.lead)
+                    && (w.done.1.is_empty() || w.done.1.contains(lead)) =>
             {
                 Some(Ok(now.saturating_duration_since(w.since)))
             }
@@ -234,8 +283,8 @@ impl Runner {
         let role = &scene.ablauf[index];
         let begin = Duration::from_secs_f64(role.at + role.each * self.me as f64);
         let due = *self.due.get_or_insert(signal + begin);
-        if let Some(since) = self.waits.as_ref().map(|w| w.since) {
-            if now < since + WITHIN {
+        if let Some(end) = self.waits.as_ref().map(|w| w.since + w.within) {
+            if now < end {
                 return out;
             }
             self.settle(Err("no answer".to_owned()));
@@ -251,7 +300,7 @@ impl Runner {
                 self.due = Some(now + Duration::from_secs_f64(*seconds));
                 return out;
             }
-            Step::Wait(opcode) => ((*opcode, ANY), None),
+            Step::Wait(opcode) | Step::Until { opcode, .. } => ((*opcode, ANY), None),
             request => match self.request(request) {
                 Some((packet, done)) => {
                     let (opcode, body) = packet.into_serialize();
@@ -264,10 +313,16 @@ impl Runner {
                 }
             },
         };
+        let (lead, within) = match &role.steps[step] {
+            Step::Until { lead, within, .. } => (lead.clone(), Duration::from_secs_f64(*within)),
+            _ => (Vec::new(), WITHIN),
+        };
         self.waits = Some(Waiting {
             step,
             since: now,
+            within,
             done,
+            lead,
             refused,
         });
         out
@@ -292,10 +347,20 @@ impl Runner {
                 return Some((PartyInviteRequest { unique_id }.into(), CAME));
             }
             Step::Leave => return Some((PartyLeave.into(), LEFT)),
+            Step::Arena { kind, game } => {
+                let (kind, game, members) = (*kind, *game, Vec::new());
+                let request = ArenaRequest::Register {
+                    kind,
+                    game,
+                    members,
+                };
+                return Some((request.into(), ARENA));
+            }
+            Step::FlagWar => return Some((FlagWarRequest.into(), FLAG_WAR)),
             Step::Say(line) => (chat_type::ALL, None, line),
             Step::SayParty(line) => (chat_type::PARTY, None, line),
             Step::Whisper { to, say } => (chat_type::PM, Some(who(*to)?.1), say),
-            Step::Wait(_) | Step::Pause(_) => return None,
+            Step::Wait(_) | Step::Pause(_) | Step::Until { .. } => return None,
         };
         self.chat_index = self.chat_index.wrapping_add(1);
         let (chat_index, message) = (self.chat_index, line.clone());
@@ -365,5 +430,43 @@ mod tests {
         assert_eq!(ended(0, 2, "no such bot"), 1);
         assert_eq!(ended(0, 3, "no answer"), 1);
         assert_eq!(counts[&(1, 0)].done.len(), 1);
+    }
+    /// The bots 0 and 1 of the arena's scene play the two games.
+    #[test]
+    fn a_bot_registers_for_a_round_as_it_opens_and_waits_for_it_as_long_as_that_takes() {
+        let scene = Scene::parse(include_str!("../szenen/arena.toml")).unwrap();
+        let board = Arc::new(Board::new(2));
+        let now = Instant::now();
+        let act = |bot: &mut Runner, at: Instant| bot.act(at, &scene, Some(now));
+        for (me, game) in [ArenaGame::Score, ArenaGame::Flag].into_iter().enumerate() {
+            let mut bot = bot(&scene, &board, me);
+            assert!(act(&mut bot, now).is_empty(), "it waits for a round");
+            bot.hear(now, 0x34D2, &[2, 1, 3, 0]);
+            let later = now + 2 * WITHIN;
+            assert!(act(&mut bot, later).is_empty(), "that one is for parties");
+            bot.hear(later, 0x34D2, &[2, 0, 3, 0]);
+            let register = ArenaRequest::Register {
+                kind: ArenaKind::Random,
+                game,
+                members: vec![],
+            };
+            assert_eq!(act(&mut bot, later), [frame(register)]);
+            // It may not, or it may.
+            let answer = [[0xFF, 5], [0xFF, 0]][me];
+            bot.hear(later, 0x34D2, &answer);
+            assert!(
+                act(&mut bot, later).is_empty(),
+                "it waits until it comes in"
+            );
+        }
+        let counts = board.counts.lock().unwrap();
+        assert_eq!(counts[&(0, 1)].not_done["refused 5"], 1);
+        assert_eq!(counts[&(1, 1)].done.len(), 1);
+    }
+
+    #[test]
+    fn the_other_scenes_of_matches_are_right_too() {
+        Scene::parse(include_str!("../szenen/arena_party.toml")).unwrap();
+        Scene::parse(include_str!("../szenen/flaggenkrieg.toml")).unwrap();
     }
 }

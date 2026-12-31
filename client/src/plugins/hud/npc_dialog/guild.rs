@@ -10,6 +10,7 @@
 //! are good at on a page of the NPC's window ([`super::mercenaries`]).
 
 use bevy::prelude::*;
+use packets::agent::siege_request::SiegeAsk;
 
 use super::guild_level::open_level_box;
 use super::guild_name::open_name_box;
@@ -213,7 +214,11 @@ pub fn close_guild_questions(
         Some(Question::GuildName { .. }) => true,
         Some(Question::Guild(action)) => action.npc().is_some(),
         Some(Question::Job { .. }) => true,
-        Some(Question::Fortress { .. }) => true,
+        // A barricade or a guard is asked about where it stands, without a menu.
+        Some(Question::Fortress { request, .. }) => !matches!(
+            request.ask,
+            SiegeAsk::RemoveBarricade { .. } | SiegeAsk::RemoveGuard { .. }
+        ),
         Some(Question::Academy(AcademyAction::Found { .. })) => true,
         _ => false,
     };

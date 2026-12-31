@@ -77,6 +77,7 @@ pub struct Registrar {
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
+    calms: Vec<fn(&mut World, u32, u32, u32)>,
     kills: Vec<fn(&mut World, u32, u32)>,
     deaths: Vec<fn(&mut World, Death)>,
     strikes: Vec<fn(&mut World, u32, u32)>,
@@ -711,6 +712,12 @@ impl Registrar {
     /// maybe itself, by a skill that monsters mind, and the HP it gave.
     pub fn on_heal(&mut self, hook: fn(&mut World, by: u32, healed: u32, hp: u32)) {
         self.heals.push(hook);
+    }
+
+    /// Calls `hook` with the unique ids of a character and of a monster that a skill lets feel
+    /// less threatened by it, and by how much. The monster may fight nobody, or others.
+    pub fn on_calm(&mut self, hook: fn(&mut World, by: u32, monster: u32, less: u32)) {
+        self.calms.push(hook);
     }
 
     /// Calls `hook` with the unique ids of a character and of the monster that
@@ -1523,6 +1530,14 @@ impl World {
     pub(crate) fn healed(&mut self, by: u32, uid: u32, hp: u32) {
         for hook in &self.registrar().heals {
             hook(self, by, uid, hp);
+        }
+    }
+
+    /// Tells the modules that the character `by` threatens `monster` by so much `less`
+    /// ([`Registrar::on_calm`]).
+    pub(crate) fn calmed(&mut self, by: u32, monster: u32, less: u32) {
+        for hook in &self.registrar().calms {
+            hook(self, by, monster, less);
         }
     }
 

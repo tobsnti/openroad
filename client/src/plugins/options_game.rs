@@ -1425,7 +1425,7 @@ mod test {
             ));
         }
         // Every row of both sections is reachable, not just the new pair.
-        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 10)] {
+        for (section_rows, count) in [(NAME_VIEW_ROWS.len(), 6), (rows, 11)] {
             assert_eq!(section_rows, count);
             for index in 0..section_rows {
                 let offset = offset_revealing_row(index, section_rows, viewport_h);
@@ -1470,10 +1470,10 @@ mod test {
         assert_eq!(clamp_scroll(-WHEEL_STEP, rows, h), 0.0);
         assert_eq!(clamp_scroll(WHEEL_STEP, rows, h), ROW_H);
         assert_eq!(max_scroll(rows, h), rows as f32 * ROW_H - h);
-        // Six notches take the list from the top to the bottom of a 10-row
-        // stack (240 - 101 = 139 px, i.e. 5.8 rows).
+        // The last notch to the end of the list is cut short.
+        let notches = (max_scroll(rows, h) / WHEEL_STEP).ceil() as usize;
         let mut offset = 0.0;
-        for _ in 0..6 {
+        for _ in 0..notches {
             offset = clamp_scroll(offset + WHEEL_STEP, rows, h);
         }
         assert_eq!(offset, max_scroll(rows, h));

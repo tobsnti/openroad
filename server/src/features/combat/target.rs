@@ -12,12 +12,14 @@ use super::death;
 use super::knockdown;
 use crate::boosts::{Returns, Value};
 use crate::features::buff::api as buff;
+use crate::monster::Monster;
 use crate::outfit::is_robbed_by;
 use crate::refdata::{AttackSkill, MonsterRef};
 use crate::registrar::Assault;
+use crate::sight;
 use crate::store::Position;
 use crate::values;
-use crate::walk::distance;
+use crate::walk::{air_distance, distance};
 use crate::world::{Player, World};
 
 /// One of the two is in a town.
@@ -177,15 +179,15 @@ pub(super) fn aim(
 }
 
 /// Where `target` is, and the radius of its body, if `skill` of `uid` reaches it, whether
-/// that may attack it or not. A structure takes no skill [F OpenVSRO, e404152d5].
+/// that may attack it or not.
 fn place(world: &World, uid: u32, target: u32, skill: Option<u32>) -> Option<(Position, f32)> {
     knockdown::taken(world, uid, target, skill)?;
-    let structure = world.monster(target).filter(|m| m.structure.is_some());
-    let position = match structure {
-        Some(structure) => {
-            let struck = skill.is_none() && structure.hp > 0;
-            struck.then_some(structure.position)?
-        }
+    let monster = world.monster(target);
+    if skill.is_some() && monster.is_some_and(Monster::takes_no_skill) {
+        return None;
+    }
+    let position = match monster.filter(|m| m.structure.is_some()) {
+        Some(structure) => (structure.hp > 0).then_some(structure.position)?,
         None => standing(world, target)?.0,
     };
     Some((position, radius(world, target)))
@@ -208,6 +210,30 @@ pub(super) fn known(
         let (at, radius) = place(world, uid, target, skill)?;
         Some((target, at, radius))
     })
+}
+
+/// Whom `skill` of the character `uid` may hit less than `radius` away from `centre`, where it
+/// lies: whom that one may attack ([`taken_in`]), whether its client knows them or not. No body
+/// counts [F OpenVSRO, e404152d5].
+pub(super) fn near(
+    world: &World,
+    uid: u32,
+    skill: u32,
+    centre: Position,
+    radius: f32,
+) -> impl Iterator<Item = u32> + '_ {
+    let characters = world.players().map(|(character, _)| character);
+    let companions = world.companions().map(|(companion, _)| companion);
+    let squares = sight::around(centre, radius);
+    let placed = squares.flat_map(move |square| world.placed_in(square).iter().copied());
+    characters
+        .chain(companions)
+        .chain(placed)
+        .filter(move |other| {
+            let there = place(world, uid, *other, Some(skill));
+            there.is_some_and(|(at, _)| air_distance(centre, at) < radius)
+                && taken_in(world, uid, *other)
+        })
 }
 
 /// The characters whose clients know the monster `uid`, one that hides from it too, and

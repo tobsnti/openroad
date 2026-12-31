@@ -146,6 +146,9 @@ const PLATE_LABEL_RECT: (f32, f32, f32, f32) = (0.0, 9.0, 92.0, 15.0);
 /// tightness the minimap and the stall board have; nothing clips it.
 const PLATE_LABEL_FONT_INDEX: usize = 2;
 const PLATE_BODY_FONT_INDEX: usize = 0;
+/// `GDR_STATIC1` in both race sections: `HAlign=1`, `VAlign=1` and
+/// `FontColor=255,0,0,0`, black on the gold of the tab.
+const PLATE_LABEL_COLOR: Color = Color::BLACK;
 const PLATE_LABEL_X_CHINA: f32 = 318.0;
 const PLATE_LABEL_X_EUROPE: f32 = 250.0;
 /// `GDR_TEXT_CHINA`/`GDR_TEXT_EUROPE` `CIFTextBox`, plate-local.
@@ -319,8 +322,10 @@ pub fn enter_region_select(
             Node {
                 position_type: PositionType::Absolute,
                 flex_direction: FlexDirection::Row,
-                bottom: percent(7.5),
-                right: percent(1),
+                // where Cancel is in the lineup's row [F OpenVSRO, e404152d5]
+                left: percent(100),
+                top: percent(100.0 * super::chrome::LOWER_BAR),
+                margin: {UiRect::new(px(-105), px(0), px(27), px(0))},
             }
             Children [
                 @image_button(main_button_style(&assets), 91.0, 41.0)
@@ -500,17 +505,6 @@ fn spawn_plate(
     ));
     plate.with_children(|p| {
         p.spawn((
-            Text::new(ui_strings.get_or(label_key, label_fallback).to_string()),
-            TextFont {
-                font: fonts.nine.clone().into(),
-                font_size: FontSize::Px(font_index_px(PLATE_LABEL_FONT_INDEX)),
-                ..default()
-            },
-            TextColor(if available {
-                Color::WHITE
-            } else {
-                PLATE_DISABLED_TINT
-            }),
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(label_x),
@@ -518,9 +512,20 @@ fn spawn_plate(
                 width: Val::Px(PLATE_LABEL_RECT.2),
                 height: Val::Px(PLATE_LABEL_RECT.3),
                 justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 ..default()
             },
             Pickable::IGNORE,
+            children![(
+                Text::new(ui_strings.get_or(label_key, label_fallback).to_string()),
+                TextFont {
+                    font: fonts.nine.clone().into(),
+                    font_size: FontSize::Px(font_index_px(PLATE_LABEL_FONT_INDEX)),
+                    ..default()
+                },
+                TextColor(PLATE_LABEL_COLOR),
+                Pickable::IGNORE,
+            )],
         ));
         // A blocked plate states its reason in the body rect instead of the
         // race description: dimming alone is indistinguishable from a client
@@ -620,9 +625,10 @@ pub fn show_plates(
 }
 
 /// The plate hangs centred from the middle of the idol, at least 5 px from the
-/// left edge [F OpenVSRO, e404152d5].
+/// left edge [F OpenVSRO, e404152d5]. On whole pixels: textures repeat here, so
+/// between two pixels its gold lower edge would show as a line along its top.
 fn plate_place(middle: Vec2) -> Vec2 {
-    Vec2::new((middle.x - PLATE_SIZE.0 / 2.0).max(5.0), middle.y)
+    Vec2::new((middle.x - PLATE_SIZE.0 / 2.0).max(5.0), middle.y).round()
 }
 
 /// Click on an idol: data-blocked races only report the gap; otherwise seed the
@@ -821,6 +827,7 @@ mod tests {
     fn a_plate_stays_off_the_left_edge() {
         assert_eq!(plate_place(Vec2::new(900.0, 80.0)), Vec2::new(680.0, 80.0));
         assert_eq!(plate_place(Vec2::new(100.0, 48.0)), Vec2::new(5.0, 48.0));
+        assert_eq!(plate_place(Vec2::new(900.4, 79.6)), Vec2::new(680.0, 80.0));
     }
 
     /// The plate-local rects have to fit the plate, and the title has to fit

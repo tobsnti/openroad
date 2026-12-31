@@ -1,6 +1,6 @@
 //! What the player sees of who is hidden: a game master, a rogue in stealth or whom a wizard
-//! made invisible. The server goes on telling about them, and each client decides by itself
-//! whether to draw them [F OpenVSRO, e404152d5].
+//! made invisible, and of the trap of a wizard. The server goes on telling about them, and each
+//! client decides by itself whether to draw them [F OpenVSRO, e404152d5].
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -8,9 +8,10 @@ use packets::agent::prelude::{BODY_STATE_GM_INVISIBLE, BODY_STATE_INVISIBLE, BOD
 
 use crate::assets::textdata::skilldata::{SkillDataRow, Veil};
 use crate::plugins::gm::GmState;
-use crate::plugins::net::entities::{BodyState, DisplayName};
+use crate::plugins::net::entities::{BodyState, DisplayName, NetworkId};
 use crate::plugins::net::party::PartyRoster;
 use crate::plugins::player::Player;
+use crate::plugins::skills::ground::SkillObject;
 use crate::plugins::skills::status::ActiveBuffs;
 use crate::plugins::textdata::Tables;
 
@@ -31,6 +32,7 @@ pub struct Stealth<'w, 's> {
     tables: Res<'w, Tables>,
     own: Query<'w, 's, (&'static GlobalTransform, Option<&'static ActiveBuffs>), With<Player>>,
     others: Query<'w, 's, Other, Without<Player>>,
+    on_the_ground: Query<'w, 's, (&'static SkillObject, &'static NetworkId)>,
 }
 
 type Other = (
@@ -50,6 +52,12 @@ impl Stealth<'_, '_> {
     /// party, by who can detect it from where he stands, and by all once a skill on it shows it
     /// [F OpenVSRO, e404152d5].
     pub fn look(&self, who: Entity) -> Look {
+        if let Ok((object, uid)) = self.on_the_ground.get(who) {
+            return match self.finds(object, uid) {
+                true => Look::Whole,
+                false => Look::Nothing,
+            };
+        }
         let Ok((body, at, name, buffs)) = self.others.get(who) else {
             return Look::Whole;
         };
@@ -91,6 +99,21 @@ impl Stealth<'_, '_> {
         })
     }
 
+    /// Whether the player sees what lies on the ground. If its skill hides it, only who laid it
+    /// and has the other end of its link does, and who can detect it, however far it is.
+    fn finds(&self, object: &SkillObject, uid: &NetworkId) -> bool {
+        let row = self.tables.skill_data.get(&(object.0 as i32));
+        let Some(veil) = row.and_then(|row| row.veil("hide")) else {
+            return true;
+        };
+        self.own.single().is_ok_and(|(_, buffs)| {
+            let running = buffs.into_iter().flat_map(|buffs| &buffs.0);
+            let mut held = running.filter_map(|buff| buff.partner.as_ref());
+            held.any(|held| held.uid == uid.0)
+                || self.veils(buffs, "dtt").any(|(_, sees)| sees.covers(veil))
+        })
+    }
+
     /// The veils that `buffs` have under `key`, see [`SkillDataRow::veil`].
     fn veils<'a>(
         &'a self,
@@ -109,19 +132,21 @@ impl Stealth<'_, '_> {
 mod tests {
     use super::*;
     use crate::assets::textdata::test_skill;
-    use crate::plugins::skills::status::BuffInstance;
+    use crate::plugins::skills::status::{BuffInstance, Partner};
     use crate::plugins::textdata::ClientSkillData;
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::prelude::{PartyMemberCore, BODY_STATE_NONE};
 
     /// A rogue hides by the first two, a wizard by the third. The first skill of a rogue against
-    /// that lets him see them, that of a warrior everybody [V user's skilldata].
-    const SKILLS: [(i32, &str); 5] = [
+    /// that lets him see them, that of a warrior everybody. The last is the trap of a wizard
+    /// [V user's skilldata].
+    const SKILLS: [(i32, &str); 6] = [
         (9374, "dura 60000 hide 1 3 50 skc 12 10 0"),
         (9379, "dura 120000 hide 1 8 50 skc 12 10 0"),
         (10193, "dura 60000 hide 2 3 50 skc 12 10 0"),
         (9384, "dura 60000 dtt 5 3 efr 2 1 100 0 0 10"),
         (8469, "dura 120000 dttp 5 3 efr 1 1 100 0 0 26"),
+        (10283, "dura 120000 lnks 14 300 1 1 hide 4 1 50"),
     ];
 
     fn world() -> World {
@@ -200,5 +225,30 @@ mod tests {
         assert_eq!(looks(&mut world), [Look::Ghost, Look::Nothing]);
         world.resource_mut::<GmState>().is_gm = true;
         assert_eq!(looks(&mut world), [Look::Ghost; 2]);
+    }
+
+    /// That another trap of the same skill is its own tells it nothing.
+    #[test]
+    fn who_laid_a_trap_sees_it_and_who_can_detect_it() {
+        let mut world = world();
+        let far = GlobalTransform::from_xyz(500.0, 0.0, 0.0);
+        let trap = (SkillObject(10283), NetworkId(9), far);
+        let trap = world.spawn(trap).id();
+        let holds = |uid| {
+            let mut own = buffs(&[10283]);
+            let name = String::new();
+            own.0[0].partner = Some(Partner { uid, name });
+            own
+        };
+        let on_it = [holds(9), holds(8), buffs(&[9384]), buffs(&[10193])];
+        let looks = on_it.map(|own| {
+            let player = world.spawn((Player, GlobalTransform::default(), own)).id();
+            let look = move |stealth: Stealth| stealth.look(trap);
+            let look = world.run_system_once(look).unwrap();
+            world.despawn(player);
+            look
+        });
+        let [whole, nothing] = [Look::Whole, Look::Nothing];
+        assert_eq!(looks, [whole, nothing, whole, nothing]);
     }
 }

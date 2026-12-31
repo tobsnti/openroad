@@ -369,7 +369,8 @@ fn answer(command: &str, running: &Running) -> Value {
                     let c = &p.character;
                     let at = c.position;
                     json!({"uid": uid, "name": c.name, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z, "hp": c.hp, "mp": c.mp})
+                        "y": at.y, "z": at.z, "hp": c.hp, "mp": c.mp,
+                        "match": server::team_in_match(world, uid)})
                 };
                 world.players().map(row).collect::<Vec<_>>()
             });
@@ -380,7 +381,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let row = |(uid, n): (u32, &server::placed::Npc)| {
                     let at = n.position;
                     json!({"uid": uid, "ref": n.ref_id, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z})
+                        "y": at.y, "z": at.z, "layer": at.layer.told()})
                 };
                 world.npcs().map(row).collect::<Vec<_>>()
             });
@@ -391,7 +392,7 @@ fn answer(command: &str, running: &Running) -> Value {
                 let row = |(uid, m): (u32, &server::monster::Monster)| {
                     let at = m.position;
                     json!({"uid": uid, "ref": m.ref_id, "region": at.region, "x": at.x,
-                        "y": at.y, "z": at.z, "hp": m.hp})
+                        "y": at.y, "z": at.z, "hp": m.hp, "layer": at.layer.told()})
                 };
                 world.monsters().map(row).collect::<Vec<_>>()
             });
@@ -1308,7 +1309,7 @@ mod tests {
 
     #[test]
     fn an_account_names_up_to_four_characters_of_its_own() {
-        let entry = |name| {
+        let entry = |name: &str| {
             serde_json::json!({ "name": name, "ref": 1907, "level": 1, "exp": 0,
             "gold": 0, "str": 20, "int": 20, "statuspunkte": 0, "hp": 200, "mp": 200 })
         };

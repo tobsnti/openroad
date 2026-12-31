@@ -35,6 +35,28 @@ pub enum TileType {
     Cloud = 13,
 }
 
+impl TileType {
+    /// What `effectsound.txt` calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dirt => "DIRT",
+            Self::Sand => "SAND",
+            Self::Ashfield => "ASHFIELD",
+            Self::Stone => "STONE",
+            Self::Metal => "METAL",
+            Self::Wood => "WOOD",
+            Self::Mud => "MUD",
+            Self::Water => "WATER",
+            Self::DeepWater => "DEEPWATER",
+            Self::Snow => "SNOW",
+            Self::Grass => "GRASS",
+            Self::LongGrass => "LONGGRASS",
+            Self::Forest => "FOREST",
+            Self::Cloud => "CLOUD",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TileInfo {
     pub id: u16,

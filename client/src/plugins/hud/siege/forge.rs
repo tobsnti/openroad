@@ -116,6 +116,10 @@ pub struct ForgeWindow {
     npc: Entity,
 }
 
+/// On the window, until the box is drawn that asks how many of this ware are made.
+#[derive(Component)]
+pub struct Wanted(u32);
+
 /// A line of the order, or its bar, by its `ID`.
 #[derive(Component)]
 pub struct Line(i32);
@@ -509,14 +513,18 @@ pub fn show_job(
 /// a time: the original asks for all of it, which its server refuses above a stack.
 fn press(
     press: On<Activate>,
-    buttons: Query<&Does>,
+    (buttons, windows): (Query<&Does>, Query<Entity, With<ForgeWindow>>),
     (counter, out): (Counter, NetOut),
-    (mut pending, mut focus): (ResMut<PendingPetition>, ResMut<InputFocus>),
+    mut pending: ResMut<PendingPetition>,
     mut boxes: MessageBoxes,
 ) {
     let job = counter.forge.0.as_ref().and_then(|now| now.job.as_ref());
     match (buttons.get(press.entity), job) {
-        (Ok(Does::Make(item)), None) => ask_how_many(*item, &mut boxes, &mut focus),
+        (Ok(Does::Make(item)), None) => {
+            for window in &windows {
+                boxes.commands.entity(window).insert(Wanted(*item));
+            }
+        }
         (Ok(Does::Take), Some(job)) => {
             let row = boxes.tables.item_data.get(&(job.item as i32));
             let stack = row.and_then(|row| row.max_stack()).unwrap_or(1);
@@ -536,11 +544,20 @@ fn press(
     }
 }
 
-/// The number in the box starts at none, as in the original.
-fn ask_how_many(item: u32, boxes: &mut MessageBoxes, focus: &mut InputFocus) {
+/// The number in the box starts at none, as in the original. While the file of its layout is
+/// loading, it is tried again each frame.
+pub fn ask_how_many(
+    wanted: Query<(Entity, &Wanted)>,
+    mut boxes: MessageBoxes,
+    mut focus: ResMut<InputFocus>,
+) {
+    let Ok((window, &Wanted(item))) = wanted.single() else {
+        return;
+    };
     let Some(mut controls) = boxes.controls(SECTION, &SHOWN) else {
         return;
     };
+    boxes.commands.entity(window).remove::<Wanted>();
     let words = format_template(&boxes.word(ASK_MAKE), &[name(&boxes.tables, item)]);
     change(&mut controls, ASKS, "Text", Value::Str(words));
     let root = (
@@ -597,6 +614,8 @@ fn give_up(_: On<Activate>, asking: Query<Entity, With<ForgeBox>>, mut commands:
 
 #[cfg(test)]
 mod tests {
+    use std::net::TcpStream;
+
     use packets::agent::siege_request::{ForgeInfo, ForgeJob, SiegeDone};
     use sro_textdata::itemdata::ItemData;
     use sro_textdata::names::TextdataNames;
@@ -653,8 +672,8 @@ mod tests {
     }
 
     /// The player `name` is of the guild "Roadmen", which holds the fortress 1, and talks to an
-    /// NPC of it. The second is where its requests go.
-    fn talk(name: &str) -> (App, Entity) {
+    /// NPC of it. The second is its server.
+    fn talk(name: &str) -> (App, TcpStream) {
         let mut app = hud_app();
         let controls = [
             ("LIST", LIST),
@@ -666,9 +685,10 @@ mod tests {
         ];
         plant_tree(&mut app, WINDOW_FILE, &controls);
         plant_tree(&mut app, ROW_FILE, &[("WARE", WARE), ("MAKE", MAKE)]);
-        file_comes(&mut app, SECTION, SHOWN);
         app.insert_resource(tables());
-        let guild = record();
+        let mut guild = record();
+        // the server gives it to the master of every guild
+        guild.members[1].fortress_position = MASTER;
         app.insert_resource(FortressHolders::with(1, &guild.name, "Master"));
         let world = app.world_mut();
         world.resource_mut::<GuildRoster>().data = Some(guild);
@@ -677,8 +697,8 @@ mod tests {
             ..default()
         };
         world.spawn((Player, info));
-        let (connection, _peer) = SilkroadConnection::loopback();
-        let agent = world.spawn((connection, AgentConnection)).id();
+        let (connection, server) = SilkroadConnection::loopback();
+        world.spawn((connection, AgentConnection));
         let npc = world.spawn(NetworkId(UID)).id();
         app.insert_resource(SelectedEntity(Some(npc)));
         app.insert_resource(NpcDialogState::Open {
@@ -686,7 +706,7 @@ mod tests {
             page: DialogPage::Options,
             offers: Vec::new(),
         });
-        (app, agent)
+        (app, server)
     }
 
     /// So many bombs are ordered, and take so many seconds.
@@ -741,23 +761,26 @@ mod tests {
         })
     }
 
-    fn press(app: &mut App, does: Does) {
+    fn button(app: &mut App, does: Does) -> Entity {
         let world = app.world_mut();
         let mut buttons = world.query::<(Entity, &Does)>();
         let button = buttons.iter(world).find(|(_, it)| **it == does);
-        let entity = button.expect("a button for it").0;
-        world.trigger(Activate { entity });
-        app.update();
+        button.expect("a button for it").0
     }
 
-    fn sent(app: &App, agent: Entity) -> Vec<(u16, Vec<u8>)> {
-        let connection = app.world().get::<SilkroadConnection>(agent);
-        connection.expect("the agent").queued()
+    /// What goes out for a press. The end of the frame writes it, so it is looked at before.
+    fn press(app: &mut App, entity: Entity) -> Vec<(u16, Vec<u8>)> {
+        let world = app.world_mut();
+        world.trigger(Activate { entity });
+        let mut connections = world.query::<&SilkroadConnection>();
+        let sent = connections.single(world).expect("the server").queued();
+        app.update();
+        sent
     }
 
     #[test]
     fn the_window_shows_the_wares_and_the_one_order() {
-        let (mut app, _) = talk("Master");
+        let (mut app, _server) = talk("Master");
         hear(&mut app, SiegeDone::Forge(nothing()));
         let make = [FLAG, BOMB].map(Does::Make).to_vec();
         let both = ["FLAG", "BOMB"].map(str::to_owned).to_vec();
@@ -787,7 +810,7 @@ mod tests {
     /// Who has no post for it only looks on.
     #[test]
     fn the_trainer_raises_beasts_for_who_has_the_post() {
-        let (mut app, _) = talk("Grunt");
+        let (mut app, _server) = talk("Grunt");
         hear(&mut app, SiegeDone::Training(nothing()));
         let lizard = vec!["LIZARD".to_owned()];
         assert_eq!(shown(&mut app), (lizard.clone(), Vec::new()));
@@ -807,28 +830,27 @@ mod tests {
     /// fortress, the ware and how many.
     #[test]
     fn an_order_says_how_many_and_is_taken_by_the_stack() {
-        let (mut app, agent) = talk("Master");
+        let (mut app, _server) = talk("Master");
         hear(&mut app, SiegeDone::Forge(nothing()));
-        for number in ["0", "25"] {
-            press(&mut app, Does::Make(FLAG));
+        let ordered = (0x705E, vec![7, 0, 0, 0, 14, 1, 0, 0, 0, 12, 0, 0, 0, 20, 0]);
+        for (number, order) in [("0", vec![]), ("25", vec![ordered])] {
+            let make = button(&mut app, Does::Make(FLAG));
+            assert_eq!(press(&mut app, make), []);
+            file_comes(&mut app, SECTION, SHOWN);
             let mut fields = app
                 .world_mut()
                 .query_filtered::<&mut EditableText, With<Pieces>>();
             let mut typed = fields.single_mut(app.world_mut()).expect("one field");
             *typed = EditableText::new(number);
             let yes = control(app.world_mut(), YES).expect("the yes of the box");
-            app.world_mut().trigger(Activate { entity: yes });
-            app.update();
+            assert_eq!(press(&mut app, yes), order, "{number}");
             let mut boxes = app.world_mut().query::<&ForgeBox>();
             assert_eq!(boxes.iter(app.world()).count(), 0);
         }
-        let ordered = (0x705E, vec![7, 0, 0, 0, 14, 1, 0, 0, 0, 12, 0, 0, 0, 20, 0]);
-        assert_eq!(sent(&app, agent), [ordered.clone()], "none is no order");
-
         hear(&mut app, SiegeDone::Forge(bombs(10, 0)));
-        press(&mut app, Does::Take);
+        let take = button(&mut app, Does::Take);
         let taken = (0x705E, vec![7, 0, 0, 0, 16, 1, 0, 0, 0, 11, 0, 0, 0, 5, 0]);
-        assert_eq!(sent(&app, agent), [ordered, taken]);
+        assert_eq!(press(&mut app, take), [taken]);
     }
 
     #[test]

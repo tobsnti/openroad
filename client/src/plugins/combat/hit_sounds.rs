@@ -25,7 +25,7 @@ use crate::plugins::textdata::Tables;
 const HEARD_AFTER_SECS: f32 = 0.1;
 
 /// The object of the rows of all players.
-const PLAYER: &str = "PLAYER";
+pub(crate) const PLAYER: &str = "PLAYER";
 
 #[derive(QueryData)]
 pub(crate) struct Fighter {
@@ -37,11 +37,11 @@ pub(crate) struct Fighter {
 
 impl FighterItem<'_, '_> {
     /// The own character is no [`RemoteEntity`].
-    fn is_player(&self) -> bool {
+    pub(crate) fn is_player(&self) -> bool {
         self.kind.is_none_or(|kind| *kind == RemoteEntity::Player)
     }
 
-    pub(super) fn is_berserk(&self) -> bool {
+    pub(crate) fn is_berserk(&self) -> bool {
         self.berserk.skill().is_some()
     }
 
@@ -173,7 +173,7 @@ fn blow_addresses(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use packets::agent::prelude::BODY_STATE_BERSERK;
 

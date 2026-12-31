@@ -36,7 +36,7 @@ use packets::agent::character_data::{InventoryItem, ItemClassResolver};
 use packets::agent::pet::{TransportSellRequest, SELLS_TRANSPORT};
 use packets::agent::prelude::{
     CloseTalkRequest, InventoryOperationRequest, StoreBuyBackRequest, StoreBuyRequest,
-    StoreSellRequest,
+    StoreSellRequest, TokenBuyRequest,
 };
 
 use crate::assets::resinfo::interface_text::font_index_px;
@@ -1643,12 +1643,18 @@ pub(super) fn trade(
                 opt_level,
                 quantity,
             });
-            out.send(InventoryOperationRequest::Buy(StoreBuyRequest {
+            let buy = StoreBuyRequest {
                 tab,
                 slot,
                 quantity,
                 npc_unique_id,
-            }))
+            };
+            let mut prices = prompt.prices.iter();
+            let for_tokens = prices.any(|(currency, _)| currency.token().is_some());
+            out.send(match for_tokens {
+                true => InventoryOperationRequest::BuyForTokens(TokenBuyRequest(buy)),
+                false => InventoryOperationRequest::Buy(buy),
+            })
         }
         Trade::Sell { slot } => {
             pending.0 = Some(StoreOp::Sell { slot, quantity });
@@ -2050,6 +2056,38 @@ mod test {
         let of_all = |currency| [0, 10, -10].map(|tax| due((currency, 3), 250, tax));
         assert_eq!(of_all(ShopCurrency::Gold), [750, 825, 675]);
         assert_eq!(of_all(ShopCurrency::Silk), [750; 3]);
+    }
+
+    /// `[F OpenVSRO, e404152d5: CGInterface::SendItemMovePacket]`
+    #[test]
+    fn what_costs_tokens_is_bought_for_tokens() {
+        let buy = StoreBuyRequest {
+            tab: 0,
+            slot: 0,
+            quantity: 2,
+            npc_unique_id: 7,
+        };
+        let for_coins = TokenBuyRequest(buy.clone());
+        for (currency, want) in [
+            (
+                ShopCurrency::HonorPoints,
+                InventoryOperationRequest::Buy(buy),
+            ),
+            (
+                ShopCurrency::ArenaCoins,
+                InventoryOperationRequest::BuyForTokens(for_coins),
+            ),
+        ] {
+            let prices = [(ShopCurrency::Gold, 30), (currency, 1)];
+            let prompt = question(BUY, 5, &prices).prompt.expect("asked");
+            let sent = sent_by(move |out: NetOut| {
+                trade(prompt.clone(), 2, &out, &mut PendingStoreOp::default());
+            });
+            let want = sent_by(move |out: NetOut| {
+                out.send(want.clone());
+            });
+            assert_eq!(sent, want, "{currency:?}");
+        }
     }
 
     /// The fee is for the whole stack. The storage hears of it with the answer, once.

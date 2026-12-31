@@ -39,8 +39,8 @@ use crate::plugins::player::fade::fade_away;
 use crate::plugins::player::sit::player_sits;
 use crate::plugins::player::{Player, PlayerCommands, PlayerMoveOrder};
 use crate::plugins::skills::cast::{
-    resolve_online_swing, CastInstanceInfo, CastInstances, LocalCastEnded, OnlineSwingSpec,
-    RunningSwings, SkillCooldowns, SkillSwing, SkillSwingTimings, SwingTiming,
+    resolve_online_swing, BrokenCasts, CastInstanceInfo, CastInstances, LocalCastEnded,
+    OnlineSwingSpec, RunningSwings, SkillCooldowns, SkillSwing, SkillSwingTimings, SwingTiming,
 };
 use crate::plugins::skills::EquippedWeapon;
 use crate::plugins::textdata::Tables;
@@ -361,7 +361,10 @@ impl Plugin for CombatPlugin {
                     handle_entity_death,
                     close_attack_gap,
                     finish_dying,
-                    on_skill_end.in_set(VitalsSet::Predicted),
+                    // A broken cast is off the body before the next swing takes it.
+                    on_skill_end
+                        .in_set(VitalsSet::Predicted)
+                        .before(crate::plugins::skills::cast::advance_pending_swings),
                     on_ailment_damage,
                     on_part_taken,
                     on_turn.in_set(VitalsSet::Predicted),
@@ -1331,6 +1334,7 @@ fn on_skill_end(
     timings: Res<SkillSwingTimings>,
     mut popups: MessageWriter<DamagePopup>,
     mut local_ends: MessageWriter<LocalCastEnded>,
+    mut broken: BrokenCasts,
     mut held: Local<Vec<(SkillEnd, u8)>>,
     mut commands: Commands,
 ) {
@@ -1383,10 +1387,15 @@ fn on_skill_end(
                 }
             }
             SkillEnd::Failure { error, instance } => {
-                let info = instances.0.remove(instance);
-                debug!("combat: cast {instance} failed at its end ({error:#06x})");
-                if local_uid.is_some() && info.map(|i| i.source) == local_uid {
+                debug!("combat: cast {instance} came to nothing ({error:#06x})");
+                let Some(cast) = instances.0.remove(instance) else {
+                    continue;
+                };
+                if Some(cast.source) == local_uid {
                     local_ends.write(LocalCastEnded);
+                }
+                if let Some(caster) = net.get(cast.source) {
+                    broken.stop(*instance, caster, cast.skill_id, now);
                 }
             }
             SkillEnd::Unknown { result, tail } => debug!(
@@ -1427,8 +1436,9 @@ fn on_ailment_damage(
     }
 }
 
-/// The hits a curse deals at one of its turns (0xB0BC) are shown like those of a cast, but
-/// at once, for the packet names none.
+/// The hits a curse deals at one of its turns, or a trap when it goes off (0xB0BC), are shown
+/// like those of a cast, but at once, for the packet names none. Nor does it say whose trap
+/// it was.
 fn on_turn(
     mut told: MessageReader<SkillEvent>,
     net: Res<NetworkEntities>,
@@ -1441,17 +1451,18 @@ fn on_turn(
 ) {
     let local = player.single().ok().map(|id| id.0);
     for told in told.read() {
-        let SkillEvent::Pulse {
-            source,
-            ref_skill_id,
-            damage,
-        } = told
-        else {
-            continue;
+        let (source, damage) = match told {
+            SkillEvent::Pulse {
+                source,
+                ref_skill_id,
+                damage,
+            } => (Some((*source, *ref_skill_id)), damage),
+            SkillEvent::Object { damage, .. } => (None, damage),
+            _ => continue,
         };
         let hits = queue_damage_popups(
             damage,
-            Some((*source, *ref_skill_id)),
+            source,
             local,
             &net,
             &transforms,
@@ -1821,6 +1832,7 @@ mod tests {
             .add_message::<LocalAttackLanded>()
             .add_message::<LocalCastEnded>()
             .add_message::<DamagePopup>()
+            .add_message::<crate::plugins::skills::cast::CancelSwing>()
             .add_systems(
                 Update,
                 (on_object_action_update, on_skill_end).in_set(VitalsSet::Predicted),
@@ -1980,9 +1992,10 @@ mod tests {
         assert_eq!(raised, parts);
     }
 
-    /// Each hit of a curse pops its number over who has it, and takes it off their HP.
+    /// Each hit of a curse pops its number over who has it, and takes it off their HP. That of a
+    /// trap does too, whose nobody can tell.
     #[test]
-    fn a_turn_of_a_curse_pops_its_number() {
+    fn a_turn_of_a_curse_and_a_trap_pop_their_numbers() {
         let mut app = damage_app(true);
         app.add_message::<SkillEvent>().add_systems(Update, on_turn);
         app.world_mut().spawn((NetworkId(5), Player));
@@ -1993,12 +2006,16 @@ mod tests {
             ref_skill_id: 10661,
             damage: hit_on(6, 30),
         });
+        app.world_mut().write_message(SkillEvent::Object {
+            object: 7,
+            damage: hit_on(6, 20),
+        });
         app.update();
         let mut raised = app.world_mut().resource_mut::<Messages<DamagePopup>>();
         let raised = raised.drain().map(|p| (p.amount, p.anchor, p.set));
-        assert!(raised.eq([(30, foe, HitcountSet::Dealt)]));
+        assert!(raised.eq([(30, foe, HitcountSet::Dealt), (20, foe, HitcountSet::Other)]));
         let left = app.world().get::<EntityVitals>(foe).map(|v| v.hp);
-        assert_eq!(left, Some(70));
+        assert_eq!(left, Some(50));
     }
 
     /// The defect: a monster comes into view and is hit in the same read. Its

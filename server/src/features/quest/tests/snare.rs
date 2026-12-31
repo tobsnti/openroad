@@ -160,8 +160,10 @@ fn a_snare_does_not_lie_everywhere() {
     world.add_skill_object(SkillObject {
         skill: 31038,
         caster: friend,
+        guild: None,
         position,
         ends,
+        strikes_at: 0,
     });
     assert_eq!(uses(&mut world, s), taken);
     seen(&mut world, s);

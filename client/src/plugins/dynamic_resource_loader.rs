@@ -4,9 +4,9 @@ use bevy::app::App;
 use bevy::ecs::hierarchy::ChildOf;
 use bevy::ecs::system::EntityCommands;
 use bevy::prelude::{
-    trace, warn, AssetServer, Assets, Camera, Camera3d, Children, Commands, Component, Entity,
-    GlobalTransform, Handle, Has, Image, IntoScheduleConfigs, MeshMaterial3d, Name, Plugin, Query,
-    Res, ResMut, Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
+    trace, warn, AssetServer, Assets, Bundle, Camera, Camera3d, Children, Commands, Component,
+    Entity, GlobalTransform, Handle, Has, Image, IntoScheduleConfigs, MeshMaterial3d, Name, Plugin,
+    Query, Res, ResMut, Resource, Startup, Time, Timer, TimerMode, Transform, Update, With,
 };
 
 use crate::assets::bmt::material::sheen_probe_textures;
@@ -82,6 +82,29 @@ pub struct MirroredResource;
 /// play its animations from; without it only the "default" group applies.
 #[derive(Component)]
 pub struct PreferredAnimationGroup(pub String);
+
+/// The weapon that a character holds, by the name `effectsound.txt` has for its
+/// class. Without one the hands are bare.
+#[derive(Component)]
+pub struct HeldWeapon(pub &'static str);
+
+/// What a weapon makes of who holds it: how it moves and what its blows sound
+/// like.
+#[derive(Bundle)]
+pub struct Armed {
+    group: PreferredAnimationGroup,
+    weapon: HeldWeapon,
+}
+
+impl Armed {
+    /// `None` for an item that is no weapon.
+    pub fn with(item: &ItemDataRow) -> Option<Self> {
+        Some(Self {
+            group: PreferredAnimationGroup(item.animation_group()?.to_string()),
+            weapon: HeldWeapon(item.weapon_sound()?),
+        })
+    }
+}
 
 /// An equipped item that still has to be attached to its owning character's
 /// skeleton (waiting for both the character's and the item's resources to be

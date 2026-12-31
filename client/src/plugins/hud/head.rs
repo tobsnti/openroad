@@ -23,7 +23,7 @@ const SINKS: f32 = 1.0;
 
 /// How tall a character is, before its own scale.
 #[derive(Component)]
-pub struct ModelHeight(f32);
+pub struct ModelHeight(pub f32);
 
 /// How far the labels of a character have sunk, from 0 to 1: to half its height.
 #[derive(Component)]
@@ -44,7 +44,8 @@ impl HeadItem<'_, '_> {
         self.height.map_or(MAN, |height| height.0)
     }
 
-    fn reach(&self) -> f32 {
+    /// How far its top is over its feet in the world.
+    pub fn reach(&self) -> f32 {
         self.feet.scale().y * self.top()
     }
 
