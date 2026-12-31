@@ -9,6 +9,8 @@ use packets::agent::prelude::MovementRequest;
 use packets::Packet;
 
 use super::hero;
+use crate::boosts::Boosts;
+use crate::features::combat::api as combat;
 use crate::features::monster::fight::foe;
 use crate::features::testing::fight::{armed, attack, lair, over};
 use crate::features::testing::{character, frames, send, shard, REGION};
@@ -89,8 +91,8 @@ pub(super) fn blows(
     seen.filter_map(blow).collect()
 }
 
-/// Its first blow comes within a turn of the hit, and the next ones after their
-/// delay of 3 s and up to a fifth more. Hero's client is told its HP after each.
+/// Its first blow comes within a turn of the hit, and each next one at its first turn after one
+/// to two times as long as the last of 2.4 or 2.5 s. Hero's client is told its HP after each.
 #[test]
 fn a_hurt_monster_strikes_back() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
@@ -121,14 +123,13 @@ fn a_hurt_monster_strikes_back() {
     assert!(steps[0] <= 10 && steps.len() >= 3, "{steps:?}");
     let apart = steps.windows(2).map(|two| two[1] - two[0]);
     assert!(
-        apart.clone().all(|gap| (90..=108).contains(&gap)),
+        apart.clone().all(|gap| (72..159).contains(&gap)),
         "{steps:?}"
     );
     assert!(hp < 239);
 }
 
-/// Under a frostbite its blows last twice as long, 144 or 150 steps, which is
-/// longer than their delay.
+/// Under a frostbite its blows last twice as long, 144 or 150 steps, and so do the pauses.
 #[test]
 fn a_frostbitten_monster_strikes_less_often() {
     let (mut world, cast, mob) = beside(vec![hero()], "0");
@@ -140,7 +141,7 @@ fn a_frostbitten_monster_strikes_less_often() {
     let blows = blows(&mut world, cast[0].0, mob, 900);
     let mut apart = blows.windows(2).map(|two| two[1].0 - two[0].0);
     assert!(blows.len() >= 3, "{blows:?}");
-    assert!(apart.all(|gap| (144..=153).contains(&gap)), "{blows:?}");
+    assert!(apart.all(|gap| (144..309).contains(&gap)), "{blows:?}");
 }
 
 /// A blow of a skill with a casting time comes without its hits (0xB070), which
@@ -311,6 +312,21 @@ fn a_monster_lets_go_of_who_gets_too_far() {
         }
     }
     panic!("it does not run home: {stopped:?}");
+}
+
+/// After a bite of 2.4 s the Mangnyang does nothing for one to two times as long, whatever its
+/// delay of 3 s.
+#[test]
+fn a_monster_pauses_for_up_to_two_of_its_blows() {
+    let (mut world, _, mob) = beside(vec![hero()], "0");
+    let pace = world.monster(mob).unwrap().pace;
+    let bite = world.refdata().attack_skill(160, None, &Boosts::default());
+    let bite = bite.expect("it is an attack");
+    let pauses = (0..300).map(|_| combat::pause(&mut world, &bite, pace));
+    let pauses: Vec<u64> = pauses.collect();
+    let (least, most) = (pauses.iter().min().unwrap(), pauses.iter().max().unwrap());
+    assert!((72..76).contains(least), "{least}");
+    assert!((140..144).contains(most), "{most}");
 }
 
 /// Hero hits first, then Second hits harder: the Mangnyang turns to Second.
