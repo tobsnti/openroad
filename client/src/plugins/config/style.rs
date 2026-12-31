@@ -53,7 +53,7 @@ mod tests {
 
     use super::*;
     use crate::assets::m::block_splat_material::TerrainSlopeSampling;
-    use crate::plugins::config::graphics::{Fireworks, TonemappingConfig};
+    use crate::plugins::config::graphics::{EdgeSmoothing, Fireworks, TonemappingConfig};
     use crate::plugins::config::preset::{HostSummary, QualityPreset};
     use crate::plugins::config::{ClientConfig, SavedLayers};
 
@@ -120,10 +120,13 @@ mod tests {
         loaded.expect("the edited example loads")
     }
 
-    /// A key in one file only would keep the other style's value after a switch.
+    /// A key in one file only is a look the other style forgot to answer. The one
+    /// exception: `original` lies over the presets, so an `edge_smoothing` there
+    /// would undo the `off` of the low ones.
     #[test]
     fn both_styles_set_the_same_keys() {
-        let modern = keys(Style::Modern.layer());
+        let mut modern = keys(Style::Modern.layer());
+        assert!(modern.remove("graphics.edge_smoothing").is_some());
         let original = keys(Style::Original.layer());
         assert!(
             modern.keys().eq(original.keys()),
@@ -185,6 +188,37 @@ mod tests {
             assert!(config.scenes.soft_transitions, "{name}");
             assert!(!config.fonts.pk2_faces, "{name}");
         }
+    }
+
+    /// SMAA is `modern`'s from `high` up. `original` keeps FXAA there, and neither
+    /// style smooths where the preset saves the pass.
+    #[test]
+    fn the_edge_smoothing_of_every_preset_and_style() {
+        use EdgeSmoothing::{Fxaa, Off, Smaa};
+        // tier, modern, original
+        for (tier, modern, original) in [
+            (QualityPreset::Minimal, Off, Off),
+            (QualityPreset::Low, Off, Off),
+            (QualityPreset::Medium, Fxaa, Fxaa),
+            (QualityPreset::High, Smaa, Fxaa),
+            (QualityPreset::Ultra, Smaa, Fxaa),
+        ] {
+            for (style, expected) in [("modern", modern), ("original", original)] {
+                let config = load(tier, |config| config["style"] = style.into());
+                let smoothing = config.graphics.edge_smoothing;
+                assert_eq!(smoothing, expected, "{} {style}", tier.name());
+            }
+        }
+    }
+
+    /// A `config.yaml` from before `edge_smoothing` may still say `fxaa`. It loads,
+    /// and the key does nothing.
+    #[test]
+    fn an_old_fxaa_key_still_loads() {
+        let config = load(QualityPreset::High, |config| {
+            config["graphics"]["fxaa"] = false.into();
+        });
+        assert_eq!(config.graphics.edge_smoothing, EdgeSmoothing::Smaa);
     }
 
     /// The original wins over the preset, and `config.yaml` over the original.

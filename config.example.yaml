@@ -124,8 +124,8 @@ graphics:
   #           7x7 regions, short fog, no MSAA/bloom, low water, 75% render
   #           scale, no rim/sheen
   #   medium  integrated GPUs: 3840 view, no MSAA/bloom, low water
-  #   high    the full original look: single-sampled with FXAA, as the
-  #           original presents (4x MSAA is ultra's)
+  #   high    the full original look: single-sampled with a smoothing pass; the
+  #           original presents single-sampled too (4x MSAA is ultra's)
   #   ultra   beyond the original: 7680 view (11x11 regions), depth prepass
   #   auto    picks from your GPU (its type, and its name for the GTX 600 /
   #           HD 7000 / HD Graphics generation) and caps it at low on a
@@ -370,9 +370,9 @@ graphics:
   #
   # This is the renderer's largest fixed cost — it multiplies rasterization AND
   # the depth prepass by the sample count, which is exactly what an integrated
-  # GPU is worst at. The main cameras also run an FXAA post pass, so 4 is
+  # GPU is worst at. The main cameras also run a smoothing pass, so 4 is
   # largely paying twice for edge quality: on a fill-limited laptop GPU, `1`
-  # with FXAA still on is the single biggest frame-time win available here.
+  # with `edge_smoothing` still on is the single biggest frame-time win available here.
   #
   # 1 is the default up to the high preset, like the original, which presents
   # single-sampled; ultra uses 4 (Bevy's own default, and what this shipped
@@ -380,12 +380,18 @@ graphics:
   # once (they must agree — see `camera::apply_window_camera_msaa`); the
   # offscreen portrait and paper-doll rigs are unaffected. Applies live.
   # msaa: 1
-  # FXAA post pass on the window cameras: a full-screen pass (~1 ms at
-  # 1920x1080 on an integrated GPU) and the only edge smoothing once msaa is 1.
-  # Applies live.
-  # fxaa: true
-  # Contrast-adaptive sharpening behind FXAA, 0.0 (off) to 1.0. The two cheap
-  # quality levers above both pay in sharpness - fxaa blurs edges, a
+  # The pass that smooths edges on the window cameras, the only smoothing once
+  # msaa is 1. Applies live; the Video pane has a row for it.
+  #   "off"
+  #   fxaa   one full-screen pass (~1 ms at 1920x1080 on an integrated GPU);
+  #          blurs textures a little
+  #   smaa   three passes: smoother lines, textures stay sharp, costs more
+  # Unset, it is smaa in style modern from the high preset up, fxaa in medium and
+  # in style original, off in low and minimal. It replaces the old key `fxaa`,
+  # which no longer does anything.
+  # edge_smoothing: smaa
+  # Contrast-adaptive sharpening behind it, 0.0 (off) to 1.0. The two cheap
+  # quality levers above both pay in sharpness - smoothing blurs edges, a
   # render_scale below 1.0 renders fewer pixels than the window shows - and this
   # pass raises local contrast where there is detail while leaving flat areas
   # alone. A full-screen fragment pass, no compute, so it runs on the GL
@@ -482,7 +488,7 @@ graphics:
     # underwater_view: true
   # Fraction of the window the 3D view renders at. The HUD is always composited
   # at the window's native size, so text and icons stay sharp; only the world
-  # softens, and an FXAA post pass already runs over it.
+  # softens, and a smoothing pass already runs over it.
   #
   # At 3440x1440 the frame is fill-bound - cost tracks pixels, not draw calls or
   # geometry (docs/perf-baselines.md) - so this is the largest lever left. 0.85

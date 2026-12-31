@@ -12,10 +12,10 @@ graphics:
     terrain_lod: aggressive
     # other players, NPCs and monsters drawn this far (0 = all the server sends)
     character_distance: 1500.0
-  # MSAA multiplies fill cost, and so does the FXAA pass; the 75% render
+  # MSAA multiplies fill cost, and so does a smoothing pass; the 75% render
   # scale upscale softens edges anyway
   msaa: 1
-  fxaa: false
+  edge_smoothing: "off"
   # hardest, with minimal: the two presets whose image is upscaled
   # (render_scale 0.75 below), and the sharpening happens before that stretch
   sharpening: 0.8

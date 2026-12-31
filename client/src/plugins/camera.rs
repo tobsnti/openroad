@@ -2,6 +2,7 @@ use crate::plugins::player::Player;
 use crate::AppMode;
 use crate::GameState;
 use bevy::anti_alias::fxaa::Fxaa;
+use bevy::anti_alias::smaa::Smaa;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::camera::{ClearColorConfig, Hdr, ImageRenderTarget, RenderTarget};
@@ -29,7 +30,7 @@ use picture::PictureControls;
 /// Marker for the debug-mode fly camera, driven by Bevy's first-party [`FreeCamera`] controller.
 #[derive(Component, Default)]
 pub struct DebugCamera;
-use crate::plugins::config::graphics::BloomSettings;
+use crate::plugins::config::graphics::{BloomSettings, EdgeSmoothing};
 use crate::plugins::config::input::MouseScheme;
 use crate::plugins::config::ClientConfig;
 use crate::plugins::cos::RiderOf;
@@ -1098,7 +1099,7 @@ fn main_view_render_settings(
 }
 
 /// Keep every camera that draws to the window on the configured sample count
-/// (`graphics.msaa`), FXAA switch (`graphics.fxaa`), sharpening
+/// (`graphics.msaa`), edge smoothing (`graphics.edge_smoothing`), sharpening
 /// (`graphics.sharpening`) and picture (`graphics.picture`), at spawn and again on every config edit, and give
 /// a new camera the switches it only takes at spawn: `depth_prepass` and
 /// `sky_reflections`.
@@ -1122,10 +1123,10 @@ fn main_view_render_settings(
 /// **What follows an edit.** Bevy switches all three on a running camera
 /// (`bevy-0.20.1/examples/3d/anti_aliasing.rs:66-141`, `:239-247`), and the
 /// pipelines of this crate re-specialize on the view key every frame
-/// (`map::terrain::render`, `effects::instanced`). `fxaa` goes through
+/// (`map::terrain::render`, `effects::instanced`). FXAA goes through
 /// `Fxaa::enabled` instead of removing the component, because only the spawn
 /// sites know which camera carries the pass at all (the terrain benchmark
-/// camera carries none), and bevy skips a disabled pass and its pipeline
+/// camera carries none, and so gets no [`Smaa`] either), and bevy skips a disabled pass and its pipeline
 /// (`bevy_anti_alias-0.20.1/src/fxaa/node.rs:22`, `mod.rs:200`). The depth
 /// prepass, occlusion culling and the sky probe stay spawn-only; re-adding the
 /// probe would need the image only the spawn sites build.
@@ -1195,12 +1196,19 @@ fn apply_window_camera_msaa(
                 bevy::light::EnvironmentMapLight,
             )>();
         }
-        // `graphics.fxaa`: the spawn sites attach the pass, this switches it.
+        // `graphics.edge_smoothing`: `Fxaa` from the spawn site marks the cameras
+        // that are smoothed at all; at most one of the two passes runs on them.
         if let Some(mut fxaa) = fxaa {
-            fxaa.enabled = config.graphics.fxaa.0;
+            let smoothing = config.graphics.edge_smoothing;
+            fxaa.enabled = smoothing == EdgeSmoothing::Fxaa;
+            if smoothing == EdgeSmoothing::Smaa {
+                commands.entity(entity).insert(Smaa::default());
+            } else {
+                commands.entity(entity).remove::<Smaa>();
+            }
         }
         // The sharpening pass (see the note above). Inserted rather than
-        // switched, unlike `fxaa`, because it carries a strength and the
+        // switched, unlike FXAA, because it carries a strength and the
         // spawn sites have no config to carry it from.
         if is_3d {
             commands
@@ -1793,7 +1801,7 @@ mod render_scale_tests {
     use bevy::picking::pointer::{Location, PointerMap};
     use bevy::window::{PrimaryWindow, WindowRef};
 
-    use crate::plugins::config::graphics::{FxaaSetting, MsaaSamples, RenderScale, Sharpening};
+    use crate::plugins::config::graphics::{MsaaSamples, RenderScale, Sharpening};
 
     /// The shipped example, as everywhere else in the tree: `ClientConfig` has
     /// no `Default`, and the example is the only config whose values are
@@ -2185,7 +2193,7 @@ mod render_scale_tests {
         );
     }
 
-    /// `msaa`, `fxaa` and `sharpening` follow an edit on cameras that already
+    /// `msaa`, `edge_smoothing` and `sharpening` follow an edit on cameras that already
     /// exist: the main view, and a view `apply_render_scale` took off the
     /// window, which has to agree again once it goes back. FXAA is switched,
     /// not removed, so it can come back on. An offscreen rig stays untouched.
@@ -2222,7 +2230,7 @@ mod render_scale_tests {
             let mut config = app.world_mut().resource_mut::<ClientConfig>();
             // 2: no preset uses it, so `preset: auto` cannot have set it already.
             config.graphics.msaa = MsaaSamples(2);
-            config.graphics.fxaa = FxaaSetting(false);
+            config.graphics.edge_smoothing = EdgeSmoothing::Off;
             config.graphics.sharpening = Sharpening(0.0);
         }
         app.update();
@@ -2236,9 +2244,27 @@ mod render_scale_tests {
         }
         assert!(world.get::<ContrastAdaptiveSharpening>(portrait).is_none());
 
-        app.world_mut().resource_mut::<ClientConfig>().graphics.fxaa = FxaaSetting(true);
-        app.update();
-        assert!(app.world().get::<Fxaa>(main).unwrap().enabled);
+        // (value, FXAA runs, SMAA runs), each reached from the one before
+        for (smoothing, fxaa, smaa) in [
+            (EdgeSmoothing::Fxaa, true, false),
+            (EdgeSmoothing::Smaa, false, true),
+            (EdgeSmoothing::Off, false, false),
+            (EdgeSmoothing::Smaa, false, true),
+            (EdgeSmoothing::Fxaa, true, false),
+        ] {
+            let mut config = app.world_mut().resource_mut::<ClientConfig>();
+            config.graphics.edge_smoothing = smoothing;
+            app.update();
+            let world = app.world();
+            for camera in [main, scaled] {
+                let passes = (
+                    world.get::<Fxaa>(camera).unwrap().enabled,
+                    world.get::<Smaa>(camera).is_some(),
+                );
+                assert_eq!(passes, (fxaa, smaa), "{smoothing:?}");
+            }
+            assert!(world.get::<Smaa>(portrait).is_none());
+        }
     }
 
     /// `graphics.picture` reaches the world cameras that already exist, and only those: neutral

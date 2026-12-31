@@ -97,10 +97,10 @@ pub struct GraphicsSettings {
     pub animation_lod: AnimationLodSettings,
     #[serde(default)]
     pub msaa: MsaaSamples,
-    /// FXAA post pass on the window cameras — see [`FxaaSetting`].
+    /// The pass that smooths edges on the window cameras — see [`EdgeSmoothing`].
     #[serde(default)]
-    pub fxaa: FxaaSetting,
-    /// Contrast-adaptive sharpening behind FXAA — see [`Sharpening`].
+    pub edge_smoothing: EdgeSmoothing,
+    /// Contrast-adaptive sharpening behind it — see [`Sharpening`].
     #[serde(default)]
     pub sharpening: Sharpening,
     /// Brightness, contrast and saturation of the world — see [`PictureSettings`].
@@ -709,7 +709,7 @@ impl Anisotropy {
 /// (`graphics.sharpening`), 0.0 (off) to 1.0.
 ///
 /// The pass exists because the two cheapest quality levers this client has
-/// both pay in sharpness: [`FxaaSetting`] smooths edges by blurring them, and
+/// both pay in sharpness: [`EdgeSmoothing`] smooths edges by blurring them, and
 /// [`RenderScale`] below 1.0 renders fewer pixels than the window shows. CAS
 /// raises local contrast where there is detail and leaves flat areas alone,
 /// which is what the pairing was built for — see
@@ -815,23 +815,24 @@ impl PictureSettings {
     }
 }
 
-/// Whether the window cameras run Bevy's FXAA post pass (`graphics.fxaa`).
+/// The post pass that smooths edges on the window cameras
+/// (`graphics.edge_smoothing`), the only smoothing left once MSAA is off.
 ///
-/// It is a full-screen pass, about 1 ms at 1920x1080 on an integrated GPU
-/// (`docs/perf-remote.md`), and the only edge smoothing left once MSAA is
-/// off. On by default, as it always was. The low preset turns it off: on a
-/// DX10-class card a full-screen pass costs proportionally more, and that
-/// preset also renders below window resolution, where the upscale softens
-/// edges anyway. A newtype so the derived `GraphicsSettings::default()`
-/// agrees with the serde default.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(transparent)]
-pub struct FxaaSetting(pub bool);
-
-impl Default for FxaaSetting {
-    fn default() -> Self {
-        Self(true)
-    }
+/// One key for both passes, because running one behind the other would blur
+/// twice. The low presets turn it off: on a DX10-class card a full-screen pass
+/// costs proportionally more, and their upscale softens edges anyway. With
+/// `graphics.msaa` above 1 the pass still runs, on the resolved image.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeSmoothing {
+    Off,
+    /// One full-screen pass, about 1 ms at 1920x1080 on an integrated GPU
+    /// (`docs/perf-remote.md`). It blurs fine texture along with the edges.
+    #[default]
+    Fxaa,
+    /// Three passes that find the edges first and blend only along those: smoother
+    /// lines and sharper textures, at a higher cost.
+    Smaa,
 }
 
 /// Whether the GPU sorts and culls the meshes and writes its own draw calls

@@ -14,7 +14,7 @@ graphics:
     # the floor `view_range::MIN_CHARACTER_DISTANCE` allows
     character_distance: 1000.0
   msaa: 1
-  fxaa: false
+  edge_smoothing: "off"
   # as in low: the image is upscaled (render_scale 0.5 below), and the
   # sharpening happens before that stretch
   sharpening: 0.8
