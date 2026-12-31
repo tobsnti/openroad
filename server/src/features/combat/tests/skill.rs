@@ -8,6 +8,7 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::{against, hero, TIGER};
+use crate::features::combat::api::{break_off, casts, slay};
 use crate::features::movement::api::{motion, Motion};
 use crate::features::testing::fight::{arena, attack, over};
 use crate::features::testing::{frames, opcodes, row, send, steps, REGION};
@@ -304,6 +305,48 @@ fn a_cancel_does_not_end_a_cast() {
         _ => None,
     });
     assert_eq!(sent.collect::<Vec<_>>(), [(13, 0xB071), (43, 0xB074)]);
+}
+
+/// SMASH comes to nothing (0xB071 `02`) and costs no MP if within its casting time the Tiger
+/// Woman dies, Hero breaks off what it does, or its MP runs short. It is told in the next step, at
+/// once, or when the hits were due, and from then on Hero may walk. The attack ends when SMASH
+/// would have (`02 00`), but one that was broken off at once [F OpenVSRO, e404152d5].
+#[test]
+fn a_cast_that_comes_to_nothing_costs_nothing() {
+    type Spoil = fn(&mut World, u32, u32);
+    let dies: Spoil = |world, _, tiger| assert!(slay(world, None, tiger));
+    let breaks_off: Spoil = |world, uid, _| break_off(world, uid);
+    let runs_short: Spoil = |world, uid, _| world.player_mut(uid).unwrap().character.mp = 10;
+    for (spoil, told, ends) in [(dies, 1, 39), (breaks_off, 0, 0), (runs_short, 9, 39)] {
+        let (mut world, s, uid, tiger) = skilled(&[3], 239);
+        send(&mut world, s, cast(3, tiger));
+        steps(&mut world, 5);
+        spoil(&mut world, uid, tiger);
+        let mut seen = over(&mut world, s, told + 1);
+        assert!(!casts(&world, uid));
+        let later = over(&mut world, s, 50).into_iter();
+        seen.extend(later.map(|(step, packet)| (told + 1 + step, packet)));
+        let (mut instances, mut sent) = (vec![], vec![]);
+        for (step, packet) in seen {
+            match packet {
+                Packet::ObjectActionUpdate(ObjectActionUpdate::Success { instance, .. }) => {
+                    instances.push(instance)
+                }
+                Packet::SkillEnd(SkillEnd::Failure { error: 0, instance }) => {
+                    instances.push(instance);
+                    sent.push((step, 0xB071));
+                }
+                Packet::SkillEnd(_) => panic!("it hits"),
+                Packet::EntityBarsUpdate(bars) if bars.source == 4 => sent.push((step, 0x3057)),
+                Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 }) => {
+                    sent.push((step, 0xB074))
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(sent, [(told, 0xB071), (ends, 0xB074)]);
+        assert_eq!(instances, [instances[0]; 2]);
+    }
 }
 
 /// CHAIN_A at the Tiger Woman: its first step, without casting time, hits in
