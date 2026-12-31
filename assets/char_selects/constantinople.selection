@@ -1,6 +1,9 @@
 name: constantinople
 char_start_offset: [95.0, -27.6, 654.0]
 char_end_offset: [29.0, -27.6, 644.0]
+# How far the first and the last place of the lineup are turned [F OpenVSRO, e404152d5].
+char_start_turn: 3.2
+char_end_turn: 3.35
 cam_base: [81.0, 0.0, 105.0]
 # The way in to the lineup, and the way from there to the map table: the point the camera looks at,
 # its angles and how far it stands off, as the original has them [F OpenVSRO, e404152d5].
@@ -30,9 +33,10 @@ region_props:
   - model: "data://res/interface/box.bsr"
     offset: [ 155.0, -20.0, 652.0 ]
     turn: 3.0
-  - model: "data://res/interface/interface_lizard.bsr"
-    offset: [ 155.6, -20.0, 651.6 ]
-    turn: 3.0
+region_lizard:
+  model: "data://res/interface/interface_lizard.bsr"
+  offset: [ 155.6, -20.0, 651.6 ]
+  turn: 3.0
 region_china:
   idol:
     model: "data://res/interface/interface_idol_china.bsr"

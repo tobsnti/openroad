@@ -25,6 +25,9 @@ pub enum Act {
     /// On its way: the run loop. Nothing stands in for it; a falcon flies with
     /// it (`plugins/skills/falcon.rs`).
     Run,
+    /// Going slowly. Nothing stands in for it; the lizard on the map table of
+    /// the lobby stirs with it (`scenes/intro_v2/region_select.rs`).
+    Walk,
     /// A blow of its own: the first swing of a basic attack. Nothing stands in
     /// for it either; a falcon strikes with it.
     Strike,
@@ -56,6 +59,7 @@ impl Act {
         let (first, instead) = match self {
             Act::Stand => (ANIM_TYPE_STAND, None),
             Act::Run => (ANIM_TYPE_RUN, None),
+            Act::Walk => (ANIM_TYPE_WALK, None),
             Act::Strike => (ANIM_TYPE_ATTACKS[0], None),
             Act::Follow(theirs) => (theirs, Some(ANIM_TYPE_STAND)),
             Act::Idle(pick) => (ANIM_TYPE_IDLE[pick % IDLE_MOVES], Some(ANIM_TYPE_IDLE[0])),
