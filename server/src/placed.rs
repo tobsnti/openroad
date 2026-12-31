@@ -164,7 +164,7 @@ pub(crate) fn lay(
 
 /// A place on the ground as far as `scatter` says from `at`, in any direction
 /// and with any heading, or before the first wall on the way there.
-fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Position {
+pub(crate) fn near(world: &mut World, at: Position, scatter: RangeInclusive<f32>) -> Position {
     let chance = world.chance();
     let (angle, roll) = (chance.f32() * TAU, chance.f32());
     let heading = chance.u16(..);
