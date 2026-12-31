@@ -3,13 +3,16 @@
 use packets::agent::ingame::{LinkAdd, SkillEvent};
 use packets::Packet;
 
+use super::super::target;
 use super::curse::outside;
+use super::foes::{crowd, BLUE, RED};
 use super::kill::novice;
 use crate::features::testing::fight::{self, against, arena, learn_one, over, refused, MANGNYANG};
-use crate::features::testing::{send, steps};
+use crate::features::testing::{pet_is_out, pet_rows, send, steps};
 use crate::refdata::RefData;
+use crate::sight;
 use crate::skill_object::LOOKS;
-use crate::store::{Character, Position};
+use crate::store::{Character, Item, Position};
 use crate::world::{SessionId, World};
 
 /// SKILL_EU_WIZARD_FIREA_TRAP_A_01 and _02, for 0 MP, at once, without a rest and with a heavier
@@ -127,4 +130,25 @@ fn a_wizard_has_one_trap_near_him() {
         assert_eq!(world.skill_objects().count(), left, "{away}");
     }
     assert_eq!(lays(&mut world, 10284), None);
+}
+
+/// A trap of Red finds Blue and his wolf, each once.
+#[test]
+fn a_trap_finds_a_pet_like_its_owner() {
+    let mut refdata = arena("");
+    refdata.add_characters(&pet_rows()).unwrap();
+    let trap = learn_one(&mut refdata, TRAPS[0], false);
+    let (mut world, cast) = crowd(refdata, &[trap], &[RED, BLUE]);
+    let [red, blue] = [cast[0].1, cast[1].1];
+    let owner = &mut world.player_mut(blue).unwrap().character;
+    owner.bag.push(Item::new(13, 1, 1));
+    let here = owner.position;
+    pet_is_out(&mut world, blue, 13);
+    let wolf = world.companions().next().unwrap().0;
+    sight::put(&mut world, wolf, here);
+    let mut found: Vec<u32> = target::near(&world, red, trap, here, 50.0).collect();
+    found.sort_unstable();
+    let mut both = [blue, wolf];
+    both.sort_unstable();
+    assert_eq!(found, both);
 }
