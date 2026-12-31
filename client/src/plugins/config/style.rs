@@ -178,6 +178,7 @@ mod tests {
             assert_eq!(graphics.sheen.shine_pow, 2.0, "{name}");
             assert!(graphics.weather.snow_cover, "{name}");
             assert_eq!(graphics.fireworks, Fireworks::NewYear, "{name}");
+            assert!(config.combat.target_key_finds_monsters, "{name}");
             assert!(config.hud.window_fades, "{name}");
             assert!(!config.hud.toast_original_warning_color, "{name}");
             assert!(config.hud.hide_statup_when_empty, "{name}");
@@ -208,6 +209,7 @@ mod tests {
         assert_eq!(graphics.effect_soft_fade, 0.0);
         assert!(!graphics.weather.snow_cover);
         assert_eq!(graphics.fireworks, Fireworks::Off);
+        assert!(!config.combat.target_key_finds_monsters);
         assert!(!config.hud.window_fades);
         assert!(config.hud.toast_original_warning_color);
         assert!(!config.hud.hide_statup_when_empty);

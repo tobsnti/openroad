@@ -24,6 +24,9 @@ graphics:
   weather:
     snow_cover: true
   fireworks: new_year
+combat:
+  # the key for the next enemy finds monsters too, those in the picture
+  target_key_finds_monsters: true
 hud:
   window_fades: true
   # an amber warning, told apart from the quest update

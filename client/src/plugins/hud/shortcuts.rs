@@ -1,7 +1,7 @@
 //! Shortcuts whose targets the game already had: Community (`U`), Help (`H`),
 //! Academy (`L`), Sit/Stand (`N`), Reply Whisper (`R`), Auto Pickup (`G`), the
-//! last target and the camera to the target (both unbound) and the next sight
-//! mode (`F9`).
+//! next enemy (`D`, [`next_target`]), the last target and the camera to the target
+//! (both unbound) and the next sight mode (`F9`).
 //!
 //! Idea: a key here adds no behaviour of its own. It goes through the entry
 //! point its target already has — the window's `open` flag that the under-bar
@@ -23,6 +23,7 @@ use super::chat::model::ChatState;
 use super::chat::ui::ChatInputBox;
 use super::community::model::CommunityState;
 use super::game_guide::GameGuideWindowState;
+use super::next_target::next_target;
 use super::system_message::model::SystemMessageLog;
 use super::toast::{ShowToast, ToastKind};
 use crate::core::keys::{FixedKey, FixedKeys, KeyAction, KeyActionPressed, KeyAppExt};
@@ -32,20 +33,21 @@ use crate::plugins::net::entities::RemoteEntity;
 use crate::plugins::player::Player;
 use crate::plugins::settings::keymap::{
     text_field_focused, KEY_ACADEMY, KEY_AUTO_PICKUP, KEY_COMMUNITY, KEY_HELP, KEY_REPLY_WHISPER,
-    KEY_SIT_STAND, KEY_TARGET_RECENT, KEY_TARGET_SEE,
+    KEY_SIT_STAND, KEY_TARGET_ENEMY, KEY_TARGET_RECENT, KEY_TARGET_SEE,
 };
 use crate::plugins::settings::options::{GameOptions, SightMode};
 use crate::plugins::textdata::Tables;
 use crate::scenes::SceneState;
 
 /// The KeyMap actions this module carries out.
-const KEYS: [u16; 8] = [
+const KEYS: [u16; 9] = [
     KEY_COMMUNITY,
     KEY_HELP,
     KEY_ACADEMY,
     KEY_SIT_STAND,
     KEY_AUTO_PICKUP,
     KEY_REPLY_WHISPER,
+    KEY_TARGET_ENEMY,
     KEY_TARGET_RECENT,
     KEY_TARGET_SEE,
 ];
@@ -213,6 +215,7 @@ impl Plugin for ShortcutsPlugin {
                 toggle_windows,
                 order_actions,
                 reply_whisper,
+                next_target,
                 last_target,
                 see_target,
                 next_sight,

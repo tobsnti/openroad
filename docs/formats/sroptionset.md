@@ -121,7 +121,7 @@ The keymap values the code cites per entry
 | `3020` | `KeyCOSAttack` | `0x23` | `End` |
 | `3023` | `KeyReplyWhisper` | `0x52` | `KeyR` |
 | `3025` | `KeyCOSSelection` | `0x57` | `KeyW` |
-| `3029` | `KeyTargetEnemy` | `0x00` | `None` |
+| `3029` | `KeyTargetEnemy` | `0x00` | `KeyD`, our own |
 | `3030` | `KeyTargetRecent` | `0x00` | `None` |
 | `3031` | `KeyTargetSupport` | `0x00` | `None` |
 | `3032` | `KeyTargetSee` | `0x00` | `None` |

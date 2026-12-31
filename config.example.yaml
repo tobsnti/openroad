@@ -606,6 +606,10 @@ combat:
   # Buffering presses at all is a deliberate deviation (ADR 0009): no capture of
   # the original client's outbound traffic exists to copy.
   action_buffer_seconds: 5.5
+  # The key for the next enemy (D, or what the Key Map tab says) goes through the
+  # monsters and the enemy players in the picture, from the nearest on. The
+  # original's finds enemy players only; false gives that back. A style key.
+  # target_key_finds_monsters: true
 hud:
   # skill window board from skilldata's native grid columns (vanilla
   # placement); false = the derived skillgroup.txt layout
