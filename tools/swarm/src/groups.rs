@@ -46,6 +46,8 @@ const FIGHT: Duration = Duration::from_secs(300);
 
 /// Why somebody went, as [`PartyUpdate::removal_code`] says it: it was thrown out.
 const EXPELLED: u8 = 4;
+/// Everybody went, for which there is no such code: the party is over.
+const OVER: u8 = 0;
 /// The leader said yes to an application at the board (`PartyMatchJoinAck::join_result`).
 const ACCEPTED: u16 = 1;
 /// The leader has not answered another one yet.
@@ -61,7 +63,8 @@ pub enum PartyStep {
     TakeDown,
     /// Looks for the entry of that bot on the board until it is there, and comes in through it.
     Apply(isize),
-    /// So many are in the party.
+    /// So many are in the party. It holds none once the server says that the bot is out of it, not
+    /// while the bot has come into none.
     Holds(usize),
     /// That bot leads the party.
     Leads(isize),
@@ -184,6 +187,8 @@ pub struct Group {
     entry: Option<u32>,
     /// Who went last, and why.
     went: Option<(u32, u8)>,
+    /// Why the bot itself is out of its party, if the server said so since its round began.
+    out: Option<u8>,
     /// The monsters it struck.
     struck: HashSet<u32>,
     /// The monsters that brought it experience, the last one last.
@@ -211,6 +216,7 @@ impl Group {
             leader: None,
             entry: None,
             went: None,
+            out: None,
             struck: HashSet::new(),
             fell: Vec::new(),
             got: HashSet::new(),
@@ -233,6 +239,12 @@ impl Group {
         let name = self.name(k)?;
         let its = self.members.iter().find(|(_, member)| *member == name);
         its.map(|(id, _)| *id)
+    }
+
+    /// The bot begins with its first step again: what the server said in the round before does not
+    /// count in this one.
+    pub fn starts_over(&mut self) {
+        self.out = None;
     }
 
     /// The bot takes `step` on.
@@ -279,7 +291,7 @@ impl Group {
         let (got, members) = (self.got.len(), self.members.len());
         let again = self.again.take();
         Some(match self.doing.take()? {
-            PartyStep::Holds(_) => format!("{members} in the party"),
+            PartyStep::Holds(count) if count != members => format!("{members} in the party"),
             PartyStep::Gains(_) => format!("{} monsters", self.helped()),
             PartyStep::Shares => format!("{got} of {members} got something"),
             PartyStep::Apply(_) if again.is_some() => "not on the board".to_owned(),
@@ -342,18 +354,15 @@ impl Group {
         match step {
             PartyStep::Post(_) | PartyStep::TakeDown => false,
             PartyStep::Apply(k) => self.accepted && self.is_so(&PartyStep::Leads(*k)),
+            PartyStep::Holds(0) => self.out.is_some(),
             PartyStep::Holds(count) => self.members.len() == *count,
             PartyStep::Leads(k) => self.leader.is_some() && self.leader == self.id(*k),
             PartyStep::Expel(_) => self.target.map(|id| (id, EXPELLED)) == self.went,
-            PartyStep::Expelled => self.members.is_empty() && self.was_expelled(),
+            PartyStep::Expelled => self.out == Some(EXPELLED),
             PartyStep::Gains(count) => self.helped() >= *count,
             PartyStep::Shares => !self.members.is_empty() && self.members.iter().all(has_got),
             PartyStep::Gets => self.id(0).is_some_and(|own| self.got.contains(&own)),
         }
-    }
-
-    fn was_expelled(&self) -> bool {
-        self.went.is_some_and(|(_, why)| why == EXPELLED)
     }
 
     /// How many monsters brought it experience since the step began, though it struck them not.
@@ -398,7 +407,7 @@ impl Group {
                 if party.has_roster() {
                     self.members = party.members.into_iter().filter_map(listed).collect();
                 }
-                self.went = None;
+                (self.went, self.out) = (None, None);
                 WAITS
             }
             (Packet::PartyUpdate(update), _) => {
@@ -472,19 +481,23 @@ impl Group {
     fn changes(&mut self, update: PartyUpdate) {
         let own = self.id(0);
         match update.update_type {
-            // The party is over.
-            1 => (self.members, self.leader) = (Vec::new(), None),
+            1 => self.goes_out(Some(OVER)),
             2 => self.members.extend(update.joined.and_then(listed)),
             3 => {
                 self.went = update.member_id.zip(update.removal_code);
                 if update.member_id == own {
-                    (self.members, self.leader) = (Vec::new(), None);
+                    self.goes_out(update.removal_code);
                 }
                 self.members.retain(|(id, _)| Some(*id) != update.member_id);
             }
             9 => self.leader = update.leader_id,
             _ => {}
         }
+    }
+
+    /// The bot is out of its party, for this reason.
+    fn goes_out(&mut self, why: Option<u8>) {
+        (self.members, self.leader, self.out) = (Vec::new(), None, why);
     }
 
     /// The bot applies for the entry of that bot if it is on this page of the board, or asks for
@@ -654,6 +667,27 @@ mod tests {
         assert_eq!(hears(&mut last, update(3, 13)), Goes::Done);
         assert_eq!(last.begin(now, &PartyStep::Holds(3)), WAITS);
         assert_eq!(last.gives_up().as_deref(), Some("0 in the party"));
+    }
+
+    #[test]
+    fn a_bot_is_out_of_its_party_once_the_server_says_so_and_only_for_that_round() {
+        let [mut lead, mut comes, _] = bots();
+        let now = Instant::now();
+        let (none, expelled) = (PartyStep::Holds(0), PartyStep::Expelled);
+        assert_eq!(lead.begin(now, &none), WAITS, "it has come into none");
+        assert_eq!(lead.gives_up().as_deref(), Some("no answer"));
+        for bot in [&mut lead, &mut comes] {
+            assert_eq!(hears(bot, party(2)), WAITS);
+            assert_eq!(bot.begin(now, &none), WAITS);
+        }
+        assert_eq!(hears(&mut lead, update(1, 0)), Goes::Done, "it is over");
+        assert_eq!(lead.begin(now, &expelled), WAITS, "nobody threw it out");
+        assert_eq!(hears(&mut comes, update(3, 12)), Goes::Done, "it went");
+        assert_eq!(comes.begin(now, &expelled), Goes::Done, "already");
+        comes.starts_over();
+        for step in [none, expelled] {
+            assert_eq!(comes.begin(now, &step), WAITS, "that was the last round");
+        }
     }
 
     #[test]
