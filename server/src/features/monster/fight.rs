@@ -1,7 +1,7 @@
 //! A monster that was hurt fights back, and one that attacks of itself goes for
 //! whom it sees. It runs after its target, strikes when that is in reach, does
 //! nothing for a while, and begins again. After five seconds without a blow it
-//! only walks after a target that is far ahead, and after twice its pause it turns
+//! only walks after a target that is far ahead, and after a while more it turns
 //! to the next one who hits it. It takes its turns with the calm ones
 //! ([`super::think`]); a fight is only what it has to remember between them.
 //!
@@ -28,7 +28,7 @@ use crate::refdata::AttackSkill;
 use crate::registrar::Registrar;
 use crate::sight::{self, Square};
 use crate::store::Position;
-use crate::tick::{AI_STEPS, STEPS_PER_SECOND};
+use crate::tick::{steps, AI_STEPS, STEPS_PER_SECOND};
 use crate::walk::{distance, heading, in_world, on_one_floor, short_of, span, Point};
 use crate::world::World;
 
@@ -90,8 +90,9 @@ struct Fight {
     second: Option<Foe>,
     /// What it strikes with next, once it has chosen.
     next: Option<AttackSkill>,
-    /// For how many steps it does nothing after the blow it chose last, 0 before the first.
-    pause: u64,
+    /// Twice this many steps without a blow, and it turns to the next who hits it
+    /// ([`patience`]); 0 before it has chosen its first blow.
+    patience: u64,
     /// The step until which it does nothing after a blow.
     busy_until: u64,
     /// The step of the last blow between the two, or when it got this target.
@@ -108,7 +109,7 @@ impl Fight {
             place: None,
             second: None,
             next: None,
-            pause: 0,
+            patience: 0,
             busy_until: 0,
             since,
             runs: true,
@@ -241,9 +242,9 @@ fn called(world: &World, by: u32, uid: u32) -> Vec<u32> {
 /// The character or pet `by` threatens monster `uid` with `threat`. The first to do so is
 /// its target, the next one its second, and nobody else counts. The second becomes the
 /// target when he threatens it more, or when there was no blow between the monster and its
-/// target for twice its pause, and so at once before it has chosen its first; a third does
-/// when he stands nearer, and either when the monster cannot attack its target any more. The
-/// old target is the second then [F OpenVSRO, e404152d5].
+/// target for twice its [`patience`], and so at once before it has chosen its first; a third
+/// does when he stands nearer, and either when the monster cannot attack its target any more.
+/// The old target is the second then [F OpenVSRO, e404152d5].
 fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
     let now = world.steps();
     let Some(&(mut fight)) = world.state::<Fights>().of.get(&uid) else {
@@ -263,7 +264,7 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
             uid: by,
             threat: before + threat,
         };
-        let idle = now >= fight.since + 2 * fight.pause;
+        let idle = now >= fight.since + 2 * fight.patience;
         if old.is_none() || idle || second.threat > fight.target.threat {
             fight.second = Some(fight.target);
             fight.target = second;
@@ -281,6 +282,13 @@ fn threaten(world: &mut World, by: u32, uid: u32, threat: f32) {
         fight.since = now;
     }
     world.state_mut::<Fights>().set(uid, Some(fight));
+}
+
+/// The delay of `skill` in steps, and a lot of up to a fifth of it more (0.5 s at least, 2 s at
+/// most) [F OpenVSRO, e404152d5].
+fn patience(world: &mut World, skill: &AttackSkill) -> u64 {
+    let delay = skill.cast.reuse_ms;
+    steps(delay) + world.chance().u64(0..=steps((delay / 5).clamp(500, 2000)))
 }
 
 /// Monster `uid` fights no more.
@@ -418,9 +426,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
     let gap = span(here, there);
     if fight.next.is_none() {
         fight.next = special::choose(world, uid, gap - radii);
-        fight.pause = fight
-            .next
-            .map_or(0, |skill| combat::pause(world, &skill, pace));
+        fight.patience = fight.next.map_or(0, |skill| patience(world, &skill));
     }
     let Some(skill) = fight.next else {
         // A monster without an attack stands and takes it.
@@ -454,7 +460,7 @@ pub(super) fn decide(world: &mut World, uid: u32) {
             combat::strike(world, uid, fight.target.uid, skill);
         }
         raid::struck(world, uid);
-        fight.busy_until = now + fight.pause;
+        fight.busy_until = now + combat::pause(world, &skill, pace);
         fight.since = now;
         fight.next = None;
     } else {
