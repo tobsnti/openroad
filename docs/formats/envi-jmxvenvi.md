@@ -99,11 +99,11 @@ both lighting models — `EnvironmentSettings.enabled` only switches the ambient
 | FogNearPlane / FogFarPlane | `DistanceFog` falloff. All FloatGraphs in this format are normalized to [-1, 1]; the fog planes are fractions of a view range (long clear noons, short fogged nights), mapped in `envi_fog_range`, stretched by `EnvironmentSettings::fog_distance_scale` (default 1.5 — the raw mapping reads short vs the original client), with the terrain streaming end as a hard ceiling |
 | SkyTopColor / SkyBottomColor | Sky gradient (zenith/horizon) in `SkyGradientMaterial`; the bottom color also feeds the HQ water reflection tint |
 | WaterColor | HQ water material base color |
-| Graph4 → CloudColor *(inferred)* | Cloud layer tint — white at noon, warm at dawn/dusk, dark navy at night, near-black in dungeon profiles |
-| Graph10 / Graph11 → CloudNearAlpha / CloudFarAlpha *(inferred)* | Per-layer cloud opacity: Graph10 (authoring default 0.5) varies with daylight — the cloud1.ddj layer; Graph11 (default 0.9) hovers near 1.0 — the cloud99.ddj layer |
+| Graph4 → CloudColor *(inferred)* | Tint of the cloud layer (cloud1.ddj) [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58690-58692] — white at noon, warm at dawn/dusk, dark navy at night, near-black in dungeon profiles |
+| Graph10 / Graph11 | Unused. Not cloud opacities, as once inferred: G10 < G11 in all 2940 samples (60 profiles, 49 times a day), as for a fog start and end [F sro-remake-browser, 098ca2fba: docs/TERRAIN.md:289-296] |
 | Graph15 → NightIntensity *(inferred)* | +1 at midnight, -1 at noon in every outdoor profile — star/night-sky factor. Drives the procedural star field in `sky_gradient.wesl` (the archives ship no star texture) |
 | TerrainShadowColor | Unused — would tint terrain in shadow; needs terrain shadow rendering to be meaningful |
-| Graph12 | Still unknown: oscillates between -1 and 1 with many keys, no day-cycle correlation (gentle in towns, wild in some wilderness profiles) — possibly wind / cloud-scroll modulation |
+| Graph12 | Opacity of the cloud layer, as (v + 1) / 2 [F OpenSRO, e34d6276a: docs/WORLD_ISSUES.md:58690-58692]; many keys between -1 and 1, no day-cycle correlation (gentle in towns, wild in some wilderness profiles) |
 
 Field names marked *(inferred)* have no official/community documentation (SilkroadDoc and JMX-File-Editor both leave them numbered); they were identified empirically from the graph shapes across all 60 profiles of a v1.188 client (see the `environment_graphs.txt` startup dump).
 ## Corpus verification (openroad, 2026-08-12)
@@ -120,7 +120,7 @@ graphs is unsupported.
   value lies inside [−1,1], every ColorGraph channel inside [0,1], and every time
   key inside [0,1], across all 960 graphs.
 - Key counts per graph range 2..23 (ObjectAmbientColor is the busiest); modal 5
-  for colours, 3 for TerrainShadow/CloudFarAlpha, 6 for FogNearPlane, 9 for the
+  for colours, 3 for TerrainShadow/Graph11, 6 for FogNearPlane, 9 for the
   inferred NightIntensity. `TerrainShadowColor` spans only 0…0.278 — always a
   dark tint.
 - `Environment` tree: **78 nodes, depths {0:1, 1:17, 2:60}**, byte-exact to EOF.
