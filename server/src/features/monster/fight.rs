@@ -117,7 +117,8 @@ impl Fight {
     }
 }
 
-/// A character or a pet that the monster fights, and how much he hurt it.
+/// A character, a pet or, with one of both confused, a monster that the monster fights, and how
+/// much he hurt it.
 #[derive(Clone, Copy)]
 struct Foe {
     uid: u32,
@@ -306,7 +307,8 @@ pub(super) fn fights(world: &World, uid: u32) -> bool {
 /// itself, looks around at this turn and fewer than [`MOST`] are after that one, which a
 /// relentless one does not mind. A buff may hide both from it while it looks
 /// ([`Boosts::unseen_by`]). A robber looks at each turn for its prey alone ([`preys`]),
-/// however many are after that.
+/// however many are after that. Any that is confused goes for the nearest monster
+/// ([`combat::confused`]).
 ///
 /// [`Boosts::unseen_by`]: crate::boosts::Boosts::unseen_by
 pub(super) fn sees(
@@ -317,8 +319,9 @@ pub(super) fn sees(
 ) -> Option<u32> {
     let (now, side) = (world.steps(), monster.data.side);
     let looks = side.is_some() || (now / AI_STEPS + u64::from(uid)) % LOOKS == 0;
-    let tactics = monster.tactics;
-    if !looks || !tactics.aggressive || monster.hp == 0 || monster.new_until > now {
+    let (tactics, confused) = (monster.tactics, combat::confused(world, uid).is_some());
+    let goes = tactics.aggressive || confused;
+    if !looks || !goes || monster.hp == 0 || monster.new_until > now {
         return None;
     }
     if world.in_match(uid) == Some(false) {
@@ -333,8 +336,16 @@ pub(super) fn sees(
     }
     let sight = sight.min(leash(here, home, tactics));
     let near = sight::around(monster.position, sight);
-    let near = near.flat_map(|square| characters_in(characters, square));
-    let gaps = near.filter_map(|foe| {
+    let near: Vec<u32> = if confused {
+        let placed = near.flat_map(|square| world.placed_in(square)).copied();
+        let is_monster = |uid| world.monster(uid).is_some_and(|m| m.structure.is_none());
+        let others = placed.filter(|other| *other != uid && is_monster(*other));
+        others.collect()
+    } else {
+        let characters = near.flat_map(|square| characters_in(characters, square));
+        characters.collect()
+    };
+    let gaps = near.into_iter().filter_map(|foe| {
         let at = combat::exposed(world, uid, foe)?.0;
         on_one_floor(at, monster.position).then_some((span(here, in_world(at)), foe))
     });
@@ -343,11 +354,11 @@ pub(super) fn sees(
         let boosts = world.boosts(owner);
         boosts.unseen_by(monster.data.rarity, monster.data.level)
     };
-    let wanted = |foe: u32| side.is_none_or(|side| preys(world, side, foe));
+    let wanted = |foe: u32| confused || side.is_none_or(|side| preys(world, side, foe));
     let seen = gaps.filter(|(gap, foe)| *gap <= sight && wanted(*foe) && !hidden(*foe));
     let (_, foe) = seen.min_by(|a, b| a.0.total_cmp(&b.0))?;
     let hunting = world.state::<Fights>().hunting(foe).count();
-    (hunting < MOST || side.is_some() || tactics.relentless).then_some(foe)
+    (hunting < MOST || side.is_some() || tactics.relentless || confused).then_some(foe)
 }
 
 /// Whether a robber on the side of `side` goes for the character or pet `foe` of itself
@@ -391,12 +402,18 @@ pub(super) fn open(world: &mut World, uid: u32, foe: u32) {
     decide(world, uid);
 }
 
-/// The turn of monster `uid`, which fights.
+/// The turn of monster `uid`, which fights. If it was confused since the last blow, it lets go of
+/// a character or a pet.
 pub(super) fn decide(world: &mut World, uid: u32) {
     let fight = world.state::<Fights>().of.get(&uid).copied();
     let Some((mut fight, monster)) = fight.zip(world.monster(uid)) else {
         return;
     };
+    let confused = combat::confused(world, uid);
+    let before = confused.is_some_and(|(since, _)| since >= fight.since);
+    if before && world.monster(fight.target.uid).is_none() {
+        return let_go(world, uid);
+    }
     if monster.data.side.is_some() {
         fight.target.uid = nearer(world, uid, monster.position, fight.target.uid);
     }

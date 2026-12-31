@@ -14,7 +14,7 @@ use super::skill::cast;
 use crate::features::testing::fight::{against, attack, lair, learn, learn_for, MANGNYANG};
 use crate::features::testing::{record, send, steps, teleport, wire, REGION};
 use crate::refdata::{AttackSkill, Cure};
-use crate::store::Character;
+use crate::store::{Character, Position};
 use crate::values::{self, heal, maxima};
 use crate::walk::{in_world, Point};
 use crate::world::World;
@@ -29,6 +29,8 @@ const FEAR: &str = "10553 668 1 2 834 1500 20000 0 0 fe 10000 100 2 tant 155";
 const MYOPIA: &str = "10994 701 1 2 0 500 5000 0 0 my 30000 100 3 50 tant 244";
 /// SKILL_EU_WARLOCK_CONFUSIONA_HEAL_A_01.
 const PANIC: &str = "11135 715 1 2 0 500 5000 0 0 cshp 15000 100 3 0 50 0 tant 244";
+/// SKILL_EU_BARD_FORGETA_TARGET_A_01.
+const CONFUSION: &str = "11358 738 1 2 0 2000 40000 0 0 ca 30000 100 3";
 /// SKILL_EU_WIZARD_COLDA_MANADRY_A_01.
 const COMBUSTION: &str = "10153 650 1 2 0 1500 15000 0 0 csmp 30000 100 2 50 50 5 tant 155";
 
@@ -304,4 +306,48 @@ fn a_bomb_goes_off_when_its_time_is_up() {
     cure(&mut world, b, &all);
     steps(&mut world, 90);
     assert!(bursts(&mut world).is_empty());
+}
+
+/// A Mangnyang that is confused lets go of the hero and goes for the next one. That strikes back
+/// until the first is confused no more. What the first deals counts for the hero, what the other
+/// one does for nobody. A champion is not to be confused [F OpenVSRO, e404152d5].
+#[test]
+fn a_confused_monster_goes_for_another_one() {
+    let mut refdata = lair(MANGNYANG, "0");
+    let skill = learn_for(&mut refdata, CONFUSION, &[(21, "150"), (22, "1")]);
+    let hero = Character {
+        skills: vec![skill],
+        ..novice()
+    };
+    let (mut world, session, hero, mob) = against(refdata, hero);
+    let (ref_id, at) = world.monster(mob).map(|m| (m.ref_id, m.position)).unwrap();
+    let there = Position {
+        x: at.x + 40.0,
+        ..at
+    };
+    let other = world.place_monster(ref_id, there).unwrap();
+    let foes = |world: &World| [mob, other].map(|uid| world.foe_of(uid));
+    let hurt_by = |world: &World, uid| {
+        let all = world.monster(uid).unwrap().hurt_by.iter();
+        all.map(|(by, _)| *by).collect::<Vec<_>>()
+    };
+    for uid in [mob, other] {
+        let monster = world.monster_mut(uid).unwrap();
+        (monster.hp, monster.tactics.sight) = (99_999, 100.0);
+    }
+    world.monster_mut(mob).unwrap().data.rarity = 1;
+    assert_eq!(refused(&mut world, session, cast(skill, mob)), Some(0x3033));
+    world.monster_mut(mob).unwrap().data.rarity = 0;
+
+    world.hurt(hero, mob, 10);
+    assert_eq!(foes(&world), [Some(hero), None]);
+    assert_eq!(refused(&mut world, session, cast(skill, mob)), None);
+    steps(&mut world, 600);
+    assert_eq!(foes(&world), [Some(other), Some(mob)]);
+    assert_eq!(
+        (hurt_by(&world, other), hurt_by(&world, mob)),
+        (vec![hero], vec![0])
+    );
+    steps(&mut world, 400);
+    assert_eq!(foes(&world), [None, None]);
 }

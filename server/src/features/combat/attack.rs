@@ -653,8 +653,9 @@ fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack)
     let barred = || match &buff {
         Some(buff) => buff::barred(world, uid, buff, attack.target?),
         None => {
-            let skill = resolve(world, uid, attack.skill)?;
-            buff::refused(world, uid, &skill, attack.target?)
+            let (skill, target) = (resolve(world, uid, attack.skill)?, attack.target?);
+            let refused = buff::refused(world, uid, &skill, target);
+            refused.or_else(|| ailment::refused(world, skill.cast.skill, target))
         }
     };
     refusal.or_else(barred)
@@ -1175,13 +1176,17 @@ pub(super) fn landed(world: &mut World, uid: u32, skill: &AttackSkill, tolls: Ve
 
 /// Monster `uid` lost what `toll` dealt by `source`, which counts for the character `by`,
 /// or whose companion that is, and is threatened with it, by a burn too, unlike in the
-/// original [F OpenVSRO, e404152d5]: who has the monster selected is told its HP
+/// original [F OpenVSRO, e404152d5]. What another monster deals it counts for who confused that
+/// ([`ailment::confused`]), if somebody did. Who has the monster selected is told its HP
 /// ([`tell_hp`]), who sees it its death (0x30BF) if it died of it, and the modules either
 /// way. A structure is threatened by nobody, and does not die: what becomes of it says
 /// [`World::structure_struck`].
 pub(super) fn lost(world: &mut World, by: u32, uid: u32, toll: &Toll, source: u16) {
     tell_hp(world, uid, source);
-    let master = world.master(by);
+    let master = match world.monster(by) {
+        Some(_) => ailment::confused(world, by).map_or(0, |(_, by)| by),
+        None => world.master(by),
+    };
     let monster = world.monster_mut(uid).expect("it is there to lose HP");
     monster.hurt(master, toll.dealt);
     if monster.structure.is_some() {
