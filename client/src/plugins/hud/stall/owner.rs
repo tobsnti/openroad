@@ -32,6 +32,7 @@ use packets::agent::stall::{
 use packets::agent::stall_network::stall_network_entry;
 
 use crate::core::chat::{Case, ChatCommand, ChatCommandUsed};
+use crate::core::hands::Hands;
 use crate::net::out::NetOut;
 use crate::plugins::capes::OutfitChange;
 use crate::plugins::error_text::Refusal;
@@ -105,11 +106,13 @@ const CHANGING: u16 = 0x1834;
 pub struct MayOpen<'w, 's> {
     player: Query<'w, 's, (Has<WornSuit>, Has<OutfitChange>), With<Player>>,
     alchemy: Res<'w, AlchemyState>,
+    hands: Option<Res<'w, Hands>>,
     refusals: MessageWriter<'w, Refusal>,
 }
 
 impl MayOpen<'_, '_> {
-    /// Whether the player may be asked for a title; if it may not, it is told why.
+    /// Whether the player may be asked for a title; if it may not, it is told why. Only of its
+    /// busy hands the original says nothing.
     fn ask(&mut self) -> bool {
         let (suit, changes) = self.player.single().unwrap_or_default();
         let refused = if suit {
@@ -119,7 +122,7 @@ impl MayOpen<'_, '_> {
         } else if changes {
             Refusal::ItemOperation(CHANGING)
         } else {
-            return true;
+            return self.hands.as_deref().is_none_or(Hands::are_free);
         };
         self.refusals.write(refused);
         false

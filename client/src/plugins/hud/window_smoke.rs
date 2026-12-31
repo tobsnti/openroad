@@ -73,8 +73,10 @@ use super::quest_reward::QuestRewardState;
 use super::quest_reward_confirm::QuestRewardConfirmState;
 use super::scale::{hud_scale, text_px};
 use super::stall::model::{StallState, StallTradingState};
+use super::stall::owner::OpenStallCommand;
 use super::stall::stock::{StockModal, StockTarget};
-use super::stall_network::model::StallNetwork;
+use super::stall::wording::StallWording;
+use super::stall_network::model::{StallNetwork, ToggleStallNetwork};
 use super::storage::model::{StorageSession, StorageState};
 use super::store::model::{RepairConfirm, RepairOp, RepairPrompt, StoreSession, StoreState};
 use super::store::ui::RepairConfirmRoot;
@@ -103,6 +105,7 @@ use crate::plugins::cos::{pet::PetCommand, ActiveCosList, CosCommand, CosStatus,
 use crate::plugins::cursor::interactions::entity_select::{HoveredEntity, SelectedEntity};
 use crate::plugins::cursor::interactions::npcs::TalkStarted;
 use crate::plugins::cursor::pointer_over_ui;
+use crate::plugins::error_text::{refusals_told, Refusal};
 use crate::plugins::gm::GmState;
 use crate::plugins::nav::ring::Ring;
 use crate::plugins::net::entities::{NetworkId, RemoteEntity};
@@ -997,6 +1000,39 @@ fn the_hands_are_busy_from_its_begin_to_its_end() {
         end(app.world_mut());
         assert!(free_after_a_while(&mut app), "{what} holds them on");
         assert_eq!(carried_out(&mut app), (true, true), "{what}");
+    }
+}
+
+/// Nor does a stall, the stall network or the alchemy window open.
+#[test]
+fn busy_hands_open_nothing_else() {
+    for (what, begin, end) in HOLDS {
+        if ["stall network", "alchemy"].contains(&what) {
+            // They would close.
+            continue;
+        }
+        let mut app = hud_app();
+        let opened = |app: &mut App| {
+            app.world_mut().write_message(ToggleStallNetwork);
+            key(app, KeyCode::KeyY, ButtonState::Pressed);
+            let told = refusals_told(app);
+            key(app, KeyCode::KeyY, ButtonState::Released);
+            let alchemy = std::mem::take(&mut app.world_mut().resource_mut::<AlchemyState>().open);
+            free_after_a_while(app);
+            let title = None;
+            app.world_mut().write_message(OpenStallCommand { title });
+            app.update();
+            let asks = app.world().resource::<StallWording>().0.is_some();
+            (told, alchemy, asks)
+        };
+        begin(app.world_mut());
+        app.update();
+        assert_eq!(opened(&mut app), (Vec::new(), false, false), "{what}");
+        end(app.world_mut());
+        assert!(free_after_a_while(&mut app), "{what} holds them on");
+        // The network opens in a town alone, and says so.
+        let not_in_a_town = vec![Refusal::Stall(0x3C49)];
+        assert_eq!(opened(&mut app), (not_in_a_town, true, true), "{what}");
     }
 }
 

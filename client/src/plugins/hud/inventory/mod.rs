@@ -110,6 +110,7 @@ impl Plugin for InventoryPlugin {
                         model::run_times.run_if(on_timer(Duration::from_secs(1))),
                         paperdoll::turn_paperdoll,
                         wear::flash_repaired,
+                        wear::wear_from_quickslot,
                         split::sync_split_modal,
                         split::watch_split_modal,
                     ),

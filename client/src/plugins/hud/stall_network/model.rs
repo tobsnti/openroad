@@ -10,10 +10,10 @@ use packets::agent::stall_network::{
 };
 
 use super::ui::Column;
+use crate::core::hands::Hands;
 use crate::net::out::NetOut;
 use crate::plugins::error_text::Refusal;
 use crate::plugins::hud::market_search::{Inquiry, Search, Step};
-use crate::plugins::hud::stall::model::StallState;
 use crate::plugins::hud::stall::net::take_home;
 use crate::plugins::net::inventory::Inventory;
 use crate::plugins::player::Player;
@@ -66,7 +66,7 @@ impl StallNetwork {
 /// `[F OpenVSRO, e404152d5: CGInterface::ToggleStallNetworkWnd]`
 pub fn toggle(
     mut toggles: MessageReader<ToggleStallNetwork>,
-    stall: Res<StallState>,
+    hands: Option<Res<Hands>>,
     place: PlayerPlace,
     mut state: ResMut<StallNetwork>,
     mut refusals: MessageWriter<Refusal>,
@@ -74,7 +74,7 @@ pub fn toggle(
     for _ in toggles.read() {
         if state.open {
             state.open = false;
-        } else if stall.open {
+        } else if !hands.as_deref().is_none_or(Hands::are_free) {
             continue;
         } else if place.in_a_town() {
             state.open = true;

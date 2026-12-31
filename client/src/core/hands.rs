@@ -3,7 +3,8 @@
 //! The original asks one question before each of these, and an open trade, stall, service of
 //! an NPC, alchemy window or a gathering answers it with no [F OpenVSRO, e404152d5]. Here the
 //! feature that keeps the hands busy says while what ([`HandsAppExt::hold_hands_while`]), and
-//! whoever acts asks [`hands_are_free`]; neither knows the other.
+//! whoever acts asks [`hands_are_free`]; neither knows the other. What keeps the hands busy
+//! asks it too before it opens.
 //!
 //! The answer is worked out anew each frame from what the features say. So nothing has to
 //! let go, and nothing can forget to.
@@ -13,6 +14,12 @@ use bevy::prelude::*;
 #[derive(Resource, Default)]
 pub struct Hands {
     busy: bool,
+}
+
+impl Hands {
+    pub fn are_free(&self) -> bool {
+        !self.busy
+    }
 }
 
 pub trait HandsAppExt {
@@ -40,7 +47,7 @@ fn hold(mut hands: ResMut<Hands>) {
 /// Condition of the systems that act for the player. Where no feature holds the hands, as in
 /// an app without a HUD, they are free.
 pub fn hands_are_free(hands: Option<Res<Hands>>) -> bool {
-    hands.is_none_or(|hands| !hands.busy)
+    hands.as_deref().is_none_or(Hands::are_free)
 }
 
 #[cfg(test)]
