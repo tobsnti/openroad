@@ -17,6 +17,8 @@ use crate::plugins::camera::{
     CinematicCamera, CinematicCamera2,
 };
 use crate::plugins::config::ClientConfig;
+use crate::plugins::cursor::pointer_over_ui;
+use crate::plugins::hud::focus::FocusSystems;
 use crate::plugins::hud::inventory::paperdoll::tag_meshes;
 use crate::plugins::map::terrain::Terrain;
 use crate::plugins::net::gateway::shard_list::ShardList;
@@ -251,7 +253,7 @@ impl Plugin for IntroV2ScenePlugin {
                     character_select::enable_mesh_picking_camera,
                     character_select::reset_join_state,
                     character_select::start_camera_animation,
-                    fade::brighten::<128>,
+                    fade::brighten::<128, 500>,
                     character_select::request_character_list,
                     character_select::open_char_buttons,
                     region_select::spawn_select_title,
@@ -410,7 +412,20 @@ impl Plugin for IntroV2ScenePlugin {
             )
             .add_systems(
                 Update,
-                (camera_flight::fly_camera, region_select::tick_loading_cut)
+                (
+                    (
+                        pointer_over_ui
+                            .pipe(region_select::skip_flight)
+                            .run_if(any_with_component::<camera_flight::CameraFlight>)
+                            // a box in front has the keys first
+                            .after(FocusSystems::Confirm)
+                            .after(FocusSystems::Close)
+                            .before(region_select::land),
+                        camera_flight::fly_camera,
+                    )
+                        .chain(),
+                    region_select::tick_loading_cut,
+                )
                     .run_if(in_state(SceneState::IntroV2)),
             )
             .add_systems(

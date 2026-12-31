@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use bevy::ui::Overflow;
 use bevy::ui_widgets::Activate;
 use sro_ui::fade::FadeTo;
+use sro_ui::focus::{EnterConsumed, EscConsumed, FocusKeys};
 use sro_ui::screen::UiScreen;
 
 use crate::assets::char_select_scene::{backwards, FlightKey, StageIdol, StageModel};
@@ -48,7 +49,7 @@ use crate::scenes::intro_v2::character_create::{
 use crate::scenes::loading_screen::spawn_loading_surface;
 
 use super::assets::IntroV2Assets;
-use super::camera_flight::LobbyCamera;
+use super::camera_flight::{CameraFlight, LobbyCamera};
 use super::character_select::CharSelectControls;
 use super::chrome::InfoTextV2Update;
 use super::fade::{brighten, FadeToBlack};
@@ -371,6 +372,50 @@ fn fade_all(
     for (root, is_title) in roots {
         let secs = [CONTROL_FADE_SECS, flight_secs][usize::from(is_title)];
         commands.entity(root).insert(FadeTo { shown, secs });
+    }
+}
+
+/// Enter, Escape or a click brings the camera to the end of its way. Whatever runs
+/// beside it is brought there too, so all stands as after the whole flight. Before
+/// the lineup a click already picks a figure, so only the keys do it there.
+pub fn skip_flight(
+    In(over_ui): In<bool>,
+    keys: FocusKeys,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut escape: ResMut<EscConsumed>,
+    mut enter: ResMut<EnterConsumed>,
+    mut camera: Single<&mut CameraFlight, With<CinematicCamera2>>,
+    board: Option<ResMut<BoardFlight>>,
+    mut fades: Query<
+        &mut FadeTo,
+        Or<(
+            With<RegionSelectRoot>,
+            With<SelectTitle>,
+            With<CharSelectControls>,
+        )>,
+    >,
+    mut commands: Commands,
+) {
+    if !camera.under_way() {
+        return;
+    }
+    let clicked = board.is_some() && !over_ui && buttons.just_pressed(MouseButton::Left);
+    let pressed = (keys.esc() && escape.claim()) || (keys.enter() && enter.claim());
+    if !clicked && !pressed {
+        return;
+    }
+    camera.skip();
+    let Some(mut board) = board else {
+        return;
+    };
+    let end = board.timer.duration();
+    board.timer.set_elapsed(end);
+    for mut fade in &mut fades {
+        fade.secs = 0.0;
+    }
+    if board.then == Some(IntroV2State::CharacterCreate) {
+        // the dark half of the fade is over
+        commands.run_system_cached(brighten::<255, 1000>);
     }
 }
 
@@ -790,7 +835,7 @@ pub fn tick_loading_cut(
             );
         }
         commands.entity(entity).despawn();
-        commands.run_system_cached(brighten::<255>);
+        commands.run_system_cached(brighten::<255, 500>);
     }
 }
 
@@ -821,6 +866,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
+    use crate::assets::char_select_scene::CameraShot;
     use crate::assets::textdata::characterdata::{CharacterData, CharacterDataRow};
     use crate::plugins::map::terrain::{Terrain, TerrainId};
     use crate::scenes::loading_screen::DesignFit;
@@ -846,6 +892,86 @@ mod tests {
 
         let mut fits = world.query::<&DesignFit>();
         assert!(fits.iter(world).any(|fit| *fit == DesignFit::COVER));
+    }
+
+    /// Skipped on its second frame, the way home ends as after all its seconds;
+    /// the press that sent it off does not skip it.
+    #[test]
+    fn a_skipped_flight_ends_like_a_whole_one() {
+        let shot = |x: f32| CameraShot {
+            point: Vec3::X * x,
+            pitch: 0.2,
+            yaw: 1.0,
+            distance: 30.0,
+        };
+        let end = |skipped: bool| {
+            let mut app = App::new();
+            app.add_plugins(sro_ui::fade::FadePlugin)
+                .init_resource::<Time>()
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<EscConsumed>()
+                .init_resource::<EnterConsumed>()
+                .init_resource::<NextState<IntroV2State>>()
+                .add_systems(
+                    Update,
+                    (
+                        (|| false).pipe(skip_flight),
+                        crate::scenes::intro_v2::camera_flight::fly_camera,
+                        land,
+                    )
+                        .chain()
+                        .run_if(any_with_component::<CameraFlight>),
+                );
+            let world = app.world_mut();
+            let eye = world
+                .spawn((CinematicCamera2, Transform::default(), shot(0.0)))
+                .id();
+            let title = world.spawn((SelectTitle, Node::default())).id();
+            world
+                .run_system_once(move |mut commands: Commands, mut camera: LobbyCamera| {
+                    let keys = [(0.0, shot(0.0)), (5.0, shot(9.0))];
+                    let keys = keys.map(|(secs, shot)| FlightKey { secs, shot });
+                    let then = Some(IntroV2State::CharacterList);
+                    fly(&mut commands, &mut camera, keys.into(), 0.0, then);
+                    fade_all(&mut commands, [(title, true)].into_iter(), false, 5.0);
+                })
+                .unwrap();
+            let pass = |app: &mut App, secs: f32| {
+                let mut time = app.world_mut().resource_mut::<Time>();
+                time.advance_by(Duration::from_secs_f32(secs));
+                app.update();
+            };
+            let press = |app: &mut App| {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.reset_all();
+                keys.press(KeyCode::Enter);
+            };
+            press(&mut app);
+            pass(&mut app, 0.1);
+            assert!(app.world().get::<CameraFlight>(eye).is_some());
+            if skipped {
+                press(&mut app);
+                pass(&mut app, 0.1);
+            } else {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .reset_all();
+                pass(&mut app, 5.0);
+            }
+            let world = app.world();
+            assert!(world.get::<CameraFlight>(eye).is_none());
+            assert!(matches!(
+                world.resource::<NextState<IntroV2State>>(),
+                NextState::Pending(IntroV2State::CharacterList)
+            ));
+            (
+                *world.get::<CameraShot>(eye).unwrap(),
+                *world.get::<Visibility>(title).unwrap(),
+            )
+        };
+        assert_eq!(end(true), end(false));
+        assert_eq!(end(true), (shot(9.0), Visibility::Hidden));
     }
 
     /// The regions left behind are done, and the time is up: still it waits for the
