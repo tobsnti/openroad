@@ -13,7 +13,6 @@ use packets::agent::ingame::CharacterDied;
 use packets::Packet;
 
 use crate::features::combat::api::rise_at;
-use crate::features::party::api as party;
 use crate::features::travel::api as travel;
 use crate::layer::Layer;
 use crate::registrar::Registrar;
@@ -91,7 +90,7 @@ pub(crate) fn gather(world: &mut World, layer: Layer, parties: bool) {
             continue;
         };
         if !parties {
-            party::leave(world, uid);
+            world.drafted(uid);
         }
         let gate = gate(world, layer, side);
         travel::start_teleport(world, uid, gate);

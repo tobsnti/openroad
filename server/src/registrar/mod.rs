@@ -93,6 +93,7 @@ pub struct Registrar {
     npcs: Vec<fn(&mut World, u32)>,
     rises: Vec<fn(&mut World, u32, u8)>,
     suits: Vec<fn(&mut World, u32)>,
+    drafts: Vec<Hook>,
     shrine_quests: Vec<fn(&mut World, u32)>,
     shrine_points: Vec<fn(&mut World, u32, Shrine, u32)>,
     berserk_levels: Vec<fn(&mut World, u32, u8)>,
@@ -137,6 +138,7 @@ pub struct Registrar {
     hang_up: Option<fn(&mut World, u32)>,
     suit_bars: Vec<fn(&World, u32) -> Option<u16>>,
     gate_bars: Vec<fn(&World, u32, &TeleportInfo) -> Option<u16>>,
+    match_bars: Vec<fn(&World, u32) -> bool>,
     passages: Vec<fn(&World, u32, u32) -> Option<Passage>>,
     login_bars: Vec<fn(&World, AccountId) -> Option<BanInfo>>,
     /// By the type of the request, the [`RequestBar`]s of it.
@@ -386,6 +388,7 @@ pub struct KillBonus {
 pub enum Group {
     Guild,
     Academy,
+    Party,
 }
 
 /// What a module has said of the use of an item.
@@ -778,6 +781,12 @@ impl Registrar {
         self.suits.push(hook);
     }
 
+    /// Calls `hook` with the unique id of a character that is about to come into a match in a
+    /// team that was drawn for it. That takes the place of the party it is in.
+    pub fn on_draft(&mut self, hook: fn(&mut World, uid: u32)) {
+        self.drafts.push(hook);
+    }
+
     /// Calls `hook` with the unique id of a character that took a quest which gives points for
     /// a shrine, or has it no more. Its client was told.
     pub fn on_shrine_quest(&mut self, hook: fn(&mut World, uid: u32)) {
@@ -986,6 +995,12 @@ impl Registrar {
     /// `to`, if none may: the code its request is refused with.
     pub fn bars_gate(&mut self, barred: fn(&World, uid: u32, to: &TeleportInfo) -> Option<u16>) {
         self.gate_bars.push(barred);
+    }
+
+    /// `barred` says whether something that the character `uid` is at keeps it from coming into
+    /// a match. It is told that it is busy.
+    pub fn bars_match(&mut self, barred: fn(&World, uid: u32) -> bool) {
+        self.match_bars.push(barred);
     }
 
     /// `passage` says where the gate `gate`, a gate building that the module put up with
@@ -1270,7 +1285,7 @@ impl Registrar {
 
     /// Says what a character, given by its id in the store, is in `group`: 0 nothing, 1 one
     /// of its members, 2 who leads it. The lobby's list has it for the client (0xB007), and
-    /// the lobby deletes nobody who is in a group.
+    /// the lobby deletes nobody who is in a guild or an academy.
     pub fn member_class(&mut self, group: Group, class: fn(&World, character: u32) -> u8) {
         let other = self.member_classes.insert(group, class);
         assert!(other.is_none(), "two modules have the group {group:?}");
@@ -1598,6 +1613,14 @@ impl World {
         }
     }
 
+    /// Tells the modules that the character `uid` is about to come into a match in a team that
+    /// was drawn for it ([`Registrar::on_draft`]).
+    pub(crate) fn drafted(&mut self, uid: u32) {
+        for hook in &self.registrar().drafts {
+            hook(self, uid);
+        }
+    }
+
     /// Tells the modules that the character `uid` took a quest for a shrine, or has it no more
     /// ([`Registrar::on_shrine_quest`]).
     pub(crate) fn changed_shrine_quest(&mut self, uid: u32) {
@@ -1818,6 +1841,14 @@ impl World {
         let registrar = self.registrar();
         let mut bars = registrar.gate_bars.iter();
         bars.find_map(|barred| barred(self, uid, to))
+    }
+
+    /// Whether the character `uid` may not come into a match now, because a module minds
+    /// ([`Registrar::bars_match`]).
+    pub(crate) fn match_barred(&self, uid: u32) -> bool {
+        let registrar = self.registrar();
+        let mut bars = registrar.match_bars.iter();
+        bars.any(|barred| barred(self, uid))
     }
 
     /// Where the gate `gate` leads the character `uid`, if a module put it up
@@ -2127,7 +2158,7 @@ impl World {
     }
 
     /// What the character with this id in the store is in `group`
-    /// ([`Registrar::member_class`]). For the lobby.
+    /// ([`Registrar::member_class`]). For the lobby and the arena.
     pub(crate) fn member_class(&self, group: Group, character: u32) -> u8 {
         let class = self.registrar().member_classes.get(&group).copied();
         class.map_or(0, |class| class(self, character))

@@ -84,10 +84,9 @@ use packets::agent::quest::{QuestNotice, QUEST_FINISHED};
 /// `character_create.rs`, `character_select.rs`, `net.rs`, `region_select.rs`).
 ///
 /// The original raises `snd_window_open`, `snd_button_click` and `snd_error`
-/// from its pregame screens; `snd_window_close` only from in-game windows.
-/// `SND_WINDOW_CLOSE` is listed anyway because *our* shard window plays it on
-/// close (`server_select.rs`) — a deviation owned by that file, not a table
-/// gap.
+/// from its pregame screens, and `snd_window_close` from the warning of the
+/// character selection [F original client, 1.188]. *Our* shard window plays that
+/// one on close too (`server_select.rs`), a deviation owned by that file.
 pub const INTRO_FALLBACK_SOUNDS: [(&str, &str, &str); 4] = [
     ("UI", "SND_BUTTON_CLICK", "prim/snd/ui/uibutton_a.wav"),
     ("UI", "SND_WINDOW_OPEN", "prim/snd/ui/uiwinopen.wav"),

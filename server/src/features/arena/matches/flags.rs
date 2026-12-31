@@ -14,7 +14,6 @@ use packets::agent::ingame::{
 use packets::Packet;
 
 use super::fight::{inside, members, runs, side};
-use crate::features::buff::api as buff;
 use crate::features::combat::api::{break_off, held};
 use crate::features::movement::api::{approach, halt};
 use crate::layer::Layer;
@@ -73,8 +72,8 @@ pub(crate) struct Kit {
     pub(crate) poles: [[u32; 2]; 3],
     /// That of a flag on the ground.
     pub(crate) flag: u32,
-    /// The skill that is on who carries a flag.
-    pub(crate) skill: u32,
+    /// The buffs that are on who carries a flag ([`carried`]).
+    pub(crate) buffs: &'static [u32],
     /// The packet that tells the character `to` some news, if it is to hear them.
     pub(crate) tells: fn(News, to: u32) -> Option<Packet>,
 }
@@ -160,6 +159,18 @@ pub(crate) fn reaches(world: &mut World, uid: u32, npc: u32) -> bool {
     near
 }
 
+/// The buffs that are on the character `uid` for a flag that it carries. For
+/// [`Registrar::earned_buffs`].
+pub(crate) fn carried(world: &World, uid: u32) -> &'static [u32] {
+    carries(world, uid).map_or(&[], |its| its.kit.buffs)
+}
+
+/// The flags of the match in which the character `uid` carries one.
+fn carries(world: &World, uid: u32) -> Option<&Field> {
+    let mut fields = world.state::<Fields>().0.values();
+    fields.find(|its| its.carriers.contains_key(&uid))
+}
+
 fn field(world: &mut World, layer: Layer) -> &mut Field {
     let its = world.state_mut::<Fields>().0.get_mut(&layer);
     its.expect("the flags go as the match closes")
@@ -183,9 +194,7 @@ fn no_action(world: &World, uid: u32, request: &ObjectActionRequest) -> Option<V
         request,
         ObjectActionRequest::Execute(Attack(_) | CastSkill { .. })
     );
-    let mut fields = world.state::<Fields>().0.values();
-    let carries = fields.any(|its| its.carriers.contains_key(&uid));
-    (carries && fights || stands(world, uid)).then(|| {
+    (fights && carries(world, uid).is_some() || stands(world, uid)).then(|| {
         vec![
             Packet::ObjectActionUpdate(ObjectActionUpdate::Failure { error: CANNOT }),
             Packet::ObjectActionResponse(ObjectActionResponse::Ended { queue_len: 0 }),
@@ -300,7 +309,6 @@ fn does(world: &mut World, (layer, pole): (Layer, usize), uid: u32) {
         takes(world, layer, uid);
     } else if let Some(side) = side {
         field(world, layer).carriers.remove(&uid);
-        buff::cancel(world, uid, kit.skill, None);
         let by = shown_name(world, uid);
         tell(world, layer, |_| News::Placed {
             side,
@@ -313,12 +321,7 @@ fn does(world: &mut World, (layer, pole): (Layer, usize), uid: u32) {
 fn takes(world: &mut World, layer: Layer, uid: u32) {
     const LASTS: u64 = 60 * STEPS_PER_SECOND;
     let until = world.steps() + LASTS;
-    let its = field(world, layer);
-    its.carriers.insert(uid, until);
-    let skill = its.kit.skill;
-    if let Some(buff) = world.refdata().buff(skill) {
-        buff::give(world, uid, &buff, (uid, 100), None);
-    }
+    field(world, layer).carriers.insert(uid, until);
     let own = side(world, uid).map(|(_, side)| side);
     let by = shown_name(world, uid);
     tell(world, layer, |side| match own == Some(side) {
@@ -338,10 +341,9 @@ fn lets_go(world: &mut World, uid: u32) {
     for pole in &mut its.poles {
         pole.busy = pole.busy.filter(|(by, _)| *by != uid);
     }
-    let kit = its.kit;
+    let model = its.kit.flag;
     if its.carriers.remove(&uid).is_some() {
-        buff::cancel(world, uid, kit.skill, None);
-        let flag = world.add_npc(kit.flag, at);
+        let flag = world.add_npc(model, at);
         field(world, at.layer).fallen.push(flag);
         tell(world, at.layer, |_| News::Dropped);
     }

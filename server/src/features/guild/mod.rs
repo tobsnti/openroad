@@ -14,7 +14,6 @@
 //! Who goes for good waits for three days before the next guild ([`penalty`]).
 //! The guilds and the penalties outlive the server ([`tables`]).
 
-pub(crate) mod api;
 mod codes;
 mod crest;
 mod election;

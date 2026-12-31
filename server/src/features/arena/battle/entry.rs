@@ -5,9 +5,6 @@ use packets::agent::pet::CosKind;
 
 use super::rounds::{self, Entry};
 use super::{notify, uid_of};
-use crate::features::capes::api::is_caped;
-use crate::features::guild::api::is_at_war;
-use crate::features::party::api::leads;
 use crate::outfit::in_suit;
 use crate::placed::{options, ARENA};
 use crate::registrar::Group;
@@ -84,16 +81,16 @@ fn may_register(
     entry: &Entry,
 ) -> Result<(), ArenaNotice> {
     let c = &world.player(uid).ok_or(ArenaNotice::Busy)?.character;
-    let is_master = || world.member_class(Group::Guild, entry.by) == 2;
+    let leads = |group| world.member_class(group, entry.by) == 2;
     let refusal = if rounds::is_registered(world, entry.by) {
         ArenaNotice::AlreadyRegistered
     } else if c.max_level < LEVEL {
         ArenaNotice::LevelTooLow
     } else if !rounds::is_open(world, kind, entry.game) {
         ArenaNotice::Shut
-    } else if kind == ArenaKind::Party && !leads(world, uid) {
+    } else if kind == ArenaKind::Party && !leads(Group::Party) {
         ArenaNotice::NoLeader
-    } else if kind == ArenaKind::Guild && !is_master() {
+    } else if kind == ArenaKind::Guild && !leads(Group::Guild) {
         ArenaNotice::NoMaster
     } else if let Err(notice) = may_come(world, uid, kind) {
         notice
@@ -136,11 +133,8 @@ pub(crate) fn may_come(world: &World, uid: u32, kind: ArenaKind) -> Result<(), A
     let in_game = matches!(world.phase(player.session), Some(Phase::Game { .. }));
     let busy = player.dead
         || !in_game
-        || is_caped(world, uid)
         || TRADES.contains(&world.occupation(uid))
-        || world
-            .guild_of(uid)
-            .is_some_and(|guild| is_at_war(world, guild))
+        || world.match_barred(uid)
         || world.refdata().is_battlefield(region);
     let suited = in_suit(&player.character);
     let drives = || {

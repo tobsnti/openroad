@@ -3,9 +3,8 @@
 //!
 //! Idea: characters register for it one by one ([`rounds`]), and each match ([`game`]) has a
 //! copy of the cave until the round is over. Who meets whom and who may come at all is as in
-//! the Battle Arena, and how they fight as in any match ([`crate::features::matches`]).
+//! the Battle Arena, and how they fight as in any match ([`crate::features::arena::matches`]).
 
-pub(crate) mod api;
 mod game;
 mod rounds;
 #[cfg(test)]
@@ -14,10 +13,11 @@ mod tests;
 use packets::agent::flagwar::{FlagWarNotice, FlagWarUpdate};
 use packets::Packet;
 
+pub use self::rounds::{hurry, open};
 use crate::registrar::{Phases, Registrar};
 use crate::world::World;
 
-pub(crate) fn register(r: &mut Registrar) {
+pub(super) fn register(r: &mut Registrar) {
     rounds::register(r);
     game::register(r);
     r.handle(rounds::request, Phases::GAME);

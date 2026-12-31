@@ -7,13 +7,13 @@ use packets::agent::ingame::{CharacterDied, MovementRequest};
 use packets::Packet;
 
 use super::rounds::{hurry, open, Rounds};
+use crate::features::arena::matches::side;
 use crate::features::combat::api::slay;
-use crate::features::matches::api::side;
 use crate::features::testing::client::select;
 use crate::features::testing::fight::{self, armed, attack, died, learn_one, over, refused};
 use crate::features::testing::transport::{add_suits, SUITS};
 use crate::features::testing::{
-    arrive, character, frames, npc, npc_row, row, send, shard, steps, REGION,
+    arrive, character, frames, npc, npc_row, opcodes, row, send, shard, steps, REGION,
 };
 use crate::features::travel::api::start_teleport;
 use crate::gameworld::GameWorld;
@@ -299,6 +299,27 @@ fn the_team_that_has_the_flag_at_the_end_wins() {
     seconds(&mut world, 60);
     assert_eq!(told(&mut world, *ada), [FlagWarUpdate::Ends]);
     assert_eq!(home(&mut world, *ada), (REGION, 1));
+}
+
+/// Who carries a flag has the buff of that within a second, and loses it as soon without one.
+#[test]
+fn who_carries_a_flag_has_its_buff() {
+    let (mut world, [ours, _]) = two_against_two(refdata());
+    let (ada, _) = ours[0];
+    let buffs = |world: &mut World| {
+        let mut told = opcodes(&frames(world, ada));
+        told.retain(|opcode| [0xB0BD, 0xB072].contains(opcode));
+        told
+    };
+    seconds(&mut world, 10);
+    go(&mut world, ada, 992.0, -330.0);
+    click(&mut world, ada, FLAG);
+    seconds(&mut world, 6);
+    assert_eq!(buffs(&mut world), [0xB0BD]);
+    seconds(&mut world, 58);
+    assert_eq!(buffs(&mut world), [0; 0]);
+    seconds(&mut world, 2);
+    assert_eq!(buffs(&mut world), [0xB072]);
 }
 
 /// The flag lies where its carrier falls, and whoever clicks on it has it at once, but not for

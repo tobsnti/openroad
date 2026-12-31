@@ -20,7 +20,7 @@ pub(super) fn register(r: &mut Registrar) {
     r.timer(Stage::Timers, tick);
 }
 
-const PLAN: &str = include_str!("../../../data/arena_rounds.tsv");
+const PLAN: &str = include_str!("../../../../data/arena_rounds.tsv");
 
 pub(super) struct Rounds {
     /// Of each kind there is one at a time.

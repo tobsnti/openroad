@@ -43,6 +43,11 @@ impl Fading {
     }
 }
 
+/// On the root of a window with a fade of its own (`WindowSpec::FADE_SECS`): the
+/// seconds it takes either way.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub(super) struct OwnFade(pub(super) f32);
+
 /// On a window that fades out: it is closed already, its cover takes the
 /// clicks, and Escape and Enter go past it (`crate::focus`).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,14 +131,16 @@ pub(super) fn fade_windows(
         &mut UiTransform,
         Has<WindowClosing>,
         Has<super::Contained>,
+        Option<&OwnFade>,
     )>,
     mut subtrees: Subtrees,
     mut commands: Commands,
 ) {
-    for (root, mut fading, mut transform, closing, contained) in &mut windows {
+    for (root, mut fading, mut transform, closing, contained, own) in &mut windows {
+        let (open_secs, close_secs) = own.map_or((OPEN_SECS, CLOSE_SECS), |own| (own.0, own.0));
         let step = match closing {
-            false => time.delta_secs() / OPEN_SECS,
-            true => -time.delta_secs() / CLOSE_SECS,
+            false => time.delta_secs() / open_secs,
+            true => -time.delta_secs() / close_secs,
         };
         fading.shown = (fading.shown + step).clamp(0.0, 1.0);
         let arrived = fading.shown == if closing { 0.0 } else { 1.0 };
@@ -143,7 +150,7 @@ pub(super) fn fade_windows(
             continue;
         }
         let scale = Vec2::splat(fading.scale());
-        if !contained && transform.scale != scale {
+        if !contained && own.is_none() && transform.scale != scale {
             transform.scale = scale;
         }
         let factor = (!arrived).then(|| amount(fading.shown));
@@ -261,6 +268,31 @@ mod tests {
         pass(&mut app, 0.1);
         pass(&mut app, 0.1);
         assert_eq!(app.world().resource::<Written>().0, 0);
+    }
+
+    /// A window with a fade of its own takes its own time, at its full size, and
+    /// fades with the fades off too.
+    #[test]
+    fn a_window_with_its_own_fade_fades_without_the_setting() {
+        let (mut app, root, _) = window();
+        app.insert_resource(WindowFades(false));
+        app.world_mut()
+            .entity_mut(root)
+            .insert((OwnFade(0.5), Fading { shown: 0.0 }));
+        pass(&mut app, 0.25);
+        let fading = app.world().get::<Fading>(root).unwrap();
+        assert!((fading.shown - 0.5).abs() < 1e-3);
+        let transform = app.world().get::<UiTransform>(root).unwrap();
+        assert_eq!(transform.scale, Vec2::ONE);
+
+        app.world_mut()
+            .resource_mut::<WindowStack>()
+            .wanted
+            .remove(&ID);
+        pass(&mut app, 0.1);
+        assert!(app.world().get::<WindowClosing>(root).is_some());
+        pass(&mut app, 0.5);
+        assert!(app.world().get_entity(root).is_err());
     }
 
     /// A colour another system writes during the fade (a hover, a disabled

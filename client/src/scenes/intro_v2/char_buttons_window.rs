@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
-use sro_ui::bind::{Bind, LayoutRef, WindowPlace, WindowSpec};
+use sro_ui::bind::{Bind, LayoutRef, WindowSpec};
 use sro_ui::command::{UiCtl, WindowId};
 use sro_ui::windows::WindowRoot;
 
@@ -14,6 +14,7 @@ use super::character_select::{
     on_back_activate, on_create_activate, on_delete_activate, on_restore_activate,
     on_selection_cancel_activate, on_start_activate, CharSelectControls, StartButton,
 };
+use super::chrome::hang_on_lower_bar;
 use super::fade;
 
 /// The buttons of section `Select`, by their NAME.
@@ -45,7 +46,6 @@ impl WindowSpec for CharButtonsWindow {
         section: "Buttons",
     };
     const PLACES: Option<&'static str> = Some("or_charselect.txt");
-    const PLACE: WindowPlace = WindowPlace::ScreenCenter;
     type Zustand = CharButtons;
 
     fn bind(z: &CharButtons, b: &mut Bind) {
@@ -59,17 +59,21 @@ impl WindowSpec for CharButtonsWindow {
     }
 }
 
-/// The row goes onto the intro's camera, fades in like the screen it
-/// stands on, and each button gets its action.
+/// The row goes onto the intro's camera and its lower bar, fades in like the
+/// screen it stands on, and each button gets its action.
 pub fn wire_char_buttons(
     add: On<Add<WindowRoot>>,
     roots: Query<&WindowRoot>,
     controls: Query<(Entity, &UiCtl)>,
     cameras: Query<Entity, With<Camera2d>>,
+    mut nodes: Query<&mut Node>,
     mut commands: Commands,
 ) {
     if !matches!(roots.get(add.entity), Ok(WindowRoot(id)) if *id == CharButtonsWindow::ID) {
         return;
+    }
+    if let Ok(mut node) = nodes.get_mut(add.entity) {
+        hang_on_lower_bar(&mut node);
     }
     let mut root = commands.entity(add.entity);
     root.insert((CharSelectControls, Visibility::Hidden));
@@ -121,7 +125,7 @@ mod tests {
     #[test]
     fn our_button_layout_only_places() {
         let section = our_section("Buttons");
-        assert_eq!(section.rect, [237, 263, 300, 42]);
+        assert_eq!(section.rect, [87, 27, 300, 42]);
         assert!(section.structs.iter().all(is_placement));
         let mut names: Vec<&str> = section.structs.iter().map(|e| e.name.as_str()).collect();
         names.sort_unstable();
