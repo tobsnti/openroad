@@ -167,10 +167,14 @@ pub(crate) fn refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 }
 
 /// Why `uid` may not start to cast `buff` on `target`, if it may not: it does not raise
-/// one of their level, it is not to look like them ([`disguise::barred`]), no link may tie the
+/// one of their level, it is not to look like them ([`disguise::barred`]), it gets no essence of
+/// that monster ([`disguise::keeps_its`]), no link may tie the
 /// two ([`tied`]), or the buffs that run there leave it no place ([`place`])
 /// [F OpenVSRO, e404152d5].
 pub(crate) fn barred(world: &World, uid: u32, buff: &Buff, target: u32) -> Option<u16> {
+    if let Some(capture) = &buff.captures {
+        return disguise::keeps_its(world, capture, target);
+    }
     let level = world.player(target)?.character.level;
     if buff.revives.is_some_and(|r| level > r.most_level) {
         return Some(TOO_HIGH);
@@ -271,6 +275,11 @@ pub(crate) fn finish(
         };
         let observers = world.observers(uid);
         world.broadcast(&observers, Packet::SkillEnd(ended));
+    }
+    if let Some(capture) = &buff.captures {
+        disguise::capture(world, uid, target, capture);
+        casting::pay(world, uid, &buff.cast);
+        return Vec::new();
     }
     let looks = buff.masks.filter(|_| buff.targeted);
     let looks = looks.and_then(|_| disguise::looks_of(world, target));

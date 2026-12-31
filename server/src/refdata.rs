@@ -293,6 +293,9 @@ pub struct AttackSkill {
     /// [F OpenVSRO, e404152d5].
     pub sure: u32,
     pub of_most_hp: u32,
+    /// Whether each hit deals from five to ten times the level of who strikes instead, whatever
+    /// the two are like ([`RefData::blow_of`]).
+    pub by_level: bool,
     /// What percent of what its hits take who strikes gets as HP and as MP, but no more than
     /// whom they are on had of it (`'dmgt'`) [F OpenVSRO, e404152d5].
     pub drains: [u32; 2],
@@ -1463,6 +1466,20 @@ impl RefData {
         attack(skill, row, self.reach(weapon, boosts))
     }
 
+    /// The blow of a character that goes about as the monster `ref_id`: the first skill of that
+    /// one's row, if it strikes with it. Its hits deal by the level of the character, and none
+    /// is critical [F OpenVSRO, e404152d5].
+    pub(crate) fn blow_of(&self, ref_id: u32) -> Option<AttackSkill> {
+        let first = self.row(ref_id)?.default_skills().next()?;
+        let blow = self.attack_skill(first, None, &Boosts::default())?;
+        (!blow.harmless).then_some(AttackSkill {
+            by_level: true,
+            critical: false,
+            imbued: 0,
+            ..blow
+        })
+    }
+
     /// The attack skill `id` (a cast skill) of a character with
     /// `boosts` holding `weapon`. It reaches as far as its Action_Range says,
     /// and where that is 0, as the sword's skills have it, as far as the weapon
@@ -2471,6 +2488,7 @@ fn attack(skill: i32, row: &SkillDataRow, reach: f32) -> Option<AttackSkill> {
         harmless: bare && (sure + of_most_hp == 0 || pulse(row).is_some()),
         sure,
         of_most_hp,
+        by_level: false,
         drains: [0, 1].map(drains),
         calls: row.helpers().next().is_some(),
         helps: false,

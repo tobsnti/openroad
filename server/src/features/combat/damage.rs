@@ -293,7 +293,7 @@ pub(crate) fn roll(
         };
         return (vec![hit; usize::from(skill.hits)], 0, Vec::new());
     }
-    let sure = sure(h, guard);
+    let sure = if skill.by_level { 0 } else { sure(h, guard) };
     let (mut hits, mut back) = (Vec::new(), Vec::new());
     let (mut dealt, mut fell) = (0, false);
     for _ in 0..skill.hits {
@@ -319,9 +319,13 @@ pub(crate) fn roll(
             });
             continue;
         }
-        let own = match skill.bare {
-            true => 0,
-            false => hit(h, &met(guard), critical, rng),
+        let own = match () {
+            () if skill.by_level => {
+                let level = u32::from(h.level);
+                rng.u32(5 * level..10 * level)
+            }
+            () if skill.bare => 0,
+            () => hit(h, &met(guard), critical, rng),
         };
         let imbued = imbue.map_or(0, |(h, guard)| hit(h, &met(guard), false, rng));
         back.extend(returned(h, guard, [own, imbued], rng));

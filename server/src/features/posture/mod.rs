@@ -41,7 +41,8 @@ fn emote(world: &mut World, session: SessionId, asked: EmoteRequest) -> Result<(
 const STAND: u8 = 0;
 
 /// 0x704F. It has no answer of its own: whoever sees the character, its own
-/// client too, is told what changes. The original also takes action 12, which
+/// client too, is told what changes. Who goes about as a monster changes nothing
+/// [F OpenVSRO, e404152d5]. The original also takes action 12, which
 /// sets a state whose meaning is [U].
 fn request(
     world: &mut World,
@@ -51,6 +52,7 @@ fn request(
     let uid = world.uid(session)?;
     match (request.action, motion(world, uid)) {
         (_, Motion::Changes) => {}
+        _ if world.goes_as(uid).is_some() => {}
         (CHARACTER_ACTION_SIT_STAND | STAND, Motion::Sits) => rise(world, uid),
         (CHARACTER_ACTION_SIT_STAND, _) => {
             break_off(world, uid);

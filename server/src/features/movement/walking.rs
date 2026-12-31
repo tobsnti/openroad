@@ -32,7 +32,7 @@ use packets::Packet;
 
 use super::motion::pace;
 use crate::boosts::Value;
-use crate::registrar::{Disguise, Phases, Registrar};
+use crate::registrar::{Phases, Registrar};
 use crate::store::Position;
 use crate::tick::Stage;
 use crate::walk::{ahead, heading, in_region, in_world, short_of, span, Point, Walk, AT_A_WALL};
@@ -261,10 +261,8 @@ pub(crate) fn halt(world: &mut World, uid: u32) {
 pub(crate) fn update_speeds(world: &mut World, uid: u32) {
     let player = world.player(uid).expect("who has speeds is a player");
     // One that does not move lends its looks alone, or nobody could leave the spot (ADR 0009).
-    let goes_as = match world.disguise(uid) {
-        Some(Disguise::Monster(model)) => world.refdata().monster(model),
-        _ => None,
-    };
+    let goes_as = world.goes_as(uid);
+    let goes_as = goes_as.and_then(|model| world.refdata().monster(model));
     let goes_as = goes_as.filter(|monster| monster.run_speed > 0.0);
     let speeds = match (world.mount(uid), goes_as) {
         (Some(mount), _) => {

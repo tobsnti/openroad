@@ -6,6 +6,9 @@
 //! else's: whom it fights, who may strike it and what it earns go by the character it is. No
 //! packet of its own tells of the end. The original client goes by the end of the buff (0xB072)
 //! [F OpenVSRO, e404152d5].
+//!
+//! The essence of a monster is what a rogue makes of a dead one ([`Buff::captures`]). It keeps
+//! which monster that was ([`Item::mask`]).
 
 use std::collections::BTreeMap;
 
@@ -20,31 +23,29 @@ use super::cast::{self, end, on};
 use super::hidden::RAGES;
 use crate::features::movement::api::{motion, update_speeds, Motion};
 use crate::outfit::{in_suit, wears_cape};
-use crate::refdata::Buff;
+use crate::placed::{lay, Dropped};
+use crate::refdata::{Buff, Capture};
 use crate::registrar::{Disguise, Registrar};
 use crate::store::Item;
 use crate::world::World;
 
 pub(super) fn register(r: &mut Registrar) {
     r.state::<Looks>();
-    r.disguise(disguise);
+    r.disguise(disguise, unmask);
     r.look(look);
     r.item_look(essence);
     r.item_spent((3, 2, 2, 0), may_drink, drink);
-    r.on_saddle(|world, uid| {
-        if let Some(Disguise::Monster(_)) = disguise(world, uid) {
-            end(world, uid, |b| b.buff.masks.is_some());
-        }
-    });
     r.on_leave(|world, uid| {
         world.state_mut::<Looks>().0.remove(&uid);
     });
 }
 
-// Why nobody goes about as somebody else [F OpenVSRO, e404152d5].
+// Why nobody goes about as somebody else, or gets an essence [F OpenVSRO, e404152d5].
 const NOT_NOW: u16 = 0x3006;
 const LEVEL_TOO_LOW: u16 = 0x3008;
 const BUSY: u16 = 0x3009;
+/// The monster is no ordinary one.
+const TOO_STRONG: u16 = 0x3033;
 const LEVEL_TOO_HIGH: u16 = 0x3035;
 /// Who wears the suit of a job or a cape is to be known by it, and nobody goes about as a game
 /// master or as a murderer.
@@ -68,6 +69,10 @@ fn disguise(world: &World, uid: u32) -> Option<Disguise> {
         }) => Disguise::Monster(*ref_id),
         _ => Disguise::Character,
     })
+}
+
+fn unmask(world: &mut World, uid: u32) {
+    end(world, uid, |b| b.buff.masks.is_some());
 }
 
 fn look(world: &World, uid: u32, shown: &mut SpawnedEntity) {
@@ -106,6 +111,36 @@ pub(super) fn barred(world: &World, buff: &Buff, target: u32) -> Option<u16> {
         () if world.is_gm(target) || world.is_murderer(target) => Some(NOT_AS_THIS),
         () => None,
     }
+}
+
+/// Why `capture` may not take the essence of the dead monster `target`, if it may not: only an
+/// ordinary one leaves any, and no robber, hunter or monster of a quest does.
+pub(super) fn keeps_its(world: &World, capture: &Capture, target: u32) -> Option<u16> {
+    let monster = world.monster(target)?;
+    let row = world.refdata().row(monster.ref_id);
+    let is_special = row.is_some_and(|row| matches!(row.type_ids(), Some((1, 2, 1, 2..=4))));
+    match () {
+        () if monster.data.rarity != 0 => Some(TOO_STRONG),
+        () if is_special => Some(NOT_NOW),
+        () if monster.data.level > capture.most_level => Some(LEVEL_TOO_HIGH),
+        () => None,
+    }
+}
+
+/// The essence of the dead monster `target` lands beside the character `uid`, which owns it at
+/// first as it does its loot.
+pub(super) fn capture(world: &mut World, uid: u32, target: u32, capture: &Capture) {
+    let Some(mask) = world.monster(target).map(|monster| monster.ref_id) else {
+        return;
+    };
+    let essence = Item {
+        mask,
+        ..Item::new(0, capture.item, 1)
+    };
+    let player = world.player(uid).expect("who casts is a player");
+    let here = player.character.position;
+    let jid = world.jid(uid);
+    lay(world, Dropped::Item(essence), uid, here, jid);
 }
 
 /// Whether the character `uid` wears what all are to know it by.

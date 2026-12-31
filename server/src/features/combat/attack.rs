@@ -232,6 +232,9 @@ pub(super) const SWING_WORD: u16 = 0x3002;
 /// `02 <code>`) [V capture, peer vSRO].
 pub(super) const NO_TARGET: u16 = 0x3006;
 const IN_A_FIGHT: u16 = 0x3028;
+/// Who goes about as a monster has the blow of that one ([`refdata::RefData::blow_of`]) and no skill
+/// [F OpenVSRO, e404152d5].
+const AS_A_MONSTER: u16 = 0x3030;
 
 /// "Cannot attack due to an obstacle." [V capture, peer vSRO].
 const OBSTACLE: u16 = 0x3010;
@@ -328,6 +331,9 @@ fn start(
     let down = ailment::helpless(world, uid) || knockdown::lies(world, uid);
     if down || buff::petrified(world, uid) {
         return Ok(casting::refused(FROZEN, actions(world, uid)).into());
+    }
+    if skill.is_some() && world.goes_as(uid).is_some() {
+        return Ok(casting::refused(AS_A_MONSTER, actions(world, uid)).into());
     }
     if let Some(buff) = skill.and_then(|id| buff::learned(world, uid, id)) {
         return start_buff(world, session, uid, target, &buff);
@@ -624,13 +630,17 @@ fn buff_of(world: &World, uid: u32, attack: Attack) -> Option<Buff> {
 /// ([`target::aim`]), or for a buff a character of its party, or any other that it does not
 /// shun ([`World::shuns`], but a game master shuns nobody) unless it wants one of the party,
 /// but `uid` only for a buff that goes on its caster. What raises the dead may be aimed at the
-/// living too, for nothing. The hidden have to be found ([`buff::finds`])
-/// [F OpenVSRO, e404152d5].
+/// living too, for nothing. The hidden have to be found ([`buff::finds`]). What takes the
+/// essence of a monster wants a dead one [F OpenVSRO, e404152d5].
 fn aim(world: &World, uid: u32, attack: Attack) -> Option<(Position, f32)> {
     let Some(buff) = buff_of(world, uid, attack) else {
         return target::aim(world, uid, attack.target?, attack.skill);
     };
     let target = attack.target.filter(|t| *t != uid || buff.on_caster)?;
+    if buff.captures.is_some() {
+        let dead = world.monster(target).filter(|monster| monster.hp == 0)?;
+        return Some((dead.position, CHARACTER_RADIUS + dead.data.radius));
+    }
     let friend = !buff.party_only && (world.is_gm(uid) || !world.shuns(uid, target));
     let theirs = friend || world.comrades(uid).contains(&target);
     let character = &world.player(target)?.character;
@@ -663,6 +673,9 @@ fn buff_refusal(world: &World, uid: u32, buff: &Buff) -> Option<u16> {
 /// the target in the capture came after the request's `01 01`, or the `02 01` of one that
 /// waited; 33 of the targets were gone before the request [V capture, peer vSRO].
 fn refusal_at_start(world: &World, uid: u32, session: SessionId, attack: Attack) -> Option<u16> {
+    if attack.skill.is_some() && world.goes_as(uid).is_some() {
+        return Some(AS_A_MONSTER);
+    }
     let buff = buff_of(world, uid, attack);
     let refusal = match &buff {
         Some(buff) => {
@@ -713,7 +726,8 @@ fn end(world: &mut World, uid: u32) {
     world.send(session, Packet::ObjectActionResponse(ended));
 }
 
-/// What `uid` attacks with: the skill `skill`, or its weapon's basic attack.
+/// What `uid` attacks with: the skill `skill`, or the basic attack of its weapon or of the
+/// monster as which it goes about.
 pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<AttackSkill> {
     let c = &world.player(uid)?.character;
     let (held, boosts, refdata) = (weapon(c), world.boosts(uid), world.refdata());
@@ -725,7 +739,10 @@ pub(super) fn resolve(world: &World, uid: u32, skill: Option<u32>) -> Option<Att
             let whole = whole || ailment::only_brings(refdata, id);
             whole.then_some(skill)?
         }
-        None => refdata.basic_attack(held, &boosts)?,
+        None => match world.goes_as(uid) {
+            Some(monster) => refdata.blow_of(monster)?,
+            None => refdata.basic_attack(held, &boosts)?,
+        },
     };
     let passives = skill.cast.passives;
     skill.reach += refdata.passive(&c.skills, passives.reach);

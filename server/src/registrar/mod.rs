@@ -74,7 +74,6 @@ pub struct Registrar {
     stirs: Vec<Hook>,
     deeds: Vec<Hook>,
     talks: Vec<Hook>,
-    saddles: Vec<Hook>,
     appears: Vec<Hook>,
     hurts: Vec<fn(&mut World, u32, u32, u32)>,
     heals: Vec<fn(&mut World, u32, u32, u32)>,
@@ -134,7 +133,7 @@ pub struct Registrar {
     assault: Option<fn(&World, u32, u32) -> Assault>,
     guilt: Option<fn(&World, u32) -> Guilt>,
     must_walk: Option<fn(&World, u32) -> bool>,
-    disguise: Option<fn(&World, u32) -> Option<Disguise>>,
+    disguises: Option<Disguises>,
     rooted: Option<fn(&World, u32) -> bool>,
     attack_bars: Vec<fn(&World, u32, u32) -> Option<u16>>,
     logout_bars: Vec<fn(&World, u32) -> Option<u16>>,
@@ -373,6 +372,12 @@ pub struct Guilt {
     pub mark: Mark,
     /// Its penalty points: with any it is a murderer.
     pub points: u32,
+}
+
+/// What the module of the disguises knows and does ([`Registrar::disguise`]).
+struct Disguises {
+    goes_as: fn(&World, u32) -> Option<Disguise>,
+    unmask: fn(&mut World, u32),
 }
 
 /// As whom a character goes about who looks like somebody else ([`Registrar::disguise`]).
@@ -711,11 +716,6 @@ impl Registrar {
         self.talks.push(hook);
     }
 
-    /// Calls `hook` with the unique id of a character that is about to be in the saddle.
-    pub fn on_saddle(&mut self, hook: fn(&mut World, uid: u32)) {
-        self.saddles.push(hook);
-    }
-
     /// Calls `hook` with the unique id of a monster that came up. Who sees it was
     /// shown it.
     pub fn on_appear(&mut self, hook: fn(&mut World, monster: u32)) {
@@ -987,11 +987,15 @@ impl Registrar {
         assert!(other.is_none(), "two modules say who must walk");
     }
 
-    /// Who goes about as somebody else: `disguise` says as whom the character `uid` does, if it
-    /// does. Whom it fights and what it earns stay those of the character it is. One module
-    /// says so.
-    pub fn disguise(&mut self, disguise: fn(&World, uid: u32) -> Option<Disguise>) {
-        let other = self.disguise.replace(disguise);
+    /// Who goes about as somebody else: `goes_as` says as whom the character `uid` does, if it
+    /// does, and with `unmask` it goes about as itself again. Whom it fights and what it earns
+    /// stay those of the character it is. One module says so.
+    pub fn disguise(
+        &mut self,
+        goes_as: fn(&World, uid: u32) -> Option<Disguise>,
+        unmask: fn(&mut World, uid: u32),
+    ) {
+        let other = self.disguises.replace(Disguises { goes_as, unmask });
         assert!(other.is_none(), "two modules say who is in disguise");
     }
 
@@ -1542,14 +1546,6 @@ impl World {
         }
     }
 
-    /// Tells the modules that the character `uid` is about to be in the saddle
-    /// ([`Registrar::on_saddle`]).
-    pub(crate) fn saddle(&mut self, uid: u32) {
-        for hook in &self.registrar().saddles {
-            hook(self, uid);
-        }
-    }
-
     /// Tells the modules that the character `uid` asks to talk to an NPC
     /// ([`Registrar::on_talk`]).
     pub(crate) fn talk(&mut self, uid: u32) {
@@ -1869,8 +1865,25 @@ impl World {
 
     /// As whom the character `uid` goes about, if not as itself ([`Registrar::disguise`]).
     pub(crate) fn disguise(&self, uid: u32) -> Option<Disguise> {
-        let disguise = self.registrar().disguise;
-        disguise.and_then(|disguise| disguise(self, uid))
+        let registrar = self.registrar();
+        let disguises = registrar.disguises.as_ref()?;
+        (disguises.goes_as)(self, uid)
+    }
+
+    /// The monster as which the character `uid` goes about, if it is one.
+    pub(crate) fn goes_as(&self, uid: u32) -> Option<u32> {
+        match self.disguise(uid)? {
+            Disguise::Monster(model) => Some(model),
+            Disguise::Character => None,
+        }
+    }
+
+    /// The character `uid` goes about as itself from here ([`Registrar::disguise`]).
+    pub(crate) fn unmask(&mut self, uid: u32) {
+        let registrar = self.registrar();
+        if let Some(disguises) = &registrar.disguises {
+            (disguises.unmask)(self, uid);
+        }
     }
 
     /// Whether something holds `uid` where it stands ([`Registrar::roots`]).
